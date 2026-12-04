@@ -58,7 +58,14 @@ test("chats: a NEWER-stamped record is refused honestly (the downgrade scenario)
 	const id = "chat_future000_stamp0";
 	fs.writeFileSync(
 		path.join(TMP_DATA, "chats", `${id}.json`),
-		JSON.stringify({ id, title: "from the future", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages: [], version: 99 }),
+		JSON.stringify({
+			id,
+			title: "from the future",
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+			messages: [],
+			version: 99,
+		}),
 		"utf-8",
 	);
 	assert.equal(chatStore.getChat(id), null, "getChat refuses: reads as absent, never misparsed");

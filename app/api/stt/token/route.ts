@@ -29,10 +29,7 @@ function formatTokenGrantError(status: number, detail: string): string {
 export async function GET() {
 	const key = keyValue("DEEPGRAM_API_KEY");
 	if (!key) {
-		return Response.json(
-			{ message: "No DEEPGRAM_API_KEY — add it to auth.json (desktop) or .env.local (dev)." },
-			{ status: 503 },
-		);
+		return Response.json({ message: "No DEEPGRAM_API_KEY — add it to auth.json (desktop) or .env.local (dev)." }, { status: 503 });
 	}
 
 	try {
@@ -43,10 +40,7 @@ export async function GET() {
 		});
 		if (!res.ok) {
 			const detail = await res.text();
-			return Response.json(
-				{ message: formatTokenGrantError(res.status, detail) },
-				{ status: 502 },
-			);
+			return Response.json({ message: formatTokenGrantError(res.status, detail) }, { status: 502 });
 		}
 		const data = (await res.json()) as { access_token?: string };
 		if (!data.access_token) {

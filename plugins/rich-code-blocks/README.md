@@ -3,11 +3,11 @@
 An optional Core LearnHarness plugin using only the public plugin API.
 It turns higher-level notation into **static SVG**:
 
-| Initially-off setting | Fence | Content |
-| --- | --- | --- |
-| Chemical structures | `smiles` | One SMILES molecule |
-| Musical notation | `abc` | One complete ABC tune; no audio |
-| Technical diagrams | `tikz` | TikZ, CircuitikZ, tikz-cd and PGFPlots |
+| Initially-off setting | Fence    | Content                                |
+| --------------------- | -------- | -------------------------------------- |
+| Chemical structures   | `smiles` | One SMILES molecule                    |
+| Musical notation      | `abc`    | One complete ABC tune; no audio        |
+| Technical diagrams    | `tikz`   | TikZ, CircuitikZ, tikz-cd and PGFPlots |
 
 Enable the plugin in **Settings → Core plugins**, then enable only the families
 wanted in its dedicated Settings page. Enabled families alone register renderers

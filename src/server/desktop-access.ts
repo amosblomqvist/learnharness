@@ -10,10 +10,7 @@ export function browserOnlyMode(env: Record<string, string | undefined> = proces
 /** Per-launch desktop HTTP capability. This is not an OS-user malware
  * boundary and is not an OAuth credential. Browser-only mode is checked by
  * browserAPIRefusal instead. */
-export function desktopAPIAuthorized(
-	headers: Headers,
-	env: Record<string, string | undefined> = process.env,
-): boolean {
+export function desktopAPIAuthorized(headers: Headers, env: Record<string, string | undefined> = process.env): boolean {
 	const expected = env.LH_DESKTOP_API_SECRET;
 	if (browserOnlyMode(env)) return true;
 	if (!expected || expected.length < 64) return false;
@@ -32,9 +29,19 @@ export function subscriptionRequestOrigin(request: Request): string | undefined 
 		const url = new URL(request.url);
 		const host = request.headers.get("host") ?? url.host;
 		const addressed = new URL(`${url.protocol}//${host}`);
-		if (!["http:", "https:"].includes(addressed.protocol) || addressed.username || addressed.password || addressed.pathname !== "/" || addressed.search || addressed.hash) return;
+		if (
+			!["http:", "https:"].includes(addressed.protocol) ||
+			addressed.username ||
+			addressed.password ||
+			addressed.pathname !== "/" ||
+			addressed.search ||
+			addressed.hash
+		)
+			return;
 		return addressed.origin;
-	} catch { return; }
+	} catch {
+		return;
+	}
 }
 
 /** DNS rebinding needs an attacker-owned DNS name, so localhost names and IP
@@ -50,7 +57,10 @@ export function browserHostAllowed(host: string | null, env: Record<string, stri
 	}
 	if (hostname === "localhost" || hostname.endsWith(".localhost")) return true;
 	if (isIP(hostname.replace(/^\[|\]$/g, "")) !== 0) return true;
-	const allowed = (env.LH_ALLOWED_HOSTS ?? "").split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
+	const allowed = (env.LH_ALLOWED_HOSTS ?? "")
+		.split(",")
+		.map((name) => name.trim().toLowerCase())
+		.filter(Boolean);
 	return allowed.includes(hostname);
 }
 

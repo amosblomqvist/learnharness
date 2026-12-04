@@ -22,11 +22,7 @@ export { readRenderSettings, writeRenderSettings } from "../store/render-setting
 // The settings record + prompt overrides (settings-storage wave, 2026-09-19).
 // The *Record aliases keep the app/api/settings routes explicit about which
 // seam they touch (the raw record, not the chat-section convenience view).
-export {
-	readSettings as readSettingsRecord,
-	writeSettings as writeSettingsRecord,
-	settingsStore,
-} from "../store/settings.ts";
+export { readSettings as readSettingsRecord, writeSettings as writeSettingsRecord, settingsStore } from "../store/settings.ts";
 export { promptOverrides } from "../store/prompt-overrides.ts";
 export { themeStore } from "../store/themes.ts";
 export { readThemeBoot, type ThemeBoot } from "./theme-boot.ts";
@@ -57,10 +53,22 @@ export * from "./model-catalog.ts";
 export { refreshModelCatalog } from "./remote-model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
-export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport, communityPluginCatalog } from "./plugins.ts";
+export {
+	initializePlugins,
+	getPluginHost,
+	getPluginAgentContributions,
+	getPluginQuestionTypeResolver,
+	pluginTransport,
+	communityPluginCatalog,
+} from "./plugins.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
-export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
+export {
+	pluginQuestionAvailabilityOf,
+	reconcilePluginQuestionCompatibility,
+	preparePluginQuestionDismissal,
+	type QuestionTypeResolver,
+} from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.

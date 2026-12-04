@@ -1,4 +1,3 @@
-
 /**
  * Demo + visual artifact tests (W6) — deterministic, zero network, no real
  * Chrome:
@@ -94,8 +93,6 @@ import { artifactRenderers } from "../components/artifacts/index.ts";
 // key must be present in the test process like any real setup.
 process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
 
-
-
 const JOBS_DIR = path.join(PATHS.data, "jobs");
 const createdChats: string[] = [];
 const createdJobs: string[] = [];
@@ -123,7 +120,9 @@ after(() => {
 /** A scripted pi engine (faux provider): the response queue replaces the old
  *  doGenerate turn counter — one queued response per model call (tool-call
  *  turn or final text), consumed in order. */
-function scriptedModel(turns: Array<{ toolCalls?: Array<{ toolCallId: string; toolName: string; input: unknown }>; text?: string }>): PiEngine {
+function scriptedModel(
+	turns: Array<{ toolCalls?: Array<{ toolCallId: string; toolName: string; input: unknown }>; text?: string }>,
+): PiEngine {
 	const steps: FauxResponseStep[] = turns.map((step) => {
 		if (step.toolCalls) {
 			return fauxAssistantMessage(
@@ -148,12 +147,14 @@ const BROKEN_RUN: DemoRunResult = {
 	ok: false,
 };
 
-function fakeHeadless(opts: {
-	/** Return BROKEN_RUN for html matching this substring, else CLEAN_RUN. */
-	brokenWhenIncludes?: string;
-	/** Throw for the first N renderSvg calls (then succeed). */
-	renderFailures?: number;
-} = {}): HeadlessApi & { demoRuns: string[]; svgRenders: string[] } {
+function fakeHeadless(
+	opts: {
+		/** Return BROKEN_RUN for html matching this substring, else CLEAN_RUN. */
+		brokenWhenIncludes?: string;
+		/** Throw for the first N renderSvg calls (then succeed). */
+		renderFailures?: number;
+	} = {},
+): HeadlessApi & { demoRuns: string[]; svgRenders: string[] } {
 	const api = {
 		demoRuns: [] as string[],
 		svgRenders: [] as string[],
@@ -202,7 +203,7 @@ function noChromeHeadless(): HeadlessApi {
 
 describe("demo bridge", () => {
 	it("injects the resize + error hooks before </body>", () => {
-		const srcDoc = buildDemoSrcDoc("<!doctype html><html><body><canvas id=\"c\"></canvas></body></html>");
+		const srcDoc = buildDemoSrcDoc('<!doctype html><html><body><canvas id="c"></canvas></body></html>');
 		assert.match(srcDoc, /demo-resize/);
 		assert.match(srcDoc, /demo-error/);
 		assert.match(srcDoc, /ResizeObserver/);
@@ -254,9 +255,24 @@ function part(state: string, output?: unknown) {
 }
 
 describe("dispatch card rendering (the tool-call ack box)", () => {
-	const ackPart = { type: "tool-research", state: "output-available", toolCallId: "call-1", input: { question: "q" }, output: "Dispatched (job j1)." };
-	const mkJob = (status: string, activity = "web_search: \"plato\""): JobRecord =>
-		({ id: "j1", kind: "research", chatId: "c", toolCallId: "call-1", status, activity, createdAt: new Date(Date.now() - 5000).toISOString(), updatedAt: new Date().toISOString() }) as JobRecord;
+	const ackPart = {
+		type: "tool-research",
+		state: "output-available",
+		toolCallId: "call-1",
+		input: { question: "q" },
+		output: "Dispatched (job j1).",
+	};
+	const mkJob = (status: string, activity = 'web_search: "plato"'): JobRecord =>
+		({
+			id: "j1",
+			kind: "research",
+			chatId: "c",
+			toolCallId: "call-1",
+			status,
+			activity,
+			createdAt: new Date(Date.now() - 5000).toISOString(),
+			updatedAt: new Date().toISOString(),
+		}) as JobRecord;
 
 	it("renders a live activity card while the job runs", () => {
 		const html = renderToStaticMarkup(
@@ -311,16 +327,16 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 	// sources v0 — the live browser smoke (2026-09-19) caught the pdf dispatch
 	// part rendering nothing: PdfJobCard is the fix.
 	it("pdf dispatch renders the live PDF-reader card while the job runs", () => {
-		const pdfJob: JobRecord = ({
+		const pdfJob: JobRecord = {
 			id: "jp1",
 			kind: "pdf",
 			chatId: "c",
 			toolCallId: "call-1",
 			status: "running",
-			activity: 'pdf_render: 42-44 @150dpi',
+			activity: "pdf_render: 42-44 @150dpi",
 			createdAt: new Date(Date.now() - 5000).toISOString(),
 			updatedAt: new Date().toISOString(),
-		}) as JobRecord;
+		} as JobRecord;
 		const html = renderToStaticMarkup(
 			<JobsContext.Provider value={[pdfJob]}>
 				<PdfJobCard part={ackPart as never} />
@@ -331,7 +347,7 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 	});
 
 	it("pdf dispatch settles to the finished one-liner", () => {
-		const pdfJob: JobRecord = ({
+		const pdfJob: JobRecord = {
 			id: "jp1",
 			kind: "pdf",
 			chatId: "c",
@@ -340,7 +356,7 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 			activity: "delivered",
 			createdAt: new Date(Date.now() - 5000).toISOString(),
 			updatedAt: new Date().toISOString(),
-		}) as JobRecord;
+		} as JobRecord;
 		const html = renderToStaticMarkup(
 			<JobsContext.Provider value={[pdfJob]}>
 				<PdfJobCard part={ackPart as never} />
@@ -480,12 +496,16 @@ describe("steer card rendering (the delivered artifact)", () => {
 	});
 
 	it("renders a fallback note when the artifact part is missing", () => {
-		const msg = { id: "s", role: "user", parts: [{ type: "text", text: "x" }], metadata: { subagentResult: { jobId: "j", kind: "research", toolCallId: "c" } } };
+		const msg = {
+			id: "s",
+			role: "user",
+			parts: [{ type: "text", text: "x" }],
+			metadata: { subagentResult: { jobId: "j", kind: "research", toolCallId: "c" } },
+		};
 		const html = renderToStaticMarkup(<SubagentSteerCard message={msg as never} />);
 		assert.match(html, /could not be displayed/);
 	});
 });
-
 
 describe("artifact chrome — scrollbar, invert toggles, downloads (release polish 2026-10-07)", () => {
 	it("demo iframe: scrolling OFF (the bridge auto-sizes; a scrollable iframe traps the wheel) and the invert + download buttons render", () => {
@@ -528,10 +548,7 @@ describe("artifact chrome — scrollbar, invert toggles, downloads (release poli
 		assert.ok(html.includes('title="Invert colors"'), "the tooltip names the toggle");
 		// The half-moon is ACTUALLY filled (owner catch: lucide's Contrast
 		// renders it hollow — fill="none" default; ours fills currentColor).
-		assert.ok(
-			html.includes('fill="currentColor" stroke="none"'),
-			"the filled half of the invert disc",
-		);
+		assert.ok(html.includes('fill="currentColor" stroke="none"'), "the filled half of the invert disc");
 	});
 
 	it("svgNaturalWidth: declared px sizes parse; %, auto, and absent fall back to null", () => {
@@ -551,10 +568,14 @@ describe("artifact chrome — scrollbar, invert toggles, downloads (release poli
 
 	it("chartSize: width/height attrs are the fallback when no viewBox (figure fullscreen fit math)", () => {
 		assert.deepEqual(chartSize('<svg width="320" height="240"></svg>'), { w: 320, h: 240 });
-		assert.deepEqual(chartSize('<svg xmlns="x" width="50px" height="25px" viewBox="0 0 100 50"></svg>'), {
-			w: 100,
-			h: 50,
-		}, "viewBox always wins");
+		assert.deepEqual(
+			chartSize('<svg xmlns="x" width="50px" height="25px" viewBox="0 0 100 50"></svg>'),
+			{
+				w: 100,
+				h: 50,
+			},
+			"viewBox always wins",
+		);
 	});
 });
 
@@ -565,24 +586,20 @@ describe("bridge height: the body-based measure (ratchet fix, 2026-10-07)", () =
 		// window resize (owner-reported). The body metrics are pure content.
 		assert.ok(DEMO_BRIDGE_SCRIPT.includes("Math.max(b.scrollHeight,b.getBoundingClientRect().height)"));
 		assert.ok(DEMO_BRIDGE_SCRIPT.includes("getComputedStyle(b)"));
-		assert.ok(!/post=function\(\)\{send\(\{type:"demo-resize",height:document\.documentElement\.scrollHeight\}\)\};/.test(DEMO_BRIDGE_SCRIPT));
+		assert.ok(
+			!/post=function\(\)\{send\(\{type:"demo-resize",height:document\.documentElement\.scrollHeight\}\)\};/.test(DEMO_BRIDGE_SCRIPT),
+		);
 	});
 });
 
 describe("setSteerUiInverted (the persisted invert switch, 2026-10-07)", () => {
-	const demoSteer = buildSubagentSteer(
-		{ id: "jx", kind: "demo", toolCallId: "cx" },
-		{ title: "T", html: "<p>x</p>", tested: true },
-	);
+	const demoSteer = buildSubagentSteer({ id: "jx", kind: "demo", toolCallId: "cx" }, { title: "T", html: "<p>x</p>", tested: true });
 	const other = { id: "other", role: "user" as const, content: "hi", timestamp: 1 };
 
 	it("writes ui.inverted on the target steer and leaves everything else untouched", () => {
 		const out = setSteerUiInverted([other, demoSteer], demoSteer.id, true);
 		assert.equal(out.length, 2);
-		assert.deepEqual(
-			(out[1] as { details: { ui?: { inverted?: boolean } } }).details.ui,
-			{ inverted: true },
-		);
+		assert.deepEqual((out[1] as { details: { ui?: { inverted?: boolean } } }).details.ui, { inverted: true });
 		assert.equal(out[0], other, "untouched messages pass through by identity");
 	});
 
@@ -601,13 +618,16 @@ describe("setSteerUiInverted (the persisted invert switch, 2026-10-07)", () => {
 // ─── 3. the demo-builder loop ────────────────────────────────────────────────
 
 const BROKEN_HTML = "<!doctype html><html><body>BROKEN<script>foo();</script></body></html>";
-const GOOD_HTML = "<!doctype html><html><body><canvas id=\"c\"></canvas><script>requestAnimationFrame(function step(){});</script></body></html>";
+const GOOD_HTML =
+	'<!doctype html><html><body><canvas id="c"></canvas><script>requestAnimationFrame(function step(){});</script></body></html>';
 
 describe("demo builder (fake model + fake headless)", () => {
 	it("continues past twenty-four turns and retains final verification", async () => {
 		const headless = fakeHeadless();
 		const engine = scriptedModel([
-			...Array.from({ length: 25 }, (_, index) => ({ toolCalls: [{ toolCallId: `write_${index}`, toolName: "write_demo", input: { html: GOOD_HTML } }] })),
+			...Array.from({ length: 25 }, (_, index) => ({
+				toolCalls: [{ toolCallId: `write_${index}`, toolName: "write_demo", input: { html: GOOD_HTML } }],
+			})),
 			{ text: "Final notes after all edits." },
 		]);
 		let calls = 0;
@@ -639,7 +659,10 @@ describe("demo builder (fake model + fake headless)", () => {
 		assert.equal(result.tested, true);
 		assert.equal(result.notes, "Drag the damping slider to see the oscillation decay.");
 		assert.equal(headless.demoRuns.length, 2, "ran the broken demo, then the fixed one — no extra verification needed");
-		assert.ok(activities.some((a) => a.startsWith("run_demo: 1 console error")), `activity recorded per iteration: ${activities.join(" | ")}`);
+		assert.ok(
+			activities.some((a) => a.startsWith("run_demo: 1 console error")),
+			`activity recorded per iteration: ${activities.join(" | ")}`,
+		);
 		assert.ok(activities.includes("run_demo: clean"), "clean run recorded in activity");
 	});
 
@@ -691,7 +714,9 @@ describe("visual maker (fake model + fake headless)", () => {
 	it("continues past eight turns and still makes the model inspect its final SVG", async () => {
 		const headless = fakeHeadless();
 		const engine = scriptedModel([
-			...Array.from({ length: 9 }, (_, index) => ({ toolCalls: [{ toolCallId: `write_${index}`, toolName: "write_svg", input: { svg: SVG_1 } }] })),
+			...Array.from({ length: 9 }, (_, index) => ({
+				toolCalls: [{ toolCallId: `write_${index}`, toolName: "write_svg", input: { svg: SVG_1 } }],
+			})),
 			{ text: "Not inspected yet." },
 			{ text: "Inspected the final SVG." },
 		]);
@@ -710,7 +735,10 @@ describe("visual maker (fake model + fake headless)", () => {
 			{ toolCalls: [{ toolCallId: "r1", toolName: "render_svg", input: {} }] },
 			{ text: "Looked at the native render." },
 		]);
-		const result = await runVisualMaker({ brief: "b" }, { engine: model, headless: { ...fakeHeadless(), renderSvg: realHeadless.renderSvg } });
+		const result = await runVisualMaker(
+			{ brief: "b" },
+			{ engine: model, headless: { ...fakeHeadless(), renderSvg: realHeadless.renderSvg } },
+		);
 		assert.equal(result.svg, svg, "saved/download source remains the original, not the render-only repaired source");
 		assert.equal(result.notes, "Looked at the native render.");
 	});
@@ -735,12 +763,18 @@ describe("visual maker (fake model + fake headless)", () => {
 			{ text: "A number line from -3 to 3 with the root marked at 0." },
 		]);
 		const activities: string[] = [];
-		const result = await runVisualMaker({ brief: "Number line, root at 0." }, { engine: model, headless, onActivity: (l) => activities.push(l) });
+		const result = await runVisualMaker(
+			{ brief: "Number line, root at 0." },
+			{ engine: model, headless, onActivity: (l) => activities.push(l) },
+		);
 
 		assert.equal(result.svg, SVG_1);
 		assert.equal(result.notes, "A number line from -3 to 3 with the root marked at 0.");
 		assert.equal(headless.svgRenders.length, 1);
-		assert.ok(activities.some((a) => a.startsWith("render_svg")), "render activity recorded");
+		assert.ok(
+			activities.some((a) => a.startsWith("render_svg")),
+			"render activity recorded",
+		);
 	});
 
 	it("forces a look when the model finishes without rendering the final svg", async () => {
@@ -844,7 +878,6 @@ async function drainRunning(chatId: string): Promise<string> {
 	if (!handle) return ""; // the turn already settled — completion happened
 	return new Response(handle.subscribe()).text();
 }
-
 
 describe("demo/visual job runners", () => {
 	it("runJob completes a demo: result on the job, steer via deliver, ack stays on the part", async () => {
@@ -1055,7 +1088,11 @@ describe("tool + renderer registry wiring", () => {
 		const tools = jobTools({ chatId: "chat_registry", jobStore, spawn: (job) => void runner.runJob(job.id) });
 		assert.deepEqual(Object.keys(tools).sort(), ["demo", "pdf", "research", "visual"]);
 		for (const name of ["demo", "visual", "research", "pdf"] as const) {
-			assert.equal(typeof (tools[name] as { execute?: unknown }).execute, "function", `${name} executes server-side — fire-and-forget ack per THE ASYNC PROTOCOL`);
+			assert.equal(
+				typeof (tools[name] as { execute?: unknown }).execute,
+				"function",
+				`${name} executes server-side — fire-and-forget ack per THE ASYNC PROTOCOL`,
+			);
 		}
 		assert.equal(Value.Check(demoInputSchema, { title: "T", brief: "b" }), true);
 		assert.equal(Value.Check(demoInputSchema, { brief: "b" }), false, "demo requires a title");
@@ -1089,7 +1126,8 @@ describe("tool + renderer registry wiring", () => {
 			state: "output-available",
 			toolCallId: "g1",
 			input: { session: "chat_mtiudjao_776beada" },
-			output: "2 proposition(s) born in this session:\n- Kepler's laws — solid (as of 2026-09-20)\n- Tidal locking — shaky (as of 2026-09-21)",
+			output:
+				"2 proposition(s) born in this session:\n- Kepler's laws — solid (as of 2026-09-20)\n- Tidal locking — shaky (as of 2026-09-21)",
 		};
 		const html = renderToStaticMarkup(<ToolCallCard part={propPart as never} />);
 		assert.match(html, /list_propositions/);
@@ -1160,7 +1198,17 @@ describe("tool + renderer registry wiring", () => {
 
 	it("the tool-call card: find/grep headline the pattern, ls defaults to ~", () => {
 		const findHtml = renderToStaticMarkup(
-			<ToolCallCard part={{ type: "tool-find", state: "output-available", toolCallId: "c", input: { pattern: "*calculus*" }, output: "notes/calculus.md" } as never} />,
+			<ToolCallCard
+				part={
+					{
+						type: "tool-find",
+						state: "output-available",
+						toolCallId: "c",
+						input: { pattern: "*calculus*" },
+						output: "notes/calculus.md",
+					} as never
+				}
+			/>,
 		);
 		assert.match(findHtml, /find/);
 		assert.match(findHtml, /\*calculus\*/);

@@ -4,7 +4,28 @@
  */
 const NOVA_3_LANGUAGES = [
 	["Afrikaans", ["af", "af-ZA"]],
-	["Arabic", ["ar", "ar-AE", "ar-SA", "ar-QA", "ar-KW", "ar-SY", "ar-LB", "ar-PS", "ar-JO", "ar-EG", "ar-SD", "ar-TD", "ar-MA", "ar-DZ", "ar-TN", "ar-IQ", "ar-IR"]],
+	[
+		"Arabic",
+		[
+			"ar",
+			"ar-AE",
+			"ar-SA",
+			"ar-QA",
+			"ar-KW",
+			"ar-SY",
+			"ar-LB",
+			"ar-PS",
+			"ar-JO",
+			"ar-EG",
+			"ar-SD",
+			"ar-TD",
+			"ar-MA",
+			"ar-DZ",
+			"ar-TN",
+			"ar-IQ",
+			"ar-IR",
+		],
+	],
 	["Armenian", ["hy"]],
 	["Assamese", ["as", "as-IN"]],
 	["Belarusian", ["be"]],
@@ -72,9 +93,9 @@ export type DictationLanguage = "multi" | (typeof NOVA_3_LANGUAGES)[number][1][n
 
 export const DICTATION_LANGUAGES: readonly { code: DictationLanguage; label: string }[] = [
 	{ code: "multi", label: "Multilingual" },
-	...NOVA_3_LANGUAGES.flatMap(([name, codes]) =>
-		codes.map((code, i) => ({ code, label: i === 0 ? name : `${name} (${code})` })),
-	).sort((a, b) => a.label.localeCompare(b.label, "en")),
+	...NOVA_3_LANGUAGES.flatMap(([name, codes]) => codes.map((code, i) => ({ code, label: i === 0 ? name : `${name} (${code})` }))).sort(
+		(a, b) => a.label.localeCompare(b.label, "en"),
+	),
 ];
 
 export function isDictationLanguage(value: unknown): value is DictationLanguage {
@@ -83,8 +104,10 @@ export function isDictationLanguage(value: unknown): value is DictationLanguage 
 
 /** Only language varies. Keep the owner's tuned streaming parameters. */
 export function deepgramListenUrl(language: DictationLanguage): string {
-	return "wss://api.deepgram.com/v1/listen" +
+	return (
+		"wss://api.deepgram.com/v1/listen" +
 		"?model=nova-3&encoding=linear16&sample_rate=16000&channels=1" +
 		"&smart_format=true&punctuate=true&endpointing=300" +
-		`&language=${encodeURIComponent(language)}`;
+		`&language=${encodeURIComponent(language)}`
+	);
 }

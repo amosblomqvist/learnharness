@@ -74,7 +74,10 @@ function toAskScenario(): string[] {
 function createFakeRun(t: TestContext, scenarios: string[][]): FakeRun {
 	const settings = readSettings();
 	writeSettings({ ...(settings ?? { version: 1 }), claudeCode: { enabled: true } });
-	t.after(() => { if (settings) writeSettings(settings); else rmSync(SETTINGS_FILE, { force: true }); });
+	t.after(() => {
+		if (settings) writeSettings(settings);
+		else rmSync(SETTINGS_FILE, { force: true });
+	});
 	const dir = mkdtempSync(join(tmpdir(), "claude-code-harness-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	// Satisfy the real presence gate; this marker is NEVER executed. All work
@@ -82,7 +85,10 @@ function createFakeRun(t: TestContext, scenarios: string[][]): FakeRun {
 	writeFileSync(join(dir, process.platform === "win32" ? "claude.exe" : "claude"), "", { mode: 0o755 });
 	const savedPath = process.env.PATH;
 	process.env.PATH = `${dir}${delimiter}${savedPath ?? ""}`;
-	t.after(() => { if (savedPath === undefined) delete process.env.PATH; else process.env.PATH = savedPath; });
+	t.after(() => {
+		if (savedPath === undefined) delete process.env.PATH;
+		else process.env.PATH = savedPath;
+	});
 
 	const children: ChildProcessWithoutNullStreams[] = [];
 	const stdinFiles: string[] = [];
@@ -123,10 +129,13 @@ function createAgentFactory(fakeRun: FakeRun, modelInputs?: string[]): Parameter
 	assert.ok(model);
 
 	const stream = createClaudeCodeStreamFunction(fakeRun.runClaude);
-	const engine: PiEngine = { model, streamFn: (model, context, options) => {
-		modelInputs?.push(JSON.stringify(context.messages));
-		return stream(model, context, options);
-	} };
+	const engine: PiEngine = {
+		model,
+		streamFn: (model, context, options) => {
+			modelInputs?.push(JSON.stringify(context.messages));
+			return stream(model, context, options);
+		},
+	};
 
 	return (options) => createTeacherAgent(undefined, { engine, chatId: options.chatId, messages: options.messages });
 }
@@ -156,7 +165,14 @@ function toAnswerInput(): object {
 	return {
 		type: "answer",
 		toolCallId: ASK_ID,
-		answer: { kind: "ask", questionText: ASK_INPUT.question, dontKnow: false, answers: [], text: ANSWER_TEXT, answeredAt: new Date().toISOString() },
+		answer: {
+			kind: "ask",
+			questionText: ASK_INPUT.question,
+			dontKnow: false,
+			answers: [],
+			text: ANSWER_TEXT,
+			answeredAt: new Date().toISOString(),
+		},
 	};
 }
 
@@ -179,37 +195,60 @@ test("disabled opt-in refuses a saved CLI chat before write-ahead, liveness, or 
 	const chatId = createClaudeCodeChat(t);
 	writeSettings({ ...(readSettings() ?? { version: 1 }), claudeCode: { enabled: false } });
 	const before = chatStore.getChat(chatId)!.messages;
-	const response = await handleChatRequest(new Request("http://test/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ chatId, input: { type: "text", text: "must not start" } }) }), () => assert.fail("disabled work must not build an agent"));
+	const response = await handleChatRequest(
+		new Request("http://test/api/chat", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ chatId, input: { type: "text", text: "must not start" } }),
+		}),
+		() => assert.fail("disabled work must not build an agent"),
+	);
 	assert.equal(response.status, 503);
 	assert.match((await response.json()).error, /Enable and set it up in Settings/);
-	assert.equal(isTurnRunning(chatId), false); assert.equal(fakeRun.children.length, 0);
+	assert.equal(isTurnRunning(chatId), false);
+	assert.equal(fakeRun.children.length, 0);
 	assert.deepEqual(chatStore.getChat(chatId)!.messages, before);
 	assert.deepEqual(chatStore.getChat(chatId)!.settings?.model, { provider: "claude-code", id: "sonnet" });
 });
 
 test("switching off blocks future requests but does not interrupt an already admitted CLI turn", async (t) => {
-	const scenario = [JSON.stringify({ fake: "checkpoint" }), JSON.stringify({ fake: "wait-for-message" }), ...readFileSync(TEXT_FIXTURE, "utf8").trim().split("\n")];
+	const scenario = [
+		JSON.stringify({ fake: "checkpoint" }),
+		JSON.stringify({ fake: "wait-for-message" }),
+		...readFileSync(TEXT_FIXTURE, "utf8").trim().split("\n"),
+	];
 	const fakeRun = createFakeRun(t, [scenario]);
 	const run = fakeRun.runClaude;
 	let ready!: (child: ChildProcessWithoutNullStreams) => void;
 	let failed!: (error: unknown) => void;
-	const checkpoint = new Promise<ChildProcessWithoutNullStreams>((resolve, reject) => { ready = resolve; failed = reject; });
+	const checkpoint = new Promise<ChildProcessWithoutNullStreams>((resolve, reject) => {
+		ready = resolve;
+		failed = reject;
+	});
 	fakeRun.runClaude = async (args, options) => {
-		const child = await run(args, options); assert(child);
+		const child = await run(args, options);
+		assert(child);
 		void once(child, "message", { signal: AbortSignal.timeout(TURN_TIMEOUT_MS) }).then(() => ready(child), failed);
 		return child;
 	};
 	const chatId = createClaudeCodeChat(t);
-	const response = await handleChatRequest(new Request("http://test/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ chatId, input: { type: "text", text: "complete this admitted fixture" } }) }), createAgentFactory(fakeRun));
+	const response = await handleChatRequest(
+		new Request("http://test/api/chat", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ chatId, input: { type: "text", text: "complete this admitted fixture" } }),
+		}),
+		createAgentFactory(fakeRun),
+	);
 	assert.equal(response.status, 200);
 	const child = await checkpoint;
-	const handle = runningTurn(chatId); assert(handle);
+	const handle = runningTurn(chatId);
+	assert(handle);
 	const finished = new Response(handle.subscribe()).text();
 	writeSettings({ ...(readSettings() ?? { version: 1 }), claudeCode: { enabled: false } });
 	assert.equal(child.signalCode, null, "opt-out must not kill an already running process");
-	child.send("continue"); await finished;
+	child.send("continue");
+	await finished;
 	assert(getLastAssistantText(chatId).length > 0, "the admitted turn completes normally");
 	assert.equal(readSettings()?.claudeCode?.enabled, false);
 	await waitForExit(child);
@@ -233,7 +272,10 @@ test("a question answered before the idle timeout continues the waiting CLI proc
 
 	assert.equal(fakeRun.children.length, 1);
 	assert.deepEqual(cliContextWindowOf(chatStore.getChat(chatId)!.messages), { model: "claude-code:sonnet", tokens: 200000 });
-	assert.deepEqual(cliContextWindowOf(JSON.parse(readFileSync(join(PATHS.chats, `${chatId}.json`), "utf8")).messages), { model: "claude-code:sonnet", tokens: 200000 });
+	assert.deepEqual(cliContextWindowOf(JSON.parse(readFileSync(join(PATHS.chats, `${chatId}.json`), "utf8")).messages), {
+		model: "claude-code:sonnet",
+		tokens: 200000,
+	});
 	assert.ok(getLastAssistantText(chatId).includes(ANSWER_TEXT), getLastAssistantText(chatId));
 	await waitForExit(waiting);
 });
@@ -242,24 +284,54 @@ test("a question pauses later calls from the same CLI response until the learner
 	const secondId = "toolu_second_question";
 	const secondQuestion = "What do you want to learn next?";
 	const scenario = toAskScenario();
-	scenario.splice(4, 0,
-		streamEvent({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: secondId, name: "mcp__learnharness__ask_user_question", input: {} } }),
-		streamEvent({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: JSON.stringify({ question: secondQuestion }) } }),
+	scenario.splice(
+		4,
+		0,
+		streamEvent({
+			type: "content_block_start",
+			index: 1,
+			content_block: { type: "tool_use", id: secondId, name: "mcp__learnharness__ask_user_question", input: {} },
+		}),
+		streamEvent({
+			type: "content_block_delta",
+			index: 1,
+			delta: { type: "input_json_delta", partial_json: JSON.stringify({ question: secondQuestion }) },
+		}),
 		streamEvent({ type: "content_block_stop", index: 1 }),
 	);
-	scenario.splice(scenario.length - 1, 0, JSON.stringify({ fake: "call", id: secondId, name: "ask_user_question", arguments: { question: secondQuestion } }));
+	scenario.splice(
+		scenario.length - 1,
+		0,
+		JSON.stringify({ fake: "call", id: secondId, name: "ask_user_question", arguments: { question: secondQuestion } }),
+	);
 	const fakeRun = createFakeRun(t, [scenario]);
 	const factory = createAgentFactory(fakeRun);
 	const chatId = createClaudeCodeChat(t);
 	await runChatTurn(chatId, { type: "text", text: "teach me sockets" }, factory);
 	assert.equal(danglingQuestionOf(chatStore.getChat(chatId)?.messages ?? [])?.toolCallId, ASK_ID);
-	assert.equal(JSON.stringify(chatStore.getChat(chatId)?.messages).includes(secondId), false, "unadmitted second question must not be posed or persisted");
+	assert.equal(
+		JSON.stringify(chatStore.getChat(chatId)?.messages).includes(secondId),
+		false,
+		"unadmitted second question must not be posed or persisted",
+	);
 	await runChatTurn(chatId, toAnswerInput(), factory);
 	assert.equal(danglingQuestionOf(chatStore.getChat(chatId)?.messages ?? [])?.toolCallId, secondId);
-	await runChatTurn(chatId, {
-		type: "answer", toolCallId: secondId,
-		answer: { kind: "ask", questionText: secondQuestion, dontKnow: false, answers: [], text: "HTTP next", answeredAt: new Date().toISOString() },
-	}, factory);
+	await runChatTurn(
+		chatId,
+		{
+			type: "answer",
+			toolCallId: secondId,
+			answer: {
+				kind: "ask",
+				questionText: secondQuestion,
+				dontKnow: false,
+				answers: [],
+				text: "HTTP next",
+				answeredAt: new Date().toISOString(),
+			},
+		},
+		factory,
+	);
 	assert.equal(fakeRun.children.length, 1);
 	assert.ok(getLastAssistantText(chatId).includes(ANSWER_TEXT));
 	assert.ok(getLastAssistantText(chatId).includes("HTTP next"));
@@ -270,12 +342,20 @@ test("an individually cancelled MCP question queued behind a learner wait never 
 	const cancelledId = "toolu_cancelled_question";
 	const question = "This cancelled question must never be posed";
 	const scenario = toAskScenario();
-	scenario.splice(4, 0,
-		streamEvent({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: cancelledId, name: "mcp__learnharness__ask_user_question", input: {} } }),
+	scenario.splice(
+		4,
+		0,
+		streamEvent({
+			type: "content_block_start",
+			index: 1,
+			content_block: { type: "tool_use", id: cancelledId, name: "mcp__learnharness__ask_user_question", input: {} },
+		}),
 		streamEvent({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: JSON.stringify({ question }) } }),
 		streamEvent({ type: "content_block_stop", index: 1 }),
 	);
-	scenario.splice(scenario.length - 2, 2,
+	scenario.splice(
+		scenario.length - 2,
+		2,
 		JSON.stringify({ fake: "start-call", id: ASK_ID, name: "ask_user_question", arguments: ASK_INPUT }),
 		JSON.stringify({ fake: "wait-for-message" }),
 		JSON.stringify({ fake: "start-call", id: cancelledId, name: "ask_user_question", arguments: { question } }),
@@ -295,7 +375,11 @@ test("an individually cancelled MCP question queued behind a learner wait never 
 	await runChatTurn(chatId, toAnswerInput(), factory);
 	assert.equal(fakeRun.children.length, 1);
 	assert.equal(danglingQuestionOf(chatStore.getChat(chatId)?.messages ?? []), null);
-	assert.equal(JSON.stringify(chatStore.getChat(chatId)?.messages).includes(cancelledId), false, "cancelled B must never reach native tool execution or persistence");
+	assert.equal(
+		JSON.stringify(chatStore.getChat(chatId)?.messages).includes(cancelledId),
+		false,
+		"cancelled B must never reach native tool execution or persistence",
+	);
 	assert.ok(getLastAssistantText(chatId).includes(ANSWER_TEXT));
 	await waitForExit(child);
 });
@@ -347,9 +431,12 @@ function toolBatch(...blocks: string[][]): string[] {
 test("a bare send_to_user beside a question holds the question until the message is resent through MCP (#791)", async (t) => {
 	const explanation = "A SYN carries the client's initial sequence number.";
 	const quiz = {
-		type: "check", nodeId: "tcp-syn", question: "What does a SYN carry?",
+		type: "check",
+		nodeId: "tcp-syn",
+		question: "What does a SYN carry?",
 		options: [{ label: "The client's initial sequence number" }, { label: "A port number" }],
-		correctAnswer: "The client's initial sequence number", explanation: "The SYN announces where the client's numbering starts.",
+		correctAnswer: "The client's initial sequence number",
+		explanation: "The SYN announces where the client's numbering starts.",
 	};
 	const bareId = "toolu_bare_send";
 	const firstQuizId = "toolu_quiz_before_resend";
@@ -357,11 +444,29 @@ test("a bare send_to_user beside a question holds the question until the message
 	const quizId = "toolu_quiz_after_resend";
 	const scenario = [
 		// The model's first response: the message under its bare name, the question through MCP.
-		...toolBatch(toolUseLines(0, bareId, "send_to_user", { message: explanation }), toolUseLines(1, firstQuizId, "mcp__learnharness__quiz", quiz)),
-		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: bareId, is_error: true, content: "<tool_use_error>Error: No such tool available: send_to_user</tool_use_error>" }] } }),
+		...toolBatch(
+			toolUseLines(0, bareId, "send_to_user", { message: explanation }),
+			toolUseLines(1, firstQuizId, "mcp__learnharness__quiz", quiz),
+		),
+		JSON.stringify({
+			type: "user",
+			message: {
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: bareId,
+						is_error: true,
+						content: "<tool_use_error>Error: No such tool available: send_to_user</tool_use_error>",
+					},
+				],
+			},
+		}),
 		JSON.stringify({ fake: "call", id: firstQuizId, name: "quiz", arguments: quiz }),
 		// Its correction once both errors are back: the message through MCP, then the question.
-		...toolBatch(toolUseLines(0, resendId, "mcp__learnharness__send_to_user", { message: explanation }), toolUseLines(1, quizId, "mcp__learnharness__quiz", quiz)),
+		...toolBatch(
+			toolUseLines(0, resendId, "mcp__learnharness__send_to_user", { message: explanation }),
+			toolUseLines(1, quizId, "mcp__learnharness__quiz", quiz),
+		),
 		JSON.stringify({ fake: "call", id: resendId, name: "send_to_user", arguments: { message: explanation } }),
 		JSON.stringify({ fake: "start-call", id: quizId, name: "quiz", arguments: quiz }),
 		JSON.stringify({ fake: "hold" }),
@@ -377,9 +482,14 @@ test("a bare send_to_user beside a question holds the question until the message
 	const firstQuizResult = messages.find((message) => message.role === "toolResult" && message.toolCallId === firstQuizId);
 	assert.ok(firstQuizResult?.role === "toolResult" && firstQuizResult.isError, "the first question is rejected");
 	assert.match(JSON.stringify(firstQuizResult.content), /bare tool name/);
-	const firstResponse = messages.find((message) => message.role === "assistant" && message.content.some((block) => block.type === "toolCall" && block.id === firstQuizId));
+	const firstResponse = messages.find(
+		(message) => message.role === "assistant" && message.content.some((block) => block.type === "toolCall" && block.id === firstQuizId),
+	);
 	assert.ok(firstResponse?.role === "assistant");
-	assert.deepEqual(firstResponse.content.filter((block) => block.type === "toolCall").map((call) => call.id), [firstQuizId]);
+	assert.deepEqual(
+		firstResponse.content.filter((block) => block.type === "toolCall").map((call) => call.id),
+		[firstQuizId],
+	);
 
 	// Inspect the actual outward carriers, not an isolated metadata stripper.
 	// The rejection result is ordinary model-facing feedback; the signal and
@@ -387,9 +497,18 @@ test("a bare send_to_user beside a question holds the question until the message
 	const disk = readFileSync(join(PATHS.chats, `${chatId}.json`), "utf8");
 	assert.ok(disk.includes(firstQuizId));
 	assert.ok(wire.includes(firstQuizId) && wire.includes(quizId), "subscribed to both responses");
-	assert.ok(modelInputs.some(input => input.includes(firstQuizId) && input.includes("bare tool name")), "retry sees the rejected quiz result");
-	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore,
-		isBusy: isTurnRunning, isCompacting: () => false, readMetadata: () => null });
+	assert.ok(
+		modelInputs.some((input) => input.includes(firstQuizId) && input.includes("bare tool name")),
+		"retry sees the rejected quiz result",
+	);
+	const learning = createPluginLearningData({
+		directory: PATHS.data,
+		chatStore,
+		graphStore,
+		isBusy: isTurnRunning,
+		isCompacting: () => false,
+		readMetadata: () => null,
+	});
 	const pluginRecord = learning.getSession(chatId);
 	assert.deepEqual(pluginRecord?.messages, messages);
 	const pluginHistory = copyPluginSubmissionHistory(messages);

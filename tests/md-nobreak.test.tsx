@@ -37,7 +37,7 @@ describe("punctuation glue", () => {
 
 	it("glues leading and trailing punctuation to inline code", () => {
 		const { glued } = groups("call it (`foo()`). Next");
-		assert.deepEqual(glued, [{ text: "(foo())." , math: 0, code: 1 }]);
+		assert.deepEqual(glued, [{ text: "(foo()).", math: 0, code: 1 }]);
 	});
 
 	it("joins spans separated only by punctuation into one group", () => {

@@ -33,13 +33,7 @@ function teacher(id: string, text: string): LhMessage {
 	} as never;
 }
 
-function result(
-	id: string,
-	toolCallId: string,
-	toolName: string,
-	details: unknown,
-	isError = false,
-): LhMessage {
+function result(id: string, toolCallId: string, toolName: string, details: unknown, isError = false): LhMessage {
 	return {
 		id,
 		role: "toolResult",
@@ -121,10 +115,7 @@ describe("messageMarkdown", () => {
 		)!;
 		assert.match(chosen, /^### Question · r1$/m);
 		assert.match(chosen, /The learner chose: second, also the third/);
-		const free = messageMarkdown(
-			result("r2", "a2", "ask_user_question", { questionText: "Why?", text: "because" }),
-			"r2",
-		)!;
+		const free = messageMarkdown(result("r2", "a2", "ask_user_question", { questionText: "Why?", text: "because" }), "r2")!;
 		assert.match(free, /The learner answered: because/);
 	});
 
@@ -183,10 +174,7 @@ describe("sessionMarkdown — the practice join (owner-approved, 2026-10-06)", (
 	});
 
 	it("an errored pose renders nothing — the failed-tool law holds for practice", () => {
-		const messages = [
-			callMsg("a1", "call-p1", "problem", { statement: "Never acked." }),
-			result("r1", "call-p1", "problem", null, true),
-		];
+		const messages = [callMsg("a1", "call-p1", "problem", { statement: "Never acked." }), result("r1", "call-p1", "problem", null, true)];
 		const md = sessionMarkdown(messages);
 		assert.ok(!md.includes("### Problem"), "no problem block");
 		assert.ok(!md.includes("Never acked."), "no statement either — the pose never happened");
@@ -228,7 +216,17 @@ describe("sessionMarkdown", () => {
 
 describe("tutor citations in session markdown", () => {
 	it("renders a learner citation as a readable quote, never the raw link", () => {
-		const link = serializeCitation({ version: 1, chatId: "c", messageId: "m", text: "x y", start: 0, end: 3, prefix: "", suffix: "", comment: "why" });
+		const link = serializeCitation({
+			version: 1,
+			chatId: "c",
+			messageId: "m",
+			text: "x y",
+			start: 0,
+			end: 3,
+			prefix: "",
+			suffix: "",
+			comment: "why",
+		});
 		const md = messageMarkdown(user("u1", `see ${link}`), "u1");
 		assert.equal(md, "### Learner · u1\n\nsee \n\n> Tutor quote:\n> x y\n\nComment: why");
 	});

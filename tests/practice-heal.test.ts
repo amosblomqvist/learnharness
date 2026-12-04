@@ -41,12 +41,15 @@ describe("healEncodedArguments — the GLM incident", () => {
 		};
 		// The raw shape is the incident: validation throws.
 		assert.throws(() => {
-			validateToolArguments({ name: "problem", parameters: problemInputObject } as never, {
-				id: "call_x",
-				type: "toolCall",
-				name: "problem",
-				arguments: raw,
-			} as never);
+			validateToolArguments(
+				{ name: "problem", parameters: problemInputObject } as never,
+				{
+					id: "call_x",
+					type: "toolCall",
+					name: "problem",
+					arguments: raw,
+				} as never,
+			);
 		});
 		const healed = healEncodedArguments(raw, problemInputObject);
 		// The healed shape is valid — the loop never starts.
@@ -73,19 +76,16 @@ describe("healEncodedArguments — the GLM incident", () => {
 
 describe("healEncodedArguments — the sibling encodings", () => {
 	it("heals the conclude enums (outcome) and the null rung", () => {
-		const healed = healEncodedArguments(
-			{ outcome: QUOTED("solved"), rung: "null" },
-			concludeInputObject,
-		) as { outcome: unknown; rung: unknown };
+		const healed = healEncodedArguments({ outcome: QUOTED("solved"), rung: "null" }, concludeInputObject) as {
+			outcome: unknown;
+			rung: unknown;
+		};
 		assert.equal(healed.outcome, "solved");
 		assert.equal(healed.rung, null);
 	});
 
 	it("heals the rung enum and the stringified boolean retest", () => {
-		const healed = healEncodedArguments(
-			{ rung: QUOTED("R2"), retest: "true" },
-			concludeInputObject,
-		) as { rung: unknown; retest: unknown };
+		const healed = healEncodedArguments({ rung: QUOTED("R2"), retest: "true" }, concludeInputObject) as { rung: unknown; retest: unknown };
 		assert.equal(healed.rung, "R2");
 		assert.equal(healed.retest, true);
 	});

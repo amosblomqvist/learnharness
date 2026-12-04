@@ -21,7 +21,10 @@ const auth = path.join(root, "private", "keys.json");
 const data = path.join(root, "private", "data");
 const prior = Object.fromEntries(["HOME", "USERPROFILE", "LH_AUTH_FILE", "LH_DATA_DIR"].map((key) => [key, process.env[key]]));
 Object.assign(process.env, { HOME: home, USERPROFILE: home, LH_AUTH_FILE: auth, LH_DATA_DIR: data });
-async function write(file: string, text: string | Buffer): Promise<void> { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, text); }
+async function write(file: string, text: string | Buffer): Promise<void> {
+	await fs.mkdir(path.dirname(file), { recursive: true });
+	await fs.writeFile(file, text);
+}
 const notesA = path.join(a, "notes.md");
 const notesB = path.join(b, "notes.md");
 await write(notesA, "shared course marker A\n");
@@ -59,12 +62,19 @@ const { practiceTools } = await import("../src/agent/tools/practice.ts");
 const { parseAgentSettingsBody } = await import("../src/server/settings-body.ts");
 const { sanitizeUserSettings } = await import("../src/core/settings.ts");
 const { expandFolder } = await import("../src/server/file-access.ts");
-const { AgentSection, composeAddFolder, composeRemoveFolder, composeFileRestriction, isFolderEntry } = await import("../components/settings/agent-section.tsx");
+const { AgentSection, composeAddFolder, composeRemoveFolder, composeFileRestriction, isFolderEntry } =
+	await import("../components/settings/agent-section.tsx");
 let policy: FileAccessPolicy = { restricted: false, folders: [] };
-beforeEach(() => { policy = { restricted: false, folders: [] }; setFileAccessPolicy(() => policy); });
+beforeEach(() => {
+	policy = { restricted: false, folders: [] };
+	setFileAccessPolicy(() => policy);
+});
 after(async () => {
 	setFileAccessPolicy(() => ({ restricted: false, folders: [] }));
-	for (const [key, value] of Object.entries(prior)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+	for (const [key, value] of Object.entries(prior)) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
 	await fs.rm(root, { recursive: true, force: true });
 });
 async function text(tool: AgentTool<any>, input: unknown): Promise<string> {
@@ -90,7 +100,10 @@ describe("optional folder policy (finishing lickbot #157)", () => {
 		await assert.rejects(lsTool.execute!("x", {}), /no accessible allowed folders/);
 		await assert.rejects(findTool.execute!("x", { pattern: "*" }), /no accessible allowed folders/);
 		await assert.rejects(grepTool.execute!("x", { pattern: "course" }), /no accessible allowed folders/);
-		await assert.rejects(walkFiles(a, () => assert.fail("must not walk")), boundary);
+		await assert.rejects(
+			walkFiles(a, () => assert.fail("must not walk")),
+			boundary,
+		);
 	});
 	it("explicit relative and tilde paths remain HOME-relative, never first-folder-relative", async () => {
 		policy = { restricted: true, folders: [a, b] };
@@ -190,9 +203,26 @@ describe("default multi-root discovery", () => {
 		t.mock.method(Date, "now", () => now);
 		const deadline = now + WALK_TIMEOUT_MS;
 		let first = 0;
-		await walkFiles(a, () => { first++; now = deadline + 1; return false; }, undefined, { policy: snapshot, deadline });
+		await walkFiles(
+			a,
+			() => {
+				first++;
+				now = deadline + 1;
+				return false;
+			},
+			undefined,
+			{ policy: snapshot, deadline },
+		);
 		let second = 0;
-		const result = await walkFiles(b, () => { second++; return false; }, undefined, { policy: snapshot, deadline });
+		const result = await walkFiles(
+			b,
+			() => {
+				second++;
+				return false;
+			},
+			undefined,
+			{ policy: snapshot, deadline },
+		);
 		assert.equal(first, 1);
 		assert.equal(second, 0);
 		assert.equal(result.timedOut, true);
@@ -204,7 +234,11 @@ describe("live policy and all learner-source surfaces", () => {
 		policy = { restricted: true, folders: [a] };
 		assert.match(await text(readTool, { path: notesA }), /marker A/);
 		let visits = 0;
-		await walkFiles(a, () => { visits++; policy = { restricted: true, folders: [b] }; return false; });
+		await walkFiles(a, () => {
+			visits++;
+			policy = { restricted: true, folders: [b] };
+			return false;
+		});
 		assert.ok(visits > 1);
 		await assert.rejects(readTool.execute!("x", { path: notesA }), boundary);
 		assert.match(await text(readTool, { path: notesB }), /marker B/);
@@ -215,8 +249,24 @@ describe("live policy and all learner-source surfaces", () => {
 		policy = { restricted: true, folders: [a] };
 		let snapshots = 0;
 		let jobs = 0;
-		const ctx = { chatId: "synthetic", chatStore: { getChat: () => null, saveImageSnapshot: () => { snapshots++; } } as unknown as ChatStore,
-			jobStore: { findJobByToolCallId: () => undefined, createJob: () => { jobs++; throw new Error("must not create a refused job"); } } as unknown as JobStore, spawn: () => {}, deliver: () => {} };
+		const ctx = {
+			chatId: "synthetic",
+			chatStore: {
+				getChat: () => null,
+				saveImageSnapshot: () => {
+					snapshots++;
+				},
+			} as unknown as ChatStore,
+			jobStore: {
+				findJobByToolCallId: () => undefined,
+				createJob: () => {
+					jobs++;
+					throw new Error("must not create a refused job");
+				},
+			} as unknown as JobStore,
+			spawn: () => {},
+			deliver: () => {},
+		};
 		for (const tools of [createProberTools(ctx), createTeacherTools(ctx), practiceTools({ ...ctx, jobs: ctx })]) {
 			await assert.rejects(tools.read!.execute!("x", { path: path.join(outside, "secret.txt") }), boundary);
 			await assert.rejects(tools.ls!.execute!("x", { path: outside }), boundary);
@@ -224,15 +274,31 @@ describe("live policy and all learner-source surfaces", () => {
 			await assert.rejects(tools.grep!.execute!("x", { path: outside, pattern: "x" }), boundary);
 			await assert.rejects(tools.pdf!.execute!("x", { path: path.join(outside, "sample.pdf"), question: "?" }), boundary);
 			if (tools.show_image) await assert.rejects(tools.show_image.execute!("x", { path: path.join(outside, "image.png") }), boundary);
-			if (tools.visual) await assert.rejects(tools.visual.execute!("x", { brief: "mark", image: path.join(outside, "image.png") }), boundary);
-			if (tools.visual) await assert.rejects(tools.visual.execute!("x", { brief: "mark", pdf: { path: path.join(outside, "sample.pdf"), page: 1 } }), boundary);
+			if (tools.visual)
+				await assert.rejects(tools.visual.execute!("x", { brief: "mark", image: path.join(outside, "image.png") }), boundary);
+			if (tools.visual)
+				await assert.rejects(
+					tools.visual.execute!("x", { brief: "mark", pdf: { path: path.join(outside, "sample.pdf"), page: 1 } }),
+					boundary,
+				);
 		}
 		const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
 		await assert.rejects(createReadTool(faux.getModel()).execute!("x", { path: path.join(outside, "image.png") }), boundary);
 		await assert.rejects(loadLearnerImage(path.join(outside, "image.png")), boundary);
 		await assert.rejects(createShowImageTool(ctx).execute!("x", { path: path.join(outside, "image.png") }), boundary);
 		let modelCalls = 0;
-		const result = await runPdfReaderAgent({ path: path.join(outside, "sample.pdf"), question: "?" }, { engine: { model: faux.getModel(), streamFn: (() => { modelCalls++; throw new Error("must not call"); }) as typeof faux.streamSimple } });
+		const result = await runPdfReaderAgent(
+			{ path: path.join(outside, "sample.pdf"), question: "?" },
+			{
+				engine: {
+					model: faux.getModel(),
+					streamFn: (() => {
+						modelCalls++;
+						throw new Error("must not call");
+					}) as typeof faux.streamSimple,
+				},
+			},
+		);
 		assert.match(result.brief, /^PDF failed: Access denied:/);
 		assert.equal(modelCalls, 0);
 		assert.equal(snapshots, 0);
@@ -246,7 +312,13 @@ describe("live policy and all learner-source surfaces", () => {
 		const { createJobRunner } = await import("../src/agent/subagents/runner.ts");
 		const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
 		let calls = 0;
-		const engine = { model: faux.getModel(), streamFn: (() => { calls++; throw new Error("must not call model"); }) as typeof faux.streamSimple };
+		const engine = {
+			model: faux.getModel(),
+			streamFn: (() => {
+				calls++;
+				throw new Error("must not call model");
+			}) as typeof faux.streamSimple,
+		};
 		const queued = [
 			{ kind: "pdf", input: { path: "StudyA/sample.pdf", question: "?" } },
 			{ kind: "visual", input: { image: "StudyA/image.png", brief: "mark" } },
@@ -257,7 +329,14 @@ describe("live policy and all learner-source surfaces", () => {
 			const chat = chatStore.createChat(`synthetic queued ${kind}`);
 			let spawned = 0;
 			let id = "";
-			const tools = jobTools({ chatId: chat.id, jobStore, spawn: (job) => { id = job.id; spawned++; } });
+			const tools = jobTools({
+				chatId: chat.id,
+				jobStore,
+				spawn: (job) => {
+					id = job.id;
+					spawned++;
+				},
+			});
 			await tools[kind]!.execute!("queued-call", input);
 			assert.equal(spawned, 1);
 			assert.deepEqual(jobStore.getJob(id)?.input, input);
@@ -288,17 +367,35 @@ describe("settings parsing and UI", () => {
 		const parsed = parseAgentSettingsBody({ fileAccess: { restricted: true, folders: [" ~/Study ", a, "~/Study"] } });
 		assert.ok(parsed.ok);
 		assert.deepEqual(parsed.settings.fileAccess, { restricted: true, folders: ["~/Study", a] });
-		assert.deepEqual(parseAgentSettingsBody({ fileAccess: { folders: [a] } }), { ok: true, settings: { fileAccess: { restricted: false, folders: [a] } } });
-		for (const bad of [null, [], "on", { restricted: "yes" }, { folders: "~/Study" }, { folders: ["Study"] }, { folders: [3] }, { restricted: true, folders: [a, "bad"] }, { restrictd: true }]) {
+		assert.deepEqual(parseAgentSettingsBody({ fileAccess: { folders: [a] } }), {
+			ok: true,
+			settings: { fileAccess: { restricted: false, folders: [a] } },
+		});
+		for (const bad of [
+			null,
+			[],
+			"on",
+			{ restricted: "yes" },
+			{ folders: "~/Study" },
+			{ folders: ["Study"] },
+			{ folders: [3] },
+			{ restricted: true, folders: [a, "bad"] },
+			{ restrictd: true },
+		]) {
 			assert.equal(parseAgentSettingsBody({ fileAccess: bad }).ok, false);
-			assert.deepEqual(sanitizeUserSettings({ version: 1, agent: { fileAccess: bad } })?.agent?.fileAccess, { restricted: true, folders: [] });
+			assert.deepEqual(sanitizeUserSettings({ version: 1, agent: { fileAccess: bad } })?.agent?.fileAccess, {
+				restricted: true,
+				folders: [],
+			});
 		}
 		assert.equal(expandFolder("~", home), home);
 		assert.equal(expandFolder("~/StudyA", home), a);
 		assert.throws(() => expandFolder("relative"), /Invalid file-access/);
 	});
 	it("UI composition preserves the switch, saved roots and unrelated agent preferences", () => {
-		assert.ok(isFolderEntry("~/Study")); assert.ok(isFolderEntry("C:\\Users\\learner")); assert.ok(!isFolderEntry("relative"));
+		assert.ok(isFolderEntry("~/Study"));
+		assert.ok(isFolderEntry("C:\\Users\\learner"));
+		assert.ok(!isFolderEntry("relative"));
 		const one = composeAddFolder({ tools: { pdf: false }, graphTools: { enabled: false } }, " ~/Study ");
 		assert.deepEqual(one.fileAccess, { restricted: false, folders: ["~/Study"] });
 		const on = composeFileRestriction(one, true);
@@ -311,7 +408,19 @@ describe("settings parsing and UI", () => {
 		assert.deepEqual(composeFileRestriction(on, false).fileAccess, { restricted: false, folders: ["~/Study"] });
 	});
 	it("SSR makes OFF, empty ON, editable folders and fail-closed errors explicit", () => {
-		const render = (agent?: Parameters<typeof AgentSection>[0]["agent"], fileAccessError?: string) => renderToStaticMarkup(React.createElement(AgentSection, { agent, fileAccessError, models: undefined, graph: undefined, compaction: undefined, onSectionChange: () => true, onModelsChange: () => {}, onCompactionChange: () => true }));
+		const render = (agent?: Parameters<typeof AgentSection>[0]["agent"], fileAccessError?: string) =>
+			renderToStaticMarkup(
+				React.createElement(AgentSection, {
+					agent,
+					fileAccessError,
+					models: undefined,
+					graph: undefined,
+					compaction: undefined,
+					onSectionChange: () => true,
+					onModelsChange: () => {},
+					onCompactionChange: () => true,
+				}),
+			);
 		const off = render();
 		assert.match(off, /Broad local source access/);
 		assert.match(off, /aria-checked="false"[^>]*aria-label="Restrict to listed folders"/);

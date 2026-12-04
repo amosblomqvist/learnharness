@@ -88,8 +88,7 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 	// Legacy records kept completed workers running until delivery. A saved
 	// result without a live loop is pending session data, not computing work;
 	// deletion must not depend on a prior recovery poll to recognize it.
-	const runningJobs = stores.jobStore.listJobs(chatId).filter((job) =>
-		job.status === "running" && (!job.result || isJobLive(job.id)));
+	const runningJobs = stores.jobStore.listJobs(chatId).filter((job) => job.status === "running" && (!job.result || isJobLive(job.id)));
 	if (runningJobs.length > 0) {
 		return {
 			ok: false,
@@ -137,8 +136,9 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
  * (409, nothing is touched); the sessions' own extraction runs are
  * true-cancelled and awaited, a timeout is a retryable 503. The caller
  * re-checks synchronously before its own sync block. */
-export async function settleChatsForDeletion(chatIds: readonly string[]):
-	Promise<{ chatId: string; failure: Exclude<ChatDeleteOutcome, { ok: true } | { status: 404 }> } | null> {
+export async function settleChatsForDeletion(
+	chatIds: readonly string[],
+): Promise<{ chatId: string; failure: Exclude<ChatDeleteOutcome, { ok: true } | { status: 404 }> } | null> {
 	for (const chatId of chatIds) {
 		const blocker = runningWorkBlocker(chatId);
 		if (blocker) return { chatId, failure: blocker };
@@ -149,7 +149,15 @@ export async function settleChatsForDeletion(chatIds: readonly string[]):
 	const deadline = Date.now() + WIND_DOWN_TIMEOUT_MS;
 	for (let chatId = winding(); chatId !== undefined; chatId = winding()) {
 		if (Date.now() > deadline) {
-			return { chatId, failure: { ok: false, status: 503, code: "extraction_winding_down", error: "The session's extraction is still winding down — try again in a moment" } };
+			return {
+				chatId,
+				failure: {
+					ok: false,
+					status: 503,
+					code: "extraction_winding_down",
+					error: "The session's extraction is still winding down — try again in a moment",
+				},
+			};
 		}
 		await new Promise((resolve) => setTimeout(resolve, WIND_DOWN_POLL_MS));
 	}
@@ -162,7 +170,13 @@ export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome,
 	if (!stores.chatStore.getChat(chatId)) return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	const blocker = runningWorkBlocker(chatId);
 	if (blocker) return blocker;
-	if (extractionStatuses().some((run) => run.chatId === chatId)) return { ok: false, status: 503, code: "extraction_winding_down", error: "The session's extraction is still winding down — try again in a moment" };
+	if (extractionStatuses().some((run) => run.chatId === chatId))
+		return {
+			ok: false,
+			status: 503,
+			code: "extraction_winding_down",
+			error: "The session's extraction is still winding down — try again in a moment",
+		};
 	finishChatRecordDeletion(chatId);
 	// ChatStore can swallow unlink failures. Do not tell source deletion to
 	// discard placement/folders while the conversation still exists.

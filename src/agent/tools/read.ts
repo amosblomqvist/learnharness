@@ -98,8 +98,7 @@ function readTextSlice(text: string, offset: number | undefined, limit: number |
 		return selected.join("\n");
 	}
 	const endLineDisplay = startLine + selected.length;
-	const reason =
-		truncatedBy === "lines" ? `${MAX_LINES} line limit` : `${formatSize(MAX_BYTES)} limit`;
+	const reason = truncatedBy === "lines" ? `${MAX_LINES} line limit` : `${formatSize(MAX_BYTES)} limit`;
 	return `${selected.join("\n")}\n\n[Showing lines ${startLine + 1}-${endLineDisplay} of ${totalLines} (${reason}). Use offset=${endLineDisplay + 1} to continue.]`;
 }
 

@@ -4,8 +4,13 @@ import { sideThreadReducer as reduce, type SideThreadState } from "../components
 import type { SideChatThread } from "../src/core/contracts/chat.ts";
 
 const anchor = { kind: "composer" as const };
-const thread: SideChatThread = { id: "side_lesson", anchor: { messageId: "lesson", partId: "lesson-t0", blockIndex: 0, blockText: "Explanation" },
-	open: true, createdAt: "2026-11-05T00:00:00Z", messages: [{ id: "ask", role: "user", text: "Why?", at: "2026-11-05T00:00:01Z" }] };
+const thread: SideChatThread = {
+	id: "side_lesson",
+	anchor: { messageId: "lesson", partId: "lesson-t0", blockIndex: 0, blockText: "Explanation" },
+	open: true,
+	createdAt: "2026-11-05T00:00:00Z",
+	messages: [{ id: "ask", role: "user", text: "Why?", at: "2026-11-05T00:00:01Z" }],
+};
 const open = (): SideThreadState => reduce(null, { type: "open", segmentId: "lesson", anchor, thread })!;
 
 describe("one durable side companion", () => {
@@ -14,7 +19,12 @@ describe("one durable side companion", () => {
 		assert.equal(first.threadId, "side_lesson");
 		assert.equal(first.messages.length, 1);
 		const docked = reduce(first, { type: "mode", mode: "panel" });
-		const quoted = reduce(docked, { type: "open", segmentId: "lesson", anchor, passage: { text: "Selected words", sourceMessageId: "lesson" } })!;
+		const quoted = reduce(docked, {
+			type: "open",
+			segmentId: "lesson",
+			anchor,
+			passage: { text: "Selected words", sourceMessageId: "lesson" },
+		})!;
 		assert.equal(quoted.threadId, first.threadId);
 		assert.equal(quoted.mode, "panel");
 		assert.equal(quoted.messages, first.messages);
@@ -32,7 +42,9 @@ describe("one durable side companion", () => {
 	it("keeps docking when switching to the current step, with separate histories", () => {
 		const docked = reduce(open(), { type: "mode", mode: "panel" });
 		const next = reduce(docked, { type: "open", segmentId: "next", anchor })!;
-		assert.equal(next.mode, "panel"); assert.equal(next.threadId, "side_next"); assert.deepEqual(next.messages, []);
+		assert.equal(next.mode, "panel");
+		assert.equal(next.threadId, "side_next");
+		assert.deepEqual(next.messages, []);
 		assert.equal(docked?.messages, thread.messages);
 	});
 	it("uses replacement text snapshots, not appended duplicate deltas", () => {
@@ -58,9 +70,19 @@ describe("one durable side companion", () => {
 		assert.equal(state?.mode, "popover");
 	});
 	it("does not let an obsolete cutoff hide new answers in an older thread", () => {
-		const updated = { ...thread, contextSnapshot: thread.messages, messages: [...thread.messages, {
-			id: "reply", role: "assistant" as const, text: "A late answer.", at: "2026-11-05T00:00:02Z",
-		}] };
+		const updated = {
+			...thread,
+			contextSnapshot: thread.messages,
+			messages: [
+				...thread.messages,
+				{
+					id: "reply",
+					role: "assistant" as const,
+					text: "A late answer.",
+					at: "2026-11-05T00:00:02Z",
+				},
+			],
+		};
 		const state = reduce(open(), { type: "done", thread: updated })!;
 		assert.equal(state.messages.length, 2);
 		assert.equal(state.answering, false);

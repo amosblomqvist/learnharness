@@ -102,9 +102,21 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 
-	const send = useCallback((input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void) => model.send(input, onAccepted, questionKey, onDeliverySettled), [model]);
+	const send = useCallback(
+		(input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void) =>
+			model.send(input, onAccepted, questionKey, onDeliverySettled),
+		[model],
+	);
 	const continueIfOwed = useCallback((record: readonly LhMessage[]) => void model.continueIfOwed(record), [model]);
-	const steer = useCallback((text: string, images?: import("@/src/core").PluginSubmissionContent["images"], onAccepted?: () => void, onDeliverySettled?: () => void) => model.steer(text, images, onAccepted, onDeliverySettled), [model]);
+	const steer = useCallback(
+		(
+			text: string,
+			images?: import("@/src/core").PluginSubmissionContent["images"],
+			onAccepted?: () => void,
+			onDeliverySettled?: () => void,
+		) => model.steer(text, images, onAccepted, onDeliverySettled),
+		[model],
+	);
 	const submitAnswer = useCallback(
 		(tool: string, toolCallId: string, output: QuestionAnswerData, questionKey?: string) =>
 			void model.submitAnswer(tool, toolCallId, output, questionKey),
@@ -114,19 +126,37 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		(toolCallId: string, answer: QuestionAnswerData, questionKey?: string) => void model.dismissQuestion(toolCallId, answer, questionKey),
 		[model],
 	);
-	const dismissProblem = useCallback(
-		(problemCallId: string) => void model.dismissProblem(problemCallId),
+	const dismissProblem = useCallback((problemCallId: string) => void model.dismissProblem(problemCallId), [model]);
+	const questionDraft = useCallback((questionKey: string) => model.questionDraft(questionKey), [model]);
+	const saveQuestionDraft = useCallback(
+		(questionKey: string, draft: Parameters<SessionModel["saveQuestionDraft"]>[1]) => model.saveQuestionDraft(questionKey, draft),
 		[model],
 	);
-	const questionDraft = useCallback((questionKey: string) => model.questionDraft(questionKey), [model]);
-	const saveQuestionDraft = useCallback((questionKey: string, draft: Parameters<SessionModel["saveQuestionDraft"]>[1]) => model.saveQuestionDraft(questionKey, draft), [model]);
-	const setMessages = useCallback((record: LhMessage[], turnError?: string, availability?: Parameters<SessionModel["setMessages"]>[2], problemAvailability?: Parameters<SessionModel["setMessages"]>[3]) => model.setMessages(record, turnError, availability, problemAvailability), [model]);
+	const setMessages = useCallback(
+		(
+			record: LhMessage[],
+			turnError?: string,
+			availability?: Parameters<SessionModel["setMessages"]>[2],
+			problemAvailability?: Parameters<SessionModel["setMessages"]>[3],
+		) => model.setMessages(record, turnError, availability, problemAvailability),
+		[model],
+	);
 	const reconcile = useCallback(() => model.reconcile(), [model]);
 	const readRecord = useCallback((options?: Parameters<SessionModel["readRecord"]>[0]) => model.readRecord(options), [model]);
 	const readStats = useCallback((signal?: AbortSignal) => model.readStats(signal), [model]);
-	const pluginProblemDraft = useCallback((snapshot: Parameters<SessionModel["pluginProblemDraft"]>[0]) => model.pluginProblemDraft(snapshot), [model]);
-	const pluginQuestionDraft = useCallback((snapshot: Parameters<SessionModel["pluginQuestionDraft"]>[0]) => model.pluginQuestionDraft(snapshot), [model]);
-	const dismissPluginQuestion = useCallback((occurrence: Parameters<SessionModel["dismissPluginQuestion"]>[0], questionId?: string) => model.dismissPluginQuestion(occurrence, questionId), [model]);
+	const pluginProblemDraft = useCallback(
+		(snapshot: Parameters<SessionModel["pluginProblemDraft"]>[0]) => model.pluginProblemDraft(snapshot),
+		[model],
+	);
+	const pluginQuestionDraft = useCallback(
+		(snapshot: Parameters<SessionModel["pluginQuestionDraft"]>[0]) => model.pluginQuestionDraft(snapshot),
+		[model],
+	);
+	const dismissPluginQuestion = useCallback(
+		(occurrence: Parameters<SessionModel["dismissPluginQuestion"]>[0], questionId?: string) =>
+			model.dismissPluginQuestion(occurrence, questionId),
+		[model],
+	);
 	const adoptRecord = useCallback((record: LhMessage[]) => model.adoptRecord(record), [model]);
 	const stop = useCallback(() => model.stop(), [model]);
 	const clearError = useCallback(() => model.clearError(), [model]);

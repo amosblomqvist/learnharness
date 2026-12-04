@@ -9,13 +9,23 @@ import { tinyPdf } from "./helpers/tiny-pdf.ts";
 function deferred<T>() {
 	let resolve!: (value: T | PromiseLike<T>) => void;
 	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+	const promise = new Promise<T>((yes, no) => {
+		resolve = yes;
+		reject = no;
+	});
 	return { promise, resolve, reject };
 }
 
 function observed(promise: Promise<unknown>) {
 	let settled = false;
-	void promise.then(() => { settled = true; }, () => { settled = true; });
+	void promise.then(
+		() => {
+			settled = true;
+		},
+		() => {
+			settled = true;
+		},
+	);
 	return () => settled;
 }
 
@@ -29,7 +39,11 @@ function fakeDoc(getPage: (n: number) => Promise<PDFPageProxy>, numPages = 2): P
 }
 
 function emptyPage(number: number): PDFPageProxy {
-	return { pageNumber: number, getTextContent: async () => ({ items: [] }), getOperatorList: async () => ({ fnArray: [] }) } as unknown as PDFPageProxy;
+	return {
+		pageNumber: number,
+		getTextContent: async () => ({ items: [] }),
+		getOperatorList: async () => ({ fnArray: [] }),
+	} as unknown as PDFPageProxy;
 }
 
 function assertNoListener(signal: AbortSignal) {
@@ -52,7 +66,10 @@ describe("native PDF opening cancellation", () => {
 				controller.abort(reason);
 			};
 			return {
-				promise: task.promise.then((doc) => { ready = true; return doc; }),
+				promise: task.promise.then((doc) => {
+					ready = true;
+					return doc;
+				}),
 				destroy: async () => {
 					destroys++;
 					await task.destroy();
@@ -71,7 +88,10 @@ describe("native PDF opening cancellation", () => {
 describe("PDF conversion cooperative cancellation", () => {
 	it("pre-aborted calls preserve the exact reason and never invoke the loader", async () => {
 		let opens = 0;
-		const convert = createPdfConverter(() => { opens++; throw new Error("must not open"); });
+		const convert = createPdfConverter(() => {
+			opens++;
+			throw new Error("must not open");
+		});
 		const controller = new AbortController();
 		const reason = { cancelled: "before open" };
 		controller.abort(reason);
@@ -84,7 +104,10 @@ describe("PDF conversion cooperative cancellation", () => {
 		const length = bytes.byteLength;
 		const defaultAbort = new AbortController();
 		defaultAbort.abort();
-		await assert.rejects(convertPdf(bytes, 1000, { signal: defaultAbort.signal }), (error) => error === defaultAbort.signal.reason && error instanceof Error && error.name === "AbortError");
+		await assert.rejects(
+			convertPdf(bytes, 1000, { signal: defaultAbort.signal }),
+			(error) => error === defaultAbort.signal.reason && error instanceof Error && error.name === "AbortError",
+		);
 		assert.equal(bytes.byteLength, length);
 	});
 
@@ -93,7 +116,14 @@ describe("PDF conversion cooperative cancellation", () => {
 		const destroying = deferred<void>();
 		const destroyStarted = deferred<void>();
 		let destroys = 0;
-		const task = { promise: loading.promise, destroy: () => { destroys++; destroyStarted.resolve(); return destroying.promise; } };
+		const task = {
+			promise: loading.promise,
+			destroy: () => {
+				destroys++;
+				destroyStarted.resolve();
+				return destroying.promise;
+			},
+		};
 		const loader = deferred<typeof task>();
 		const convert = createPdfConverter(() => loader.promise);
 		const controller = new AbortController();
@@ -121,11 +151,14 @@ describe("PDF conversion cooperative cancellation", () => {
 		const destroyStarted = deferred<void>();
 		const controller = new AbortController();
 		let destroys = 0;
-		const convert = createPdfConverter(() => ({ promise: loading.promise, destroy: () => {
-			destroys++;
-			destroyStarted.resolve();
-			return destroying.promise;
-		} }));
+		const convert = createPdfConverter(() => ({
+			promise: loading.promise,
+			destroy: () => {
+				destroys++;
+				destroyStarted.resolve();
+				return destroying.promise;
+			},
+		}));
 		const result = convert(new Uint8Array(), 1000, { signal: controller.signal });
 		const settled = observed(result);
 		await flush();
@@ -145,15 +178,22 @@ describe("PDF conversion cooperative cancellation", () => {
 		const destroyStarted = deferred<void>();
 		const controller = new AbortController();
 		let destroys = 0;
-		const convert = createPdfConverter(() => ({ promise: loading.promise, destroy: async () => {
-			destroys++;
-			destroyStarted.resolve();
-		} }));
+		const convert = createPdfConverter(() => ({
+			promise: loading.promise,
+			destroy: async () => {
+				destroys++;
+				destroyStarted.resolve();
+			},
+		}));
 		const result = convert(new Uint8Array(), 1000, { signal: controller.signal });
 		observed(result);
 		await flush();
 		controller.abort();
-		loading.resolve(fakeDoc(async () => { assert.fail("must not read a page after abort"); }));
+		loading.resolve(
+			fakeDoc(async () => {
+				assert.fail("must not read a page after abort");
+			}),
+		);
 		await destroyStarted.promise;
 		await assert.rejects(result, (error) => error === controller.signal.reason);
 		assert.equal(destroys, 1);
@@ -165,11 +205,14 @@ describe("PDF conversion cooperative cancellation", () => {
 		const destroyStarted = deferred<void>();
 		const controller = new AbortController();
 		let destroys = 0;
-		const convert = createPdfConverter(() => ({ promise: Promise.reject(new Error("invalid PDF")), destroy: () => {
-			destroys++;
-			destroyStarted.resolve();
-			return destroying.promise;
-		} }));
+		const convert = createPdfConverter(() => ({
+			promise: Promise.reject(new Error("invalid PDF")),
+			destroy: () => {
+				destroys++;
+				destroyStarted.resolve();
+				return destroying.promise;
+			},
+		}));
 		const result = convert(new Uint8Array(), 1000, { signal: controller.signal });
 		const settled = observed(result);
 		await destroyStarted.promise;
@@ -190,16 +233,26 @@ describe("PDF conversion cooperative cancellation", () => {
 		let operators = 0;
 		const doc = fakeDoc(async (number) => {
 			requested.push(number);
-			return { pageNumber: number,
-				getTextContent: () => { textStarted.resolve(); return text.promise; },
-				getOperatorList: async () => { operators++; return { fnArray: [] }; },
+			return {
+				pageNumber: number,
+				getTextContent: () => {
+					textStarted.resolve();
+					return text.promise;
+				},
+				getOperatorList: async () => {
+					operators++;
+					return { fnArray: [] };
+				},
 			} as unknown as PDFPageProxy;
 		});
-		const convert = createPdfConverter(() => ({ promise: Promise.resolve(doc), destroy: () => {
-			destroys++;
-			destroyStarted.resolve();
-			return destroying.promise;
-		} }));
+		const convert = createPdfConverter(() => ({
+			promise: Promise.resolve(doc),
+			destroy: () => {
+				destroys++;
+				destroyStarted.resolve();
+				return destroying.promise;
+			},
+		}));
 		const controller = new AbortController();
 		const result = convert(new Uint8Array(), 1000, { signal: controller.signal });
 		const settled = observed(result);
@@ -224,8 +277,17 @@ describe("PDF conversion cooperative cancellation", () => {
 		let destroys = 0;
 		let pages = 0;
 		const convert = createPdfConverter(() => ({
-			promise: Promise.resolve(fakeDoc(async () => { pages++; return emptyPage(1); }, 1001)),
-			destroy: () => { destroys++; destroyStarted.resolve(); return destroying.promise; },
+			promise: Promise.resolve(
+				fakeDoc(async () => {
+					pages++;
+					return emptyPage(1);
+				}, 1001),
+			),
+			destroy: () => {
+				destroys++;
+				destroyStarted.resolve();
+				return destroying.promise;
+			},
 		}));
 		const result = convert(new Uint8Array(), 1000, { signal: controller.signal });
 		const settled = observed(result);
@@ -243,7 +305,12 @@ describe("PDF conversion cooperative cancellation", () => {
 	it("never relabels an AbortError as unreadable, including without a signal", async () => {
 		const reason = new DOMException("parser abort", "AbortError");
 		let destroys = 0;
-		const convert = createPdfConverter(() => ({ promise: Promise.reject(reason), destroy: async () => { destroys++; } }));
+		const convert = createPdfConverter(() => ({
+			promise: Promise.reject(reason),
+			destroy: async () => {
+				destroys++;
+			},
+		}));
 		await assert.rejects(convert(new Uint8Array(), 1000), (error) => error === reason);
 		assert.equal(destroys, 1);
 	});
@@ -252,8 +319,14 @@ describe("PDF conversion cooperative cancellation", () => {
 		const controller = new AbortController();
 		let destroys = 0;
 		const convert = createPdfConverter(() => ({
-			promise: Promise.resolve(fakeDoc(async () => { throw new Error("page unavailable"); })),
-			destroy: async () => { destroys++; },
+			promise: Promise.resolve(
+				fakeDoc(async () => {
+					throw new Error("page unavailable");
+				}),
+			),
+			destroy: async () => {
+				destroys++;
+			},
 		}));
 		assert.deepEqual(await convert(new Uint8Array(), 1000, { signal: controller.signal }), { kind: "unreadable" });
 		assert.equal(destroys, 1);
@@ -264,7 +337,12 @@ describe("PDF conversion cooperative cancellation", () => {
 		for (const maxPages of [1, 2]) {
 			const controller = new AbortController();
 			let destroys = 0;
-			const convert = createPdfConverter(() => ({ promise: Promise.resolve(fakeDoc(async (n) => emptyPage(n))), destroy: async () => { destroys++; } }));
+			const convert = createPdfConverter(() => ({
+				promise: Promise.resolve(fakeDoc(async (n) => emptyPage(n))),
+				destroy: async () => {
+					destroys++;
+				},
+			}));
 			const result = await convert(new Uint8Array(), maxPages, { signal: controller.signal });
 			assert.equal(result.kind, maxPages === 1 ? "too-long" : "converted");
 			assert.equal(destroys, 1);
@@ -274,11 +352,14 @@ describe("PDF conversion cooperative cancellation", () => {
 		}
 		const bytes = tinyPdf([{ runs: [{ text: "Existing notes import", x: 72, y: 700 }] }, { image: true }, {}]);
 		const result = await convertPdf(bytes.slice(), 1000);
-		assert.deepEqual(result, { kind: "converted", pages: [
-			{ kind: "text", number: 1, markdown: "Existing notes import" },
-			{ kind: "image-only", number: 2 },
-			{ kind: "empty", number: 3 },
-		] });
+		assert.deepEqual(result, {
+			kind: "converted",
+			pages: [
+				{ kind: "text", number: 1, markdown: "Existing notes import" },
+				{ kind: "image-only", number: 2 },
+				{ kind: "empty", number: 3 },
+			],
+		});
 		const controller = new AbortController();
 		assert.deepEqual(await convertPdf(bytes.slice(), 1000, { signal: controller.signal }), result);
 		assertNoListener(controller.signal);
@@ -291,7 +372,11 @@ describe("documentToMarkdown cancellation checkpoints", () => {
 	it("does not access a pre-aborted document", async () => {
 		const controller = new AbortController();
 		controller.abort();
-		const doc = new Proxy({} as PDFDocumentProxy, { get() { assert.fail("must not access document"); } });
+		const doc = new Proxy({} as PDFDocumentProxy, {
+			get() {
+				assert.fail("must not access document");
+			},
+		});
 		await assert.rejects(documentToMarkdown(doc, undefined, controller.signal), (error) => error === controller.signal.reason);
 	});
 
@@ -300,17 +385,25 @@ describe("documentToMarkdown cancellation checkpoints", () => {
 		const page = deferred<PDFPageProxy>();
 		const started = deferred<void>();
 		const requested: number[] = [];
-		const doc = fakeDoc((n) => { requested.push(n); started.resolve(); return page.promise; });
+		const doc = fakeDoc((n) => {
+			requested.push(n);
+			started.resolve();
+			return page.promise;
+		});
 		const result = documentToMarkdown(doc, undefined, controller.signal);
 		const settled = observed(result);
 		await started.promise;
 		controller.abort("stop pages");
 		await flush();
 		assert.equal(settled(), false);
-		page.resolve(new Proxy({} as PDFPageProxy, { get(_target, key) {
-			if (key === "then") return undefined; // Promise resolution probes thenables.
-			assert.fail("must not access aborted page");
-		} }));
+		page.resolve(
+			new Proxy({} as PDFPageProxy, {
+				get(_target, key) {
+					if (key === "then") return undefined; // Promise resolution probes thenables.
+					assert.fail("must not access aborted page");
+				},
+			}),
+		);
 		await assert.rejects(result, (error) => error === "stop pages");
 		assert.deepEqual(requested, [1]);
 	});
@@ -320,7 +413,13 @@ describe("documentToMarkdown cancellation checkpoints", () => {
 		const requested: number[] = [];
 		const doc = fakeDoc(async (n) => {
 			requested.push(n);
-			return { pageNumber: n, getTextContent: async () => { controller.abort(); return { items: [] }; } } as unknown as PDFPageProxy;
+			return {
+				pageNumber: n,
+				getTextContent: async () => {
+					controller.abort();
+					return { items: [] };
+				},
+			} as unknown as PDFPageProxy;
 		});
 		await assert.rejects(documentToMarkdown(doc, undefined, controller.signal), (error) => error === controller.signal.reason);
 		assert.deepEqual(requested, [1]);
@@ -331,11 +430,18 @@ describe("documentToMarkdown cancellation checkpoints", () => {
 		const operators = deferred<Awaited<ReturnType<PDFPageProxy["getOperatorList"]>>>();
 		const started = deferred<void>();
 		const requested: number[] = [];
-		const doc = fakeDoc(async (n) => ({
-			pageNumber: n,
-			getTextContent: async () => ({ items: [] }),
-			getOperatorList: () => { requested.push(n); started.resolve(); return operators.promise; },
-		}) as unknown as PDFPageProxy);
+		const doc = fakeDoc(
+			async (n) =>
+				({
+					pageNumber: n,
+					getTextContent: async () => ({ items: [] }),
+					getOperatorList: () => {
+						requested.push(n);
+						started.resolve();
+						return operators.promise;
+					},
+				}) as unknown as PDFPageProxy,
+		);
 		const result = documentToMarkdown(doc, undefined, controller.signal);
 		const settled = observed(result);
 		await started.promise;

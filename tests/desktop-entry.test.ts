@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +24,9 @@ const posixOnly = { skip: process.platform === "win32" && "POSIX filesystem sema
 const oldPath = "/home/u/.local/bin/LearnHarness-0.6.1-x86_64.AppImage";
 const newPath = "/home/u/.local/bin/LearnHarness-0.7.0-x86_64.AppImage";
 const roots: string[] = [];
-after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
+after(() => {
+	for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
 
 function applications(files: Record<string, string>) {
 	const root = mkdtempSync(join(tmpdir(), "lh-desktop-entry-"));
@@ -42,19 +55,22 @@ it("repoints Exec and TryExec at the renamed AppImage and leaves every other lin
 	chmodSync(join(dir, "learnharness.desktop"), 0o640);
 
 	assert.deepEqual(repointDesktopEntries({ dir, oldPath, newPath }), { rewritten: [join(dir, "learnharness.desktop")], failed: [] });
-	assert.equal(readFileSync(join(dir, "learnharness.desktop"), "utf8"), [
-		"[Desktop Entry]",
-		"Name=LearnHarness",
-		`Comment=Installed from ${oldPath}`,
-		`Exec="${newPath}" --no-sandbox %U`,
-		`TryExec = ${newPath}`,
-		"Icon=learnharness-0.6.1-x86_64",
-		"X-AppImage-Version=0.6.1",
-		"",
-		"[Desktop Action new]",
-		`Exec=${newPath} --new-window`,
-		"",
-	].join("\n"));
+	assert.equal(
+		readFileSync(join(dir, "learnharness.desktop"), "utf8"),
+		[
+			"[Desktop Entry]",
+			"Name=LearnHarness",
+			`Comment=Installed from ${oldPath}`,
+			`Exec="${newPath}" --no-sandbox %U`,
+			`TryExec = ${newPath}`,
+			"Icon=learnharness-0.6.1-x86_64",
+			"X-AppImage-Version=0.6.1",
+			"",
+			"[Desktop Action new]",
+			`Exec=${newPath} --new-window`,
+			"",
+		].join("\n"),
+	);
 	if (process.platform !== "win32") assert.equal(statSync(join(dir, "learnharness.desktop")).mode & 0o777, 0o640);
 	assert.deepEqual(readdirSync(dir), ["learnharness.desktop"], "no temp file left behind");
 });
@@ -108,7 +124,10 @@ it("preserves CRLF, spacing, quotes, exact arguments and missing final newline",
 	const text = `[Desktop Entry]\r\nExec =  "${old}" --file "${old}" %U\r\nTryExec = ${old}`;
 	const dir = applications({ "entry.desktop": text });
 	assert.deepEqual(repointDesktopEntries({ dir, oldPath: old, newPath: next }).rewritten, [join(dir, "entry.desktop")]);
-	assert.equal(readFileSync(join(dir, "entry.desktop"), "utf8"), `[Desktop Entry]\r\nExec =  "${next}" --file "${old}" %U\r\nTryExec = ${next}`);
+	assert.equal(
+		readFileSync(join(dir, "entry.desktop"), "utf8"),
+		`[Desktop Entry]\r\nExec =  "${next}" --file "${old}" %U\r\nTryExec = ${next}`,
+	);
 });
 
 it("leaves unsupported escaped paths and invalid UTF-8 untouched", () => {
@@ -130,7 +149,9 @@ it("preserves permissions even under a restrictive umask", posixOnly, () => {
 	try {
 		assert.deepEqual(repointDesktopEntries({ dir, oldPath, newPath }).rewritten, [file]);
 		assert.equal(statSync(file).mode & 0o777, 0o754);
-	} finally { process.umask(previous); }
+	} finally {
+		process.umask(previous);
+	}
 });
 
 it("a preexisting temporary is left intact if exclusive creation fails", (t) => {
@@ -138,13 +159,17 @@ it("a preexisting temporary is left intact if exclusive creation fails", (t) => 
 	const dir = applications({ "entry.desktop": text });
 	const open = fs.openSync;
 	let temporary: string | undefined;
-	t.mock.method(fs, "openSync", (file: Parameters<typeof open>[0], flags: Parameters<typeof open>[1], mode?: Parameters<typeof open>[2]) => {
-		if (flags === "wx") {
-			temporary = String(file);
-			writeFileSync(temporary, "unrelated temporary", { flag: "w" });
-		}
-		return open(file, flags, mode);
-	});
+	t.mock.method(
+		fs,
+		"openSync",
+		(file: Parameters<typeof open>[0], flags: Parameters<typeof open>[1], mode?: Parameters<typeof open>[2]) => {
+			if (flags === "wx") {
+				temporary = String(file);
+				writeFileSync(temporary, "unrelated temporary", { flag: "w" });
+			}
+			return open(file, flags, mode);
+		},
+	);
 	const result = repointDesktopEntries({ dir, oldPath, newPath });
 	assert.deepEqual(result.rewritten, []);
 	assert.equal(result.failed.length, 1);
@@ -213,17 +238,24 @@ it("a failed atomic rename preserves the entry and does not stop other repairs",
 	assert.deepEqual(readdirSync(dir).sort(), ["a-locked.desktop", "other.desktop"]);
 });
 
-it("an unreadable entry is reported and does not stop the others from being repointed", { skip: (process.platform === "win32" || process.getuid?.() === 0) && "requires POSIX unprivileged user" }, () => {
-	const entry = `[Desktop Entry]\nExec=${oldPath}\n`;
-	const dir = applications({ "a-locked.desktop": entry, "learnharness.desktop": entry });
-	chmodSync(join(dir, "a-locked.desktop"), 0o000);
+it(
+	"an unreadable entry is reported and does not stop the others from being repointed",
+	{ skip: (process.platform === "win32" || process.getuid?.() === 0) && "requires POSIX unprivileged user" },
+	() => {
+		const entry = `[Desktop Entry]\nExec=${oldPath}\n`;
+		const dir = applications({ "a-locked.desktop": entry, "learnharness.desktop": entry });
+		chmodSync(join(dir, "a-locked.desktop"), 0o000);
 
-	const result = repointDesktopEntries({ dir, oldPath, newPath });
-	assert.deepEqual(result.rewritten, [join(dir, "learnharness.desktop")]);
-	assert.deepEqual(result.failed, [`${join(dir, "a-locked.desktop")} (EACCES)`]);
-	assert.equal(readFileSync(join(dir, "learnharness.desktop"), "utf8"), `[Desktop Entry]\nExec=${newPath}\n`);
-});
+		const result = repointDesktopEntries({ dir, oldPath, newPath });
+		assert.deepEqual(result.rewritten, [join(dir, "learnharness.desktop")]);
+		assert.deepEqual(result.failed, [`${join(dir, "a-locked.desktop")} (EACCES)`]);
+		assert.equal(readFileSync(join(dir, "learnharness.desktop"), "utf8"), `[Desktop Entry]\nExec=${newPath}\n`);
+	},
+);
 
 it("returns nothing when the applications directory does not exist", () => {
-	assert.deepEqual(repointDesktopEntries({ dir: join(tmpdir(), "lh-desktop-entry-missing", "applications"), oldPath, newPath }), { rewritten: [], failed: [] });
+	assert.deepEqual(repointDesktopEntries({ dir: join(tmpdir(), "lh-desktop-entry-missing", "applications"), oldPath, newPath }), {
+		rewritten: [],
+		failed: [],
+	});
 });

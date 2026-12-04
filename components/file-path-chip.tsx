@@ -1,15 +1,5 @@
 import React, { Fragment } from "react";
-import {
-	File,
-	FileArchive,
-	FileAudio,
-	FileCode,
-	FileImage,
-	FileSpreadsheet,
-	FileText,
-	FileVideo,
-	Folder,
-} from "lucide-react";
+import { File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Folder } from "lucide-react";
 import { filePathLabel, isDirectoryReference, parseComposerTokens } from "@/src/core";
 import { CitationChip } from "./citation-chip";
 
@@ -57,9 +47,13 @@ export function PathText({ text }: { text: string }) {
 		<>
 			{parseComposerTokens(text).map((part) => (
 				<Fragment key={part.start}>
-					{part.kind === "path" ? <FilePathChip path={part.path} />
-						: part.kind === "citation" ? <CitationChip citation={part.citation} variant="transcript" />
-						: part.text}
+					{part.kind === "path" ? (
+						<FilePathChip path={part.path} />
+					) : part.kind === "citation" ? (
+						<CitationChip citation={part.citation} variant="transcript" />
+					) : (
+						part.text
+					)}
 				</Fragment>
 			))}
 		</>

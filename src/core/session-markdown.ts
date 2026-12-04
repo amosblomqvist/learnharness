@@ -78,11 +78,23 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	const pluginAnswer = readPluginQuestionAnswer(result.details);
 	const cancellation = readPluginQuestionCancellation(result.details);
 	if (pluginAnswer || cancellation) {
-		const bound = ctx?.messages.some(message => message.role === "assistant" && Array.isArray(message.content) && message.content.some((block, contentIndex) => {
-			if (block.type !== "toolCall") return false;
-			const annotation = readPluginQuestionMessageAnnotation(message, contentIndex);
-			return annotation.status !== "absent" && pluginQuestionResultMatches(result as LhMessage, { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name }, annotation);
-		}));
+		const bound = ctx?.messages.some(
+			(message) =>
+				message.role === "assistant" &&
+				Array.isArray(message.content) &&
+				message.content.some((block, contentIndex) => {
+					if (block.type !== "toolCall") return false;
+					const annotation = readPluginQuestionMessageAnnotation(message, contentIndex);
+					return (
+						annotation.status !== "absent" &&
+						pluginQuestionResultMatches(
+							result as LhMessage,
+							{ messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name },
+							annotation,
+						)
+					);
+				}),
+		);
 		if (!bound) return { heading: "Question", body: ["Question unavailable"] };
 		if (cancellation) return { heading: "Question", body: ["The question was cancelled without a learner answer."] };
 		const body = [`**Answer:** ${typeof pluginAnswer!.answer === "string" ? pluginAnswer!.answer : JSON.stringify(pluginAnswer!.answer)}`];
@@ -103,12 +115,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		  }>
 		| undefined;
 
-	if (
-		result.toolName === "quiz" ||
-		result.toolName === "probe" ||
-		result.toolName === "explain" ||
-		result.toolName === "recall"
-	) {
+	if (result.toolName === "quiz" || result.toolName === "probe" || result.toolName === "explain" || result.toolName === "recall") {
 		const heading =
 			result.toolName === "quiz"
 				? "Quiz"
@@ -178,25 +185,26 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
  * nothing (a failed tool call, a bare marker, an empty text part set).
  * `mid` is the provenance anchor shown when `anchors` is on.
  */
-export function messageMarkdown(
-	message: LhMessage,
-	mid: string,
-	anchors = true,
-	ctx?: MarkdownContext,
-): string | null {
+export function messageMarkdown(message: LhMessage, mid: string, anchors = true, ctx?: MarkdownContext): string | null {
 	const role = (message as { role?: string }).role;
 	const anchor = anchors ? ` · ${mid}` : "";
 	const parts: string[] = [];
 
 	if (message.role === "custom" && message.customType === "plugin-problem-submission") {
 		const submitted = readPluginProblemSubmission(message.details);
-		if (submitted) parts.push(`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``);
+		if (submitted)
+			parts.push(
+				`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``,
+			);
 	} else if (role === "user") {
 		for (const text of userFacingTextOf((message as { content: unknown }).content)) {
 			parts.push(`### Learner${anchor}\n\n${citationsToReadableText(text).trim()}`);
 		}
 	} else if (role === "assistant") {
-		for (const text of userFacingTextOf((message as { content: unknown }).content, ctx?.failedOutputCalls ?? failedOutputCallIds([message]))) {
+		for (const text of userFacingTextOf(
+			(message as { content: unknown }).content,
+			ctx?.failedOutputCalls ?? failedOutputCallIds([message]),
+		)) {
 			parts.push(`### Teacher${anchor}\n\n${text.trim()}`);
 		}
 		if (message.role === "assistant" && Array.isArray(message.content)) {
@@ -223,10 +231,7 @@ export function messageMarkdown(
  * messages that render nothing are skipped silently. The optional title
  * mints the document header (`# <title>`).
  */
-export function sessionMarkdown(
-	messages: ReadonlyArray<LhMessage>,
-	opts: { title?: string; anchors?: boolean } = {},
-): string {
+export function sessionMarkdown(messages: ReadonlyArray<LhMessage>, opts: { title?: string; anchors?: boolean } = {}): string {
 	const blocks: string[] = [];
 	if (opts.title !== undefined && opts.title.length > 0) blocks.push(`# ${opts.title}`);
 	const ctx = markdownContext(messages);

@@ -21,7 +21,12 @@ import { Reasoning, ReasoningContent } from "../components/ai-elements/reasoning
 const renderers = {
 	host: (md: string) => renderToStaticMarkup(<HostMarkdown text={md} />),
 	message: (md: string) => renderToStaticMarkup(<MessageResponse mode="static">{md}</MessageResponse>),
-	reasoning: (md: string) => renderToStaticMarkup(<Reasoning open><ReasoningContent>{md}</ReasoningContent></Reasoning>),
+	reasoning: (md: string) =>
+		renderToStaticMarkup(
+			<Reasoning open>
+				<ReasoningContent>{md}</ReasoningContent>
+			</Reasoning>,
+		),
 };
 
 const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -36,7 +41,11 @@ for (const [name, render] of Object.entries(renderers)) {
 		});
 
 		it("raw HTML <img> and plain-http images are blocked the same way", () => {
-			for (const md of ['<img src="https://attacker.example/p.png?d=x" alt="p">', "![p](http://attacker.example/p.png)", "![p](//attacker.example/p.png)"]) {
+			for (const md of [
+				'<img src="https://attacker.example/p.png?d=x" alt="p">',
+				"![p](http://attacker.example/p.png)",
+				"![p](//attacker.example/p.png)",
+			]) {
 				const html = render(md);
 				assert.doesNotMatch(html, /<img/, md);
 				assert.doesNotMatch(html, /attacker\.example/, md);
@@ -55,7 +64,12 @@ for (const [name, render] of Object.entries(renderers)) {
 
 		it("links retain each renderer's existing behavior", () => {
 			const html = render("[the paper](https://example.com/paper)");
-			assert.match(html, name === "host" ? /<a[^>]+href="https:\/\/example.com\/paper"[^>]*>the paper<\/a>/ : /<button[^>]+data-streamdown="link"[^>]*>the paper<\/button>/);
+			assert.match(
+				html,
+				name === "host"
+					? /<a[^>]+href="https:\/\/example.com\/paper"[^>]*>the paper<\/a>/
+					: /<button[^>]+data-streamdown="link"[^>]*>the paper<\/button>/,
+			);
 		});
 	});
 }

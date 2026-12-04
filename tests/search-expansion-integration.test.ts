@@ -16,7 +16,9 @@ const { searchStatus, searchProvider } = await import("../src/server/search.ts")
 const realFetch = globalThis.fetch;
 
 beforeEach(() => {
-	globalThis.fetch = async () => { throw new Error("unexpected external request"); };
+	globalThis.fetch = async () => {
+		throw new Error("unexpected external request");
+	};
 	for (const { envVar } of SEARCH_ENGINES) deleteKey(envVar);
 	writeSettings({ version: 1 });
 });
@@ -28,8 +30,22 @@ after(() => {
 
 const engines = [
 	{ id: "exa", envVar: "EXA_API_KEY", url: "https://api.exa.ai/search", header: "x-api-key", prefix: "", payload: { results: [] } },
-	{ id: "firecrawl", envVar: "FIRECRAWL_API_KEY", url: "https://api.firecrawl.dev/v2/search", header: "authorization", prefix: "Bearer ", payload: { success: true, data: { web: [] } } },
-	{ id: "ollama", envVar: "OLLAMA_API_KEY", url: "https://ollama.com/api/web_search", header: "authorization", prefix: "Bearer ", payload: { results: [] } },
+	{
+		id: "firecrawl",
+		envVar: "FIRECRAWL_API_KEY",
+		url: "https://api.firecrawl.dev/v2/search",
+		header: "authorization",
+		prefix: "Bearer ",
+		payload: { success: true, data: { web: [] } },
+	},
+	{
+		id: "ollama",
+		envVar: "OLLAMA_API_KEY",
+		url: "https://ollama.com/api/web_search",
+		header: "authorization",
+		prefix: "Bearer ",
+		payload: { results: [] },
+	},
 ] as const;
 
 for (const { id, envVar, url, header, prefix, payload } of engines) {
@@ -95,7 +111,10 @@ it("a configured later engine does not become a network-error fallback", async (
 	assert.equal(saveKey("EXA_API_KEY", "exa-fake-key-1234567890").ok, true);
 	assert.equal(saveKey("OLLAMA_API_KEY", "ollama-fake-key-1234567890").ok, true);
 	const urls: string[] = [];
-	globalThis.fetch = async (input) => { urls.push(String(input)); return new Response("quota", { status: 429 }); };
+	globalThis.fetch = async (input) => {
+		urls.push(String(input));
+		return new Response("quota", { status: 429 });
+	};
 	assert.equal(searchStatus().engine, "exa" satisfies SearchEngineId);
 	await assert.rejects(searchProvider()!.search("q", 5), /Exa search API 429/);
 	assert.deepEqual(urls, ["https://api.exa.ai/search"]);

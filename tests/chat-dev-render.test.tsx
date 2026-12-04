@@ -20,26 +20,35 @@ import { DEFAULT_THEME } from "../src/core/themes.ts";
 // the same way, inside the providers app/layout.tsx and AppShell give it.
 describe("chat server render (React development build)", () => {
 	it("renders an empty teaching chat without throwing", () => {
-		const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
+		const router = {
+			bfcacheId: "fixture",
+			back() {},
+			forward() {},
+			refresh() {},
+			hmrRefresh() {},
+			push() {},
+			replace() {},
+			async prefetch() {},
+		};
 		const html = renderToString(
 			<AppRouterContext.Provider value={router}>
-			<PathnameContext.Provider value="/chat/chat_dev_render">
-			<ServerEventsProvider>
-				<PluginsProvider>
-					<AppearanceProvider initialAppearance={undefined} initialTheme={DEFAULT_THEME}>
-						<SidebarProvider>
-							<ActivityProvider>
-								<InteractionLayersProvider>
-									<SettingsDialogProvider>
-										<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={[]} initialConfigured={false} />
-									</SettingsDialogProvider>
-								</InteractionLayersProvider>
-							</ActivityProvider>
-						</SidebarProvider>
-					</AppearanceProvider>
-				</PluginsProvider>
-			</ServerEventsProvider>
-			</PathnameContext.Provider>
+				<PathnameContext.Provider value="/chat/chat_dev_render">
+					<ServerEventsProvider>
+						<PluginsProvider>
+							<AppearanceProvider initialAppearance={undefined} initialTheme={DEFAULT_THEME}>
+								<SidebarProvider>
+									<ActivityProvider>
+										<InteractionLayersProvider>
+											<SettingsDialogProvider>
+												<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={[]} initialConfigured={false} />
+											</SettingsDialogProvider>
+										</InteractionLayersProvider>
+									</ActivityProvider>
+								</SidebarProvider>
+							</AppearanceProvider>
+						</PluginsProvider>
+					</ServerEventsProvider>
+				</PathnameContext.Provider>
 			</AppRouterContext.Provider>,
 		);
 		assert.match(html, /Dev render/);

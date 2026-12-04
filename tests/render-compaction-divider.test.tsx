@@ -19,11 +19,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
-import {
-	CompactionCutDivider,
-	CompactionMomentDivider,
-	type CompactionDividerData,
-} from "../components/compaction-divider.tsx";
+import { CompactionCutDivider, CompactionMomentDivider, type CompactionDividerData } from "../components/compaction-divider.tsx";
 
 const data: CompactionDividerData = {
 	content: "[SESSION HISTORY COMPACTED]\n\nTHE LEARNER'S UNDERSTANDING: …",

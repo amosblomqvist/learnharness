@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-	actionForBinding,
-	bindingForAction,
-	formatBinding,
-	IS_MAC,
-	kbdEventForAction,
-	KEYBOARD_ACTIONS,
-} from "../src/core/keyboard.ts";
+import { actionForBinding, bindingForAction, formatBinding, IS_MAC, kbdEventForAction, KEYBOARD_ACTIONS } from "../src/core/keyboard.ts";
 import { kbdEventForAction as kbdEventForActionFromUi } from "../components/keyboard-shortcuts.tsx";
 
 /**

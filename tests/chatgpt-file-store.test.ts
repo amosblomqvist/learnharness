@@ -8,11 +8,25 @@ const require = createRequire(import.meta.url);
 const { createChatGPT, fileStore } = require("../electron/chatgpt.cjs");
 const initial = () => ({ version: 1, hostId: "urn:uuid:scratch-host", activeId: null, registrations: [] });
 const account = (id: string, subject: string) => ({
-	id, clientId: `oaiapp_${id}`, issuer: "https://auth.openai.com", subject, email: `${subject}@example.invalid`,
-	tokens: { accessToken: `scratch-access-${id}`, refreshToken: `scratch-refresh-${id}`, idToken: `scratch-id-${id}`, expiresAt: Date.now() + 3600000, scopes: ["openid", "profile", "email", "offline_access", "resource.invoke", "chatgpt.tokens.use.direct"] },
+	id,
+	clientId: `oaiapp_${id}`,
+	issuer: "https://auth.openai.com",
+	subject,
+	email: `${subject}@example.invalid`,
+	tokens: {
+		accessToken: `scratch-access-${id}`,
+		refreshToken: `scratch-refresh-${id}`,
+		idToken: `scratch-id-${id}`,
+		expiresAt: Date.now() + 3600000,
+		scopes: ["openid", "profile", "email", "offline_access", "resource.invoke", "chatgpt.tokens.use.direct"],
+	},
 });
 function service(store: unknown) {
-	return createChatGPT({ store, openExternal: () => assert.fail("no browser sign-in expected"), fetch: () => assert.fail("no provider request expected") });
+	return createChatGPT({
+		store,
+		openExternal: () => assert.fail("no browser sign-in expected"),
+		fetch: () => assert.fail("no provider request expected"),
+	});
 }
 
 test("ordinary startup restores saved accounts and global OFF from JSON without OAuth or native storage", async () => {
@@ -27,11 +41,20 @@ test("ordinary startup restores saved accounts and global OFF from JSON without 
 		assert.equal(status.available, true);
 		assert.equal(status.activeId, "B");
 		assert.equal(status.allowBackgroundUse, false);
-		assert.deepEqual(status.accounts.map((a: { email: string; connected: boolean }) => [a.email, a.connected]), [["first@example.invalid", true], ["second@example.invalid", true]]);
+		assert.deepEqual(
+			status.accounts.map((a: { email: string; connected: boolean }) => [a.email, a.connected]),
+			[
+				["first@example.invalid", true],
+				["second@example.invalid", true],
+			],
+		);
 		assert.doesNotMatch(JSON.stringify(status), /scratch-access|scratch-refresh|scratch-id/);
 		await connection.status();
 		assert.deepEqual(await fileStore(file).read(), state, "startup/status does not change saved credentials");
-	} finally { connection?.close(); await fs.rm(dir, { recursive: true, force: true }); }
+	} finally {
+		connection?.close();
+		await fs.rm(dir, { recursive: true, force: true });
+	}
 });
 
 test("new store ignores experimental encrypted files and never alters the separate API-key file", async () => {
@@ -47,15 +70,21 @@ test("new store ignores experimental encrypted files and never alters the separa
 		await fs.writeFile(auth, apiBytes);
 		connection = service(fileStore(file));
 		const status = await connection.status();
-		assert.equal(status.available, true); assert.equal(status.allowBackgroundUse, true);
-		assert.equal(status.activeId, null); assert.deepEqual(status.accounts, []);
+		assert.equal(status.available, true);
+		assert.equal(status.allowBackgroundUse, true);
+		assert.equal(status.activeId, null);
+		assert.deepEqual(status.accounts, []);
 		assert.deepEqual((await connection.models()).models, []);
 		await connection.consent(false);
-		connection.close(); connection = service(fileStore(file));
+		connection.close();
+		connection = service(fileStore(file));
 		assert.equal((await connection.status()).allowBackgroundUse, false, "zero-account preference survives a real file-backed restart");
 		assert.equal(await fs.readFile(experimental, "utf8"), oldBytes);
 		assert.equal(await fs.readFile(auth, "utf8"), apiBytes);
-	} finally { connection?.close(); await fs.rm(dir, { recursive: true, force: true }); }
+	} finally {
+		connection?.close();
+		await fs.rm(dir, { recursive: true, force: true });
+	}
 });
 
 for (const bytes of ["{broken-json", "null", "[]", '{"version":1,"encrypted":"ZXhwZXJpbWVudA=="}']) {
@@ -67,12 +96,16 @@ for (const bytes of ["{broken-json", "null", "[]", '{"version":1,"encrypted":"ZX
 			await fs.writeFile(file, bytes);
 			connection = service(fileStore(file));
 			const status = await connection.status();
-			assert.equal(status.available, false); assert.equal(status.activeId, null);
+			assert.equal(status.available, false);
+			assert.equal(status.activeId, null);
 			assert.match(status.error, /could not be read or saved/);
 			assert.deepEqual((await connection.models()).models, []);
 			await assert.rejects(connection.login(), /storage/);
 			assert.equal(await fs.readFile(file, "utf8"), bytes);
-		} finally { connection?.close(); await fs.rm(dir, { recursive: true, force: true }); }
+		} finally {
+			connection?.close();
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 }
 
@@ -84,19 +117,27 @@ for (const phase of ["sync", "rename"] as const) {
 			const store = fileStore(file);
 			await store.write(initial());
 			const before = await fs.readFile(file, "utf8");
-			if (phase === "rename") t.mock.method(fs, "rename", async () => { throw new Error("scratch rename failure"); });
+			if (phase === "rename")
+				t.mock.method(fs, "rename", async () => {
+					throw new Error("scratch rename failure");
+				});
 			else {
 				const open = fs.open.bind(fs);
 				t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
 					const handle = await open(...args);
-					if (args[1] === "wx") t.mock.method(handle, "sync", async () => { throw new Error("scratch sync failure"); });
+					if (args[1] === "wx")
+						t.mock.method(handle, "sync", async () => {
+							throw new Error("scratch sync failure");
+						});
 					return handle;
 				});
 			}
 			await assert.rejects(store.write({ ...initial(), allowBackgroundUse: false }), /^Error: storage$/);
 			assert.equal(await fs.readFile(file, "utf8"), before);
 			assert.deepEqual(await fs.readdir(dir), ["chatgpt-credentials.json"]);
-		} finally { await fs.rm(dir, { recursive: true, force: true }); }
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 }
 
@@ -105,16 +146,24 @@ test("file read/write failures are sanitized and cannot leak credential or path 
 	try {
 		// Reading a directory and writing beneath a regular file both fail on all supported platforms.
 		await assert.rejects(fileStore(dir).read(), /^Error: storage$/);
-		const blocker = path.join(dir, "scratch-private-path"); await fs.writeFile(blocker, "blocker");
+		const blocker = path.join(dir, "scratch-private-path");
+		await fs.writeFile(blocker, "blocker");
 		const connection = service(fileStore(path.join(blocker, "chatgpt-credentials.json")));
 		try {
 			const status = await connection.status();
 			assert.equal(status.available, false);
 			assert.doesNotMatch(status.error, /scratch-private-path|ENOTDIR|EISDIR/);
 			await assert.rejects(connection.login(), /^Error: storage$/);
-		} finally { connection.close(); }
-		await assert.rejects(fileStore(path.join(blocker, "credentials.json")).write({ ...initial(), secret: "scratch-token" }), /^Error: storage$/);
-	} finally { await fs.rm(dir, { recursive: true, force: true }); }
+		} finally {
+			connection.close();
+		}
+		await assert.rejects(
+			fileStore(path.join(blocker, "credentials.json")).write({ ...initial(), secret: "scratch-token" }),
+			/^Error: storage$/,
+		);
+	} finally {
+		await fs.rm(dir, { recursive: true, force: true });
+	}
 });
 
 test("desktop wiring uses only the private JSON path, with no Electron safeStorage dependency", async () => {

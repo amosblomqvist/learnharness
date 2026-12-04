@@ -29,7 +29,7 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 	};
 	const context = {
-		require: (id: string) => id === "electron" ? electron : mainRequire(id),
+		require: (id: string) => (id === "electron" ? electron : mainRequire(id)),
 		process: { platform, argv: [], env, on() {} },
 		__dirname: dirname(mainFile),
 	};
@@ -47,15 +47,26 @@ describe("desktop development startup", () => {
 		const loaded: string[] = [];
 		let respond: (() => void) | undefined;
 		class FakeWindow {
-			static getAllWindows() { return []; }
+			static getAllWindows() {
+				return [];
+			}
 			webContents = { on() {}, setWindowOpenHandler() {} };
-			loadURL(url: string) { loaded.push(url); }
+			loadURL(url: string) {
+				loaded.push(url);
+			}
 			once() {}
 		}
 		const electron = {
 			app: {
-				setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {},
-				requestSingleInstanceLock: () => false, quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {},
+				setName() {},
+				getPath: () => "/fixture/LearnHarness",
+				setPath() {},
+				requestSingleInstanceLock: () => false,
+				quit() {},
+				on() {},
+				once() {},
+				removeListener() {},
+				whenReady: async () => {},
 			},
 			BrowserWindow: FakeWindow,
 			nativeTheme: { themeSource: "system" },
@@ -67,11 +78,16 @@ describe("desktop development startup", () => {
 			require: (id: string) => {
 				if (id === "electron") return electron;
 				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {} };
-				if (id === "./dev-server-readiness.cjs") return { waitForDevServer: (url: string, options: { signal: AbortSignal }) => {
-					assert.equal(url, devUrl);
-					assert.equal(options.signal.aborted, false);
-					return new Promise<void>(resolve => { respond = resolve; });
-				} };
+				if (id === "./dev-server-readiness.cjs")
+					return {
+						waitForDevServer: (url: string, options: { signal: AbortSignal }) => {
+							assert.equal(url, devUrl);
+							assert.equal(options.signal.aborted, false);
+							return new Promise<void>((resolve) => {
+								respond = resolve;
+							});
+						},
+					};
 				return mainRequire(id);
 			},
 			process: { platform: "linux", argv: [], env: { LH_DEV_URL: devUrl }, on() {} },
@@ -80,7 +96,7 @@ describe("desktop development startup", () => {
 		};
 		runInNewContext(mainSource, context, { filename: mainFile });
 		const boot = runInNewContext("main()", context) as Promise<void>;
-		await new Promise<void>(resolve => setImmediate(resolve));
+		await new Promise<void>((resolve) => setImmediate(resolve));
 		assert.deepEqual(loaded, [], "a slow server must not leave a failed navigation in the window");
 		assert.ok(respond, "startup probes the configured development server");
 		respond();
@@ -98,39 +114,80 @@ describe("desktop appearance boot and IPC", () => {
 		let isDirectory = true;
 		const windows: FakeWindow[] = [];
 		class FakeWindow {
-			static getAllWindows() { return windows; }
-			static fromWebContents(sender: unknown) { return windows.find(win => win.webContents === sender); }
+			static getAllWindows() {
+				return windows;
+			}
+			static fromWebContents(sender: unknown) {
+				return windows.find((win) => win.webContents === sender);
+			}
 			webContents = { on() {}, setWindowOpenHandler() {}, mainFrame: { url: origin } };
 			background: string | undefined;
 			overlay: unknown;
-			constructor(readonly options: { backgroundColor: string; titleBarOverlay: unknown }) { windows.push(this); }
-			loadURL() {} once() {} isDestroyed() { return false; }
-			setBackgroundColor(color: string) { this.background = color; }
-			setTitleBarOverlay(colors: unknown) { this.overlay = colors; }
+			constructor(readonly options: { backgroundColor: string; titleBarOverlay: unknown }) {
+				windows.push(this);
+			}
+			loadURL() {}
+			once() {}
+			isDestroyed() {
+				return false;
+			}
+			setBackgroundColor(color: string) {
+				this.background = color;
+			}
+			setTitleBarOverlay(colors: unknown) {
+				this.overlay = colors;
+			}
 		}
 		const nativeTheme = { themeSource: "system" };
 		const chrome = mainRequire("./appearance-chrome.cjs");
 		let bootDirectory: string | undefined;
 		const context = {
 			require: (id: string) => {
-				if (id === "electron") return {
-					app: { setName() {}, getPath: () => "/fixture/shell", setPath() {}, requestSingleInstanceLock: () => false,
-						quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {} },
-					BrowserWindow: FakeWindow, nativeTheme,
-					Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
-					shell: { openPath: async (target: string) => { opened.push(target); return ""; } },
-					ipcMain: { handle: (name: string, fn: (event: unknown, value?: unknown) => Promise<void>) => invokes.set(name, fn), on: (name: string, fn: (event: unknown, value: unknown) => void) => handlers.set(name, fn) },
-					session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
-				};
-				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {}, promises: { lstat: async () => ({ isDirectory: () => isDirectory }) } };
-				if (id === "./appearance-chrome.cjs") return { ...chrome, readAppearance: (directory: string) => {
-					bootDirectory = directory; return { mode: "light", background: "#faf9f5" };
-				} };
+				if (id === "electron")
+					return {
+						app: {
+							setName() {},
+							getPath: () => "/fixture/shell",
+							setPath() {},
+							requestSingleInstanceLock: () => false,
+							quit() {},
+							on() {},
+							once() {},
+							removeListener() {},
+							whenReady: async () => {},
+						},
+						BrowserWindow: FakeWindow,
+						nativeTheme,
+						Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
+						shell: {
+							openPath: async (target: string) => {
+								opened.push(target);
+								return "";
+							},
+						},
+						ipcMain: {
+							handle: (name: string, fn: (event: unknown, value?: unknown) => Promise<void>) => invokes.set(name, fn),
+							on: (name: string, fn: (event: unknown, value: unknown) => void) => handlers.set(name, fn),
+						},
+						session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
+					};
+				if (id === "node:fs")
+					return { mkdirSync() {}, appendFileSync() {}, promises: { lstat: async () => ({ isDirectory: () => isDirectory }) } };
+				if (id === "./appearance-chrome.cjs")
+					return {
+						...chrome,
+						readAppearance: (directory: string) => {
+							bootDirectory = directory;
+							return { mode: "light", background: "#faf9f5" };
+						},
+					};
 				if (id === "./dev-server-readiness.cjs") return { waitForDevServer: async () => {} };
 				return mainRequire(id);
 			},
 			process: { platform: "win32", argv: [], env: { LH_DEV_URL: origin, LH_DATA_DIR: "/fixture/server-data" }, on() {} },
-			AbortController, URL, __dirname: dirname(mainFile),
+			AbortController,
+			URL,
+			__dirname: dirname(mainFile),
 		};
 		runInNewContext(mainSource, context, { filename: mainFile });
 		await runInNewContext("main()", context);
@@ -195,7 +252,9 @@ describe("desktop window chrome", () => {
 
 	it("only the external dev shell receives the web subscription transport marker", () => {
 		assert.equal(windowOptions("darwin").webPreferences.additionalArguments, undefined);
-		assert.deepEqual(windowOptions("darwin", { LH_DEV_URL: "http://localhost:3000" }).webPreferences.additionalArguments, ["--lh-web-subscriptions"]);
+		assert.deepEqual(windowOptions("darwin", { LH_DEV_URL: "http://localhost:3000" }).webPreferences.additionalArguments, [
+			"--lh-web-subscriptions",
+		]);
 	});
 
 	it("dev preload routes opaque sign-in actions through its narrow external-browser channel", async () => {
@@ -203,7 +262,19 @@ describe("desktop window chrome", () => {
 		const invoked: unknown[][] = [];
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
 			process: { platform: "darwin", argv: ["--lh-web-subscriptions"] },
-			require: () => ({ contextBridge: { exposeInMainWorld: (_: string, value: typeof bridge) => { bridge = value; } }, ipcRenderer: { on() {}, invoke: async (...args: unknown[]) => { invoked.push(args); } } }),
+			require: () => ({
+				contextBridge: {
+					exposeInMainWorld: (_: string, value: typeof bridge) => {
+						bridge = value;
+					},
+				},
+				ipcRenderer: {
+					on() {},
+					invoke: async (...args: unknown[]) => {
+						invoked.push(args);
+					},
+				},
+			}),
 		});
 		assert.equal(bridge.subscriptionTransport, "web");
 		const action = "/api/subscriptions/browser?id=00000000-0000-4000-8000-000000000001";
@@ -229,12 +300,38 @@ describe("desktop window chrome", () => {
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.equal(bridge.platform, "win32");
 		assert.deepEqual(Object.keys(bridge).sort(), [
-			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage",
+			"chatgpt",
+			"checkForUpdates",
+			"chooseAttachmentFolder",
+			"dismissStartupMessage",
+			"expandWindow",
+			"getPathForFile",
+			"getUpdateState",
+			"getZoom",
+			"installUpdate",
+			"onOpenSettings",
+			"onUpdateStatus",
+			"onZoom",
+			"openPluginsFolder",
+			"platform",
+			"setAppearance",
+			"subscriptions",
+			"takeStartupMessage",
 		]);
 		const appearance = { mode: "light", background: "#eeeeee" };
 		(bridge.setAppearance as (a: unknown) => void)(appearance);
 		assert.deepEqual(sent, [["lh:appearance", appearance]]);
-		assert.deepEqual(Object.keys(bridge.subscriptions as object).sort(), ["cancel", "consent", "disconnect", "login", "onChange", "open", "respond", "retry", "status"]);
+		assert.deepEqual(Object.keys(bridge.subscriptions as object).sort(), [
+			"cancel",
+			"consent",
+			"disconnect",
+			"login",
+			"onChange",
+			"open",
+			"respond",
+			"retry",
+			"status",
+		]);
 	});
 });
 
@@ -250,24 +347,38 @@ describe("update preload bridge", () => {
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
 			process: { platform: "darwin" },
 			require: () => ({
-				contextBridge: { exposeInMainWorld: (_: string, value: typeof bridge) => { bridge = value; } },
+				contextBridge: {
+					exposeInMainWorld: (_: string, value: typeof bridge) => {
+						bridge = value;
+					},
+				},
 				ipcRenderer: {
 					on: (channel: string, listener: (event: unknown, value: string) => void) => handlers.set(channel, listener),
-					invoke: async (channel: string) => { invoked.push(channel); },
+					invoke: async (channel: string) => {
+						invoked.push(channel);
+					},
 				},
 			}),
 		});
 		const send = () => handlers.get("lh:open-settings")!({}, "general");
 		const seen: string[] = [];
-		send(); const off = bridge.onOpenSettings(section => seen.push(section));
+		send();
+		const off = bridge.onOpenSettings((section) => seen.push(section));
 		assert.deepEqual(seen, ["general"], "pre-subscription request is delivered once");
-		send(); assert.deepEqual(seen, ["general", "general"]);
-		off(); send(); assert.equal(seen.length, 2);
-		const next: string[] = []; const offNext = bridge.onOpenSettings(section => next.push(section));
+		send();
+		assert.deepEqual(seen, ["general", "general"]);
+		off();
+		send();
+		assert.equal(seen.length, 2);
+		const next: string[] = [];
+		const offNext = bridge.onOpenSettings((section) => next.push(section));
 		assert.deepEqual(next, ["general"]);
-		off(); send(); assert.equal(next.length, 2, "old cleanup cannot remove a newer subscriber");
+		off();
+		send();
+		assert.equal(next.length, 2, "old cleanup cannot remove a newer subscriber");
 		offNext();
-		await bridge.getUpdateState(); await bridge.checkForUpdates();
+		await bridge.getUpdateState();
+		await bridge.checkForUpdates();
 		assert.deepEqual(invoked, ["lh:update:get", "lh:update:check"]);
 	});
 });
@@ -283,13 +394,15 @@ describe("desktop packaging policy", () => {
 
 	it("ships Mac arm64, Windows NSIS x64, and both Linux x64 channels", () => {
 		assert.deepEqual(config.mac.target, [
-			{ target: "dmg", arch: ["arm64"] }, { target: "zip", arch: ["arm64"] },
+			{ target: "dmg", arch: ["arm64"] },
+			{ target: "zip", arch: ["arm64"] },
 		]);
 		assert.deepEqual(config.win.target, [{ target: "nsis", arch: ["x64"] }]);
 		assert.equal(config.win.signExecutable, false);
 		assert.equal(config.win.verifyUpdateCodeSignature, false);
 		assert.deepEqual(config.linux.target, [
-			{ target: "AppImage", arch: ["x64"] }, { target: "deb", arch: ["x64"] },
+			{ target: "AppImage", arch: ["x64"] },
+			{ target: "deb", arch: ["x64"] },
 		]);
 		assert.equal(config.linux.syncDesktopName, true);
 		assert.equal(config.publish[0].releaseType, "draft");
@@ -338,15 +451,23 @@ describe("workflow action versions", () => {
 
 describe("desktop release workflow", () => {
 	type Step = {
-		if?: string; run?: string; uses?: string; env?: Record<string, string>;
+		if?: string;
+		run?: string;
+		uses?: string;
+		env?: Record<string, string>;
 		with?: { script?: string; "xcode-version"?: string };
 	};
 	type Workflow = {
 		concurrency: { group: string; "cancel-in-progress": boolean };
-		jobs: Record<string, {
-			needs?: string | string[]; steps: Step[]; "runs-on"?: string;
-			strategy?: { matrix: { include: { os: string; platform: string; builder_args?: string }[] } };
-		}>;
+		jobs: Record<
+			string,
+			{
+				needs?: string | string[];
+				steps: Step[];
+				"runs-on"?: string;
+				strategy?: { matrix: { include: { os: string; platform: string; builder_args?: string }[] } };
+			}
+		>;
 	};
 	const yaml = require("js-yaml") as { load(source: string): Workflow };
 	const workflow = yaml.load(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
@@ -370,17 +491,21 @@ describe("desktop release workflow", () => {
 				paginate: async (method: unknown, options: unknown) => {
 					assert.equal(method, listReleases);
 					assert.deepEqual(JSON.parse(JSON.stringify(options)), {
-						owner: "test-owner", repo: "test-repo", per_page: 100,
+						owner: "test-owner",
+						repo: "test-repo",
+						per_page: 100,
 					});
 					return releases;
 				},
-				rest: { repos: {
-					listReleases,
-					createRelease: async (options: Record<string, unknown>) => {
-						created.push(JSON.parse(JSON.stringify(options)));
-						return { data: { id: 123 } };
+				rest: {
+					repos: {
+						listReleases,
+						createRelease: async (options: Record<string, unknown>) => {
+							created.push(JSON.parse(JSON.stringify(options)));
+							return { data: { id: 123 } };
+						},
 					},
-				} },
+				},
 			},
 		});
 		return created;
@@ -397,36 +522,42 @@ describe("desktop release workflow", () => {
 			const job = config.jobs[filename === "ci.yml" ? "standalone" : "package"];
 			assert.ok(job);
 			const steps = job.steps;
-			const native = steps.find(step => step.run?.includes("pdf-native-render.test.ts"));
+			const native = steps.find((step) => step.run?.includes("pdf-native-render.test.ts"));
 			assert.ok(native);
 			assert.ok(native.run?.startsWith("npx electron --import tsx --test "));
 			assert.equal(native.env?.ELECTRON_RUN_AS_NODE, "1");
-			assert.ok(steps.some(step => step.run === "node scripts/smoke-server.mjs --electron"));
+			assert.ok(steps.some((step) => step.run === "node scripts/smoke-server.mjs --electron"));
 		}
 	});
 
 	it("pairs Icon Composer packaging with macOS 26 and Xcode selection, retaining macOS 15 CI", () => {
-		const mac = packaging.strategy?.matrix.include.find(entry => entry.platform === "mac-arm64");
+		const mac = packaging.strategy?.matrix.include.find((entry) => entry.platform === "mac-arm64");
 		assert.equal(mac?.os, "macos-26", "actool's .icon compiler needs macOS 26 host frameworks, not just newer Xcode");
 		assert.equal(mac?.builder_args, "--mac --arm64");
 		assert.equal(packaging["runs-on"], "${{ matrix.os }}");
-		const xcodeIndex = packaging.steps.findIndex(step => step.uses === "maxim-lobanov/setup-xcode@v1");
+		const xcodeIndex = packaging.steps.findIndex((step) => step.uses === "maxim-lobanov/setup-xcode@v1");
 		assert.ok(xcodeIndex >= 0);
 		const xcode = packaging.steps[xcodeIndex];
 		assert.equal(xcode?.if, "runner.os == 'macOS'");
 		assert.equal(xcode?.with?.["xcode-version"], "latest-stable");
-		const buildIndex = packaging.steps.findIndex(step => step.run?.includes("electron-builder"));
+		const buildIndex = packaging.steps.findIndex((step) => step.run?.includes("electron-builder"));
 		assert.ok(buildIndex > xcodeIndex, "select Xcode before packaging compiles the icon");
 
 		const ci = yaml.load(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
-		const ciMac = ci.jobs.standalone?.strategy?.matrix.include.find(entry => entry.platform === "mac-arm64");
+		const ciMac = ci.jobs.standalone?.strategy?.matrix.include.find((entry) => entry.platform === "mac-arm64");
 		assert.equal(ciMac?.os, "macos-15", "ordinary CI keeps older macOS build/boot coverage");
 	});
 
 	it("creates exactly one unpublished draft when none matches", async () => {
-		assert.deepEqual(await prepareDraft([{ id: 9, tag_name: "v0.2.0", draft: false }]), [{
-			owner: "test-owner", repo: "test-repo", tag_name: "v0.3.0", name: "0.3.0", draft: true,
-		}]);
+		assert.deepEqual(await prepareDraft([{ id: 9, tag_name: "v0.2.0", draft: false }]), [
+			{
+				owner: "test-owner",
+				repo: "test-repo",
+				tag_name: "v0.3.0",
+				name: "0.3.0",
+				draft: true,
+			},
+		]);
 	});
 
 	it("reuses an existing draft without creating another", async () => {
@@ -440,9 +571,12 @@ describe("desktop release workflow", () => {
 	});
 
 	it("refuses an ambiguous set of drafts instead of splitting assets", async () => {
-		await assert.rejects(prepareDraft([
-			{ id: 10, tag_name: "v0.3.0", draft: true },
-			{ id: 11, tag_name: "v0.3.0", draft: true },
-		]), /Multiple releases match/);
+		await assert.rejects(
+			prepareDraft([
+				{ id: 10, tag_name: "v0.3.0", draft: true },
+				{ id: 11, tag_name: "v0.3.0", draft: true },
+			]),
+			/Multiple releases match/,
+		);
 	});
 });

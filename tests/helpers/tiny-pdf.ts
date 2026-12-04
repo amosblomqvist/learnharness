@@ -56,9 +56,10 @@ function content(page: TinyPage): string {
 }
 
 // "~" maps to U+0014, a control character real fonts emit for stretchy math glyphs (math-for-ml).
-const TO_UNICODE = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Tiny def /CMapType 2 def\n"
-	+ "1 begincodespacerange <00> <FF> endcodespacerange\n1 beginbfchar <7E> <0014> endbfchar\n"
-	+ "endcmap CMapName currentdict /CMap defineresource pop end end";
+const TO_UNICODE =
+	"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Tiny def /CMapType 2 def\n" +
+	"1 begincodespacerange <00> <FF> endcodespacerange\n1 beginbfchar <7E> <0014> endbfchar\n" +
+	"endcmap CMapName currentdict /CMap defineresource pop end end";
 
 export function tinyPdf(pages: readonly TinyPage[]): Uint8Array<ArrayBuffer> {
 	const objects: string[] = [
@@ -77,7 +78,9 @@ export function tinyPdf(pages: readonly TinyPage[]): Uint8Array<ArrayBuffer> {
 		);
 	}
 	// Two distinct stencil rows avoid pdfjs's solid-color-mask fast path.
-	objects.push("<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ImageMask true /BitsPerComponent 1 /Length 2 >>\nstream\n\x80\x40\nendstream");
+	objects.push(
+		"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ImageMask true /BitsPerComponent 1 /Length 2 >>\nstream\n\x80\x40\nendstream",
+	);
 	let pdf = "%PDF-1.4\n";
 	const offsets: number[] = [];
 	for (const [i, body] of objects.entries()) {

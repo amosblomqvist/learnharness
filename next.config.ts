@@ -50,14 +50,7 @@ const nextConfig: NextConfig = {
 	// helpers use the app's own binary). Runtime dependencies' dist/ dirs
 	// stay intact, and the script guards against leaked data/keys.
 	outputFileTracingExcludes: {
-		"*": [
-			"**/data/**/*",
-			"auth.json",
-			"chatgpt-credentials.json*",
-			"github-copilot-credentials.json*",
-			"xai-credentials.json*",
-			".env*",
-		],
+		"*": ["**/data/**/*", "auth.json", "chatgpt-credentials.json*", "github-copilot-credentials.json*", "xai-credentials.json*", ".env*"],
 	},
 	// Empirically verified gaps (2026-09-17 standalone smoke): the tracer
 	// misses JSON loaded via `import ... with { type: "json" }` attributes —

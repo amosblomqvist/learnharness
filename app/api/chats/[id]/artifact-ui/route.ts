@@ -19,12 +19,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
 	const body = (await req.json().catch(() => null)) as { input?: unknown } | null;
 	const input = body?.input as { messageId?: unknown; inverted?: unknown } | null | undefined;
-	if (
-		!input ||
-		typeof input !== "object" ||
-		typeof input.messageId !== "string" ||
-		typeof input.inverted !== "boolean"
-	) {
+	if (!input || typeof input !== "object" || typeof input.messageId !== "string" || typeof input.inverted !== "boolean") {
 		return Response.json({ error: "input must be { messageId: string, inverted: boolean }" }, { status: 400 });
 	}
 

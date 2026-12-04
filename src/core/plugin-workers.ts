@@ -70,8 +70,10 @@ export type PluginBackgroundTool<T extends TSchema = TSchema> = Omit<AgentTool<T
 	workerId: string;
 	/** Derive worker input, prompt and explicit limits without side effects. The host
 	 * supplies request identity and forces background purpose. */
-	prepare(input: Static<T>, context: PluginToolContext):
-		Omit<PluginWorkerStartOptions, "requestId" | "purpose"> | Promise<Omit<PluginWorkerStartOptions, "requestId" | "purpose">>;
+	prepare(
+		input: Static<T>,
+		context: PluginToolContext,
+	): Omit<PluginWorkerStartOptions, "requestId" | "purpose"> | Promise<Omit<PluginWorkerStartOptions, "requestId" | "purpose">>;
 	/** Turn a terminal outcome into model text and optional rendered data; keep this
 	 * side-effect free. Failure records a presentation error, not a different task
 	 * outcome; restart delivery may use persisted fallback without rerunning it. */

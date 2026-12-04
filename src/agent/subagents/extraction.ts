@@ -181,8 +181,7 @@ const endpoint = (role: string) =>
 const chainSchema = Type.Object({
 	premises: Type.Array(endpoint("premise uses"), {
 		minItems: 1,
-		description:
-			"Premise ids used TOGETHER: they jointly entail the conclusion; independent reasons are separate chains.",
+		description: "Premise ids used TOGETHER: they jointly entail the conclusion; independent reasons are separate chains.",
 	}),
 	conclusion: endpoint("conclusion is"),
 });
@@ -257,7 +256,10 @@ const auditSchema = Type.Object({
 					"The id of the EXISTING graph node this proposition IS — your identity verdict. EQUIVALENCE BIAS (2026-09-27): paraphrases, rewordings, and compressions of the same claim MERGE; only genuinely distinct propositions stay apart.",
 			}),
 		}),
-		{ description: "Identity verdicts — which findings propositions ARE existing graph nodes. A proposition absent from here = create a new node. Pass [] when none — never omit the field." },
+		{
+			description:
+				"Identity verdicts — which findings propositions ARE existing graph nodes. A proposition absent from here = create a new node. Pass [] when none — never omit the field.",
+		},
 	),
 });
 
@@ -279,9 +281,7 @@ type NotesAuditResult = AuditVerdicts;
 // a pile of nodes with no structure). Only the per-item aliases stay
 // optional with a ??-fill.
 
-function fillFindings<T extends { propositions: Array<{ aliases?: string[] }>; chains: unknown }>(
-	raw: T,
-): T {
+function fillFindings<T extends { propositions: Array<{ aliases?: string[] }>; chains: unknown }>(raw: T): T {
 	return {
 		...raw,
 		propositions: raw.propositions.map((p) => ({ ...p, aliases: p.aliases ?? [] })),
@@ -355,12 +355,10 @@ function validateSessionAnchors(value: SessionFindingsSubmit, batchIds: Readonly
  *  already ran inside runSubmitAgent; this only re-asserts the
  *  aliases-filled type (and preserves the session submit's messageId
  *  anchor, 2026-10-13 — both doors lift through here). */
-const asSessionFindings = (
-	raw: {
-		propositions: Array<{ id: string; name: string; statement: string; aliases?: string[]; messageId?: string }>;
-		chains: Array<{ premises: string[]; conclusion: string }>;
-	},
-): SessionFindings => ({
+const asSessionFindings = (raw: {
+	propositions: Array<{ id: string; name: string; statement: string; aliases?: string[]; messageId?: string }>;
+	chains: Array<{ premises: string[]; conclusion: string }>;
+}): SessionFindings => ({
 	propositions: raw.propositions.map((p) => ({ ...p, aliases: p.aliases ?? [] })),
 	chains: raw.chains,
 });
@@ -557,7 +555,6 @@ function runNotesExtractor(
 }
 
 // ─── the auditor ───────────────────────────────────────────────────────────
-
 
 const AUDITOR_INSTRUCTIONS = `You reconcile newly extracted knowledge with existing graph records. The extractor has
 already read the source and supplied its findings. Your task is to identify useful matches, not verify the source.
@@ -759,7 +756,11 @@ export function formatExtractionError(err: unknown): string {
 	if (/(?:429|rate.?limit|quota|usage limit)/i.test(raw)) {
 		return "Extraction was rate-limited by the provider. Try again later.";
 	}
-	if (/(?:401|403|unauthorized|forbidden|authentication|invalid.?api.?key|expired|permission is missing|authorization could not be refreshed)/i.test(raw)) {
+	if (
+		/(?:401|403|unauthorized|forbidden|authentication|invalid.?api.?key|expired|permission is missing|authorization could not be refreshed)/i.test(
+			raw,
+		)
+	) {
 		return "Extraction authentication failed. Check your provider credentials in Settings.";
 	}
 	if (/(?:timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|network|fetch failed)/i.test(raw)) {
@@ -918,8 +919,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	// stage call server-side) — the job runner's exact treatment. undefined
 	// = the BYOK chain came up empty; the front-door guards turn that into
 	// an honest refusal.
-	const stageEngine = (role: ModelRole, override?: PiEngine): PiEngine | undefined =>
-		override ?? deps.engineFor?.(role);
+	const stageEngine = (role: ModelRole, override?: PiEngine): PiEngine | undefined => override ?? deps.engineFor?.(role);
 	/** The per-need refusal guard: which slot tiers the pipeline's stages
 	 *  found unset (test values count as configured — they ARE engines),
 	 *  and whether a configured stage's provider key is gone (provider-key
@@ -931,9 +931,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		];
 		if (deps.stageProvider) {
 			// 1. Configuration check (direct test override wins over stageProvider).
-			const configured: [ModelRole, PiEngine | undefined, string | undefined][] = roles.map(
-				([role, override]) => [role, override, override ? override.model.provider : deps.stageProvider!(role)],
-			);
+			const configured: [ModelRole, PiEngine | undefined, string | undefined][] = roles.map(([role, override]) => [
+				role,
+				override,
+				override ? override.model.provider : deps.stageProvider!(role),
+			]);
 			const missing = new Set<ModelSlotName>();
 			for (const [role, , provider] of configured) {
 				if (!provider) missing.add(ROLE_SLOT[role]);
@@ -997,13 +999,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	const runningExtractions = runs().running;
 	const inFlight = runs().inFlight;
 
-	function setPhase(
-		jobKey: string,
-		phase: ExtractionPhase,
-		kind: "chat" | "notes",
-		label?: string,
-		part?: { i: number; n: number },
-	): void {
+	function setPhase(jobKey: string, phase: ExtractionPhase, kind: "chat" | "notes", label?: string, part?: { i: number; n: number }): void {
 		const R = runs();
 		const prev = runningExtractions.get(jobKey);
 		if (!prev) R.lastStartedAt = Math.max(Date.now(), R.lastStartedAt + 1);
@@ -1059,7 +1055,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 *  abort-aware on both sides of the queue (a waiter that aborts
 	 *  leaves without auditing — its chain link still resolves, so
 	 *  successors never hang). */
-	async function withAuditLock<T>(jobKey: string, kind: "chat" | "notes", label: string | undefined, critical: () => Promise<T>): Promise<T> {
+	async function withAuditLock<T>(
+		jobKey: string,
+		kind: "chat" | "notes",
+		label: string | undefined,
+		critical: () => Promise<T>,
+	): Promise<T> {
 		setPhase(jobKey, "waiting", kind, label);
 		const g = globalThis as typeof globalThis & LhExtractionGlobal;
 		const lock = (g.__lhAuditLock ??= { tail: Promise.resolve() });
@@ -1090,12 +1091,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		}
 	}
 
-	async function extract(
-		jobKey: string,
-		sourceId: string,
-		view: string,
-		batchIds: ReadonlySet<string>,
-	): Promise<SessionFindings> {
+	async function extract(jobKey: string, sourceId: string, view: string, batchIds: ReadonlySet<string>): Promise<SessionFindings> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during a sync gap ends the job here
 		// THE DIGEST (owner, 2026-09-30 evening): the extractor continues a
@@ -1134,8 +1130,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
 		const graph = getGraph(graphStore);
 		console.info(
-			`[extraction ${jobKey}] auditor starting (${findings.propositions.length} propositions, ` +
-				`${graph.nodes.length} graph nodes)`,
+			`[extraction ${jobKey}] auditor starting (${findings.propositions.length} propositions, ` + `${graph.nodes.length} graph nodes)`,
 		);
 		const t0 = performance.now();
 
@@ -1178,7 +1173,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return auditResult;
 	}
 
-		/** Append the run's usage record to the chat's extractions log — success
+	/** Append the run's usage record to the chat's extractions log — success
 	 *  or failure: a failed run still spent money, and its partial usage is
 	 *  exactly what the record should show (stats absent = never merged).
 	 *  Idempotent per startedAt (the store dedupes). */
@@ -1246,8 +1241,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				stats.chains! += result.value.chains ?? 0;
 				// Simplification maintenance, summed like appends — but ABSENT
 				// when nothing dropped (deep-equal pins read cleaner).
-				if (result.value.droppedChains)
-					stats.droppedChains = (stats.droppedChains ?? 0) + result.value.droppedChains;
+				if (result.value.droppedChains) stats.droppedChains = (stats.droppedChains ?? 0) + result.value.droppedChains;
 				continue;
 			}
 			const err = result.reason;
@@ -1258,11 +1252,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			}
 		}
 		if (aborted)
-			console.info(
-				`[extraction ${sourceId}] aborted — merged chunks keep their coverage, the rest stay uncovered for the next run`,
-			);
-		if (failed > 0)
-			console.error(`[extraction ${sourceId}] ${failed} job(s) failed; successful jobs still merged`);
+			console.info(`[extraction ${sourceId}] aborted — merged chunks keep their coverage, the rest stay uncovered for the next run`);
+		if (failed > 0) console.error(`[extraction ${sourceId}] ${failed} job(s) failed; successful jobs still merged`);
 		return stats;
 	}
 
@@ -1295,9 +1286,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							// from THIS batch are the only accepted session anchors.
 							const messages = batch.map((slot) => slot.message);
 							const view = proseView(messages, title, failedOutputCalls);
-							const batchIds = new Set(
-								messages.filter((m) => messageViewLines(m, m.id, failedOutputCalls).length > 0).map((m) => m.id),
-							);
+							const batchIds = new Set(messages.filter((m) => messageViewLines(m, m.id, failedOutputCalls).length > 0).map((m) => m.id));
 							setPhase(jobKey, "extracting", "chat", undefined, part);
 							const findings = await extract(jobKey, chatId, view, batchIds);
 							// Audit through merge is one process-wide critical section.
@@ -1314,16 +1303,20 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								// Checkpoint the snapshotted messages. A later mutation changes
 								// the fingerprint and honestly makes the prose uncovered again.
 								const foldedAt = new Date().toISOString();
-								const batchStats = mergeFindings(chatId, findings, auditResult, { chatStore, graphStore }, {
-									foldedAt,
-									coverage: batch
-										.filter((slot) => slot.tokens > 0)
-										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
-								});
-								settleGraphLayout(graphStore);
-								console.info(
-									`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`,
+								const batchStats = mergeFindings(
+									chatId,
+									findings,
+									auditResult,
+									{ chatStore, graphStore },
+									{
+										foldedAt,
+										coverage: batch
+											.filter((slot) => slot.tokens > 0)
+											.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
+									},
 								);
+								settleGraphLayout(graphStore);
+								console.info(`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`);
 								return batchStats;
 							});
 						}),
@@ -1336,15 +1329,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			}
 			const stats = aggregateJobs(chatId, settled);
 			const nonAbortFailures = settled.filter(
-				(r): r is PromiseRejectedResult =>
-					r.status === "rejected" && !(r.reason instanceof Error && r.reason.name === "AbortError"),
+				(r): r is PromiseRejectedResult => r.status === "rejected" && !(r.reason instanceof Error && r.reason.name === "AbortError"),
 			);
 			if (nonAbortFailures.length > 0 && chatStore.getChat(chatId)) {
 				const reasonText = formatExtractionError(nonAbortFailures[0]!.reason);
-				const summary =
-					settled.some((r) => r.status === "fulfilled")
-						? `Partial extraction: ${nonAbortFailures.length} of ${batches.length} batches failed. ${reasonText}`
-						: reasonText;
+				const summary = settled.some((r) => r.status === "fulfilled")
+					? `Partial extraction: ${nonAbortFailures.length} of ${batches.length} batches failed. ${reasonText}`
+					: reasonText;
 				setExtractionError(chatId, summary);
 			}
 			console.info(
@@ -1529,9 +1520,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// (same doctrine as chat batches).
 			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
 			const chunks = chunkNotes(input.text, chunkTokens);
-			console.info(
-				`[extraction ${id}] notes pipeline start (${input.filePath}) — ${chunks.length} chunk(s) of ≤${chunkTokens} tok`,
-			);
+			console.info(`[extraction ${id}] notes pipeline start (${input.filePath}) — ${chunks.length} chunk(s) of ≤${chunkTokens} tok`);
 			// PER-CHUNK JOBS (owner, 2026-09-28), SERIALIZED PER SOURCE (owner,
 			// 2026-09-30 evening): same law as the chat door — chunks run
 			// STRICTLY IN ORDER, each chunk's extractor continuing the
@@ -1570,18 +1559,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								setPhase(jobKey, "auditing", "notes", input.filePath, part);
 								const auditResult = await audit(jobKey, input.id, findings);
 								setPhase(jobKey, "merging", "notes", input.filePath, part);
-								const merged = mergeFindings(
-									id,
-									findings,
-									auditResult,
-									{ chatStore, graphStore },
-									{ foldedAt: input.importedAt },
-								);
+								const merged = mergeFindings(id, findings, auditResult, { chatStore, graphStore }, { foldedAt: input.importedAt });
 								// Capture the committed merge BEFORE layout/usage can fail.
 								mergedStats.nodes += merged.nodes;
 								mergedStats.chains! += merged.chains ?? 0;
-								if (merged.droppedChains)
-									mergedStats.droppedChains = (mergedStats.droppedChains ?? 0) + merged.droppedChains;
+								if (merged.droppedChains) mergedStats.droppedChains = (mergedStats.droppedChains ?? 0) + merged.droppedChains;
 								// The layout ledger evolves with each merge — the next
 								// snapshot fetch reflects every finished chunk.
 								settleGraphLayout(graphStore);
@@ -1596,7 +1578,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 						// Notes-only: never start a fresh chunk after user cancellation,
 						// even when usage cleanup replaced the original abort rejection.
 						// Keep the secondary failure visible in the final import error.
-						const aborted = new Error(`Notes import aborted; job cleanup failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+						const aborted = new Error(`Notes import aborted; job cleanup failed: ${err instanceof Error ? err.message : String(err)}`, {
+							cause: err,
+						});
 						aborted.name = "AbortError";
 						failure = aborted;
 					}
@@ -1613,7 +1597,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (rejected.length > 0 || settled.length !== chunks.length) {
 				const aborted = rejected.some((r) => r.reason instanceof Error && r.reason.name === "AbortError");
 				const outcome = aborted ? "aborted" : settled.some((r) => r.status === "fulfilled") ? "partial" : "failed";
-				const details = rejected.map((r) => r.reason instanceof Error ? r.reason.message : String(r.reason)).join("; ");
+				const details = rejected.map((r) => (r.reason instanceof Error ? r.reason.message : String(r.reason))).join("; ");
 				throw new NotesImportError(outcome, mergedStats, details || "Notes import did not complete");
 			}
 			console.info(
@@ -1624,8 +1608,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		} catch (err) {
 			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
-			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
-				err instanceof Error ? err.message : String(err), { cause: err });
+			throw new NotesImportError(
+				err instanceof Error && err.name === "AbortError" ? "aborted" : "failed",
+				mergedStats,
+				err instanceof Error ? err.message : String(err),
+				{ cause: err },
+			);
 		}
 	}
 
@@ -1634,7 +1622,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	async function importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats> {
 		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
 		// Acquire BEFORE placement and source upsert: overlapping contents must not alter metadata.
-		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
+		if (inFlight.has(id))
+			throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
 		inFlight.add(id);
 		try {
 			// Catalog preparation is part of the SAME source exclusion, before
@@ -1674,4 +1663,3 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 
 	return { startExtraction, runExtraction, importNotes };
 }
-

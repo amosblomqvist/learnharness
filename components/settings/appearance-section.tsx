@@ -101,7 +101,9 @@ function TranscriptWidthSlider({ value, onCommit }: { value: number | null; onCo
 				onChange={(e) => setDraft(Number(e.target.value))}
 				className="h-1.5 w-40 accent-primary"
 			/>
-			<span data-testid="transcript-width-value" className="w-12 text-right text-[11px] tabular-nums text-muted-foreground">{transcriptWidthLabel(draftRem)}</span>
+			<span data-testid="transcript-width-value" className="w-12 text-right text-[11px] tabular-nums text-muted-foreground">
+				{transcriptWidthLabel(draftRem)}
+			</span>
 		</span>
 	);
 }
@@ -144,10 +146,7 @@ function localFontsApi(): LocalFontsApi | null {
 /** Compose the reading-font pick: null (or blank) = the factory
  *  Source Sans 3; otherwise the family verbatim (trimmed — the
  *  sanitizer trims again server-side). Pure — exported for tests. */
-export function composeFontFamily(
-	appearance: AppearanceSettings | undefined,
-	family: string | null,
-): AppearanceSettings {
+export function composeFontFamily(appearance: AppearanceSettings | undefined, family: string | null): AppearanceSettings {
 	const value = family?.trim() ?? "";
 	return { ...appearance, fontFamily: value === "" ? null : value };
 }
@@ -186,11 +185,7 @@ export function colorOverride(appearance: AppearanceSettings | undefined, key: T
 
 /** Compose one override into the section ("" = back to the theme's).
  *  Every other field rides along untouched. Pure — exported for tests. */
-export function composeColorOverride(
-	appearance: AppearanceSettings | undefined,
-	key: ThemeColorKey,
-	value: string,
-): AppearanceSettings {
+export function composeColorOverride(appearance: AppearanceSettings | undefined, key: ThemeColorKey, value: string): AppearanceSettings {
 	const v = value === "" ? null : value;
 	if (key === "background") return { ...appearance, background: v };
 	if (key === "bold") return { ...appearance, mdRendering: { ...appearance?.mdRendering, boldColor: v } };
@@ -384,11 +379,7 @@ export function AppearanceSection({
 				</div>
 			</div>
 			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Typography</p>
-			<SettingsRow
-				label="Reading font"
-				hint={`Empty = ${DEFAULT_READING_FONT}`}
-				testid="row-font"
-			>
+			<SettingsRow label="Reading font" hint={`Empty = ${DEFAULT_READING_FONT}`} testid="row-font">
 				<span ref={fontMenuOpen ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
 					{/* The shared Agent/Appearance collapsed-menu trigger.
 					    The tooltip rides the CLOSED button ONLY
@@ -420,7 +411,10 @@ export function AppearanceSection({
 							preferredSide="down"
 							anchorTestid="font-trigger"
 							testid="font-menu"
-							onClose={() => { setFontMenuOpen(false); return "closed"; }}
+							onClose={() => {
+								setFontMenuOpen(false);
+								return "closed";
+							}}
 							menuClass="flex w-[18rem] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 						>
 							<FontMenuList
@@ -508,7 +502,9 @@ export function AppearanceSection({
 				<TranscriptWidthSlider
 					value={resolved.transcriptMaxWidth}
 					// Full = absence (the unset representation for numbers).
-					onCommit={(rem) => { void onSectionChange({ ...appearance, transcriptMaxWidth: rem ?? undefined }); }}
+					onCommit={(rem) => {
+						void onSectionChange({ ...appearance, transcriptMaxWidth: rem ?? undefined });
+					}}
 				/>
 			</SettingsRow>
 			<SettingsRow label="Adapt question layout" testid="row-adaptive-questions">
@@ -529,11 +525,7 @@ export function StartExpandedSwitches({ onToggle }: { onToggle: (kind: Disclosur
 			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Start expanded</p>
 			{DISCLOSURE_KINDS.map((kind) => (
 				<SettingsRow key={kind} label={DISCLOSURES[kind].label} testid={`row-expand-${kind}`}>
-					<Toggle
-						checked={appearance.expandByDefault[kind]}
-						label={DISCLOSURES[kind].label}
-						onChange={() => onToggle(kind)}
-					/>
+					<Toggle checked={appearance.expandByDefault[kind]} label={DISCLOSURES[kind].label} onChange={() => onToggle(kind)} />
 				</SettingsRow>
 			))}
 		</>
@@ -573,8 +565,8 @@ export function GraphSection({
 					label="extraction enabled"
 					onChange={(on) =>
 						// Compose, never replace-whole (the section PUT is, but the
-					// row must not drop its sibling field — fixed with the budget
-					// row's arrival: the old { enabled: on } wiped a stored budget).
+						// row must not drop its sibling field — fixed with the budget
+						// row's arrival: the old { enabled: on } wiped a stored budget).
 						onSectionChange({ ...graph, enabled: on })
 					}
 				/>
@@ -590,11 +582,7 @@ export function GraphSection({
 					onChange={(on) => onSectionChange({ ...graph, rendering: on })}
 				/>
 			</SettingsRow>
-			<SettingsRow
-				label="Extraction chunk budget"
-				hint={`${resolved.extractionChunkTokens} tok`}
-				testid="graph-row-chunk-tokens"
-			>
+			<SettingsRow label="Extraction chunk budget" hint={`${resolved.extractionChunkTokens} tok`} testid="graph-row-chunk-tokens">
 				<CommitInput
 					type="number"
 					value={String(graph?.extractionChunkTokens ?? "")}

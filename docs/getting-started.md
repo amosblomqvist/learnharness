@@ -59,11 +59,11 @@ The graph stores propositions and reasoning chains with source provenance, **not
 
 Chats, graph records, settings, and credentials live on your machine. Packaged desktop data normally lives under:
 
-| OS | Learning-data folder |
-| --- | --- |
-| macOS | `~/Library/Application Support/LearnHarness/data` |
-| Windows | `%APPDATA%\LearnHarness\data` |
-| Linux | `$XDG_CONFIG_HOME/LearnHarness/data`, or `~/.config/LearnHarness/data` |
+| OS      | Learning-data folder                                                   |
+| ------- | ---------------------------------------------------------------------- |
+| macOS   | `~/Library/Application Support/LearnHarness/data`                      |
+| Windows | `%APPDATA%\LearnHarness\data`                                          |
+| Linux   | `$XDG_CONFIG_HOME/LearnHarness/data`, or `~/.config/LearnHarness/data` |
 
 API-key files sit beside `data`, not inside it. They are plaintext with restrictive file permissions, not an encrypted vault. Keep complete profiles private; do not share credential files or raw debug captures in bug reports.
 

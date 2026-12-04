@@ -1,18 +1,19 @@
 // Ported from @earendil-works/pi-coding-agent 1.1.0, dist/utils/image-resize.js (MIT).
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import {
-	IMAGE_RESIZE_WORKER_RESPONSE_TYPE,
-	resizeImageInProcess,
-	type ResizeImageWorkerResponse,
-} from "./resize-core.mjs";
+import { IMAGE_RESIZE_WORKER_RESPONSE_TYPE, resizeImageInProcess, type ResizeImageWorkerResponse } from "./resize-core.mjs";
 import type { ModelImageResizeOptions, ResizedImage } from "./types.ts";
 
 function isResizeImageWorkerResponse(value: unknown): value is ResizeImageWorkerResponse {
 	return value !== null && typeof value === "object" && "type" in value && value.type === IMAGE_RESIZE_WORKER_RESPONSE_TYPE;
 }
 
-async function resizeImageInWorker(workerPath: string, inputBytes: Uint8Array, mimeType: string, options?: ModelImageResizeOptions): Promise<ResizedImage | null> {
+async function resizeImageInWorker(
+	workerPath: string,
+	inputBytes: Uint8Array,
+	mimeType: string,
+	options?: ModelImageResizeOptions,
+): Promise<ResizedImage | null> {
 	const worker = new Worker(workerPath);
 	try {
 		// Transfer a worker-owned copy so the caller's bytes remain intact.
@@ -46,7 +47,11 @@ async function resizeImageInWorker(workerPath: string, inputBytes: Uint8Array, m
 	}
 }
 
-export async function resizeImage(inputBytes: Uint8Array, mimeType: string, options?: ModelImageResizeOptions): Promise<ResizedImage | null> {
+export async function resizeImage(
+	inputBytes: Uint8Array,
+	mimeType: string,
+	options?: ModelImageResizeOptions,
+): Promise<ResizedImage | null> {
 	// Source-vs-runtime adaptation: Next bundles the TS orchestration, but traces
 	// unbundled .mjs worker/core/EXIF/Photon resources at this cwd-relative path.
 	// The packaged server's cwd is the standalone root. No Bun path is needed.

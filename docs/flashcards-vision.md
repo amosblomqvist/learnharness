@@ -172,4 +172,4 @@ Resolving these must preserve the distinctions that motivate the plugin: underst
 
 ## Conceptual foundations
 
-This vision applies the teaching/practice/world-model distinction articulated in the human's *How I Learn Difficult Things With AI* and *The learning harness — canonical articulation* (2026-10-05), together with the subsequent direct product decisions for Flashcards. It is intentionally narrower than the broader assessment-and-adaptive-practice direction described there.
+This vision applies the teaching/practice/world-model distinction articulated in the human's _How I Learn Difficult Things With AI_ and _The learning harness — canonical articulation_ (2026-10-05), together with the subsequent direct product decisions for Flashcards. It is intentionally narrower than the broader assessment-and-adaptive-practice direction described there.

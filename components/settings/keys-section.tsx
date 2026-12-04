@@ -71,8 +71,18 @@ interface CustomStatus {
 async function readCustomStatus(inspectKey = false): Promise<CustomStatus> {
 	const response = await fetch(`/api/custom-provider${inspectKey ? "?authMode=apiKey" : ""}`);
 	if (!response.ok) throw new Error("Unable to load custom configuration.");
-	const cp = await response.json() as Partial<CustomStatus>;
-	return { keyReuseRequired: Boolean(cp.keyReuseRequired), revision: response.headers.get("etag") ?? "", authMode: cp.authMode ?? "keyless", keySource: cp.keySource ?? "none", baseUrl: cp.baseUrl ?? "", models: cp.models ?? [], overrides: cp.overrides ?? {}, manualModels: cp.manualModels ?? [], keyPresent: Boolean(cp.keyPresent) };
+	const cp = (await response.json()) as Partial<CustomStatus>;
+	return {
+		keyReuseRequired: Boolean(cp.keyReuseRequired),
+		revision: response.headers.get("etag") ?? "",
+		authMode: cp.authMode ?? "keyless",
+		keySource: cp.keySource ?? "none",
+		baseUrl: cp.baseUrl ?? "",
+		models: cp.models ?? [],
+		overrides: cp.overrides ?? {},
+		manualModels: cp.manualModels ?? [],
+		keyPresent: Boolean(cp.keyPresent),
+	};
 }
 
 /** The curated tools group, pinned by id (the catalog owns the copy;
@@ -107,8 +117,7 @@ export function classifyKeys(
 } {
 	const byId = new Map(statuses.map((s) => [s.id, s]));
 	const isTool = (id: string) => (TOOL_IDS as readonly string[]).includes(id);
-	const providerEnv = new Set((providers ?? []).flatMap(({ envVar, legacyEnvVar }) =>
-		legacyEnvVar ? [envVar, legacyEnvVar] : [envVar]));
+	const providerEnv = new Set((providers ?? []).flatMap(({ envVar, legacyEnvVar }) => (legacyEnvVar ? [envVar, legacyEnvVar] : [envVar])));
 	const synth = (id: string): AuthKeyStatus => ({
 		id,
 		info: null,
@@ -313,13 +322,7 @@ function KeyTableRow({
 
 /** The Add-provider control — the table's last row, the app's shared
  *  dropdown look (portaled menu, the search + arrow-walk machine). */
-function AddProviderRow({
-	addable,
-	onPick,
-}: {
-	addable: ProviderKeyInfo[];
-	onPick: (p: ProviderKeyInfo) => void;
-}) {
+function AddProviderRow({ addable, onPick }: { addable: ProviderKeyInfo[]; onPick: (p: ProviderKeyInfo) => void }) {
 	const [open, setOpen] = useState(false);
 	const anchorRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
@@ -353,7 +356,10 @@ function AddProviderRow({
 				<MenuShell
 					anchorRef={anchorRef}
 					testid="add-provider-menu"
-					onClose={() => { setOpen(false); return "closed"; }}
+					onClose={() => {
+						setOpen(false);
+						return "closed";
+					}}
 					preferredSide="down"
 					menuClass="flex w-72 flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 				>
@@ -399,7 +405,8 @@ export function KeysSection({
 	const [customEditorMounted, setCustomEditorMounted] = useState(false);
 	const editorScopeRef = useRef<HTMLDivElement>(null);
 	useInteractionLayer({
-		kind: "view", rootRef: editorScopeRef,
+		kind: "view",
+		rootRef: editorScopeRef,
 		enabled: openRow !== null || adding !== null || addingCustom,
 		onClose: () => {
 			setOpenRow(null);
@@ -408,10 +415,13 @@ export function KeysSection({
 			return "closed";
 		},
 	});
-	const discardCustomEditor = () => { setAddingCustom(false); setCustomEditorMounted(false); };
+	const discardCustomEditor = () => {
+		setAddingCustom(false);
+		setCustomEditorMounted(false);
+	};
 	const discardProviderEditor = (id: string) => {
 		setAdding(null);
-		setAddingEditors(editors => editors.filter(provider => provider.id !== id));
+		setAddingEditors((editors) => editors.filter((provider) => provider.id !== id));
 	};
 
 	const reload = async () => {
@@ -478,8 +488,13 @@ export function KeysSection({
 	/** Forget the custom endpoint (config + key server-side), same rhythm as
 	 *  deleteKey: fire, re-read, broadcast so the catalog narrows everywhere. */
 	async function disconnectCustom(revision: string): Promise<string | null> {
-		const res = await fetch("/api/custom-provider", { method: "DELETE", headers: { "content-type": "application/json", "if-match": revision }, body: JSON.stringify({}) }).catch(() => null);
-		if (!res?.ok) return res ? ((await res.json().catch(() => ({}))).error ?? "Disconnect failed.") : "Disconnect failed. Check your connection.";
+		const res = await fetch("/api/custom-provider", {
+			method: "DELETE",
+			headers: { "content-type": "application/json", "if-match": revision },
+			body: JSON.stringify({}),
+		}).catch(() => null);
+		if (!res?.ok)
+			return res ? ((await res.json().catch(() => ({}))).error ?? "Disconnect failed.") : "Disconnect failed. Check your connection.";
 		discardCustomEditor();
 		await reload();
 		notifySettingsSaved("keys");
@@ -526,35 +541,41 @@ export function KeysSection({
 					<CustomEndpointRow
 						status={custom}
 						expanded={addingCustom}
-						onToggle={() => { setCustomEditorMounted(true); setAddingCustom((v) => !v); }}
+						onToggle={() => {
+							setCustomEditorMounted(true);
+							setAddingCustom((v) => !v);
+						}}
 					/>
 				)}
 				{customEditorMounted && (
 					<div hidden={!addingCustom} inert={!addingCustom} style={{ display: addingCustom ? undefined : "none" }}>
-					<CustomEndpointEditor
-						active={addingCustom}
-						revision0={custom?.revision ?? ""}
-						authMode0={custom?.authMode ?? "keyless"}
-						keySource0={custom?.keySource ?? "none"}
-						keyReuseRequired0={custom?.keyReuseRequired ?? false}
-						onReload={async () => { await reload(); discardCustomEditor(); }}
-						baseUrl0={custom?.baseUrl ?? ""}
-						keyPresent={custom?.keyPresent ?? false}
-						models={custom?.models ?? []}
-						overrides={custom?.overrides ?? {}}
-						manualModels0={custom?.manualModels ?? []}
-						onSaved={async () => {
-							discardCustomEditor();
-							await reload();
-							notifySettingsSaved("keys");
-						}}
-						onPinsSaved={async () => {
-							await reload();
-							notifySettingsSaved("keys");
-						}}
-						onDelete={disconnectCustom}
-						onCancel={discardCustomEditor}
-					/>
+						<CustomEndpointEditor
+							active={addingCustom}
+							revision0={custom?.revision ?? ""}
+							authMode0={custom?.authMode ?? "keyless"}
+							keySource0={custom?.keySource ?? "none"}
+							keyReuseRequired0={custom?.keyReuseRequired ?? false}
+							onReload={async () => {
+								await reload();
+								discardCustomEditor();
+							}}
+							baseUrl0={custom?.baseUrl ?? ""}
+							keyPresent={custom?.keyPresent ?? false}
+							models={custom?.models ?? []}
+							overrides={custom?.overrides ?? {}}
+							manualModels0={custom?.manualModels ?? []}
+							onSaved={async () => {
+								discardCustomEditor();
+								await reload();
+								notifySettingsSaved("keys");
+							}}
+							onPinsSaved={async () => {
+								await reload();
+								notifySettingsSaved("keys");
+							}}
+							onDelete={disconnectCustom}
+							onCancel={discardCustomEditor}
+						/>
 					</div>
 				)}
 				{providers !== undefined && (
@@ -568,26 +589,45 @@ export function KeysSection({
 								setAddingCustom(true);
 							} else {
 								setAddingCustom(false);
-								setAddingEditors(editors => editors.some(provider => provider.id === p.id) ? editors : [...editors, p]);
+								setAddingEditors((editors) => (editors.some((provider) => provider.id === p.id) ? editors : [...editors, p]));
 								setAdding(p);
 							}
 						}}
 					/>
 				)}
-				{addingEditors.map(provider => (
-					<div key={provider.id} hidden={adding?.id !== provider.id} inert={adding?.id !== provider.id}
+				{addingEditors.map((provider) => (
+					<div
+						key={provider.id}
+						hidden={adding?.id !== provider.id}
+						inert={adding?.id !== provider.id}
 						style={{ display: adding?.id === provider.id ? undefined : "none" }}
-						className="flex items-center gap-2 rounded-sm px-1 py-1.5" data-testid={`key-${provider.id}-editor`}>
+						className="flex items-center gap-2 rounded-sm px-1 py-1.5"
+						data-testid={`key-${provider.id}-editor`}
+					>
 						<span className="shrink-0 font-ui text-xs text-foreground">{provider.label}</span>
-						<AddProviderEditor provider={provider} active={adding?.id === provider.id} onSave={(v) => void saveNewProvider(provider, v)} onCancel={() => discardProviderEditor(provider.id)} error={addError} />
+						<AddProviderEditor
+							provider={provider}
+							active={adding?.id === provider.id}
+							onSave={(v) => void saveNewProvider(provider, v)}
+							onCancel={() => discardProviderEditor(provider.id)}
+							error={addError}
+						/>
 					</div>
 				))}
-				{unknownRows.length > 0 && <div data-testid="group-unknown-keys">
-					{unknownRows.map((status) => <div key={status.id} data-testid={`unknown-${status.id}`} className="flex items-center justify-between gap-3 px-1 py-1.5 opacity-40">
-						<span className="font-mono text-xs text-foreground">{status.id}</span>
-						<span className="font-mono text-[11px] text-muted-foreground">{status.masked}</span>
-					</div>)}
-				</div>}
+				{unknownRows.length > 0 && (
+					<div data-testid="group-unknown-keys">
+						{unknownRows.map((status) => (
+							<div
+								key={status.id}
+								data-testid={`unknown-${status.id}`}
+								className="flex items-center justify-between gap-3 px-1 py-1.5 opacity-40"
+							>
+								<span className="font-mono text-xs text-foreground">{status.id}</span>
+								<span className="font-mono text-[11px] text-muted-foreground">{status.masked}</span>
+							</div>
+						))}
+					</div>
+				)}
 			</SettingsGroup>
 
 			<SettingsGroup label="Subscriptions" testid="group-subscriptions">
@@ -598,38 +638,47 @@ export function KeysSection({
 				<ClaudeCodeInstallationStatus />
 			</SettingsGroup>
 
-			{(["Dictation", "Search"] as const).map((label) => <SettingsGroup key={label} label={label} testid={label === "Dictation" ? "group-dictation" : "group-search"}>
-				{toolRows.filter((status) => label === "Dictation" ? status.id === "DEEPGRAM_API_KEY" : status.id !== "DEEPGRAM_API_KEY").map((status) => (
-					<KeyTableRow
-						key={status.id}
-						label={status.info?.label ?? status.id}
-						docsUrl={status.info?.docsUrl}
-						status={status}
-						expanded={openRow === status.id}
-						onToggle={() => setOpenRow(openRow === status.id ? null : status.id)}
-						onSave={async (v) => {
-							const err = await saveKey(status.id, v);
-							if (!err) setOpenRow(null);
-							return err;
-						}}
-						onCancel={() => setOpenRow(null)}
-						onDelete={() => deleteKey(status.id)}
-						testid={`key-${status.id.toLowerCase()}`}
-					/>
-				))}
-				{label === "Dictation" && <>
-					<DictationLanguageSetting />
-					<p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
-						Create a <a
-							href="https://console.deepgram.com/"
-							target="_blank"
-							rel="noreferrer"
-							className="underline underline-offset-2 hover:text-foreground"
-						>Deepgram API key</a> with the Member role or higher, then add it above.
-					</p>
-				</>}
-			</SettingsGroup>)}
-
+			{(["Dictation", "Search"] as const).map((label) => (
+				<SettingsGroup key={label} label={label} testid={label === "Dictation" ? "group-dictation" : "group-search"}>
+					{toolRows
+						.filter((status) => (label === "Dictation" ? status.id === "DEEPGRAM_API_KEY" : status.id !== "DEEPGRAM_API_KEY"))
+						.map((status) => (
+							<KeyTableRow
+								key={status.id}
+								label={status.info?.label ?? status.id}
+								docsUrl={status.info?.docsUrl}
+								status={status}
+								expanded={openRow === status.id}
+								onToggle={() => setOpenRow(openRow === status.id ? null : status.id)}
+								onSave={async (v) => {
+									const err = await saveKey(status.id, v);
+									if (!err) setOpenRow(null);
+									return err;
+								}}
+								onCancel={() => setOpenRow(null)}
+								onDelete={() => deleteKey(status.id)}
+								testid={`key-${status.id.toLowerCase()}`}
+							/>
+						))}
+					{label === "Dictation" && (
+						<>
+							<DictationLanguageSetting />
+							<p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
+								Create a{" "}
+								<a
+									href="https://console.deepgram.com/"
+									target="_blank"
+									rel="noreferrer"
+									className="underline underline-offset-2 hover:text-foreground"
+								>
+									Deepgram API key
+								</a>{" "}
+								with the Member role or higher, then add it above.
+							</p>
+						</>
+					)}
+				</SettingsGroup>
+			))}
 		</div>
 	);
 }
@@ -703,24 +752,46 @@ export function CustomEndpointSetup({ onSaved }: { onSaved: () => void | Promise
 	const [status, setStatus] = useState<CustomStatus | null>(null);
 	const [error, setError] = useState(false);
 	async function reload() {
-		try { setStatus(await readCustomStatus()); setError(false); }
-		catch { setError(true); }
+		try {
+			setStatus(await readCustomStatus());
+			setError(false);
+		} catch {
+			setError(true);
+		}
 	}
-	useEffect(() => { void reload(); }, []);
-	if (!status || error) return <div className="text-xs">{error ? "Unable to load custom configuration." : "Loading custom configuration…"}{error && <button onClick={() => void reload()}>Retry</button>}</div>;
-	return <CustomEndpointEditor key={status.revision} setup revision0={status.revision} authMode0={status.authMode} keySource0={status.keySource} keyReuseRequired0={status.keyReuseRequired} baseUrl0={status.baseUrl} keyPresent={status.keyPresent} models={status.models} overrides={status.overrides} manualModels0={status.manualModels} onSaved={onSaved} onPinsSaved={reload} onReload={reload} onCancel={reload} />;
+	useEffect(() => {
+		void reload();
+	}, []);
+	if (!status || error)
+		return (
+			<div className="text-xs">
+				{error ? "Unable to load custom configuration." : "Loading custom configuration…"}
+				{error && <button onClick={() => void reload()}>Retry</button>}
+			</div>
+		);
+	return (
+		<CustomEndpointEditor
+			key={status.revision}
+			setup
+			revision0={status.revision}
+			authMode0={status.authMode}
+			keySource0={status.keySource}
+			keyReuseRequired0={status.keyReuseRequired}
+			baseUrl0={status.baseUrl}
+			keyPresent={status.keyPresent}
+			models={status.models}
+			overrides={status.overrides}
+			manualModels0={status.manualModels}
+			onSaved={onSaved}
+			onPinsSaved={reload}
+			onReload={reload}
+			onCancel={reload}
+		/>
+	);
 }
 
 /** The custom endpoint's status row (shown once configured); clicking re-opens the editor. */
-function CustomEndpointRow({
-	status,
-	expanded,
-	onToggle,
-}: {
-	status: CustomStatus;
-	expanded: boolean;
-	onToggle: () => void;
-}) {
+function CustomEndpointRow({ status, expanded, onToggle }: { status: CustomStatus; expanded: boolean; onToggle: () => void }) {
 	const count = status.models.length;
 	const line = `${status.baseUrl} · ${count} model${count === 1 ? "" : "s"} · ${status.authMode === "keyless" ? "keyless" : status.keyPresent ? "API key" : "API key missing"}`;
 	return (
@@ -756,10 +827,7 @@ const pinDraft = (pin: CustomModelOverride | undefined): PinDraft => ({
 });
 
 /** One draft row per discovered model, seeded from the stored pins. */
-function draftsFor(
-	models: readonly CustomModel[],
-	overrides: Record<string, CustomModelOverride>,
-): Record<string, PinDraft> {
+function draftsFor(models: readonly CustomModel[], overrides: Record<string, CustomModelOverride>): Record<string, PinDraft> {
 	return Object.fromEntries(models.map((m) => [m.id, pinDraft(overrides[m.id])]));
 }
 
@@ -787,7 +855,11 @@ const pinTestid = (prefix: string, id: string) => `${prefix}-${id.replace(/[^a-z
 function CustomEndpointEditor({
 	setup = false,
 	active = true,
-	revision0, authMode0, keySource0, keyReuseRequired0, onReload,
+	revision0,
+	authMode0,
+	keySource0,
+	keyReuseRequired0,
+	onReload,
 	baseUrl0,
 	keyPresent: initialKeyPresent,
 	models,
@@ -834,15 +906,23 @@ function CustomEndpointEditor({
 		if (authMode !== "apiKey") return;
 		let cancelled = false;
 		setAuthLoading(true);
-		readCustomStatus(true).then((status) => {
-			if (cancelled) return;
-			setKeySource(status.keySource);
-			setKeyPresent(status.keyPresent);
-			setKeyReuseRequired(status.keyReuseRequired);
-			if (status.keySource === "env") setKey("");
-		}).catch(() => { if (!cancelled) setError("Unable to inspect effective key. Reload configuration and retry."); })
-			.finally(() => { if (!cancelled) setAuthLoading(false); });
-		return () => { cancelled = true; };
+		readCustomStatus(true)
+			.then((status) => {
+				if (cancelled) return;
+				setKeySource(status.keySource);
+				setKeyPresent(status.keyPresent);
+				setKeyReuseRequired(status.keyReuseRequired);
+				if (status.keySource === "env") setKey("");
+			})
+			.catch(() => {
+				if (!cancelled) setError("Unable to inspect effective key. Reload configuration and retry.");
+			})
+			.finally(() => {
+				if (!cancelled) setAuthLoading(false);
+			});
+		return () => {
+			cancelled = true;
+		};
 	}, [authMode]);
 	const [baseUrl, setBaseUrl] = useState(baseUrl0);
 	const [key, setKey] = useState("");
@@ -857,11 +937,14 @@ function CustomEndpointEditor({
 	const [pinsBusy, setPinsBusy] = useState(false);
 	const [pinsError, setPinsError] = useState<string | null>(null);
 	const changedTarget = normalizeBaseUrl(baseUrl) !== normalizeBaseUrl(baseUrl0);
-	const canConnect = Boolean(baseUrl.trim()) && (authMode === "keyless" || (!authLoading && ((Boolean(key.trim()) && keySource !== "env") || (keyPresent && (!(changedTarget || keyReuseRequired) || reuseKey)))));
+	const canConnect =
+		Boolean(baseUrl.trim()) &&
+		(authMode === "keyless" ||
+			(!authLoading &&
+				((Boolean(key.trim()) && keySource !== "env") || (keyPresent && (!(changedTarget || keyReuseRequired) || reuseKey)))));
 
 	const draftOf = (m: CustomModel): PinDraft => drafts[m.id] ?? pinDraft(overrides[m.id]);
-	const setDraft = (m: CustomModel, patch: Partial<PinDraft>) =>
-		setDrafts((prev) => ({ ...prev, [m.id]: { ...draftOf(m), ...patch } }));
+	const setDraft = (m: CustomModel, patch: Partial<PinDraft>) => setDrafts((prev) => ({ ...prev, [m.id]: { ...draftOf(m), ...patch } }));
 	const current = Object.fromEntries(models.map((m) => [m.id, draftOf(m)])) as Record<string, PinDraft>;
 	const dirty = JSON.stringify(pinsPayload(current)) !== baseline;
 
@@ -897,7 +980,13 @@ function CustomEndpointEditor({
 		const res = await fetch("/api/custom-provider", {
 			method: "POST",
 			headers: { "content-type": "application/json", "if-match": revision },
-			body: JSON.stringify({ baseUrl, authMode, reuseKey, manualModels, ...(authMode === "apiKey" && keyTouched && key.trim() && keySource !== "env" ? { key } : {}) }),
+			body: JSON.stringify({
+				baseUrl,
+				authMode,
+				reuseKey,
+				manualModels,
+				...(authMode === "apiKey" && keyTouched && key.trim() && keySource !== "env" ? { key } : {}),
+			}),
 		}).catch(() => null);
 		if (!res || !res.ok) {
 			const b = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
@@ -936,27 +1025,49 @@ function CustomEndpointEditor({
 				disabled={busy}
 				className="h-7 min-w-0 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
 			/>
-			<label className="flex items-center gap-2 text-xs">Authentication
-				<select aria-label="Custom endpoint authentication" data-testid="custom-auth-mode" value={authMode} disabled={busy || pinsBusy} onChange={(e) => { setAuthMode(e.target.value as "keyless" | "apiKey"); setReuseKey(false); }}>
-					<option value="keyless">Keyless</option><option value="apiKey">API key</option>
+			<label className="flex items-center gap-2 text-xs">
+				Authentication
+				<select
+					aria-label="Custom endpoint authentication"
+					data-testid="custom-auth-mode"
+					value={authMode}
+					disabled={busy || pinsBusy}
+					onChange={(e) => {
+						setAuthMode(e.target.value as "keyless" | "apiKey");
+						setReuseKey(false);
+					}}
+				>
+					<option value="keyless">Keyless</option>
+					<option value="apiKey">API key</option>
 				</select>
 			</label>
-			{authMode === "apiKey" && keySource === "env" && <p className="text-[11px] text-muted-foreground" data-testid="custom-env-owned">Environment supplies the effective key. Change the environment to replace it.</p>}
-			{authMode === "apiKey" && keyPresent && (changedTarget || keyReuseRequired) && <label className="text-[11px]"><input type="checkbox" data-testid="custom-reuse-key" checked={reuseKey} onChange={(e) => setReuseKey(e.target.checked)} /> Allow reuse of the effective existing key for this URL</label>}
+			{authMode === "apiKey" && keySource === "env" && (
+				<p className="text-[11px] text-muted-foreground" data-testid="custom-env-owned">
+					Environment supplies the effective key. Change the environment to replace it.
+				</p>
+			)}
+			{authMode === "apiKey" && keyPresent && (changedTarget || keyReuseRequired) && (
+				<label className="text-[11px]">
+					<input type="checkbox" data-testid="custom-reuse-key" checked={reuseKey} onChange={(e) => setReuseKey(e.target.checked)} /> Allow
+					reuse of the effective existing key for this URL
+				</label>
+			)}
 			<div className="flex items-center gap-2">
-				{authMode === "apiKey" && <input
-					type="password"
-					value={key}
-					onChange={(e) => {
-						setKey(e.target.value);
-						setKeyTouched(true);
-					}}
-					placeholder={keyPresent ? "Leave blank to keep effective key" : "API key"}
-					aria-label="Custom endpoint API key"
-					data-testid="custom-key-input"
-					disabled={busy || pinsBusy || keySource === "env"}
-					className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
-				/>}
+				{authMode === "apiKey" && (
+					<input
+						type="password"
+						value={key}
+						onChange={(e) => {
+							setKey(e.target.value);
+							setKeyTouched(true);
+						}}
+						placeholder={keyPresent ? "Leave blank to keep effective key" : "API key"}
+						aria-label="Custom endpoint API key"
+						data-testid="custom-key-input"
+						disabled={busy || pinsBusy || keySource === "env"}
+						className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
+					/>
+				)}
 				<button
 					type="button"
 					onClick={() => void save()}
@@ -981,7 +1092,12 @@ function CustomEndpointEditor({
 				{onDelete && baseUrl0.trim() && (
 					<button
 						type="button"
-						onClick={async () => { setBusy(true); const err = await onDelete(revision); if (err) setError(err); setBusy(false); }}
+						onClick={async () => {
+							setBusy(true);
+							const err = await onDelete(revision);
+							if (err) setError(err);
+							setBusy(false);
+						}}
 						disabled={busy || pinsBusy}
 						data-testid="custom-delete"
 						className="shrink-0 text-xs text-muted-foreground/70 underline-offset-2 hover:text-error hover:underline"
@@ -999,7 +1115,20 @@ function CustomEndpointEditor({
 								<div key={m.id} className="flex items-center gap-2" data-testid={pinTestid("custom-pin-row", m.id)}>
 									<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground" title={m.id}>
 										{m.id}
-										<span className="block text-[10px] text-muted-foreground">Context: {d.context.trim() ? "user pin" : m.context ? `reported ${m.context}` : `fallback ${CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW}`} · Output: {d.maxTokens.trim() ? "user pin" : m.maxTokens ? `reported ${m.maxTokens}` : `fallback ${CUSTOM_MODEL_DEFAULT_MAX_TOKENS}`}</span>
+										<span className="block text-[10px] text-muted-foreground">
+											Context:{" "}
+											{d.context.trim()
+												? "user pin"
+												: m.context
+													? `reported ${m.context}`
+													: `fallback ${CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW}`}{" "}
+											· Output:{" "}
+											{d.maxTokens.trim()
+												? "user pin"
+												: m.maxTokens
+													? `reported ${m.maxTokens}`
+													: `fallback ${CUSTOM_MODEL_DEFAULT_MAX_TOKENS}`}
+										</span>
 									</span>
 									<input
 										type="text"
@@ -1058,10 +1187,21 @@ function CustomEndpointEditor({
 				</div>
 			)}
 			<div className="flex flex-col gap-1 text-[11px] text-muted-foreground" data-testid="custom-help">
-				{!setup && models.length > 0 && <p data-testid="custom-budget-help">Budget pins do not resize backend context. Blank uses reported limits, then fallback (8192 context / 4096 output). Custom pricing is unknown.</p>}
-				<p data-testid="custom-reasoning-help">Reasoning support is a capability declaration. The effort picker’s Off may not disable a custom backend’s default thinking.</p>
+				{!setup && models.length > 0 && (
+					<p data-testid="custom-budget-help">
+						Budget pins do not resize backend context. Blank uses reported limits, then fallback (8192 context / 4096 output). Custom
+						pricing is unknown.
+					</p>
+				)}
+				<p data-testid="custom-reasoning-help">
+					Reasoning support is a capability declaration. The effort picker’s Off may not disable a custom backend’s default thinking.
+				</p>
 			</div>
-			{(error || pinsError) && <button type="button" data-testid="custom-reload" onClick={() => void onReload()} className="text-left text-xs underline">Reload configuration</button>}
+			{(error || pinsError) && (
+				<button type="button" data-testid="custom-reload" onClick={() => void onReload()} className="text-left text-xs underline">
+					Reload configuration
+				</button>
+			)}
 			{error && (
 				<p role="alert" data-testid="custom-error" className="text-xs text-error">
 					{error}

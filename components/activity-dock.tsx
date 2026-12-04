@@ -127,8 +127,7 @@ export function ActivityProvider({ children }: { children: React.ReactNode }) {
 				const res = await fetch("/api/activity");
 				if (res.ok) {
 					const data = (await res.json()) as Partial<ActivityFeed>;
-					if (alive)
-						setFeed({ jobs: data.jobs ?? [], pluginWorkers: data.pluginWorkers ?? [], extractions: data.extractions ?? [] });
+					if (alive) setFeed({ jobs: data.jobs ?? [], pluginWorkers: data.pluginWorkers ?? [], extractions: data.extractions ?? [] });
 				}
 			} catch {
 				// transport blip: keep the last feed, announce again next event
@@ -228,11 +227,7 @@ export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
 			// Provider "input" EXCLUDES cacheRead/cacheWrite, so input+output
 			// alone reads wildly low on cache-heavy jobs.
 			context = {
-				used:
-					lastStep.inputTokens +
-					(lastStep.outputTokens ?? 0) +
-					(lastStep.cacheReadTokens ?? 0) +
-					(lastStep.cacheWriteTokens ?? 0),
+				used: lastStep.inputTokens + (lastStep.outputTokens ?? 0) + (lastStep.cacheReadTokens ?? 0) + (lastStep.cacheWriteTokens ?? 0),
 				limit,
 			};
 		}
@@ -264,12 +259,19 @@ export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
 	for (const task of feed.pluginWorkers ?? []) {
 		const last = task.usage?.lastStep;
 		blobs.push({
-			id: task.id, process: "plugin-worker", jobKind: "plugin", title: task.title,
+			id: task.id,
+			process: "plugin-worker",
+			jobKind: "plugin",
+			title: task.title,
 			startedAt: Date.parse(task.createdAt) || 0,
 			cost: task.costUsd ?? null,
-			context: task.contextLimit !== null && last?.inputTokens !== undefined
-				? { used: last.inputTokens + (last.outputTokens ?? 0) + (last.cacheReadTokens ?? 0) + (last.cacheWriteTokens ?? 0), limit: task.contextLimit }
-				: null,
+			context:
+				task.contextLimit !== null && last?.inputTokens !== undefined
+					? {
+							used: last.inputTokens + (last.outputTokens ?? 0) + (last.cacheReadTokens ?? 0) + (last.cacheWriteTokens ?? 0),
+							limit: task.contextLimit,
+						}
+					: null,
 			activity: task.activity ?? task.status,
 			model: task.usage?.model ?? `${task.model.provider}:${task.model.id}`,
 			steps: task.usage?.steps,
@@ -389,7 +391,7 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 				{blobs.length > 0 && (
 					<span className="ml-auto tabular-nums" data-testid="activity-total-cost" title="Total running cost (inferred)">
 						{planCostLabel(totalCost, subscriptionLabels(blobs.map((blob) => blob.model)))}
-				</span>
+					</span>
 				)}
 			</div>
 			{blobs.length > 0 && (
@@ -405,7 +407,7 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 							onAbort={() => void abort(blob)}
 						/>
 					))}
-			</div>
+				</div>
 			)}
 		</section>
 	);
@@ -449,12 +451,7 @@ function ActivityBlobRow({
 			className="rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-accent"
 		>
 			<div className="relative">
-				<button
-					type="button"
-					onClick={onToggleDetail}
-					aria-expanded={detailOpen}
-					className="flex w-full items-center gap-2 pr-7 text-left"
-				>
+				<button type="button" onClick={onToggleDetail} aria-expanded={detailOpen} className="flex w-full items-center gap-2 pr-7 text-left">
 					<Icon className="size-3.5 shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block truncate font-medium text-card-foreground" title={blob.title}>
@@ -490,31 +487,22 @@ function ActivityBlobRow({
 			</div>
 
 			{detailOpen && (
-				<div
-					data-testid="activity-blob-detail"
-					className="mt-1 flex flex-col gap-1 rounded-lg bg-accent/40 p-2 text-muted-foreground"
-				>
+				<div data-testid="activity-blob-detail" className="mt-1 flex flex-col gap-1 rounded-lg bg-accent/40 p-2 text-muted-foreground">
 					<div className="mb-1.5 flex items-center gap-2">
 						<Icon className="size-3.5 text-muted-foreground" />
 						<span className="font-medium">{label}</span>
-						<span className="ml-auto tabular-nums text-muted-foreground">
-							{formatElapsed(now - blob.startedAt)}
-						</span>
+						<span className="ml-auto tabular-nums text-muted-foreground">{formatElapsed(now - blob.startedAt)}</span>
 					</div>
 					<div className="flex flex-col gap-1 text-muted-foreground">
 						{blob.activity && <div className="break-words">{blob.activity}</div>}
 						<div className="flex justify-between gap-2">
 							<span>Cost</span>
-							<span className="tabular-nums text-card-foreground">
-								{planCostLabel(blob.cost, subscriptionLabel(blob.model))}
-							</span>
+							<span className="tabular-nums text-card-foreground">{planCostLabel(blob.cost, subscriptionLabel(blob.model))}</span>
 						</div>
 						<div className="flex justify-between gap-2">
 							<span>Context</span>
 							<span className="tabular-nums text-card-foreground" data-testid="activity-blob-context">
-								{blob.context === null
-									? "—"
-									: `${formatTokens(blob.context.used)} / ${formatTokens(blob.context.limit)}`}
+								{blob.context === null ? "—" : `${formatTokens(blob.context.used)} / ${formatTokens(blob.context.limit)}`}
 							</span>
 						</div>
 						{blob.model && (
@@ -536,9 +524,9 @@ function ActivityBlobRow({
 						)}
 					</div>
 					<div className="mt-2 text-muted-foreground/80">
-					{abortState === "failed" && "Abort failed — try again"}
-					{abortState === "pending" && "Stopping…"}
-				</div>
+						{abortState === "failed" && "Abort failed — try again"}
+						{abortState === "pending" && "Stopping…"}
+					</div>
 				</div>
 			)}
 		</div>

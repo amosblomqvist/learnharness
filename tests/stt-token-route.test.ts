@@ -98,10 +98,14 @@ describe("GET /api/stt/token", () => {
 
 	it("keeps 403 guidance concise even for verbose upstream diagnostics", async () => {
 		process.env.DEEPGRAM_API_KEY = "dg-test-key-without-member-role";
-		globalThis.fetch = (async () => new Response(JSON.stringify({
-			err_code: "verbose-code".repeat(100),
-			err_msg: "verbose-message".repeat(100),
-		}), { status: 403 })) as typeof fetch;
+		globalThis.fetch = (async () =>
+			new Response(
+				JSON.stringify({
+					err_code: "verbose-code".repeat(100),
+					err_msg: "verbose-message".repeat(100),
+				}),
+				{ status: 403 },
+			)) as typeof fetch;
 
 		const res = await GET();
 		const body = (await res.json()) as { message?: string };

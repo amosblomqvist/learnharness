@@ -7,7 +7,10 @@ export const HostContentRootContext = createContext<HTMLElement | null>(null);
 
 /** Private host route instance, shared with widgets portaled outside page trees.
  * Cleanup expires an opening even when Next retains its source in Activity. */
-export interface HostRouteLifetime { pathname: string; signal: AbortSignal }
+export interface HostRouteLifetime {
+	pathname: string;
+	signal: AbortSignal;
+}
 export const HostRouteLifetimeContext = createContext<HostRouteLifetime | null>(null);
 
 export function HostRouteLifetimeProvider({ pathname, children }: { pathname: string; children: ReactNode }) {
@@ -17,5 +20,9 @@ export function HostRouteLifetimeProvider({ pathname, children }: { pathname: st
 		setCurrent({ pathname, signal: lifetime.signal });
 		return () => lifetime.abort();
 	}, [pathname]);
-	return <HostRouteLifetimeContext.Provider value={current?.pathname === pathname ? current : null}>{children}</HostRouteLifetimeContext.Provider>;
+	return (
+		<HostRouteLifetimeContext.Provider value={current?.pathname === pathname ? current : null}>
+			{children}
+		</HostRouteLifetimeContext.Provider>
+	);
 }

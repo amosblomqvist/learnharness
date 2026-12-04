@@ -23,43 +23,70 @@ function appWindow() {
 	const logged: string[] = [];
 	let openHandler: OpenHandler | undefined;
 	class FakeWebContents extends EventEmitter {
-		setWindowOpenHandler(handler: OpenHandler) { openHandler = handler; }
+		setWindowOpenHandler(handler: OpenHandler) {
+			openHandler = handler;
+		}
 		send() {}
-		getZoomFactor() { return 1; }
+		getZoomFactor() {
+			return 1;
+		}
 	}
 	class FakeWindow extends EventEmitter {
 		webContents = new FakeWebContents();
 		loadURL() {}
 		show() {}
-		static getAllWindows() { return []; }
+		static getAllWindows() {
+			return [];
+		}
 	}
 	const app = Object.assign(new EventEmitter(), {
-		isPackaged: true, name: "LearnHarness", setName() {},
-		getPath: () => "/fixture/user-data", setPath() {},
-		requestSingleInstanceLock: () => false, quit() {}, whenReady: async () => {},
+		isPackaged: true,
+		name: "LearnHarness",
+		setName() {},
+		getPath: () => "/fixture/user-data",
+		setPath() {},
+		requestSingleInstanceLock: () => false,
+		quit() {},
+		whenReady: async () => {},
 	});
 	const electron = {
-		app, BrowserWindow: FakeWindow,
+		app,
+		BrowserWindow: FakeWindow,
 		Menu: { buildFromTemplate: (value: unknown) => value, setApplicationMenu() {} },
 		ipcMain: { on() {}, handle() {} },
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
-		shell: { openExternal: async (target: string) => { opened.push(target); } },
+		shell: {
+			openExternal: async (target: string) => {
+				opened.push(target);
+			},
+		},
 	};
 	const context = createContext({
 		require: (id: string) => {
 			if (id === "electron") return electron;
-			if (id === "node:fs") return { readFileSync: () => "{}", mkdirSync() {}, appendFileSync: (_: string, line: string) => logged.push(line) };
+			if (id === "node:fs")
+				return { readFileSync: () => "{}", mkdirSync() {}, appendFileSync: (_: string, line: string) => logged.push(line) };
 			return mainRequire(id);
 		},
 		process: { argv: [], env: {}, platform: "darwin", on() {}, stdout: { write() {} } },
-		__dirname: path.dirname(mainFile), URL,
-		setInterval() {}, setTimeout() {},
+		__dirname: path.dirname(mainFile),
+		URL,
+		setInterval() {},
+		setTimeout() {},
 	});
 	runInContext(mainSource, context, { filename: mainFile });
 	const win = runInContext(`createWindow(${JSON.stringify(appUrl)})`, context) as FakeWindow;
 	const navigate = (target: string) => {
 		let prevented = false;
-		win.webContents.emit("will-navigate", { preventDefault: () => { prevented = true; } }, target);
+		win.webContents.emit(
+			"will-navigate",
+			{
+				preventDefault: () => {
+					prevented = true;
+				},
+			},
+			target,
+		);
 		return prevented;
 	};
 	return { opened, logged, navigate, openWindow: (target: string) => openHandler!({ url: target }) };

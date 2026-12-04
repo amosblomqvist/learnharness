@@ -22,13 +22,11 @@ import {
 	type CustomModelOverride,
 } from "../core/settings.ts";
 
-
 /** Placeholder bearer for keyless endpoints (the OpenAI client needs *a* key). */
 const KEYLESS_PLACEHOLDER = "not-needed";
 
 /** Narrow an unknown to a plain object (not null, not an array). */
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Install the sole custom source: donor settings + explicit authentication.
  * Publication captures a consistent snapshot; an already-started operation
@@ -43,7 +41,11 @@ export function installCustomProviderSource(readAuth = customAuthState): void {
 			// Keyless reads only the nonsecret marker, never a file/env key.
 			const auth = readAuth(cp?.authMode === "apiKey", cp);
 			const key = auth.key;
-			const ready = customProviderUsable(cp) && auth.readable && customBindingMatches(cp, auth.binding) && (cp.authMode === "keyless" || customKeyAuthorized(cp, auth));
+			const ready =
+				customProviderUsable(cp) &&
+				auth.readable &&
+				customBindingMatches(cp, auth.binding) &&
+				(cp.authMode === "keyless" || customKeyAuthorized(cp, auth));
 			const next = JSON.stringify([cp, auth]); // Private in-memory fingerprint, never a public revision.
 			if (next === fingerprint) return;
 			if (ready) models.setProvider(buildOpenAiCompatibleProvider({ ...cp, baseUrl: cp.baseUrl, models: cp.models ?? [], apiKey: key }));
@@ -62,11 +64,7 @@ export function customProviderAvailable(): boolean {
  *  the user's pin wins, then the endpoint's own metadata, then the compiled
  *  default — a local server that says nothing (or says 8k) can be corrected.
  *  baseUrl is stamped per-model. */
-function toPiModel(
-	model: CustomModel,
-	baseUrl: string,
-	overrides: Record<string, CustomModelOverride>,
-): Model<Api> {
+function toPiModel(model: CustomModel, baseUrl: string, overrides: Record<string, CustomModelOverride>): Model<Api> {
 	const pin = overrides[model.id];
 	return {
 		id: model.id,
@@ -101,10 +99,15 @@ export function buildOpenAiCompatibleProvider(input: {
 		id: CUSTOM_PROVIDER.id,
 		name: CUSTOM_PROVIDER.label,
 		baseUrl: input.baseUrl,
-		auth: { apiKey: {
-			name: `${CUSTOM_PROVIDER.label} API key`,
-			resolve: async () => ({ auth: { apiKey: input.apiKey ?? KEYLESS_PLACEHOLDER }, source: input.apiKey ? CUSTOM_PROVIDER.envVar : "keyless" }),
-		} },
+		auth: {
+			apiKey: {
+				name: `${CUSTOM_PROVIDER.label} API key`,
+				resolve: async () => ({
+					auth: { apiKey: input.apiKey ?? KEYLESS_PLACEHOLDER },
+					source: input.apiKey ? CUSTOM_PROVIDER.envVar : "keyless",
+				}),
+			},
+		},
 		models: input.models.map((m) => toPiModel(m, input.baseUrl, overrides)),
 		api: openAICompletionsApi(),
 	});
@@ -119,9 +122,7 @@ export function syncCustomProvider(): void {
 /** Outcome of a model-discovery probe. `status` is the endpoint's HTTP status
  *  when it answered at all, so callers can tell a rejected key from a missing
  *  model list. */
-export type DiscoverResult =
-	| { ok: true; models: CustomModel[] }
-	| { ok: false; error: string; status?: number; fatal?: boolean };
+export type DiscoverResult = { ok: true; models: CustomModel[] } | { ok: false; error: string; status?: number; fatal?: boolean };
 
 /** Probe GET {baseUrl}/models for model ids. Scheme validated (http/https
  *  only); keyless endpoints answer without a bearer. Non-2xx or unparseable
@@ -142,13 +143,21 @@ export async function discoverModels(baseUrl: string, apiKey?: string): Promise<
 			await res.body?.cancel();
 			return { ok: false, error: "Discovery redirects are not allowed", fatal: true };
 		}
-		if (!res.ok) { await res.body?.cancel(); return { ok: false, error: `Endpoint returned HTTP ${res.status}`, status: res.status }; }
+		if (!res.ok) {
+			await res.body?.cancel();
+			return { ok: false, error: `Endpoint returned HTTP ${res.status}`, status: res.status };
+		}
 		const body = await readBoundedJson(res, 8 * 1024 * 1024);
 		const list = extractModels(body);
 		if (list === null) return { ok: false, error: "Endpoint response was not a model list" };
 		return { ok: true, models: list };
 	} catch (err) {
-		return { ok: false, error: err instanceof CustomBodyLimitError ? err.message : controller.signal.aborted ? "Endpoint timed out" : "Discovery request failed", fatal: err instanceof CustomBodyLimitError };
+		return {
+			ok: false,
+			error:
+				err instanceof CustomBodyLimitError ? err.message : controller.signal.aborted ? "Endpoint timed out" : "Discovery request failed",
+			fatal: err instanceof CustomBodyLimitError,
+		};
 	} finally {
 		clearTimeout(timer);
 	}
@@ -178,13 +187,7 @@ function modelRows(body: unknown): unknown[] | null {
  *  capability fields; absent or unrecognized → false (text-only). */
 function detectImage(row: Record<string, unknown>): boolean {
 	const architecture = isRecord(row.architecture) ? row.architecture : undefined;
-	const candidates = [
-		architecture?.input_modalities,
-		row.input_modalities,
-		row.modalities,
-		row.supported_modalities,
-		row.capabilities,
-	];
+	const candidates = [architecture?.input_modalities, row.input_modalities, row.modalities, row.supported_modalities, row.capabilities];
 	for (const c of candidates) {
 		if (Array.isArray(c) && c.some((v) => typeof v === "string" && /image|vision/i.test(v))) return true;
 	}
@@ -204,9 +207,7 @@ function detectReasoning(row: Record<string, unknown>): boolean {
 	const architecture = isRecord(row.architecture) ? row.architecture : undefined;
 	const candidates = [row.supported_parameters, row.capabilities, row.tags, architecture?.output_modalities];
 	return candidates.some(
-		(list) =>
-			Array.isArray(list) &&
-			list.some((v) => typeof v === "string" && (/reasoning/i.test(v) || v.toLowerCase() === "thinking")),
+		(list) => Array.isArray(list) && list.some((v) => typeof v === "string" && (/reasoning/i.test(v) || v.toLowerCase() === "thinking")),
 	);
 }
 
@@ -221,7 +222,15 @@ function firstPositive(row: Record<string, unknown>, keys: readonly string[]): n
 }
 
 // Field names seen in the wild for each limit (first present wins).
-const CONTEXT_KEYS = ["max_input_tokens", "context_length", "context_window", "max_context", "n_ctx", "max_seq_len", "max_position_embeddings"] as const;
+const CONTEXT_KEYS = [
+	"max_input_tokens",
+	"context_length",
+	"context_window",
+	"max_context",
+	"n_ctx",
+	"max_seq_len",
+	"max_position_embeddings",
+] as const;
 const MAX_TOKEN_KEYS = ["max_output_tokens"] as const;
 // llama.cpp's llama-server nests the runtime context (per slot) under `meta`.
 // Its sibling `n_ctx_train` is the model's training maximum, not what the

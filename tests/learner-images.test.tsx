@@ -60,7 +60,10 @@ const JOBS_DIR = path.join(PATHS.data, "jobs");
 const createdChats: string[] = [];
 const createdJobs: string[] = [];
 const snapshots = new Map<string, ImageSnapshot>();
-const showImageTool = createShowImageTool({ chatId: "test", chatStore: { saveImageSnapshot: (_chatId, id, image) => snapshots.set(id, image) } });
+const showImageTool = createShowImageTool({
+	chatId: "test",
+	chatStore: { saveImageSnapshot: (_chatId, id, image) => snapshots.set(id, image) },
+});
 
 after(() => {
 	fs.rmSync(scratch, { recursive: true, force: true });
@@ -183,7 +186,7 @@ const UNPLACED_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height=
 // ─── 1. the loader ───────────────────────────────────────────────────────────
 
 describe("learner image loader", () => {
-	it("normalizes a small PNG without changing its pixels",  async () => {
+	it("normalizes a small PNG without changing its pixels", async () => {
 		const bytes = raster(40, 30);
 		const p = file("small.png", bytes);
 		const image = await loadLearnerImage(p);
@@ -222,7 +225,10 @@ describe("learner image loader", () => {
 
 	it("fails with readable errors for missing files, non-images, and directories", async () => {
 		await assert.rejects(loadLearnerImage(path.join(scratch, "nope.png")), /Cannot open image .*nope\.png: no such file/);
-		await assert.rejects(loadLearnerImage(file("notes.txt", "plain text")), /notes\.txt: not a supported image \(jpg, png, gif, webp, or bmp\)/);
+		await assert.rejects(
+			loadLearnerImage(file("notes.txt", "plain text")),
+			/notes\.txt: not a supported image \(jpg, png, gif, webp, or bmp\)/,
+		);
 		await assert.rejects(checkLearnerImage(scratch), /not a regular file/);
 	});
 
@@ -242,7 +248,11 @@ describe("show_image", () => {
 		const image = await loadLearnerImage(p);
 		const result = await showImageTool.execute("call-s1", { path: p, caption: "  The breadboard, top view  " });
 		const expectedPath = fs.realpathSync.native(p);
-		assert.deepEqual(result.content, [{ type: "text", text: `Shown to the learner: ${expectedPath} (40×30).` }], "no image part reaches the model");
+		assert.deepEqual(
+			result.content,
+			[{ type: "text", text: `Shown to the learner: ${expectedPath} (40×30).` }],
+			"no image part reaches the model",
+		);
 		assert.deepEqual(result.details, {
 			path: expectedPath,
 			caption: "The breadboard, top view",
@@ -304,10 +314,9 @@ describe("visual maker with a learner image (fake model + fake headless)", () =>
 		const headless = fakeHeadless();
 		const { engine, requests } = scripted([
 			fauxAssistantMessage([fauxToolCall("write_svg", { svg: UNPLACED_SVG }, { id: "w0" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage(
-				[fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })],
-				{ stopReason: "toolUse" },
-			),
+			fauxAssistantMessage([fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })], {
+				stopReason: "toolUse",
+			}),
 			fauxAssistantMessage([fauxText("Circled the yellow half.")]),
 		]);
 		const result = await runVisualMaker({ brief: "Circle the yellow half.", image }, { engine, headless });
@@ -332,10 +341,9 @@ describe("visual maker with a learner image (fake model + fake headless)", () =>
 		const image = await loadLearnerImage(file("edit.png", raster(40, 30)));
 		const headless = fakeHeadless();
 		const { engine, requests } = scripted([
-			fauxAssistantMessage(
-				[fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })],
-				{ stopReason: "toolUse" },
-			),
+			fauxAssistantMessage([fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })], {
+				stopReason: "toolUse",
+			}),
 			fauxAssistantMessage(
 				[fauxToolCall("edit_svg", { old_text: `href="${LEARNER_IMAGE_HREF}"`, new_text: 'href="photo.png"' }, { id: "e1" })],
 				{ stopReason: "toolUse" },
@@ -350,10 +358,9 @@ describe("visual maker with a learner image (fake model + fake headless)", () =>
 
 	it("without an image the result carries no image field", async () => {
 		const { engine } = scripted([
-			fauxAssistantMessage(
-				[fauxToolCall("write_svg", { svg: UNPLACED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })],
-				{ stopReason: "toolUse" },
-			),
+			fauxAssistantMessage([fauxToolCall("write_svg", { svg: UNPLACED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })], {
+				stopReason: "toolUse",
+			}),
 			fauxAssistantMessage([fauxText("Done.")]),
 		]);
 		const result = await runVisualMaker({ brief: "b" }, { engine, headless: fakeHeadless() });
@@ -433,10 +440,9 @@ describe("visual job runner with an image", () => {
 		const job = visualChat("Test: annotate runner", { brief: "Circle the yellow half.", image: p });
 		headlessOverride.current = fakeHeadless();
 		visualModelOverride.current = scripted([
-			fauxAssistantMessage(
-				[fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })],
-				{ stopReason: "toolUse" },
-			),
+			fauxAssistantMessage([fauxToolCall("write_svg", { svg: MARKED_SVG }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })], {
+				stopReason: "toolUse",
+			}),
 			fauxAssistantMessage([fauxText("Circled it.")]),
 		]).engine;
 		const { steers, runner } = testRunner();
@@ -490,16 +496,16 @@ describe("image cards", () => {
 
 	it("an annotated image shows no invert switch and never inverts", () => {
 		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="20"/></svg>';
-		const html = renderToStaticMarkup(<VisualOutputCard output={{ svg, image: { path: "/a.png", snapshotId: "0".repeat(64) } }} initialInverted />);
+		const html = renderToStaticMarkup(
+			<VisualOutputCard output={{ svg, image: { path: "/a.png", snapshotId: "0".repeat(64) } }} initialInverted />,
+		);
 		assert.ok(!html.includes("toggle-invert-figure-brightness"), "no invert switch");
 		assert.ok(!html.includes("hue-rotate"), "a pinned inversion is ignored for photos");
 		assert.match(html, /Image snapshot could not be loaded/);
 	});
 
 	it("show_image renders the picture with its caption, download, and no invert switch", () => {
-		const html = renderToStaticMarkup(
-			<ImagePresentation image={details} />,
-		);
+		const html = renderToStaticMarkup(<ImagePresentation image={details} />);
 		assert.ok(html.includes(`src="data:image/png;base64,${details.data}"`));
 		assert.match(html, /alt="Your breadboard"/);
 		assert.match(html, /width="40" height="30"/);
@@ -510,13 +516,17 @@ describe("image cards", () => {
 		assert.ok(!html.includes('data-testid="image-open"'), "fullscreen needs the session overlay context");
 	});
 
-	for (const [width, height] of [[600, 1600], [1600, 400], [40, 30]] as const) {
+	for (const [width, height] of [
+		[600, 1600],
+		[1600, 400],
+		[40, 30],
+	] as const) {
 		it(`inline ${width}×${height}: caps height with automatic aspect-preserving sizing, without rewriting natural dimensions`, () => {
 			const html = renderToStaticMarkup(<ImagePresentation image={{ ...details, width, height }} />);
 			assert.ok(html.includes('class="block h-auto w-auto max-h-[60vh] max-w-full"'));
 			assert.ok(html.includes(`width="${width}" height="${height}"`));
 			assert.ok(html.includes(`src="data:image/png;base64,${details.data}"`));
-			assert.ok(!html.includes('object-cover'), 'never crop');
+			assert.ok(!html.includes("object-cover"), "never crop");
 		});
 	}
 
@@ -539,7 +549,7 @@ describe("image cards", () => {
 		const doc = imageSvgDocument(details);
 		assert.match(doc, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="40" height="30" viewBox="0 0 40 30">/);
 		assert.ok(doc.includes(`href="data:image/png;base64,${details.data}"`));
-		assert.ok(!doc.includes('60vh'), 'fullscreen document does not inherit inline sizing');
+		assert.ok(!doc.includes("60vh"), "fullscreen document does not inherit inline sizing");
 	});
 
 	it("the registry renders show_image parts with the image card", () => {

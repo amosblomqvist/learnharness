@@ -6,11 +6,7 @@ import { test } from "node:test";
 import { Worker } from "node:worker_threads";
 import { createCanvas } from "@napi-rs/canvas";
 import * as photon from "@silvia-odwyer/photon-node";
-import {
-	detectSupportedImageMimeType,
-	detectSupportedImageMimeTypeFromFile,
-	processImage,
-} from "../src/agent/image-processing/index.ts";
+import { detectSupportedImageMimeType, detectSupportedImageMimeTypeFromFile, processImage } from "../src/agent/image-processing/index.ts";
 import { applyExifOrientation } from "../src/agent/image-processing/exif-orientation.mjs";
 import { resizeImageInProcess } from "../src/agent/image-processing/resize-core.mjs";
 import { resizeImage } from "../src/agent/image-processing/resize.ts";
@@ -105,12 +101,16 @@ test("native default dimensions are 2000x2000 and dimension hints use the native
 	const result = await processImage(bytes, "image/png");
 	assert.ok(result.ok);
 	assert.equal(result.mimeType, "image/png");
-	assert.deepEqual(result.hints, ["[Image: original 12000x24, displayed at 2000x4. Multiply coordinates by 6.00 to map to original image.]"]);
+	assert.deepEqual(result.hints, [
+		"[Image: original 12000x24, displayed at 2000x4. Multiply coordinates by 6.00 to map to original image.]",
+	]);
 	const decoded = photon.PhotonImage.new_from_byteslice(Buffer.from(result.data, "base64"));
 	try {
 		assert.equal(decoded.get_width(), 2000);
 		assert.equal(decoded.get_height(), 4);
-	} finally { decoded.free(); }
+	} finally {
+		decoded.free();
+	}
 	const tall = await resizeImage(png(24, 12000), "image/png");
 	assert.ok(tall);
 	assert.equal(tall.width, 4);
@@ -134,7 +134,7 @@ test("native cap is strict and measures base64 bytes, not binary bytes", async (
 	const source = png(24, 24);
 	// A valid PNG with ignored trailing bytes: under 4.5 MiB binary, exactly
 	// 4.5 MiB base64. At equality the unchanged fast path must NOT run.
-	const padded = Buffer.alloc((4.5 * 1024 * 1024 / 4) * 3);
+	const padded = Buffer.alloc(((4.5 * 1024 * 1024) / 4) * 3);
 	source.copy(padded);
 	assert.ok(padded.length < 4.5 * 1024 * 1024);
 	assert.equal(padded.toString("base64").length, 4.5 * 1024 * 1024);
@@ -175,7 +175,10 @@ test("JPEG quality selection is native first-fit [80,85,70,55,40], not smallest 
 	assert.equal(at70.data, candidates[3]!.data);
 	assert.equal(at70.width, 96);
 	assert.equal(at70.height, 96);
-	for (const [index, quality] of [[4, 55], [5, 40]] as const) {
+	for (const [index, quality] of [
+		[4, 55],
+		[5, 40],
+	] as const) {
 		const candidate = candidates[index]!;
 		const cap = candidate.data.length + 1;
 		assert.ok(candidates.slice(0, index).every((earlier) => earlier.data.length >= cap));
@@ -220,7 +223,9 @@ test("BMP converts to PNG and reports the native conversion hint", async () => {
 	try {
 		assert.equal(decoded.get_width(), 2);
 		assert.equal(decoded.get_height(), 1);
-	} finally { decoded.free(); }
+	} finally {
+		decoded.free();
+	}
 });
 
 test("EXIF-oriented dimensions govern resizing, with native unchanged-byte behavior when already fit", async () => {
@@ -253,26 +258,32 @@ test("EXIF mirrors and rotations preserve exact pixel placement for JPEG and bot
 		const jpeg = exifJpeg(orientation);
 		// Only metadata is needed here: decoding is covered by the resize test.
 		const exif = jpeg.subarray(6, 38);
-		for (const metadata of [jpeg, ...[exif, exif.subarray(6)].map((data) => {
-			// Odd-size RIFF chunk before EXIF verifies native even-byte padding.
-			const webp = Buffer.alloc(12 + 10 + 8 + data.length);
-			webp.write("RIFF", 0);
-			webp.writeUInt32LE(webp.length - 8, 4);
-			webp.write("WEBP", 8);
-			webp.write("JUNK", 12);
-			webp.writeUInt32LE(1, 16);
-			webp.write("EXIF", 22);
-			webp.writeUInt32LE(data.length, 26);
-			data.copy(webp, 30);
-			return webp;
-		})]) {
+		for (const metadata of [
+			jpeg,
+			...[exif, exif.subarray(6)].map((data) => {
+				// Odd-size RIFF chunk before EXIF verifies native even-byte padding.
+				const webp = Buffer.alloc(12 + 10 + 8 + data.length);
+				webp.write("RIFF", 0);
+				webp.writeUInt32LE(webp.length - 8, 4);
+				webp.write("WEBP", 8);
+				webp.write("JUNK", 12);
+				webp.writeUInt32LE(1, 16);
+				webp.write("EXIF", 22);
+				webp.writeUInt32LE(data.length, 26);
+				data.copy(webp, 30);
+				return webp;
+			}),
+		]) {
 			const pixels = Uint8Array.from([1, 2, 3, 4, 5, 6].flatMap((value) => [value, 0, 0, 255]));
 			const raw = new photon.PhotonImage(pixels, 3, 2);
 			const oriented = applyExifOrientation(photon, raw, metadata);
 			try {
 				assert.equal(oriented.get_width(), orientation >= 5 ? 2 : 3);
 				assert.equal(oriented.get_height(), orientation >= 5 ? 3 : 2);
-				assert.deepEqual(Array.from(oriented.get_raw_pixels()).filter((_, index) => index % 4 === 0), expected[orientation - 1]);
+				assert.deepEqual(
+					Array.from(oriented.get_raw_pixels()).filter((_, index) => index % 4 === 0),
+					expected[orientation - 1],
+				);
 			} finally {
 				if (oriented !== raw) oriented.free();
 				raw.free();
@@ -283,9 +294,20 @@ test("EXIF mirrors and rotations preserve exact pixel placement for JPEG and bot
 
 test("corrupt supported input is omitted, unsupported conversion fails, and explicit autoResizeImages=false retains native bypass", async () => {
 	const bytes = Buffer.from("not an image");
-	assert.deepEqual(await processImage(bytes, "image/png"), { ok: false, message: "[Image omitted: could not be resized below the inline image size limit.]" });
-	assert.deepEqual(await processImage(bytes, "image/bmp"), { ok: false, message: "[Image omitted: could not be converted to a supported inline image format.]" });
-	assert.deepEqual(await processImage(bytes, "image/png", { autoResizeImages: false }), { ok: true, data: bytes.toString("base64"), mimeType: "image/png", hints: [] });
+	assert.deepEqual(await processImage(bytes, "image/png"), {
+		ok: false,
+		message: "[Image omitted: could not be resized below the inline image size limit.]",
+	});
+	assert.deepEqual(await processImage(bytes, "image/bmp"), {
+		ok: false,
+		message: "[Image omitted: could not be converted to a supported inline image format.]",
+	});
+	assert.deepEqual(await processImage(bytes, "image/png", { autoResizeImages: false }), {
+		ok: true,
+		data: bytes.toString("base64"),
+		mimeType: "image/png",
+		hints: [],
+	});
 	const wide = png(12000, 24);
 	const bypass = await processImage(wide, "image/png", { autoResizeImages: false });
 	assert.ok(bypass.ok);
@@ -323,7 +345,9 @@ test("MIME sniffing matches native supported signatures and rejects APNG/JPEG-LS
 		assert.equal(await detectSupportedImageMimeTypeFromFile(path.join(dir, "renamed.txt")), "image/png");
 		assert.equal(await detectSupportedImageMimeTypeFromFile(path.join(dir, "animated.png")), null);
 		await assert.rejects(detectSupportedImageMimeTypeFromFile(path.join(dir, "missing")), { code: "ENOENT" });
-	} finally { await rm(dir, { recursive: true, force: true }); }
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 test("unbundled Node worker responds with tagged output and matches the in-process fallback", async () => {
@@ -338,7 +362,9 @@ test("unbundled Node worker responds with tagged output and matches the in-proce
 		worker.postMessage({ inputBytes: new Uint8Array(bytes), mimeType: "image/png", options });
 		assert.deepEqual(await reply, { type: "pi:image-resize-response", result: await resizeImageInProcess(bytes, "image/png", options) });
 		assert.deepEqual(await resizeImage(bytes, "image/png", options), await resizeImageInProcess(bytes, "image/png", options));
-	} finally { await worker.terminate(); }
+	} finally {
+		await worker.terminate();
+	}
 });
 
 test("missing cwd-relative worker falls back in-process without altering the caller bytes", async () => {

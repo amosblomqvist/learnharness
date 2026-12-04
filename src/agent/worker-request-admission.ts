@@ -11,7 +11,7 @@ const shared = globalThis as typeof globalThis & { [POOL_KEY]?: Pool };
 // Resolve at use time as well as across module copies; tests can replace this seam
 // with a fresh, idle global pool without introducing a second production lane.
 function pool(): Pool {
-	return shared[POOL_KEY] ??= { getLimit: () => DEFAULT_LIMIT, limit: DEFAULT_LIMIT, active: 0, queue: [] };
+	return (shared[POOL_KEY] ??= { getLimit: () => DEFAULT_LIMIT, limit: DEFAULT_LIMIT, active: 0, queue: [] });
 }
 function validLimit(value: number): number {
 	if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError("Worker request concurrency must be a positive whole integer");
@@ -26,13 +26,13 @@ function drain(state: Pool): void {
 		waiter.state = "active";
 		state.active++;
 		let released = false;
-		const release = waiter.release = () => {
+		const release = (waiter.release = () => {
 			if (released) return;
 			released = true;
 			waiter.state = "cancelled";
 			state.active--;
 			drain(state);
-		};
+		});
 		// Install cancellation ownership before handing off to transport setup.
 		queueMicrotask(() => waiter.grant(release));
 	}
@@ -71,7 +71,7 @@ type Terminal = Extract<AssistantMessageEvent, { type: "done" | "error" }>;
 type Continuation = { message: AssistantMessage; handoff: (owner: AbortSignal) => (() => void) | undefined };
 const CONTINUATIONS_KEY = Symbol.for("lh.worker-request-admission.continuations.v1");
 const continuationGlobal = globalThis as typeof globalThis & { [CONTINUATIONS_KEY]?: WeakMap<AbortSignal, { offer?: Continuation }> };
-const continuations = continuationGlobal[CONTINUATIONS_KEY] ??= new WeakMap();
+const continuations = (continuationGlobal[CONTINUATIONS_KEY] ??= new WeakMap());
 
 /** The native Claude adapter offers a real, parked tool continuation. Key it
  * by the internal request signal so it survives Pi's lazy stream forwarding;
@@ -103,27 +103,54 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 	private readonly signal?: AbortSignal;
 	private readonly onAbort = () => this.cancel();
 
-	constructor(private readonly streamFn: StreamFunction, private readonly args: StreamArgs, private readonly owner?: AbortSignal) {
+	constructor(
+		private readonly streamFn: StreamFunction,
+		private readonly args: StreamArgs,
+		private readonly owner?: AbortSignal,
+	) {
 		super();
-		this.ready = new Promise((resolve) => { this.resolveReady = resolve; });
+		this.ready = new Promise((resolve) => {
+			this.resolveReady = resolve;
+		});
 		this.signal = args[2]?.signal;
 		this.signal?.addEventListener("abort", this.onAbort, { once: true });
 		if (this.signal?.aborted) this.cancel();
-		else this.cancelAdmission = acquire(pool(), (release) => {
-			if (this.final) { release(); return; }
-			// acquire's cancellation function owns this same idempotent release.
-			void this.start();
-		});
+		else
+			this.cancelAdmission = acquire(pool(), (release) => {
+				if (this.final) {
+					release();
+					return;
+				}
+				// acquire's cancellation function owns this same idempotent release.
+				void this.start();
+			});
 	}
 
 	private failure(aborted: boolean, error?: unknown): AssistantMessage {
 		const model = this.args[0];
 		const message: AssistantMessage = {
-			...(this.partial ?? { role: "assistant", api: model.api, provider: model.provider, model: model.id,
-				content: [], timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }),
+			...(this.partial ?? {
+				role: "assistant",
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				content: [],
+				timestamp: Date.now(),
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+			}),
 			stopReason: aborted ? "aborted" : "error",
-			errorMessage: aborted ? "Worker model request cancelled" : error instanceof Error ? error.message : "Worker model request failed or ended without a terminal response",
+			errorMessage: aborted
+				? "Worker model request cancelled"
+				: error instanceof Error
+					? error.message
+					: "Worker model request failed or ended without a terminal response",
 		};
 		// Invocation is not proof of billing, but neither is a failed invocation
 		// proof of NO dispatch. Preserve native usage/identity whenever available.
@@ -133,10 +160,18 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 	private finish(message: AssistantMessage, synthetic = false): void {
 		if (this.final) return;
 		this.final = message;
-		if (synthetic) this.syntheticTerminal = { type: "error", reason: message.stopReason === "aborted" ? "aborted" : "error", error: message };
+		if (synthetic)
+			this.syntheticTerminal = { type: "error", reason: message.stopReason === "aborted" ? "aborted" : "error", error: message };
 		const signal = this.controller.signal;
 		const offer = continuations.get(signal)?.offer;
-		if (message.stopReason === "toolUse" && offer?.message === message && this.owner && !this.owner.aborted && !signal.aborted && !this.signal?.aborted) {
+		if (
+			message.stopReason === "toolUse" &&
+			offer?.message === message &&
+			this.owner &&
+			!this.owner.aborted &&
+			!signal.aborted &&
+			!this.signal?.aborted
+		) {
 			this.retireContinuation = offer.handoff(this.owner);
 		}
 		continuations.delete(signal);
@@ -150,8 +185,16 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 		// Signal/end are the native cancellation contract: wake SDK waits and
 		// discard subsequent pushes. Our own waits are bounded independently;
 		// an uncooperative custom provider's actual network cannot be forced shut.
-		try { this.source?.end(this.final); } catch { /* cancellation is best effort */ }
-		try { void Promise.resolve(this.iterator?.return?.()).catch(() => {}); } catch { /* likewise */ }
+		try {
+			this.source?.end(this.final);
+		} catch {
+			/* cancellation is best effort */
+		}
+		try {
+			void Promise.resolve(this.iterator?.return?.()).catch(() => {});
+		} catch {
+			/* likewise */
+		}
 	}
 	private cancel(): void {
 		if (this.constructing && !this.final) {
@@ -183,26 +226,39 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 			// the native StreamFunction contract itself returns synchronously.
 			let source: AssistantMessageEventStream;
 			this.constructing = true;
-			try { source = this.streamFn(model, context, { ...options, signal: this.controller.signal }); }
-			finally { this.constructing = false; }
+			try {
+				source = this.streamFn(model, context, { ...options, signal: this.controller.signal });
+			} finally {
+				this.constructing = false;
+			}
 			const pendingSetup = typeof (source as unknown as { then?: unknown })?.then === "function";
 			// Runtime async setup is not the native contract. It may never settle;
 			// do not defer cancellation while waiting for an unavailable source.
 			if (pendingSetup && this.controller.signal.aborted) this.cancel();
 			this.source = pendingSetup ? await source : source;
-			if (this.final) { this.stopSource(); return; }
+			if (this.final) {
+				this.stopSource();
+				return;
+			}
 			// PluginStream.result() starts a competing drain unless its iterator
 			// is claimed FIRST. Native SDK result() itself is passive.
 			this.iterator = this.source[Symbol.asyncIterator]();
-			void Promise.resolve(this.source.result()).then(
-				(message) => this.finish(message),
-				(error: unknown) => { this.finish(this.failure(false, error), true); this.stopSource(); },
-			).catch(() => {});
+			void Promise.resolve(this.source.result())
+				.then(
+					(message) => this.finish(message),
+					(error: unknown) => {
+						this.finish(this.failure(false, error), true);
+						this.stopSource();
+					},
+				)
+				.catch(() => {});
 			if (this.controller.signal.aborted) this.cancel();
 		} catch (error) {
 			this.finish(this.failure(this.controller.signal.aborted, error), true);
 			this.stopSource();
-		} finally { this.resolveReady(); }
+		} finally {
+			this.resolveReady();
+		}
 	}
 	private async next(): Promise<IteratorResult<AssistantMessageEvent>> {
 		const signal = this.controller.signal;
@@ -217,7 +273,9 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 			// Race attaches rejection handlers to the source next() even if it
 			// settles after cancellation. No extra consumer or buffered history.
 			return await Promise.race([this.iterator!.next(), cancelled]);
-		} finally { signal.removeEventListener("abort", onAbort); }
+		} finally {
+			signal.removeEventListener("abort", onAbort);
+		}
 	}
 	private async *events(): AsyncGenerator<AssistantMessageEvent> {
 		let terminal = false;
@@ -286,9 +344,12 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 		this.resolveReady();
 	}
 	override result(): Promise<AssistantMessage> {
-		if (!this.claimed) void (async () => {
-			for await (const _event of this) { /* bounded: discard, never retain */ }
-		})().catch(() => {});
+		if (!this.claimed)
+			void (async () => {
+				for await (const _event of this) {
+					/* bounded: discard, never retain */
+				}
+			})().catch(() => {});
 		return super.result();
 	}
 }

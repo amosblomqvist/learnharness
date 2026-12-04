@@ -34,16 +34,15 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const grepInput = Type.Object({
 	pattern: Type.String({ minLength: 1, description: "Search pattern (regex or literal string)" }),
 	path: Type.Optional(
-		Type.String({ description: "Directory or file to search. Default: home when unrestricted, all allowed folders when restricted. Explicit relative paths are home-relative." }),
+		Type.String({
+			description:
+				"Directory or file to search. Default: home when unrestricted, all allowed folders when restricted. Explicit relative paths are home-relative.",
+		}),
 	),
 	glob: Type.Optional(Type.String({ description: "Filter files by glob pattern, e.g. '*.ts' or '**/*.spec.ts'" })),
 	ignoreCase: Type.Optional(Type.Boolean({ description: "Case-insensitive search (default: false)" })),
-	literal: Type.Optional(
-		Type.Boolean({ description: "Treat pattern as literal string instead of regex (default: false)" }),
-	),
-	context: Type.Optional(
-		Type.Integer({ minimum: 0, description: "Number of lines to show before and after each match (default: 0)" }),
-	),
+	literal: Type.Optional(Type.Boolean({ description: "Treat pattern as literal string instead of regex (default: false)" })),
+	context: Type.Optional(Type.Integer({ minimum: 0, description: "Number of lines to show before and after each match (default: 0)" })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, description: "Maximum number of matches to return (default: 100)" })),
 });
 
@@ -71,16 +70,24 @@ export const grepTool: AgentTool<typeof grepInput> = {
 		let aborted = false;
 		for (const searchPath of roots) {
 			let stat;
-			try { stat = await fs.stat(searchPath); }
-			catch { throw new Error(`Path not found: ${searchPath}`); }
+			try {
+				stat = await fs.stat(searchPath);
+			} catch {
+				throw new Error(`Path not found: ${searchPath}`);
+			}
 			const isDirectory = stat.isDirectory();
 			if (!isDirectory) files.push({ filePath: searchPath, searchPath, isDirectory });
 			else {
-				const result = await walkFiles(searchPath, (filePath) => {
-					if (input.glob && !matchGlob(path.relative(searchPath, filePath).split(path.sep).join("/"), input.glob)) return false;
-					files.push({ filePath, searchPath, isDirectory });
-					return false;
-				}, ctx?.signal, { policy, deadline });
+				const result = await walkFiles(
+					searchPath,
+					(filePath) => {
+						if (input.glob && !matchGlob(path.relative(searchPath, filePath).split(path.sep).join("/"), input.glob)) return false;
+						files.push({ filePath, searchPath, isDirectory });
+						return false;
+					},
+					ctx?.signal,
+					{ policy, deadline },
+				);
 				timedOut ||= result.timedOut;
 				aborted ||= result.aborted;
 			}
@@ -127,9 +134,11 @@ export const grepTool: AgentTool<typeof grepInput> = {
 				continue;
 			}
 			const lines = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-			const rel = multiRoot ? filePath : isDirectory
-				? path.relative(searchPath, filePath).split(path.sep).join("/")
-				: path.basename(filePath);
+			const rel = multiRoot
+				? filePath
+				: isDirectory
+					? path.relative(searchPath, filePath).split(path.sep).join("/")
+					: path.basename(filePath);
 
 			for (let i = 0; i < lines.length; i++) {
 				if (regex.test(lines[i]!)) {
@@ -151,16 +160,18 @@ export const grepTool: AgentTool<typeof grepInput> = {
 			if (limitReached) break;
 		}
 
-		const finish = (body: string): string => notices.length ? `${body}\n\n[${notices.join(". ")}]` : body;
+		const finish = (body: string): string => (notices.length ? `${body}\n\n[${notices.join(". ")}]` : body);
 		if (aborted) {
-			return finish(outLines.length > 0
-				? `${capOutput(outLines).content}\n\n[search aborted — partial results]`
-				: "Search aborted before any results.");
+			return finish(
+				outLines.length > 0 ? `${capOutput(outLines).content}\n\n[search aborted — partial results]` : "Search aborted before any results.",
+			);
 		}
 		if (outLines.length === 0) {
-			return finish(timedOut || scanTimedOut
-				? `Search timed out after 10s with no matches yet. Narrow the search to a subdirectory.`
-				: "No matches found");
+			return finish(
+				timedOut || scanTimedOut
+					? `Search timed out after 10s with no matches yet. Narrow the search to a subdirectory.`
+					: "No matches found",
+			);
 		}
 		const { content, truncated } = capOutput(outLines);
 		if (limitReached || matchCount >= effectiveLimit) notices.push(`${effectiveLimit} matches limit reached`);

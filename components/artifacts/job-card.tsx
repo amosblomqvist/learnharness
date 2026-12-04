@@ -59,14 +59,10 @@ export function PdfBriefCard({ output }: { output: unknown }) {
 				<MessageResponse>{result.brief}</MessageResponse>
 			</div>
 			{!failed && readList.length > 0 && (
-				<div className="mt-3 border-t pt-2 text-xs text-muted-foreground">
-					Pages read: {readList.join(", ")}
-				</div>
+				<div className="mt-3 border-t pt-2 text-xs text-muted-foreground">Pages read: {readList.join(", ")}</div>
 			)}
 			{!failed && consultedList.length > readList.length && (
-				<div className="mt-3 border-t pt-2 text-xs text-muted-foreground">
-					Pages consulted: {consultedList.join(", ")}
-				</div>
+				<div className="mt-3 border-t pt-2 text-xs text-muted-foreground">Pages consulted: {consultedList.join(", ")}</div>
 			)}
 		</div>
 	);
@@ -102,12 +98,7 @@ export function ResearchBriefCard({ output }: { output: unknown }) {
 						{result.sources.map((s) => (
 							<li key={s.url} className="truncate">
 								{isWebSourceUrl(s.url) ? (
-									<a
-										href={s.url}
-										target="_blank"
-										rel="noopener noreferrer"
-										className="text-primary underline-offset-2 hover:underline"
-									>
+									<a href={s.url} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-2 hover:underline">
 										{s.title}
 									</a>
 								) : (

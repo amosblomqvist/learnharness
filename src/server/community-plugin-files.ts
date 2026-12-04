@@ -8,7 +8,8 @@ import { COMMUNITY_STAGE_PREFIX } from "../core/plugins.ts";
  * A locally edited file or an added directory makes an update ineligible. */
 export function catalogTreeDigest(root: string): string | undefined {
 	const hash = createHash("sha256");
-	let count = 0, bytes = 0;
+	let count = 0,
+		bytes = 0;
 	function visit(relative: string, depth: number) {
 		const filename = path.join(root, relative);
 		const stat = fs.lstatSync(filename);
@@ -23,16 +24,31 @@ export function catalogTreeDigest(root: string): string | undefined {
 			hash.update(`f:${contents.length}:`).update(contents);
 		} else throw new Error("Different folder layout");
 	}
-	try { visit("", 0); return hash.digest("hex"); } catch { return undefined; }
+	try {
+		visit("", 0);
+		return hash.digest("hex");
+	} catch {
+		return undefined;
+	}
 }
 
 /** Staged publication is synchronous under the host's lifecycle queue. Only
  * dist is replaced. If rollback itself fails, keep the old build for recovery. */
-export function publishCatalogFiles(directory: string, id: string, files: ReadonlyMap<string, Buffer>, mode: "new" | "update" | "reinstall", save: (digest: string) => void) {
-	const root = path.join(directory, id), dist = path.join(root, "dist");
+export function publishCatalogFiles(
+	directory: string,
+	id: string,
+	files: ReadonlyMap<string, Buffer>,
+	mode: "new" | "update" | "reinstall",
+	save: (digest: string) => void,
+) {
+	const root = path.join(directory, id),
+		dist = path.join(root, "dist");
 	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
-	const incoming = path.join(stage, id), built = path.join(incoming, "dist"), backup = path.join(stage, "old-dist");
-	let backedUp = false, published = false;
+	const incoming = path.join(stage, id),
+		built = path.join(incoming, "dist"),
+		backup = path.join(stage, "old-dist");
+	let backedUp = false,
+		published = false;
 	try {
 		fs.mkdirSync(built, { recursive: true });
 		for (const [relative, contents] of files) {
@@ -44,10 +60,12 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 		const digest = catalogTreeDigest(built);
 		if (!digest) throw new Error("Could not verify staged build");
 		if (mode === "update") {
-			fs.renameSync(dist, backup); backedUp = true;
+			fs.renameSync(dist, backup);
+			backedUp = true;
 		} else if (mode === "reinstall") {
 			const stat = fs.lstatSync(root);
-			if (!stat.isDirectory() || stat.isSymbolicLink() || fs.lstatSync(dist, { throwIfNoEntry: false })) throw new Error("Retained plugin directory changed");
+			if (!stat.isDirectory() || stat.isSymbolicLink() || fs.lstatSync(dist, { throwIfNoEntry: false }))
+				throw new Error("Retained plugin directory changed");
 		}
 		// Reinstall into the retained root, never replace its data or siblings.
 		if (mode === "new") fs.renameSync(incoming, root);
@@ -58,32 +76,55 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 		try {
 			if (published) fs.renameSync(mode === "new" ? root : dist, path.join(stage, "uncommitted"));
 			if (backedUp) fs.renameSync(backup, dist);
-		} catch { throw new Error(`Rollback failed. The previous build, if any, was retained in ${stage}.`); }
-		try { fs.rmSync(stage, { recursive: true, force: true }); } catch { /* Staging is not discoverable as a plugin. */ }
+		} catch {
+			throw new Error(`Rollback failed. The previous build, if any, was retained in ${stage}.`);
+		}
+		try {
+			fs.rmSync(stage, { recursive: true, force: true });
+		} catch {
+			/* Staging is not discoverable as a plugin. */
+		}
 		throw error;
 	}
-	try { fs.rmSync(stage, { recursive: true, force: true }); } catch { /* Committed. Recover/remove leftover staging manually. */ }
+	try {
+		fs.rmSync(stage, { recursive: true, force: true });
+	} catch {
+		/* Committed. Recover/remove leftover staging manually. */
+	}
 }
 
 /** Remove only the attested build. Move it out of discovery first; recheck
  * the staged tree before deletion and restore it if the evidence changed. */
 export function removeCatalogFiles(directory: string, id: string, expectedTree: string) {
-	const root = path.join(directory, id), dist = path.join(root, "dist");
+	const root = path.join(directory, id),
+		dist = path.join(root, "dist");
 	const stat = fs.lstatSync(root);
 	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe plugin directory");
 	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
 	const backup = path.join(stage, "old-dist");
 	let moved = false;
 	try {
-		fs.renameSync(dist, backup); moved = true;
+		fs.renameSync(dist, backup);
+		moved = true;
 		if (catalogTreeDigest(backup) !== expectedTree) throw new Error("The installed build changed");
 	} catch (error) {
 		if (moved) {
-			try { fs.renameSync(backup, dist); }
-			catch { throw new Error(`Rollback failed. The previous build was retained in ${stage}.`); }
+			try {
+				fs.renameSync(backup, dist);
+			} catch {
+				throw new Error(`Rollback failed. The previous build was retained in ${stage}.`);
+			}
 		}
-		try { fs.rmSync(stage, { recursive: true, force: true }); } catch { /* Staging is not discoverable. */ }
+		try {
+			fs.rmSync(stage, { recursive: true, force: true });
+		} catch {
+			/* Staging is not discoverable. */
+		}
 		throw error;
 	}
-	try { fs.rmSync(stage, { recursive: true, force: true }); } catch { /* Removed from discovery; recover/remove leftover staging manually. */ }
+	try {
+		fs.rmSync(stage, { recursive: true, force: true });
+	} catch {
+		/* Removed from discovery; recover/remove leftover staging manually. */
+	}
 }

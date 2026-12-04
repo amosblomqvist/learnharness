@@ -16,7 +16,5 @@ export default function HomePage() {
 	// the chains view. Resolved through the one core resolver (missing
 	// section / absent key → factory default on); re-read per navigation.
 	const rendering = resolveSettings(record ?? null).graph.rendering;
-	return (
-		<Home initialConfigured={slotsConfigured(record?.models)} rendering={rendering} />
-	);
+	return <Home initialConfigured={slotsConfigured(record?.models)} rendering={rendering} />;
 }

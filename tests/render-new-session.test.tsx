@@ -10,11 +10,18 @@ import { clearOpeningPrompt, readOpeningPrompt, OPENING_PROMPT_FAILURE } from ".
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
 beforeEach(() => {
 	const data = new Map<string, string>();
-	Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
-		getItem: (key: string) => data.get(key) ?? null,
-		setItem: (key: string, value: string) => { data.set(key, value); },
-		removeItem: (key: string) => { data.delete(key); },
-	} });
+	Object.defineProperty(globalThis, "sessionStorage", {
+		configurable: true,
+		value: {
+			getItem: (key: string) => data.get(key) ?? null,
+			setItem: (key: string, value: string) => {
+				data.set(key, value);
+			},
+			removeItem: (key: string) => {
+				data.delete(key);
+			},
+		},
+	});
 });
 afterEach(() => {
 	if (originalStorage) Object.defineProperty(globalThis, "sessionStorage", originalStorage);
@@ -103,14 +110,7 @@ describe("DraftShell — the sessionless surface", () => {
 		assert.match(html, /<div[^>]*role="textbox"[^>]*contentEditable="true"[^>]*>keep all my text<\/div>/);
 	});
 	it("renders the composer blob, the stats bar, and the fresh-chat empty state", () => {
-		const html = renderToStaticMarkup(
-			<DraftShell
-				busy={false}
-				text=""
-				onChange={() => {}}
-				onSend={() => {}}
-			/>,
-		);
+		const html = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} />);
 		// The chat composer, ready for the first message.
 		assert.ok(html.includes('data-testid="composer"'));
 		// The draft's model control binds the strong slot — the
@@ -151,43 +151,20 @@ describe("DraftShell — the sessionless surface", () => {
 	});
 
 	it("no chat id anywhere — nothing in the markup references a session", () => {
-		const html = renderToStaticMarkup(
-			<DraftShell
-				busy={false}
-				text=""
-				onChange={() => {}}
-				onSend={() => {}}
-			/>,
-		);
+		const html = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} />);
 		assert.ok(!/\/chat\/c[a-z0-9_]+/.test(html));
 	});
 });
 describe("the practice draft (?mode=practice, 2026-10-04)", () => {
 	it("the shell swaps copy: practice title, empty state, placeholder", () => {
-		const html = renderToStaticMarkup(
-			<DraftShell
-				busy={false}
-				text=""
-				onChange={() => {}}
-				onSend={() => {}}
-				mode="practice"
-			/>,
-		);
+		const html = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" />);
 		assert.match(html, /New practice session/);
 		assert.ok(html.includes("Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."));
 		assert.match(html, /What do you want to practice\?/);
 	});
 
 	it("THE PICK BAR (owner round 10): the practice draft carries the same pill above its composer", () => {
-		const html = renderToStaticMarkup(
-			<DraftShell
-				busy={false}
-				text=""
-				onChange={() => {}}
-				onSend={() => {}}
-				mode="practice"
-			/>,
-		);
+		const html = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" />);
 		assert.match(html, />Pick nodes<\/button>/);
 		// picked: count + Clear, the home register verbatim
 		const picked = renderToStaticMarkup(
@@ -203,9 +180,7 @@ describe("the practice draft (?mode=practice, 2026-10-04)", () => {
 		assert.match(picked, /1 node selected/);
 		assert.match(picked, /Clear/);
 		// teach mode with nothing picked renders nothing (home's law)
-		const teach = renderToStaticMarkup(
-			<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="teach" />,
-		);
+		const teach = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="teach" />);
 		assert.ok(!teach.includes('data-testid="practice-props-chip"'));
 	});
 
@@ -233,7 +208,7 @@ describe("the practice draft (?mode=practice, 2026-10-04)", () => {
 		assert.deepEqual(body, { title: "free practice", kind: "practice" });
 	});
 
-	it("startDraftSession carries kind:\"practice\" to the create route", async () => {
+	it('startDraftSession carries kind:"practice" to the create route', async () => {
 		let body: Record<string, unknown> | null = null;
 		const f = (async (_url: string, init?: RequestInit) => {
 			body = JSON.parse(String(init?.body));

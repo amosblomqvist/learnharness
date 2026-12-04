@@ -25,42 +25,77 @@ import type { AskToolInput, QuizToolInput } from "../src/core/question-core.ts";
 const dom = parseHTML("<html><body></body></html>");
 let measurements = 0;
 const style = (el: Element) => ({
-	paddingLeft: "16px", paddingRight: "16px", borderLeftWidth: "0px", borderRightWidth: "0px", overflowX: "visible",
+	paddingLeft: "16px",
+	paddingRight: "16px",
+	borderLeftWidth: "0px",
+	borderRightWidth: "0px",
+	overflowX: "visible",
 	width: (el as HTMLElement).style?.width ?? "",
 });
 Object.assign(globalThis, {
-	window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+	window: dom.window,
+	document: dom.document,
+	HTMLElement: dom.window.HTMLElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
-	getComputedStyle: (el: Element) => { measurements++; return style(el); },
-	ResizeObserver: class { observe() {} disconnect() {} },
+	getComputedStyle: (el: Element) => {
+		measurements++;
+		return style(el);
+	},
+	ResizeObserver: class {
+		observe() {}
+		disconnect() {}
+	},
 	requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 });
 Object.defineProperty(dom.window.HTMLElement.prototype, "getBoundingClientRect", {
 	configurable: true,
-	value(this: HTMLElement) { return { width: Number.parseFloat(this.style.width) || 0, height: 100 }; },
+	value(this: HTMLElement) {
+		return { width: Number.parseFloat(this.style.width) || 0, height: 100 };
+	},
 });
 
 const input: QuizToolInput = {
-	question: "A long question", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }],
-	correctAnswer: "yes", explanation: "Yes is correct.",
+	question: "A long question",
+	options: [
+		{ label: "Yes", value: "yes" },
+		{ label: "No", value: "no" },
+	],
+	correctAnswer: "yes",
+	explanation: "Yes is correct.",
 } as QuizToolInput;
 const request: QuestionLayoutRequest = { available: 1200, base: 702, floor: 368, key: "font" };
 
 const askInput = {
-	question: "Which one?", options: [{ label: "This" }, { label: "That" }],
+	question: "Which one?",
+	options: [{ label: "This" }, { label: "That" }],
 } as unknown as AskToolInput;
 
 async function mount(
-	layoutRequest: QuestionLayoutRequest | null, layouts: (QuestionLayout | null)[], toolCallId = "q1",
+	layoutRequest: QuestionLayoutRequest | null,
+	layouts: (QuestionLayout | null)[],
+	toolCallId = "q1",
 	kind: { toolName: "quiz" | "ask_user_question"; input: QuizToolInput | AskToolInput } = { toolName: "quiz", input },
 ) {
-	const host = document.createElement("div"); document.body.append(host);
+	const host = document.createElement("div");
+	document.body.append(host);
 	const root = createRoot(host);
-	const render = (req: QuestionLayoutRequest | null) => act(async () => root.render(
-		<QuestionDock toolName={kind.toolName} toolCallId={toolCallId} input={kind.input} expanded onExpand={() => {}} onSubmit={() => {}}
-			dictationClaim={false} layoutRequest={req} onLayout={(l) => layouts.push(l)} />,
-	));
+	const render = (req: QuestionLayoutRequest | null) =>
+		act(async () =>
+			root.render(
+				<QuestionDock
+					toolName={kind.toolName}
+					toolCallId={toolCallId}
+					input={kind.input}
+					expanded
+					onExpand={() => {}}
+					onSubmit={() => {}}
+					dictationClaim={false}
+					layoutRequest={req}
+					onLayout={(l) => layouts.push(l)}
+				/>,
+			),
+		);
 	await render(layoutRequest);
 	return { host, root, render };
 }
@@ -86,7 +121,10 @@ test("adaptation off: today's stacked card, nothing measured, no layout reported
 		assert.equal(measurements, 0);
 		assert.ok(layouts.every((l) => l === null));
 		assert.equal(document.querySelector("[data-question-layout-probe]"), null);
-	} finally { await act(async () => root.unmount()); host.remove(); }
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+	}
 });
 
 test("adaptation on: question left, options + confidence right (one scroller), thinking full width below; typing never re-measures", async () => {
@@ -154,22 +192,32 @@ test("adaptation on: question left, options + confidence right (one scroller), t
 		// Turning adaptation off reports no layout.
 		await render(null);
 		assert.equal(layouts.at(-1), null);
-	} finally { await act(async () => root.unmount()); host.remove(); }
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+	}
 	assert.equal(layouts.at(-1), null, "unmount clears the layout");
 });
 
 test("a remounted question reuses its solved layout without measuring", async () => {
 	const first: (QuestionLayout | null)[] = [];
 	const a = await mount(request, first, "q-reuse");
-	await act(async () => a.root.unmount()); a.host.remove();
+	await act(async () => a.root.unmount());
+	a.host.remove();
 	measurements = 0;
 	const again: (QuestionLayout | null)[] = [];
 	const b = await mount(request, again, "q-reuse");
 	try {
 		assert.equal(measurements, 0);
-		assert.deepEqual(again.at(-1), first.findLast((l) => l !== null));
+		assert.deepEqual(
+			again.at(-1),
+			first.findLast((l) => l !== null),
+		);
 		assert.equal(b.host.querySelector('[data-testid="question-dock"]')!.getAttribute("data-question-layout"), "columns");
-	} finally { await act(async () => b.root.unmount()); b.host.remove(); }
+	} finally {
+		await act(async () => b.root.unmount());
+		b.host.remove();
+	}
 });
 
 test("content readiness: a rendering diagram, its pending size cap, a loading image or font", () => {
@@ -178,7 +226,8 @@ test("content readiness: a rendering diagram, its pending size cap, a loading im
 	assert.equal(questionContentReady({ question: part, options }), true);
 	part.innerHTML = '<div data-testid="md-mermaid" aria-busy="true"></div>';
 	assert.equal(questionContentReady({ question: part, options }), false, "diagram still rendering");
-	part.innerHTML = '<div data-testid="md-mermaid" data-streamdown="mermaid"><div><svg></svg></div><div><button><svg></svg></button></div></div>';
+	part.innerHTML =
+		'<div data-testid="md-mermaid" data-streamdown="mermaid"><div><svg></svg></div><div><button><svg></svg></button></div></div>';
 	assert.equal(questionContentReady({ question: part, options }), false, "font-parity cap not applied yet");
 	(part.querySelector("svg")!.parentElement as HTMLElement).style.maxWidth = "1058px";
 	assert.equal(questionContentReady({ question: part, options }), true);
@@ -189,7 +238,9 @@ test("content readiness: a rendering diagram, its pending size cap, a loading im
 	Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading" } });
 	try {
 		assert.equal(questionContentReady({ question: part, options }), false, "web fonts still loading");
-	} finally { delete (document as { fonts?: unknown }).fonts; }
+	} finally {
+		delete (document as { fonts?: unknown }).fonts;
+	}
 });
 
 test("a content change after solving (a font finished loading) re-measures; the fresh result is what a remount reuses", async () => {
@@ -216,22 +267,30 @@ test("a content change after solving (a font finished loading) re-measures; the 
 			await new Promise((r) => setTimeout(r, 5));
 		});
 		assert.equal(measurements, settled, "a repeated font event is not new content");
-		await act(async () => a.root.unmount()); a.host.remove();
+		await act(async () => a.root.unmount());
+		a.host.remove();
 
 		const before = measurements;
 		const b = await mount(request, [], "q-font");
 		assert.equal(measurements, before, "same content and fonts: the fresh result is reused");
-		await act(async () => b.root.unmount()); b.host.remove();
+		await act(async () => b.root.unmount());
+		b.host.remove();
 
 		faces.push({ status: "loaded" });
 		fonts.dispatchEvent(new dom.window.Event("loadingdone"));
 		const c = await mount(request, [], "q-font");
 		assert.ok(measurements > before, "different loaded fonts: never reuse a layout solved before them");
-		await act(async () => c.root.unmount()); c.host.remove();
-	} finally { delete (document as { fonts?: unknown }).fonts; }
+		await act(async () => c.root.unmount());
+		c.host.remove();
+	} finally {
+		delete (document as { fonts?: unknown }).fonts;
+	}
 });
 
-const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+const settle = () =>
+	act(async () => {
+		await new Promise((r) => setTimeout(r, 5));
+	});
 
 test("crossing the threshold keeps the same nodes both ways: focus, caret, scroll and drags survive", async () => {
 	const layouts: (QuestionLayout | null)[] = [];
@@ -263,7 +322,10 @@ test("crossing the threshold keeps the same nodes both ways: focus, caret, scrol
 		const area = dock.querySelector<HTMLElement>("[data-dock-scroll-area]")!;
 		assert.equal(dock.querySelectorAll("[data-dock-scroll-area]").length, 1);
 		assert.ok(area.contains(wide.question) && area.contains(wide.options) && area.contains(wide.slider));
-	} finally { await act(async () => root.unmount()); host.remove(); }
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+	}
 });
 
 test("an Other draft is never measured: typing, shrinking and growing decide from the empty field", async () => {
@@ -282,23 +344,40 @@ test("an Other draft is never measured: typing, shrinking and growing decide fro
 			field.dispatchEvent(new window.Event("input", { bubbles: true }));
 		});
 		assert.equal(field.textContent!.startsWith("Synthetic draft"), true);
-		assert.equal(questionContentFingerprint({ question: host.querySelector<HTMLElement>("[data-question-part]")!, options }), before,
-			"the draft is not part of the content fingerprint");
+		assert.equal(
+			questionContentFingerprint({ question: host.querySelector<HTMLElement>("[data-question-part]")!, options }),
+			before,
+			"the draft is not part of the content fingerprint",
+		);
 		await render({ ...request, available: 700 });
 		assert.equal(measurements, measured, "the shrink decides from saved measurements");
 		assert.equal(dock.getAttribute("data-question-layout"), "stacked", "and fits the narrow budget");
 		await render({ ...request, available: 1100 });
 		assert.equal(measurements, measured);
 		assert.equal(dock.getAttribute("data-question-layout"), "columns");
-		assert.equal(host.querySelector('[data-testid="other-option"] [role="textbox"]'), field, "the field (and its caret) survived both switches");
+		assert.equal(
+			host.querySelector('[data-testid="other-option"] [role="textbox"]'),
+			field,
+			"the field (and its caret) survived both switches",
+		);
 		// The probe's clone carries the empty field, never the draft.
-		const probe = createQuestionProbe({ root: dock as HTMLElement, question: host.querySelector<HTMLElement>("[data-question-part]")!, options, confidence: null });
+		const probe = createQuestionProbe({
+			root: dock as HTMLElement,
+			question: host.querySelector<HTMLElement>("[data-question-part]")!,
+			options,
+			confidence: null,
+		});
 		try {
 			const clone = probe.stacked.querySelector<HTMLElement>('[role="textbox"]')!;
 			assert.equal(clone.textContent, "");
 			assert.equal(clone.dataset.empty, "true");
-		} finally { probe.dispose(); }
-	} finally { await act(async () => root.unmount()); host.remove(); }
+		} finally {
+			probe.dispose();
+		}
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+	}
 });
 
 test("a deferred re-measure still obeys the current budget", async () => {
@@ -329,7 +408,10 @@ test("a deferred re-measure still obeys the current budget", async () => {
 		await render({ ...request, key: "font-2", available: 700 });
 		assert.equal(dock.getAttribute("data-question-layout"), "stacked");
 		assert.equal(layouts.at(-1)?.kind, "stacked");
-	} finally { await act(async () => root.unmount()); host.remove(); }
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+	}
 });
 
 test("fonts that finish loading with nothing new — or fail — still complete a deferred first solve", async () => {
@@ -343,11 +425,18 @@ test("fonts that finish loading with nothing new — or fail — still complete 
 				const dock = host.querySelector('[data-testid="question-dock"]')!;
 				assert.equal(dock.getAttribute("data-question-layout"), "stacked", "waits while fonts load");
 				fonts.status = "loaded";
-				await act(async () => { fonts.dispatchEvent(new dom.window.Event(event)); });
+				await act(async () => {
+					fonts.dispatchEvent(new dom.window.Event(event));
+				});
 				await settle();
 				assert.equal(dock.getAttribute("data-question-layout"), "columns", `${event} with no new face completes the solve`);
-			} finally { await act(async () => root.unmount()); host.remove(); }
-		} finally { delete (document as { fonts?: unknown }).fonts; }
+			} finally {
+				await act(async () => root.unmount());
+				host.remove();
+			}
+		} finally {
+			delete (document as { fonts?: unknown }).fonts;
+		}
 	}
 });
 
@@ -365,10 +454,14 @@ test("geometry follows the root font size; text-metric styles are part of the la
 });
 
 test("the trigger measures the stacked card's own box model; columns use theirs", () => {
-	const root = document.createElement("div"); document.body.append(root);
-	const question = document.createElement("div"); question.textContent = "Q";
-	const options = document.createElement("div"); options.textContent = "O";
-	const confidence = document.createElement("div"); confidence.className = "pl-3 pr-4 pt-1.5 pb-3.5";
+	const root = document.createElement("div");
+	document.body.append(root);
+	const question = document.createElement("div");
+	question.textContent = "Q";
+	const options = document.createElement("div");
+	options.textContent = "O";
+	const confidence = document.createElement("div");
+	confidence.className = "pl-3 pr-4 pt-1.5 pb-3.5";
 	const probe = createQuestionProbe({ root, question, options, confidence });
 	try {
 		// Stacked: question, options, confidence share the 16px-sided area.
@@ -382,5 +475,8 @@ test("the trigger measures the stacked card's own box model; columns use theirs"
 		assert.equal(probe.question.textContent, "Q");
 		assert.ok(probe.answer!.textContent!.includes("O"));
 		assert.equal(probe.stacked.textContent, "", "the clones moved, not copied");
-	} finally { probe.dispose(); root.remove(); }
+	} finally {
+		probe.dispose();
+		root.remove();
+	}
 });

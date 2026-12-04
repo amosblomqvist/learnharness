@@ -171,11 +171,7 @@ export const WARM_TOKEN_TTL_MS = 3 * 60_000;
 
 export type WarmMinter = { mint: () => Promise<string>; refresh: () => void };
 
-export function createWarmMinter(
-	mint: () => Promise<string>,
-	now: () => number = Date.now,
-	ttlMs: number = WARM_TOKEN_TTL_MS,
-): WarmMinter {
+export function createWarmMinter(mint: () => Promise<string>, now: () => number = Date.now, ttlMs: number = WARM_TOKEN_TTL_MS): WarmMinter {
 	let warm: { p: Promise<string>; at: number } | null = null;
 	const m: WarmMinter = {
 		mint: () => {
@@ -291,7 +287,10 @@ export function useDictationTarget(append: (text: string) => void, claimed: bool
 
 export type DictationPhase = "idle" | "connecting" | "recording" | "stopping";
 
-export interface DictationDestination { id: string; append: (text: string) => void | Promise<void> }
+export interface DictationDestination {
+	id: string;
+	append: (text: string) => void | Promise<void>;
+}
 
 export type Dictation = {
 	phase: DictationPhase;
@@ -337,7 +336,11 @@ export type Dictation = {
  * Explicit plugin controllers never claim the primary target or finisher;
  * their asynchronous transcript delivery is part of finishing.
  */
-export function useDictation({ append, destination = "primary", disabled = false }: {
+export function useDictation({
+	append,
+	destination = "primary",
+	disabled = false,
+}: {
 	append: (text: string) => void;
 	/** Explicit destinations never register or consult the core primary target. */
 	destination?: "primary" | "explicit";
@@ -405,65 +408,71 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, []);
 
 	/** Full teardown of one run's machinery. Idempotent; generation-guarded by callers. */
-	const cleanup = useCallback((warmNext = true) => {
-		const endGen = ++genRef.current;
-		let appended: unknown;
-		// A second cleanup (cancel/dispose) cannot turn an unfinished async
-		// append into a successful finish: that would send the old draft.
-		let failure: { error: unknown } | null = appendPendingRef.current
-			? { error: new DOMException("Dictation transcript delivery canceled", "AbortError") }
-			: null;
-		appendPendingRef.current = false;
-		try {
-			appended = flush(); // exactly one append, after the final transcript
-		} catch (error) {
-			failure = { error };
-		}
-		if (safetyRef.current) {
-			clearTimeout(safetyRef.current);
-			safetyRef.current = null;
-		}
-		pendingRef.current = [];
-		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
-		streamRef.current = null;
-		sourceRef.current?.disconnect();
-		sourceRef.current = null;
-		workletRef.current?.disconnect();
-		workletRef.current = null;
-		// The AudioContext is app-lifetime (mitigation C) — nodes die, it stays.
-		const ws = wsRef.current;
-		wsRef.current = null;
-		if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-			try {
-				ws.close();
-			} catch {}
-		}
-		const complete = (failed: { error: unknown } | null) => {
-			if (endGen !== genRef.current) return;
+	const cleanup = useCallback(
+		(warmNext = true) => {
+			const endGen = ++genRef.current;
+			let appended: unknown;
+			// A second cleanup (cancel/dispose) cannot turn an unfinished async
+			// append into a successful finish: that would send the old draft.
+			let failure: { error: unknown } | null = appendPendingRef.current
+				? { error: new DOMException("Dictation transcript delivery canceled", "AbortError") }
+				: null;
 			appendPendingRef.current = false;
-			appendFailureRef.current = failed;
-			if (failed) setError(failed.error instanceof Error ? failed.error.message : "Dictation transcript could not be applied");
-			if (recordingOwner === owner) {
-				recordingOwner = null;
-				recordingTarget = null;
-				setDictationActive(false);
+			try {
+				appended = flush(); // exactly one append, after the final transcript
+			} catch (error) {
+				failure = { error };
 			}
-			setPhase("idle");
-			// A plugin's async onTranscript is part of finishing, not a
-			// fire-and-forget notification: send must see its controlled text.
-			for (const waiter of waitersRef.current.splice(0)) {
-				if (failed) waiter.reject(failed.error);
-				else waiter.resolve();
+			if (safetyRef.current) {
+				clearTimeout(safetyRef.current);
+				safetyRef.current = null;
 			}
-			if (warmNext) warmTokens.refresh();
-		};
-		if (appended && typeof (appended as PromiseLike<unknown>).then === "function") {
-			appendPendingRef.current = true;
-			setPhase("stopping");
-			// Both branches consume the promise, including stop-without-finish.
-			void Promise.resolve(appended).then(() => complete(null), (error: unknown) => complete({ error }));
-		} else complete(failure);
-	}, [flush, owner, setPhase]);
+			pendingRef.current = [];
+			for (const track of streamRef.current?.getTracks() ?? []) track.stop();
+			streamRef.current = null;
+			sourceRef.current?.disconnect();
+			sourceRef.current = null;
+			workletRef.current?.disconnect();
+			workletRef.current = null;
+			// The AudioContext is app-lifetime (mitigation C) — nodes die, it stays.
+			const ws = wsRef.current;
+			wsRef.current = null;
+			if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+				try {
+					ws.close();
+				} catch {}
+			}
+			const complete = (failed: { error: unknown } | null) => {
+				if (endGen !== genRef.current) return;
+				appendPendingRef.current = false;
+				appendFailureRef.current = failed;
+				if (failed) setError(failed.error instanceof Error ? failed.error.message : "Dictation transcript could not be applied");
+				if (recordingOwner === owner) {
+					recordingOwner = null;
+					recordingTarget = null;
+					setDictationActive(false);
+				}
+				setPhase("idle");
+				// A plugin's async onTranscript is part of finishing, not a
+				// fire-and-forget notification: send must see its controlled text.
+				for (const waiter of waitersRef.current.splice(0)) {
+					if (failed) waiter.reject(failed.error);
+					else waiter.resolve();
+				}
+				if (warmNext) warmTokens.refresh();
+			};
+			if (appended && typeof (appended as PromiseLike<unknown>).then === "function") {
+				appendPendingRef.current = true;
+				setPhase("stopping");
+				// Both branches consume the promise, including stop-without-finish.
+				void Promise.resolve(appended).then(
+					() => complete(null),
+					(error: unknown) => complete({ error }),
+				);
+			} else complete(failure);
+		},
+		[flush, owner, setPhase],
+	);
 
 	/** Open the Deepgram socket and wire its messages. `gen` guards staleness. */
 	const openSocket = useCallback(
@@ -530,114 +539,120 @@ export function useDictation({ append, destination = "primary", disabled = false
 		[cleanup, setPhase],
 	);
 
-	const start = useCallback(async (destination?: DictationDestination) => {
-		if (disabledRef.current || phaseRef.current !== "idle") return;
-		if (recordingOwner !== null && recordingOwner !== owner) {
-			setError(DICTATION_ACTIVE_ELSEWHERE);
-			return;
-		}
-		const target = destination ?? { id: "main", append: primary ? questionTarget ?? appendRef.current : (text: string) => appendRef.current(text) };
-		destinationRef.current = target;
-		setDestinationId(target.id);
-		recordingOwner = owner;
-		recordingTarget = target.append;
-		setDictationActive(true);
-		setError(null);
-		appendFailureRef.current = null;
-		setPhase("connecting");
-		reconnectsRef.current = 0;
-		bufferRef.current = []; // fresh run, fresh buffer (round 2)
-		pendingRef.current = []; // fresh run, fresh queue (mitigation A)
-		const gen = ++genRef.current;
-		let language: DictationLanguage;
-		try {
-			language = await getLanguage();
-		} catch (e) {
-			if (gen !== genRef.current) return;
-			setError(e instanceof Error ? e.message : "Dictation language unavailable");
-			cleanup();
-			return;
-		}
-		if (gen !== genRef.current) return;
-
-		// Mitigation D: the warm token (pre-minted at mount / after the last
-		// run) resolves ~instantly; a cold/keyless mint surfaces below. The
-		// mic is the long pole (macOS HAL + APM init) and gates everything —
-		// the token runs concurrently with it. 127.0.0.1 is a secure
-		// context, so getUserMedia works without TLS; macOS TCC prompts on
-		// first use.
-		const tokenPromise = warmTokens.mint();
-		tokenPromise.catch(() => {}); // surfaced below; no unhandled rejection
-		const micPromise = navigator.mediaDevices.getUserMedia({
-			audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-		});
-		let stream: MediaStream;
-		try {
-			stream = await micPromise;
-			if (gen !== genRef.current) {
-				for (const track of stream.getTracks()) track.stop();
+	const start = useCallback(
+		async (destination?: DictationDestination) => {
+			if (disabledRef.current || phaseRef.current !== "idle") return;
+			if (recordingOwner !== null && recordingOwner !== owner) {
+				setError(DICTATION_ACTIVE_ELSEWHERE);
 				return;
 			}
-			streamRef.current = stream;
-
-			// Mitigation C: app-lifetime context + memoized worklet module —
-			// per-run costs (context creation, module fetch) are gone.
-			const { ctx, module } = ensureAudioGraph();
-			await module;
-			if (ctx.state === "suspended") await ctx.resume();
-			if (gen !== genRef.current) return;
-
-			const worklet = new AudioWorkletNode(ctx, "pcm-capture");
-			workletRef.current = worklet;
-			worklet.port.onmessage = (e) => {
-				if (gen !== genRef.current) return;
-				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer };
-				if (msg.type === "level") {
-					levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
-				} else if (msg.type === "audio") {
-					const ws = wsRef.current;
-					if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg.buffer!);
-					// Mitigation A: not OPEN yet (handshake or reconnect gap) —
-					// queue, capped; the open handler flushes in order.
-					else {
-						pendingRef.current.push(msg.buffer!);
-						if (pendingRef.current.length > 256) pendingRef.current.shift();
-					}
-				}
+			const target = destination ?? {
+				id: "main",
+				append: primary ? (questionTarget ?? appendRef.current) : (text: string) => appendRef.current(text),
 			};
-			const source = ctx.createMediaStreamSource(stream);
-			sourceRef.current = source;
-			source.connect(worklet);
-			// Pull the graph with silence out (the worklet writes no output) —
-			// an unconnected worklet node is never clocked.
-			worklet.connect(ctx.destination);
-		} catch (e) {
+			destinationRef.current = target;
+			setDestinationId(target.id);
+			recordingOwner = owner;
+			recordingTarget = target.append;
+			setDictationActive(true);
+			setError(null);
+			appendFailureRef.current = null;
+			setPhase("connecting");
+			reconnectsRef.current = 0;
+			bufferRef.current = []; // fresh run, fresh buffer (round 2)
+			pendingRef.current = []; // fresh run, fresh queue (mitigation A)
+			const gen = ++genRef.current;
+			let language: DictationLanguage;
+			try {
+				language = await getLanguage();
+			} catch (e) {
+				if (gen !== genRef.current) return;
+				setError(e instanceof Error ? e.message : "Dictation language unavailable");
+				cleanup();
+				return;
+			}
 			if (gen !== genRef.current) return;
-			const msg =
-				e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError")
-					? "Microphone permission denied"
-					: e instanceof Error
-						? e.message
-						: "mic unavailable";
-			setError(msg);
-			cleanup();
-			return;
-		}
-		if (gen !== genRef.current) return;
-		let token: string;
-		try {
-			token = await tokenPromise;
-		} catch (e) {
+
+			// Mitigation D: the warm token (pre-minted at mount / after the last
+			// run) resolves ~instantly; a cold/keyless mint surfaces below. The
+			// mic is the long pole (macOS HAL + APM init) and gates everything —
+			// the token runs concurrently with it. 127.0.0.1 is a secure
+			// context, so getUserMedia works without TLS; macOS TCC prompts on
+			// first use.
+			const tokenPromise = warmTokens.mint();
+			tokenPromise.catch(() => {}); // surfaced below; no unhandled rejection
+			const micPromise = navigator.mediaDevices.getUserMedia({
+				audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+			});
+			let stream: MediaStream;
+			try {
+				stream = await micPromise;
+				if (gen !== genRef.current) {
+					for (const track of stream.getTracks()) track.stop();
+					return;
+				}
+				streamRef.current = stream;
+
+				// Mitigation C: app-lifetime context + memoized worklet module —
+				// per-run costs (context creation, module fetch) are gone.
+				const { ctx, module } = ensureAudioGraph();
+				await module;
+				if (ctx.state === "suspended") await ctx.resume();
+				if (gen !== genRef.current) return;
+
+				const worklet = new AudioWorkletNode(ctx, "pcm-capture");
+				workletRef.current = worklet;
+				worklet.port.onmessage = (e) => {
+					if (gen !== genRef.current) return;
+					const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer };
+					if (msg.type === "level") {
+						levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
+					} else if (msg.type === "audio") {
+						const ws = wsRef.current;
+						if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg.buffer!);
+						// Mitigation A: not OPEN yet (handshake or reconnect gap) —
+						// queue, capped; the open handler flushes in order.
+						else {
+							pendingRef.current.push(msg.buffer!);
+							if (pendingRef.current.length > 256) pendingRef.current.shift();
+						}
+					}
+				};
+				const source = ctx.createMediaStreamSource(stream);
+				sourceRef.current = source;
+				source.connect(worklet);
+				// Pull the graph with silence out (the worklet writes no output) —
+				// an unconnected worklet node is never clocked.
+				worklet.connect(ctx.destination);
+			} catch (e) {
+				if (gen !== genRef.current) return;
+				const msg =
+					e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError")
+						? "Microphone permission denied"
+						: e instanceof Error
+							? e.message
+							: "mic unavailable";
+				setError(msg);
+				cleanup();
+				return;
+			}
 			if (gen !== genRef.current) return;
-			setError(e instanceof Error ? e.message : "token unavailable");
-			cleanup();
-			return;
-		}
-		if (gen !== genRef.current) return;
-		// Mitigation B: the handshake fires the moment the graph is live,
-		// overlapping any remaining token wait — mic-gated, never before it.
-		openSocket(gen, token, language);
-	}, [openSocket, cleanup, getLanguage, owner, primary, setPhase]);
+			let token: string;
+			try {
+				token = await tokenPromise;
+			} catch (e) {
+				if (gen !== genRef.current) return;
+				setError(e instanceof Error ? e.message : "token unavailable");
+				cleanup();
+				return;
+			}
+			if (gen !== genRef.current) return;
+			// Mitigation B: the handshake fires the moment the graph is live,
+			// overlapping any remaining token wait — mic-gated, never before it.
+			openSocket(gen, token, language);
+		},
+		[openSocket, cleanup, getLanguage, owner, primary, setPhase],
+	);
 
 	const stop = useCallback(() => {
 		const gen = genRef.current;
@@ -692,7 +707,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			if (phaseRef.current === "recording" || phaseRef.current === "connecting") stop();
 		});
 	}, [stop]);
-	const finishFor = useCallback((id: string) => destinationRef.current?.id === id ? finishCurrent() : Promise.resolve(), [finishCurrent]);
+	const finishFor = useCallback((id: string) => (destinationRef.current?.id === id ? finishCurrent() : Promise.resolve()), [finishCurrent]);
 	// A main submission must not stop or wait for side-input recording.
 	const finish = useCallback(() => finishFor("main"), [finishFor]);
 
@@ -706,12 +721,15 @@ export function useDictation({ append, destination = "primary", disabled = false
 		};
 	}, [finish, primary]);
 
-	const toggleFor = useCallback((destination?: DictationDestination) => {
-		if (phaseRef.current === "idle") void start(destination);
-		else if (phaseRef.current === "recording" || phaseRef.current === "connecting") stop();
-		// Focus chooses where to START. An active run always stops into its
-		// original destination, even after focus moves to a different field.
-	}, [start, stop]);
+	const toggleFor = useCallback(
+		(destination?: DictationDestination) => {
+			if (phaseRef.current === "idle") void start(destination);
+			else if (phaseRef.current === "recording" || phaseRef.current === "connecting") stop();
+			// Focus chooses where to START. An active run always stops into its
+			// original destination, even after focus moves to a different field.
+		},
+		[start, stop],
+	);
 	const toggle = useCallback(() => toggleFor(), [toggleFor]);
 
 	// One shared pair of shortcut listeners, regardless of widget count:
@@ -853,11 +871,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 			<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
 			<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 				{levels.slice(-cellCount).map((v, i) => (
-					<span
-						key={i}
-						className="min-w-0 flex-1 rounded-full bg-foreground/40"
-						style={{ height: `${2 + Math.round(v * 14)}px` }}
-					/>
+					<span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />
 				))}
 			</div>
 		</div>

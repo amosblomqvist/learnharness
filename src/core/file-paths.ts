@@ -7,10 +7,7 @@ export type FilePathPart =
 // be legitimate POSIX filename characters. Only rooted syntax is required.
 function isFilePath(path: string): boolean {
 	if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(path)) return false;
-	return path.startsWith("/")
-		|| path.startsWith("~/")
-		|| /^[a-z]:[\\/]/i.test(path)
-		|| /^\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$)/u.test(path);
+	return path.startsWith("/") || path.startsWith("~/") || /^[a-z]:[\\/]/i.test(path) || /^\\\\[^\\/]+[\\/][^\\/]+(?:[\\/]|$)/u.test(path);
 }
 
 /**

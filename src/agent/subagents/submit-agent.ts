@@ -80,9 +80,9 @@ export async function runSubmitAgent<T>(opts: {
 	const result = await runSubagent(
 		[
 			// healToolRecord (owner, 2026-10-09): the standard argument heal
-		// over the extra tools (the auditor's graph set) — same as every
-		// registry.
-		...(opts.extraTools ? Object.values(healToolRecord(opts.extraTools)) : []),
+			// over the extra tools (the auditor's graph set) — same as every
+			// registry.
+			...(opts.extraTools ? Object.values(healToolRecord(opts.extraTools)) : []),
 			{
 				name: opts.toolName,
 				label: opts.toolName,
@@ -92,10 +92,7 @@ export async function runSubmitAgent<T>(opts: {
 					// The standard heal composes AFTER the caller's shim (the
 					// whitehead generalization, 2026-10-09) — extraction's
 					// healStringifiedArrays stays the inner pass.
-					healEncodedArguments(
-						opts.prepareArguments ? opts.prepareArguments(args) : args,
-						opts.parameters,
-					) as never,
+					healEncodedArguments(opts.prepareArguments ? opts.prepareArguments(args) : args, opts.parameters) as never,
 				execute: async (_toolCallId, input) => {
 					const value = opts.fill(input);
 					const problem = opts.validate?.(value) ?? null;
@@ -122,7 +119,10 @@ export async function runSubmitAgent<T>(opts: {
 					`${message.provider}:${message.model}`,
 					step,
 					message.stopReason,
-					message.content.filter((c) => c.type === "toolCall").map((c) => (c as { name: string }).name).join(", ") || "(none)",
+					message.content
+						.filter((c) => c.type === "toolCall")
+						.map((c) => (c as { name: string }).name)
+						.join(", ") || "(none)",
 				),
 			shouldStop: (_message, toolResults) => toolResults.some((r) => r.toolName === opts.toolName && !r.isError),
 		},

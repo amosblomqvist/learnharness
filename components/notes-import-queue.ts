@@ -4,7 +4,11 @@ import type { NotesImportResult } from "./notes-import";
 export const notesPath = (file: File): string => file.webkitRelativePath || file.name;
 /** Folder imports silently exclude dot-prefixed files and directories below
  * the chosen root. The root is segment 0 and stays importable even when hidden. */
-const hiddenInFolder = (file: File): boolean => file.webkitRelativePath.split("/").slice(1).some((part) => part.startsWith("."));
+const hiddenInFolder = (file: File): boolean =>
+	file.webkitRelativePath
+		.split("/")
+		.slice(1)
+		.some((part) => part.startsWith("."));
 /** From the last dot of the file name, lower-cased. A dot that starts the name (".DS_Store") or ends it ("notes.") is not an extension. */
 const extensionLabel = (name: string): string => {
 	const dot = name.lastIndexOf(".");
@@ -31,11 +35,17 @@ export function createNotesImportQueue(post: (files: readonly File[]) => Promise
 	const pending: { file: File; index: number }[] = [];
 	const failures = new Map<number, string>();
 	const notices = new Map<number, string>();
-	let active = 0, sequence = 0;
+	let active = 0,
+		sequence = 0;
 	let snapshot = EMPTY_IMPORT_QUEUE;
 	const ordered = (map: Map<number, string>) => [...map].sort(([a], [b]) => a - b).map(([, text]) => text);
 	const publish = (completed = false) => {
-		snapshot = { importing: active > 0 || pending.length > 0, errors: ordered(failures), notices: ordered(notices), completion: snapshot.completion + Number(completed) };
+		snapshot = {
+			importing: active > 0 || pending.length > 0,
+			errors: ordered(failures),
+			notices: ordered(notices),
+			completion: snapshot.completion + Number(completed),
+		};
 		for (const listener of [...listeners]) listener();
 	};
 	// Normalize a synchronously throwing transport to the same async settlement.
@@ -65,12 +75,22 @@ export function createNotesImportQueue(post: (files: readonly File[]) => Promise
 	}
 	return {
 		getSnapshot: () => snapshot,
-		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		subscribe(listener: () => void) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
 		append(files: readonly File[]) {
 			if (files.length === 0) return;
-			if (!snapshot.importing) { failures.clear(); notices.clear(); sequence = 0; }
+			if (!snapshot.importing) {
+				failures.clear();
+				notices.clear();
+				sequence = 0;
+			}
 			// Unsafe names and unsupported types are summed up per pick; each summary sits where its first file was.
-			const unsafe: number[] = [], unsupported: { index: number; extension: string }[] = [];
+			const unsafe: number[] = [],
+				unsupported: { index: number; extension: string }[] = [];
 			for (const file of files) {
 				const index = sequence++;
 				const path = notesPath(file);

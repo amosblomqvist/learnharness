@@ -226,26 +226,30 @@ describe("the slot tier (BYOK, owner 2026-09-22)", () => {
 describe("resolveConversationSpec (the turn gate's chain)", () => {
 	it("chat.model over the strong slot; null when both empty", () => {
 		assert.equal(resolveConversationSpec(undefined, null), null);
-		assert.deepEqual(
-			resolveConversationSpec(undefined, { provider: "zai", id: "s" }),
-			{ provider: "zai", id: "s", thinkingLevel: undefined },
-		);
-		assert.deepEqual(
-			resolveConversationSpec({ model: { provider: "groq", id: "c" } }, null),
-			{ provider: "groq", id: "c", thinkingLevel: undefined },
-		);
+		assert.deepEqual(resolveConversationSpec(undefined, { provider: "zai", id: "s" }), {
+			provider: "zai",
+			id: "s",
+			thinkingLevel: undefined,
+		});
+		assert.deepEqual(resolveConversationSpec({ model: { provider: "groq", id: "c" } }, null), {
+			provider: "groq",
+			id: "c",
+			thinkingLevel: undefined,
+		});
 	});
 
 	it("bare chat thinking level rides the strong slot's model", () => {
-		assert.deepEqual(
-			resolveConversationSpec({ thinkingLevel: "high" }, { provider: "zai", id: "s", thinkingLevel: "low" }),
-			{ provider: "zai", id: "s", thinkingLevel: "high" },
-		);
+		assert.deepEqual(resolveConversationSpec({ thinkingLevel: "high" }, { provider: "zai", id: "s", thinkingLevel: "low" }), {
+			provider: "zai",
+			id: "s",
+			thinkingLevel: "high",
+		});
 		// chat.model present, strong unset: level may still ride the chat alone
-		assert.deepEqual(
-			resolveConversationSpec({ model: { provider: "groq", id: "c" }, thinkingLevel: "max" }, null),
-			{ provider: "groq", id: "c", thinkingLevel: "max" },
-		);
+		assert.deepEqual(resolveConversationSpec({ model: { provider: "groq", id: "c" }, thinkingLevel: "max" }, null), {
+			provider: "groq",
+			id: "c",
+			thinkingLevel: "max",
+		});
 		// nothing set anywhere: unset level, not a phantom one
 		assert.deepEqual(resolveConversationSpec({ model: { provider: "groq", id: "c" } }, null), {
 			provider: "groq",
@@ -258,16 +262,23 @@ describe("resolveConversationSpec (the turn gate's chain)", () => {
 describe("resolveSideQuestionSpec", () => {
 	const strong = { model: { provider: "openrouter", id: "strong-1" }, thinkingLevel: "high" as const };
 	it("defaults to the chat's own model, then the strong slot", () => {
-		assert.deepEqual(resolveSideQuestionSpec({ model: { provider: "anthropic", id: "chat-m" } }, { version: 1, models: { strong } } as UserSettings),
-			{ provider: "anthropic", id: "chat-m", thinkingLevel: "high" });
-		assert.deepEqual(resolveSideQuestionSpec(undefined, { version: 1, models: { strong } } as UserSettings),
-			{ provider: "openrouter", id: "strong-1", thinkingLevel: "high" });
+		assert.deepEqual(
+			resolveSideQuestionSpec({ model: { provider: "anthropic", id: "chat-m" } }, { version: 1, models: { strong } } as UserSettings),
+			{ provider: "anthropic", id: "chat-m", thinkingLevel: "high" },
+		);
+		assert.deepEqual(resolveSideQuestionSpec(undefined, { version: 1, models: { strong } } as UserSettings), {
+			provider: "openrouter",
+			id: "strong-1",
+			thinkingLevel: "high",
+		});
 	});
 	it("lets the agent.models.sideQuestion override win field by field", () => {
 		const record = { version: 1, models: { strong }, agent: { models: { sideQuestion: { thinkingLevel: "low" } } } } as UserSettings;
 		assert.deepEqual(resolveSideQuestionSpec(undefined, record), { provider: "openrouter", id: "strong-1", thinkingLevel: "low" });
 	});
-	it("is null with no model anywhere", () => { assert.equal(resolveSideQuestionSpec(undefined, null), null); });
+	it("is null with no model anywhere", () => {
+		assert.equal(resolveSideQuestionSpec(undefined, null), null);
+	});
 });
 
 describe("the graph channel gates (the wave's seam honoring)", () => {
@@ -289,7 +300,11 @@ describe("the graph channel gates (the wave's seam honoring)", () => {
 		assert.equal(graphToolsEnabled({ graph, agent: { graphTools: { enabled: true } } }), true);
 		assert.equal(graphToolsEnabled({ graph, agent: { graphTools: { enabled: false } } }), false);
 		const dead = { ...graph, enabled: false };
-		assert.equal(graphToolsEnabled({ graph: dead, agent: { graphTools: { enabled: true } } }), false, "graph off kills the tools regardless of the toggle");
+		assert.equal(
+			graphToolsEnabled({ graph: dead, agent: { graphTools: { enabled: true } } }),
+			false,
+			"graph off kills the tools regardless of the toggle",
+		);
 	});
 
 	it("graphTools rides resolveSettings: absent record → the empty subsection (ON); a record's delta passes through", () => {

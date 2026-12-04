@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import {
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+	type HTMLAttributes,
+	type PointerEvent as ReactPointerEvent,
+	type RefObject,
+} from "react";
 import { cn } from "@/lib/utils";
 
 /** How long the bar stays after the last scroll, before fading. */
@@ -14,7 +22,13 @@ const MIN_THUMB = 24;
  * the pointer is over the area, then fades. Native wheel/keyboard/touch
  * scrolling are untouched; only the native bar is hidden.
  */
-export function OverlayScrollArea({ scrollRef, areaClassName, className, children, ...props }: HTMLAttributes<HTMLDivElement> & {
+export function OverlayScrollArea({
+	scrollRef,
+	areaClassName,
+	className,
+	children,
+	...props
+}: HTMLAttributes<HTMLDivElement> & {
 	scrollRef?: RefObject<HTMLDivElement | null>;
 	/** Classes for the positioned area around the scroller (margins). */
 	areaClassName?: string;
@@ -32,10 +46,13 @@ export function OverlayScrollArea({ scrollRef, areaClassName, className, childre
 		const el = ref.current;
 		if (!el) return;
 		const { scrollHeight, clientHeight, scrollTop } = el;
-		if (scrollHeight <= clientHeight + 1) { setThumb(null); return; }
+		if (scrollHeight <= clientHeight + 1) {
+			setThumb(null);
+			return;
+		}
 		const height = Math.max(MIN_THUMB, (clientHeight * clientHeight) / scrollHeight);
 		const top = (scrollTop / (scrollHeight - clientHeight)) * (clientHeight - height);
-		setThumb((previous) => previous && previous.top === top && previous.height === height ? previous : { top, height });
+		setThumb((previous) => (previous && previous.top === top && previous.height === height ? previous : { top, height }));
 	}, [ref]);
 
 	// Content and size changes (folders opening, rows arriving, window resize).
@@ -49,13 +66,24 @@ export function OverlayScrollArea({ scrollRef, areaClassName, className, childre
 			for (const child of Array.from(el.children)) resize.observe(child);
 		};
 		observeChildren();
-		const mutations = new MutationObserver(() => { observeChildren(); measure(); });
+		const mutations = new MutationObserver(() => {
+			observeChildren();
+			measure();
+		});
 		mutations.observe(el, { childList: true, subtree: true });
 		measure();
-		return () => { resize.disconnect(); mutations.disconnect(); };
+		return () => {
+			resize.disconnect();
+			mutations.disconnect();
+		};
 	}, [ref, measure]);
 
-	useEffect(() => () => { if (linger.current) clearTimeout(linger.current); }, []);
+	useEffect(
+		() => () => {
+			if (linger.current) clearTimeout(linger.current);
+		},
+		[],
+	);
 
 	const onScroll = () => {
 		measure();
@@ -87,16 +115,33 @@ export function OverlayScrollArea({ scrollRef, areaClassName, className, childre
 
 	const visible = thumb !== null && (hovered || scrolling || dragging);
 	return (
-		<div className={cn("relative flex min-h-0 flex-1 flex-col", areaClassName)} onPointerEnter={() => { measure(); setHovered(true); }} onPointerLeave={() => setHovered(false)}>
+		<div
+			className={cn("relative flex min-h-0 flex-1 flex-col", areaClassName)}
+			onPointerEnter={() => {
+				measure();
+				setHovered(true);
+			}}
+			onPointerLeave={() => setHovered(false)}
+		>
 			<div {...props} ref={ref} onScroll={onScroll} className={cn("lh-overlay-scroll min-h-0 flex-1 overflow-y-auto", className)}>
 				{children}
 			</div>
 			{thumb && (
-				<div aria-hidden="true" data-testid="overlay-scroll-thumb" data-visible={visible}
-					onPointerDown={onThumbDown} onPointerMove={onThumbMove} onPointerUp={onThumbUp} onPointerCancel={onThumbUp}
-					className={cn("absolute right-0.5 z-10 w-1.5 rounded-full bg-border transition-opacity duration-300 hover:bg-muted-foreground",
-						dragging && "bg-muted-foreground", visible ? "opacity-100" : "pointer-events-none opacity-0")}
-					style={{ top: thumb.top, height: thumb.height }} />
+				<div
+					aria-hidden="true"
+					data-testid="overlay-scroll-thumb"
+					data-visible={visible}
+					onPointerDown={onThumbDown}
+					onPointerMove={onThumbMove}
+					onPointerUp={onThumbUp}
+					onPointerCancel={onThumbUp}
+					className={cn(
+						"absolute right-0.5 z-10 w-1.5 rounded-full bg-border transition-opacity duration-300 hover:bg-muted-foreground",
+						dragging && "bg-muted-foreground",
+						visible ? "opacity-100" : "pointer-events-none opacity-0",
+					)}
+					style={{ top: thumb.top, height: thumb.height }}
+				/>
 			)}
 		</div>
 	);

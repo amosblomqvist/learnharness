@@ -25,10 +25,7 @@ import { useModelCatalog } from "@/components/model-catalog";
  *  a status whose id is a provider env-var (or the pre-interlude
  *  fallback shape) with present=true counts, present or file-sourced,
  *  env-owned included (env wins but it EXISTS). Exported for pins. */
-export function hasProviderKey(
-	statuses: readonly AuthKeyStatus[],
-	providers: readonly ProviderKeyInfo[] | undefined,
-): boolean {
+export function hasProviderKey(statuses: readonly AuthKeyStatus[], providers: readonly ProviderKeyInfo[] | undefined): boolean {
 	// A stored custom-endpoint key counts too: classifyKeys drops it from
 	// providerRows (it has its own dedicated row), but a connected custom
 	// endpoint IS a way to run inference, so it clears the zero-keys gate.
@@ -49,7 +46,9 @@ export function useModelSetup(initialConfigured: boolean) {
 	const { catalog } = useModelCatalog();
 	const [lastConfigured, setLastConfigured] = useState(initialConfigured);
 	const configured = catalog ? savedSlotsConfigured(catalog.slots) : lastConfigured;
-	useEffect(() => { if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots)); }, [catalog]);
+	useEffect(() => {
+		if (catalog) setLastConfigured(savedSlotsConfigured(catalog.slots));
+	}, [catalog]);
 	return { catalog, configured, zeroKeys: catalog ? !catalog.providers.some((p) => p.keyPresent) : false };
 }
 

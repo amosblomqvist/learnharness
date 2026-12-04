@@ -25,7 +25,9 @@ function pngFacts(buf: Buffer): { w: number; h: number; idats: number } {
 }
 
 function forbidBrowser(t: TestContext) {
-	const unexpected = () => { assert.fail("SVG rendering must not dispatch a browser or Chrome"); };
+	const unexpected = () => {
+		assert.fail("SVG rendering must not dispatch a browser or Chrome");
+	};
 	const spawn = t.mock.method(childProcess, "spawn", unexpected);
 	const connect = t.mock.method(puppeteer, "connect", unexpected);
 	const launch = t.mock.method(puppeteer, "launch", unexpected);
@@ -52,7 +54,9 @@ describe("native renderSvg (resvg only)", () => {
 			const pixels = image.get_raw_pixels();
 			assert.equal(pixels.length, 80 * 40 * 4);
 			for (let i = 0; i < pixels.length; i++) assert.equal(pixels[i], [255, 0, 0, 255][i % 4]);
-		} finally { image.free(); }
+		} finally {
+			image.free();
+		}
 		assert.equal(original.includes("xmlns"), false, "rendering does not rewrite the original source");
 	});
 
@@ -65,24 +69,28 @@ describe("native renderSvg (resvg only)", () => {
 	it("keeps annotation inputs strict for both repairs", async (t) => {
 		forbidBrowser(t);
 		await assert.rejects(realHeadless.renderSvg(RED.replace(' xmlns="http://www.w3.org/2000/svg"', ""), { nativeOnly: true }), /root node/);
-		await assert.rejects(realHeadless.renderSvg(RED.replace("</svg>", "<text>A&nbsp;B</text></svg>"), { nativeOnly: true }), /unknown entity/);
+		await assert.rejects(
+			realHeadless.renderSvg(RED.replace("</svg>", "<text>A&nbsp;B</text></svg>"), { nativeOnly: true }),
+			/unknown entity/,
+		);
 	});
 
 	it("does not broaden repairs or dispatch a browser for malformed SVG", async (t) => {
 		forbidBrowser(t);
 		await assert.rejects(realHeadless.renderSvg(RED.replace('xmlns="http://www.w3.org/2000/svg"', 'xmlns=""')), /root node/);
-		await assert.rejects(realHeadless.renderSvg('<svg><unclosed>'), /never closed/);
+		await assert.rejects(realHeadless.renderSvg("<svg><unclosed>"), /never closed/);
 	});
 
 	it("propagates a native renderer failure without browser/Chrome recovery", async (t) => {
 		forbidBrowser(t);
 		const error = new Error("owned native renderer failure");
-		t.mock.method(Resvg.prototype, "render", () => { throw error; });
-		await assert.rejects(realHeadless.renderSvg(RED), value => value === error);
+		t.mock.method(Resvg.prototype, "render", () => {
+			throw error;
+		});
+		await assert.rejects(realHeadless.renderSvg(RED), (value) => value === error);
 	});
 	it("renders an attribute-sized SVG at its intrinsic size", async () => {
-		const svg =
-			'<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="#3355aa"/></svg>';
+		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="#3355aa"/></svg>';
 		const png = await realHeadless.renderSvg(svg);
 		const f = pngFacts(png);
 		assert.equal(f.w, 240);
@@ -94,8 +102,7 @@ describe("native renderSvg (resvg only)", () => {
 		// No width attr anywhere (svgViewport grabs the FIRST width= in the
 		// document — children included — a pre-existing quirk kept for
 		// parity; use a circle so the default branch is exercised).
-		const svg =
-			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200"><circle cx="150" cy="100" r="90" fill="#aa5533"/></svg>';
+		const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200"><circle cx="150" cy="100" r="90" fill="#aa5533"/></svg>';
 		const png = await realHeadless.renderSvg(svg);
 		const f = pngFacts(png);
 		assert.equal(f.w, 900, "svgViewport default width");
@@ -103,8 +110,7 @@ describe("native renderSvg (resvg only)", () => {
 	});
 
 	it("width/height opts override for viewBox-only SVGs", async () => {
-		const svg =
-			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><rect width="400" height="100" fill="#33aa55"/></svg>';
+		const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><rect width="400" height="100" fill="#33aa55"/></svg>';
 		const png = await realHeadless.renderSvg(svg, { width: 500, height: 125 });
 		const f = pngFacts(png);
 		assert.equal(f.w, 500);

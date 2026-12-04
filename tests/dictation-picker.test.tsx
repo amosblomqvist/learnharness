@@ -8,8 +8,17 @@ import { AUTH_KEYS, DICTATION_LANGUAGES, type AuthKeyStatus, type ModelCatalogEn
 import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 let interactionController: InteractionLayersController | undefined;
-function InteractionFixture({ children }: { children: React.ReactNode }) { interactionController = useInteractionLayers(); return children; }
-function WithLayers({ children }: { children: React.ReactNode }) { return <InteractionLayersProvider><InteractionFixture>{children}</InteractionFixture></InteractionLayersProvider>; }
+function InteractionFixture({ children }: { children: React.ReactNode }) {
+	interactionController = useInteractionLayers();
+	return children;
+}
+function WithLayers({ children }: { children: React.ReactNode }) {
+	return (
+		<InteractionLayersProvider>
+			<InteractionFixture>{children}</InteractionFixture>
+		</InteractionLayersProvider>
+	);
+}
 
 let dispose: (() => Promise<void>) | undefined;
 let restore: (() => void) | undefined;
@@ -17,7 +26,12 @@ const byTest = (id: string) => document.querySelector<HTMLButtonElement>(`[data-
 const trigger = () => byTest("dictation-language");
 const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Search dictation languages"]')!;
 const menu = () => document.querySelector('[data-testid="dictation-language-menu"]');
-const click = async (element: HTMLElement) => { assert(element); await act(async () => { element.click(); }); };
+const click = async (element: HTMLElement) => {
+	assert(element);
+	await act(async () => {
+		element.click();
+	});
+};
 async function key(element: HTMLElement, value: string) {
 	await act(async () => {
 		const event = new window.Event("keydown", { bubbles: true, cancelable: true });
@@ -40,22 +54,47 @@ async function fixture(failRead = false) {
 	Object.defineProperty(doc, "activeElement", { get: () => active });
 	Object.assign(doc, { oninput: null });
 	Object.assign(win, { innerWidth: 1280, innerHeight: 900 });
-	win.HTMLElement.prototype.focus = function () { active = this; };
+	win.HTMLElement.prototype.focus = function () {
+		active = this;
+	};
 	win.HTMLElement.prototype.scrollIntoView = () => {};
-	win.HTMLElement.prototype.getBoundingClientRect = () => ({ top: 200, bottom: 230, left: 400, right: 500, width: 100, height: 30, x: 400, y: 200, toJSON() {} });
+	win.HTMLElement.prototype.getBoundingClientRect = () => ({
+		top: 200,
+		bottom: 230,
+		left: 400,
+		right: 500,
+		width: 100,
+		height: 30,
+		x: 400,
+		y: 200,
+		toJSON() {},
+	});
 	const state = {
 		record: { version: 1, dictation: { language: "en" } } as UserSettings,
-		writes: [] as string[], failWrite: false, outerEscapes: 0,
+		writes: [] as string[],
+		failWrite: false,
+		outerEscapes: 0,
 		failRead,
 		keys: [] as AuthKeyStatus[],
 		nextWrite: undefined as Promise<Response> | undefined,
 	};
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [name, value] of Object.entries({
-		React, window: win, document: doc, Element: win.Element, HTMLElement: win.HTMLElement,
-		HTMLInputElement: win.HTMLInputElement, HTMLTextAreaElement: win.HTMLTextAreaElement,
-		Event: win.Event, CustomEvent: win.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true,
-		ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+		React,
+		window: win,
+		document: doc,
+		Element: win.Element,
+		HTMLElement: win.HTMLElement,
+		HTMLInputElement: win.HTMLInputElement,
+		HTMLTextAreaElement: win.HTMLTextAreaElement,
+		Event: win.Event,
+		CustomEvent: win.CustomEvent,
+		IS_REACT_ACT_ENVIRONMENT: true,
+		ResizeObserver: class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
 		requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0),
 		cancelAnimationFrame: clearTimeout,
 		fetch: async (url: string, init?: RequestInit) => {
@@ -64,7 +103,11 @@ async function fixture(failRead = false) {
 			assert.equal(url, "/api/settings/dictation");
 			const body = JSON.parse(init!.body as string);
 			state.writes.push(body.language);
-			if (state.nextWrite) { const next = state.nextWrite; state.nextWrite = undefined; return next; }
+			if (state.nextWrite) {
+				const next = state.nextWrite;
+				state.nextWrite = undefined;
+				return next;
+			}
 			if (state.failWrite) return Response.json({}, { status: 500 });
 			state.record = { ...state.record, dictation: body };
 			return Response.json({ settings: state.record });
@@ -87,20 +130,49 @@ async function fixture(failRead = false) {
 	const { createRoot } = await import("react-dom/client");
 	const { DictationLanguageSetting } = await import("../components/dictation-language.tsx");
 	let root = createRoot(doc.getElementById("root")!);
-	const mount = async () => { await act(async () => { root.render(<WithLayers><DictationLanguageSetting /></WithLayers>); }); };
-	dispose = async () => { await act(async () => { setDictationActive(false); root.unmount(); }); };
+	const mount = async () => {
+		await act(async () => {
+			root.render(
+				<WithLayers>
+					<DictationLanguageSetting />
+				</WithLayers>,
+			);
+		});
+	};
+	dispose = async () => {
+		await act(async () => {
+			setDictationActive(false);
+			root.unmount();
+		});
+	};
 	await mount();
 	// Fixtures represent distinct server records; remounts within a fixture
 	// deliberately keep the window-lifetime confirmed preference.
-	await act(async () => { notifySettingsSaved("dictation"); });
+	await act(async () => {
+		notifySettingsSaved("dictation");
+	});
 	return {
 		state,
-		render: async (element: React.ReactNode) => { await act(async () => { root.render(<WithLayers>{element}</WithLayers>); }); },
-		remount: async () => { await dispose!(); root = createRoot(doc.getElementById("root")!); await mount(); },
+		render: async (element: React.ReactNode) => {
+			await act(async () => {
+				root.render(<WithLayers>{element}</WithLayers>);
+			});
+		},
+		remount: async () => {
+			await dispose!();
+			root = createRoot(doc.getElementById("root")!);
+			await mount();
+		},
 	};
 }
 
-afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; interactionController = undefined; });
+afterEach(async () => {
+	await dispose?.();
+	restore?.();
+	dispose = undefined;
+	restore = undefined;
+	interactionController = undefined;
+});
 
 test("an initial load failure is visible and opening the menu again can retry", async () => {
 	const f = await fixture(true);
@@ -173,7 +245,9 @@ test("empty results cannot save; Escape and outside click close the menu without
 	assert.equal(menu(), null);
 	assert.equal(f.state.outerEscapes, 0);
 	await click(trigger());
-	await act(async () => { document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); });
+	await act(async () => {
+		document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+	});
 	assert.equal(menu(), null);
 });
 
@@ -195,7 +269,9 @@ test("failed saves retain the confirmed choice and the same menu can retry", asy
 test("a remounted picker stays disabled throughout an outstanding save", async () => {
 	const f = await fixture();
 	let complete!: (response: Response) => void;
-	f.state.nextWrite = new Promise((resolve) => { complete = resolve; });
+	f.state.nextWrite = new Promise((resolve) => {
+		complete = resolve;
+	});
 	await click(trigger());
 	await click(byTest("dictation-language-multi"));
 	assert.equal(trigger().disabled, true);
@@ -204,7 +280,9 @@ test("a remounted picker stays disabled throughout an outstanding save", async (
 	await click(trigger());
 	assert.equal(menu(), null);
 	f.state.record.dictation = { language: "multi" };
-	await act(async () => { complete(Response.json({ settings: f.state.record })); });
+	await act(async () => {
+		complete(Response.json({ settings: f.state.record }));
+	});
 	assert.equal(trigger().disabled, false);
 	assert.match(trigger().textContent!, /Multilingual/);
 	assert.deepEqual(f.state.writes, ["multi"]);
@@ -213,58 +291,79 @@ test("a remounted picker stays disabled throughout an outstanding save", async (
 test("capture locks the row and dismisses an open language menu until capture ends", async () => {
 	await fixture();
 	await click(trigger());
-	await act(async () => { setDictationActive(true); });
+	await act(async () => {
+		setDictationActive(true);
+	});
 	assert.equal(trigger().disabled, true);
 	assert.match(byTest("row-dictation-language").className, /opacity-40/);
 	assert.equal(menu(), null);
-	await act(async () => { setDictationActive(false); });
+	await act(async () => {
+		setDictationActive(false);
+	});
 	assert.equal(trigger().disabled, false);
 	await click(trigger());
 	assert(menu());
 });
 
-for (const source of ["none", "file", "env"] as const) test(`Language is below the full key row for ${source}-owned keys, including editing`, async () => {
-	const f = await fixture();
-	f.state.keys = [{
-		id: "DEEPGRAM_API_KEY", info: AUTH_KEYS.find((key) => key.id === "DEEPGRAM_API_KEY")!,
-		present: source !== "none", masked: source === "none" ? null : "…test (32 chars)",
-		source, shadowedByEnv: false,
-	}];
-	const { KeysSection } = await import("../components/settings/keys-section.tsx");
-	await f.render(<KeysSection />);
-	const group = byTest("group-dictation");
-	const rows = group.lastElementChild!.children;
-	assert.equal(rows[0]!.getAttribute("data-testid"), "key-deepgram_api_key");
-	assert.equal(rows[1]!.getAttribute("data-testid"), "row-dictation-language");
-	assert.equal(rows[2]!.getAttribute("data-testid"), "dictation-setup-hint");
-	assert.equal(byTest("dictation-setup-hint").textContent, "Create a Deepgram API key with the Member role or higher, then add it above.");
-	assert.match(byTest("dictation-setup-hint").className, /text-muted-foreground/);
-	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.href, "https://console.deepgram.com/");
-	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.textContent, "Deepgram API key");
-	assert.equal(byTest("dictation-setup-hint").querySelectorAll("a").length, 1);
-	assert.match(rows[1]!.querySelector(".font-prose")!.className, /text-\(length:--lh-prose-size\)/);
-	assert.equal(trigger().disabled, false, "language is independent of key ownership");
-	await click(byTest("key-deepgram_api_key-row"));
-	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"));
-	assert.ok(byTest("dictation-setup-hint"), "guidance remains visible while the key is edited");
-	await click(trigger());
-	assert(menu());
-	await key(input(), "Escape");
-	assert.equal(menu(), null);
-	assert.equal(f.state.outerEscapes, 0);
-	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"), "first Escape closes only the menu");
-});
+for (const source of ["none", "file", "env"] as const)
+	test(`Language is below the full key row for ${source}-owned keys, including editing`, async () => {
+		const f = await fixture();
+		f.state.keys = [
+			{
+				id: "DEEPGRAM_API_KEY",
+				info: AUTH_KEYS.find((key) => key.id === "DEEPGRAM_API_KEY")!,
+				present: source !== "none",
+				masked: source === "none" ? null : "…test (32 chars)",
+				source,
+				shadowedByEnv: false,
+			},
+		];
+		const { KeysSection } = await import("../components/settings/keys-section.tsx");
+		await f.render(<KeysSection />);
+		const group = byTest("group-dictation");
+		const rows = group.lastElementChild!.children;
+		assert.equal(rows[0]!.getAttribute("data-testid"), "key-deepgram_api_key");
+		assert.equal(rows[1]!.getAttribute("data-testid"), "row-dictation-language");
+		assert.equal(rows[2]!.getAttribute("data-testid"), "dictation-setup-hint");
+		assert.equal(
+			byTest("dictation-setup-hint").textContent,
+			"Create a Deepgram API key with the Member role or higher, then add it above.",
+		);
+		assert.match(byTest("dictation-setup-hint").className, /text-muted-foreground/);
+		assert.equal(byTest("dictation-setup-hint").querySelector("a")!.href, "https://console.deepgram.com/");
+		assert.equal(byTest("dictation-setup-hint").querySelector("a")!.textContent, "Deepgram API key");
+		assert.equal(byTest("dictation-setup-hint").querySelectorAll("a").length, 1);
+		assert.match(rows[1]!.querySelector(".font-prose")!.className, /text-\(length:--lh-prose-size\)/);
+		assert.equal(trigger().disabled, false, "language is independent of key ownership");
+		await click(byTest("key-deepgram_api_key-row"));
+		if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"));
+		assert.ok(byTest("dictation-setup-hint"), "guidance remains visible while the key is edited");
+		await click(trigger());
+		assert(menu());
+		await key(input(), "Escape");
+		assert.equal(menu(), null);
+		assert.equal(f.state.outerEscapes, 0);
+		if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"), "first Escape closes only the menu");
+	});
 
 test("the shared model menu preserves ranking, provider identity, keyboard clamping, and row content", async () => {
 	const f = await fixture();
 	const model = (id: string, provider: string): ModelCatalogEntry => ({
-		id, provider, name: `Model ${id}`, contextWindow: 32000, maxTokens: 4096,
+		id,
+		provider,
+		name: `Model ${id}`,
+		contextWindow: 32000,
+		maxTokens: 4096,
 		cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
-		input: ["text"], reasoning: false, supportedLevels: [],
+		input: ["text"],
+		reasoning: false,
+		supportedLevels: [],
 	});
 	const models = [model("beta", "p1"), model("alpha", "p1"), model("alpha", "p2")];
 	const picked: ModelCatalogEntry[] = [];
-	await f.render(<ModelMenuList models={models} effectiveId="alpha" effectiveProvider="p2" onPick={(m) => picked.push(m)} footer="Model footer" />);
+	await f.render(
+		<ModelMenuList models={models} effectiveId="alpha" effectiveProvider="p2" onPick={(m) => picked.push(m)} footer="Model footer" />,
+	);
 	const modelInput = document.querySelector<HTMLInputElement>('[data-testid="model-search"]')!;
 	const options = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="model-list"] button')];
 	assert.equal(document.activeElement, modelInput);
@@ -297,7 +396,10 @@ test("the shared model menu preserves ranking, provider identity, keyboard clamp
 test("clearing each search restores the complete catalog order with Multilingual first", async () => {
 	await fixture();
 	await click(trigger());
-	const order = () => [...document.querySelectorAll('[data-testid="dictation-language-list"] button')].map((item) => item.getAttribute("data-testid")!.replace("dictation-language-", ""));
+	const order = () =>
+		[...document.querySelectorAll('[data-testid="dictation-language-list"] button')].map((item) =>
+			item.getAttribute("data-testid")!.replace("dictation-language-", ""),
+		);
 	const expected = DICTATION_LANGUAGES.map((item) => item.code);
 	assert.deepEqual(order(), expected);
 	for (const query of ["en", "multi", "Polish", "zzzzz"]) {

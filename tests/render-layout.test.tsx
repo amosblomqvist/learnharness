@@ -47,9 +47,18 @@ describe("first paint follows the theme", () => {
 			name: "My Paper",
 			mode: "light",
 			colors: {
-				background: "#fdfdfd", surface: "#ffffff", border: "#dddddd", text: "#222222", textMuted: "#666666",
-				accent: "#3366ff", bold: "#222222", italic: "#222222", code: "#aa5500",
-				error: "#cc0000", success: "#008800", warning: "#aa7700",
+				background: "#fdfdfd",
+				surface: "#ffffff",
+				border: "#dddddd",
+				text: "#222222",
+				textMuted: "#666666",
+				accent: "#3366ff",
+				bold: "#222222",
+				italic: "#222222",
+				code: "#aa5500",
+				error: "#cc0000",
+				success: "#008800",
+				warning: "#aa7700",
 			},
 		});
 		writeSettingsRecord({ version: 1, appearance: { theme: "my-paper", colors: { warning: "#123456" } } });
@@ -72,13 +81,24 @@ describe("status chrome speaks the theme tokens", () => {
 		const out = renderToStaticMarkup(
 			<AnsweredCard
 				answer={{
-					kind: "quiz", questionText: "2+2?", options: [{ index: 1, label: "4" }, { index: 2, label: "5" }],
-					answers: [{ index: 1, label: "4", value: "a" }], correct: true, correctIndices: [1], dontKnow: false,
+					kind: "quiz",
+					questionText: "2+2?",
+					options: [
+						{ index: 1, label: "4" },
+						{ index: 2, label: "5" },
+					],
+					answers: [{ index: 1, label: "4", value: "a" }],
+					correct: true,
+					correctIndices: [1],
+					dontKnow: false,
 					answeredAt: "synthetic",
 				}}
 			/>,
 		);
-		assert.match(out, /data-slot="status-badge"[^>]*color:var\(--lh-success\);background-color:color-mix\(in oklab, var\(--lh-success\) 15%, transparent\)/);
+		assert.match(
+			out,
+			/data-slot="status-badge"[^>]*color:var\(--lh-success\);background-color:color-mix\(in oklab, var\(--lh-success\) 15%, transparent\)/,
+		);
 		assert.doesNotMatch(out, /green-500/);
 	});
 });

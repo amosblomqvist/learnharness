@@ -67,8 +67,19 @@ export type AgentKind = "prober" | "teacher" | "practice";
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
-	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	...QUESTION_TOOLS,
+	...TOGGLEABLE_TOOLS,
+	"probe_done",
+	"read",
+	"ls",
+	"find",
+	"grep",
+	"plan_init",
+	"list_sessions",
+	"list_propositions",
+	"problem",
+	"conclude",
+	sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -138,7 +149,10 @@ export interface AgentBuildOptions {
 	tools?: Record<string, AgentTool<any>>;
 	/** Server-owned per-turn resolver. Additive only; explicit tools test overrides
 	 * bypass contributions entirely. No conversation identity means no factory call. */
-	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[]) => {
+	pluginContributions?: (
+		context: PluginToolContext,
+		reservedToolNames: readonly string[],
+	) => {
 		instructions: readonly string[];
 		tools: readonly AgentTool<any>[];
 		questionTypes?: readonly NativePluginQuestionContribution[];
@@ -209,10 +223,12 @@ function makeQuestionStopper(kind: AgentKind) {
 		}
 		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
-		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
-			const result = resultsById.get(id);
-			return result !== undefined && !result.isError;
-		});
+		const allQuestionsClean =
+			questionCalled.size > 0 &&
+			[...questionCalled].every((id) => {
+				const result = resultsById.get(id);
+				return result !== undefined && !result.isError;
+			});
 		const anyProbeDoneClean = [...probeDoneCalled].some((id) => {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
@@ -223,19 +239,14 @@ function makeQuestionStopper(kind: AgentKind) {
 
 function isEmptyLengthResponse(message: AssistantMessage): boolean {
 	if (message.stopReason !== "length") return false;
-	return !message.content.some(
-		(block) =>
-			block.type === "toolCall" ||
-			(block.type === "text" && block.text.trim().length > 0),
-	);
+	return !message.content.some((block) => block.type === "toolCall" || (block.type === "text" && block.text.trim().length > 0));
 }
 
 function emptyLengthErrorMessage(model: Model<Api>): string {
 	// The engine's model metadata is not necessarily the limit used by the
 	// provider for this call (custom endpoint pins can change mid-run).
-	const customGuidance = model.provider === CUSTOM_PROVIDER.id
-		? " Check the model's maximum output in Settings → Providers → Custom endpoint."
-		: "";
+	const customGuidance =
+		model.provider === CUSTOM_PROVIDER.id ? " Check the model's maximum output in Settings → Providers → Custom endpoint." : "";
 	return `The model hit an output limit before this response produced a reply. Lower the thinking level if supported.${customGuidance} If Retry isn't available, send a new message to continue.`;
 }
 
@@ -267,11 +278,7 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 					if (event.type === "done") {
 						terminal = true;
 						const normalized = normalizeEmptyLengthResponse(event.message, model);
-						output.push(
-							normalized === event.message
-								? event
-								: { type: "error", reason: "error", error: normalized },
-						);
+						output.push(normalized === event.message ? event : { type: "error", reason: "error", error: normalized });
 					} else {
 						if (event.type === "error") terminal = true;
 						output.push(event);
@@ -316,8 +323,13 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 	};
 }
 
-function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
+function baseAgentOptions(
+	kind: AgentKind,
+	opts: AgentBuildOptions,
+	tools: AgentTool<any, any>[],
+	nodeExists?: (nodeId: string) => boolean,
+	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] },
+) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
@@ -326,27 +338,33 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
-	const composedPrompt = opts.promptSwitches
-		? composeInstructions(kind, opts.promptSwitches)
-		: composedInstructions[kind]!;
+	const composedPrompt = opts.promptSwitches ? composeInstructions(kind, opts.promptSwitches) : composedInstructions[kind]!;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [
-		...tools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
-			? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
-			: tool),
-		...(sendToUserApplies(kind, engine.model, opts.tools !== undefined)
-			? [withArgumentHeal(sendToUserTool)]
-			: []),
+		...tools.map((tool) =>
+			tool.name === "read" && tool.execute === readTool.execute
+				? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
+				: tool,
+		),
+		...(sendToUserApplies(kind, engine.model, opts.tools !== undefined) ? [withArgumentHeal(sendToUserTool)] : []),
 	];
-	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
-		? opts.pluginContributions({ chatId: opts.chatId, agent: kind }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
-		: undefined;
-	const questionLedger = contributions?.questionTypes?.length && opts.chatId
-		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
-	const problemTools = kind === "practice" && practice && opts.chatId
-		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
+	const contributions =
+		opts.tools === undefined && opts.chatId && opts.pluginContributions
+			? opts.pluginContributions({ chatId: opts.chatId, agent: kind }, [
+					...CONVERSATION_TOOL_NAMES,
+					...builtinTools.map((tool) => tool.name),
+				])
+			: undefined;
+	const questionLedger =
+		contributions?.questionTypes?.length && opts.chatId
+			? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists)
+			: undefined;
+	const problemTools =
+		kind === "practice" && practice && opts.chatId
+			? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes)
+			: [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
 	const systemPrompt = contributions?.instructions.length
 		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
@@ -370,21 +388,28 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
-		...(questionLedger || narrationHooks ? {
-			...narrationHooks,
-			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
-				const guarded = await narrationHooks?.beforeToolCall?.(context);
-				if (guarded?.block) return guarded;
-				questionLedger?.validatedCall(context);
-				return undefined;
-			},
-		} : {}),
+		...(questionLedger || narrationHooks
+			? {
+					...narrationHooks,
+					beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
+						const guarded = await narrationHooks?.beforeToolCall?.(context);
+						if (guarded?.block) return guarded;
+						questionLedger?.validatedCall(context);
+						return undefined;
+					},
+				}
+			: {}),
 		// 0.87.1: shouldStopAfterTurn → finishTurn. Same call point (after
 		// tool results attach, before turn_end) and `{ action: "end" }` still
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : undefined),
+		finishTurn: (turn) =>
+			turn.toolResults.some(
+				(result) => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result)),
+			) || stopper(turn)
+				? { action: "end" }
+				: undefined,
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -400,13 +425,18 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// an abort's dangling question call gets its INTERRUPTED result. It
 		// must never throw (pi's convertToLlm contract).
 		convertToLlm: toLlmMessages,
-		...(opts.contextUpdates ? { prepareNextTurnWithContext: ({ context }: { context: { messages: AgentMessage[] } }) => {
-			const messages = opts.contextUpdates!(context.messages);
-			return messages.length ? { messages } : undefined;
-		} } : {}),
+		...(opts.contextUpdates
+			? {
+					prepareNextTurnWithContext: ({ context }: { context: { messages: AgentMessage[] } }) => {
+						const messages = opts.contextUpdates!(context.messages);
+						return messages.length ? { messages } : undefined;
+					},
+				}
+			: {}),
 		prepareRequest: (request) => {
 			if (opts.callPurpose) {
-				let learner = false, automatic = false;
+				let learner = false,
+					automatic = false;
 				const messages = request.context.messages;
 				for (const message of messages) {
 					const id = (message as { id?: string }).id;
@@ -421,8 +451,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				else if (learner) opts.callPurpose.background = false;
 			}
 			opts.requestCycle?.prepare(request);
-			try { opts.validateContext?.(request.context.messages); }
-			catch (error) {
+			try {
+				opts.validateContext?.(request.context.messages);
+			} catch (error) {
 				opts.requestCycle?.rejectLocalRequest();
 				throw error;
 			}
@@ -434,7 +465,12 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			if (event.type === "message_end" && event.message.role === "assistant" && "usage" in event.message) {
 				// A cancelled call is not a billed step (partial/estimated
 				// usage on an aborted message is not money spent).
-				if (event.message.stopReason === "aborted" || !usageWasAdmitted(event.message.usage) || (opts.requestCycle && !opts.requestCycle.acceptsUsage(event.message))) return;
+				if (
+					event.message.stopReason === "aborted" ||
+					!usageWasAdmitted(event.message.usage) ||
+					(opts.requestCycle && !opts.requestCycle.acceptsUsage(event.message))
+				)
+					return;
 				opts.onUsage!(event.message.usage);
 			}
 		});
@@ -468,9 +504,12 @@ export function createTeacherAgent(
 	opts: AgentBuildOptions = {},
 ) {
 	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
-	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
-		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
-		: undefined);
+	return baseAgentOptions(
+		"teacher",
+		opts,
+		Object.values(tools),
+		ctx ? (nodeId) => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some((node) => node.id === nodeId) ?? false : undefined,
+	);
 }
 
 /** The bare teach question set (tests, bare agents): quiz with the shared
@@ -524,4 +563,3 @@ export type ProberAgent = ReturnType<typeof createProberAgent>;
 export type TeacherAgent = ReturnType<typeof createTeacherAgent>;
 export type PracticeAgent = ReturnType<typeof createPracticeAgent>;
 export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent;
-

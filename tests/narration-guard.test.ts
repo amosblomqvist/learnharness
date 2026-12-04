@@ -3,8 +3,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { QUESTION_TOOLS } from "../src/core/pending.ts";
 import {
-	BARE_SEND_TO_USER_BLOCK_REASON, isNarrationBlock, makeNarrationGuard, narrationGuardApplies, NARRATION_BLOCK_REASON,
-	NARRATION_GUARD_MAX_BLOCKS, SEND_TO_USER_DELIVERY_RULE,
+	BARE_SEND_TO_USER_BLOCK_REASON,
+	isNarrationBlock,
+	makeNarrationGuard,
+	narrationGuardApplies,
+	NARRATION_BLOCK_REASON,
+	NARRATION_GUARD_MAX_BLOCKS,
+	SEND_TO_USER_DELIVERY_RULE,
 } from "../src/agent/narration-guard.ts";
 import { sendToUserApplies } from "../src/agent/tools/send-to-user.ts";
 import { markRejectedSendToUser } from "../src/agent/claude-code/rejected-output.ts";
@@ -15,7 +20,10 @@ const sig = (type: string) => Buffer.from(`\x08\x04\x12\x10\n\x11\x08\x13\x18\x0
 const thinking = (type: string) => ({ type: "thinking", thinking: "", thinkingSignature: sig(type) });
 const quiz = { type: "toolCall", id: "t1", name: "quiz", arguments: {} };
 const output = (message: unknown = "A complete synthetic explanation.") => ({
-	type: "toolCall", id: "s", name: "send_to_user", arguments: { message },
+	type: "toolCall",
+	id: "s",
+	name: "send_to_user",
+	arguments: { message },
 });
 const msg = (...content: unknown[]) => ({ role: "assistant", content }) as never;
 const rejectedBare = (...content: unknown[]) => {
@@ -50,9 +58,18 @@ describe("narrationGuardApplies", () => {
 		});
 	}
 	it("pins the approved delivery and retry wording", () => {
-		assert.equal(SEND_TO_USER_DELIVERY_RULE, "## Delivering your prose\n\nDeliver learner-facing prose through `send_to_user`; ordinary response text may be converted into summarized thinking instead of reaching the learner. Send the complete explanation, example, or commentary before calling the accompanying question tool. Question-only turns do not require an extra message. A question whose response contains narration but no delivered prose may be rejected so you can deliver the missing explanation and retry.");
-		assert.equal(BARE_SEND_TO_USER_BLOCK_REASON, "Your `send_to_user` call used the bare tool name, so it was rejected and the learner has not seen that message. Resend it through `send_to_user` (exposed as `mcp__learnharness__send_to_user`), then retry this question.");
-		assert.equal(NARRATION_BLOCK_REASON, "This response contains narration but no delivered learner-facing prose. Write the explanation or commentary the learner needs through `send_to_user`, then retry this question. Deliver learner-facing content, not internal reasoning.");
+		assert.equal(
+			SEND_TO_USER_DELIVERY_RULE,
+			"## Delivering your prose\n\nDeliver learner-facing prose through `send_to_user`; ordinary response text may be converted into summarized thinking instead of reaching the learner. Send the complete explanation, example, or commentary before calling the accompanying question tool. Question-only turns do not require an extra message. A question whose response contains narration but no delivered prose may be rejected so you can deliver the missing explanation and retry.",
+		);
+		assert.equal(
+			BARE_SEND_TO_USER_BLOCK_REASON,
+			"Your `send_to_user` call used the bare tool name, so it was rejected and the learner has not seen that message. Resend it through `send_to_user` (exposed as `mcp__learnharness__send_to_user`), then retry this question.",
+		);
+		assert.equal(
+			NARRATION_BLOCK_REASON,
+			"This response contains narration but no delivered learner-facing prose. Write the explanation or commentary the learner needs through `send_to_user`, then retry this question. Deliver learner-facing content, not internal reasoning.",
+		);
 	});
 });
 
@@ -65,7 +82,8 @@ describe("isNarrationBlock", () => {
 			{ type: "thinking", thinkingSignature: "%%%" },
 			{ type: "text", thinkingSignature: sig("narration") },
 			{ type: "thinking", thinkingSignature: Buffer.from("x".repeat(60) + "narration").toString("base64") },
-		]) assert.equal(isNarrationBlock(block), false);
+		])
+			assert.equal(isNarrationBlock(block), false);
 	});
 });
 
@@ -93,7 +111,11 @@ describe("makeNarrationGuard", () => {
 		await delivered(g, m);
 		assert.equal(await ask(g, m), undefined);
 	});
-	for (const [isError, resultError] of [[true, true], [true, false], [false, true]]) {
+	for (const [isError, resultError] of [
+		[true, true],
+		[true, false],
+		[false, true],
+	]) {
 		it(`does not credit failed output (${isError}/${resultError})`, async () => {
 			const g = makeNarrationGuard();
 			const m = msg(thinking("narration"), output(), quiz);

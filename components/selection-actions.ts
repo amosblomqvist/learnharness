@@ -16,14 +16,19 @@ const EDGE = 8;
 const MULTI_CLICK_SETTLE_MS = 500;
 const SCROLL_SETTLE_MS = 150;
 
-export function resolveSelectionActionPosition({ bounds, selectionRect, pointer, viewport }: {
+export function resolveSelectionActionPosition({
+	bounds,
+	selectionRect,
+	pointer,
+	viewport,
+}: {
 	bounds: RectLike;
 	selectionRect: RectLike | null;
 	pointer: SelectionActionPoint | null;
 	viewport: { width: number; height: number };
 }): SelectionActionPoint {
-	const preferred = pointer
-		?? (selectionRect ? { x: selectionRect.right, y: selectionRect.bottom + 4 } : { x: bounds.right - 140, y: bounds.top + 12 });
+	const preferred =
+		pointer ?? (selectionRect ? { x: selectionRect.right, y: selectionRect.bottom + 4 } : { x: bounds.right - 140, y: bounds.top + 12 });
 	const minX = Math.max(bounds.left, 0) + EDGE;
 	const maxX = Math.min(bounds.right, viewport.width) - EDGE;
 	const minY = Math.max(bounds.top, 0) + EDGE;
@@ -45,7 +50,13 @@ export function isSelectionRectVisible(rect: RectLike, clips: readonly RectLike[
 	return right > left && bottom > top;
 }
 
-export function observeSelectionActions({ element, getActionElement, restoreAfterScroll, onSelection, onDismiss }: {
+export function observeSelectionActions({
+	element,
+	getActionElement,
+	restoreAfterScroll,
+	onSelection,
+	onDismiss,
+}: {
 	element: HTMLElement;
 	getActionElement: () => HTMLElement | null;
 	restoreAfterScroll: boolean;
@@ -88,7 +99,10 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 	};
 
 	const pointerDownCapture = (event: PointerEvent) => {
-		if (onAction(event.target)) { clearPending(); return; }
+		if (onAction(event.target)) {
+			clearPending();
+			return;
+		}
 		if (shown || timer !== undefined) dismiss("interaction");
 		pointerDown = true;
 		const target = event.target as Element | null;
@@ -101,19 +115,29 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 		schedule(event.detail >= 2 ? MULTI_CLICK_SETTLE_MS : 0, { x: event.clientX, y: event.clientY });
 	};
 	const keyDown = (event: KeyboardEvent) => {
-		if (event.key === "Escape") { if (shown || timer !== undefined) dismiss("cancel"); return; }
+		if (event.key === "Escape") {
+			if (shown || timer !== undefined) dismiss("cancel");
+			return;
+		}
 		pointerDown = false;
 	};
-	const cancel = () => { if (shown || timer !== undefined) dismiss("cancel"); };
+	const cancel = () => {
+		if (shown || timer !== undefined) dismiss("cancel");
+	};
 	const contextMenu = () => dismiss("interaction");
-	const focusIn = (event: FocusEvent) => { if (shown && !onAction(event.target)) dismiss("interaction"); };
+	const focusIn = (event: FocusEvent) => {
+		if (shown && !onAction(event.target)) dismiss("interaction");
+	};
 	const scroll = () => {
 		if (pointerDown) return; // autoscroll while dragging keeps the gesture
 		const wasShown = shown;
 		if (shown || timer !== undefined) dismiss("cancel");
 		if (!restoreAfterScroll || !wasShown) return;
 		if (scrollTimer !== undefined) view.clearTimeout(scrollTimer);
-		scrollTimer = view.setTimeout(() => { scrollTimer = undefined; schedule(0, null); }, SCROLL_SETTLE_MS);
+		scrollTimer = view.setTimeout(() => {
+			scrollTimer = undefined;
+			schedule(0, null);
+		}, SCROLL_SETTLE_MS);
 	};
 
 	document.addEventListener("pointerdown", pointerDownCapture, true);
@@ -128,10 +152,16 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 
 	return {
 		selectionChanged() {
-			if (pointerDown) { if (shown) dismiss("cancel"); return; }
+			if (pointerDown) {
+				if (shown) dismiss("cancel");
+				return;
+			}
 			if (timer === undefined && frame === undefined) schedule(0, null);
 		},
-		cancel() { clearPending(); shown = false; },
+		cancel() {
+			clearPending();
+			shown = false;
+		},
 		dispose() {
 			clearPending();
 			if (scrollTimer !== undefined) view.clearTimeout(scrollTimer);

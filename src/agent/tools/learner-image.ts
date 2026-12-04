@@ -20,9 +20,10 @@ export async function checkLearnerImage(rawPath: string): Promise<string> {
 		const stat = await fs.stat(absolute);
 		if (!stat.isFile()) throw new Error("it is not a regular file");
 		if (stat.size > MAX_LEARNER_IMAGE_BYTES) throw new Error("image exceeds 25 MiB; provide a smaller image");
-		if (!await detectSupportedImageMimeTypeFromFile(absolute)) throw new Error("not a supported image (jpg, png, gif, webp, or bmp)");
+		if (!(await detectSupportedImageMimeTypeFromFile(absolute))) throw new Error("not a supported image (jpg, png, gif, webp, or bmp)");
 	} catch (error) {
-		const reason = (error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : error instanceof Error ? error.message : String(error);
+		const reason =
+			(error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : error instanceof Error ? error.message : String(error);
 		throw new Error(`Cannot open image ${absolute}: ${reason}`);
 	}
 	return absolute;
@@ -44,7 +45,9 @@ async function readBounded(absolute: string, signal?: AbortSignal): Promise<Uint
 			chunks.push(chunk.subarray(0, bytesRead));
 		}
 		return Buffer.concat(chunks, length);
-	} finally { await handle.close(); }
+	} finally {
+		await handle.close();
+	}
 }
 
 async function normalize(bytes: Uint8Array, signal?: AbortSignal): Promise<ResizedImage> {
@@ -59,13 +62,21 @@ async function normalize(bytes: Uint8Array, signal?: AbortSignal): Promise<Resiz
 				if (message.result) resolve(message.result);
 				else reject(new Error(message.error ?? "Image normalization failed"));
 			});
-			worker.once("error", (error) => { cleanup(); reject(error); });
-			worker.once("exit", (code) => { cleanup(); reject(new Error(`Image normalization worker exited (${code})`)); });
+			worker.once("error", (error) => {
+				cleanup();
+				reject(error);
+			});
+			worker.once("exit", (code) => {
+				cleanup();
+				reject(new Error(`Image normalization worker exited (${code})`));
+			});
 			signal?.addEventListener("abort", abort, { once: true });
 			if (signal?.aborted) abort();
 			else worker.postMessage({ bytes });
 		});
-	} finally { await worker.terminate(); }
+	} finally {
+		await worker.terminate();
+	}
 }
 
 export async function loadLearnerImage(rawPath: string, signal?: AbortSignal): Promise<LearnerImage> {

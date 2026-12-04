@@ -14,13 +14,23 @@ for (const tool of [lsTool, findTool]) {
 		await writeFile(path.join(root, "lesson.md"), "learner notes\n");
 		const input = { path: root, ...(tool.name === "find" ? { pattern: "*.md" } : {}) };
 		for (const limit of [0, -1]) {
-			assert.throws(() => validateToolArguments(tool, {
-				type: "toolCall", id: "invalid-limit", name: tool.name, arguments: { ...input, limit },
-			}), /limit/, `limit ${limit} must reach the tutor as an argument error`);
+			assert.throws(
+				() =>
+					validateToolArguments(tool, {
+						type: "toolCall",
+						id: "invalid-limit",
+						name: tool.name,
+						arguments: { ...input, limit },
+					}),
+				/limit/,
+				`limit ${limit} must reach the tutor as an argument error`,
+			);
 		}
 		for (const limit of [undefined, 1]) {
 			const args = validateToolArguments(tool, {
-				type: "toolCall", id: "valid-limit", name: tool.name,
+				type: "toolCall",
+				id: "valid-limit",
+				name: tool.name,
 				arguments: limit === undefined ? input : { ...input, limit },
 			});
 			const result = await tool.execute!("valid-limit", args);

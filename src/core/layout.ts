@@ -73,10 +73,7 @@ export interface DepthAnchor {
  * acyclic) condensation, and every cycle member shares its component's
  * depth — mutual support reads as equal footing. Iterative Tarjan (no
  * recursion depth limits), O(V+E), deterministic. */
-export function inferenceDepths(
-	nodes: ReadonlyArray<Pick<GraphNode, "id">>,
-	edges: ReadonlyArray<LayoutEdge>,
-): Map<string, number> {
+export function inferenceDepths(nodes: ReadonlyArray<Pick<GraphNode, "id">>, edges: ReadonlyArray<LayoutEdge>): Map<string, number> {
 	const valid = new Set(nodes.map((n) => n.id));
 	const adj = new Map<string, string[]>();
 	for (const e of edges) {
@@ -224,8 +221,7 @@ export const LINK_DISTANCE = 40;
  *  sits tight against its premises/conclusion instead of spread like a
  *  real proposition citizen (owner ruling, rendering arc 2026-09-30). */
 const IMP_ID_PREFIX = "arg_";
-const impLinkId = (v: string | number | { id: string }): string =>
-	typeof v === "object" ? v.id : String(v);
+const impLinkId = (v: string | number | { id: string }): string => (typeof v === "object" ? v.id : String(v));
 export const CHARGE_STRENGTH = -240; // 2026-09-17: −120 → −240 (user: repulsion default too weak); the default is shared with render-settings (gm-centered in CHARGE_RANGE).
 /** Per-tick anchor re-blend: fraction of an anchored node's displacement
  *  from its previous position that SURVIVES each tick. 0.85 = gentle
@@ -273,24 +269,17 @@ export function createGraphSimulation(
 	const sim = forceSimulation<LayoutNode, SimLink>(nodes)
 		.force(
 			"link",
-			forceLink<LayoutNode, SimLink>(
-				edges.map((e) => ({ source: e.from, target: e.to })),
-			)
+			forceLink<LayoutNode, SimLink>(edges.map((e) => ({ source: e.from, target: e.to })))
 				.id((d) => d.id)
 				// Per-link rest length (rendering arc, owner 2026-09-30): a
 				// link touching an implication node (arg_-prefixed id — the
 				// string form pre-init, the node ref after) gets HALF the
 				// base distance, default or user-tuned alike.
-				.distance(
-					(l) =>
-						impLinkId(l.source).startsWith(IMP_ID_PREFIX) || impLinkId(l.target).startsWith(IMP_ID_PREFIX)
-							? linkDistance / 2
-							: linkDistance,
+				.distance((l) =>
+					impLinkId(l.source).startsWith(IMP_ID_PREFIX) || impLinkId(l.target).startsWith(IMP_ID_PREFIX) ? linkDistance / 2 : linkDistance,
 				)
 				.strength(
-					(l) =>
-						(linkStrength * 1) /
-						Math.min(degree.get((l.source as LayoutNode).id) ?? 1, degree.get((l.target as LayoutNode).id) ?? 1),
+					(l) => (linkStrength * 1) / Math.min(degree.get((l.source as LayoutNode).id) ?? 1, degree.get((l.target as LayoutNode).id) ?? 1),
 				),
 		)
 		.force("charge", forceManyBody<LayoutNode>().strength(options.chargeStrength ?? CHARGE_STRENGTH))
@@ -492,7 +481,7 @@ export function createGraphSimulation(
 				for (let i = 0; i < nodes.length; i++) {
 					if (orphanMask?.[i]) continue;
 					const n = nodes[i]!;
-				const dx = (n.x ?? 0) - cx0;
+					const dx = (n.x ?? 0) - cx0;
 					const dy = (n.y ?? 0) - cy0;
 					// Degenerate direction at the exact ring center: nudge
 					// outward on a deterministic axis.

@@ -22,11 +22,7 @@ import {
 import { resolveSettings } from "../src/core/settings-resolution.ts";
 import { parseCustomModelOverridesBody } from "../src/server/settings-body.ts";
 import { CUSTOM_PROVIDER } from "../src/core/auth-keys.ts";
-import {
-	buildOpenAiCompatibleProvider,
-	discoverModels,
-	mergeManualModels,
-} from "../src/server/custom-provider.ts";
+import { buildOpenAiCompatibleProvider, discoverModels, mergeManualModels } from "../src/server/custom-provider.ts";
 import { piModels } from "../src/agent/models.ts";
 import { getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
 
@@ -82,7 +78,10 @@ describe("sanitizeUserSettings — customProvider", () => {
 		const out = sanitizeUserSettings({
 			customProvider: {
 				baseUrl: "https://h/v1",
-				models: [{ id: "thinker", reasoning: true }, { id: "plain", reasoning: "yes" }],
+				models: [
+					{ id: "thinker", reasoning: true },
+					{ id: "plain", reasoning: "yes" },
+				],
 			},
 		});
 		assert.deepEqual(out?.customProvider?.models, [{ id: "thinker", reasoning: true }, { id: "plain" }]);
@@ -267,7 +266,7 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		assert.deepEqual(getSupportedThinkingLevels(silent!), ["off", "minimal", "low", "medium", "high"]);
 	});
 
-	it("gives a reasoning-capable model the standard thinking levels (others stay \"off\")", () => {
+	it('gives a reasoning-capable model the standard thinking levels (others stay "off")', () => {
 		const provider = buildOpenAiCompatibleProvider({
 			baseUrl: "http://h/v1",
 			models: [{ id: "thinker", reasoning: true }, { id: "plain" }],
@@ -334,11 +333,7 @@ describe("discoverModels", () => {
 		stubFetch(() => ({
 			status: 200,
 			body: {
-				data: [
-					{ id: "big", max_input_tokens: 196608, max_output_tokens: 393216 },
-					{ id: "ctx", context_length: 32768 },
-					{ id: "plain" },
-				],
+				data: [{ id: "big", max_input_tokens: 196608, max_output_tokens: 393216 }, { id: "ctx", context_length: 32768 }, { id: "plain" }],
 			},
 		}));
 		const r = await discoverModels("http://h/v1");
@@ -369,13 +364,19 @@ describe("discoverModels", () => {
 		]);
 	});
 	it("discovered nested limits restore serialized output room while pins still win", async () => {
-		stubFetch(() => ({ status: 200, body: { data: [{ id: "gpt-6.1-sol", reasoning: true, limit: { context: 1050000, output: 128000 } }] } }));
+		stubFetch(() => ({
+			status: 200,
+			body: { data: [{ id: "gpt-6.1-sol", reasoning: true, limit: { context: 1050000, output: 128000 } }] },
+		}));
 		const result = await discoverModels("http://h/v1");
 		assert.ok(result.ok);
 		const models = piModels();
 		const context = normalizeContext({ systemPrompt: "Offline", messages: [{ role: "user", content: "x".repeat(21861), timestamp: 1 }] });
 		let fetched = false;
-		globalThis.fetch = async () => { fetched = true; throw new Error("CLOSED: unexpected inference fetch"); };
+		globalThis.fetch = async () => {
+			fetched = true;
+			throw new Error("CLOSED: unexpected inference fetch");
+		};
 		try {
 			for (const [rows, overrides, expected] of [
 				[[{ id: "gpt-6.1-sol", reasoning: true }], undefined, 1],
@@ -384,23 +385,40 @@ describe("discoverModels", () => {
 			] as const) {
 				models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: rows, overrides }));
 				let payload: unknown;
-				const reply = await models.streamSimple(models.getModel("custom", "gpt-6.1-sol")!, context, {
-					reasoning: "high", onPayload: (value) => { payload = value; throw new Error("CLOSED: payload captured"); },
-				}).result();
+				const reply = await models
+					.streamSimple(models.getModel("custom", "gpt-6.1-sol")!, context, {
+						reasoning: "high",
+						onPayload: (value) => {
+							payload = value;
+							throw new Error("CLOSED: payload captured");
+						},
+					})
+					.result();
 				assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/);
 				assert.equal((payload as { max_completion_tokens: number }).max_completion_tokens, expected);
 			}
 			assert.equal(fetched, false, "serialization stops before any provider request");
-		} finally { models.deleteProvider("custom"); }
+		} finally {
+			models.deleteProvider("custom");
+		}
 	});
 	it("validates nested fields independently and skips invalid higher-priority metadata", async () => {
 		const cases: { row: Record<string, unknown>; limits: { context?: number; maxTokens?: number } }[] = [
-			{ row: { context_length: 0, meta: { n_ctx: -1 }, max_output_tokens: "4096", limit: { context: 65536, output: 8192 } }, limits: { context: 65536, maxTokens: 8192 } },
+			{
+				row: { context_length: 0, meta: { n_ctx: -1 }, max_output_tokens: "4096", limit: { context: 65536, output: 8192 } },
+				limits: { context: 65536, maxTokens: 8192 },
+			},
 			{ row: { max_output_tokens: 4096, limit: { context: 65536, output: 8192 } }, limits: { context: 65536, maxTokens: 4096 } },
 			{ row: { limit: { context: 1, output: 1 } }, limits: { context: 1, maxTokens: 1 } },
 			{ row: { limit: { input: 922000, output: 8192 } }, limits: { maxTokens: 8192 } },
-			...[-1, 0, 1.5, "65536", true, null, [], {}].map((value) => ({ row: { limit: { context: value, output: 8192 } }, limits: { maxTokens: 8192 } })),
-			...[-1, 0, 1.5, "8192", true, null, [], {}].map((value) => ({ row: { limit: { context: 65536, output: value } }, limits: { context: 65536 } })),
+			...[-1, 0, 1.5, "65536", true, null, [], {}].map((value) => ({
+				row: { limit: { context: value, output: 8192 } },
+				limits: { maxTokens: 8192 },
+			})),
+			...[-1, 0, 1.5, "8192", true, null, [], {}].map((value) => ({
+				row: { limit: { context: 65536, output: value } },
+				limits: { context: 65536 },
+			})),
 			...[null, [], [{ context: 65536, output: 8192 }], "limits", 65536].map((limit) => ({ row: { limit }, limits: {} })),
 		];
 		for (const { row, limits } of cases) {

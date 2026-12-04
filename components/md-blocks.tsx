@@ -27,15 +27,22 @@
  * EXPAND icon (opens the session overlay) when a chat page is mounted.
  */
 
-import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+	cloneElement,
+	createContext,
+	isValidElement,
+	useContext,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+	type ComponentProps,
+	type ReactNode,
+} from "react";
 import { CheckIcon, CopyIcon, MaximizeIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import {
-	CodeBlock,
-	extractTableDataFromElement,
-	tableDataToMarkdown,
-	useIsCodeFenceIncomplete,
-} from "streamdown";
+import { CodeBlock, extractTableDataFromElement, tableDataToMarkdown, useIsCodeFenceIncomplete } from "streamdown";
 import type { ExtraProps } from "streamdown";
 import { MERMAID_FONT_SIZE, renderMermaid } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
@@ -88,15 +95,7 @@ async function copyText(text: string): Promise<boolean> {
  *  group-hover/md:opacity-100). Copies getText() on click; the icon flips
  *  to a check for a beat — enough feedback on its own (a "Copied" pill was
  *  tried and removed by owner ask, 2026-09-19). */
-export function CopyCorner({
-	getText,
-	label,
-	className,
-}: {
-	getText: () => string;
-	label: string;
-	className?: string;
-}) {
+export function CopyCorner({ getText, label, className }: { getText: () => string; label: string; className?: string }) {
 	const [copied, setCopied] = useState(false);
 	const timerRef = useRef<number | undefined>(undefined);
 	useEffect(() => () => window.clearTimeout(timerRef.current), []);
@@ -185,30 +184,32 @@ function MermaidInline({ chart }: { chart: string }) {
 				style={capEm === null ? undefined : { maxWidth: `${capEm}em` }}
 				dangerouslySetInnerHTML={{ __html: svg ?? "" }}
 			/>
-			{!displayOnly && <div className="absolute top-0 right-0 flex items-start gap-0.5">
-				<CopyCorner getText={() => chart} label="Copy diagram source" />
-				{overlay && (
-					<Hint
-					// Full-screen overlay copy (tooltip wave) — "session view" was
-					// internal direction-speak for the same thing.
-					label="Open full-screen"
-					side="bottom"
-				>
-<button
-						type="button"
-						aria-label="Expand diagram"
-						data-testid="md-mermaid-expand"
-												className="flex size-6 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/md:opacity-100"
-						onClick={(e) => {
-							blurAfterPointerClick(e);
-							overlay.openMermaid(chart);
-						}}
-					>
-						<MaximizeIcon className="size-3.5" />
-					</button>
-				</Hint>
-				)}
-			</div>}
+			{!displayOnly && (
+				<div className="absolute top-0 right-0 flex items-start gap-0.5">
+					<CopyCorner getText={() => chart} label="Copy diagram source" />
+					{overlay && (
+						<Hint
+							// Full-screen overlay copy (tooltip wave) — "session view" was
+							// internal direction-speak for the same thing.
+							label="Open full-screen"
+							side="bottom"
+						>
+							<button
+								type="button"
+								aria-label="Expand diagram"
+								data-testid="md-mermaid-expand"
+								className="flex size-6 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/md:opacity-100"
+								onClick={(e) => {
+									blurAfterPointerClick(e);
+									overlay.openMermaid(chart);
+								}}
+							>
+								<MaximizeIcon className="size-3.5" />
+							</button>
+						</Hint>
+					)}
+				</div>
+			)}
 		</div>
 	);
 }
@@ -228,7 +229,11 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 	// Inline code: no data-block (the pre handler stamps block fences only).
 	if (!("data-block" in props)) {
 		return (
-			<code className={cn("rounded px-1.5 py-0.5 font-mono text-sm text-(--lh-ink-code)", className)} data-streamdown="inline-code" {...rest}>
+			<code
+				className={cn("rounded px-1.5 py-0.5 font-mono text-sm text-(--lh-ink-code)", className)}
+				data-streamdown="inline-code"
+				{...rest}
+			>
 				{children}
 			</code>
 		);
@@ -256,7 +261,11 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 			/>
 		</div>
 	);
-	return displayOnly ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback} />;
+	return displayOnly ? (
+		fallback
+	) : (
+		<PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback} />
+	);
 }
 
 // ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────
@@ -368,23 +377,25 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	const ref = useRef<HTMLTableElement>(null);
 	return (
 		<div className="group/md relative my-4" data-testid="md-table">
-			{!displayOnly && <CopyCorner
-				// Contained in the table's top-right corner (owner note, 2026-09-19:
-				// the old -top-3 lifted only half the 24px button above the 12px
-				// offset, so it straddled the top outline). 4px inset, z above the
-				// cells it hovers over; the scroll container stays under it (the
-				// corner is fixed to the wrapper, not the scrolling table).
-				className="absolute top-1 right-1 z-10"
-				label="Copy table"
-				getText={() => (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
-			/>}
+			{!displayOnly && (
+				<CopyCorner
+					// Contained in the table's top-right corner (owner note, 2026-09-19:
+					// the old -top-3 lifted only half the 24px button above the 12px
+					// offset, so it straddled the top outline). 4px inset, z above the
+					// cells it hovers over; the scroll container stays under it (the
+					// corner is fixed to the wrapper, not the scrolling table).
+					className="absolute top-1 right-1 z-10"
+					label="Copy table"
+					getText={() => (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
+				/>
+			)}
 			<div className="overflow-x-auto">
 				<table
 					ref={ref}
 					// No text-sm here — the table text runs at the session prose size
-				// (owner note, 2026-09-19: streamdown's cells pin their own text-sm
-				// 12.5px; globals.css overrides cells to inherit, so tables match the
-				// 16px chat text for a consistent look).
+					// (owner note, 2026-09-19: streamdown's cells pin their own text-sm
+					// 12.5px; globals.css overrides cells to inherit, so tables match the
+					// 16px chat text for a consistent look).
 					className="w-full border-collapse"
 					data-streamdown="table"
 					{...rest}
@@ -423,13 +434,17 @@ export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 		// nor copies; everything else works). display:block gives the corner a
 		// real box; z-10 keeps it above the equation spans it overlays.
 		<span className="group/md relative block z-0" data-testid="md-math">
-			{!displayOnly && <CopyCorner
-				className="absolute top-0 right-0 z-10"
-				label="Copy equation source"
-				getText={() => ref.current?.querySelector(".katex[data-tex]")?.getAttribute("data-tex")
-					?? ref.current?.querySelector('annotation[encoding="application/x-tex"]')?.textContent
-					?? ""}
-			/>}
+			{!displayOnly && (
+				<CopyCorner
+					className="absolute top-0 right-0 z-10"
+					label="Copy equation source"
+					getText={() =>
+						ref.current?.querySelector(".katex[data-tex]")?.getAttribute("data-tex") ??
+						ref.current?.querySelector('annotation[encoding="application/x-tex"]')?.textContent ??
+						""
+					}
+				/>
+			)}
 			<span ref={ref} className={className} {...rest}>
 				{children}
 			</span>

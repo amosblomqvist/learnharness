@@ -35,19 +35,18 @@ export function dockHeightBudget(m: DockHeightMeasurements) {
 	const viewportMaxHeight = Math.max(available - m.outsideHeight, 0);
 	const shellMaxHeight = Math.max(viewportMaxHeight - m.beforeShellHeight, 0);
 	const naturalHeight = m.beforeShellHeight + m.shellBorderHeight + m.contentHeight;
-	const questionMaxHeight = m.questionHeight === null
-		? null
-		: Math.max(viewportMaxHeight - (naturalHeight - m.questionHeight), 0);
+	const questionMaxHeight = m.questionHeight === null ? null : Math.max(viewportMaxHeight - (naturalHeight - m.questionHeight), 0);
 	// A cap that would clip the question down to less than a usable content
 	// viewport (its padding plus about three lines) is useless: deliberately
 	// uncap the question and scroll the whole content instead. A question
 	// that fits under its cap is never affected. Do not confuse a measured
 	// zero with an unmeasured CSS fallback.
-	const scrollWholeContent = questionMaxHeight === null
-		? naturalHeight > viewportMaxHeight
-		: questionMaxHeight <= m.questionPaddingHeight
-			|| (questionMaxHeight < (m.questionNaturalHeight ?? m.questionHeight!) - 0.5
-				&& questionMaxHeight < m.questionPaddingHeight + (m.questionMinContentHeight ?? 0));
+	const scrollWholeContent =
+		questionMaxHeight === null
+			? naturalHeight > viewportMaxHeight
+			: questionMaxHeight <= m.questionPaddingHeight ||
+				(questionMaxHeight < (m.questionNaturalHeight ?? m.questionHeight!) - 0.5 &&
+					questionMaxHeight < m.questionPaddingHeight + (m.questionMinContentHeight ?? 0));
 	return { viewportMaxHeight, shellMaxHeight, questionMaxHeight, scrollWholeContent };
 }
 
@@ -155,8 +154,18 @@ interface DockHeightRefs {
 }
 
 export function useDockHeight({
-	scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
-	expanded, enabled, mode, onScrollbarInset, onHeight, onLayout,
+	scrollRef,
+	blockRef,
+	viewportRef,
+	bodyRef,
+	shellRef,
+	contentRef,
+	expanded,
+	enabled,
+	mode,
+	onScrollbarInset,
+	onHeight,
+	onLayout,
 }: DockHeightRefs & {
 	expanded: boolean;
 	enabled: boolean;
@@ -198,7 +207,9 @@ export function useDockHeight({
 		// Ignore already-queued deliveries after variant replacement or Activity
 		// cleanup: old observers must never retarget a newer height animation.
 		let active = true;
-		const observedMeasure = () => { if (active) measure(); };
+		const observedMeasure = () => {
+			if (active) measure();
+		};
 		const observer = new ResizeObserver(observedMeasure);
 		for (const el of [scrollRef.current, blockRef.current, viewportRef.current, bodyRef.current, contentRef.current]) {
 			if (el) observer.observe(el);

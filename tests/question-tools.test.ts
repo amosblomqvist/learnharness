@@ -86,8 +86,7 @@ async function boundaryParse(
 	if (result.isError) return { success: false, error: result };
 	return { success: true };
 }
-const problemLines = (r?: AgentToolResult<{ tool: string; problems: string[] }>): string[] =>
-	r?.details.problems ?? [];
+const problemLines = (r?: AgentToolResult<{ tool: string; problems: string[] }>): string[] => r?.details.problems ?? [];
 
 describe("teachQuizToolFor: the dynamic plan-nodeId validation (position signal)", () => {
 	it("accepts a nodeId that matches a node of the session's tree", async () => {
@@ -146,11 +145,7 @@ describe("teachQuizToolFor: the dynamic plan-nodeId validation (position signal)
 		// The structural pin: the SCHEMA itself names the missing field (pi's
 		// boundary formats Value.Errors as the tool-input-error the model sees).
 		const schemaErrors = [...Value.Errors(quizInputObject, untagged)].map((e) => e.message);
-		assert.match(
-			schemaErrors.join("\n"),
-			/nodeId/,
-			"the schema rejection names nodeId so the model can retry tagged",
-		);
+		assert.match(schemaErrors.join("\n"), /nodeId/, "the schema rejection names nodeId so the model can retry tagged");
 	});
 
 	it("reads the LIVE record — a plan_init mutation mid-turn is honored immediately", async () => {
@@ -203,7 +198,15 @@ describe("the prober's quiz: no nodeId field at all", () => {
 		// Fix wave (2026-09-20): the owner ruling adds research + pdf dispatch
 		// to the probe phase's registry (demo/visual stay teach-only).
 		assert.deepEqual(Object.keys(tools).sort(), [
-			"ask_user_question", "find", "grep", "ls", "pdf", "probe", "probe_done", "read", "research",
+			"ask_user_question",
+			"find",
+			"grep",
+			"ls",
+			"pdf",
+			"probe",
+			"probe_done",
+			"read",
+			"research",
 		]);
 		const probe = tools.probe as AgentTool<any>;
 		assert.equal(Value.Check(probe.parameters, { ...validQuiz, nodeId: "anything" }), true, "no session check to fail");
@@ -214,7 +217,8 @@ describe("the prober's quiz: no nodeId field at all", () => {
 describe("quiz tool descriptions carry the complete, phase-correct example", () => {
 	it("describes the same letter mapping for quiz, probe, and ask", () => {
 		const quiz = teachQuizToolFor({ chatId: newChat("Letter mapping"), chatStore });
-		const sentence = "When single-select options are lettered, the result’s `optionOrder` maps each displayed letter to its one-based position in your original `options` array, and each selected answer includes its displayed `letter`.";
+		const sentence =
+			"When single-select options are lettered, the result’s `optionOrder` maps each displayed letter to its one-based position in your original `options` array, and each selected answer includes its displayed `letter`.";
 		for (const tool of [quiz, probeQuizTool, askUserQuestionTool]) {
 			assert.equal(tool.description.split(sentence).length, 2, tool.name);
 		}
@@ -247,14 +251,8 @@ describe("quiz tool descriptions carry the complete, phase-correct example", () 
 		assert.ok(desc.includes("```json\n" + JSON.stringify(teachExample, null, 2) + "\n```"));
 		// The 2026-10-09 drop-order ruling: type+nodeId LEAD the object —
 		// fields generated first get dropped least.
-		assert.ok(
-			/```json\n\{\n {2}"type": "check",\n {2}"nodeId": "chain-rule",/.test(desc),
-			"type and nodeId lead the serialized example",
-		);
-		assert.ok(
-			desc.includes("illustrative — copy an exact id from this session's plan_init"),
-			"the illustrative-nodeId caveat",
-		);
+		assert.ok(/```json\n\{\n {2}"type": "check",\n {2}"nodeId": "chain-rule",/.test(desc), "type and nodeId lead the serialized example");
+		assert.ok(desc.includes("illustrative — copy an exact id from this session's plan_init"), "the illustrative-nodeId caveat");
 	});
 });
 // ─── tool availability (2026-09 settings seam) ───────────────────────────────
@@ -274,7 +272,15 @@ describe("tool toggles (core/pending.ts + factories)", () => {
 		const chatId = newChat("Prober: toggles");
 		const ctx = { chatId, chatStore, deliver: () => {}, jobStore, spawn: () => {} };
 		assert.deepEqual(Object.keys(createProberTools(ctx)).sort(), [
-			"ask_user_question", "find", "grep", "ls", "pdf", "probe", "probe_done", "read", "research",
+			"ask_user_question",
+			"find",
+			"grep",
+			"ls",
+			"pdf",
+			"probe",
+			"probe_done",
+			"read",
+			"research",
 		]);
 
 		const noAsk = createProberTools(ctx, { ask_user_question: false });
@@ -285,11 +291,31 @@ describe("tool toggles (core/pending.ts + factories)", () => {
 		// no-op (the wedge danger stands: a quiz-less prober collapses its
 		// assessment flow). probe_done is never droppable — it ends the phase.
 		const noQuiz = createProberTools(ctx, { quiz: false });
-		assert.deepEqual(Object.keys(noQuiz).sort(), ["ask_user_question", "find", "grep", "ls", "pdf", "probe", "probe_done", "read", "research"]);
+		assert.deepEqual(Object.keys(noQuiz).sort(), [
+			"ask_user_question",
+			"find",
+			"grep",
+			"ls",
+			"pdf",
+			"probe",
+			"probe_done",
+			"read",
+			"research",
+		]);
 		// The mechanic switch (owner 2026-09-27): tools.explain === true arms
 		// free-recall — explain in, quiz out, exactly one quizzing tool.
 		const free = createProberTools(ctx, { explain: true });
-		assert.deepEqual(Object.keys(free).sort(), ["ask_user_question", "find", "grep", "ls", "pdf", "probe_done", "read", "recall", "research"]);
+		assert.deepEqual(Object.keys(free).sort(), [
+			"ask_user_question",
+			"find",
+			"grep",
+			"ls",
+			"pdf",
+			"probe_done",
+			"read",
+			"recall",
+			"research",
+		]);
 		assert.ok(createProberTools(ctx, { probe_done: false }).probe_done, "probe_done always-on");
 	});
 
@@ -302,10 +328,35 @@ describe("tool toggles (core/pending.ts + factories)", () => {
 			spawn: () => {},
 		};
 		const full = Object.keys(createTeacherTools(ctx)).sort();
-		assert.deepEqual(full, ["ask_user_question", "demo", "find", "grep", "ls", "pdf", "plan_init", "quiz", "read", "research", "show_image", "visual"]);
+		assert.deepEqual(full, [
+			"ask_user_question",
+			"demo",
+			"find",
+			"grep",
+			"ls",
+			"pdf",
+			"plan_init",
+			"quiz",
+			"read",
+			"research",
+			"show_image",
+			"visual",
+		]);
 
 		const noResearch = Object.keys(createTeacherTools(ctx, { research: false })).sort();
-		assert.deepEqual(noResearch, ["ask_user_question", "demo", "find", "grep", "ls", "pdf", "plan_init", "quiz", "read", "show_image", "visual"]);
+		assert.deepEqual(noResearch, [
+			"ask_user_question",
+			"demo",
+			"find",
+			"grep",
+			"ls",
+			"pdf",
+			"plan_init",
+			"quiz",
+			"read",
+			"show_image",
+			"visual",
+		]);
 
 		// absent = enabled: an empty record and undefined behave identically
 		assert.deepEqual(
@@ -316,7 +367,20 @@ describe("tool toggles (core/pending.ts + factories)", () => {
 
 		// The mechanic switch (owner 2026-09-27): free-recall swaps the teach
 		// quiz for the teach explain — one quizzing tool, whichever is armed.
-		const freeFull = ["ask_user_question", "demo", "explain", "find", "grep", "ls", "pdf", "plan_init", "read", "research", "show_image", "visual"];
+		const freeFull = [
+			"ask_user_question",
+			"demo",
+			"explain",
+			"find",
+			"grep",
+			"ls",
+			"pdf",
+			"plan_init",
+			"read",
+			"research",
+			"show_image",
+			"visual",
+		];
 		assert.deepEqual(Object.keys(createTeacherTools(ctx, { explain: true })).sort(), freeFull);
 		assert.deepEqual(
 			Object.keys(createTeacherTools(ctx, { explain: true, research: false })).sort(),
@@ -325,7 +389,6 @@ describe("tool toggles (core/pending.ts + factories)", () => {
 		);
 	});
 });
-
 
 // ─── prepareArguments: the GLM string-encoded options guard (2026-09-26) ────
 
@@ -345,11 +408,7 @@ describe("prepareQuestionArguments (the string-encoded options wobble)", () => {
 			const prepare = (tool as unknown as { prepareArguments?: (a: unknown) => unknown }).prepareArguments;
 			assert.ok(prepare, `${tool.name} has the hook`);
 			const out = prepare({ question: "q", options: asString, correctAnswer: "slope", explanation: "e" });
-			assert.deepEqual(
-				(out as { options: unknown }).options,
-				goodOptions,
-				`${tool.name} coerces the string to an array`,
-			);
+			assert.deepEqual((out as { options: unknown }).options, goodOptions, `${tool.name} coerces the string to an array`);
 		}
 	});
 
@@ -480,10 +539,7 @@ describe("tool descriptions carry mechanics only, no question-craft", () => {
 		}
 	});
 	it("the craft now lives in the shared prompt chunk (both agents compose it)", async () => {
-		const shared = await fs.promises.readFile(
-			path.join(PATHS.root, "src/agent/prompts/shared/20-question-tools.md"),
-			"utf-8",
-		);
+		const shared = await fs.promises.readFile(path.join(PATHS.root, "src/agent/prompts/shared/20-question-tools.md"), "utf-8");
 		assert.ok(shared.includes("asymmetry"), "the option craft moved here, not deleted");
 		assert.ok(shared.includes("TRANSCRIBED SPEECH"), "the dictation-leniency note lives here");
 	});

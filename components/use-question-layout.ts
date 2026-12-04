@@ -89,7 +89,15 @@ export interface UseQuestionLayout {
 
 const arrangement = (l: QuestionLayout | null) => (l?.kind === "columns" ? "columns" : "stacked");
 
-export function useQuestionLayout({ cacheId, request, identity, live, parts, onLayout, onSwitch }: UseQuestionLayout): QuestionLayout | null {
+export function useQuestionLayout({
+	cacheId,
+	request,
+	identity,
+	live,
+	parts,
+	onLayout,
+	onSwitch,
+}: UseQuestionLayout): QuestionLayout | null {
 	const [layout, setLayout] = useState<QuestionLayout | null>(null);
 	const [contentVersion, bumpContent] = useReducer((n: number) => n + 1, 0);
 	const onLayoutRef = useRef(onLayout);
@@ -157,11 +165,14 @@ export function useQuestionLayout({ cacheId, request, identity, live, parts, onL
 		onLayoutRef.current?.(next);
 		// The request's fields (not its identity) are the inputs.
 	}, [identity, cacheId, enabled, request?.available, request?.base, request?.floor, request?.key, contentVersion]);
-	useEffect(() => () => {
-		onLayoutRef.current?.(null);
-		hostRef.current?.remove();
-		hostRef.current = null;
-	}, []);
+	useEffect(
+		() => () => {
+			onLayoutRef.current?.(null);
+			hostRef.current?.remove();
+			hostRef.current = null;
+		},
+		[],
+	);
 	// Late content: a height change at an UNCHANGED width is content (our
 	// own width changes always move the width and are ignored).
 	useEffect(() => {
@@ -172,7 +183,10 @@ export function useQuestionLayout({ cacheId, request, identity, live, parts, onL
 		let frame = 0;
 		const schedule = () => {
 			if (frame) return;
-			frame = requestAnimationFrame(() => { frame = 0; bumpContent(); });
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				bumpContent();
+			});
 		};
 		const ro = new ResizeObserver((entries) => {
 			for (const entry of entries) {
@@ -188,13 +202,17 @@ export function useQuestionLayout({ cacheId, request, identity, live, parts, onL
 		// Readiness, distinct from invalidation: a deferred solve retries
 		// when fonts stop loading, whether or not anything new loaded.
 		let alive = true;
-		const onFontsSettled = () => { if (alive && deferredRef.current && fonts?.status !== "loading") schedule(); };
+		const onFontsSettled = () => {
+			if (alive && deferredRef.current && fonts?.status !== "loading") schedule();
+		};
 		fonts?.addEventListener?.("loadingdone", onFontsSettled);
 		fonts?.addEventListener?.("loadingerror", onFontsSettled);
 		void fonts?.ready?.then(onFontsSettled, onFontsSettled);
 		// Images with fixed sizes finish loading without changing height.
 		const root = now.root;
-		const onLoad = (e: Event) => { if ((e.target as Element | null)?.tagName === "IMG") schedule(); };
+		const onLoad = (e: Event) => {
+			if ((e.target as Element | null)?.tagName === "IMG") schedule();
+		};
 		root.addEventListener("load", onLoad, true);
 		root.addEventListener("error", onLoad, true);
 		return () => {

@@ -37,10 +37,7 @@ function teacher(id: string, text: string): LhMessage {
 }
 
 /** An assistant message calling `calls` (each {id,name}) — the bond anchor. */
-function assistantWithCalls(
-	id: string,
-	calls: Array<{ id: string; name: string; args?: unknown }>,
-): LhMessage {
+function assistantWithCalls(id: string, calls: Array<{ id: string; name: string; args?: unknown }>): LhMessage {
 	return {
 		id,
 		role: "assistant",
@@ -95,11 +92,7 @@ describe("messageFingerprint — what changes it, what never does", () => {
 		// And the message it rides beside keeps its fingerprint untouched:
 		const before = messageFingerprint(teacher("t1", "the chain rule"));
 		const withMarker = [teacher("t1", "the chain rule"), marker];
-		assert.equal(
-			messageFingerprint(withMarker[0]!),
-			before,
-			"the neighbour's fingerprint is unchanged by the attach",
-		);
+		assert.equal(messageFingerprint(withMarker[0]!), before, "the neighbour's fingerprint is unchanged by the attach");
 	});
 
 	it("quiz Q&A is INVISIBLE under the teacher-prose ruling (owner, 2026-09-28)", () => {

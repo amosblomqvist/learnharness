@@ -80,10 +80,7 @@ export function persistTurn(
 			stamped.push(message.id ? message : ({ ...message, id: newMessageId() } as LhMessage));
 		}
 		const tree = record.tree;
-		const blocks = planBlocksFor(record.messages, stamped, tree, [
-			...record.messages,
-			...stamped,
-		]);
+		const blocks = planBlocksFor(record.messages, stamped, tree, [...record.messages, ...stamped]);
 		chatStore.saveMessages(chatId, [...record.messages, ...stamped, ...blocks]);
 		return stamped;
 	} catch (err) {

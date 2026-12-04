@@ -104,8 +104,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 	const input = (part.input ?? {}) as { outcome?: string; verdict?: string; solutionReveal?: string };
 	const outcome = typeof input.outcome === "string" ? input.outcome : "";
 	const verdict = typeof input.verdict === "string" ? input.verdict : "";
-	const reveal =
-		typeof part.reveal === "string" ? part.reveal : typeof input.solutionReveal === "string" ? input.solutionReveal : "";
+	const reveal = typeof part.reveal === "string" ? part.reveal : typeof input.solutionReveal === "string" ? input.solutionReveal : "";
 
 	// The dismissal synthesis: no verdict, no reveal — one muted line (the
 	// learner clicked; the record needs only the fact).
@@ -148,10 +147,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 					</div>
 				</>
 			)}
-			<MetadataPopover
-				concludeInput={input}
-				problemInput={(part.problemInput ?? {}) as { mode?: unknown; target?: unknown }}
-			/>
+			<MetadataPopover concludeInput={input} problemInput={(part.problemInput ?? {}) as { mode?: unknown; target?: unknown }} />
 		</div>
 	);
 }
@@ -186,9 +182,7 @@ function MetadataPopover({
 	// box, so there is nothing to track.
 	const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
 	const [names, setNames] = useState<Record<string, string> | null>(null);
-	const targets = Array.isArray(problemInput.target)
-		? problemInput.target.filter((t): t is string => typeof t === "string")
-		: [];
+	const targets = Array.isArray(problemInput.target) ? problemInput.target.filter((t): t is string => typeof t === "string") : [];
 	// Resolve names only when there is something to resolve.
 	useEffect(() => {
 		if (!open || targets.length === 0 || names) return;
@@ -206,7 +200,9 @@ function MetadataPopover({
 	// in the tree counts — the transcript's own scroll included.
 	useEffect(() => {
 		if (!open) return;
-		const close = () => { if (interactions.isElementEligible(panelRef.current)) setOpen(false); };
+		const close = () => {
+			if (interactions.isElementEligible(panelRef.current)) setOpen(false);
+		};
 		window.addEventListener("scroll", close, { capture: true, passive: true });
 		return () => window.removeEventListener("scroll", close, { capture: true });
 	}, [open, interactions]);
@@ -257,33 +253,33 @@ function MetadataPopover({
 						style={{ position: "fixed", top: anchor.top, left: anchor.left, zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
 						className="w-80 max-w-[calc(100vw-1rem)] rounded-xl border bg-card p-4 text-left shadow-lg"
 					>
-				<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-						<dt className="text-muted-foreground">Mode</dt>
-						<dd className="font-mono">{mode || "—"}</dd>
-						<dt className="text-muted-foreground">Targets</dt>
-						<dd className="font-mono">
-							{targets.length === 0 ? (
-								"untagged"
-							) : (
-								<span>
-									{targets.map((t, i) => (
-										<span key={t}>
-											{i > 0 && ", "}
-											{names?.[t] ?? t}
-										</span>
-									))}
-								</span>
-							)}
-						</dd>
-						<dt className="text-muted-foreground">Outcome</dt>
-						<dd className="font-mono">{outcome || "—"}</dd>
-						<dt className="text-muted-foreground">Hint rung</dt>
-						<dd className="font-mono">{rung || "none"}</dd>
-						<dt className="text-muted-foreground">Miss class</dt>
-						<dd className="font-mono">{miss || "none"}</dd>
-						<dt className="text-muted-foreground">Retest</dt>
-						<dd className="font-mono">{retest === undefined ? "—" : retest ? "yes" : "no"}</dd>
-					</dl>
+						<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+							<dt className="text-muted-foreground">Mode</dt>
+							<dd className="font-mono">{mode || "—"}</dd>
+							<dt className="text-muted-foreground">Targets</dt>
+							<dd className="font-mono">
+								{targets.length === 0 ? (
+									"untagged"
+								) : (
+									<span>
+										{targets.map((t, i) => (
+											<span key={t}>
+												{i > 0 && ", "}
+												{names?.[t] ?? t}
+											</span>
+										))}
+									</span>
+								)}
+							</dd>
+							<dt className="text-muted-foreground">Outcome</dt>
+							<dd className="font-mono">{outcome || "—"}</dd>
+							<dt className="text-muted-foreground">Hint rung</dt>
+							<dd className="font-mono">{rung || "none"}</dd>
+							<dt className="text-muted-foreground">Miss class</dt>
+							<dd className="font-mono">{miss || "none"}</dd>
+							<dt className="text-muted-foreground">Retest</dt>
+							<dd className="font-mono">{retest === undefined ? "—" : retest ? "yes" : "no"}</dd>
+						</dl>
 					</div>,
 					interactions.getPortalContainer(triggerRef.current)!,
 				)}

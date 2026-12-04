@@ -96,11 +96,13 @@ export function getHeadless(): HeadlessApi {
 // ─── Chrome resolution ───────────────────────────────────────────────────────
 
 const CHROME_CANDIDATES = [
-	...(process.platform === "win32" ? [
-		path.join(process.env.PROGRAMFILES ?? "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
-		path.join(process.env["PROGRAMFILES(X86)"] ?? "C:\\Program Files (x86)", "Google", "Chrome", "Application", "chrome.exe"),
-		...(process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe")] : []),
-	] : []),
+	...(process.platform === "win32"
+		? [
+				path.join(process.env.PROGRAMFILES ?? "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
+				path.join(process.env["PROGRAMFILES(X86)"] ?? "C:\\Program Files (x86)", "Google", "Chrome", "Application", "chrome.exe"),
+				...(process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe")] : []),
+			]
+		: []),
 	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 	"/Applications/Chromium.app/Contents/MacOS/Chromium",
 	"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
@@ -111,9 +113,7 @@ const CHROME_CANDIDATES = [
 ];
 
 export function resolveChromeExecutablePath(): string | null {
-	const candidates = [process.env.CHROME_PATH, ...CHROME_CANDIDATES].filter(
-		(p): p is string => typeof p === "string" && p.length > 0,
-	);
+	const candidates = [process.env.CHROME_PATH, ...CHROME_CANDIDATES].filter((p): p is string => typeof p === "string" && p.length > 0);
 	for (const candidate of candidates) {
 		try {
 			if (fs.existsSync(candidate)) return candidate;
@@ -148,9 +148,7 @@ export function parseBrowserServiceLine(line: string): number | null {
 /** Spawn env sanitizer (pure; exported for tests): the helper must run as a
  *  FULL Electron app — ELECTRON_RUN_AS_NODE must not leak — and must not
  *  inherit the dev-shell userData redirect. */
-export function browserServiceSpawnEnv(
-	env: Record<string, string | undefined>,
-): Record<string, string | undefined> {
+export function browserServiceSpawnEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
 	const out: Record<string, string | undefined> = { ...env };
 	delete out.ELECTRON_RUN_AS_NODE;
 	delete out.LH_DEV_URL;
@@ -198,11 +196,13 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 		// Packaged: execPath runs the bundled app (flag reaches main.cjs).
 		// Dev: the bare electron binary needs the repo root as the app arg —
 		// flagless it would open Electron's default app instead of our shell.
-		const appArgs = process.versions.electron ? ["--browser-service"] : [
-			// src/agent/subagents → repo root
-			path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
-			"--browser-service",
-		];
+		const appArgs = process.versions.electron
+			? ["--browser-service"]
+			: [
+					// src/agent/subagents → repo root
+					path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
+					"--browser-service",
+				];
 		proc = spawn(binary, appArgs, {
 			// Cast: the sanitizer is pure over a loose record; NODE_ENV is
 			// always present in a real process.env.
@@ -325,10 +325,7 @@ export function isIsolatedPageRequestAllowed(url: string): boolean {
 	}
 }
 
-type IsolatedPage = Pick<
-	import("puppeteer-core").Page,
-	"url" | "goto" | "setContent" | "setRequestInterception" | "on" | "off"
->;
+type IsolatedPage = Pick<import("puppeteer-core").Page, "url" | "goto" | "setContent" | "setRequestInterception" | "on" | "off">;
 
 class IsolatedPageCleanupError extends Error {}
 
@@ -341,15 +338,16 @@ export async function loadIsolatedPage(page: IsolatedPage, html: string): Promis
 		void decision.catch(() => {});
 	};
 	let retirement: Promise<void> | undefined;
-	const cleanup = () => retirement ??= (async () => {
-		try {
-			await page.goto("about:blank", { timeout: 5_000 });
-			await page.setRequestInterception(false);
-			page.off("request", onRequest);
-		} catch (error) {
-			throw new IsolatedPageCleanupError("Could not retire the untrusted browser document", { cause: error });
-		}
-	})();
+	const cleanup = () =>
+		(retirement ??= (async () => {
+			try {
+				await page.goto("about:blank", { timeout: 5_000 });
+				await page.setRequestInterception(false);
+				page.off("request", onRequest);
+			} catch (error) {
+				throw new IsolatedPageCleanupError("Could not retire the untrusted browser document", { cause: error });
+			}
+		})());
 	try {
 		page.on("request", onRequest);
 		await page.setRequestInterception(true);
@@ -366,7 +364,7 @@ export async function loadIsolatedPage(page: IsolatedPage, html: string): Promis
 // ─── Demo execution ──────────────────────────────────────────────────────────
 
 async function runDemo(html: string, opts: RunDemoOptions = {}): Promise<DemoRunResult> {
-	return withBrowserPage(page => runDemoOnPage(page, html, opts));
+	return withBrowserPage((page) => runDemoOnPage(page, html, opts));
 }
 
 /** Production execution on an owned page; the packaged gate uses this same
@@ -383,7 +381,8 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 		if (msg.type() === "error") consoleErrors.push(msg.text());
 	};
 	const onError = (err: unknown) => pageErrors.push(err instanceof Error ? err.message : String(err));
-	const onFailed = (req: import("puppeteer-core").HTTPRequest) => failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
+	const onFailed = (req: import("puppeteer-core").HTTPRequest) =>
+		failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? "failed"})`);
 	page.on("console", onConsole);
 	page.on("pageerror", onError);
 	page.on("requestfailed", onFailed);
@@ -526,7 +525,11 @@ export const MAX_PDF_CANVAS_SIDE = 8192;
 /** Plan the allocation from the scale-1 viewport (including PDF rotation).
  *  Keep ordinary DPI/ceil arithmetic unchanged; oversized pages lose scale,
  *  never gain it. Exported as a pure seam so extreme geometry needs no canvas. */
-export function pdfCanvasGeometry(baseWidth: number, baseHeight: number, dpi: number): {
+export function pdfCanvasGeometry(
+	baseWidth: number,
+	baseHeight: number,
+	dpi: number,
+): {
 	scale: number;
 	width: number;
 	height: number;
@@ -540,7 +543,7 @@ export function pdfCanvasGeometry(baseWidth: number, baseHeight: number, dpi: nu
 	// Limit sides first, so the area calculation cannot overflow even when
 	// the unscaled page dimensions or requested DPI are enormous.
 	let scale = Math.min(dpi / 72, MAX_PDF_CANVAS_SIDE / baseWidth, MAX_PDF_CANVAS_SIDE / baseHeight);
-	const area = (baseWidth * scale) * (baseHeight * scale);
+	const area = baseWidth * scale * (baseHeight * scale);
 	if (area > MAX_PDF_CANVAS_PIXELS) scale *= Math.sqrt(MAX_PDF_CANVAS_PIXELS / area);
 	const dimensions = (s: number) => ({
 		width: Math.max(1, Math.ceil(baseWidth * s)),
@@ -593,7 +596,11 @@ export async function renderOpenPdfPage(page: PDFPageProxy, opts: RenderPdfOptio
 	return paintPdfPage(page, pdfRenderOptions(opts), signal);
 }
 
-async function paintPdfPage(page: PDFPageProxy, { dpi, crop, fitLongSide }: ReturnType<typeof pdfRenderOptions>, signal?: AbortSignal): Promise<Buffer> {
+async function paintPdfPage(
+	page: PDFPageProxy,
+	{ dpi, crop, fitLongSide }: ReturnType<typeof pdfRenderOptions>,
+	signal?: AbortSignal,
+): Promise<Buffer> {
 	signal?.throwIfAborted();
 	const { createCanvas } = await import("@napi-rs/canvas");
 	signal?.throwIfAborted();
@@ -639,11 +646,7 @@ async function paintPdfPage(page: PDFPageProxy, { dpi, crop, fitLongSide }: Retu
  *  E, 2026-10-10). The paint engine never changed; only the canvas host:
  *  Skia in-process via pdfjs-dist v6's own Node integration. No browser,
  *  no temp files, no base64 hop. */
-async function renderPdfPages(
-	pdfPath: string,
-	pages: number[],
-	opts: RenderPdfOptions = {},
-): Promise<RenderedPdfPage[]> {
+async function renderPdfPages(pdfPath: string, pages: number[], opts: RenderPdfOptions = {}): Promise<RenderedPdfPage[]> {
 	const renderOpts = pdfRenderOptions(opts);
 	// NATIVE CANVAS (Wave E, owner 2026-10-10): pdfjs paints into
 	// @napi-rs/canvas in this process — no browser involved. pdfjs-dist v6's

@@ -51,9 +51,7 @@ const quizOptionProps = {
  *  collection, there is no correctness to leak. */
 const askOptionProps = {
 	...quizOptionProps,
-	description: Type.Optional(
-		Type.String({ description: "Optional extra detail shown below the option" }),
-	),
+	description: Type.Optional(Type.String({ description: "Optional extra detail shown below the option" })),
 };
 
 /** GLM wobble guard (owner-approved, 2026-09-26): models sometimes emit
@@ -84,9 +82,7 @@ export function parseOptionsIfString<T>(options: string | T[] | undefined): unkn
  *  (trimmed `value`, falling back to the trimmed label — exactly how
  *  normalizeOptions keys them) distinct. Returns the problems plus the
  *  resolved keys for the correctAnswer check. */
-function optionProblems(
-	options: Array<{ label: string; value?: string }>,
-): { problems: string[]; keys: string[] } {
+function optionProblems(options: Array<{ label: string; value?: string }>): { problems: string[]; keys: string[] } {
 	const problems: string[] = [];
 	const keys: string[] = [];
 	options.forEach((option, i) => {
@@ -136,8 +132,8 @@ export function quizInputProblems(input: {
 	}
 	if (unique.length > 1 && input.multiSelect !== true) {
 		problems.push(
-				`correctAnswer lists ${unique.length} values but multiSelect is not true — a single-select question with several ` +
-					"correct answers can never be answered correctly. Set multiSelect: true, or make exactly one option correct.",
+			`correctAnswer lists ${unique.length} values but multiSelect is not true — a single-select question with several ` +
+				"correct answers can never be answered correctly. Set multiSelect: true, or make exactly one option correct.",
 		);
 	}
 	return problems;
@@ -188,9 +184,7 @@ export const quizInputBase = Type.Object({
 			"Always pass the value, not a position number — this is self-checking and prevents miscounting. " +
 			"A value that matches no option fails validation and the call is returned to you to fix.",
 	}),
-	details: Type.Optional(
-		Type.String({ description: "Optional extra context or instructions shown under the question." }),
-	),
+	details: Type.Optional(Type.String({ description: "Optional extra context or instructions shown under the question." })),
 });
 
 // The TEACH-side quiz object: the shared base + the plan-position field
@@ -244,9 +238,8 @@ const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("chec
 	description:
 		"REQUIRED — the question's role in the teaching cycle, as a bare word (no quotes): predict = posed BEFORE " +
 		"you teach the step (arrives open, never collapsed); check = posed AFTER the step's teaching is complete " +
-		"(arrives collapsed behind the Check your understanding reveal)."
+		"(arrives collapsed behind the Check your understanding reveal).",
 });
-
 
 /** The TEACH-side quiz object. The required pair leads the property
  *  order (owner, 2026-10-09): glm-5.3 dropped `type`/`nodeId` on long
@@ -311,9 +304,7 @@ export const explainInputBase = Type.Object({
 			"text — never revise the commitment after seeing his words, and never mark a wrong answer right to be kind. " +
 			"It is shown to him on submit; your next reply grades the nuance of what he wrote.",
 	}),
-	details: Type.Optional(
-		Type.String({ description: "Optional extra context or instructions shown under the question." }),
-	),
+	details: Type.Optional(Type.String({ description: "Optional extra context or instructions shown under the question." })),
 });
 
 /** The TEACH-side explain object: base + the plan-position field (same
@@ -370,9 +361,7 @@ export const askInputSchema = Type.Object({
 	question: Type.String({
 		description: "The single question to ask the learner.",
 	}),
-	details: Type.Optional(
-		Type.String({ description: "Optional extra context or instructions shown under the question." }),
-	),
+	details: Type.Optional(Type.String({ description: "Optional extra context or instructions shown under the question." })),
 	options: Type.Optional(
 		Type.Array(Type.Object(askOptionProps), {
 			minItems: 2,
@@ -381,9 +370,7 @@ export const askInputSchema = Type.Object({
 				"The learner can always choose 'Other' and type a custom answer when options are provided.",
 		}),
 	),
-	multiSelect: Type.Optional(
-		Type.Boolean({ description: "Set to true to allow multiple answers to the same question." }),
-	),
+	multiSelect: Type.Optional(Type.Boolean({ description: "Set to true to allow multiple answers to the same question." })),
 });
 // Ask's option sanity (labels non-empty, values distinct — ask is not
 // graded, but duplicate values break the dock's value keying) runs at the
@@ -393,7 +380,6 @@ export type QuizToolInput = Static<typeof quizInputObject>;
 export type AskToolInput = Static<typeof askInputSchema>;
 export type ExplainToolInput = Static<typeof explainInputObject>;
 export type ProbeExplainToolInput = Static<typeof explainInputBase>;
-
 
 /** A real selected answer, in the order the options were displayed. */
 export interface OptionAnswer {
@@ -572,9 +558,7 @@ function normalizeWithPositions(options: RawOptions): { option: QuizOption; posi
 	// parseOptionsIfString is the same coercion the server's
 	// prepareArguments runs pre-validation (see parseOptionsIfString).
 	const coerced = parseOptionsIfString(options);
-	const list = Array.isArray(coerced)
-		? (coerced as Array<{ label: string; value?: string; description?: string }>)
-		: [];
+	const list = Array.isArray(coerced) ? (coerced as Array<{ label: string; value?: string; description?: string }>) : [];
 	return list
 		.map((option, i) => ({
 			position: i + 1,
@@ -635,8 +619,14 @@ const OPTION_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 /** Shared by the pending dock and the open side-chat snapshot. Only
  *  quizzes shuffle; keep the shuffle seed and grading keys unchanged. */
-export function questionDisplayOptions(raw: RawOptions, kind: QuestionKind, multi: boolean, toolCallId: string): {
-	options: QuizOption[]; optionOrder?: OptionOrder;
+export function questionDisplayOptions(
+	raw: RawOptions,
+	kind: QuestionKind,
+	multi: boolean,
+	toolCallId: string,
+): {
+	options: QuizOption[];
+	optionOrder?: OptionOrder;
 } {
 	const authored = normalizeWithPositions(raw);
 	const options = authored.map(({ option }) => option);
@@ -666,10 +656,7 @@ export function displayedOptionLetter(order: OptionOrder | undefined, displayInd
  *  Non-matches keep the existing whitehead heal (`[":parmenides"]`) and
  *  JSON-stringified multi-select coercion. Shared by boundary, display,
  *  and grading; canonical option keys are never rewritten. */
-export function coerceCorrectAnswer(
-	correctAnswer: string | string[],
-	optionValues: readonly string[],
-): string[] {
+export function coerceCorrectAnswer(correctAnswer: string | string[], optionValues: readonly string[]): string[] {
 	const clean = (value: string): string => {
 		const trimmed = value.trim();
 		return optionValues.includes(trimmed) ? trimmed : stripModelValueDebris(value);
@@ -692,12 +679,12 @@ export function coerceCorrectAnswer(
 /** Resolve author-supplied value(s) to 1-based display indices. Keying by
  *  value (not position) makes a typo a hard error instead of a silent wrong
  *  grade. Must run AFTER shuffling. */
-export function resolveCorrect(
-	correctAnswer: string | string[] | undefined,
-	options: QuizOption[],
-): { indices: number[]; error?: string } {
+export function resolveCorrect(correctAnswer: string | string[] | undefined, options: QuizOption[]): { indices: number[]; error?: string } {
 	if (correctAnswer === undefined) return { indices: [], error: "correctAnswer is required" };
-	const arr = coerceCorrectAnswer(correctAnswer, options.map((o) => o.value));
+	const arr = coerceCorrectAnswer(
+		correctAnswer,
+		options.map((o) => o.value),
+	);
 	if (arr.length === 0) return { indices: [], error: "correctAnswer is required" };
 	const byValue = new Map(options.map((o, i) => [o.value, i + 1]));
 	const indices: number[] = [];
@@ -773,7 +760,12 @@ export function buildAnswer(qd: QuestionData, req: AnswerRequest, tool?: string)
 	if (qd.kind === "quiz") {
 		base.correctIndices = qd.correctIndices ?? [];
 		base.explanation = qd.explanation;
-		base.correct = base.dontKnow ? false : isCorrect(base.answers.map((a) => a.index), qd.correctIndices ?? []);
+		base.correct = base.dontKnow
+			? false
+			: isCorrect(
+					base.answers.map((a) => a.index),
+					qd.correctIndices ?? [],
+				);
 		// The confidence slider rides on real quiz answers only — never on
 		// "I don't know" (no answer, no probability). Clamped defensively;
 		// the dock snaps to the grid, the record accepts any integer.

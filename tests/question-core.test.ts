@@ -44,8 +44,7 @@ import { parseQuizInput } from "../src/core/tool-parts.ts";
 // the refinement problems in the tool's execute — a ToolInputError the
 // model retries on), and never reaches the learner's dock. The boundary
 // predicate is BOTH: structural check AND zero authoring problems.
-const boundaryOk = (schema: TSchema, input: unknown, problems: string[]): boolean =>
-	Value.Check(schema, input) && problems.length === 0;
+const boundaryOk = (schema: TSchema, input: unknown, problems: string[]): boolean => Value.Check(schema, input) && problems.length === 0;
 
 describe("the schema's argument order (reasoning before the pick)", () => {
 	// Argument-order ruling (owner, 2026-09-25): the explanation is
@@ -68,9 +67,12 @@ describe("the schema's argument order (reasoning before the pick)", () => {
 				keys.indexOf("explanation") < keys.indexOf("correctAnswer"),
 				`explanation must precede correctAnswer in the emitted schema (got: ${keys.join(", ")})`,
 			);
-			assert.deepEqual(keys, schema === quizInputSchema
-				? ["type", "nodeId", "question", "options", "multiSelect", "explanation", "correctAnswer", "details"]
-				: ["question", "options", "multiSelect", "explanation", "correctAnswer", "details"]);
+			assert.deepEqual(
+				keys,
+				schema === quizInputSchema
+					? ["type", "nodeId", "question", "options", "multiSelect", "explanation", "correctAnswer", "details"]
+					: ["question", "options", "multiSelect", "explanation", "correctAnswer", "details"],
+			);
 		}
 	});
 });
@@ -112,11 +114,7 @@ describe("quizInputSchema / quizInputProblems (the authoring contract)", () => {
 		// The exact class GLM produced live (Gate 3 + live verification).
 		const bad = {
 			question: "What is Nietzsche's genealogical claim about religion?",
-			options: [
-				{ label: "A cultural diagnosis" },
-			{ label: "Atheism as a conclusion" },
-			{ label: "A call to convert people" },
-		],
+			options: [{ label: "A cultural diagnosis" }, { label: "Atheism as a conclusion" }, { label: "A call to convert people" }],
 			correctAnswer: "cultural-diagnosis",
 			explanation: "...",
 		};
@@ -153,7 +151,10 @@ describe("quizInputSchema / quizInputProblems (the authoring contract)", () => {
 
 	it("requires a resolvable correctAnswer", () => {
 		assert.equal(boundaryOk(quizInputSchema, { ...valid, correctAnswer: "" }, quizInputProblems({ ...valid, correctAnswer: "" })), false);
-		assert.equal(boundaryOk(quizInputSchema, { ...valid, correctAnswer: "[]" }, quizInputProblems({ ...valid, correctAnswer: "[]" })), false);
+		assert.equal(
+			boundaryOk(quizInputSchema, { ...valid, correctAnswer: "[]" }, quizInputProblems({ ...valid, correctAnswer: "[]" })),
+			false,
+		);
 		assert.match(quizInputProblems({ ...valid, correctAnswer: "" }).join(" "), /required/);
 	});
 });
@@ -168,7 +169,13 @@ describe("askInputSchema / askOptionProblems", () => {
 	});
 
 	it("rejects duplicate option values and empty labels (they break the dock's keying)", () => {
-		const bad = { question: "?", options: [{ label: "A", value: "x" }, { label: "B", value: "x" }] };
+		const bad = {
+			question: "?",
+			options: [
+				{ label: "A", value: "x" },
+				{ label: "B", value: "x" },
+			],
+		};
 		assert.equal(boundaryOk(askInputSchema, bad, askOptionProblems(bad.options ?? [])), false);
 		assert.match(askOptionProblems(bad.options).join(" "), /same value/);
 		const emptyLabel = { question: "?", options: [{ label: "" }, { label: "B" }] };
@@ -194,35 +201,47 @@ describe("normalizeOptions", () => {
 	});
 
 	it("throws on duplicate option values", () => {
-		assert.throws(() => normalizeOptions([{ label: "a", value: "x" }, { label: "b", value: "x" }]), /duplicate/);
+		assert.throws(
+			() =>
+				normalizeOptions([
+					{ label: "a", value: "x" },
+					{ label: "b", value: "x" },
+				]),
+			/duplicate/,
+		);
 
 		// GLM wobble guard (2026-09-26 gradient-descent session): the model
 		// sometimes emits `options` as a JSON-encoded string — 6 of 7 quiz
 		// validation failures in that session. The dock (and grading) coerce
 		// via the same parseOptionsIfString the server's prepareArguments
 		// runs pre-validation.
-		const asString = JSON.stringify([{ label: "Slope", value: "slope" }, { label: "Value", value: "value" }]);
+		const asString = JSON.stringify([
+			{ label: "Slope", value: "slope" },
+			{ label: "Value", value: "value" },
+		]);
 		const coerced = normalizeOptions(asString);
-		assert.deepEqual(coerced, [
-			{ label: "Slope", value: "slope", description: undefined },
-			{ label: "Value", value: "value", description: undefined },
-		], "a JSON-encoded string coerces to the same normalized options");
+		assert.deepEqual(
+			coerced,
+			[
+				{ label: "Slope", value: "slope", description: undefined },
+				{ label: "Value", value: "value", description: undefined },
+			],
+			"a JSON-encoded string coerces to the same normalized options",
+		);
 		// Non-JSON strings pass through and behave like no options (the
 		// server's schema validation reports the honest error instead).
 		assert.deepEqual(normalizeOptions("not json"), []);
 	});
 
-it("quiz options carry NO description field; ask keeps it (owner nuke, 2026-09-26)", () => {
-	// The model used quiz option descriptions to telegraph correctness
-	// ("that's not the gradient") in every quiz of the gradient-descent
-	// session — the field is gone from BOTH quiz schemas; ask (ungraded,
-	// nothing to leak) keeps it.
-	const quizOption = (quizInputBase.properties.options as { items?: { properties?: Record<string, unknown> } })
-		.items!.properties!;
-	assert.ok(!("description" in quizOption), "quiz option schema has no description");
-	const askOption = (askInputSchema.properties.options as { items?: { properties?: Record<string, unknown> } })
-		.items!.properties!;
-	assert.ok("description" in askOption, "ask option schema keeps description");
+	it("quiz options carry NO description field; ask keeps it (owner nuke, 2026-09-26)", () => {
+		// The model used quiz option descriptions to telegraph correctness
+		// ("that's not the gradient") in every quiz of the gradient-descent
+		// session — the field is gone from BOTH quiz schemas; ask (ungraded,
+		// nothing to leak) keeps it.
+		const quizOption = (quizInputBase.properties.options as { items?: { properties?: Record<string, unknown> } }).items!.properties!;
+		assert.ok(!("description" in quizOption), "quiz option schema has no description");
+		const askOption = (askInputSchema.properties.options as { items?: { properties?: Record<string, unknown> } }).items!.properties!;
+		assert.ok("description" in askOption, "ask option schema keeps description");
 	});
 
 	it("handles undefined input", () => {
@@ -237,7 +256,10 @@ describe("shuffleOptions", () => {
 		const input = Array.from({ length: 20 }, (_, i) => ({ label: `o${i}`, value: `o${i}` }));
 		const shuffled = shuffleOptions(input);
 		assert.equal(shuffled.length, input.length);
-		assert.deepEqual([...shuffled].sort((a, b) => Number(a.label.slice(1)) - Number(b.label.slice(1))), input);
+		assert.deepEqual(
+			[...shuffled].sort((a, b) => Number(a.label.slice(1)) - Number(b.label.slice(1))),
+			input,
+		);
 		assert.notEqual(input, shuffled); // a copy
 	});
 
@@ -365,7 +387,11 @@ describe("exact answer membership precedes debris cleanup", () => {
 		for (const [i, key] of keys.entries()) {
 			assert.deepEqual(resolveCorrect(key, options), { indices: [i + 1] }, key);
 		}
-		assert.deepEqual(options.map((o) => o.value), keys, "canonical keys stay distinct and untouched");
+		assert.deepEqual(
+			options.map((o) => o.value),
+			keys,
+			"canonical keys stay distinct and untouched",
+		);
 	});
 
 	it("preserves exact multi-select entries while still healing non-matching copy debris", () => {
@@ -471,7 +497,10 @@ describe("buildAnswer", () => {
 
 	it("ignores unknown option values", () => {
 		const ad = buildAnswer(quizData(), { values: ["mars", "mercury"] });
-		assert.deepEqual(ad.answers.map((a) => a.value), ["mercury"]);
+		assert.deepEqual(
+			ad.answers.map((a) => a.value),
+			["mercury"],
+		);
 	});
 
 	// Confidence (owner, 2026-10-01): the slider's raw probability rides on
@@ -511,7 +540,6 @@ describe("buildAnswer", () => {
 		assert.equal(ad.correct, undefined);
 	});
 });
-
 
 // ─── compactAnswerForModel (the model-visible diet, owner 2026-10-02) ──────
 
@@ -603,7 +631,6 @@ describe("toClientQuestion", () => {
 	});
 });
 
-
 // ─── the dock selection state machine (multi-select Other coexistence) ──
 // The live bug: in a multi-select ask, picking the custom "Other…" row
 // cleared every already-picked option (single-select displacement logic
@@ -685,7 +712,8 @@ describe("buildAnswer / formatAnswerMessage: explain", () => {
 		question: "Why does the Michelson-Morley null result matter?",
 		mode: "text",
 		options: [],
-		committedAnswer: "It ruled out the luminiferous aether — a stationary aether would produce a fringe shift, none was observed — and set up special relativity.",
+		committedAnswer:
+			"It ruled out the luminiferous aether — a stationary aether would produce a fringe shift, none was observed — and set up special relativity.",
 		createdAt: new Date().toISOString(),
 		...overrides,
 	});
@@ -694,7 +722,10 @@ describe("buildAnswer / formatAnswerMessage: explain", () => {
 		const ad = buildAnswer(explainQD(), { text: "Something about light speed being constant?" });
 		assert.equal(ad.correct, undefined, "no client verdict — the model grades in its reply");
 		assert.equal(ad.correctIndices, undefined);
-		assert.equal(ad.committed, "It ruled out the luminiferous aether — a stationary aether would produce a fringe shift, none was observed — and set up special relativity.");
+		assert.equal(
+			ad.committed,
+			"It ruled out the luminiferous aether — a stationary aether would produce a fringe shift, none was observed — and set up special relativity.",
+		);
 		assert.equal(ad.text, "Something about light speed being constant?");
 	});
 
@@ -716,7 +747,6 @@ describe("buildAnswer / formatAnswerMessage: explain", () => {
 		assert.ok(!("committed" in compact));
 		assert.ok(!("questionText" in compact));
 	});
-
 });
 
 // ─── the question's role: predict vs check (owner 2026-10-03) ─────────────
@@ -740,10 +770,7 @@ describe("the quiz role field (predict | check)", () => {
 			false,
 			"a teach quiz without a role is rejected at the boundary",
 		);
-		assert.equal(
-			"nodeId" in (probeQuizInputSchema as { properties: Record<string, unknown> }).properties === false,
-			true,
-		);
+		assert.equal("nodeId" in (probeQuizInputSchema as { properties: Record<string, unknown> }).properties === false, true);
 		assert.equal(
 			"type" in (probeQuizInputSchema as { properties: Record<string, unknown> }).properties,
 			false,
@@ -762,11 +789,7 @@ describe("the quiz role field (predict | check)", () => {
 	it("questionNeedsReveal: checks collapse, predictions never do — both teach tools", () => {
 		assert.equal(questionNeedsReveal("quiz", { type: "check" }, "teach"), true);
 		assert.equal(questionNeedsReveal("quiz", { type: "predict" }, "teach"), false, "predictions arrive OPEN");
-		assert.equal(
-			questionNeedsReveal("quiz", undefined, "teach"),
-			true,
-			"old records (no type) render check-style",
-		);
+		assert.equal(questionNeedsReveal("quiz", undefined, "teach"), true, "old records (no type) render check-style");
 		assert.equal(questionNeedsReveal("quiz", { type: "predict" }, "probe"), false);
 		assert.equal(questionNeedsReveal("quiz", { type: "check" }, "probe"), false);
 		assert.equal(questionNeedsReveal("ask_user_question", {}, "teach"), false);

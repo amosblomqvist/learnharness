@@ -35,8 +35,10 @@ export function visibleFocused(root: HTMLElement): Element | null {
 	if (!win || !el || el === root || !root.contains(el)) return null;
 	if (win.getComputedStyle(el).visibility === "hidden") return null;
 	const rect = el.getBoundingClientRect();
-	let top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, win.innerHeight);
-	let left = Math.max(rect.left, 0), right = Math.min(rect.right, win.innerWidth);
+	let top = Math.max(rect.top, 0),
+		bottom = Math.min(rect.bottom, win.innerHeight);
+	let left = Math.max(rect.left, 0),
+		right = Math.min(rect.right, win.innerWidth);
 	for (let p = el.parentElement; p && top < bottom && left < right; p = p.parentElement) {
 		const { overflowX, overflowY } = win.getComputedStyle(p);
 		if (overflowY && overflowY !== "visible") {
@@ -91,7 +93,8 @@ function firstVisible(section: HTMLElement, top: number, bottom: number): Range 
 		if (!box.height || box.bottom <= top || box.top >= bottom) continue;
 		// Find the first readable line, not the clipped tail of the one
 		// above it. A pixel of slack covers fractional font geometry.
-		let lo = 0, hi = text.length - 1;
+		let lo = 0,
+			hi = text.length - 1;
 		while (lo < hi) {
 			const mid = (lo + hi) >>> 1;
 			range.setStart(text, mid);
@@ -109,8 +112,13 @@ function firstVisible(section: HTMLElement, top: number, bottom: number): Range 
 
 function scrollingAncestor(el: HTMLElement): HTMLElement | null {
 	for (let p = el.parentElement; p; p = p.parentElement) {
-		if (p.matches(SCROLLER) && p.scrollHeight > p.clientHeight && p.clientHeight > 0
-			&& /^(auto|scroll)$/.test(p.ownerDocument.defaultView?.getComputedStyle?.(p).overflowY ?? "")) return p;
+		if (
+			p.matches(SCROLLER) &&
+			p.scrollHeight > p.clientHeight &&
+			p.clientHeight > 0 &&
+			/^(auto|scroll)$/.test(p.ownerDocument.defaultView?.getComputedStyle?.(p).overflowY ?? "")
+		)
+			return p;
 		if (p.hasAttribute("data-dock-viewport")) break;
 	}
 	return null;
@@ -125,10 +133,12 @@ export function captureReadingPosition(question: HTMLElement, options: HTMLEleme
 	const { top, bottom } = view(scroller);
 	if (question.getBoundingClientRect().bottom <= top) {
 		if (!toColumns) return [];
-		const row = options && [...options.querySelectorAll("[data-kbdrow]")].find((el) => {
-			const r = el.getBoundingClientRect();
-			return r.bottom > top && r.top < bottom;
-		});
+		const row =
+			options &&
+			[...options.querySelectorAll("[data-kbdrow]")].find((el) => {
+				const r = el.getBoundingClientRect();
+				return r.bottom > top && r.top < bottom;
+			});
 		return [
 			{ section: question, target: question, edge: "bottom", inset: 8 },
 			...(options && row ? [{ section: options, target: row, edge: "top" as const, inset: 0 }] : []),
@@ -154,13 +164,19 @@ export function restoreReadingPosition(anchors: Anchor[]) {
 /** Remember the last actual scroll position. By the time React learns of a
  *  resize, the browser can already have squeezed the old columns and
  *  adjusted their scroll offsets. Ignore scroll events from that reflow. */
-export function trackReadingPosition(question: HTMLElement, options: () => HTMLElement | null, save: (anchors: Anchor[]) => void): () => void {
+export function trackReadingPosition(
+	question: HTMLElement,
+	options: () => HTMLElement | null,
+	save: (anchors: Anchor[]) => void,
+): () => void {
 	const viewport = question.closest<HTMLElement>("[data-dock-viewport]");
 	if (!viewport) return () => {};
 	const doc = question.ownerDocument;
 	const width = () => `${doc.documentElement.clientWidth}:${question.clientWidth}`;
 	let lastWidth = width();
-	const observer = new ResizeObserver(() => { lastWidth = width(); });
+	const observer = new ResizeObserver(() => {
+		lastWidth = width();
+	});
 	observer.observe(question);
 	const onScroll = (event: Event) => {
 		if (event.target !== viewport && event.target !== question.closest(SCROLLER)) return;
@@ -182,7 +198,11 @@ const INPUT_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
  * — never fight their own scrolling or typing) or `maxMs` passes. Applied
  * once immediately. Returns a cancel.
  */
-export function holdAcrossSwitch(root: HTMLElement, apply: () => void, { maxMs = 600, stableFrames = 3, onStop }: { maxMs?: number; stableFrames?: number; onStop?: () => void } = {}): () => void {
+export function holdAcrossSwitch(
+	root: HTMLElement,
+	apply: () => void,
+	{ maxMs = 600, stableFrames = 3, onStop }: { maxMs?: number; stableFrames?: number; onStop?: () => void } = {},
+): () => void {
 	const doc = root.ownerDocument;
 	const win = doc.defaultView;
 	let frame = 0;

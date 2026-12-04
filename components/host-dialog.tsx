@@ -1,8 +1,16 @@
 "use client";
 
 import {
-	cloneElement, useCallback, useLayoutEffect, useRef, useState,
-	type HTMLAttributes, type ReactElement, type ReactNode, type Ref, type RefObject,
+	cloneElement,
+	useCallback,
+	useLayoutEffect,
+	useRef,
+	useState,
+	type HTMLAttributes,
+	type ReactElement,
+	type ReactNode,
+	type Ref,
+	type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { FocusScope } from "@radix-ui/react-focus-scope";
@@ -10,8 +18,14 @@ import { hideOthers } from "aria-hidden";
 import { RemoveScroll } from "react-remove-scroll";
 import { useBackdropDismiss } from "./backdrop-dismiss";
 import {
-	InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, useInteractionLayers,
-	type CloseOutcome, type CloseReason, type LayerId, type OpeningLease,
+	InteractionLayerOwner,
+	isInteractionElementVisible,
+	useInteractionLayer,
+	useInteractionLayers,
+	type CloseOutcome,
+	type CloseReason,
+	type LayerId,
+	type OpeningLease,
 } from "./interaction-layers";
 
 /** Shared declarative paint ranks, never per-dialog foreground constants. */
@@ -47,8 +61,17 @@ function assignRef(ref: Ref<HTMLElement> | undefined, node: HTMLElement | null) 
 }
 
 function OpenHostDialog({
-	onClose, layerId, ownerId, openingLease, initialFocusRef, headingRef, returnFocusFallback,
-	frame = <div />, backdropProps = {}, children, ...labels
+	onClose,
+	layerId,
+	ownerId,
+	openingLease,
+	initialFocusRef,
+	headingRef,
+	returnFocusFallback,
+	frame = <div />,
+	backdropProps = {},
+	children,
+	...labels
 }: HostDialogProps) {
 	const controller = useInteractionLayers();
 	const boundaryRef = useRef<HTMLDivElement>(null);
@@ -82,8 +105,15 @@ function OpenHostDialog({
 		} else root.focus({ preventScroll: true });
 	}, [controller, initialFocusRef, headingRef]);
 	const layer = useInteractionLayer({
-		id: layerId, kind: "modal", enabled: !!portalTarget,
-		ownerId, rootRef: boundaryRef, portalRef: popupRef, onClose, focusInitial, openingLease,
+		id: layerId,
+		kind: "modal",
+		enabled: !!portalTarget,
+		ownerId,
+		rootRef: boundaryRef,
+		portalRef: popupRef,
+		onClose,
+		focusInitial,
+		openingLease,
 	});
 	const backdropGesture = useBackdropDismiss(() => {
 		if (controller.isLayerEligible(layer.id)) controller.requestClose(layer.id, "backdrop");
@@ -110,55 +140,87 @@ function OpenHostDialog({
 	useLayoutEffect(() => {
 		focusAuthorityRef.current = { active: layer.active, order: layer.order };
 	});
-	useLayoutEffect(() => () => {
-		// The registration cleanup runs first. Deposed parents never acquire
-		// return authority; a newer modal also revokes an old closing ticket.
-		const authority = focusAuthorityRef.current;
-		if (!authority.active || (controller.getActiveModal()?.order ?? 0) > authority.order) return;
-		const generation = controller.getGeneration();
-		const focusRevision = controller.getFocusRevision();
-		const opener = openerRef.current;
-		setTimeout(() => { controller.restoreFocus(opener, generation, focusRevision, openingLease, returnFocusFallback); }, 0);
-	}, [controller, openingLease, returnFocusFallback]);
+	useLayoutEffect(
+		() => () => {
+			// The registration cleanup runs first. Deposed parents never acquire
+			// return authority; a newer modal also revokes an old closing ticket.
+			const authority = focusAuthorityRef.current;
+			if (!authority.active || (controller.getActiveModal()?.order ?? 0) > authority.order) return;
+			const generation = controller.getGeneration();
+			const focusRevision = controller.getFocusRevision();
+			const opener = openerRef.current;
+			setTimeout(() => {
+				controller.restoreFocus(opener, generation, focusRevision, openingLease, returnFocusFallback);
+			}, 0);
+		},
+		[controller, openingLease, returnFocusFallback],
+	);
 
 	const originalRef = frame.props.ref;
-	const frameRef = useCallback((node: HTMLElement | null) => {
-		visualRef.current = node;
-		return assignRef(originalRef, node);
-	}, [originalRef]);
+	const frameRef = useCallback(
+		(node: HTMLElement | null) => {
+			visualRef.current = node;
+			return assignRef(originalRef, node);
+		},
+		[originalRef],
+	);
 	if (!portalTarget || (openingLease && !openingLease.owns())) return null;
-	const visual = cloneElement(frame, {
-		ref: frameRef,
-		// The semantic boundary includes popup portals; the visual frame may
-		// transform/clip freely without changing fixed viewport menu geometry.
-		role: undefined,
-		"aria-modal": undefined,
-	}, children);
+	const visual = cloneElement(
+		frame,
+		{
+			ref: frameRef,
+			// The semantic boundary includes popup portals; the visual frame may
+			// transform/clip freely without changing fixed viewport menu geometry.
+			role: undefined,
+			"aria-modal": undefined,
+		},
+		children,
+	);
 	const gestureKeys = Object.keys(backdropGesture) as (keyof typeof backdropGesture)[];
 	const composedBackdrop = { ...backdropProps };
 	for (const key of gestureKeys) {
 		const caller = backdropProps[key];
 		const shared = backdropGesture[key];
-		Object.assign(composedBackdrop, { [key]: (event: never) => { caller?.(event); shared(event); } });
+		Object.assign(composedBackdrop, {
+			[key]: (event: never) => {
+				caller?.(event);
+				shared(event);
+			},
+		});
 	}
 	return createPortal(
 		<InteractionLayerOwner.Provider value={layer.id}>
 			<RemoveScroll enabled={layer.active} forwardProps>
-				<FocusScope asChild loop={false} trapped={layer.active}
-					onMountAutoFocus={event => { event.preventDefault(); }}
-					onUnmountAutoFocus={event => { event.preventDefault(); }}>
-					<div ref={boundaryRef} role="dialog" tabIndex={-1}
+				<FocusScope
+					asChild
+					loop={false}
+					trapped={layer.active}
+					onMountAutoFocus={(event) => {
+						event.preventDefault();
+					}}
+					onUnmountAutoFocus={(event) => {
+						event.preventDefault();
+					}}
+				>
+					<div
+						ref={boundaryRef}
+						role="dialog"
+						tabIndex={-1}
 						aria-modal={layer.active || undefined}
 						aria-label={labels["aria-label"] ?? frame.props["aria-label"]}
 						aria-labelledby={labels["aria-labelledby"] ?? frame.props["aria-labelledby"]}
 						aria-describedby={labels["aria-describedby"] ?? frame.props["aria-describedby"]}
-						aria-hidden={!layer.active || undefined} inert={!layer.active}
+						aria-hidden={!layer.active || undefined}
+						inert={!layer.active}
 						data-interaction-layer={layer.id}
-						style={{ position: "fixed", inset: 0, zIndex: INTERACTION_LAYER_Z_BASE + layer.order }}>
+						style={{ position: "fixed", inset: 0, zIndex: INTERACTION_LAYER_Z_BASE + layer.order }}
+					>
 						{/* Local stacking contexts keep caller backdrop/frame z-index
 						    classes from covering their owned popup host. Isolation does
 						    not transform, clip or establish a fixed-position container. */}
-						<div style={{ isolation: "isolate" }}><div {...composedBackdrop}>{visual}</div></div>
+						<div style={{ isolation: "isolate" }}>
+							<div {...composedBackdrop}>{visual}</div>
+						</div>
 						<div ref={popupRef} data-interaction-popup-host={layer.id} style={{ isolation: "isolate" }} />
 					</div>
 				</FocusScope>

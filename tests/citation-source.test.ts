@@ -19,10 +19,18 @@ describe("revealPlan", () => {
 
 describe("compact citation reveal", () => {
 	it("uses exactly two quick pulses and no prolonged final hold", () => {
-		assert.deepEqual(citationPulseSteps(false), [[true, 0], [false, 250], [true, 500], [false, 750]]);
+		assert.deepEqual(citationPulseSteps(false), [
+			[true, 0],
+			[false, 250],
+			[true, 500],
+			[false, 750],
+		]);
 	});
 	it("respects reduced motion with one short steady highlight", () => {
-		assert.deepEqual(citationPulseSteps(true), [[true, 0], [false, 750]]);
+		assert.deepEqual(citationPulseSteps(true), [
+			[true, 0],
+			[false, 750],
+		]);
 	});
 });
 

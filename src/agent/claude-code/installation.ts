@@ -7,12 +7,22 @@ import { getClaudeBinary } from "./binary.ts";
 export type ReadClaudeVersion = (binary: string) => Promise<string>;
 
 /** No shell, auth-status command, model call, or credential-file inspection. */
-export const readClaudeVersion: ReadClaudeVersion = (binary) => new Promise((resolve, reject) => {
-	execFile(binary, ["--version"], {
-		cwd: tmpdir(), env: externalCliEnv(), windowsHide: true,
-		timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 4_096,
-	}, (error, stdout) => error ? reject(error) : resolve(stdout));
-});
+export const readClaudeVersion: ReadClaudeVersion = (binary) =>
+	new Promise((resolve, reject) => {
+		execFile(
+			binary,
+			["--version"],
+			{
+				cwd: tmpdir(),
+				env: externalCliEnv(),
+				windowsHide: true,
+				timeout: 5_000,
+				killSignal: "SIGKILL",
+				maxBuffer: 4_096,
+			},
+			(error, stdout) => (error ? reject(error) : resolve(stdout)),
+		);
+	});
 
 export async function inspectClaudeInstallation(
 	findBinary: () => string | null = getClaudeBinary,

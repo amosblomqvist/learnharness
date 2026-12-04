@@ -32,7 +32,11 @@ describe("md-blocks — code", () => {
 	it("inline code passes through with the house inline styling", () => {
 		const html = render("a `term` b");
 		assert.ok(html.includes('data-streamdown="inline-code"'), "inline code keeps the inline-code path");
-		assert.match(html, /a <code class="rounded px-1\.5 py-0\.5 font-mono text-sm text-\(--lh-ink-code\)"[^>]*>term<\/code> b/, "inline semantics, spacing and typography stay intact, in the theme's code ink");
+		assert.match(
+			html,
+			/a <code class="rounded px-1\.5 py-0\.5 font-mono text-sm text-\(--lh-ink-code\)"[^>]*>term<\/code> b/,
+			"inline semantics, spacing and typography stay intact, in the theme's code ink",
+		);
 		assert.ok(!html.includes("bg-muted"), "inline code no longer uses the question-card surface");
 	});
 
@@ -40,11 +44,16 @@ describe("md-blocks — code", () => {
 		const css = readFileSync("app/globals.css", "utf8");
 		const surface = css.match(/\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\]\s*\{([^}]+)\}/)?.[1];
 		assert.ok(surface, "both code paths share one surface rule");
-		assert.deepEqual(surface.trim().split(/;\s*/).filter(Boolean), [
-			"border: 1px solid var(--border)",
-			"background: color-mix(in oklab, var(--background) 86%, black)",
-		], "share the existing block surface, not block layout, padding or radius");
-		assert.match(css, /\[data-streamdown="code-block"\]\s*\{\s*border-radius: 0\.75rem;\s*padding: 0\.375rem;\s*\}/, "block geometry stays block-only and unchanged");
+		assert.deepEqual(
+			surface.trim().split(/;\s*/).filter(Boolean),
+			["border: 1px solid var(--border)", "background: color-mix(in oklab, var(--background) 86%, black)"],
+			"share the existing block surface, not block layout, padding or radius",
+		);
+		assert.match(
+			css,
+			/\[data-streamdown="code-block"\]\s*\{\s*border-radius: 0\.75rem;\s*padding: 0\.375rem;\s*\}/,
+			"block geometry stays block-only and unchanged",
+		);
 	});
 
 	it("code fences delegate to streamdown's CodeBlock with a hover copy corner", () => {
@@ -69,10 +78,7 @@ describe("md-blocks — mermaid", () => {
 		const html = render("```mermaid\ngraph TD\nA --> B\n```");
 		assert.ok(html.includes('data-testid="md-mermaid"'), "the app-owned mermaid block mounts");
 		assert.ok(html.includes("pele-flowchart"), "renders SVG synchronously via Pele");
-		assert.ok(
-			!html.includes('data-streamdown="code-block"'),
-			"mermaid fences must not render as code blocks",
-		);
+		assert.ok(!html.includes('data-streamdown="code-block"'), "mermaid fences must not render as code blocks");
 		assert.ok(!html.includes("graph TD"), "chart source is not leaked as text");
 		// No chat page mounted → no overlay context → no expand button.
 		assert.ok(!html.includes('data-testid="md-mermaid-expand"'), "expand hidden without a session context");
@@ -135,7 +141,9 @@ describe("md-blocks — mermaid", () => {
 		};
 		try {
 			globalThis.document = domDoc as unknown as Document;
-			globalThis.getComputedStyle = ((el: Element) => ({ fontFamily: el === holder ? "Georgia, serif" : "monospace" })) as typeof getComputedStyle;
+			globalThis.getComputedStyle = ((el: Element) => ({
+				fontFamily: el === holder ? "Georgia, serif" : "monospace",
+			})) as typeof getComputedStyle;
 			const font = resolvedChartFont(holder);
 			assert.equal(font, "Georgia, serif", "resolvedChartFont reads the passed holder, not another element");
 			const measured = mathBox('flowchart LR\nA["$$x^2$$"]', font);
@@ -161,14 +169,18 @@ describe("md-blocks — tables", () => {
 		const rule = css.match(/\[data-streamdown="table"\]\s*\{([^}]+)\}/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "");
 		assert.ok(rule);
 		assert.match(rule, /\bwidth:\s*fit-content\s*;/);
-		assert.doesNotMatch(rule, /\b(?:max-width|table-layout|word-break|overflow-wrap|max-height):/,
-			"no new caps, forced layout or word-breaking policy; non-fitting tables keep their scroller");
+		assert.doesNotMatch(
+			rule,
+			/\b(?:max-width|table-layout|word-break|overflow-wrap|max-height):/,
+			"no new caps, forced layout or word-breaking policy; non-fitting tables keep their scroller",
+		);
 		// Actual hugging/wrapping/scroll geometry needs the compiled-CSS browser
 		// check; static rendering alone cannot prove CSS table sizing.
 	});
 
 	it("keeps the real table, scroller and rich cell contents on both message and tool-content paths", () => {
-		const md = "| Topic | Details |\n| --- | --- |\n| `foo_bar` | **Bold** prose that can wrap. |\n| $x^2$ | [Guide](https://example.invalid/guide) |";
+		const md =
+			"| Topic | Details |\n| --- | --- |\n| `foo_bar` | **Bold** prose that can wrap. |\n| $x^2$ | [Guide](https://example.invalid/guide) |";
 		for (const html of [render(md), renderToStaticMarkup(<ToolContentResponse mode="static">{md}</ToolContentResponse>)]) {
 			const { document } = parseHTML(html);
 			const wrapper = document.querySelector('[data-testid="md-table"]')!;
@@ -269,10 +281,7 @@ describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 	});
 
 	it("chartSize reads the viewBox from a rendered svg (fallback for degenerate ones)", () => {
-		assert.deepEqual(
-			chartSize('<svg viewBox="0 0 900 700" xmlns="..."></svg>'),
-			{ w: 900, h: 700 },
-		);
+		assert.deepEqual(chartSize('<svg viewBox="0 0 900 700" xmlns="..."></svg>'), { w: 900, h: 700 });
 		assert.deepEqual(chartSize("<svg></svg>"), { w: 600, h: 400 });
 	});
 });
@@ -359,9 +368,7 @@ describe("parseAlertMarker (pure)", () => {
 
 describe("md-blocks — the restored plain blockquote (owner round, 2026-10-07)", () => {
 	it("a plain quote carries Streamdown's own styling (the override displaced it)", () => {
-		const html = renderToStaticMarkup(
-			<MessageResponse mode="static">{"Before.\n\n> An ordinary quote.\n\nAfter."}</MessageResponse>,
-		);
+		const html = renderToStaticMarkup(<MessageResponse mode="static">{"Before.\n\n> An ordinary quote.\n\nAfter."}</MessageResponse>);
 		assert.ok(html.includes("border-l-4"), "the left border is back");
 		assert.ok(html.includes("text-muted-foreground italic"), "muted italic — the quote register");
 		assert.ok(!html.includes("md-callout"), "a plain quote is not a callout box");

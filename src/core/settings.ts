@@ -94,14 +94,7 @@ export type ModelSlotName = (typeof MODEL_SLOTS)[number];
  *  supportedLevels already reach the client via the catalog). The ordering
  *  has NO other client role: legacy unset records keep the runtime
  *  defaultThinkingLevel fallback at engine build. */
-export const DEFAULT_THINKING_ORDER = [
-	"medium",
-	"low",
-	"high",
-	"minimal",
-	"xhigh",
-	"max",
-] as const satisfies readonly ThinkingLevel[];
+export const DEFAULT_THINKING_ORDER = ["medium", "low", "high", "minimal", "xhigh", "max"] as const satisfies readonly ThinkingLevel[];
 
 /** The machine-readable NOT-CONFIGURED refusal envelope (owner, 2026-09-22):
  *  every per-need gate — the turn gate in chat-handler, a job spawn, a
@@ -284,7 +277,10 @@ export interface CustomProviderSettings {
 
 export function parseModelIds(raw: unknown): string[] {
 	const items = typeof raw === "string" ? raw.split(/[\s,]+/) : Array.isArray(raw) ? raw : [];
-	const ids = items.filter((v): v is string => typeof v === "string").map((v) => v.trim()).filter(Boolean);
+	const ids = items
+		.filter((v): v is string => typeof v === "string")
+		.map((v) => v.trim())
+		.filter(Boolean);
 	return [...new Set(ids)];
 }
 
@@ -306,9 +302,7 @@ export function normalizeBaseUrl(raw: string): string {
 
 /** THE single source of "is the custom endpoint usable?": a non-empty base URL.
  *  Key presence is deliberately excluded (keyless local servers are allowed). */
-export function customProviderUsable(
-	cp: CustomProviderSettings | undefined,
-): cp is CustomProviderSettings & { baseUrl: string } {
+export function customProviderUsable(cp: CustomProviderSettings | undefined): cp is CustomProviderSettings & { baseUrl: string } {
 	return Boolean(cp?.baseUrl);
 }
 
@@ -600,9 +594,10 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
-		expandByDefault: Object.fromEntries(
-			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
-		) as Record<DisclosureKind, boolean>,
+		expandByDefault: Object.fromEntries(DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault])) as Record<
+			DisclosureKind,
+			boolean
+		>,
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
@@ -633,8 +628,7 @@ function sanitizeHexOrNull(value: unknown): string | null {
 	return null;
 }
 
-const boolOrDrop = (value: unknown): boolean | undefined =>
-	typeof value === "boolean" ? value : undefined;
+const boolOrDrop = (value: unknown): boolean | undefined => (typeof value === "boolean" ? value : undefined);
 
 function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
@@ -643,15 +637,7 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	return out;
 }
 
-const THINKING_LEVELS: readonly ThinkingLevel[] = [
-	"off",
-	"minimal",
-	"low",
-	"medium",
-	"high",
-	"xhigh",
-	"max",
-];
+const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -713,10 +699,7 @@ function sanitizeCustomModelOverride(raw: unknown): CustomModelOverride | undefi
 /** THE pins map + THE prune law: well-formed entries only, ids trimmed, and
  *  when `liveIds` is given every entry for a model the endpoint no longer
  *  advertises drops. POST passes the discovered ids, PATCH the stored list. */
-export function sanitizeCustomModelOverrides(
-	raw: unknown,
-	liveIds?: Iterable<string>,
-): Record<string, CustomModelOverride> {
+export function sanitizeCustomModelOverrides(raw: unknown, liveIds?: Iterable<string>): Record<string, CustomModelOverride> {
 	const out: Record<string, CustomModelOverride> = {};
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return out;
 	const live = liveIds ? new Set(liveIds) : undefined;
@@ -734,7 +717,8 @@ export function sanitizeCustomModelOverrides(
  *  true; token counts only as positive ints). Clamp-never-reject. */
 function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSettings {
 	const out: CustomProviderSettings = {};
-	if (typeof raw.credentialBindingId === "string" && /^[a-f0-9]{32}$/.test(raw.credentialBindingId)) out.credentialBindingId = raw.credentialBindingId;
+	if (typeof raw.credentialBindingId === "string" && /^[a-f0-9]{32}$/.test(raw.credentialBindingId))
+		out.credentialBindingId = raw.credentialBindingId;
 	if (raw.authMode === "keyless" || raw.authMode === "apiKey") out.authMode = raw.authMode;
 	if (typeof raw.baseUrl === "string") {
 		const base = normalizeBaseUrl(raw.baseUrl);
@@ -778,7 +762,11 @@ function sanitizeBooleanMap(raw: unknown): Record<string, boolean> | undefined {
 function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	const out: AgentSettings = {};
 	// Invalid disk values drop: absence resolves to 8, never a silent clamp.
-	if (typeof raw.workerRequestConcurrency === "number" && Number.isSafeInteger(raw.workerRequestConcurrency) && raw.workerRequestConcurrency > 0) {
+	if (
+		typeof raw.workerRequestConcurrency === "number" &&
+		Number.isSafeInteger(raw.workerRequestConcurrency) &&
+		raw.workerRequestConcurrency > 0
+	) {
 		out.workerRequestConcurrency = raw.workerRequestConcurrency;
 	}
 	if (raw.models !== null && typeof raw.models === "object" && !Array.isArray(raw.models)) {
@@ -936,16 +924,17 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.dictation !== undefined) {
 		const raw = r.dictation;
-		out.dictation = raw !== null && typeof raw === "object" && !Array.isArray(raw) &&
-			isDictationLanguage((raw as Record<string, unknown>).language)
-			? { language: (raw as DictationSettings).language }
-			: {};
+		out.dictation =
+			raw !== null && typeof raw === "object" && !Array.isArray(raw) && isDictationLanguage((raw as Record<string, unknown>).language)
+				? { language: (raw as DictationSettings).language }
+				: {};
 	}
 	if (r.claudeCode !== undefined) {
 		const raw = r.claudeCode;
-		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
-			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+		out.claudeCode =
+			raw !== null && typeof raw === "object" && !Array.isArray(raw) && typeof (raw as Record<string, unknown>).enabled === "boolean"
+				? { enabled: (raw as { enabled: boolean }).enabled }
+				: {};
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

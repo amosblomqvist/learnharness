@@ -50,8 +50,7 @@ export const placementOf = (state: SourceOrganization, id: string): SourcePlacem
 	Object.hasOwn(state.placements, id) ? state.placements[id] : undefined;
 
 export function folderIsEmpty(state: SourceOrganization, id: string, sourceIds: ReadonlySet<string>): boolean {
-	return !state.folders.some((f) => f.parentId === id)
-		&& ![...sourceIds].some((sourceId) => placementOf(state, sourceId)?.folderId === id);
+	return !state.folders.some((f) => f.parentId === id) && ![...sourceIds].some((sourceId) => placementOf(state, sourceId)?.folderId === id);
 }
 
 /** Also used to validate drops server-side, including stale/crafted clients. */
@@ -69,22 +68,39 @@ export function canMoveFolder(state: SourceOrganization, id: string, parentId: s
 
 /** Reject unsupported/corrupt data rather than overwrite organization on a write. */
 export function parseSourceOrganization(raw: unknown): SourceOrganization {
-	const fail = (): never => { throw new Error("Could not read source organization. Its data is invalid or newer than this app."); };
+	const fail = (): never => {
+		throw new Error("Could not read source organization. Its data is invalid or newer than this app.");
+	};
 	if (!raw || typeof raw !== "object") return fail();
 	const r = raw as Partial<SourceOrganization>;
-	if (r.version !== 1 || !Array.isArray(r.folders) || !r.placements || typeof r.placements !== "object" || Array.isArray(r.placements)) return fail();
+	if (r.version !== 1 || !Array.isArray(r.folders) || !r.placements || typeof r.placements !== "object" || Array.isArray(r.placements))
+		return fail();
 	const ids = new Set<string>();
 	for (const f of r.folders) {
-		if (!f || typeof f.id !== "string" || !f.id || ids.has(f.id) || typeof f.name !== "string" || !f.name.trim()
-			|| (f.parentId !== null && typeof f.parentId !== "string") || typeof f.createdAt !== "string"
-			|| (f.importPath !== undefined && typeof f.importPath !== "string")) return fail();
+		if (
+			!f ||
+			typeof f.id !== "string" ||
+			!f.id ||
+			ids.has(f.id) ||
+			typeof f.name !== "string" ||
+			!f.name.trim() ||
+			(f.parentId !== null && typeof f.parentId !== "string") ||
+			typeof f.createdAt !== "string" ||
+			(f.importPath !== undefined && typeof f.importPath !== "string")
+		)
+			return fail();
 		ids.add(f.id);
 	}
 	const state = r as SourceOrganization;
 	for (const f of state.folders) if (!canMoveFolder(state, f.id, f.parentId)) return fail();
 	for (const p of Object.values(state.placements)) {
-		if (!p || typeof p !== "object" || (p.folderId !== null && !ids.has(p.folderId))
-			|| (p.name !== undefined && (typeof p.name !== "string" || !p.name.trim()))) return fail();
+		if (
+			!p ||
+			typeof p !== "object" ||
+			(p.folderId !== null && !ids.has(p.folderId)) ||
+			(p.name !== undefined && (typeof p.name !== "string" || !p.name.trim()))
+		)
+			return fail();
 	}
 	return state;
 }
@@ -92,25 +108,44 @@ export function parseSourceOrganization(raw: unknown): SourceOrganization {
 export function parseOrganizationAction(raw: unknown): OrganizationAction {
 	if (!raw || typeof raw !== "object") throw new Error("Invalid source organization action.");
 	const r = raw as Record<string, unknown>;
-	const id = () => { if (typeof r.id !== "string" || !r.id) throw new Error("A source or folder ID is required."); return r.id; };
-	const name = () => { if (typeof r.name !== "string" || !r.name.trim()) throw new Error("Name must be a non-empty string."); return r.name.trim(); };
-	const parent = () => { if (r.parentId !== null && typeof r.parentId !== "string") throw new Error("Invalid parent folder."); return r.parentId; };
+	const id = () => {
+		if (typeof r.id !== "string" || !r.id) throw new Error("A source or folder ID is required.");
+		return r.id;
+	};
+	const name = () => {
+		if (typeof r.name !== "string" || !r.name.trim()) throw new Error("Name must be a non-empty string.");
+		return r.name.trim();
+	};
+	const parent = () => {
+		if (r.parentId !== null && typeof r.parentId !== "string") throw new Error("Invalid parent folder.");
+		return r.parentId;
+	};
 	switch (r.action) {
-		case "create-folder": return { action: r.action, name: name(), parentId: parent() };
-		case "rename-folder": case "rename-source": return { action: r.action, id: id(), name: name() };
-		case "delete-folder": return { action: r.action, id: id() };
+		case "create-folder":
+			return { action: r.action, name: name(), parentId: parent() };
+		case "rename-folder":
+		case "rename-source":
+			return { action: r.action, id: id(), name: name() };
+		case "delete-folder":
+			return { action: r.action, id: id() };
 		case "move":
 			if (r.kind !== "source" && r.kind !== "folder") throw new Error("Invalid move kind.");
 			return { action: r.action, id: id(), kind: r.kind, parentId: parent() };
-		default: throw new Error("Unknown source organization action.");
+		default:
+			throw new Error("Unknown source organization action.");
 	}
 }
 
 /** Operation-based updates preserve unrelated edits; no whole-state client writes. */
-export function applyOrganizationAction(state: SourceOrganization, action: Exclude<OrganizationAction, { action: "rename-source" }>,
-	sourceIds: ReadonlySet<string>, newFolder: { id: string; createdAt: string }): SourceOrganization {
+export function applyOrganizationAction(
+	state: SourceOrganization,
+	action: Exclude<OrganizationAction, { action: "rename-source" }>,
+	sourceIds: ReadonlySet<string>,
+	newFolder: { id: string; createdAt: string },
+): SourceOrganization {
 	const next = structuredClone(state);
-	if ("parentId" in action && action.parentId !== null && !next.folders.some((f) => f.id === action.parentId)) throw new Error("Parent folder no longer exists.");
+	if ("parentId" in action && action.parentId !== null && !next.folders.some((f) => f.id === action.parentId))
+		throw new Error("Parent folder no longer exists.");
 	if (action.action === "create-folder") {
 		next.folders.push({ ...newFolder, name: action.name, parentId: action.parentId });
 		return next;
@@ -136,8 +171,12 @@ export function applyOrganizationAction(state: SourceOrganization, action: Exclu
 
 /** Reconstruct only directories needed by eligible files. Associations follow
  * stable folder IDs, not current names/parents; existing placements always win. */
-export function placeImportedSource(state: SourceOrganization, sourceId: string, filePath: string,
-	makeFolder: () => { id: string; createdAt: string }): SourceOrganization {
+export function placeImportedSource(
+	state: SourceOrganization,
+	sourceId: string,
+	filePath: string,
+	makeFolder: () => { id: string; createdAt: string },
+): SourceOrganization {
 	if (placementOf(state, sourceId)) return state;
 	const next = structuredClone(state);
 	const directories = filePath.split("/").slice(0, -1);
@@ -147,7 +186,11 @@ export function placeImportedSource(state: SourceOrganization, sourceId: string,
 	// been moved/deleted; do not recreate now-unused empty ancestors.
 	for (let i = directories.length - 1; i >= 0; i--) {
 		const existing = next.folders.find((f) => f.importPath === directories.slice(0, i + 1).join("/"));
-		if (existing) { parentId = existing.id; start = i + 1; break; }
+		if (existing) {
+			parentId = existing.id;
+			start = i + 1;
+			break;
+		}
 	}
 	for (let i = start; i < directories.length; i++) {
 		const folder: SourceFolder = { ...makeFolder(), name: directories[i]!, parentId, importPath: directories.slice(0, i + 1).join("/") };

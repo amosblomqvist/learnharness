@@ -24,20 +24,40 @@ import { piModels } from "../agent/models.ts";
 import { customProviderAvailable } from "./custom-provider.ts";
 import { chatGPTConnected, chatGPTModel, chatGPTModels, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
-import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
+import {
+	nativeSubscriptionId,
+	nativeSubscriptionConnected,
+	nativeSubscriptionModel,
+	nativeSubscriptionModels,
+	refreshSubscriptionModels,
+} from "../agent/subscription-bridge.ts";
 
 export async function refreshConnectionCatalog(provider?: string): Promise<void> {
 	await Promise.all([
 		// The subscription bridge still trusts only the bundled OpenAI catalog.
-		!provider || provider === "chatgpt" ? refreshChatGPTModels(getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses")) : Promise.resolve(),
+		!provider || provider === "chatgpt"
+			? refreshChatGPTModels(getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses"))
+			: Promise.resolve(),
 		!provider || nativeSubscriptionId(provider) ? refreshSubscriptionModels() : Promise.resolve(),
 	]);
 }
 function connectionModel(provider: string, id: string): Model<Api> | undefined {
 	if (provider === CLAUDE_CODE_PROVIDER && !claudeCodeAvailable()) return undefined;
-	return provider === "chatgpt" ? chatGPTModel(id) : nativeSubscriptionId(provider) ? nativeSubscriptionModel(provider, id) : piModels().getModel(provider, id);
+	return provider === "chatgpt"
+		? chatGPTModel(id)
+		: nativeSubscriptionId(provider)
+			? nativeSubscriptionModel(provider, id)
+			: piModels().getModel(provider, id);
 }
-function connectionProviderIds(): string[] { return [...piModels().getProviders().map((p) => p.id), "chatgpt", ...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId)]; }
+function connectionProviderIds(): string[] {
+	return [
+		...piModels()
+			.getProviders()
+			.map((p) => p.id),
+		"chatgpt",
+		...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId),
+	];
+}
 import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
@@ -78,9 +98,7 @@ export type ModelDto = ModelCatalogEntry;
  * envelope. An unset thinkingLevel resolves from DEFAULT_THINKING_ORDER at
  * engine build (reported as absent here).
  */
-export function catalogDefaultsFor(
-	strong: EffectiveSlot | null,
-): CatalogDefaults | null {
+export function catalogDefaultsFor(strong: EffectiveSlot | null): CatalogDefaults | null {
 	const model = strong ? { provider: strong.provider, id: strong.id } : undefined;
 	if (!model) return null;
 	const level = strong?.thinkingLevel;
@@ -100,9 +118,7 @@ export function catalogDefaults(): CatalogDefaults | null {
  *  settings UI's "Default: <actual pinned model>" caption reads this).
  *  BYOK (owner, 2026-09-22): an empty chain projects to NULL — the caption
  *  honestly shows "not configured", never a phantom default. */
-export function rolePinsFor(
-	models: Record<BackgroundModelRole, EffectiveModelSpec | undefined>,
-): RolePins {
+export function rolePinsFor(models: Record<BackgroundModelRole, EffectiveModelSpec | undefined>): RolePins {
 	const pins = {} as RolePins;
 	for (const role of BACKGROUND_MODEL_ROLES) {
 		const spec = models[role];
@@ -154,23 +170,29 @@ export function catalogProviders(): CatalogProvider[] {
 		id: p.id,
 		envVar: p.envVar,
 		keyPresent: providerKeyPresent(p.id),
-	})).concat([
-		{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected() },
-		{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
-		...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),
-		// The custom endpoint: a row only when usable (base URL set). keyPresent
-		// reflects usability, not key presence (keyless local servers are allowed).
-		...(customProviderUsable(effectiveSettings().customProvider)
-			? [{ id: CUSTOM_PROVIDER.id, envVar: CUSTOM_PROVIDER.envVar, keyPresent: customProviderAvailable() }]
-			: []),
-	]).sort((a, b) => a.id.localeCompare(b.id));
+	}))
+		.concat([
+			{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected() },
+			{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
+			...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),
+			// The custom endpoint: a row only when usable (base URL set). keyPresent
+			// reflects usability, not key presence (keyless local servers are allowed).
+			...(customProviderUsable(effectiveSettings().customProvider)
+				? [{ id: CUSTOM_PROVIDER.id, envVar: CUSTOM_PROVIDER.envVar, keyPresent: customProviderAvailable() }]
+				: []),
+		])
+		.sort((a, b) => a.id.localeCompare(b.id));
 }
 
 /** The providers whose key is present — the picker federates exactly
  *  these (a keyless provider's models are unreachable by design; the
  *  Keys page is the discovery surface, same discipline as search). */
 function keyedProviderIds(): Set<string> {
-	return new Set(catalogProviders().filter((p) => p.keyPresent).map((p) => p.id));
+	return new Set(
+		catalogProviders()
+			.filter((p) => p.keyPresent)
+			.map((p) => p.id),
+	);
 }
 
 /** Project one catalog model to the client DTO. */
@@ -182,12 +204,15 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		reasoning: model.reasoning,
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(model),
-		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
-			input: model.cost.input,
-			output: model.cost.output,
-			cacheRead: model.cost.cacheRead,
-			cacheWrite: model.cost.cacheWrite,
-		},
+		cost:
+			model.provider === CLAUDE_CODE_PROVIDER || model.provider === CUSTOM_PROVIDER.id
+				? null
+				: {
+						input: model.cost.input,
+						output: model.cost.output,
+						cacheRead: model.cost.cacheRead,
+						cacheWrite: model.cost.cacheWrite,
+					},
 		contextWindow: model.provider === CLAUDE_CODE_PROVIDER ? null : model.contextWindow,
 		maxTokens: model.provider === CLAUDE_CODE_PROVIDER ? null : model.maxTokens,
 	};
@@ -237,9 +262,7 @@ export function modelCatalog(): ModelCatalogResponse {
 }
 
 /** One validated outcome for a settings write. */
-export type SettingsValidation =
-	| { ok: true }
-	| { ok: false; error: string; supported?: ThinkingLevel[] };
+export type SettingsValidation = { ok: true } | { ok: false; error: string; supported?: ThinkingLevel[] };
 
 /** Validate a picker write against the catalog (the settings route's gate).
  *  `settings` is replace-whole: absent fields mean "config default".
@@ -284,7 +307,10 @@ export function validateModelsSettings(settings: ModelsSettings, stored?: Models
 	return { ok: true };
 }
 
-function validateSlotSpec(name: ModelSlotName, slot: { model?: { provider: string; id: string }; thinkingLevel?: ThinkingLevel }): SettingsValidation {
+function validateSlotSpec(
+	name: ModelSlotName,
+	slot: { model?: { provider: string; id: string }; thinkingLevel?: ThinkingLevel },
+): SettingsValidation {
 	const providers = connectionProviderIds();
 	if (slot.model) {
 		const { provider, id } = slot.model;

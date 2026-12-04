@@ -11,8 +11,9 @@ export const sourceOrganizationStore: SourceOrganizationStore = {
 	read() {
 		assertGraphFormat();
 		let raw: string;
-		try { raw = fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8"); }
-		catch (error) {
+		try {
+			raw = fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8");
+		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptySourceOrganization();
 			throw error;
 		}

@@ -23,11 +23,7 @@ import { GraphContextCard } from "../components/graph-context-card.tsx";
 import { newGraphContextMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
 import type { ArtifactPartProps } from "../src/core";
-import {
-	newThinkingMessage,
-	PRACTICE_PROBLEM_TOOL,
-	type LhMessage,
-} from "../src/core/native-messages.ts";
+import { newThinkingMessage, PRACTICE_PROBLEM_TOOL, type LhMessage } from "../src/core/native-messages.ts";
 
 const part = (over: Partial<ArtifactPartProps["part"]>): ArtifactPartProps["part"] => ({
 	type: "tool-problem",
@@ -151,27 +147,21 @@ describe("the practice transcript cards", () => {
 		assert.ok(html.includes('data-testid="metadata-toggle"'), "the trigger row");
 		assert.match(html, /Metadata/, "the label (CSS renders it mono-caps)");
 		assert.ok(!html.includes('data-testid="metadata-box"'), "the info box is CLOSED until clicked — no rows in the markup");
-		assert.ok(!html.includes("border-t \"/>"), "no separate divider — the trigger just sits at the bottom");
+		assert.ok(!html.includes('border-t "/>'), "no separate divider — the trigger just sits at the bottom");
 		// The open face (info-box rows at the model solution's 15px) is a
 		// client useState fold — static render cannot click; the rows' data
 		// shape is pinned by the view-join test in practice-record.
 	});
 
 	it("ConcludeCard: no metadata trigger when the calls filled nothing beyond the visible card", () => {
-		const html = renderToStaticMarkup(
-			<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "dismissed" } })} />,
-		);
+		const html = renderToStaticMarkup(<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "dismissed" } })} />);
 		assert.ok(!html.includes("metadata-"), "the dismissal line carries no trigger");
-		const legacy = renderToStaticMarkup(
-			<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "solved" }, reveal: "s" })} />,
-		);
+		const legacy = renderToStaticMarkup(<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "solved" }, reveal: "s" })} />);
 		assert.ok(!legacy.includes("metadata-"), "empty problemInput + bare outcome: nothing to reveal");
 	});
 
 	it("ConcludeCard: the dismissal synthesis is one muted line — no reveal card", () => {
-		const html = renderToStaticMarkup(
-			<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "dismissed" } })} />,
-		);
+		const html = renderToStaticMarkup(<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "dismissed" } })} />);
 		assert.match(html, /Problem dismissed\./);
 		assert.doesNotMatch(html, /The solution/);
 	});
@@ -234,10 +224,15 @@ describe("the practice view projection", () => {
 describe("GraphContextCard", () => {
 	it("collapsed: counts only — the statements stay hidden until expanded", () => {
 		const html = renderToStaticMarkup(
-			<GraphContextCard data={{ propositions: [
-				{ id: "n1", name: "Modus ponens", statement: "If P implies Q and P holds, Q holds." },
-				{ id: "n2", name: "Soundness", statement: "A valid argument from true premises has a true conclusion." },
-			], chains: ["Modus ponens → Soundness"] }} />,
+			<GraphContextCard
+				data={{
+					propositions: [
+						{ id: "n1", name: "Modus ponens", statement: "If P implies Q and P holds, Q holds." },
+						{ id: "n2", name: "Soundness", statement: "A valid argument from true premises has a true conclusion." },
+					],
+					chains: ["Modus ponens → Soundness"],
+				}}
+			/>,
 		);
 		assert.ok(html.includes('data-testid="graph-context-card"'));
 		assert.ok(html.includes("2 propositions"));
@@ -248,17 +243,13 @@ describe("GraphContextCard", () => {
 	});
 
 	it("zero chains: the chain count stays out of the summary", () => {
-		const html = renderToStaticMarkup(
-			<GraphContextCard data={{ propositions: [{ id: "n1", name: "A", statement: "S." }], chains: [] }} />,
-		);
+		const html = renderToStaticMarkup(<GraphContextCard data={{ propositions: [{ id: "n1", name: "A", statement: "S." }], chains: [] }} />);
 		assert.ok(html.includes("1 proposition</span>"));
 		assert.ok(!html.includes("chain"));
 	});
 
 	it("the marker projects to the card's part (projectView fold)", () => {
-		const view = projectView([newGraphContextMessage(
-			[{ id: "n1", name: "A", statement: "S." }], [],
-		) as unknown as LhMessage]);
+		const view = projectView([newGraphContextMessage([{ id: "n1", name: "A", statement: "S." }], []) as unknown as LhMessage]);
 		assert.equal((view[0]!.parts[0] as { type: string }).type, "data-graph-context");
 	});
 });

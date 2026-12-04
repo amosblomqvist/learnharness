@@ -66,9 +66,26 @@ async function mount({ keyed = false, catalogFails = false } = {}) {
 	root = createRoot(host);
 	function Harness() {
 		const [open, setOpen] = React.useState(true);
-		return <SetupDialog open={open} onClose={() => { closed++; setOpen(false); }} onDone={() => { completed++; }} />;
+		return (
+			<SetupDialog
+				open={open}
+				onClose={() => {
+					closed++;
+					setOpen(false);
+				}}
+				onDone={() => {
+					completed++;
+				}}
+			/>
+		);
 	}
-	await act(async () => { root!.render(<InteractionLayersProvider><Harness /></InteractionLayersProvider>); });
+	await act(async () => {
+		root!.render(
+			<InteractionLayersProvider>
+				<Harness />
+			</InteractionLayersProvider>,
+		);
+	});
 }
 
 function element(selector: string): HTMLElement {
@@ -98,7 +115,9 @@ async function escape() {
 }
 
 afterEach(async () => {
-	await act(async () => { root?.unmount(); });
+	await act(async () => {
+		root?.unmount();
+	});
 	root = null;
 	host?.remove();
 	host = null;
@@ -161,7 +180,10 @@ describe("setup polish interactions", () => {
 
 	it("model and thinking dropdowns keep outside-click dismissal and model guidance uses two sentences", async () => {
 		await mount({ keyed: true });
-		assert.equal(element('[data-testid="setup-stage-pickers"] > p').textContent, "Pick the model for each tier. All three are required before chats can start.");
+		assert.equal(
+			element('[data-testid="setup-stage-pickers"] > p').textContent,
+			"Pick the model for each tier. All three are required before chats can start.",
+		);
 		await click(element('[data-testid="setup-trigger-strong"]'));
 		await click(element('[data-testid="setup-dialog"] h2'));
 		assert.equal(document.querySelector('[data-testid="setup-menu-strong"]'), null);
@@ -187,6 +209,8 @@ describe("setup polish interactions", () => {
 
 	it("catalog failure uses the approved two-sentence error", async () => {
 		await mount({ catalogFails: true });
-		assert.ok(element('[data-testid="setup-dialog"]').textContent?.includes("Model catalog could not be loaded. Check the connection and retry."));
+		assert.ok(
+			element('[data-testid="setup-dialog"]').textContent?.includes("Model catalog could not be loaded. Check the connection and retry."),
+		);
 	});
 });

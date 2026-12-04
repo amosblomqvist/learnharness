@@ -1,10 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import {
-	FACTORY_SETTINGS, isDictationLanguage, sanitizeUserSettings,
-	type DictationLanguage, type UserSettings,
-} from "@/src/core";
+import { FACTORY_SETTINGS, isDictationLanguage, sanitizeUserSettings, type DictationLanguage, type UserSettings } from "@/src/core";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 
 const INITIAL = { language: undefined as DictationLanguage | undefined, saving: false, error: null as string | null };
@@ -34,7 +31,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 			try {
 				const res = await request("/api/settings");
 				if (!res.ok) throw new Error();
-				const body = await res.json() as { settings: UserSettings | null };
+				const body = (await res.json()) as { settings: UserSettings | null };
 				if (!("settings" in body)) throw new Error();
 				const record = sanitizeUserSettings(body.settings);
 				if (body.settings !== null && record === null) throw new Error();
@@ -63,11 +60,12 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		writing = Promise.resolve().then(async () => {
 			try {
 				const res = await request("/api/settings/dictation", {
-					method: "PUT", headers: { "Content-Type": "application/json" },
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({ language }),
 				});
 				if (!res.ok) throw new Error();
-				const body = await res.json() as { settings: UserSettings };
+				const body = (await res.json()) as { settings: UserSettings };
 				const confirmed = body.settings?.dictation?.language;
 				if (!isDictationLanguage(confirmed)) throw new Error();
 				needsRead = false;
@@ -96,20 +94,34 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	}
 
 	return {
-		load, save, getLanguage,
+		load,
+		save,
+		getLanguage,
 		getSnapshot: () => snapshot,
 		getServerSnapshot: () => INITIAL,
-		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		subscribe(listener: () => void) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
 	};
 }
 
 let announcingSave = false;
-const store = createDictationLanguageStore((...args) => fetch(...args), () => {
-	// All our readers already received the confirmed PUT response. Keep the
-	// repo's notification contract without depending on a redundant GET.
-	announcingSave = true;
-	try { notifySettingsSaved("dictation"); } finally { announcingSave = false; }
-});
+const store = createDictationLanguageStore(
+	(...args) => fetch(...args),
+	() => {
+		// All our readers already received the confirmed PUT response. Keep the
+		// repo's notification contract without depending on a redundant GET.
+		announcingSave = true;
+		try {
+			notifySettingsSaved("dictation");
+		} finally {
+			announcingSave = false;
+		}
+	},
+);
 let readers = 0;
 let stopSignals: (() => void) | undefined;
 
@@ -123,7 +135,13 @@ function subscribe(listener: () => void) {
 		// and reopening Settings must not add a new network failure point.
 		void store.getLanguage().catch(() => {});
 	}
-	return () => { off(); if (--readers === 0) { stopSignals?.(); stopSignals = undefined; } };
+	return () => {
+		off();
+		if (--readers === 0) {
+			stopSignals?.();
+			stopSignals = undefined;
+		}
+	};
 }
 
 export function useDictationLanguage() {

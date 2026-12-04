@@ -38,25 +38,29 @@ import { Type } from "typebox";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 
 export function activate(ctx: PluginBackendContext) {
-  return ctx.registerProblemType({
-    id: "example",
-    label: "Example problem",
-    contractVersion: 1,
-    tool: {
-      toolName: "example_problem",
-      description: "Pose a practice problem using the example editor.",
-    },
-    problemSchema: Type.Object({ starter: Type.String() }),
-    submissionSchema: Type.String(),
-    validateProblem(context) { return undefined; },
-    validateSubmission(context) { return undefined; },
-    async processSubmission(context) {
-      context.signal.throwIfAborted();
-      // Run plugin-owned checks against context.submission and the saved input.
-      // Return observations, not the host-owned outcome envelope or a verdict.
-      return { observedLength: context.submission.length };
-    },
-  });
+	return ctx.registerProblemType({
+		id: "example",
+		label: "Example problem",
+		contractVersion: 1,
+		tool: {
+			toolName: "example_problem",
+			description: "Pose a practice problem using the example editor.",
+		},
+		problemSchema: Type.Object({ starter: Type.String() }),
+		submissionSchema: Type.String(),
+		validateProblem(context) {
+			return undefined;
+		},
+		validateSubmission(context) {
+			return undefined;
+		},
+		async processSubmission(context) {
+			context.signal.throwIfAborted();
+			// Run plugin-owned checks against context.submission and the saved input.
+			// Return observations, not the host-owned outcome envelope or a verdict.
+			return { observedLength: context.submission.length };
+		},
+	});
 }
 ```
 
@@ -92,9 +96,7 @@ and starts one normal practice continuation. The marker stores separate `submiss
 `thinking`, optional `images`, and optional `processing`:
 
 ```ts
-type PluginProblemProcessingOutcome =
-  | { result: JsonValue }
-  | { error: string };
+type PluginProblemProcessingOutcome = { result: JsonValue } | { error: string };
 ```
 
 `false`, `null`, zero, and empty JSON/string results are valid observations. Ordinary
@@ -122,30 +124,33 @@ with explicit `supportedContractVersions`. It returns an unregister function.
 import type { PluginProblemRenderer } from "learnharness-plugin-api";
 
 const renderer: PluginProblemRenderer<{ starter: string }, string> = {
-  id: "example",
-  supportedContractVersions: [1],
-  mountSubmissionEditor(container, context) {
-    const input = document.createElement("textarea");
-    input.value = context.submission.status === "empty"
-      ? context.input.payload.starter : String(context.submission.value);
-    container.append(input);
-    const publish = () => context.onChange({ status: "ready", value: input.value });
-    input.addEventListener("input", publish);
-    publish();
-    return {
-      update(props) {
-        input.readOnly = !props.active;
-        if (props.submission.status !== "empty") input.value = String(props.submission.value);
-      },
-      focus() { input.focus(); },
-      dispose() { input.removeEventListener("input", publish); },
-    };
-  },
-  mountSubmitted(container, context) {
-    container.textContent = context.submission;
-    // Optional context.processing is observational data; display it as desired.
-    // context.headerContainer ?? container can host a generic ctx.ui.mountBadge.
-  },
+	id: "example",
+	supportedContractVersions: [1],
+	mountSubmissionEditor(container, context) {
+		const input = document.createElement("textarea");
+		input.value = context.submission.status === "empty" ? context.input.payload.starter : String(context.submission.value);
+		container.append(input);
+		const publish = () => context.onChange({ status: "ready", value: input.value });
+		input.addEventListener("input", publish);
+		publish();
+		return {
+			update(props) {
+				input.readOnly = !props.active;
+				if (props.submission.status !== "empty") input.value = String(props.submission.value);
+			},
+			focus() {
+				input.focus();
+			},
+			dispose() {
+				input.removeEventListener("input", publish);
+			},
+		};
+	},
+	mountSubmitted(container, context) {
+		container.textContent = context.submission;
+		// Optional context.processing is observational data; display it as desired.
+		// context.headerContainer ?? container can host a generic ctx.ui.mountBadge.
+	},
 };
 // During frontend activation: ctx.registerProblemRenderer(renderer).
 ```

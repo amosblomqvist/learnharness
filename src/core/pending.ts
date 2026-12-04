@@ -50,13 +50,7 @@ export interface PendingQuestion extends PendingToolCall {
 
 /** Tools that render in the question dock and gate the composer. The
  * probe-phase names join their teach twins; old records keep teach names. */
-export const QUESTION_TOOLS = [
-	"quiz",
-	"probe",
-	"ask_user_question",
-	"explain",
-	"recall",
-] as const;
+export const QUESTION_TOOLS = ["quiz", "probe", "ask_user_question", "explain", "recall"] as const;
 
 /** The tool→kind map (the dock's own fold, named once — the dismissal
  *  path and the dock must never disagree on what a tool is). The probe
@@ -122,8 +116,13 @@ function findPending(messages: UIMessage[], names: readonly string[], authority?
 				const tool = part.type.slice("tool-".length);
 				if (!names.includes(tool)) continue;
 				if (typeof authority === "object") {
-					if (part.toolCallId !== authority.toolCallId || tool !== authority.tool ||
-						part.sourceMessageId !== authority.messageId || part.sourceContentIndex !== authority.contentIndex) continue;
+					if (
+						part.toolCallId !== authority.toolCallId ||
+						tool !== authority.tool ||
+						part.sourceMessageId !== authority.messageId ||
+						part.sourceContentIndex !== authority.contentIndex
+					)
+						continue;
 					return authority;
 				}
 				if (authority === undefined || part.toolCallId === authority) {
@@ -192,5 +191,3 @@ export function streamingToolActivity(messages: UIMessage[]): string | null {
 	}
 	return null;
 }
-
-

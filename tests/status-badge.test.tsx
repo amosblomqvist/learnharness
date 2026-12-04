@@ -82,7 +82,10 @@ function question(kind: QuestionData["kind"] = "quiz"): QuestionData {
 		kind,
 		question: "Which answer?",
 		mode: kind === "explain" ? "text" : "single-select",
-		options: [{ label: "A", value: "a" }, { label: "B", value: "b" }],
+		options: [
+			{ label: "A", value: "a" },
+			{ label: "B", value: "b" },
+		],
 		correctIndices: [1],
 		createdAt: "2026-11-06T00:00:00.000Z",
 	};

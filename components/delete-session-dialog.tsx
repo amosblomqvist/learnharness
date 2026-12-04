@@ -35,8 +35,16 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 
 /** The folder Delete's wording (owner, 2026-11-18): the session dialog's
  *  shape, plural, saying what goes and where notes move. */
-export function folderDeleteCopy(input: { sessions: number; subfolders: number; notes: number; parentName: string | null }): DeleteDialogCopy {
-	const what = [count(input.sessions, "session", "sessions"), ...(input.subfolders ? [count(input.subfolders, "subfolder", "subfolders")] : [])].join(" and ");
+export function folderDeleteCopy(input: {
+	sessions: number;
+	subfolders: number;
+	notes: number;
+	parentName: string | null;
+}): DeleteDialogCopy {
+	const what = [
+		count(input.sessions, "session", "sessions"),
+		...(input.subfolders ? [count(input.subfolders, "subfolder", "subfolders")] : []),
+	].join(" and ");
 	const notes = input.notes
 		? ` ${count(input.notes, "imported notes file", "imported notes files")} inside ${input.notes === 1 ? "moves" : "move"} to ${input.parentName === null ? "the top level" : `“${input.parentName}”`}.`
 		: "";
@@ -132,19 +140,31 @@ export function DeleteSessionDialog({
 
 	if (!chat) return null;
 
-	return <DeleteSessionBody
-				chat={chat}
-				traces={traces}
-				busy={busy}
-				failure={failure}
-				onTraces={(next) => setTraces(next)}
-				onClose={onClose}
-				onRun={() => void run()}
-				renderFrame={(frame) => <HostDialog open frame={frame} onClose={() => {
-					if (busy) return "blocked";
-					onClose(); return "closed";
-				}} backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}>{frame.props.children}</HostDialog>}
-			/>;
+	return (
+		<DeleteSessionBody
+			chat={chat}
+			traces={traces}
+			busy={busy}
+			failure={failure}
+			onTraces={(next) => setTraces(next)}
+			onClose={onClose}
+			onRun={() => void run()}
+			renderFrame={(frame) => (
+				<HostDialog
+					open
+					frame={frame}
+					onClose={() => {
+						if (busy) return "blocked";
+						onClose();
+						return "closed";
+					}}
+					backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
+				>
+					{frame.props.children}
+				</HostDialog>
+			)}
+		/>
+	);
 }
 
 /** The dialog's pure body — exported for SSR pins (the settings-dialog /
@@ -211,11 +231,7 @@ export function DeleteSessionBody({
 				</span>
 			</label>
 			{failure && (
-				<div
-					role="alert"
-					data-testid="delete-failure"
-					className="mt-3 rounded-sm border border-border/60 px-3 py-2 text-xs"
-				>
+				<div role="alert" data-testid="delete-failure" className="mt-3 rounded-sm border border-border/60 px-3 py-2 text-xs">
 					<span className="text-foreground">{failure.error}</span>
 					<button
 						type="button"
@@ -308,18 +324,30 @@ export function DeleteFolderDialog({
 	};
 
 	if (!folder) return null;
-	return <DeleteSessionBody
-				chat={{ id: folder.id, title: folder.name }}
-				copy={folder.copy}
-				traces={traces}
-				busy={busy}
-				failure={failure}
-				onTraces={(next) => setTraces(next)}
-				onClose={onClose}
-				onRun={() => void run()}
-				renderFrame={(frame) => <HostDialog open frame={frame} onClose={() => {
-					if (busy) return "blocked";
-					onClose(); return "closed";
-				}} backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}>{frame.props.children}</HostDialog>}
-			/>;
+	return (
+		<DeleteSessionBody
+			chat={{ id: folder.id, title: folder.name }}
+			copy={folder.copy}
+			traces={traces}
+			busy={busy}
+			failure={failure}
+			onTraces={(next) => setTraces(next)}
+			onClose={onClose}
+			onRun={() => void run()}
+			renderFrame={(frame) => (
+				<HostDialog
+					open
+					frame={frame}
+					onClose={() => {
+						if (busy) return "blocked";
+						onClose();
+						return "closed";
+					}}
+					backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
+				>
+					{frame.props.children}
+				</HostDialog>
+			)}
+		/>
+	);
 }

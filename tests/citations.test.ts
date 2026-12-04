@@ -1,12 +1,29 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	CITATION_MAX_TEXT_LENGTH, citationLabel, citationsToReadableText, collectCitations, createTextSelector,
-	expandCitationsForModel, findCitationText, parseCitationHref, serializeCitation, withCitationComment,
+	CITATION_MAX_TEXT_LENGTH,
+	citationLabel,
+	citationsToReadableText,
+	collectCitations,
+	createTextSelector,
+	expandCitationsForModel,
+	findCitationText,
+	parseCitationHref,
+	serializeCitation,
+	withCitationComment,
 	type TutorCitation,
 } from "../src/core/citations.ts";
 
-const base: TutorCitation = { version: 1, chatId: "chat_1", messageId: "msg_9", text: "the derivatives multiply", start: 4, end: 28, prefix: "and ", suffix: " here" };
+const base: TutorCitation = {
+	version: 1,
+	chatId: "chat_1",
+	messageId: "msg_9",
+	text: "the derivatives multiply",
+	start: 4,
+	end: 28,
+	prefix: "and ",
+	suffix: " here",
+};
 const hrefOf = (link: string) => link.slice(link.indexOf("(") + 1, -1);
 
 describe("citation codec", () => {
@@ -36,7 +53,8 @@ describe("citation codec", () => {
 			good.replace("start=4", "start=40"),
 			good + "#x",
 			good.replace("?text=", "?text=&text="),
-		]) assert.equal(parseCitationHref(bad), null, bad);
+		])
+			assert.equal(parseCitationHref(bad), null, bad);
 	});
 	it("bounds text and context lengths", () => {
 		const long = "x".repeat(CITATION_MAX_TEXT_LENGTH + 1);
@@ -69,7 +87,8 @@ describe("model expansion", () => {
 		assert.match(expandCitationsForModel(serializeCitation(base)), /<tutor_citations>\nThe following excerpts were selected/);
 	});
 	it("shares one id for repeated identical links and numbers distinct ones", () => {
-		const a = serializeCitation(base), b = serializeCitation({ ...base, text: "other", end: 9 });
+		const a = serializeCitation(base),
+			b = serializeCitation({ ...base, text: "other", end: 9 });
 		assert.equal(expandCitationsForModel(`${a}${a} ${b}`).split("\n\n")[0], "[tutor-quote-1][tutor-quote-1] [tutor-quote-2]");
 	});
 	it("keeps instruction-looking text inside the JSON", () => {

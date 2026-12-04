@@ -14,9 +14,17 @@ import { LatexGlyph } from "../components/latex-glyph.tsx";
 import { ProblemCard, ConcludeCard } from "../components/practice-cards.tsx";
 import { MessageResponse, ToolContentResponse } from "../components/ai-elements/message.tsx";
 import {
-	repairMathForDisplay, healOverescapedCommands, restoreMathEscapes,
-	parseQuizInput, parseAskInput, parseExplainInput, activeProblemOf, projectView,
-	toLlmMessages, type LhMessage, type ArtifactPartProps,
+	repairMathForDisplay,
+	healOverescapedCommands,
+	restoreMathEscapes,
+	parseQuizInput,
+	parseAskInput,
+	parseExplainInput,
+	activeProblemOf,
+	projectView,
+	toLlmMessages,
+	type LhMessage,
+	type ArtifactPartProps,
 } from "../src/core/index.ts";
 
 const tex = String.raw`\nabla f(x) \in \mathbb{R}^{m \times n}`;
@@ -28,7 +36,11 @@ const repairedDebris = String.raw`\forall x \in \mathbb{R}`;
 const matrix = "$$\n" + String.raw`\\begin{pmatrix}1 & 2 \\ 3 & 4\\end{pmatrix}` + "\n$$";
 const repairedMatrix = String.raw`\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}`;
 const part = (input: unknown, over: Partial<ArtifactPartProps["part"]> = {}): ArtifactPartProps["part"] => ({
-	type: "tool-problem", state: "input-available", toolCallId: "call_math", input, ...over,
+	type: "tool-problem",
+	state: "input-available",
+	toolCallId: "call_math",
+	input,
+	...over,
 });
 const dock = (input: { statement: string }, expanded = true) => (
 	<PracticeDock problemCallId="call_math" input={input} expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />
@@ -37,7 +49,7 @@ const dock = (input: { statement: string }, expanded = true) => (
 function math(html: string) {
 	const { document } = parseHTML(html);
 	return {
-		annotations: [...document.querySelectorAll('.katex[data-tex]')].map((n) => n.getAttribute('data-tex')),
+		annotations: [...document.querySelectorAll(".katex[data-tex]")].map((n) => n.getAttribute("data-tex")),
 		glyphs: [...document.querySelectorAll(".katex-html")].map((n) => n.textContent).join(""),
 		errors: document.querySelectorAll(".katex-error").length,
 	};
@@ -64,8 +76,15 @@ describe("repairMathForDisplay — the existing composition, unchanged", () => {
 		String.raw`$\\nabla`,
 		"$$A = \\\\begin{pmatrix}\n1 & 2\n\\\\end{pmatrix}$$", // unsupported midline display close.
 	];
-	for (const [index, value] of [...unchanged, doubled, quadrupled, debris, matrix,
-		String.raw`\(\\nabla\)`, "\\[\n\\\\nabla\n\\]"].entries()) {
+	for (const [index, value] of [
+		...unchanged,
+		doubled,
+		quadrupled,
+		debris,
+		matrix,
+		String.raw`\(\\nabla\)`,
+		"\\[\n\\\\nabla\n\\]",
+	].entries()) {
 		it(`matches the old composition byte-for-byte (${index})`, () => {
 			assert.equal(repairMathForDisplay(value), healOverescapedCommands(restoreMathEscapes(value)));
 		});
@@ -91,7 +110,14 @@ describe("upgraded KaTeX rendering on real question and practice surfaces", () =
 			for (const raw of [`$${formula}$`, `\\(${formula}\\)`, `$$\n${formula}\n$$`, `\\[\n${formula}\n\\]`]) {
 				for (const element of [
 					<MessageResponse mode="static">{raw}</MessageResponse>,
-					<QuestionDock toolName="ask_user_question" toolCallId="security_question" input={{ question: raw }} expanded onExpand={() => {}} onSubmit={() => {}} />,
+					<QuestionDock
+						toolName="ask_user_question"
+						toolCallId="security_question"
+						input={{ question: raw }}
+						expanded
+						onExpand={() => {}}
+						onSubmit={() => {}}
+					/>,
 					dock({ statement: raw }),
 				]) {
 					const html = renderToStaticMarkup(element);
@@ -100,14 +126,28 @@ describe("upgraded KaTeX rendering on real question and practice surfaces", () =
 					assert.ok(document.querySelector(".katex-base .katex-strut"), "matching 0.18 internal layout classes");
 					if (name === "fraction and root") assert.ok(document.querySelector(".mfrac .sqrt"));
 					if (name === "accents") assert.ok(document.querySelectorAll(".katex-accent").length >= 2);
-					if (name.endsWith("rows")) assert.ok(document.querySelectorAll(".mtable .mtr").length >= 2 || document.querySelectorAll(".mtable .vlist > span").length >= 2, "two real rows, not repaired-away slashes");
+					if (name.endsWith("rows"))
+						assert.ok(
+							document.querySelectorAll(".mtable .mtr").length >= 2 || document.querySelectorAll(".mtable .vlist > span").length >= 2,
+							"two real rows, not repaired-away slashes",
+						);
 				}
 			}
 		});
 	}
 	it("preserves escaped currency and code on both dock surfaces", () => {
 		const raw = "Costs \\$5 and \\$10. `" + clean + "`\n\n```text\n" + doubled + "\n```";
-		for (const element of [dock({ statement: raw }), <QuestionDock toolName="ask_user_question" toolCallId="security_code" input={{ question: raw }} expanded onExpand={() => {}} onSubmit={() => {}} />]) {
+		for (const element of [
+			dock({ statement: raw }),
+			<QuestionDock
+				toolName="ask_user_question"
+				toolCallId="security_code"
+				input={{ question: raw }}
+				expanded
+				onExpand={() => {}}
+				onSubmit={() => {}}
+			/>,
+		]) {
 			const html = renderToStaticMarkup(element);
 			assert.deepEqual(math(html).annotations, []);
 			assert.ok(parseHTML(html).document.firstElementChild?.textContent?.includes("$5 and $10"));
@@ -115,7 +155,11 @@ describe("upgraded KaTeX rendering on real question and practice surfaces", () =
 		}
 	});
 	it("renders direct LatexGlyph connectors through the upgraded root", () => {
-		for (const [command, glyph] of [[String.raw`\Rightarrow`, "⇒"], [String.raw`\land`, "∧"], [String.raw`\neg`, "¬"]]) {
+		for (const [command, glyph] of [
+			[String.raw`\Rightarrow`, "⇒"],
+			[String.raw`\land`, "∧"],
+			[String.raw`\neg`, "¬"],
+		]) {
 			const html = renderToStaticMarkup(<LatexGlyph cmd={command!} />);
 			const { document } = parseHTML(html);
 			assert.equal(document.querySelectorAll(".katex-error").length, 0);
@@ -142,10 +186,12 @@ describe("practice display surfaces", () => {
 				assertMath(html, [expected], [...glyphs]);
 				assert.ok(!html.includes("HIDDEN COMMITMENT"));
 			}
-			assertMath(renderToStaticMarkup(<ConcludeCard part={part(conclusion, { type: "tool-conclude", reveal: raw })} />),
-				[expected, expected], [...glyphs]);
-			assertMath(renderToStaticMarkup(<ConcludeCard part={part({ outcome: "solved", solutionReveal: raw })} />),
-				[expected], [...glyphs]);
+			assertMath(
+				renderToStaticMarkup(<ConcludeCard part={part(conclusion, { type: "tool-conclude", reveal: raw })} />),
+				[expected, expected],
+				[...glyphs],
+			);
+			assertMath(renderToStaticMarkup(<ConcludeCard part={part({ outcome: "solved", solutionReveal: raw })} />), [expected], [...glyphs]);
 			assert.equal(JSON.stringify({ input, conclusion }), before);
 		});
 	}
@@ -153,15 +199,23 @@ describe("practice display surfaces", () => {
 	it("keeps a boundary-converted numeric statement raw and preserves prior dock passthrough", () => {
 		const raw = { statement: 17, mode: "recall", modelSolution: "Committed solution." };
 		const call = { type: "toolCall", id: "numeric_problem", name: "problem", arguments: raw };
-		const validated = validateToolArguments(
-			{ name: "problem", parameters: problemInputObject } as never,
-			call as never,
-		) as { statement: unknown };
+		const validated = validateToolArguments({ name: "problem", parameters: problemInputObject } as never, call as never) as {
+			statement: unknown;
+		};
 		assert.equal(validated.statement, "17", "the actual tool boundary converts its cloned arguments");
 		assert.equal(raw.statement, 17, "saved arguments retain the number");
 		const messages = [
 			{ id: "numeric_pose", role: "assistant", content: [call], timestamp: 1 },
-			{ id: "numeric_ack", role: "toolResult", toolCallId: call.id, toolName: "problem", content: [{ type: "text", text: "Problem posed" }], details: null, isError: false, timestamp: 2 },
+			{
+				id: "numeric_ack",
+				role: "toolResult",
+				toolCallId: call.id,
+				toolName: "problem",
+				content: [{ type: "text", text: "Problem posed" }],
+				details: null,
+				isError: false,
+				timestamp: 2,
+			},
 		] as unknown as LhMessage[];
 		const before = structuredClone(messages);
 		const active = activeProblemOf(messages);
@@ -170,11 +224,15 @@ describe("practice display surfaces", () => {
 		// Mirror the existing runtime cast at the Chat -> PracticeDock seam.
 		const input = active.input as { statement: string };
 		let expanded = "";
-		assert.doesNotThrow(() => { expanded = renderToStaticMarkup(dock(input)); });
+		assert.doesNotThrow(() => {
+			expanded = renderToStaticMarkup(dock(input));
+		});
 		const { document } = parseHTML(expanded);
-		assert.equal(document.querySelector(".lh-prose")!.innerHTML,
+		assert.equal(
+			document.querySelector(".lh-prose")!.innerHTML,
 			parseHTML(renderToStaticMarkup(<MessageResponse>{input.statement}</MessageResponse>)).document.firstElementChild!.outerHTML,
-			"non-string values pass through exactly as before, without string coercion or a new fallback");
+			"non-string values pass through exactly as before, without string coercion or a new fallback",
+		);
 		const collapsed = renderToStaticMarkup(dock(input, false));
 		assert.match(collapsed, /data-testid="practice-dock-bar"/);
 		assert.equal(parseHTML(collapsed).document.querySelector("span.truncate")!.textContent, "17");
@@ -185,8 +243,11 @@ describe("practice display surfaces", () => {
 
 	it("preserves code spans/fences across every repaired display surface", () => {
 		const raw = "`" + doubled + "`\n\n```text\n" + doubled + "\n```";
-		for (const element of [dock({ statement: raw }), <ProblemCard part={part({ statement: raw })} />,
-			<ConcludeCard part={part({ outcome: "solved", verdict: raw }, { reveal: raw })} />]) {
+		for (const element of [
+			dock({ statement: raw }),
+			<ProblemCard part={part({ statement: raw })} />,
+			<ConcludeCard part={part({ outcome: "solved", verdict: raw }, { reveal: raw })} />,
+		]) {
 			const html = renderToStaticMarkup(element);
 			assert.deepEqual(math(html).annotations, []);
 			const { document } = parseHTML(html);
@@ -225,11 +286,35 @@ describe("practice display surfaces", () => {
 		const input = { statement: doubled, modelSolution: `COMMITTED ${quadrupled}` };
 		const messages = [
 			{ ...stamps, id: "a1", role: "assistant", content: [{ type: "toolCall", id: "p1", name: "problem", arguments: input }] },
-			{ id: "r1", role: "toolResult", toolCallId: "p1", toolName: "problem", content: [{ type: "text", text: "Problem posed" }], details: null, isError: false, timestamp: 2 },
+			{
+				id: "r1",
+				role: "toolResult",
+				toolCallId: "p1",
+				toolName: "problem",
+				content: [{ type: "text", text: "Problem posed" }],
+				details: null,
+				isError: false,
+				timestamp: 2,
+			},
 		] as unknown as LhMessage[];
-		const concluded = [...messages,
-			{ ...stamps, id: "a2", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "conclude", arguments: { outcome: "solved", verdict: doubled } }] },
-			{ id: "r2", role: "toolResult", toolCallId: "c1", toolName: "conclude", content: [{ type: "text", text: "Problem concluded" }], details: null, isError: false, timestamp: 3 },
+		const concluded = [
+			...messages,
+			{
+				...stamps,
+				id: "a2",
+				role: "assistant",
+				content: [{ type: "toolCall", id: "c1", name: "conclude", arguments: { outcome: "solved", verdict: doubled } }],
+			},
+			{
+				id: "r2",
+				role: "toolResult",
+				toolCallId: "c1",
+				toolName: "conclude",
+				content: [{ type: "text", text: "Problem concluded" }],
+				details: null,
+				isError: false,
+				timestamp: 3,
+			},
 		] as unknown as LhMessage[];
 		const before = structuredClone(concluded);
 		const history = structuredClone(toLlmMessages(concluded));
@@ -240,10 +325,14 @@ describe("practice display surfaces", () => {
 		const statementHtml = renderToStaticMarkup(<ProblemCard part={{ ...problem, state: problem.state, toolCallId: problem.toolCallId }} />);
 		assertMath(statementHtml);
 		assert.ok(!statementHtml.includes("COMMITTED"));
-		const conclusion = projectView(concluded).flatMap((m) => m.parts).find((p) => p.type === "tool-conclude")!;
+		const conclusion = projectView(concluded)
+			.flatMap((m) => m.parts)
+			.find((p) => p.type === "tool-conclude")!;
 		assert.ok(conclusion.state && conclusion.toolCallId);
 		assert.equal(conclusion.reveal, input.modelSolution);
-		const revealHtml = renderToStaticMarkup(<ConcludeCard part={{ ...conclusion, state: conclusion.state, toolCallId: conclusion.toolCallId }} />);
+		const revealHtml = renderToStaticMarkup(
+			<ConcludeCard part={{ ...conclusion, state: conclusion.state, toolCallId: conclusion.toolCallId }} />,
+		);
 		assert.ok(revealHtml.includes("COMMITTED"));
 		assertMath(revealHtml, [tex, tex]);
 		assert.deepEqual(concluded, before);

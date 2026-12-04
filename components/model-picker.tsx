@@ -21,7 +21,7 @@ import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/t
  * denominator: the stats bar uses that session's actual CLI report instead.
  * Missing limits always render usage-only, without a hardcoded fallback. */
 export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Map<string, number> {
-	return new Map(catalog.models.flatMap((m) => m.contextWindow === null ? [] : [[`${m.provider}:${m.id}`, m.contextWindow] as const]));
+	return new Map(catalog.models.flatMap((m) => (m.contextWindow === null ? [] : [[`${m.provider}:${m.id}`, m.contextWindow] as const])));
 }
 
 /**
@@ -61,7 +61,10 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const readRecord = useCallback(() => {
 		if (chatId) {
 			fetch(`/api/chats/${chatId}`)
-				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings }>; })
+				.then((r) => {
+					if (!r.ok) throw new Error(`session read failed: ${r.status}`);
+					return r.json() as Promise<{ settings?: ChatSettings }>;
+				})
 				.then((body) => setSession({ settings: body.settings }))
 				.catch(() => {
 					/* same read-only posture as a models-section failure */
@@ -93,10 +96,12 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// the strong slot itself.
 	const strong = models?.strong;
 	const override: ChatSettings | undefined = chatId
-		? session ? {
-				model: session.settings?.model ?? strong?.model,
-				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
-			} : undefined
+		? session
+			? {
+					model: session.settings?.model ?? strong?.model,
+					thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
+				}
+			: undefined
 		: strong;
 	const effectiveId = override?.model?.id;
 	const effectiveProvider = override?.model?.provider;
@@ -104,9 +109,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		onModelChange?.(effectiveProvider && effectiveId ? `${effectiveProvider}:${effectiveId}` : undefined);
 	}, [effectiveProvider, effectiveId, onModelChange]);
 	const storedLevel = override?.thinkingLevel;
-	const entry = catalog?.models.find(
-		(m) => m.id === effectiveId && m.provider === effectiveProvider,
-	);
+	const entry = catalog?.models.find((m) => m.id === effectiveId && m.provider === effectiveProvider);
 	const levels = entry?.supportedLevels ?? [];
 	// Legacy display (chunk 2 item 4, owner): a record with a model but no
 	// stored level shows the RESOLVED level — the ordering's first supported
@@ -126,7 +129,12 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		if (open === null) return;
 		const onPointerDown = (e: PointerEvent) => {
 			const popup = interactions.getTopLayer();
-			if (popup?.kind !== "popup" || !containerRef.current?.contains(popup.anchorRef?.current ?? null) || !interactions.isElementEligible(popup.rootRef.current)) return;
+			if (
+				popup?.kind !== "popup" ||
+				!containerRef.current?.contains(popup.anchorRef?.current ?? null) ||
+				!interactions.isElementEligible(popup.rootRef.current)
+			)
+				return;
 			const t = e.target as Element;
 			if (t instanceof Element && t.closest("[data-lh-menu]")) return;
 			if (containerRef.current && !containerRef.current.contains(t)) {
@@ -142,35 +150,30 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// One write seam: composeSlotModel preserves the cheap/vision siblings
 	// (replace-whole-section discipline) and the per-field independence of
 	// model + thinkingLevel within the strong slot.
-	const save = useCallback(
-		async (next: ModelsSettings) => {
-			setError(null);
-			try {
-				const res = await fetch("/api/settings/models", {
-					method: "PUT",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(next),
-				});
-				if (!res.ok) {
-					const body = (await res.json().catch(() => ({}))) as { error?: string };
-					setError(body.error ?? `settings rejected (${res.status})`);
-					return;
-				}
-				// Server truth, never the request body (fix wave): a pick
-				// that rides an unsupported level lands CLAMPED in the record
-				// — the pill must show the stored value in this interaction.
-				const stored = (
-					(await res.json().catch(() => null)) as { settings?: UserSettings } | null
-				)?.settings?.models;
-				setModels(stored ?? next);
-				setOpen(null);
-				notifySettingsSaved("models");
-			} catch {
-				setError("Could not reach the server — try again.");
+	const save = useCallback(async (next: ModelsSettings) => {
+		setError(null);
+		try {
+			const res = await fetch("/api/settings/models", {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(next),
+			});
+			if (!res.ok) {
+				const body = (await res.json().catch(() => ({}))) as { error?: string };
+				setError(body.error ?? `settings rejected (${res.status})`);
+				return;
 			}
-		},
-		[],
-	);
+			// Server truth, never the request body (fix wave): a pick
+			// that rides an unsupported level lands CLAMPED in the record
+			// — the pill must show the stored value in this interaction.
+			const stored = ((await res.json().catch(() => null)) as { settings?: UserSettings } | null)?.settings?.models;
+			setModels(stored ?? next);
+			setOpen(null);
+			notifySettingsSaved("models");
+		} catch {
+			setError("Could not reach the server — try again.");
+		}
+	}, []);
 
 	// The session write seam (chat mode): PUT the per-chat settings route
 	// — validated + level-clamped server-side; the response is the stored
@@ -277,11 +280,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				action="open-model-picker"
 				side="bottom"
 			>
-				<ModelPickerPill
-					data-testid="stats-model"
-					onClick={() => openMenu("model")}
-					aria-expanded={open === "model"}
-				>{effectiveId ? prettyModel(effectiveId) : "—"}</ModelPickerPill>
+				<ModelPickerPill data-testid="stats-model" onClick={() => openMenu("model")} aria-expanded={open === "model"}>
+					{effectiveId ? prettyModel(effectiveId) : "—"}
+				</ModelPickerPill>
 			</Hint>
 			<Hint
 				// "Thinking" + its real shortcut via the registry (owner interlude
@@ -298,7 +299,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						openMenu("thinking");
 					}}
 					aria-expanded={open === "thinking"}
-				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
+				>
+					{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}
+				</ModelPickerPill>
 			</Hint>
 
 			{/* The shared dropdown body (extracted 2026-09-20): the agent
@@ -307,7 +310,11 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 			{open === "model" && (
 				<MenuShell
 					anchorRef={containerRef}
-					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
+					testid="model-menu"
+					onClose={() => {
+						setOpen(null);
+						return "closed";
+					}}
 					preferredSide="up"
 					menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
 				>
@@ -331,7 +338,11 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 			{open === "thinking" && (
 				<MenuShell
 					anchorRef={containerRef}
-					testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
+					testid="thinking-menu"
+					onClose={() => {
+						setOpen(null);
+						return "closed";
+					}}
 					preferredSide="up"
 					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 				>

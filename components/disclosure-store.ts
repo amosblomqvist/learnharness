@@ -16,9 +16,7 @@ import { useAppearance } from "@/components/settings/appearance";
 type Listener = (open: boolean) => void;
 
 const keyboardSets: Partial<Record<DisclosureKind, boolean>> = {};
-const listeners = Object.fromEntries(
-	DISCLOSURE_KINDS.map((kind) => [kind, new Set<Listener>()]),
-) as Record<DisclosureKind, Set<Listener>>;
+const listeners = Object.fromEntries(DISCLOSURE_KINDS.map((kind) => [kind, new Set<Listener>()])) as Record<DisclosureKind, Set<Listener>>;
 
 function setAll(kind: DisclosureKind, open: boolean) {
 	for (const listener of listeners[kind]) listener(open);

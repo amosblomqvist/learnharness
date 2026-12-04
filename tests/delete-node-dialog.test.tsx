@@ -43,9 +43,7 @@ describe("EXTRACTION_RETRY_LINE (the 409 phrasing, owner-locked)", () => {
 describe("DeleteNodeDialog (thin SSR)", () => {
 	it("null and empty nodes both render nothing — closed either way", () => {
 		for (const nodes of [null, []] as ({ id: string; name: string }[] | null)[]) {
-			const html = renderToStaticMarkup(
-				createElement(DeleteNodeDialog, { nodes, onClose: () => {}, onDeleted: () => {} }),
-			);
+			const html = renderToStaticMarkup(createElement(DeleteNodeDialog, { nodes, onClose: () => {}, onDeleted: () => {} }));
 			assert.equal(html, "");
 		}
 	});

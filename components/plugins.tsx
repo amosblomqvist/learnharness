@@ -8,10 +8,22 @@ import { PluginFrontendManager, type PluginHost, type PluginMount, type PluginSn
 import { createPluginUiStore, PluginUiHost } from "@/components/plugin-ui-host";
 import { BUILTIN_MERMAID_LANGUAGE, reservedToolRendererNames } from "@/components/plugin-renderers";
 
-const EMPTY: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: true, refreshing: false };
+const EMPTY: PluginSnapshot = {
+	plugins: [],
+	codeBlocks: [],
+	toolRenderers: [],
+	directory: "",
+	conflicts: [],
+	loading: true,
+	refreshing: false,
+};
 const emptySubscribe = () => () => {};
 const emptySnapshot = () => EMPTY;
-const PluginsContext = createContext<{ manager: PluginFrontendManager | null; snapshot: PluginSnapshot; uiStore: ReturnType<typeof createPluginUiStore> | null }>({ manager: null, snapshot: EMPTY, uiStore: null });
+const PluginsContext = createContext<{
+	manager: PluginFrontendManager | null;
+	snapshot: PluginSnapshot;
+	uiStore: ReturnType<typeof createPluginUiStore> | null;
+}>({ manager: null, snapshot: EMPTY, uiStore: null });
 
 /** A deferred last-release makes React StrictMode's setup/cleanup/setup one
  * activation lifetime, while a genuine provider teardown still disposes. */
@@ -22,17 +34,26 @@ export function createPluginWindowOwner(host: PluginHost) {
 	let generation = 0;
 	let disposed = false;
 	return {
-		manager, uiStore,
-		get disposed() { return disposed; },
+		manager,
+		uiStore,
+		get disposed() {
+			return disposed;
+		},
 		acquire() {
-			leases++; generation++; manager.start();
+			leases++;
+			generation++;
+			manager.start();
 			let released = false;
 			return () => {
 				if (released) return;
-				released = true; leases--;
+				released = true;
+				leases--;
 				const last = ++generation;
 				queueMicrotask(() => {
-					if (leases === 0 && generation === last) { disposed = true; manager.dispose(); }
+					if (leases === 0 && generation === last) {
+						disposed = true;
+						manager.dispose();
+					}
 				});
 			};
 		},
@@ -60,9 +81,15 @@ export async function importPluginModule(url: string): Promise<PluginFrontendMod
 				if (window.__lhImportPlugin) resolve();
 				else reject(new Error("Plugin module loader did not initialize"));
 			};
-			script.onerror = () => { script.remove(); reject(new Error("Plugin module loader could not be loaded")); };
+			script.onerror = () => {
+				script.remove();
+				reject(new Error("Plugin module loader could not be loaded"));
+			};
 			document.head.appendChild(script);
-		}).catch(error => { window.__lhPluginLoader = undefined; throw error; });
+		}).catch((error) => {
+			window.__lhPluginLoader = undefined;
+			throw error;
+		});
 		await window.__lhPluginLoader;
 	}
 	return window.__lhImportPlugin!(url);
@@ -79,15 +106,23 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 	useEffect(() => {
 		if (!window.__lhPluginWindow || window.__lhPluginWindow.disposed) {
 			window.__lhPluginWindow = createPluginWindowOwner({
-				reservedCodeBlockLanguages: [BUILTIN_MERMAID_LANGUAGE], reservedToolNames: reservedToolRendererNames(),
-				fetch: (...args) => fetch(...args), importModule: importPluginModule,
-				pathname: () => window.location.pathname, navigate: path => routerRef.current.push(path),
-				openSettings: pluginId => window.dispatchEvent(new CustomEvent("lh:open-plugin-settings", { detail: pluginId })),
+				reservedCodeBlockLanguages: [BUILTIN_MERMAID_LANGUAGE],
+				reservedToolNames: reservedToolRendererNames(),
+				fetch: (...args) => fetch(...args),
+				importModule: importPluginModule,
+				pathname: () => window.location.pathname,
+				navigate: (path) => routerRef.current.push(path),
+				openSettings: (pluginId) => window.dispatchEvent(new CustomEvent("lh:open-plugin-settings", { detail: pluginId })),
 				style: (url, onError) => {
 					const link = document.createElement("link");
-					link.rel = "stylesheet"; link.href = url; link.onerror = onError;
+					link.rel = "stylesheet";
+					link.href = url;
+					link.onerror = onError;
 					document.head.appendChild(link);
-					return () => { link.onerror = null; link.remove(); };
+					return () => {
+						link.onerror = null;
+						link.remove();
+					};
 				},
 			});
 		}
@@ -98,12 +133,16 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 	}, []);
 	useEffect(() => {
 		if (!manager) return;
-		const offs = SERVER_EVENT_TYPES.map(type => hub.subscribe(type, payload => {
-			if (type === "plugin-message") manager.notify(payload as Parameters<typeof manager.notify>[0]);
-			else manager.appEvent({ type, ...payload } as ServerEvent);
-		}));
+		const offs = SERVER_EVENT_TYPES.map((type) =>
+			hub.subscribe(type, (payload) => {
+				if (type === "plugin-message") manager.notify(payload as Parameters<typeof manager.notify>[0]);
+				else manager.appEvent({ type, ...payload } as ServerEvent);
+			}),
+		);
 		offs.push(hub.onResync(() => manager.resync()));
-		return () => { for (const off of offs) off(); };
+		return () => {
+			for (const off of offs) off();
+		};
 	}, [hub, manager]);
 	const snapshot = useSyncExternalStore(manager?.subscribe ?? emptySubscribe, manager?.getSnapshot ?? emptySnapshot, emptySnapshot);
 	return <PluginsContext.Provider value={{ manager, snapshot, uiStore }}>{children}</PluginsContext.Provider>;
@@ -111,7 +150,9 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 
 /** Missing-provider fallback is intentional: existing sidebar render tests and
  * independent shells don't need plugin infrastructure to render. */
-export function usePlugins() { return useContext(PluginsContext); }
+export function usePlugins() {
+	return useContext(PluginsContext);
+}
 
 /** Render inside SettingsDialogProvider: host widgets keep the real app contexts. */
 export function PluginWidgets() {
@@ -130,8 +171,14 @@ export function PluginMountPoint({ pluginId, mount, label }: { pluginId: string;
 		if (!manager || !container.current) return;
 		return manager.mount(pluginId, mount, container.current, setError);
 	}, [manager, pluginId, mount]);
-	return <>
-		{error && <p role="alert" className="px-3 py-2 text-xs text-destructive">{label}: {error}</p>}
-		<div ref={container} aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col" />
-	</>;
+	return (
+		<>
+			{error && (
+				<p role="alert" className="px-3 py-2 text-xs text-destructive">
+					{label}: {error}
+				</p>
+			)}
+			<div ref={container} aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col" />
+		</>
+	);
 }

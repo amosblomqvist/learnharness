@@ -14,11 +14,7 @@ import { afterEach, describe, it } from "node:test";
 const realWindow = (globalThis as { window?: unknown }).window;
 (globalThis as { window: unknown }).window = new EventTarget();
 
-const {
-	SETTINGS_SAVED_EVENT,
-	notifySettingsSaved,
-	onSettingsSaved,
-} = await import("../components/settings-signal.ts");
+const { SETTINGS_SAVED_EVENT, notifySettingsSaved, onSettingsSaved } = await import("../components/settings-signal.ts");
 
 afterEach(() => {
 	(globalThis as { window: unknown }).window = realWindow ?? new EventTarget();
@@ -58,9 +54,7 @@ describe("settings-signal — the seam's contract", () => {
 		const got: string[] = [];
 		const off = onSettingsSaved((section) => got.push(section));
 		// e.g. some other dispatch path that forgot the detail payload
-		globalThis.window.dispatchEvent(
-			new CustomEvent(SETTINGS_SAVED_EVENT, { detail: undefined }),
-		);
+		globalThis.window.dispatchEvent(new CustomEvent(SETTINGS_SAVED_EVENT, { detail: undefined }));
 		assert.deepEqual(got, []);
 		off();
 	});

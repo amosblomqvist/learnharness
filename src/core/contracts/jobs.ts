@@ -108,7 +108,11 @@ export function piUsageToStep(usage: {
 	return {
 		inputTokens: usage.input,
 		outputTokens: usage.output,
-		inputTokenDetails: { cacheReadTokens: usage.cacheRead, cacheWriteTokens: usage.cacheWrite, cacheWrite1hTokens: usage.cacheWrite1h ?? 0 },
+		inputTokenDetails: {
+			cacheReadTokens: usage.cacheRead,
+			cacheWriteTokens: usage.cacheWrite,
+			cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
+		},
 		outputTokenDetails: usage.reasoning !== undefined ? { reasoningTokens: usage.reasoning } : undefined,
 	};
 }
@@ -117,11 +121,7 @@ export function piUsageToStep(usage: {
  * field neither the total nor the step reported stays undefined; once
  * reported, later unreported calls contribute 0. The `steps` counter is
  * the billing count: one per model call, reported or not. */
-export function accumulateJobUsage(
-	total: JobUsage | undefined,
-	model: string,
-	step: UsageStepLike,
-): JobUsage {
+export function accumulateJobUsage(total: JobUsage | undefined, model: string, step: UsageStepLike): JobUsage {
 	const add = (a: number | undefined, b: number | undefined): number | undefined =>
 		a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
 	const call: CallUsage = {
@@ -139,9 +139,11 @@ export function accumulateJobUsage(
 		cacheReadTokens: add(total?.cacheReadTokens, step.inputTokenDetails?.cacheReadTokens),
 		cacheWriteTokens: add(total?.cacheWriteTokens, step.inputTokenDetails?.cacheWriteTokens),
 		reasoningTokens: add(total?.reasoningTokens, step.outputTokenDetails?.reasoningTokens),
-		cacheWrite1hTokens: ((total?.cacheWriteTokens ?? 0) > 0 && total?.cacheWrite1hTokens === undefined) ||
+		cacheWrite1hTokens:
+			((total?.cacheWriteTokens ?? 0) > 0 && total?.cacheWrite1hTokens === undefined) ||
 			((call.cacheWriteTokens ?? 0) > 0 && call.cacheWrite1hTokens === undefined)
-			? undefined : add(total?.cacheWrite1hTokens, call.cacheWrite1hTokens),
+				? undefined
+				: add(total?.cacheWrite1hTokens, call.cacheWrite1hTokens),
 		steps: (total?.steps ?? 0) + 1,
 		...(!total || total.calls ? { calls: [...(total?.calls ?? []), call] } : {}),
 		lastStep: call,
@@ -335,11 +337,7 @@ export interface SteerDetails extends SubagentResultMeta {
  *  with the target's details updated — no-op (same array) when the message
  *  is missing or not an invertible artifact steer. The silent route's
  *  whole body. */
-export function setSteerUiInverted(
-	messages: readonly LhMessage[],
-	messageId: string,
-	inverted: boolean,
-): LhMessage[] {
+export function setSteerUiInverted(messages: readonly LhMessage[], messageId: string, inverted: boolean): LhMessage[] {
 	return messages.map((m) => {
 		if (m.id !== messageId) return m;
 		const d = (m as LhMarkerMessage).details as Partial<SteerDetails> | undefined;
@@ -352,10 +350,7 @@ export function setSteerUiInverted(
 export type SteerMessage = LhMarkerMessage;
 
 /** Whether a result is the failure shape (html/svg empty, failure brief). */
-export function isSubagentFailure(
-	kind: JobKind,
-	result: JobResult,
-): boolean {
+export function isSubagentFailure(kind: JobKind, result: JobResult): boolean {
 	if (kind === "plugin") return (result as PluginBackgroundResult).outcome.status !== "succeeded";
 	if (kind === "research") {
 		const r = result as ResearchResult;
@@ -409,10 +404,7 @@ function steerText(kind: JobKind, result: JobResult): string {
  * the wake pipeline, and tests). Deterministic id per job makes re-delivery
  * idempotent.
  */
-export function buildSubagentSteer(
-	job: Pick<JobRecord, "id" | "kind" | "toolCallId">,
-	result: JobResult,
-): SteerMessage {
+export function buildSubagentSteer(job: Pick<JobRecord, "id" | "kind" | "toolCallId">, result: JobResult): SteerMessage {
 	return {
 		id: `steer_${job.id}`,
 		role: "custom",
@@ -432,9 +424,7 @@ export function buildSubagentSteer(
 /** Build the abort steer for an aborted job (pure — shared by the
  * abort path in src/server/jobs.ts and tests). Same id space as the result
  * steer (same id space — exactly one delivers). */
-export function buildAbortSteer(
-	job: Pick<JobRecord, "id" | "kind" | "toolCallId">,
-): SteerMessage {
+export function buildAbortSteer(job: Pick<JobRecord, "id" | "kind" | "toolCallId">): SteerMessage {
 	const meta = { jobId: job.id, kind: job.kind, toolCallId: job.toolCallId, aborted: true } as const;
 	return {
 		id: `steer_${job.id}`,
@@ -448,12 +438,12 @@ export function buildAbortSteer(
 }
 
 /** Honest pipeline failure: same deterministic marker id, no invented task result. */
-export function buildJobFailureSteer(
-	job: Pick<JobRecord, "id" | "kind" | "toolCallId">,
-	failure: string,
-): SteerMessage {
+export function buildJobFailureSteer(job: Pick<JobRecord, "id" | "kind" | "toolCallId">, failure: string): SteerMessage {
 	return {
-		id: `steer_${job.id}`, role: "custom", customType: "subagent-abort", display: true,
+		id: `steer_${job.id}`,
+		role: "custom",
+		customType: "subagent-abort",
+		display: true,
 		content: `Background job recovery or delivery failed: ${failure}. No worker outcome can be asserted. Acknowledge the failure and continue without waiting for this result.`,
 		details: { jobId: job.id, kind: job.kind, toolCallId: job.toolCallId, failure },
 		timestamp: Date.now(),
@@ -463,7 +453,8 @@ export function buildJobFailureSteer(
 /** What the teacher reads: one line telling it the result is not coming,
  * how to acknowledge, and that re-dispatching is allowed. */
 function abortText(kind: JobKind): string {
-	if (kind === "plugin") return "The learner aborted the background job before computation completed. Acknowledge it briefly and continue without waiting for a result.";
+	if (kind === "plugin")
+		return "The learner aborted the background job before computation completed. Acknowledge it briefly and continue without waiting for a result.";
 	if (kind === "research")
 		return "Research aborted — the learner aborted the research job, so no brief is coming. Acknowledge it in one line and continue teaching without it (or offer to re-dispatch it).";
 	if (kind === "demo")
@@ -493,4 +484,3 @@ export function buildProbeHandoffSteer(chatId: string): SteerMessage {
 export function steerDelivered(messages: LhMessage[], steerId: string): boolean {
 	return messages.some((m) => m.id === steerId);
 }
-

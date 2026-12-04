@@ -20,7 +20,13 @@ export function ComposerActions({ picker, setup }: { picker?: ReactNode; setup?:
 
 /** Count and Clear stay together if the setup action wraps onto another line.
  * These are node counts, even when a whole chain supplied the selection. */
-export function NodePickerControl({ count, onOpen, onClear, disabled, triggerRef }: {
+export function NodePickerControl({
+	count,
+	onOpen,
+	onClear,
+	disabled,
+	triggerRef,
+}: {
 	count: number;
 	onOpen?: () => void;
 	onClear?: () => void;

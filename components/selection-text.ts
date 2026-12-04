@@ -11,8 +11,41 @@ import { createTextSelector, findCitationText, type TextSelector } from "@/src/c
 
 export const SOURCE_ATTRIBUTE = "data-source-message-id";
 
-const EXCLUDED = "button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript, svg";
-const BLOCKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
+const EXCLUDED =
+	"button, input, textarea, select, [role=button], [contenteditable], [hidden], [aria-hidden=true], script, style, template, noscript, svg";
+const BLOCKS = new Set([
+	"ADDRESS",
+	"ARTICLE",
+	"ASIDE",
+	"BLOCKQUOTE",
+	"DD",
+	"DIV",
+	"DL",
+	"DT",
+	"FIGCAPTION",
+	"FIGURE",
+	"FOOTER",
+	"H1",
+	"H2",
+	"H3",
+	"H4",
+	"H5",
+	"H6",
+	"HEADER",
+	"HR",
+	"LI",
+	"MAIN",
+	"NAV",
+	"OL",
+	"P",
+	"PRE",
+	"SECTION",
+	"TABLE",
+	"TD",
+	"TH",
+	"TR",
+	"UL",
+]);
 const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
 
 /** A run of the message text: a text node, or an atomic formula element. */
@@ -40,7 +73,9 @@ function besideBlock(node: Node): boolean {
 }
 
 export function sourceElements(viewport: ParentNode, messageId: string): Element[] {
-	return Array.from(viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).filter((element) => element.getAttribute(SOURCE_ATTRIBUTE) === messageId);
+	return Array.from(viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).filter(
+		(element) => element.getAttribute(SOURCE_ATTRIBUTE) === messageId,
+	);
 }
 
 export function readSourceText(sources: readonly Element[]): { text: string; chunks: TextChunk[] } {
@@ -71,7 +106,10 @@ export function readSourceText(sources: readonly Element[]): { text: string; chu
 			return;
 		}
 		if (element.matches(EXCLUDED)) return;
-		if (element.tagName === "BR") { pendingBreak = true; return; }
+		if (element.tagName === "BR") {
+			pendingBreak = true;
+			return;
+		}
 		const block = isBlock(element);
 		if (block) pendingBreak = true;
 		for (const child of Array.from(element.childNodes)) walk(child);
@@ -98,7 +136,12 @@ function rawOffset(chunks: readonly TextChunk[], point: BoundaryPoint, side: "st
 }
 
 /** The selector for a selection already tightened to text/formula boundaries. */
-export function selectorFromBoundaries(text: string, chunks: readonly TextChunk[], start: BoundaryPoint, end: BoundaryPoint): TextSelector | null {
+export function selectorFromBoundaries(
+	text: string,
+	chunks: readonly TextChunk[],
+	start: BoundaryPoint,
+	end: BoundaryPoint,
+): TextSelector | null {
 	const rawStart = rawOffset(chunks, start, "start");
 	const rawEnd = rawOffset(chunks, end, "end");
 	if (rawStart === null || rawEnd === null || rawEnd <= rawStart) return null;
@@ -122,7 +165,11 @@ export function rawRangeFor(text: string, selector: TextSelector): { start: numb
 
 /** The DOM point for a raw offset; separators resolve to the next (start)
  *  or previous (end) chunk. Atomic chunks resolve around their element. */
-export function chunkPoint(chunks: readonly TextChunk[], offset: number, side: "start" | "end"): (BoundaryPoint & { atomic?: Node }) | null {
+export function chunkPoint(
+	chunks: readonly TextChunk[],
+	offset: number,
+	side: "start" | "end",
+): (BoundaryPoint & { atomic?: Node }) | null {
 	if (side === "start") {
 		const chunk = chunks.find((c) => offset < c.end);
 		if (!chunk) return null;
@@ -179,13 +226,17 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	const endElement = range.endContainer.nodeType === 1 ? (range.endContainer as Element) : range.endContainer.parentElement;
 	const endSource = endElement?.closest(`[${SOURCE_ATTRIBUTE}]`);
 	if (endSource && endSource.getAttribute(SOURCE_ATTRIBUTE) !== messageId) return null;
-	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
-	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
+	const start: BoundaryPoint =
+		first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
+	const end: BoundaryPoint =
+		last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
 	const selector = selectorFromBoundaries(text, chunks, start, end);
 	if (!selector) return null;
 	const tight = range.cloneRange();
-	if (first.atomic) tight.setStartBefore(first.node); else tight.setStart(start.node, start.offset);
-	if (last.atomic) tight.setEndAfter(last.node); else tight.setEnd(end.node, end.offset);
+	if (first.atomic) tight.setStartBefore(first.node);
+	else tight.setStart(start.node, start.offset);
+	if (last.atomic) tight.setEndAfter(last.node);
+	else tight.setEnd(end.node, end.offset);
 	return { messageId, range: tight, selector };
 }
 
@@ -200,7 +251,9 @@ export function resolveCitationRange(viewport: Element, messageId: string, selec
 	const end = chunkPoint(chunks, raw.end, "end");
 	if (!start || !end) return null;
 	const range = viewport.ownerDocument.createRange();
-	if (start.atomic) range.setStartBefore(start.atomic); else range.setStart(start.node, start.offset);
-	if (end.atomic) range.setEndAfter(end.atomic); else range.setEnd(end.node, end.offset);
+	if (start.atomic) range.setStartBefore(start.atomic);
+	else range.setStart(start.node, start.offset);
+	if (end.atomic) range.setEndAfter(end.atomic);
+	else range.setEnd(end.node, end.offset);
 	return range;
 }

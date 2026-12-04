@@ -83,7 +83,10 @@ describe("the model catalog projection", () => {
 		// model slots wave: the providers surface + the resolved slot pins
 		const openrouter = providers.find((p) => p.id === "openrouter");
 		assert.ok(openrouter && openrouter.keyPresent, "openrouter federated (key pinned above)");
-		assert.ok(providers.some((p) => !p.keyPresent), "keyless providers listed for discovery");
+		assert.ok(
+			providers.some((p) => !p.keyPresent),
+			"keyless providers listed for discovery",
+		);
 		assert.deepEqual(Object.keys(slots), ["strong", "cheap", "vision"]);
 		// a keyless provider's models never reach the picker
 		const keyless = providers.filter((p) => !p.keyPresent).map((p) => p.id);
@@ -199,18 +202,9 @@ describe("the model slots surface (model slots wave, 2026-09-20)", () => {
 
 describe("the models-section validation gate", () => {
 	it("accepts a valid slot and rejects unknown provider/model", () => {
-		assert.equal(
-			validateModelsSettings({ strong: { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } } }).ok,
-			true,
-		);
-		assert.equal(
-			validateModelsSettings({ cheap: { model: { provider: "nope", id: "x" } } }).ok,
-			false,
-		);
-		assert.equal(
-			validateModelsSettings({ vision: { model: { provider: "openrouter", id: "nope/nope" } } }).ok,
-			false,
-		);
+		assert.equal(validateModelsSettings({ strong: { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } } }).ok, true);
+		assert.equal(validateModelsSettings({ cheap: { model: { provider: "nope", id: "x" } } }).ok, false);
+		assert.equal(validateModelsSettings({ vision: { model: { provider: "openrouter", id: "nope/nope" } } }).ok, false);
 	});
 
 	it("thinking levels never reject a slot write (owner, interlude 2026-09-22)", () => {
@@ -239,10 +233,7 @@ describe("the models-section validation gate", () => {
 			thinkingLevel: "low",
 		});
 		// glm cannot disable thinking: off clamps UP to low
-		assert.equal(
-			clampModelsLevels({ strong: { ...glm, thinkingLevel: "off" as const } }).strong?.thinkingLevel,
-			"low",
-		);
+		assert.equal(clampModelsLevels({ strong: { ...glm, thinkingLevel: "off" as const } }).strong?.thinkingLevel, "low");
 		// a supported level passes through untouched
 		assert.deepEqual(clampModelsLevels({ strong: { ...glm, thinkingLevel: "high" as const } }).strong, {
 			model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
@@ -262,10 +253,9 @@ describe("the models-section validation gate", () => {
 
 describe("the settings validation gate", () => {
 	it("thinking levels never reject a chat write (owner, interlude 2026-09-22)", () => {
-		assert.deepEqual(
-			validateChatSettings({ model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "minimal" }),
-			{ ok: true },
-		);
+		assert.deepEqual(validateChatSettings({ model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "minimal" }), {
+			ok: true,
+		});
 		assert.deepEqual(validateChatSettings({ thinkingLevel: "xhigh" }), { ok: true });
 	});
 
@@ -408,11 +398,15 @@ describe("the claude-code provider (native CLI authentication, no LearnHarness k
 	it('providerKeyPresent("claude-code") requires both explicit opt-in and executable presence', () => {
 		withClaudeInstalled(true, () => assert.equal(providerKeyPresent("claude-code"), true));
 		withClaudeInstalled(false, () => assert.equal(providerKeyPresent("claude-code"), false));
-		withClaudeInstalled(true, () => {
-			assert.equal(providerKeyPresent("claude-code"), false);
-			assert.equal(catalogProviders().find((p) => p.id === "claude-code")?.keyPresent, false);
-			assert(!modelCatalog().models.some((m) => m.provider === "claude-code"));
-			assert.equal(validateChatSettings({ model: { provider: "claude-code", id: "sonnet" } }).ok, false);
-		}, false);
+		withClaudeInstalled(
+			true,
+			() => {
+				assert.equal(providerKeyPresent("claude-code"), false);
+				assert.equal(catalogProviders().find((p) => p.id === "claude-code")?.keyPresent, false);
+				assert(!modelCatalog().models.some((m) => m.provider === "claude-code"));
+				assert.equal(validateChatSettings({ model: { provider: "claude-code", id: "sonnet" } }).ok, false);
+			},
+			false,
+		);
 	});
 });

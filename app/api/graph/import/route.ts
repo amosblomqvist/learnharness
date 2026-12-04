@@ -21,15 +21,15 @@
  * /api/graph/status, as with session runs.
  */
 import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
-import { IMPORT_EXTENSIONS, MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES, UNSUPPORTED_TYPE_MESSAGE, validNotesPath } from "@/lib/notes-import-limits.ts";
-import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 import {
-	emit,
-	ModelsNotConfiguredError,
-	PROVIDER_KEY_MISSING_CODE,
-	ProviderKeyMissingError,
-	type EmissionStats,
-} from "@/src/core";
+	IMPORT_EXTENSIONS,
+	MAX_IMPORT_BODY_BYTES,
+	MAX_IMPORT_BYTES,
+	UNSUPPORTED_TYPE_MESSAGE,
+	validNotesPath,
+} from "@/lib/notes-import-limits.ts";
+import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
+import { emit, ModelsNotConfiguredError, PROVIDER_KEY_MISSING_CODE, ProviderKeyMissingError, type EmissionStats } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +43,7 @@ interface ImportResult {
 	/** The machine discriminator when ok:false is a config refusal — the
 	 * BYOK models refusal (owner, 2026-09-22) or the provider-key refusal
 	 * (2026-09-25); the client can open the setup/keys flow off it. */
-	code?: "models_not_configured" | (typeof PROVIDER_KEY_MISSING_CODE);
+	code?: "models_not_configured" | typeof PROVIDER_KEY_MISSING_CODE;
 	missing?: string[];
 	/** The key-refusal specifics (provider_key_missing only). */
 	provider?: string;
@@ -87,9 +87,15 @@ export async function POST(request: Request) {
 		form = await readBoundedFormData(request, MAX_IMPORT_BODY_BYTES);
 	} catch (err) {
 		const oversized = err instanceof FormBodyLimitError;
-		return Response.json({ results: [] as ImportResult[], error: oversized
-			? "Import request is too large. Select fewer files."
-			: "Could not read the upload. It may be incomplete; please select the files again." }, { status: oversized ? 413 : 400 });
+		return Response.json(
+			{
+				results: [] as ImportResult[],
+				error: oversized
+					? "Import request is too large. Select fewer files."
+					: "Could not read the upload. It may be incomplete; please select the files again.",
+			},
+			{ status: oversized ? 413 : 400 },
+		);
 	}
 	const files = form.getAll("files").filter((f): f is File => f instanceof File);
 	if (files.reduce((total, file) => total + file.size, 0) > MAX_IMPORT_BYTES) {
@@ -105,7 +111,7 @@ export async function POST(request: Request) {
 	if (suppliedPaths.length > 0 && (suppliedPaths.length !== files.length || suppliedPaths.some((p) => typeof p !== "string"))) {
 		return Response.json({ results: [], error: "Invalid import paths" }, { status: 400 });
 	}
-	const paths = suppliedPaths.length > 0 ? suppliedPaths as string[] : files.map((f) => f.name);
+	const paths = suppliedPaths.length > 0 ? (suppliedPaths as string[]) : files.map((f) => f.name);
 	if (files.some((file, i) => !validNotesPath(paths[i]!, file.name))) {
 		return Response.json({ results: [], error: "Import contains an unsafe or mismatched relative path" }, { status: 400 });
 	}
@@ -126,18 +132,39 @@ export async function POST(request: Request) {
 				results.push({ filePath, requestIndex, outcome: "completed", ok: true, stats, ...(notes.notice ? { notice: notes.notice } : {}) });
 			} catch (err) {
 				if (err instanceof ModelsNotConfiguredError) {
-					results.push({ filePath, ok: false, requestIndex, outcome: "failed", error: err.envelope.error,
-						code: "models_not_configured", missing: err.envelope.missing });
+					results.push({
+						filePath,
+						ok: false,
+						requestIndex,
+						outcome: "failed",
+						error: err.envelope.error,
+						code: "models_not_configured",
+						missing: err.envelope.missing,
+					});
 				} else if (err instanceof ProviderKeyMissingError) {
-					results.push({ filePath, ok: false, requestIndex, outcome: "failed", error: err.envelope.error,
-						code: PROVIDER_KEY_MISSING_CODE, provider: err.envelope.provider, slots: err.envelope.slots });
+					results.push({
+						filePath,
+						ok: false,
+						requestIndex,
+						outcome: "failed",
+						error: err.envelope.error,
+						code: PROVIDER_KEY_MISSING_CODE,
+						provider: err.envelope.provider,
+						slots: err.envelope.slots,
+					});
 				} else {
-					results.push({ filePath, requestIndex, ok: false,
+					results.push({
+						filePath,
+						requestIndex,
+						ok: false,
 						outcome: err instanceof NotesImportError ? err.outcome : "failed",
 						...(err instanceof NotesImportError ? { stats: err.partialStats } : {}),
-						error: err instanceof Error ? err.message : String(err) });
+						error: err instanceof Error ? err.message : String(err),
+					});
 				}
-			} finally { emit("sources-changed", {}); }
+			} finally {
+				emit("sources-changed", {});
+			}
 		}
 	});
 	await Promise.all(workers);

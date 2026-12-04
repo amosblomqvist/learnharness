@@ -62,9 +62,8 @@ fs.writeFileSync(
 process.env.OPENROUTER_API_KEY = "sk-or-v1-envvalue99";
 
 // Import AFTER env setup — module init runs the boot fill-gap + snapshot.
-const { deleteKey, initAuthEnv, keyStatuses, keyValue, resolveKeyStatuses, saveKey, isWritableAuthKey, providerKeyPresent } = await import(
-	"../src/server/keys.ts"
-);
+const { deleteKey, initAuthEnv, keyStatuses, keyValue, resolveKeyStatuses, saveKey, isWritableAuthKey, providerKeyPresent } =
+	await import("../src/server/keys.ts");
 const { authStore } = await import("../src/store/auth.ts");
 const { catalogProviders } = await import("../src/server/model-catalog.ts");
 const { piEngineForSpec, piModels } = await import("../src/agent/models.ts");
@@ -108,19 +107,33 @@ describe("boot fill-gap + precedence", () => {
 
 	it("legacy Qwen regional keys still work and a plan key takes precedence on its own route", async () => {
 		const regions = [
-			{ regional: "QWEN_TOKEN_PLAN_API_KEY", specific: "QWEN_TOKEN_PLAN_TEAM_API_KEY", team: "qwen-token-plan", individual: "qwen-token-plan-individual", original: "scratch-region-global" },
-			{ regional: "QWEN_TOKEN_PLAN_CN_API_KEY", specific: "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", team: "qwen-token-plan-cn", individual: "qwen-token-plan-individual-cn", original: "scratch-region-china" },
+			{
+				regional: "QWEN_TOKEN_PLAN_API_KEY",
+				specific: "QWEN_TOKEN_PLAN_TEAM_API_KEY",
+				team: "qwen-token-plan",
+				individual: "qwen-token-plan-individual",
+				original: "scratch-region-global",
+			},
+			{
+				regional: "QWEN_TOKEN_PLAN_CN_API_KEY",
+				specific: "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+				team: "qwen-token-plan-cn",
+				individual: "qwen-token-plan-individual-cn",
+				original: "scratch-region-china",
+			},
 		];
 		async function checkWire(provider: string, expected: string) {
 			const model = piModels().getModels(provider)[0]!;
 			const engine = piEngineForSpec({ provider, id: model.id });
 			const requests: Request[] = [];
-			await engine.streamFn(engine.model, normalizeContext({ messages: [{ role: "user", content: "offline", timestamp: 1 }] }), {
-				fetch: async (input, init) => {
-					requests.push(new Request(input, init));
-					return new Response("{}", { status: 400, headers: { "content-type": "application/json" } });
-				},
-			}).result();
+			await engine
+				.streamFn(engine.model, normalizeContext({ messages: [{ role: "user", content: "offline", timestamp: 1 }] }), {
+					fetch: async (input, init) => {
+						requests.push(new Request(input, init));
+						return new Response("{}", { status: 400, headers: { "content-type": "application/json" } });
+					},
+				})
+				.result();
 			assert.equal(requests.length, 1);
 			assert.equal(requests[0]!.url, `${model.baseUrl}/chat/completions`);
 			assert.equal(requests[0]!.headers.get("authorization"), `Bearer ${expected}`);
@@ -280,7 +293,11 @@ describe("corrupt auth.json: saves and deletes fail, nothing changes", () => {
 	const repaired = JSON.stringify({ DEEPGRAM_API_KEY: value, FUTURE_PLANS_TOKEN: "opaque-plans-token" });
 	const damaged = '{\n\t"DEEPGRAM_API_KEY": "' + value + '",\n\t"FUTURE_PLANS_TOKEN": "opaque-plans-token",\n}\n';
 	const params = (id: string) => ({ params: Promise.resolve({ id }) });
-	const putRequest = () => new Request("http://localhost/api/keys/TAVILY_API_KEY", { method: "PUT", body: JSON.stringify({ value: "tvly-throwaway-0123456789" }) });
+	const putRequest = () =>
+		new Request("http://localhost/api/keys/TAVILY_API_KEY", {
+			method: "PUT",
+			body: JSON.stringify({ value: "tvly-throwaway-0123456789" }),
+		});
 	const deleteRequest = () => new Request("http://localhost/api/keys/DEEPGRAM_API_KEY", { method: "DELETE" });
 
 	it("saveKey / deleteKey throw; file bytes and env copy are kept", () => {
@@ -323,8 +340,13 @@ describe("corrupt auth.json: saves and deletes fail, nothing changes", () => {
 		fs.writeFileSync(AUTH, repaired);
 		assert.ok(saveKey("DEEPGRAM_API_KEY", value).ok);
 		const before = fs.readFileSync(AUTH, "utf8");
-		t.mock.method(fs, "renameSync", () => { throw Object.assign(new Error("fixture private path"), { code: "EIO" }); });
-		for (const response of [await route.PUT(putRequest(), params("TAVILY_API_KEY")), await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY"))]) {
+		t.mock.method(fs, "renameSync", () => {
+			throw Object.assign(new Error("fixture private path"), { code: "EIO" });
+		});
+		for (const response of [
+			await route.PUT(putRequest(), params("TAVILY_API_KEY")),
+			await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY")),
+		]) {
 			assert.equal(response.status, 500);
 			assert.deepEqual(await response.json(), { error: "Authorization storage is unavailable. No changes were saved." });
 		}
@@ -343,10 +365,17 @@ describe("corrupt auth.json: saves and deletes fail, nothing changes", () => {
 		const missing = path.join(TMP, "unavailable-credentials");
 		fs.renameSync(AUTH_DIR, savedDir);
 		try {
-			try { fs.symlinkSync(missing, AUTH_DIR, "dir"); }
-			catch { t.skip("symlinks need extra rights on this machine"); return; }
 			try {
-				for (const response of [await route.PUT(putRequest(), params("TAVILY_API_KEY")), await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY"))]) {
+				fs.symlinkSync(missing, AUTH_DIR, "dir");
+			} catch {
+				t.skip("symlinks need extra rights on this machine");
+				return;
+			}
+			try {
+				for (const response of [
+					await route.PUT(putRequest(), params("TAVILY_API_KEY")),
+					await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY")),
+				]) {
 					assert.equal(response.status, 500);
 					assert.deepEqual(await response.json(), { error: "Authorization storage is unavailable. No changes were saved." });
 				}
@@ -355,8 +384,12 @@ describe("corrupt auth.json: saves and deletes fail, nothing changes", () => {
 				assert.equal(fs.existsSync(missing), false);
 				assert.equal(process.env.DEEPGRAM_API_KEY, value);
 				assert.equal(process.env.TAVILY_API_KEY, undefined);
-			} finally { fs.unlinkSync(AUTH_DIR); }
-		} finally { fs.renameSync(savedDir, AUTH_DIR); }
+			} finally {
+				fs.unlinkSync(AUTH_DIR);
+			}
+		} finally {
+			fs.renameSync(savedDir, AUTH_DIR);
+		}
 	});
 
 	it("genuinely missing parent directory still permits first save", async () => {

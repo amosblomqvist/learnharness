@@ -108,19 +108,36 @@ function ModelCatalogRefreshRow() {
 	const pending = state === "pending";
 	async function refresh() {
 		setState("pending");
-		try { setState(await refreshRemoteModelCatalog()); }
-		catch { setState("failed"); }
+		try {
+			setState(await refreshRemoteModelCatalog());
+		} catch {
+			setState("failed");
+		}
 	}
-	return <SettingsRow label="Model catalog" testid="model-catalog-refresh-row" hint={
-		<span role="status" className={state === "failed" ? "text-destructive" : undefined}>
-			{state ? CATALOG_REFRESH_MESSAGES[state] : "Check Pi for new models"}
-		</span>
-	}>
-		<Button type="button" variant="outline" size="icon-sm" aria-label="Refresh model catalog" title="Refresh model catalog" aria-busy={pending}
-			disabled={pending} onClick={() => void refresh()}>
-			<RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} />
-		</Button>
-	</SettingsRow>;
+	return (
+		<SettingsRow
+			label="Model catalog"
+			testid="model-catalog-refresh-row"
+			hint={
+				<span role="status" className={state === "failed" ? "text-destructive" : undefined}>
+					{state ? CATALOG_REFRESH_MESSAGES[state] : "Check Pi for new models"}
+				</span>
+			}
+		>
+			<Button
+				type="button"
+				variant="outline"
+				size="icon-sm"
+				aria-label="Refresh model catalog"
+				title="Refresh model catalog"
+				aria-busy={pending}
+				disabled={pending}
+				onClick={() => void refresh()}
+			>
+				<RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} />
+			</Button>
+		</SettingsRow>
+	);
 }
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -145,7 +162,9 @@ export function composeTool(agent: AgentSettings | undefined, id: string, on: bo
 
 /** A file-access folder entry the server will accept: absolute (POSIX or
  *  Windows drive/UNC) or "~"-anchored. Pure — exported for tests. */
-export function isFolderEntry(folder: string): boolean { return isFileAccessFolder(folder); }
+export function isFolderEntry(folder: string): boolean {
+	return isFileAccessFolder(folder);
+}
 
 /** The switch changes ONLY restriction, never discards saved folders. */
 export function composeFileRestriction(agent: AgentSettings | undefined, restricted: boolean): AgentSettings {
@@ -164,7 +183,13 @@ export function composeAddFolder(agent: AgentSettings | undefined, folder: strin
 
 /** Removing the last folder NEVER changes the restriction switch. */
 export function composeRemoveFolder(agent: AgentSettings | undefined, folder: string): AgentSettings {
-	return { ...agent, fileAccess: { restricted: agent?.fileAccess?.restricted ?? false, folders: (agent?.fileAccess?.folders ?? []).filter((f) => f !== folder) } };
+	return {
+		...agent,
+		fileAccess: {
+			restricted: agent?.fileAccess?.restricted ?? false,
+			folders: (agent?.fileAccess?.folders ?? []).filter((f) => f !== folder),
+		},
+	};
 }
 
 /** Parse the numeric draft and compose the WHOLE agent section. Empty
@@ -241,7 +266,11 @@ export function composeSlotModel(
 }
 
 /** Retention is slot-only; selecting Pi default removes the field entirely. */
-export function composeSlotCacheRetention(models: ModelsSettings | undefined, slot: ModelSlotName, value: CacheRetention | undefined): ModelsSettings {
+export function composeSlotCacheRetention(
+	models: ModelsSettings | undefined,
+	slot: ModelSlotName,
+	value: CacheRetention | undefined,
+): ModelsSettings {
 	const next = { ...models?.[slot] };
 	if (value === undefined) delete next.cacheRetention;
 	else next.cacheRetention = value;
@@ -251,10 +280,7 @@ export function composeSlotCacheRetention(models: ModelsSettings | undefined, sl
 /** Compose: the search-engine preference. null = the explicit pin is
  *  REMOVED (auto-activation takes over — the schema's resting state).
  *  Pure — exported for tests. */
-export function composeSearchEngine(
-	agent: AgentSettings | undefined,
-	engine: SearchEngineId | null,
-): AgentSettings {
+export function composeSearchEngine(agent: AgentSettings | undefined, engine: SearchEngineId | null): AgentSettings {
 	if (engine === null) {
 		if (!agent?.search) return { ...agent };
 		const { search: _drop, ...rest } = agent;
@@ -413,7 +439,9 @@ export function AgentSection({
 	const [switchError, setSwitchError] = useState<string | null>(null);
 	/** One open dropdown for the whole section: which slot (or the search
 	 *  row), which kind. */
-	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
+	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(
+		null,
+	);
 	const [advancedModels, setAdvancedModels] = useState(false);
 	const [workerConcurrencyError, setWorkerConcurrencyError] = useState<string | null>(null);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
@@ -511,15 +539,18 @@ export function AgentSection({
 		setSwitchError(null);
 		let saved = false;
 		try {
-			saved = await onSectionChange(composePromptSwitch(latestAgent.current, path, on), stored => (stored.prompts?.[path] === true) === on);
+			saved = await onSectionChange(
+				composePromptSwitch(latestAgent.current, path, on),
+				(stored) => (stored.prompts?.[path] === true) === on,
+			);
 		} catch {
 			// A rejected write is handled below just like a negative acknowledgement.
 		} finally {
 			if (saved) {
 				// Only the acknowledged version changes; don't clear/dim the list
 				// while its ordinary canonical refresh catches up.
-				const update = (segments: SegmentInfo[]) => segments.map(s => s.path === path ? { ...s, enabled: on } : s);
-				setPrompts(view => view && { teacher: update(view.teacher), prober: update(view.prober), practice: update(view.practice) });
+				const update = (segments: SegmentInfo[]) => segments.map((s) => (s.path === path ? { ...s, enabled: on } : s));
+				setPrompts((view) => view && { teacher: update(view.teacher), prober: update(view.prober), practice: update(view.practice) });
 			} else setSwitchError(path);
 			switchingPrompt.current = false;
 			void readPrompts(saved);
@@ -545,7 +576,10 @@ export function AgentSection({
 		try {
 			// A mirrored ON is not proof: the route can clear it (e.g. on
 			// deletion). Require the switch in the actual write acknowledgement.
-			const saved = await onSectionChange(composePromptSwitch(latestAgent.current, path, true), stored => stored.prompts?.[path] === true);
+			const saved = await onSectionChange(
+				composePromptSwitch(latestAgent.current, path, true),
+				(stored) => stored.prompts?.[path] === true,
+			);
 			return saved ? "saved" : "activation-failed";
 		} catch {
 			return "activation-failed";
@@ -558,7 +592,7 @@ export function AgentSection({
 		let outcome: PromptDeleteOutcome = "delete-failed";
 		try {
 			const remove = async () => (await fetch(`/api/settings/prompts/${path}`, { method: "DELETE" })).ok;
-			outcome = onDeletePromptOverride ? await onDeletePromptOverride(path, remove) : await remove() ? "deleted" : "delete-failed";
+			outcome = onDeletePromptOverride ? await onDeletePromptOverride(path, remove) : (await remove()) ? "deleted" : "delete-failed";
 		} catch {
 			// The same UI handles rejected requests and non-OK responses.
 		}
@@ -566,14 +600,8 @@ export function AgentSection({
 		return outcome;
 	}
 
-		/** The search-engine menu row — label + the quiet live-key mark. */
-	const engineOption = (
-		id: SearchEngineId | "auto",
-		label: string,
-		active: boolean,
-		live: boolean | null,
-		onPick: () => void,
-	) => (
+	/** The search-engine menu row — label + the quiet live-key mark. */
+	const engineOption = (id: SearchEngineId | "auto", label: string, active: boolean, live: boolean | null, onPick: () => void) => (
 		<button
 			key={id}
 			type="button"
@@ -585,19 +613,16 @@ export function AgentSection({
 		>
 			<span>{label}</span>
 			<span className="text-muted-foreground">
-				{live === null ? (active && <span aria-hidden>✓</span>) : live ? <span aria-hidden>✓ key</span> : <span aria-hidden>· no key</span>}
+				{live === null ? active && <span aria-hidden>✓</span> : live ? <span aria-hidden>✓ key</span> : <span aria-hidden>· no key</span>}
 			</span>
 		</button>
 	);
-
 
 	// Resolved through the SAME core resolver the server's effective
 	// settings use (the GraphSection precedent): the hint and placeholder
 	// report exactly the number the trigger waits for.
 	const resolvedAgent = resolveSettings(agent === undefined ? null : { version: 1, agent }).agent;
-	const resolvedCompaction = resolveSettings(
-		compaction === undefined ? null : { version: 1, compaction },
-	).compaction;
+	const resolvedCompaction = resolveSettings(compaction === undefined ? null : { version: 1, compaction }).compaction;
 
 	return (
 		<>
@@ -606,10 +631,22 @@ export function AgentSection({
 					type="button"
 					data-testid="models-advanced"
 					aria-expanded={advancedModels}
-					onClick={() => { setAdvancedModels(!advancedModels); setOpenMenu(null); }}
+					onClick={() => {
+						setAdvancedModels(!advancedModels);
+						setOpenMenu(null);
+					}}
 					className="mb-1 self-start text-xs text-muted-foreground hover:text-foreground"
-				>{advancedModels ? "Hide advanced settings" : "Show advanced settings"}</button>
-				{catalogFailed && <p role="alert" className="text-xs text-error">Model catalog could not be loaded. Check the connection and retry. <button type="button" className="underline" onClick={refreshCatalog}>Retry</button></p>}
+				>
+					{advancedModels ? "Hide advanced settings" : "Show advanced settings"}
+				</button>
+				{catalogFailed && (
+					<p role="alert" className="text-xs text-error">
+						Model catalog could not be loaded. Check the connection and retry.{" "}
+						<button type="button" className="underline" onClick={refreshCatalog}>
+							Retry
+						</button>
+					</p>
+				)}
 				{MODEL_SLOTS.map((slot) => {
 					const override = models?.[slot];
 					const modelId = override?.model?.id ?? "";
@@ -629,19 +666,19 @@ export function AgentSection({
 					const levels = chosen ? chosen.supportedLevels : THINKING_LEVELS;
 					const thisMenuOpen = openMenu?.target === slot ? openMenu.kind : null;
 					return (
-						<SettingsRow
-							key={slot}
-							label={SLOT_META[slot].label}
-							hint={SLOT_META[slot].roster}
-							testid={`slot-row-${slot}`}
-						>
+						<SettingsRow key={slot} label={SLOT_META[slot].label} hint={SLOT_META[slot].roster} testid={`slot-row-${slot}`}>
 							{/* The anchor for the outside-click contract is the
 							    span holding BOTH triggers of the open menu. */}
 							<span
 								ref={thisMenuOpen ? menuAnchorRef : undefined}
 								className={`relative flex items-center gap-2 ${advancedModels ? "shrink-0" : ""}`}
 							>
-								{slot !== "strong" && <><ChatGPTBackgroundAccess provider={coord?.provider} /><NativeSubscriptionBackgroundAccess provider={coord?.provider} /></>}
+								{slot !== "strong" && (
+									<>
+										<ChatGPTBackgroundAccess provider={coord?.provider} />
+										<NativeSubscriptionBackgroundAccess provider={coord?.provider} />
+									</>
+								)}
 								<MenuTrigger
 									value={modelId ? prettyModel(modelId) : ""}
 									hint={modelId ? `${provider}:${modelId}` : undefined}
@@ -664,34 +701,47 @@ export function AgentSection({
 									onClick={() => setOpenMenu(thisMenuOpen === "thinking" ? null : { target: slot, kind: "thinking" })}
 									widthClass="w-20"
 								/>
-								{advancedModels && <MenuTrigger
-									value={cacheRetentionLabel(override?.cacheRetention)}
-									emptyLabel="Cache: default"
-									ariaLabel={`${SLOT_META[slot].label} cache retention`}
-									testid={`slot-cache-${slot}`}
-									open={thisMenuOpen === "cache"}
-									disabled={!override?.model}
-									onClick={() => setOpenMenu(thisMenuOpen === "cache" ? null : { target: slot, kind: "cache" })}
-									widthClass="w-40"
-								/>}
-								{advancedModels && thisMenuOpen === "cache" && <MenuShell
-									preferredSide="down"
-									anchorTestid={`slot-cache-${slot}`}
-									testid={`slot-cache-menu-${slot}`}
-									onClose={() => { setOpenMenu(null); return "closed"; }}
-									menuClass="flex w-80 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
-								>
-									<CacheRetentionMenu value={override?.cacheRetention} onPick={(value) => {
-										onModelsChange(composeSlotCacheRetention(models, slot, value));
-										setOpenMenu(null);
-									}} />
-								</MenuShell>}
+								{advancedModels && (
+									<MenuTrigger
+										value={cacheRetentionLabel(override?.cacheRetention)}
+										emptyLabel="Cache: default"
+										ariaLabel={`${SLOT_META[slot].label} cache retention`}
+										testid={`slot-cache-${slot}`}
+										open={thisMenuOpen === "cache"}
+										disabled={!override?.model}
+										onClick={() => setOpenMenu(thisMenuOpen === "cache" ? null : { target: slot, kind: "cache" })}
+										widthClass="w-40"
+									/>
+								)}
+								{advancedModels && thisMenuOpen === "cache" && (
+									<MenuShell
+										preferredSide="down"
+										anchorTestid={`slot-cache-${slot}`}
+										testid={`slot-cache-menu-${slot}`}
+										onClose={() => {
+											setOpenMenu(null);
+											return "closed";
+										}}
+										menuClass="flex w-80 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+									>
+										<CacheRetentionMenu
+											value={override?.cacheRetention}
+											onPick={(value) => {
+												onModelsChange(composeSlotCacheRetention(models, slot, value));
+												setOpenMenu(null);
+											}}
+										/>
+									</MenuShell>
+								)}
 								{thisMenuOpen === "model" && (
 									<MenuShell
 										preferredSide="down"
-											anchorTestid={`slot-model-${slot}`}
+										anchorTestid={`slot-model-${slot}`}
 										testid={`slot-model-menu-${slot}`}
-										onClose={() => { setOpenMenu(null); return "closed"; }}
+										onClose={() => {
+											setOpenMenu(null);
+											return "closed";
+										}}
 										menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 									>
 										<ModelMenuList
@@ -707,20 +757,19 @@ export function AgentSection({
 												onModelsChange(composeSlotModel(models, slot, entry.provider, entry.id, next));
 												setOpenMenu(null);
 											}}
-											footer={
-												catalog && catalog.length === 0
-													? "No models — add a provider key in Keys"
-													: "Runs every agent of this tier"
-											}
+											footer={catalog && catalog.length === 0 ? "No models — add a provider key in Keys" : "Runs every agent of this tier"}
 										/>
 									</MenuShell>
 								)}
 								{thisMenuOpen === "thinking" && (
 									<MenuShell
 										preferredSide="down"
-											anchorTestid={`slot-thinking-${slot}`}
+										anchorTestid={`slot-thinking-${slot}`}
 										testid={`slot-thinking-menu-${slot}`}
-										onClose={() => { setOpenMenu(null); return "closed"; }}
+										onClose={() => {
+											setOpenMenu(null);
+											return "closed";
+										}}
 										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 									>
 										<ThinkingMenuList
@@ -771,7 +820,11 @@ export function AgentSection({
 								return next.ok ? onSectionChange(next.settings) : false;
 							}}
 						/>
-						{workerConcurrencyError && <p role="alert" className="text-xs text-error">{workerConcurrencyError}</p>}
+						{workerConcurrencyError && (
+							<p role="alert" className="text-xs text-error">
+								{workerConcurrencyError}
+							</p>
+						)}
 					</div>
 				</SettingsRow>
 			</SettingsGroup>
@@ -809,23 +862,22 @@ export function AgentSection({
 				{(() => {
 					const free = agent?.tools?.explain === true;
 					return (
-						<SettingsRow
-							label="Quizzing"
-							hint="How both tutors check your understanding"
-							testid="quiz-mechanics-row"
-						>
-							<SettingsSegmentedControl label="Quizzing mechanics" testidPrefix="quiz-mechanics"
-								options={[{ value: "choice", label: "Multiple choice" }, { value: "free", label: "Free recall" }]}
-								value={free ? "free" : "choice"} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
+						<SettingsRow label="Quizzing" hint="How both tutors check your understanding" testid="quiz-mechanics-row">
+							<SettingsSegmentedControl
+								label="Quizzing mechanics"
+								testidPrefix="quiz-mechanics"
+								options={[
+									{ value: "choice", label: "Multiple choice" },
+									{ value: "free", label: "Free recall" },
+								]}
+								value={free ? "free" : "choice"}
+								onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))}
+							/>
 						</SettingsRow>
 					);
 				})()}
 				{TOGGLE_TOOLS.map((id) => (
-					<SettingsRow
-						key={id}
-						label={`Tool: ${id}`}
-						testid={`tool-row-${id}`}
-					>
+					<SettingsRow key={id} label={`Tool: ${id}`} testid={`tool-row-${id}`}>
 						<Toggle
 							checked={agent?.tools?.[id] ?? true}
 							label={`tool ${id}`}
@@ -839,37 +891,87 @@ export function AgentSection({
 					const effectiveAgent = fileAccessError ? { ...agent, fileAccess: { restricted: true, folders } } : agent;
 					const addFolder = () => {
 						const next = folderInput.trim();
-						if (!isFolderEntry(next)) { setFolderError("Enter an absolute path or ~/folder."); return; }
+						if (!isFolderEntry(next)) {
+							setFolderError("Enter an absolute path or ~/folder.");
+							return;
+						}
 						if (!folders.includes(next)) onSectionChange(composeAddFolder(effectiveAgent, next));
 						setFolderInput("");
 						setFolderError(null);
 					};
 					return (
 						<div data-testid="file-access-row" className="flex flex-col gap-2">
-							<SettingsRow label="File access" hint={!restricted
-								? "Broad local source access, except protected locations"
-								: folders.length ? "Only listed folders and subfolders."
-									: "Restricted: no folders allowed. Add a folder to enable access."}>
+							<SettingsRow
+								label="File access"
+								hint={
+									!restricted
+										? "Broad local source access, except protected locations"
+										: folders.length
+											? "Only listed folders and subfolders."
+											: "Restricted: no folders allowed. Add a folder to enable access."
+								}
+							>
 								<div className="flex items-center gap-2 text-xs">
 									<span>Restrict to listed folders</span>
-									<Toggle checked={restricted} label="Restrict to listed folders" onChange={(on) => onSectionChange(composeFileRestriction(effectiveAgent, on))} />
+									<Toggle
+										checked={restricted}
+										label="Restrict to listed folders"
+										onChange={(on) => onSectionChange(composeFileRestriction(effectiveAgent, on))}
+									/>
 								</div>
 							</SettingsRow>
-							{fileAccessError && <p role="alert" data-testid="file-access-config-error" className="text-xs text-error">{fileAccessError}</p>}
+							{fileAccessError && (
+								<p role="alert" data-testid="file-access-config-error" className="text-xs text-error">
+									{fileAccessError}
+								</p>
+							)}
 							<div className="flex gap-2 pl-3">
-								<input value={folderInput} aria-label="Allowed folder path" data-testid="file-access-add" placeholder="Absolute path or ~/folder"
-									onChange={(event) => { setFolderInput(event.target.value); setFolderError(null); }}
-									onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addFolder(); } }}
-									className="min-w-0 flex-1 rounded-sm border border-border bg-background px-2 py-1 font-ui text-xs" />
-								<button type="button" data-testid="file-access-add-button" disabled={!folderInput.trim()} onClick={addFolder} className="rounded-sm border border-border px-2 text-xs disabled:opacity-40">Add folder</button>
+								<input
+									value={folderInput}
+									aria-label="Allowed folder path"
+									data-testid="file-access-add"
+									placeholder="Absolute path or ~/folder"
+									onChange={(event) => {
+										setFolderInput(event.target.value);
+										setFolderError(null);
+									}}
+									onKeyDown={(event) => {
+										if (event.key === "Enter") {
+											event.preventDefault();
+											addFolder();
+										}
+									}}
+									className="min-w-0 flex-1 rounded-sm border border-border bg-background px-2 py-1 font-ui text-xs"
+								/>
+								<button
+									type="button"
+									data-testid="file-access-add-button"
+									disabled={!folderInput.trim()}
+									onClick={addFolder}
+									className="rounded-sm border border-border px-2 text-xs disabled:opacity-40"
+								>
+									Add folder
+								</button>
 							</div>
-							{folderError && <p role="alert" data-testid="file-access-input-error" className="pl-3 text-xs text-error">{folderError}</p>}
+							{folderError && (
+								<p role="alert" data-testid="file-access-input-error" className="pl-3 text-xs text-error">
+									{folderError}
+								</p>
+							)}
 							{folders.map((folder) => (
 								<div key={folder} data-testid="file-access-folder" className="flex items-center justify-between gap-4 pl-3 text-xs">
-									<span title={folder} className="min-w-0 truncate font-ui text-muted-foreground">{folder}</span>
-									<button type="button" aria-label={`Remove ${folder}`} data-testid="file-access-remove"
+									<span title={folder} className="min-w-0 truncate font-ui text-muted-foreground">
+										{folder}
+									</span>
+									<button
+										type="button"
+										aria-label={`Remove ${folder}`}
+										data-testid="file-access-remove"
 										onClick={() => onSectionChange(composeRemoveFolder(effectiveAgent, folder))}
-										className="rounded-sm px-1.5 text-muted-foreground hover:text-foreground">Remove</button>
+										className="rounded-sm px-1.5 text-muted-foreground hover:text-foreground"
+									>
+										Remove
+									</button>
 								</div>
 							))}
 						</div>
@@ -880,12 +982,7 @@ export function AgentSection({
 					const anyKey = SEARCH_ENGINES.some(({ id }) => engineKeys[id] === true);
 					const open = openMenu?.target === "search";
 					return (
-						<SettingsRow
-							label="Search engine"
-							hint={search?.reason ?? undefined}
-							testid="search-engine-row"
-							dimmed={!anyKey}
-						>
+						<SettingsRow label="Search engine" hint={search?.reason ?? undefined} testid="search-engine-row" dimmed={!anyKey}>
 							<span ref={open ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
 								<MenuTrigger
 									value={SEARCH_ENGINES.find(({ id }) => id === engine)?.label ?? ""}
@@ -900,9 +997,12 @@ export function AgentSection({
 								{open && (
 									<MenuShell
 										preferredSide="down"
-											anchorTestid="search-engine-trigger"
+										anchorTestid="search-engine-trigger"
 										testid="search-engine-menu"
-										onClose={() => { setOpenMenu(null); return "closed"; }}
+										onClose={() => {
+											setOpenMenu(null);
+											return "closed";
+										}}
 										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 									>
 										{engineOption("auto", "Automatic", engine === null, null, () => {
@@ -924,11 +1024,7 @@ export function AgentSection({
 			</SettingsGroup>
 
 			<SettingsGroup label="Context" testid="group-context">
-				<SettingsRow
-					label="Compaction threshold"
-					hint={`${resolvedCompaction.thresholdTokens} tok`}
-					testid="compaction-row-threshold"
-				>
+				<SettingsRow label="Compaction threshold" hint={`${resolvedCompaction.thresholdTokens} tok`} testid="compaction-row-threshold">
 					<CommitInput
 						type="number"
 						value={String(compaction?.thresholdTokens ?? "")}
@@ -968,38 +1064,61 @@ export function AgentSection({
 
 			<SettingsGroup label="System prompts" testid="group-prompts">
 				<p className="text-xs text-muted-foreground">Use the switch to choose between the default and your saved override.</p>
-				{promptListStatus !== "ready" && <div className="flex items-center gap-2">
-					{promptListStatus === "failed" ? <p role="alert" className="text-xs text-error">Couldn't load prompt segments.</p> :
-						<p role="status" className="text-xs text-muted-foreground">{prompts ? "Refreshing prompt segments…" : "Loading prompt segments…"}</p>}
-					<Button type="button" size="xs" variant="outline" onClick={() => void readPrompts()}>Retry</Button>
-				</div>}
+				{promptListStatus !== "ready" && (
+					<div className="flex items-center gap-2">
+						{promptListStatus === "failed" ? (
+							<p role="alert" className="text-xs text-error">
+								Couldn't load prompt segments.
+							</p>
+						) : (
+							<p role="status" className="text-xs text-muted-foreground">
+								{prompts ? "Refreshing prompt segments…" : "Loading prompt segments…"}
+							</p>
+						)}
+						<Button type="button" size="xs" variant="outline" onClick={() => void readPrompts()}>
+							Retry
+						</Button>
+					</div>
+				)}
 				{prompts && (
 					<div className="flex flex-col gap-4">
 						{/* Teacher, Prober, Practice, Shared — shared chunks once,
 						    each agent's own section in prompt-assembly order. */}
 						{sectionedSegments(prompts).map((section) => (
 							<div key={section.id} data-testid={`prompt-section-${section.id}`}>
-								<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">
-									{section.label}
-								</p>
-								{section.segments.map((info) => <PromptSegmentRow key={info.path}
-									path={info.path} usageHint={info.usageHint} hasOverride={info.overrideText !== null} enabled={info.enabled}
-									busy={promptListStatus !== "ready"} switching={switchPending} error={switchError === info.path ? "Couldn't switch prompt versions." : undefined}
-									onView={row => setOpenSegment({ info, mode: "view", row })}
-									onEdit={row => setOpenSegment({ info, mode: "edit", row })}
-									onToggle={(on) => void switchSegment(info.path, on)}
-								/>)}
+								<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">{section.label}</p>
+								{section.segments.map((info) => (
+									<PromptSegmentRow
+										key={info.path}
+										path={info.path}
+										usageHint={info.usageHint}
+										hasOverride={info.overrideText !== null}
+										enabled={info.enabled}
+										busy={promptListStatus !== "ready"}
+										switching={switchPending}
+										error={switchError === info.path ? "Couldn't switch prompt versions." : undefined}
+										onView={(row) => setOpenSegment({ info, mode: "view", row })}
+										onEdit={(row) => setOpenSegment({ info, mode: "edit", row })}
+										onToggle={(on) => void switchSegment(info.path, on)}
+									/>
+								))}
 							</div>
 						))}
 					</div>
 				)}
 			</SettingsGroup>
-			{openSegment && <PromptSegmentDialog
-				name={promptSegmentName(openSegment.info.path)} returnFocusFallback={openSegment.row} source={openSegment.info.sourceText} override={openSegment.info.overrideText} mode={openSegment.mode}
-				onSave={(text, writeText) => saveSegment(openSegment.info.path, text, writeText)}
-				onDelete={() => deleteSegment(openSegment.info.path)}
-				onClose={() => setOpenSegment(null)}
-			/>}
+			{openSegment && (
+				<PromptSegmentDialog
+					name={promptSegmentName(openSegment.info.path)}
+					returnFocusFallback={openSegment.row}
+					source={openSegment.info.sourceText}
+					override={openSegment.info.overrideText}
+					mode={openSegment.mode}
+					onSave={(text, writeText) => saveSegment(openSegment.info.path, text, writeText)}
+					onDelete={() => deleteSegment(openSegment.info.path)}
+					onClose={() => setOpenSegment(null)}
+				/>
+			)}
 		</>
 	);
 }

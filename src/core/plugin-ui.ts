@@ -7,7 +7,9 @@ import type { PluginTreeProps } from "./plugin-tree.ts";
 export type PluginUiCallback<T = void> = (value: T) => void | Promise<void>;
 /** Required caller lifetime, combined with plugin activation and any owning host
  * surface lifetime. Pass a per-mount signal for UI inside a view. */
-export interface PluginWidgetOptions { signal: AbortSignal }
+export interface PluginWidgetOptions {
+	signal: AbortSignal;
+}
 /** Control one registration/mount; handles do not persist plugin values. */
 export interface PluginWidgetHandle<Props> {
 	/** Shallow-merge props and callbacks; replace whole nested objects/arrays.
@@ -19,7 +21,10 @@ export interface PluginWidgetHandle<Props> {
 	 * a user close notification and does not call onClose. */
 	dispose(): void;
 }
-export interface PluginModelValue { provider: string; id: string }
+export interface PluginModelValue {
+	provider: string;
+	id: string;
+}
 export interface PluginModelPickerProps {
 	value: PluginModelValue | undefined;
 	onChange: PluginUiCallback<PluginModelValue>;
@@ -102,9 +107,13 @@ export interface PluginBadgeProps {
 	color?: string;
 }
 /** Content stays plugin-owned; mount may return cleanup, including asynchronously. */
-export type PluginUiContent = HTMLElement | ((container: HTMLElement, signal: AbortSignal) => void | (() => void) | Promise<void | (() => void)>);
+export type PluginUiContent =
+	| HTMLElement
+	| ((container: HTMLElement, signal: AbortSignal) => void | (() => void) | Promise<void | (() => void)>);
 /** Built-in host Markdown rendering without auxiliary controls or plugin code-block widgets. */
-export interface PluginMarkdownProps { text: string }
+export interface PluginMarkdownProps {
+	text: string;
+}
 export interface PluginWorkerResultProps {
 	label: string;
 	status: "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -114,7 +123,9 @@ export interface PluginWorkerResultProps {
 }
 declare const pluginSurfaceTargetBrand: unique symbol;
 /** Opaque host-created identity for one mounted host page body. */
-export interface PluginSurfaceTarget { readonly [pluginSurfaceTargetBrand]: true }
+export interface PluginSurfaceTarget {
+	readonly [pluginSurfaceTargetBrand]: true;
+}
 /** Page-body overlay content, not a modal dialog or top-bar/sidebar replacement.
  * User close notifies onClose; it is not an asynchronous veto. Abort/programmatic
  * disposal performs cleanup without a close notification. */
@@ -160,7 +171,9 @@ export type PluginSettingsRow =
 	| (PluginSettingsRowBase<string> & { type: "text" })
 	| (PluginSettingsRowBase<string> & { type: "dropdown"; options: { value: string; label: string }[] })
 	| (PluginSettingsRowBase<number> & { type: "number" | "slider"; min?: number; max?: number; step?: number });
-export interface PluginSettingsSchema { rows: PluginSettingsRow[] }
+export interface PluginSettingsSchema {
+	rows: PluginSettingsRow[];
+}
 /** Controlled host presentation: plugins own values, persistence and accepted-value
  * updates. Every method returns a shallow-update/idempotent-dispose handle and is
  * scoped to options.signal plus activation; aborted scopes produce inert handles.
@@ -168,14 +181,26 @@ export interface PluginSettingsSchema { rows: PluginSettingsRow[] }
 export interface PluginUi {
 	/** Mount host-catalog model selection; returns a controlled picker handle.
 	 * Does not change core defaults, silently refresh accounts or choose a fallback. */
-	mountModelPicker(container: HTMLElement, props: PluginModelPickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginModelPickerProps>;
+	mountModelPicker(
+		container: HTMLElement,
+		props: PluginModelPickerProps,
+		options: PluginWidgetOptions,
+	): PluginWidgetHandle<PluginModelPickerProps>;
 	/** Mount thinking-level selection for the supplied model/value. Returns a
 	 * controlled handle; selection alone does not update plugin or core settings. */
-	mountThinkingPicker(container: HTMLElement, props: PluginThinkingPickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginThinkingPickerProps>;
+	mountThinkingPicker(
+		container: HTMLElement,
+		props: PluginThinkingPickerProps,
+		options: PluginWidgetOptions,
+	): PluginWidgetHandle<PluginThinkingPickerProps>;
 	/** Mount the native knowledge-selection bubble/Chains picker. Reflect onChange
 	 * immediately via the returned handle; Done/X/Escape do not discard selection.
 	 * Host manages origin, focus and selector lifetime; no graph-write API is added. */
-	mountKnowledgePicker(container: HTMLElement, props: PluginKnowledgePickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginKnowledgePickerProps>;
+	mountKnowledgePicker(
+		container: HTMLElement,
+		props: PluginKnowledgePickerProps,
+		options: PluginWidgetOptions,
+	): PluginWidgetHandle<PluginKnowledgePickerProps>;
 	/** Mount a controlled text composer with send/stop callbacks and return its
 	 * handle. No default attachment/drop handling or model dispatch is added;
 	 * standalone users coordinate dictation completion themselves. */
@@ -187,7 +212,11 @@ export interface PluginUi {
 	/** Mount text entry with model/thinking/dictation controls. Finishes dictation
 	 * before onSend; no attachment, usage or practice controls are included. Returns
 	 * a controlled handle; replace whole nested control props on update. */
-	mountStandardComposer(container: HTMLElement, props: PluginStandardComposerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginStandardComposerProps>;
+	mountStandardComposer(
+		container: HTMLElement,
+		props: PluginStandardComposerProps,
+		options: PluginWidgetOptions,
+	): PluginWidgetHandle<PluginStandardComposerProps>;
 	/** Mount a native-style button and return its handle. SVG is trusted plugin
 	 * markup. Invalid label/icon/color combinations throw on mount/update; updates
 	 * reject atomically. onClick does not implicitly persist or dispatch anything. */
@@ -198,7 +227,11 @@ export interface PluginUi {
 	/** Mount controlled settings fields and return their handle; no automatic reads
 	 * or saves. Validation/range failures stay inline without onChange persistence;
 	 * pending async saves disable their row and failures are shown. */
-	mountSettingsRows(container: HTMLElement, props: PluginSettingsSchema, options: PluginWidgetOptions): PluginWidgetHandle<PluginSettingsSchema>;
+	mountSettingsRows(
+		container: HTMLElement,
+		props: PluginSettingsSchema,
+		options: PluginWidgetOptions,
+	): PluginWidgetHandle<PluginSettingsSchema>;
 	/** Mount complete Markdown through built-in host rendering, including math/code,
 	 * without auxiliary controls or registered plugin fence renderers. Returns a
 	 * text-update/dispose handle; no model, storage or worker work is started. */
@@ -210,7 +243,11 @@ export interface PluginUi {
 	/** Mount a terminal worker-result presentation and return its handle. This only
 	 * renders supplied status/text/content; it does not start, wait for or cancel a
 	 * task. Optional content is signal-scoped and cleaned on replacement/disposal. */
-	mountWorkerResult(container: HTMLElement, props: PluginWorkerResultProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginWorkerResultProps>;
+	mountWorkerResult(
+		container: HTMLElement,
+		props: PluginWorkerResultProps,
+		options: PluginWidgetOptions,
+	): PluginWidgetHandle<PluginWorkerResultProps>;
 	/** Open an anchored menu and return its handle. Same UI owner + exact anchor
 	 * toggles an existing menu closed, calls its latest onClose once, and returns
 	 * an inert handle. Other owners/anchors are independent. Abort/dispose does not

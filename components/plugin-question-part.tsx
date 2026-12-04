@@ -15,14 +15,25 @@ export function PluginQuestionPart({ part, chatId }: { part: LhViewPart; chatId:
 		const snapshot = annotation.snapshot;
 		const answer = readPluginQuestionAnswer(part.result?.details ?? part.output, snapshot);
 		if (answer) {
-			const registration = plugins.questionRenderers?.find(entry => entry.pluginId === snapshot.pluginId && entry.renderer.id === snapshot.typeId && entry.renderer.supportedContractVersions.includes(snapshot.contractVersion));
-			return <>
-				<PluginQuestionAnswered snapshot={snapshot} answer={answer} chatId={chatId} registration={registration} />
-				<SubmittedImages images={answer.images?.answer} />
-			</>;
+			const registration = plugins.questionRenderers?.find(
+				(entry) =>
+					entry.pluginId === snapshot.pluginId &&
+					entry.renderer.id === snapshot.typeId &&
+					entry.renderer.supportedContractVersions.includes(snapshot.contractVersion),
+			);
+			return (
+				<>
+					<PluginQuestionAnswered snapshot={snapshot} answer={answer} chatId={chatId} registration={registration} />
+					<SubmittedImages images={answer.images?.answer} />
+				</>
+			);
 		}
 		const cancellation = readPluginQuestionCancellation(part.result?.details ?? part.output, snapshot);
 		if (cancellation) return <p className="py-1 text-xs text-muted-foreground">Question dismissed</p>;
 	}
-	return <p role="status" className="py-1 text-xs text-muted-foreground">{annotation.status === "unreadable" || part.state === "output-error" ? "Question unavailable" : "Preparing question…"}</p>;
+	return (
+		<p role="status" className="py-1 text-xs text-muted-foreground">
+			{annotation.status === "unreadable" || part.state === "output-error" ? "Question unavailable" : "Preparing question…"}
+		</p>
+	);
 }

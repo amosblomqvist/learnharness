@@ -65,8 +65,8 @@ describe("PDF pre-allocation canvas geometry", () => {
 			const geometry = pdfCanvasGeometry(595.28, 841.89, dpi);
 			assert.deepEqual(geometry, {
 				scale: dpi / 72,
-				width: Math.ceil(595.28 * dpi / 72),
-				height: Math.ceil(841.89 * dpi / 72),
+				width: Math.ceil((595.28 * dpi) / 72),
+				height: Math.ceil((841.89 * dpi) / 72),
 			});
 		}
 	});

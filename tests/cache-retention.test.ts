@@ -3,7 +3,17 @@ import { after, test } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createProvider, createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, normalizeContext, type CacheRetention, type SimpleStreamOptions, type StreamFunction } from "@earendil-works/pi-ai";
+import {
+	createProvider,
+	createFauxCore,
+	fauxAssistantMessage,
+	fauxText,
+	fauxToolCall,
+	normalizeContext,
+	type CacheRetention,
+	type SimpleStreamOptions,
+	type StreamFunction,
+} from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { CACHE_RETENTIONS, sanitizeUserSettings, ROLE_SLOT, type UserSettings } from "../src/core/settings.ts";
 import { resolveSettings, resolveConversationSpec, resolveRoleSpec } from "../src/core/settings-resolution.ts";
@@ -12,10 +22,23 @@ import { parseModelsSettingsBody, parseAgentSettingsBody, parseSettingsBody } fr
 // All runtime/store imports follow isolation. No ambient auth, profiles, models,
 // data, provider/CLI calls or network: real adapters stop at payload capture.
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-cache-retention-"));
-const originalEnv = process.env, originalFetch = globalThis.fetch;
-process.env = { PATH: originalEnv.PATH, HOME: directory, NODE_ENV: "test", NODE_TEST_CONTEXT: originalEnv.NODE_TEST_CONTEXT, LH_DATA_DIR: directory, LH_AUTH_FILE: path.join(directory, "auth.json"), ANTHROPIC_API_KEY: "fixture", OPENAI_API_KEY: "fixture", OPENROUTER_API_KEY: "fixture" };
+const originalEnv = process.env,
+	originalFetch = globalThis.fetch;
+process.env = {
+	PATH: originalEnv.PATH,
+	HOME: directory,
+	NODE_ENV: "test",
+	NODE_TEST_CONTEXT: originalEnv.NODE_TEST_CONTEXT,
+	LH_DATA_DIR: directory,
+	LH_AUTH_FILE: path.join(directory, "auth.json"),
+	ANTHROPIC_API_KEY: "fixture",
+	OPENAI_API_KEY: "fixture",
+	OPENROUTER_API_KEY: "fixture",
+};
 fs.writeFileSync(process.env.LH_AUTH_FILE!, "{}");
-globalThis.fetch = async () => { throw new Error("CLOSED: unexpected network request"); };
+globalThis.fetch = async () => {
+	throw new Error("CLOSED: unexpected network request");
+};
 const { piModels, piEngineForSpec, configureProviderSource } = await import("../src/agent/models.ts");
 const { clampModelsLevels, catalogSlots } = await import("../src/server/model-catalog.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
@@ -24,33 +47,45 @@ const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
-after(() => { process.env = originalEnv; globalThis.fetch = originalFetch; fs.rmSync(directory, { recursive: true, force: true }); });
+after(() => {
+	process.env = originalEnv;
+	globalThis.fetch = originalFetch;
+	fs.rmSync(directory, { recursive: true, force: true });
+});
 const model = { provider: "anthropic", id: "claude-sonnet-4-6" };
 const context = normalizeContext({ systemPrompt: "Stable instructions", messages: [{ role: "user", content: "offline", timestamp: 1 }] });
 
 async function payload(engine: ReturnType<typeof piEngineForSpec>, options: SimpleStreamOptions = {}) {
 	let captured: unknown;
-	const result = await engine.streamFn(engine.model, context, {
-		...options,
-		onPayload: (value) => { captured = value; throw new Error("CLOSED: captured payload"); },
-	}).result();
+	const result = await engine
+		.streamFn(engine.model, context, {
+			...options,
+			onPayload: (value) => {
+				captured = value;
+				throw new Error("CLOSED: captured payload");
+			},
+		})
+		.result();
 	assert.ok(captured, result.errorMessage);
 	return captured as Record<string, unknown>;
 }
 
-for (const cacheRetention of CACHE_RETENTIONS) test(`slot ${cacheRetention} survives parse, sanitize, clamp, disk and catalog`, async () => {
-	const body = { strong: { model, thinkingLevel: "high", cacheRetention }, cheap: { model } };
-	const parsed = parseModelsSettingsBody(body);
-	assert.equal(parsed.ok, true);
-	if (!parsed.ok) return;
-	assert.deepEqual(sanitizeUserSettings({ version: 1, models: body })?.models, body);
-	assert.equal(clampModelsLevels(parsed.settings).strong?.cacheRetention, cacheRetention);
-	const response = await PUT(new Request("http://localhost/api/settings/models", { method: "PUT", body: JSON.stringify(body) }), { params: Promise.resolve({ section: "models" }) });
-	assert.equal(response.status, 200, await response.clone().text());
-	assert.equal(readSettings()?.models?.strong?.cacheRetention, cacheRetention);
-	assert.equal(catalogSlots().strong?.cacheRetention, cacheRetention);
-	assert.ok(!Object.hasOwn(readSettings()!.models!.cheap!, "cacheRetention"));
-});
+for (const cacheRetention of CACHE_RETENTIONS)
+	test(`slot ${cacheRetention} survives parse, sanitize, clamp, disk and catalog`, async () => {
+		const body = { strong: { model, thinkingLevel: "high", cacheRetention }, cheap: { model } };
+		const parsed = parseModelsSettingsBody(body);
+		assert.equal(parsed.ok, true);
+		if (!parsed.ok) return;
+		assert.deepEqual(sanitizeUserSettings({ version: 1, models: body })?.models, body);
+		assert.equal(clampModelsLevels(parsed.settings).strong?.cacheRetention, cacheRetention);
+		const response = await PUT(new Request("http://localhost/api/settings/models", { method: "PUT", body: JSON.stringify(body) }), {
+			params: Promise.resolve({ section: "models" }),
+		});
+		assert.equal(response.status, 200, await response.clone().text());
+		assert.equal(readSettings()?.models?.strong?.cacheRetention, cacheRetention);
+		assert.equal(catalogSlots().strong?.cacheRetention, cacheRetention);
+		assert.ok(!Object.hasOwn(readSettings()!.models!.cheap!, "cacheRetention"));
+	});
 
 test("unset remains absent through storage/resolution; Pi default clears rather than serializes a new default", async () => {
 	const before = { version: 1, models: { strong: { model, thinkingLevel: "high" } } };
@@ -68,14 +103,23 @@ test("known invalid retention rejects on write, drops on read; no role/chat rete
 		assert.equal(parseModelsSettingsBody({ strong: { model, cacheRetention: value } }).ok, false);
 		assert.deepEqual(sanitizeUserSettings({ version: 1, models: { strong: { model, cacheRetention: value } } })?.models?.strong, { model });
 	}
-	assert.deepEqual(parseAgentSettingsBody({ models: { researcher: { model, cacheRetention: "long" } } }), { ok: true, settings: { models: { researcher: { model } } } });
+	assert.deepEqual(parseAgentSettingsBody({ models: { researcher: { model, cacheRetention: "long" } } }), {
+		ok: true,
+		settings: { models: { researcher: { model } } },
+	});
 	assert.deepEqual(parseSettingsBody({ model, cacheRetention: "long" }), { ok: true, settings: { model } });
 });
 
 test("retention belongs to the workload slot, independently of conversation and role model overrides", () => {
-	const record: UserSettings = { version: 1, models: {
-		strong: { model, cacheRetention: "long" }, cheap: { model, cacheRetention: "short" }, vision: { model, cacheRetention: "none" },
-	}, agent: { models: { researcher: { model: { provider: "openai", id: "gpt-4o-mini" } } } } };
+	const record: UserSettings = {
+		version: 1,
+		models: {
+			strong: { model, cacheRetention: "long" },
+			cheap: { model, cacheRetention: "short" },
+			vision: { model, cacheRetention: "none" },
+		},
+		agent: { models: { researcher: { model: { provider: "openai", id: "gpt-4o-mini" } } } },
+	};
 	const chatModel = { provider: "openrouter", id: "openrouter/free" };
 	assert.equal(resolveConversationSpec({ model: chatModel }, resolveSettings(record).models.strong)?.provider, chatModel.provider);
 	for (const [role, slot] of Object.entries(ROLE_SLOT)) {
@@ -87,7 +131,8 @@ test("retention belongs to the workload slot, independently of conversation and 
 
 test("untouched/default source produces exactly the native payload, including environment override", async () => {
 	for (const env of [undefined, "long"]) {
-		if (env === undefined) delete process.env.PI_CACHE_RETENTION; else process.env.PI_CACHE_RETENTION = env;
+		if (env === undefined) delete process.env.PI_CACHE_RETENTION;
+		else process.env.PI_CACHE_RETENTION = env;
 		for (const spec of [model, { provider: "openai", id: "gpt-4o-mini" }, { provider: "openrouter", id: "anthropic/claude-sonnet-4.6" }]) {
 			const baseline = await payload(piEngineForSpec({ ...spec, thinkingLevel: "off" }));
 			const defaultSource = await payload(piEngineForSpec({ ...spec, thinkingLevel: "off" }, true, undefined, () => undefined));
@@ -123,8 +168,19 @@ test("real conversation wiring inherits live Strong retention without changing t
 		seen.push({ model: m.id, options: options ?? {} });
 		return faux.streamSimple(m, c, options);
 	};
-	piModels().setProvider(createProvider({ id, models: [entry, { ...entry, id: "strong-model" }], auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } }, api: { stream, streamSimple: stream } }));
-	const record: UserSettings = { version: 1, graph: { enabled: false }, models: { strong: { model: { provider: id, id: "strong-model" }, cacheRetention: "long" } } };
+	piModels().setProvider(
+		createProvider({
+			id,
+			models: [entry, { ...entry, id: "strong-model" }],
+			auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } },
+			api: { stream, streamSimple: stream },
+		}),
+	);
+	const record: UserSettings = {
+		version: 1,
+		graph: { enabled: false },
+		models: { strong: { model: { provider: id, id: "strong-model" }, cacheRetention: "long" } },
+	};
 	writeSettings(record);
 	const chat = chatStore.createChat("Synthetic cache-retention test");
 	chatStore.saveSettings(chat.id, { model: { provider: id, id: "chat-model" } });
@@ -132,17 +188,33 @@ test("real conversation wiring inherits live Strong retention without changing t
 		fauxAssistantMessage([fauxToolCall("again", {}, { id: "cache-again" })], { stopReason: "toolUse" }),
 		fauxAssistantMessage([fauxText("done")]),
 	]);
-	const response = await handleChatInput(chat.id, { type: "text", text: "offline" }, (options) => createTeacherAgent(undefined, {
-		...options,
-		tools: { again: { name: "again", label: "again", description: "fixture", parameters: Type.Object({}), execute: async () => {
-			writeSettings({ ...record, models: { strong: { ...record.models!.strong, cacheRetention: "short" } } });
-			return { content: [{ type: "text", text: "done" }], details: {} };
-		} } },
-	}));
+	const response = await handleChatInput(chat.id, { type: "text", text: "offline" }, (options) =>
+		createTeacherAgent(undefined, {
+			...options,
+			tools: {
+				again: {
+					name: "again",
+					label: "again",
+					description: "fixture",
+					parameters: Type.Object({}),
+					execute: async () => {
+						writeSettings({ ...record, models: { strong: { ...record.models!.strong, cacheRetention: "short" } } });
+						return { content: [{ type: "text", text: "done" }], details: {} };
+					},
+				},
+			},
+		}),
+	);
 	assert.equal(response.status, 200, await response.clone().text());
 	const handle = runningTurn(chat.id);
 	if (handle) await new Response(handle.subscribe()).text();
-	assert.deepEqual(seen.map((call) => [call.model, call.options.cacheRetention]), [["chat-model", "long"], ["chat-model", "short"]]);
+	assert.deepEqual(
+		seen.map((call) => [call.model, call.options.cacheRetention]),
+		[
+			["chat-model", "long"],
+			["chat-model", "short"],
+		],
+	);
 	assert.deepEqual(chatStore.getChat(chat.id)?.settings?.model, { provider: id, id: "chat-model" });
 	piModels().deleteProvider(id);
 });
@@ -158,8 +230,19 @@ test("slot source passes native values unchanged; freshness and in-flight snapsh
 			faux.setResponses([fauxAssistantMessage([fauxText("done")])]);
 			return faux.streamSimple(m, c, options);
 		};
-		const provider = createProvider({ id, models: [entry], auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } }, api: { stream, streamSimple: stream } });
-		if (custom) configureProviderSource({ isCustom: (value) => value === id, sync: (models) => { models.setProvider(provider); } });
+		const provider = createProvider({
+			id,
+			models: [entry],
+			auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } },
+			api: { stream, streamSimple: stream },
+		});
+		if (custom)
+			configureProviderSource({
+				isCustom: (value) => value === id,
+				sync: (models) => {
+					models.setProvider(provider);
+				},
+			});
 		else piModels().setProvider(provider);
 		let retention: CacheRetention | undefined;
 		const engine = piEngineForSpec({ provider: id, id: entry.id }, true, undefined, () => retention);
@@ -169,7 +252,11 @@ test("slot source passes native values unchanged; freshness and in-flight snapsh
 			retention = value === "long" ? "short" : "long"; // does not change an operation already started
 			await request.result();
 			assert.equal(seen.at(-1)!.cacheRetention, value);
-			assert.equal(Object.hasOwn(seen.at(-1)!, "cacheRetention"), value !== undefined, "default must not inject even an undefined request property");
+			assert.equal(
+				Object.hasOwn(seen.at(-1)!, "cacheRetention"),
+				value !== undefined,
+				"default must not inject even an undefined request property",
+			);
 		}
 		piModels().deleteProvider(id);
 	}

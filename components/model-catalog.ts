@@ -12,23 +12,40 @@ let catalogInflight: Promise<void> | undefined;
 let catalogGeneration = 0;
 let stopCatalogSignals: (() => void) | undefined;
 const catalogReaders = new Set<() => void>();
-const publishCatalog = () => { for (const reader of catalogReaders) reader(); };
+const publishCatalog = () => {
+	for (const reader of catalogReaders) reader();
+};
 
 function fetchCatalog(revalidate = false): void {
-	if (revalidate) { catalogGeneration++; catalogInflight = undefined; }
+	if (revalidate) {
+		catalogGeneration++;
+		catalogInflight = undefined;
+	}
 	if (catalogInflight) return;
 	const generation = catalogGeneration;
 	catalogError = false;
 	publishCatalog();
 	catalogInflight = fetch("/api/models")
-		.then((r) => { if (!r.ok) throw new Error(`catalog request failed: ${r.status}`); return r.json() as Promise<ModelCatalogResponse>; })
+		.then((r) => {
+			if (!r.ok) throw new Error(`catalog request failed: ${r.status}`);
+			return r.json() as Promise<ModelCatalogResponse>;
+		})
 		.then((c) => {
-			if (generation === catalogGeneration) { catalogCache = c; catalogError = false; publishCatalog(); }
+			if (generation === catalogGeneration) {
+				catalogCache = c;
+				catalogError = false;
+				publishCatalog();
+			}
 		})
 		.catch(() => {
-			if (generation === catalogGeneration) { catalogError = true; publishCatalog(); }
+			if (generation === catalogGeneration) {
+				catalogError = true;
+				publishCatalog();
+			}
 		})
-		.finally(() => { if (generation === catalogGeneration) catalogInflight = undefined; });
+		.finally(() => {
+			if (generation === catalogGeneration) catalogInflight = undefined;
+		});
 }
 
 /** Explicit settings action, separate from ordinary reads/rereads. */
@@ -36,7 +53,7 @@ export async function refreshRemoteModelCatalog() {
 	const generation = catalogGeneration;
 	const response = await fetch("/api/models", { method: "POST" });
 	if (!response.ok) throw new Error("Model catalog refresh failed");
-	const { outcome, catalog } = await response.json() as ModelCatalogRefreshResponse;
+	const { outcome, catalog } = (await response.json()) as ModelCatalogRefreshResponse;
 	if (generation === catalogGeneration) {
 		catalogGeneration++;
 		catalogInflight = undefined;
@@ -60,14 +77,22 @@ export function useModelCatalog(): { catalog: ModelCatalogResponse | undefined; 
 		if (first) {
 			stopCatalogSignals = onSettingsSaved((section) => {
 				if (section === "keys" || section === "claudeCode") {
-					catalogGeneration++; catalogInflight = undefined; catalogCache = undefined;
+					catalogGeneration++;
+					catalogInflight = undefined;
+					catalogCache = undefined;
 					fetchCatalog();
 				} else if (section === "models") fetchCatalog(true);
 			});
 			fetchCatalog(true);
 		} else fetchCatalog();
 		read();
-		return () => { catalogReaders.delete(read); if (!catalogReaders.size) { stopCatalogSignals?.(); stopCatalogSignals = undefined; } };
+		return () => {
+			catalogReaders.delete(read);
+			if (!catalogReaders.size) {
+				stopCatalogSignals?.();
+				stopCatalogSignals = undefined;
+			}
+		};
 	}, []);
 	const refresh = useCallback(() => fetchCatalog(true), []);
 	return { ...snapshot, refresh };

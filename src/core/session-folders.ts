@@ -47,7 +47,7 @@ export function buildSessionTree<T extends SidebarSession>(
 	const sessionsByFolder = new Map<string | null, SessionTreeNode<T>[]>();
 	const occupied = new Set<string>(); // folders directly holding any session
 	for (const session of sessions) {
-		const placed = organization ? placementOf(organization, session.id)?.folderId ?? null : null;
+		const placed = organization ? (placementOf(organization, session.id)?.folderId ?? null) : null;
 		const parent = placed !== null && folderIds.has(placed) ? placed : null;
 		if (parent !== null) occupied.add(parent);
 		if (options.include && !options.include(session)) continue;
@@ -57,12 +57,13 @@ export function buildSessionTree<T extends SidebarSession>(
 		list.push({ type: "session", session, score });
 		sessionsByFolder.set(parent, list);
 	}
-	const activityOf = (node: SessionTreeNode<T>) => node.type === "session" ? node.session.updatedAt : node.activity;
-	const nameOf = (node: SessionTreeNode<T>) => node.type === "session" ? node.session.title : node.folder.name;
-	const idOf = (node: SessionTreeNode<T>) => node.type === "session" ? node.session.id : node.folder.id;
+	const activityOf = (node: SessionTreeNode<T>) => (node.type === "session" ? node.session.updatedAt : node.activity);
+	const nameOf = (node: SessionTreeNode<T>) => (node.type === "session" ? node.session.title : node.folder.name);
+	const idOf = (node: SessionTreeNode<T>) => (node.type === "session" ? node.session.id : node.folder.id);
 	const compare = (a: SessionTreeNode<T>, b: SessionTreeNode<T>): number => {
 		if (a.type !== b.type) return a.type === "folder" ? -1 : 1;
-		const aa = activityOf(a), ba = activityOf(b);
+		const aa = activityOf(a),
+			ba = activityOf(b);
 		// Folders without visible sessions follow the other folders, A–Z.
 		if (aa === null || ba === null) {
 			if (aa !== ba) return aa === null ? 1 : -1;
@@ -71,8 +72,8 @@ export function buildSessionTree<T extends SidebarSession>(
 		if (query && a.score !== b.score) return b.score - a.score;
 		return ba.localeCompare(aa) || idOf(a).localeCompare(idOf(b));
 	};
-	const holdsSessions = (id: string, seen: Set<string>): boolean => occupied.has(id)
-		|| folders.some((f) => f.parentId === id && !seen.has(f.id) && holdsSessions(f.id, new Set([...seen, f.id])));
+	const holdsSessions = (id: string, seen: Set<string>): boolean =>
+		occupied.has(id) || folders.some((f) => f.parentId === id && !seen.has(f.id) && holdsSessions(f.id, new Set([...seen, f.id])));
 	const build = (parentId: string | null, seen: Set<string>): SessionTreeNode<T>[] => {
 		const children: SessionTreeNode<T>[] = [...(sessionsByFolder.get(parentId) ?? [])];
 		for (const folder of folders) {
@@ -86,8 +87,7 @@ export function buildSessionTree<T extends SidebarSession>(
 				if (childActivity !== null && (activity === null || childActivity > activity)) activity = childActivity;
 				if (childActivity !== null) score = Math.max(score, child.score);
 			}
-			if (activity === null && (query
-				|| (holdsSessions(folder.id, within) && !inner.some((child) => child.type === "folder")))) continue;
+			if (activity === null && (query || (holdsSessions(folder.id, within) && !inner.some((child) => child.type === "folder")))) continue;
 			children.push({ type: "folder", folder, children: inner, activity, score });
 		}
 		return children.sort(compare);
@@ -107,7 +107,10 @@ export function flattenSessionTree<T extends SidebarSession>(
 	rows: SessionTreeRow<T>[] = [],
 ): SessionTreeRow<T>[] {
 	for (const node of nodes) {
-		if (node.type === "session") { rows.push({ type: "session", session: node.session, depth }); continue; }
+		if (node.type === "session") {
+			rows.push({ type: "session", session: node.session, depth });
+			continue;
+		}
 		const open = isOpen(node.folder.id);
 		rows.push({ type: "folder", folder: node.folder, depth, open, hasChildren: node.children.length > 0 });
 		if (open) flattenSessionTree(node.children, isOpen, depth + 1, rows);
@@ -123,7 +126,10 @@ export function folderAndDescendants(organization: SourceOrganization, id: strin
 	const seen = new Set(out);
 	for (let i = 0; i < out.length; i++) {
 		for (const folder of organization.folders) {
-			if (folder.parentId === out[i] && !seen.has(folder.id)) { seen.add(folder.id); out.push(folder.id); }
+			if (folder.parentId === out[i] && !seen.has(folder.id)) {
+				seen.add(folder.id);
+				out.push(folder.id);
+			}
 		}
 	}
 	return out;
@@ -147,19 +153,29 @@ export function graphFolderIds(organization: SourceOrganization, graphSourceIds:
 }
 
 /** Ticking a folder includes its listed subfolders; unticking removes them. */
-export function toggleGraphFolder(organization: SourceOrganization, selected: ReadonlySet<string>, id: string,
-	checked: boolean, listed: ReadonlySet<string>): Set<string> {
+export function toggleGraphFolder(
+	organization: SourceOrganization,
+	selected: ReadonlySet<string>,
+	id: string,
+	checked: boolean,
+	listed: ReadonlySet<string>,
+): Set<string> {
 	const next = new Set(selected);
 	for (const folder of folderAndDescendants(organization, id)) {
 		if (!listed.has(folder)) continue;
-		if (checked) next.add(folder); else next.delete(folder);
+		if (checked) next.add(folder);
+		else next.delete(folder);
 	}
 	return next;
 }
 
 /** Checkbox state: indeterminate when the folder's listed subtree is mixed. */
-export function graphFolderCheck(organization: SourceOrganization, selected: ReadonlySet<string>, id: string,
-	listed: ReadonlySet<string>): { checked: boolean; indeterminate: boolean } {
+export function graphFolderCheck(
+	organization: SourceOrganization,
+	selected: ReadonlySet<string>,
+	id: string,
+	listed: ReadonlySet<string>,
+): { checked: boolean; indeterminate: boolean } {
 	const subtree = folderAndDescendants(organization, id).filter((f) => listed.has(f));
 	const count = subtree.filter((f) => selected.has(f)).length;
 	const checked = selected.has(id);
@@ -181,7 +197,8 @@ export function folderDeletionScope(directory: SourceDirectory, folderId: string
 	if (!folder) return null;
 	const folderIds = folderAndDescendants(organization, folderId).sort();
 	const inside = new Set(folderIds);
-	const chatIds: string[] = [], noteIds: string[] = [];
+	const chatIds: string[] = [],
+		noteIds: string[] = [];
 	for (const source of sources) {
 		const placed = placementOf(organization, source.id)?.folderId;
 		if (placed == null || !inside.has(placed)) continue;
@@ -210,10 +227,13 @@ export function graphFolderVisibleIds(input: {
 	const visible = new Set<string>();
 	for (const id of input.propositionIds) {
 		const sources = input.nodeSources[id] ?? [];
-		if (sources.some((source) => {
-			const folder = placementOf(input.organization, source)?.folderId ?? null;
-			return folder !== null && active.has(folder);
-		})) visible.add(id);
+		if (
+			sources.some((source) => {
+				const folder = placementOf(input.organization, source)?.folderId ?? null;
+				return folder !== null && active.has(folder);
+			})
+		)
+			visible.add(id);
 	}
 	for (const link of input.impLinks) {
 		if (visible.has(link.conclusion) && link.premises.every((p) => visible.has(p))) visible.add(link.id);

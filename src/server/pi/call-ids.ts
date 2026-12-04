@@ -156,9 +156,7 @@ export class ToolCallIdUniquifier {
 				const table = this.epoch;
 				const toolResults = table
 					? e.toolResults.map((r) =>
-							typeof r.toolCallId === "string" && table.has(r.toolCallId)
-								? { ...r, toolCallId: table.get(r.toolCallId)! }
-								: r,
+							typeof r.toolCallId === "string" && table.has(r.toolCallId) ? { ...r, toolCallId: table.get(r.toolCallId)! } : r,
 						)
 					: e.toolResults;
 				return { ...(e as object), message, toolResults } as unknown as AgentEvent;

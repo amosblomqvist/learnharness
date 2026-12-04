@@ -23,14 +23,21 @@ export function verifyImageRuntime(standalone, runtime = process.execPath) {
 		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", path.resolve(standalone)], {
 			cwd: home,
 			env: { ...probeEnv(process.env, home), ELECTRON_RUN_AS_NODE: "1" },
-			encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", maxBuffer: 128 * 1024,
+			encoding: "utf8",
+			timeout: 30_000,
+			killSignal: "SIGKILL",
+			maxBuffer: 128 * 1024,
 		});
 		if (result.status !== 0 || result.error) {
-			throw new Error(`image runtime probe failed (${result.error?.message ?? result.status}):\n${result.stdout ?? ""}${result.stderr ?? ""}`);
+			throw new Error(
+				`image runtime probe failed (${result.error?.message ?? result.status}):\n${result.stdout ?? ""}${result.stderr ?? ""}`,
+			);
 		}
 		assert.match(result.stdout, /Photon in-process and worker resizing passed/, "probe exited without success marker");
 		process.stdout.write(result.stdout);
-	} finally { fs.rmSync(home, { recursive: true, force: true }); }
+	} finally {
+		fs.rmSync(home, { recursive: true, force: true });
+	}
 }
 
 // Self-contained so the eval worker can install the SAME guards using only
@@ -46,8 +53,10 @@ function installGuards(require, standalone) {
 	const inside = (file) => {
 		const real = fs.realpathSync(file);
 		const relative = path.relative(root, real);
-		assert.ok(relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
-			`dependency escaped standalone payload: ${file}`);
+		assert.ok(
+			relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative),
+			`dependency escaped standalone payload: ${file}`,
+		);
 		return real;
 	};
 	const photonRoot = path.join(root, "node_modules/@silvia-odwyer/photon-node");
@@ -57,12 +66,21 @@ function installGuards(require, standalone) {
 	const photonWasm = inside(path.join(photonRoot, "photon_rs_bg.wasm"));
 	assert.ok(fs.statSync(photonWasm).size > 0, "empty Photon WASM asset");
 	let attempts = 0;
-	const deny = () => { attempts++; throw new Error("OFFLINE image gate: network forbidden"); };
+	const deny = () => {
+		attempts++;
+		throw new Error("OFFLINE image gate: network forbidden");
+	};
 	globalThis.fetch = deny;
-	globalThis.WebSocket = class { constructor() { deny(); } };
+	globalThis.WebSocket = class {
+		constructor() {
+			deny();
+		}
+	};
 	for (const [name, methods] of [
-		["http", ["request", "get"]], ["https", ["request", "get"]],
-		["net", ["connect", "createConnection"]], ["tls", ["connect"]],
+		["http", ["request", "get"]],
+		["https", ["request", "get"]],
+		["net", ["connect", "createConnection"]],
+		["tls", ["connect"]],
 		["dgram", ["createSocket"]],
 		["dns", ["lookup", "resolve", "resolve4", "resolve6", "resolveAny", "reverse"]],
 		["dns/promises", ["lookup", "resolve", "resolve4", "resolve6", "resolveAny", "reverse"]],
@@ -125,11 +143,13 @@ function fixturePng() {
 	header.writeUInt32BE(2, 4);
 	header[8] = 8; // bit depth
 	header[9] = 6; // RGBA
-	const pixels = Buffer.from([
-		0, 255, 0, 0, 255, 0, 255, 0, 255,
-		0, 0, 0, 255, 255, 255, 255, 255, 255,
+	const pixels = Buffer.from([0, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255]);
+	return Buffer.concat([
+		Buffer.from("89504e470d0a1a0a", "hex"),
+		chunk("IHDR", header),
+		chunk("IDAT", deflateSync(pixels)),
+		chunk("IEND", Buffer.alloc(0)),
 	]);
-	return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
 }
 
 function assertResized(result) {
@@ -148,7 +168,8 @@ function assertResized(result) {
 
 async function probeWorker(root, inputBytes, options, responseType) {
 	const readyType = "lh:image-runtime-ready";
-	const worker = new Worker(`
+	const worker = new Worker(
+		`
 		const { parentPort, workerData } = require("node:worker_threads");
 		const guards = (${installGuards.toString()})(require, workerData.root);
 		const post = parentPort.postMessage.bind(parentPort);
@@ -158,14 +179,24 @@ async function probeWorker(root, inputBytes, options, responseType) {
 			} else post(message, ...args);
 		};
 		void import(workerData.entry).then(() => post({ type: workerData.readyType }));
-	`, {
-		eval: true,
-		workerData: { root, responseType, readyType, entry: pathToFileURL(path.join(root, "src/agent/image-processing/resize-worker.mjs")).href },
-	});
+	`,
+		{
+			eval: true,
+			workerData: {
+				root,
+				responseType,
+				readyType,
+				entry: pathToFileURL(path.join(root, "src/agent/image-processing/resize-worker.mjs")).href,
+			},
+		},
+	);
 	try {
 		return await new Promise((resolve, reject) => {
 			const timer = setTimeout(() => reject(new Error("image resize worker timed out")), 10_000);
-			const fail = (error) => { clearTimeout(timer); reject(error); };
+			const fail = (error) => {
+				clearTimeout(timer);
+				reject(error);
+			};
 			let ready = false;
 			worker.once("error", fail);
 			worker.once("exit", (code) => fail(new Error(`image resize worker exited before response: ${code}`)));
@@ -185,10 +216,14 @@ async function probeWorker(root, inputBytes, options, responseType) {
 						clearTimeout(timer);
 						resolve(message.runtimeProof);
 					}
-				} catch (error) { fail(error); }
+				} catch (error) {
+					fail(error);
+				}
 			});
 		});
-	} finally { await worker.terminate(); }
+	} finally {
+		await worker.terminate();
+	}
 }
 
 async function probe(standalone) {
@@ -203,12 +238,18 @@ async function probe(standalone) {
 		const options = { maxWidth: 1, maxHeight: 1, maxBytes: 1024 * 1024 };
 		assertResized(await resizeImageInProcess(input, "image/png", options));
 		const inProcess = guards.report();
-		console.log(`[smoke-image-runtime] shipped resize core: PNG 2×2 → 1×1; ${inProcess.modules} modules and Photon WASM confined to ${root}`);
+		console.log(
+			`[smoke-image-runtime] shipped resize core: PNG 2×2 → 1×1; ${inProcess.modules} modules and Photon WASM confined to ${root}`,
+		);
 		const worker = await probeWorker(root, input, options, IMAGE_RESIZE_WORKER_RESPONSE_TYPE);
 		guards.report();
-		console.log(`[smoke-image-runtime] shipped resize worker: READY then tagged PNG 2×2 → 1×1; ${worker.modules} modules and Photon WASM confined to ${root}`);
+		console.log(
+			`[smoke-image-runtime] shipped resize worker: READY then tagged PNG 2×2 → 1×1; ${worker.modules} modules and Photon WASM confined to ${root}`,
+		);
 		console.log("[smoke-image-runtime] Photon in-process and worker resizing passed; zero network attempts");
-	} finally { guards.cleanup(); }
+	} finally {
+		guards.cleanup();
+	}
 }
 
 async function main() {
@@ -224,5 +265,8 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	main().catch((error) => { console.error(`[smoke-image-runtime] FAIL: ${formatProbeError(error)}`); process.exitCode = 1; });
+	main().catch((error) => {
+		console.error(`[smoke-image-runtime] FAIL: ${formatProbeError(error)}`);
+		process.exitCode = 1;
+	});
 }

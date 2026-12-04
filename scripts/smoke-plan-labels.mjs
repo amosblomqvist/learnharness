@@ -102,7 +102,12 @@ function seedData() {
 	const chat = JSON.parse(fs.readFileSync(path.join(data, "chats", `${FIXTURE_CHAT}.json`), "utf8"));
 	const ids = [];
 	for (const m of chat.messages) {
-		const nodes = m.role === "toolResult" && m.toolName === "plan_init" ? m.details?.tree?.nodes : m.customType === "plan-block" ? m.details?.block?.nodes : null;
+		const nodes =
+			m.role === "toolResult" && m.toolName === "plan_init"
+				? m.details?.tree?.nodes
+				: m.customType === "plan-block"
+					? m.details?.block?.nodes
+					: null;
 		if (!nodes) continue;
 		for (const n of nodes) {
 			if (!ids.includes(n.id)) ids.push(n.id);
@@ -113,7 +118,8 @@ function seedData() {
 	assert.equal(ids.length, HARD_TITLES.length, "one hard title per fixture plan node");
 	const titleOf = new Map(ids.map((id, i) => [id, HARD_TITLES[i]]));
 	for (const m of chat.messages) {
-		for (const nodes of [m.details?.tree?.nodes, m.details?.block?.nodes]) for (const n of nodes ?? []) if (titleOf.has(n.id)) n.title = titleOf.get(n.id);
+		for (const nodes of [m.details?.tree?.nodes, m.details?.block?.nodes])
+			for (const n of nodes ?? []) if (titleOf.has(n.id)) n.title = titleOf.get(n.id);
 	}
 	for (const n of chat.tree?.nodes ?? []) if (titleOf.has(n.id)) n.title = titleOf.get(n.id);
 	chat.id = HARD_CHAT;
@@ -121,10 +127,14 @@ function seedData() {
 	fs.writeFileSync(path.join(data, "chats", `${HARD_CHAT}.json`), JSON.stringify(chat));
 	// Same chat ending on one unanswered ask_user_question: the dock band then
 	// shows the plan marginalia beside the pending question.
-	const ask = chat.messages.find((m) => m.role === "assistant" && m.content?.some((p) => p.type === "toolCall" && p.name === "ask_user_question"));
+	const ask = chat.messages.find(
+		(m) => m.role === "assistant" && m.content?.some((p) => p.type === "toolCall" && p.name === "ask_user_question"),
+	);
 	assert.ok(ask, "fixture has an ask_user_question call to copy");
 	const pending = structuredClone(ask);
-	pending.content = pending.content.filter((p) => p.type === "toolCall" && p.name === "ask_user_question").map((p) => ({ ...p, id: "call_smoke671_pending" }));
+	pending.content = pending.content
+		.filter((p) => p.type === "toolCall" && p.name === "ask_user_question")
+		.map((p) => ({ ...p, id: "call_smoke671_pending" }));
 	pending.timestamp = (chat.messages.at(-1)?.timestamp ?? Date.now()) + 1;
 	chat.messages.push(pending);
 	chat.id = PENDING_CHAT;
@@ -136,8 +146,19 @@ function seedData() {
 async function startServer(data) {
 	if (!fs.existsSync(path.join(root, ".next", "BUILD_ID"))) throw new Error("No production build: run `npm run build` first.");
 	const port = await freePort();
-	const env = { ...process.env, NODE_ENV: "production", LH_DATA_DIR: data, LH_AUTH_FILE: path.join(home, "auth.json"), LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
-	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+	const env = {
+		...process.env,
+		NODE_ENV: "production",
+		LH_DATA_DIR: data,
+		LH_AUTH_FILE: path.join(home, "auth.json"),
+		LH_IGNORE_ENV_KEYS: "1",
+		NEXT_TELEMETRY_DISABLED: "1",
+	};
+	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(port)], {
+		cwd: root,
+		env,
+		stdio: ["ignore", "pipe", "pipe"],
+	});
 	server.stdout.on("data", (d) => (serverLogs += d));
 	server.stderr.on("data", (d) => (serverLogs += d));
 	const origin = `http://127.0.0.1:${port}`;
@@ -178,7 +199,18 @@ async function measureLabels(page, scope) {
 				const H = Number(rect.getAttribute("height"));
 				for (const t of g.querySelectorAll("text")) {
 					const box = t.getBBox();
-					rows.push({ diagram, node: g.dataset.testid, text: t.textContent, font: getComputedStyle(t).fontFamily.slice(0, 40), size: getComputedStyle(t).fontSize, W, H, width: t.getComputedTextLength(), top: box.y, bottom: box.y + box.height });
+					rows.push({
+						diagram,
+						node: g.dataset.testid,
+						text: t.textContent,
+						font: getComputedStyle(t).fontFamily.slice(0, 40),
+						size: getComputedStyle(t).fontSize,
+						W,
+						H,
+						width: t.getComputedTextLength(),
+						top: box.y,
+						bottom: box.y + box.height,
+					});
 				}
 			}
 		});
@@ -198,7 +230,9 @@ function check(label, rows, size = null) {
 	bad.push(...lineBreakProblems(rows));
 	results.push({ label, labels: rows.length, failing: bad.length, worst: bad.slice(0, 5) });
 	if (bad.length) failures.push({ label, bad: bad.slice(0, 5) });
-	console.log(`${bad.length ? "FAIL" : "ok  "} ${label}: ${rows.length} label lines${bad.length ? `, ${bad.length} problems, e.g. ${JSON.stringify(bad[0])}` : ""}`);
+	console.log(
+		`${bad.length ? "FAIL" : "ok  "} ${label}: ${rows.length} label lines${bad.length ? `, ${bad.length} problems, e.g. ${JSON.stringify(bad[0])}` : ""}`,
+	);
 }
 
 /** Line breaks the browser chose, per node: no text lost or reordered, no
@@ -223,7 +257,8 @@ function lineBreakProblems(rows) {
 			for (const token of line.split(/\s+/).filter(Boolean)) {
 				if (!NO_SPACE_SCRIPT.test(token) && !words.has(token)) problems.push({ node, lines, problem: `word split: "${token}"` });
 			}
-			if (/^[,.;:!?)\]}、。」』）’”]/u.test(line)) problems.push({ node, lines, problem: `line starts with closing punctuation: "${line}"` });
+			if (/^[,.;:!?)\]}、。」』）’”]/u.test(line))
+				problems.push({ node, lines, problem: `line starts with closing punctuation: "${line}"` });
 			if (/[([{「『（‘“]$/u.test(line)) problems.push({ node, lines, problem: `line ends with opening mark: "${line}"` });
 		}
 	}
@@ -270,7 +305,11 @@ async function pickReadingFont(page, family) {
 	await page.keyboard.press("Enter");
 	await saved;
 	await page.keyboard.press("Escape");
-	await page.waitForFunction((f) => getComputedStyle(document.querySelector('[data-testid=plan-block-full] svg[aria-label="Plan diagram"]')).fontFamily.includes(f), {}, family);
+	await page.waitForFunction(
+		(f) => getComputedStyle(document.querySelector('[data-testid=plan-block-full] svg[aria-label="Plan diagram"]')).fontFamily.includes(f),
+		{},
+		family,
+	);
 	await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
 
@@ -287,7 +326,8 @@ async function installRegressionFonts(page) {
 						const [lo, hi = lo] = range.trim().replace(/^U\+/i, "").split("-");
 						return parseInt(lo.replace(/\?/g, "0"), 16) <= 0x57 && parseInt(hi.replace(/\?/g, "F"), 16) >= 0x57;
 					});
-					if (hasW) return rule.style.src.replace(/url\(["']?([^"')]+)["']?\)/g, (_, url) => `url("${new URL(url, sheet.href ?? location.href)}")`);
+					if (hasW)
+						return rule.style.src.replace(/url\(["']?([^"')]+)["']?\)/g, (_, url) => `url("${new URL(url, sheet.href ?? location.href)}")`);
 				}
 			}
 			throw new Error(`No bundled Latin font face for ${variable}`);
@@ -356,11 +396,15 @@ async function checkFontInvalidation(page, origin) {
 	// Hold just this local font request so fallback is measured before the
 	// real W glyph loads. No further setting, resize or reload may rescue it.
 	let release;
-	const gate = new Promise((resolve) => { release = resolve; });
-	const requests = (request) => { void (async () => {
-		if (request.url() === delayedUrl) await gate;
-		if (!request.isInterceptResolutionHandled()) await request.continue();
-	})(); };
+	const gate = new Promise((resolve) => {
+		release = resolve;
+	});
+	const requests = (request) => {
+		void (async () => {
+			if (request.url() === delayedUrl) await gate;
+			if (!request.isInterceptResolutionHandled()) await request.continue();
+		})();
+	};
 	await page.setRequestInterception(true);
 	page.on("request", requests);
 	try {
@@ -437,7 +481,9 @@ async function main() {
 		const page = await browser.newPage();
 		page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
 		page.on("pageerror", (e) => consoleErrors.push(e.message));
-		page.on("response", (r) => { if (r.status() >= 400) consoleErrors.push(`${r.status()} ${r.url()}`); });
+		page.on("response", (r) => {
+			if (r.status() >= 400) consoleErrors.push(`${r.status()} ${r.url()}`);
+		});
 		if (process.argv.includes("--invalidation-only")) {
 			await checkFontInvalidation(page, origin);
 			process.exitCode = failures.length ? 1 : 0;
@@ -450,7 +496,11 @@ async function main() {
 			for (const [name, stack] of FONTS) {
 				for (const size of SIZES) {
 					await setFont(page, stack, size);
-					check(`${chat === HARD_CHAT ? "hard titles" : "fixture plan"} · ${name} · ${size ?? "11px"}`, await measureLabels(page, "[data-testid=plan-block-full]"), size);
+					check(
+						`${chat === HARD_CHAT ? "hard titles" : "fixture plan"} · ${name} · ${size ?? "11px"}`,
+						await measureLabels(page, "[data-testid=plan-block-full]"),
+						size,
+					);
 				}
 				await setFont(page, stack, null);
 				await shoot(page, "[data-testid=plan-block-full]", `${chat === HARD_CHAT ? "hard" : "fixture"}-${name.replace(/\W+/g, "_")}.png`);
@@ -462,7 +512,11 @@ async function main() {
 		await openChat(page, origin, HARD_CHAT);
 		await page.click("[data-testid=plan-chip]");
 		await page.waitForSelector("[data-testid=plan-popup] svg[aria-label='Plan diagram']");
-		for (const [name, stack, size] of [["default", null, null], ["JetBrains Mono", FONTS[1][1], null], ["JetBrains Mono", FONTS[1][1], "24px"]]) {
+		for (const [name, stack, size] of [
+			["default", null, null],
+			["JetBrains Mono", FONTS[1][1], null],
+			["JetBrains Mono", FONTS[1][1], "24px"],
+		]) {
 			await setFont(page, stack, size);
 			check(`popup · hard titles · ${name} · ${size ?? "11px"}`, await measureLabels(page, "[data-testid=plan-popup]"), size);
 		}
@@ -473,9 +527,17 @@ async function main() {
 		// 2b. Dock band marginalia beside a pending question.
 		await openChat(page, origin, PENDING_CHAT);
 		await page.waitForSelector("[data-testid=plan-marginalia] svg[aria-label='Plan diagram']", { visible: true, timeout: 30_000 });
-		for (const [name, stack, size] of [["default", null, null], ["JetBrains Mono", FONTS[1][1], null], ["JetBrains Mono", FONTS[1][1], "16px"]]) {
+		for (const [name, stack, size] of [
+			["default", null, null],
+			["JetBrains Mono", FONTS[1][1], null],
+			["JetBrains Mono", FONTS[1][1], "16px"],
+		]) {
 			await setFont(page, stack, size);
-			check(`dock marginalia · hard titles · ${name} · ${size ?? "11px"}`, await measureLabels(page, "[data-testid=plan-marginalia]"), size);
+			check(
+				`dock marginalia · hard titles · ${name} · ${size ?? "11px"}`,
+				await measureLabels(page, "[data-testid=plan-marginalia]"),
+				size,
+			);
 		}
 		await (await page.$("[data-testid=plan-marginalia]")).screenshot({ path: path.join(out, "marginalia-hard-mono-16px.png") });
 		await setFont(page, null, null);
@@ -493,7 +555,10 @@ async function main() {
 		consoleErrors.length = 0;
 		for (const chat of [FIXTURE_CHAT, HARD_CHAT]) {
 			await openChat(page, origin, chat, "JetBrains Mono");
-			check(`cold load in JetBrains Mono · ${chat === HARD_CHAT ? "hard titles" : "fixture plan"}`, await measureLabels(page, "[data-testid=plan-block-full]"));
+			check(
+				`cold load in JetBrains Mono · ${chat === HARD_CHAT ? "hard titles" : "fixture plan"}`,
+				await measureLabels(page, "[data-testid=plan-block-full]"),
+			);
 		}
 		// Production React minifies its hydration errors (#418 text, #423
 		// recoverable, #425 text content…), so match the codes too.

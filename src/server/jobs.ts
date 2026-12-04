@@ -140,7 +140,14 @@ interface LhWakeGlobal {
 
 function state(): WakeState {
 	const g = globalThis as typeof globalThis & LhWakeGlobal;
-	return (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet() });
+	return (g.__lhWakePipeline ??= {
+		queues: new Map(),
+		liveAgents: new Map(),
+		userSteers: new Map(),
+		pumping: new Set(),
+		lastSweepAt: 0,
+		automaticDeferred: new WeakSet(),
+	});
 }
 
 /** chat-handler wires this at module init: its adapter around handleChatRequest. */
@@ -239,7 +246,10 @@ function queueSteer(chatId: string, steer: SteerMessage): QueuedSteer {
 	if (existing) return existing;
 	let resolve!: () => void;
 	let reject!: (error: Error) => void;
-	const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+	const promise = new Promise<void>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
 	// Recovery/registration may own an entry with no waiting caller.
 	void promise.catch(() => undefined);
 	const entry: QueuedSteer = { steer, promise, resolve, reject };
@@ -258,7 +268,9 @@ function queueSteer(chatId: string, steer: SteerMessage): QueuedSteer {
  *  coalescing). */
 export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean {
 	if (agent && state().automaticDeferred.has(agent)) return false;
-	const provider = agent?.state?.model?.provider ?? resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
+	const provider =
+		agent?.state?.model?.provider ??
+		resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
 	return connectionBackgroundAllowed(provider);
 }
 
@@ -373,7 +385,12 @@ export function unregisterLiveAgent(chatId: string): void {
 
 /** Restore exact registry objects after native drain but before dispatch.
  * The vehicle is disposable; result ownership/promises are not. */
-export function restoreUncommittedAutomatic(chatId: string, agent: Agent, automaticIds: ReadonlySet<string>, retainedIds: ReadonlySet<string>): void {
+export function restoreUncommittedAutomatic(
+	chatId: string,
+	agent: Agent,
+	automaticIds: ReadonlySet<string>,
+	retainedIds: ReadonlySet<string>,
+): void {
 	const s = state();
 	s.automaticDeferred.add(agent);
 	for (const entry of s.queues.get(chatId) ?? []) {
@@ -381,7 +398,10 @@ export function restoreUncommittedAutomatic(chatId: string, agent: Agent, automa
 	}
 	agent.clearSteeringQueue();
 	for (const entry of s.userSteers.get(chatId) ?? []) {
-		if (!retainedIds.has(entry.message.id)) { agent.steer(entry.message); entry.handedTo = agent; }
+		if (!retainedIds.has(entry.message.id)) {
+			agent.steer(entry.message);
+			entry.handedTo = agent;
+		}
 	}
 }
 
@@ -411,7 +431,10 @@ export function settleSteers(chatId: string, persisted: { id?: string }[], faile
 			const handedHere = entry.handedTo !== undefined && (!settledAgent || entry.handedTo === settledAgent);
 			const wakeHere = settledAgent !== undefined && entry.wakeAgent === settledAgent;
 			if (handedHere) entry.handedTo = undefined;
-			if (wakeHere) { entry.waking = false; entry.wakeAgent = undefined; }
+			if (wakeHere) {
+				entry.waking = false;
+				entry.wakeAgent = undefined;
+			}
 			if (failed && (handedHere || wakeHere) && jobIdOf(entry.steer)) entry.deferred = true;
 			remaining.push(entry);
 		}
@@ -453,7 +476,9 @@ export function abortJob(jobId: string): AbortOutcome {
 	}
 
 	stores.jobStore.updateJob(jobId, {
-		status: "error", error: "Aborted by learner", activity: "aborted",
+		status: "error",
+		error: "Aborted by learner",
+		activity: "aborted",
 		delivery: { kind: "abort", status: "pending" },
 	});
 	fireJobAbort(jobId);
@@ -493,7 +518,7 @@ async function pump(chatId: string): Promise<void> {
 	s.pumping.add(chatId);
 	let parked = false;
 	try {
-		for (let attempt = 0; ; ) {
+		for (let attempt = 0; ;) {
 			const queue = s.queues.get(chatId);
 			if (!queue || queue.length === 0) {
 				s.queues.delete(chatId);
@@ -515,8 +540,14 @@ async function pump(chatId: string): Promise<void> {
 			// deliver raced in). Resolve and flip without re-firing anything.
 			noteSteersDurable(chatId, record.messages);
 			const stillPending = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred);
-			if (stillPending.length === 0) { parked = true; return; }
-			if (!automaticFollowUpAllowed(chatId, s.liveAgents.get(chatId))) { parked = true; return; }
+			if (stillPending.length === 0) {
+				parked = true;
+				return;
+			}
+			if (!automaticFollowUpAllowed(chatId, s.liveAgents.get(chatId))) {
+				parked = true;
+				return;
+			}
 
 			// VEHICLE 1 — THE LIVE RUN: pi's steering queue. The agent of the
 			// streaming turn takes every eligible marker; pi injects at the
@@ -531,9 +562,7 @@ async function pump(chatId: string): Promise<void> {
 				// probe-handoffs never ride a live run (owner ruling: the
 				// handoff must START the teacher's run) — if any remain
 				// pending, wait the run out and loop to the wake below.
-				const handoffWaits = stillPending.some(
-					(e) => e.steer.customType === "probe-handoff",
-				);
+				const handoffWaits = stillPending.some((e) => e.steer.customType === "probe-handoff");
 				if (handable.length > 0 && !handoffWaits) {
 					return; // the run delivers; settleSteers re-pumps the rest
 				}
@@ -602,8 +631,14 @@ async function pump(chatId: string): Promise<void> {
 			if (saved) noteSteersDurable(chatId, saved.messages);
 			const owned = fire.filter((entry) => s.queues.get(chatId)?.includes(entry));
 			if (status === 403 || status === 409) {
-				for (const entry of owned) { entry.waking = false; entry.wakeAgent = undefined; }
-				if (status === 403) { parked = true; return; }
+				for (const entry of owned) {
+					entry.waking = false;
+					entry.wakeAgent = undefined;
+				}
+				if (status === 403) {
+					parked = true;
+					return;
+				}
 				await delay(RETRY_BACKOFF_MS[Math.min(attempt++, RETRY_BACKOFF_MS.length - 1)]!);
 				continue;
 			}
@@ -626,7 +661,12 @@ async function pump(chatId: string): Promise<void> {
 		// a live run are NOT stragglers (settleSteers owns their resurrection)
 		// — restarting for them would just park in waitForIdle forever.
 		const q = state().queues.get(chatId) ?? [];
-		if (!parked && automaticFollowUpAllowed(chatId, state().liveAgents.get(chatId)) && q.some((e) => e.handedTo === undefined && !e.waking && !e.deferred)) void pump(chatId);
+		if (
+			!parked &&
+			automaticFollowUpAllowed(chatId, state().liveAgents.get(chatId)) &&
+			q.some((e) => e.handedTo === undefined && !e.waking && !e.deferred)
+		)
+			void pump(chatId);
 	}
 }
 
@@ -680,10 +720,13 @@ function finalizeJob(jobId: string): void {
 function normalizeLegacyResult(job: JobRecord): JobRecord {
 	if (job.delivery || job.status !== "running" || !job.result) return job;
 	const failed = isSubagentFailure(job.kind, job.result as never);
-	return stores.jobStore.updateJob(job.id, {
-		status: failed ? "error" : "done", activity: failed ? "failed" : "finished",
-		delivery: { kind: "result", status: "pending" },
-	}) ?? job;
+	return (
+		stores.jobStore.updateJob(job.id, {
+			status: failed ? "error" : "done",
+			activity: failed ? "failed" : "finished",
+			delivery: { kind: "result", status: "pending" },
+		}) ?? job
+	);
 }
 
 /** Restore known obligations only; old terminal records are never replayed. */
@@ -697,12 +740,18 @@ function restorePendingDeliveries(chatId: string): void {
 		// awaiting the author formatter. Do not deliver that fallback early
 		// while the live formatter still owns preparation; a restart has no
 		// registration and can restore it without replaying author code.
-		if (stored.kind === "plugin" && live && !(state().queues.get(chatId) ?? []).some((entry) => jobIdOf(entry.steer) === stored.id)) continue;
+		if (stored.kind === "plugin" && live && !(state().queues.get(chatId) ?? []).some((entry) => jobIdOf(entry.steer) === stored.id))
+			continue;
 		const job = live ? stored : normalizeLegacyResult(stored);
 		if (job.delivery?.status !== "pending") continue;
-		const steer = job.delivery.kind === "abort" ? buildAbortSteer(job)
-			: job.delivery.kind === "failure" ? buildJobFailureSteer(job, job.error ?? "Background job recovery or delivery failed")
-			: job.result ? buildSubagentSteer(job, job.result as never) : undefined;
+		const steer =
+			job.delivery.kind === "abort"
+				? buildAbortSteer(job)
+				: job.delivery.kind === "failure"
+					? buildJobFailureSteer(job, job.error ?? "Background job recovery or delivery failed")
+					: job.result
+						? buildSubagentSteer(job, job.result as never)
+						: undefined;
 		if (!steer) continue;
 		if (steerDelivered(record.messages, steer.id)) finalizeSteer(steer);
 		else queueSteer(chatId, steer);
@@ -724,11 +773,7 @@ async function waitForIdle(chatId: string): Promise<void> {
 		if (!blocked) {
 			await delay(GRACE_MS);
 			const recheck = stores.chatStore.getChat(chatId);
-			if (
-				!isTurnRunning(chatId) &&
-				recheck &&
-				!hasUnresolvedQuestion(recheck.messages)
-			) {
+			if (!isTurnRunning(chatId) && recheck && !hasUnresolvedQuestion(recheck.messages)) {
 				return;
 			}
 		}
@@ -773,12 +818,18 @@ export function recoverStaleJobs(): void {
 				} else if (job.status === "running" && !job.result) {
 					if (job.kind === "plugin") {
 						// Canonical task reads only; never respawn plugin tools/code.
-						if (s.recoverPlugin) void s.recoverPlugin(job).catch((error: unknown) => {
-							if (stores.jobStore.getJob(job.id)?.status !== "running") return;
-							const failure = `Plugin job recovery failed: ${String(error)}`;
-							stores.jobStore.updateJob(job.id, { status: "error", error: failure, activity: "recovery failed", delivery: { kind: "failure", status: "pending" } });
-							void deliverJobResult(buildJobFailureSteer(job, failure));
-						});
+						if (s.recoverPlugin)
+							void s.recoverPlugin(job).catch((error: unknown) => {
+								if (stores.jobStore.getJob(job.id)?.status !== "running") return;
+								const failure = `Plugin job recovery failed: ${String(error)}`;
+								stores.jobStore.updateJob(job.id, {
+									status: "error",
+									error: failure,
+									activity: "recovery failed",
+									delivery: { kind: "failure", status: "pending" },
+								});
+								void deliverJobResult(buildJobFailureSteer(job, failure));
+							});
 						continue;
 					}
 					// The sub-agent loop itself died with the process: re-spawn.

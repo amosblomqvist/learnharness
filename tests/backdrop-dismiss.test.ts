@@ -43,7 +43,13 @@ describe("backdrop dismissal requires a whole primary gesture on the scrim", () 
 		}
 	});
 
-	function Harness({ onClose = () => { closes++; }, busy = false, open = true }: {
+	function Harness({
+		onClose = () => {
+			closes++;
+		},
+		busy = false,
+		open = true,
+	}: {
 		onClose?: () => void;
 		busy?: boolean;
 		open?: boolean;
@@ -52,15 +58,39 @@ describe("backdrop dismissal requires a whole primary gesture on the scrim", () 
 			if (!busy) onClose();
 		});
 		if (!open) return null;
-		return createElement("div", { ...backdropDismiss, "data-testid": "backdrop" },
-			createElement("div", {
-				"data-testid": "body",
-				onClick: (event: MouseEvent) => event.stopPropagation(),
-			}, createElement("button", { onClick: () => { actions++; }, "data-testid": "action" }, "Save"),
-			createPortal(createElement("button", {
-				"data-testid": "portal-option",
-				onClick: () => { actions++; },
-			}, "Pick provider"), document.body)),
+		return createElement(
+			"div",
+			{ ...backdropDismiss, "data-testid": "backdrop" },
+			createElement(
+				"div",
+				{
+					"data-testid": "body",
+					onClick: (event: MouseEvent) => event.stopPropagation(),
+				},
+				createElement(
+					"button",
+					{
+						onClick: () => {
+							actions++;
+						},
+						"data-testid": "action",
+					},
+					"Save",
+				),
+				createPortal(
+					createElement(
+						"button",
+						{
+							"data-testid": "portal-option",
+							onClick: () => {
+								actions++;
+							},
+						},
+						"Pick provider",
+					),
+					document.body,
+				),
+			),
 		);
 	}
 
@@ -73,7 +103,9 @@ describe("backdrop dismissal requires a whole primary gesture on the scrim", () 
 	function dispatch(target: HTMLElement, type: string, fields: Record<string, unknown> = {}) {
 		const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
 		Object.assign(event, { pointerId: 1, button: 0, isPrimary: true }, fields);
-		act(() => { target.dispatchEvent(event); });
+		act(() => {
+			target.dispatchEvent(event);
+		});
 		return event;
 	}
 
@@ -89,11 +121,15 @@ describe("backdrop dismissal requires a whole primary gesture on the scrim", () 
 		host = document.createElement("div");
 		document.body.append(host);
 		root = createRoot(host);
-		act(() => { root.render(createElement(Harness)); });
+		act(() => {
+			root.render(createElement(Harness));
+		});
 	});
 
 	afterEach(() => {
-		act(() => { root.unmount(); });
+		act(() => {
+			root.unmount();
+		});
 		host.remove();
 	});
 
@@ -197,15 +233,27 @@ describe("backdrop dismissal requires a whole primary gesture on the scrim", () 
 	it("uses the latest callback and busy guard even when props change mid-gesture", () => {
 		const backdrop = element("backdrop");
 		dispatch(backdrop, "pointerdown");
-		act(() => { root.render(createElement(Harness, { busy: true })); });
+		act(() => {
+			root.render(createElement(Harness, { busy: true }));
+		});
 		dispatch(backdrop, "pointerup");
 		dispatch(backdrop, "click");
 		assert.equal(closes, 0, "new busy protection is honored");
 
-		act(() => { root.render(createElement(Harness)); });
+		act(() => {
+			root.render(createElement(Harness));
+		});
 		dispatch(backdrop, "pointerdown");
 		let currentCalls = 0;
-		act(() => { root.render(createElement(Harness, { onClose: () => { currentCalls++; } })); });
+		act(() => {
+			root.render(
+				createElement(Harness, {
+					onClose: () => {
+						currentCalls++;
+					},
+				}),
+			);
+		});
 		dispatch(backdrop, "pointerup");
 		dispatch(backdrop, "click");
 		assert.equal(closes, 0, "the old callback is not retained");
@@ -214,8 +262,12 @@ describe("backdrop dismissal requires a whole primary gesture on the scrim", () 
 
 	it("can render closed/open without changing hook order or reusing a removed backdrop press", () => {
 		dispatch(element("backdrop"), "pointerdown");
-		act(() => { root.render(createElement(Harness, { open: false })); });
-		act(() => { root.render(createElement(Harness)); });
+		act(() => {
+			root.render(createElement(Harness, { open: false }));
+		});
+		act(() => {
+			root.render(createElement(Harness));
+		});
 		dispatch(element("backdrop"), "pointerup");
 		dispatch(element("backdrop"), "click");
 		assert.equal(closes, 0);
@@ -225,11 +277,17 @@ describe("backdrop dismissal requires a whole primary gesture on the scrim", () 
 
 	it("AbortTurnBody adopts the guard while retaining Cancel and Confirm actions", () => {
 		act(() => {
-			root.render(createElement(AbortTurnBody, {
-				mode: "turn",
-				onClose: () => { closes++; },
-				onConfirm: () => { actions++; },
-			}));
+			root.render(
+				createElement(AbortTurnBody, {
+					mode: "turn",
+					onClose: () => {
+						closes++;
+					},
+					onConfirm: () => {
+						actions++;
+					},
+				}),
+			);
 		});
 		const backdrop = element("abort-turn-dialog");
 		dispatch(element("abort-turn-title"), "pointerdown");

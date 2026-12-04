@@ -212,8 +212,7 @@ export function isTypingSurface(e: KeyboardEvent): boolean {
 }
 
 /** macOS styling for binding display ("⌘D", "⇧⇥", "⌥↑"). */
-export const IS_MAC =
-	typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
+export const IS_MAC = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
 
 const MOD_GLYPH = IS_MAC ? "⌘" : "Ctrl+";
 const ALT_GLYPH = IS_MAC ? "⌥" : "Alt+";

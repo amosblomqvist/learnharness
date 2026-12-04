@@ -8,7 +8,11 @@ import { SIDE_CONTEXT_BUDGET_ERROR, sideContextWindow } from "../src/server/side
 const selected = { provider: "claude-code", id: "opus" };
 const stamp = { provider: "claude-code", api: "claude-code-cli", model: "opus" };
 const report: LhMessage = { ...fauxAssistantMessage("Explanation"), ...stamp, id: "reported", cliContextWindow: 1_000_000 };
-const local: LhMessage = { ...fauxAssistantMessage("", { stopReason: "error", errorMessage: SIDE_CONTEXT_BUDGET_ERROR }), ...stamp, id: "local" };
+const local: LhMessage = {
+	...fauxAssistantMessage("", { stopReason: "error", errorMessage: SIDE_CONTEXT_BUDGET_ERROR }),
+	...stamp,
+	id: "local",
+};
 const marker = newCompactionMarker("Summary", { firstKeptMessageId: report.id, tokensBefore: 60_000, at: "2026-11-10T00:00:00Z" });
 const resolve = (messages: LhMessage[], retry = true) => sideContextWindow(messages, selected, undefined, retry);
 
@@ -31,18 +35,36 @@ describe("side admission's genuine CLI window", () => {
 		assert.equal(resolve([report, marker, { ...report, id: "fresh-after-compaction" }, local]), 1_000_000);
 	});
 	it("stops at a fresh response with absent/invalid/different metadata, including one before local refusals", () => {
-		for (const patch of [{ cliContextWindow: undefined }, { cliContextWindow: 0 }, { cliContextWindow: -1 }, { cliContextWindow: 1.5 },
-			{ model: "sonnet" }, { provider: "another-provider" }]) {
+		for (const patch of [
+			{ cliContextWindow: undefined },
+			{ cliContextWindow: 0 },
+			{ cliContextWindow: -1 },
+			{ cliContextWindow: 1.5 },
+			{ model: "sonnet" },
+			{ provider: "another-provider" },
+		]) {
 			const fresh = { ...report, id: "fresh", ...patch } as LhMessage;
 			assert.equal(resolve([report, fresh, local]), undefined);
 		}
 	});
 	for (const [label, patch] of Object.entries({
-		"other error": { errorMessage: "Transport failed" }, "normal stop": { stopReason: "stop" }, "abort": { stopReason: "aborted" },
-		"other provider": { provider: "another-provider" }, "other model": { model: "sonnet" }, "other API": { api: "anthropic-messages" },
-		"nonempty output": { content: [{ type: "text", text: "Partial provider output" }] }, "thinking output": { content: [{ type: "thinking", thinking: "" }] },
-		"response ID": { responseId: "provider-response" }, "window field": { cliContextWindow: 0 }, "missing usage": { usage: undefined },
-		...Object.fromEntries(["input", "output", "cacheRead", "cacheWrite", "totalTokens", "reasoning", "cacheWrite1h"].map(key => [`nonzero ${key}`, { usage: { ...local.usage, [key]: 1 } }])),
+		"other error": { errorMessage: "Transport failed" },
+		"normal stop": { stopReason: "stop" },
+		abort: { stopReason: "aborted" },
+		"other provider": { provider: "another-provider" },
+		"other model": { model: "sonnet" },
+		"other API": { api: "anthropic-messages" },
+		"nonempty output": { content: [{ type: "text", text: "Partial provider output" }] },
+		"thinking output": { content: [{ type: "thinking", thinking: "" }] },
+		"response ID": { responseId: "provider-response" },
+		"window field": { cliContextWindow: 0 },
+		"missing usage": { usage: undefined },
+		...Object.fromEntries(
+			["input", "output", "cacheRead", "cacheWrite", "totalTokens", "reasoning", "cacheWrite1h"].map((key) => [
+				`nonzero ${key}`,
+				{ usage: { ...local.usage, [key]: 1 } },
+			]),
+		),
 		"nonzero cost": { usage: { ...local.usage, cost: { ...local.usage.cost, total: 1 } } },
 	})) {
 		it(`never classifies ${label} as a recognized zero-dispatch local refusal`, () => {

@@ -26,8 +26,15 @@ describe("interaction layer ordering and close ownership", () => {
 	it("snapshots Escape without preventing it; one event never reaches an exposed parent", () => {
 		const { store, add, key } = fixture();
 		const calls: string[] = [];
-		add("parent", "modal", undefined, () => { calls.push("parent"); return "closed"; });
-		const child = add("menu", "popup", "parent", () => { calls.push("menu"); child.unregister(); return "closed"; });
+		add("parent", "modal", undefined, () => {
+			calls.push("parent");
+			return "closed";
+		});
+		const child = add("menu", "popup", "parent", () => {
+			calls.push("menu");
+			child.unregister();
+			return "closed";
+		});
 		const event = key("Escape");
 		store.captureKeyDown(event);
 		assert.equal(event.defaultPrevented, false);
@@ -45,7 +52,10 @@ describe("interaction layer ordering and close ownership", () => {
 	it("leaf claims and ordinary preventDefault win before shared dismissal", () => {
 		const { store, add, key } = fixture();
 		let closes = 0;
-		add("modal", "modal", undefined, () => { closes++; return "closed"; });
+		add("modal", "modal", undefined, () => {
+			closes++;
+			return "closed";
+		});
 		const ordinary = key("Escape");
 		store.captureKeyDown(ordinary);
 		ordinary.preventDefault();
@@ -62,8 +72,14 @@ describe("interaction layer ordering and close ownership", () => {
 		for (const outcome of ["blocked", "pending", "handled-without-close"] as CloseOutcome[]) {
 			const { store, add, key } = fixture();
 			const calls: string[] = [];
-			add("parent", "modal", undefined, () => { calls.push("parent"); return "closed"; });
-			add("busy", "modal", "parent", () => { calls.push("busy"); return outcome; });
+			add("parent", "modal", undefined, () => {
+				calls.push("parent");
+				return "closed";
+			});
+			add("busy", "modal", "parent", () => {
+				calls.push("busy");
+				return outcome;
+			});
 			const event = key("Escape");
 			store.captureKeyDown(event);
 			assert.equal(store.dispatchEscape(event), outcome);
@@ -76,7 +92,10 @@ describe("interaction layer ordering and close ownership", () => {
 	it("closing the event owner in a leaf cannot promote the parent for the same event", () => {
 		const { store, add, key } = fixture();
 		let parentCloses = 0;
-		add("parent", "modal", undefined, () => { parentCloses++; return "closed"; });
+		add("parent", "modal", undefined, () => {
+			parentCloses++;
+			return "closed";
+		});
 		const child = add("child", "popup", "parent");
 		const event = key("Escape");
 		store.captureKeyDown(event);
@@ -89,7 +108,9 @@ describe("interaction layer ordering and close ownership", () => {
 		const { store, document, key } = fixture();
 		const target = document.getElementById("invoker")!;
 		let reachedLeaf = false;
-		target.addEventListener("keydown", () => { reachedLeaf = true; });
+		target.addEventListener("keydown", () => {
+			reachedLeaf = true;
+		});
 		const event = key("Tab");
 		store.captureKeyDown(event);
 		target.dispatchEvent(event);
@@ -102,8 +123,14 @@ describe("interaction layer ordering and close ownership", () => {
 			const { store, add } = fixture();
 			const calls: string[] = [];
 			add("settings", "modal");
-			add("middle", "modal", "settings", () => { calls.push("middle"); return outcome; });
-			add("top", "popup", "middle", () => { calls.push("top"); return "closed"; });
+			add("middle", "modal", "settings", () => {
+				calls.push("middle");
+				return outcome;
+			});
+			add("top", "popup", "middle", () => {
+				calls.push("top");
+				return "closed";
+			});
 			assert.equal(store.popTo("settings"), outcome);
 			assert.deepEqual(calls, ["top", "middle"]);
 			assert.equal(store.getSnapshot().length, 3, "controller does not forcibly remove controlled layers");
@@ -114,7 +141,10 @@ describe("interaction layer ordering and close ownership", () => {
 		const { store, add } = fixture();
 		let lowerCalls = 0;
 		add("settings", "modal");
-		add("lower", "modal", "settings", () => { lowerCalls++; return "closed"; });
+		add("lower", "modal", "settings", () => {
+			lowerCalls++;
+			return "closed";
+		});
 		add("top", "popup", "lower", () => {});
 		assert.equal(store.popTo("settings"), "handled-without-close");
 		assert.equal(lowerCalls, 0);
@@ -124,9 +154,15 @@ describe("interaction layer ordering and close ownership", () => {
 		const { store, add } = fixture();
 		add("menu", "popup", "dialog");
 		add("dialog", "modal");
-		assert.deepEqual(store.getSnapshot().map(layer => layer.id), ["dialog", "menu"]);
+		assert.deepEqual(
+			store.getSnapshot().map((layer) => layer.id),
+			["dialog", "menu"],
+		);
 		assert.ok(store.getLayer("dialog")!.order < store.getLayer("menu")!.order);
-		assert.ok(store.getSnapshot().every(layer => Number.isInteger(layer.order)), "paint ranks must be valid integer CSS z-index values");
+		assert.ok(
+			store.getSnapshot().every((layer) => Number.isInteger(layer.order)),
+			"paint ranks must be valid integer CSS z-index values",
+		);
 		assert.equal(store.getTopLayer()?.id, "menu");
 	});
 
@@ -215,7 +251,9 @@ describe("DOM ownership, focus and opening authority", () => {
 		const { store, document } = fixture();
 		const opener = document.getElementById("invoker")!;
 		let focusCount = 0;
-		opener.focus = () => { focusCount++; };
+		opener.focus = () => {
+			focusCount++;
+		};
 		const generation = store.getGeneration();
 		const focusRevision = store.getFocusRevision();
 		store.observeFocus();
@@ -227,7 +265,9 @@ describe("DOM ownership, focus and opening authority", () => {
 		const { store, add, document } = fixture();
 		const opener = document.getElementById("invoker")!;
 		let focusCount = 0;
-		opener.focus = () => { focusCount++; };
+		opener.focus = () => {
+			focusCount++;
+		};
 		const generation = store.getGeneration();
 		assert.equal(store.restoreFocus(opener, generation), true);
 		assert.equal(focusCount, 1);

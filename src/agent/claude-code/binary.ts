@@ -40,9 +40,7 @@ function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): Search
 
 function getPosixSearchSpec(env: BinaryLookup["env"], homeDir: string): SearchSpec {
 	const paths = path.posix;
-	const npmBin = env.npm_config_prefix
-		? paths.join(env.npm_config_prefix, "bin")
-		: paths.join(homeDir, ".npm-global", "bin");
+	const npmBin = env.npm_config_prefix ? paths.join(env.npm_config_prefix, "bin") : paths.join(homeDir, ".npm-global", "bin");
 
 	return {
 		paths,
@@ -64,9 +62,7 @@ function getPosixSearchSpec(env: BinaryLookup["env"], homeDir: string): SearchSp
 }
 
 export function resolveClaudeBinary({ env, platform, homeDir, cwd = process.cwd(), isExecutable }: BinaryLookup): string | null {
-	const { paths, names, knownDirs } = platform === "win32"
-		? getWindowsSearchSpec(env, homeDir)
-		: getPosixSearchSpec(env, homeDir);
+	const { paths, names, knownDirs } = platform === "win32" ? getWindowsSearchSpec(env, homeDir) : getPosixSearchSpec(env, homeDir);
 
 	const pathDirs = (env.PATH ?? "").split(paths.delimiter).filter(Boolean);
 

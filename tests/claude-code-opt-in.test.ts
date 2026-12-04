@@ -29,15 +29,23 @@ function setup(t: TestContext) {
 	writeFileSync(join(dir, process.platform === "win32" ? "claude.exe" : "claude"), "", { mode: 0o755 });
 	process.env.PATH = `${dir}${delimiter}${path ?? ""}`;
 	t.after(() => {
-		if (previous) writeSettings(previous); else rmSync(SETTINGS_FILE, { force: true });
-		if (path === undefined) delete process.env.PATH; else process.env.PATH = path;
+		if (previous) writeSettings(previous);
+		else rmSync(SETTINGS_FILE, { force: true });
+		if (path === undefined) delete process.env.PATH;
+		else process.env.PATH = path;
 		rmSync(dir, { recursive: true, force: true });
 	});
 	writeSettings({ version: 1 });
 }
 async function save(body: unknown) {
-	return PUT(new Request("http://test/api/settings/claudeCode", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-		{ params: Promise.resolve({ section: "claudeCode" }) });
+	return PUT(
+		new Request("http://test/api/settings/claudeCode", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		}),
+		{ params: Promise.resolve({ section: "claudeCode" }) },
+	);
 }
 
 test("opt-in parses strictly and malformed stored values never enable the CLI", () => {
@@ -53,13 +61,18 @@ test("opt-in parses strictly and malformed stored values never enable the CLI", 
 
 test("default off even with an installed binary; section writes toggle availability but preserve saved model pins and unrelated settings", async (t) => {
 	setup(t);
-	const models = { strong: { model: { provider: "claude-code", id: "sonnet" } }, cheap: { model: { provider: "claude-code", id: "haiku" } } };
+	const models = {
+		strong: { model: { provider: "claude-code", id: "sonnet" } },
+		cheap: { model: { provider: "claude-code", id: "haiku" } },
+	};
 	writeSettings({ version: 1, models, graph: { enabled: false }, futureSection: { keep: 1 } });
-	assert.equal(claudeCodeEnabled(), false); assert.equal(claudeCodeAvailable(), false);
+	assert.equal(claudeCodeEnabled(), false);
+	assert.equal(claudeCodeAvailable(), false);
 	assert.equal(providerKeyPresent("claude-code"), false);
 	assert(!modelCatalog().models.some((m) => m.provider === "claude-code"));
 	assert.equal((await save({ enabled: true })).status, 200);
-	assert.equal(claudeCodeEnabled(), true); assert.equal(claudeCodeAvailable(), true);
+	assert.equal(claudeCodeEnabled(), true);
+	assert.equal(claudeCodeAvailable(), true);
 	assert.equal(modelCatalog().models.filter((m) => m.provider === "claude-code").length, 4);
 	assert.equal((await save({ enabled: false })).status, 200);
 	assert.equal(claudeCodeAvailable(), false);
@@ -68,8 +81,10 @@ test("default off even with an installed binary; section writes toggle availabil
 	assert.deepEqual(readSettings()?.graph, { enabled: false });
 	assert.deepEqual(readSettings()?.futureSection, { keep: 1 });
 	assert.equal(validateModelsSettings(models, models).ok, true, "saved unavailable pins remain repairable, not silently removed");
-	assert.equal((await save({ enabled: "true" })).status, 400); assert.equal(claudeCodeEnabled(), false);
-	assert.equal((await save({})).status, 200); assert.equal(claudeCodeEnabled(), false);
+	assert.equal((await save({ enabled: "true" })).status, 400);
+	assert.equal(claudeCodeEnabled(), false);
+	assert.equal((await save({})).status, 200);
+	assert.equal(claudeCodeEnabled(), false);
 });
 
 test("off cannot launch a version probe even through an otherwise authorized HTTP request", async (t) => {
@@ -82,12 +97,24 @@ test("off cannot launch a version probe even through an otherwise authorized HTT
 test("a saved CLI background job is refused before model execution while opt-in is off", async (t) => {
 	setup(t);
 	const chat = chatStore.createChat("CLI opt-in job fixture");
-	t.after(() => { jobStore.deleteJobsForChat(chat.id); chatStore.deleteChat(chat.id); });
+	t.after(() => {
+		jobStore.deleteJobsForChat(chat.id);
+		chatStore.deleteChat(chat.id);
+	});
 	const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "cli-off-job" });
 	let calls = 0;
-	const runner = createJobRunner({ chatStore, jobStore, deliver: async () => {},
-		engineFor: () => ({ model: CLAUDE_CODE_MODELS[0]!, streamFn: () => { calls++; assert.fail("must not run a disabled CLI model"); } }),
-		providerKeyMissing: (provider, tier) => providerKeyPresent(provider) ? null : providerKeyMissing(provider, [tier]),
+	const runner = createJobRunner({
+		chatStore,
+		jobStore,
+		deliver: async () => {},
+		engineFor: () => ({
+			model: CLAUDE_CODE_MODELS[0]!,
+			streamFn: () => {
+				calls++;
+				assert.fail("must not run a disabled CLI model");
+			},
+		}),
+		providerKeyMissing: (provider, tier) => (providerKeyPresent(provider) ? null : providerKeyMissing(provider, [tier])),
 	});
 	await runner.runJob(job.id, { question: "Synthetic fixture only" });
 	assert.equal(calls, 0);

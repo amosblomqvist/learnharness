@@ -27,10 +27,20 @@ Object.assign(globalThis, {
 });
 const { createRoot } = await import("react-dom/client");
 if (!window.matchMedia) {
-	window.matchMedia = (() => ({ matches: false, media: "", onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
+	window.matchMedia = (() => ({
+		matches: false,
+		media: "",
+		onchange: null,
+		addListener() {},
+		removeListener() {},
+		addEventListener() {},
+		removeEventListener() {},
+		dispatchEvent: () => false,
+	})) as unknown as typeof window.matchMedia;
 }
 if (!globalThis.requestAnimationFrame) {
-	globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0)) as unknown as typeof requestAnimationFrame;
+	globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+		setTimeout(() => cb(Date.now()), 0)) as unknown as typeof requestAnimationFrame;
 }
 if (!globalThis.cancelAnimationFrame) {
 	globalThis.cancelAnimationFrame = ((id: number) => clearTimeout(id)) as unknown as typeof cancelAnimationFrame;
@@ -56,16 +66,19 @@ async function fixtureFetch(input: string | URL | Request, init?: RequestInit): 
 			return Response.json({});
 		}
 		if ((init?.method ?? "GET") === "GET") {
-			return Response.json({
-				baseUrl: configured ? mockBaseUrl : "",
-				authMode: configured ? "apiKey" : "keyless",
-				keySource: configured ? "file" : "none",
-				keyPresent: configured,
-				keyReuseRequired: false,
-				models: configured ? [{ id: "fixture-model" }] : [],
-				overrides: {},
-				manualModels: [],
-			}, { headers: { etag: '"fixture"' } });
+			return Response.json(
+				{
+					baseUrl: configured ? mockBaseUrl : "",
+					authMode: configured ? "apiKey" : "keyless",
+					keySource: configured ? "file" : "none",
+					keyPresent: configured,
+					keyReuseRequired: false,
+					models: configured ? [{ id: "fixture-model" }] : [],
+					overrides: {},
+					manualModels: [],
+				},
+				{ headers: { etag: '"fixture"' } },
+			);
 		}
 	}
 	if ((init?.method ?? "GET") !== "GET") return new Response(null, { status: 405 });
@@ -144,8 +157,9 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 		byTestid<HTMLButtonElement>("add-provider").click();
 	});
 	await waitFor(() => Boolean(document.querySelector('[data-testid="add-provider-menu"] button')), "add-provider menu opened");
-	const customMenuButton = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="add-provider-menu"] button'))
-		.find((btn) => /custom/i.test(btn.textContent ?? ""));
+	const customMenuButton = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="add-provider-menu"] button')).find(
+		(btn) => /custom/i.test(btn.textContent ?? ""),
+	);
 	assert.ok(customMenuButton, "expected Custom endpoint entry in add-provider menu");
 	await act(async () => {
 		customMenuButton.click();
@@ -177,7 +191,12 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 	await act(async () => {
 		byTestid<HTMLButtonElement>("custom-save").click();
 	});
-	await waitFor(() => Boolean(host?.querySelector('[data-testid="custom-endpoint-row-btn"]')) && !host?.querySelector('[data-testid="custom-endpoint-editor"]'), "initial Connect completed");
+	await waitFor(
+		() =>
+			Boolean(host?.querySelector('[data-testid="custom-endpoint-row-btn"]')) &&
+			!host?.querySelector('[data-testid="custom-endpoint-editor"]'),
+		"initial Connect completed",
+	);
 	assert.deepEqual(connectRequests, [{ baseUrl: mockBaseUrl, authMode: "apiKey", reuseKey: false, manualModels: "", key: initialKey }]);
 
 	// A configured endpoint can reconnect with its authorized effective key.
@@ -202,7 +221,11 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 	});
 	await waitFor(() => !host?.querySelector('[data-testid="custom-endpoint-editor"]'), "reconnect completed");
 	assert.equal(connectRequests.length, 2);
-	assert.deepEqual(connectRequests[1], { baseUrl: mockBaseUrl, authMode: "apiKey", reuseKey: false, manualModels: "" }, "blank field requests API key mode without a replacement key");
+	assert.deepEqual(
+		connectRequests[1],
+		{ baseUrl: mockBaseUrl, authMode: "apiKey", reuseKey: false, manualModels: "" },
+		"blank field requests API key mode without a replacement key",
+	);
 
 	// Explicit choice of Keyless via dropdown still works when user intends it.
 	await act(async () => {

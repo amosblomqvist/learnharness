@@ -17,37 +17,79 @@ const REVOCATION_WARNING = "Account disconnected locally. Remote revocation coul
 const random = () => crypto.randomBytes(32).toString("base64url");
 const fail = (code) => Object.assign(new Error(code), { code });
 const TRANSIENT_TRANSPORT_CODES = new Set([
-	"ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ECONNREFUSED", "EPIPE",
-	"ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET",
+	"ECONNRESET",
+	"ETIMEDOUT",
+	"EAI_AGAIN",
+	"ECONNREFUSED",
+	"EPIPE",
+	"ENETUNREACH",
+	"EHOSTUNREACH",
+	"UND_ERR_CONNECT_TIMEOUT",
+	"UND_ERR_HEADERS_TIMEOUT",
+	"UND_ERR_SOCKET",
 ]);
-const publicError = (err) => ({
-	cancelled: "ChatGPT sign-in cancelled.",
-	timeout: "ChatGPT sign-in timed out. Try again.",
-	storage: "ChatGPT credentials could not be read or saved. Check local file access, then reconnect before making requests.",
-	identity: "ChatGPT sign-in could not be verified. Select the intended saved account and try again.",
-	scope: "ChatGPT plan permission is missing. Reconnect and authorize ChatGPT plan use.",
-	disconnected: "This ChatGPT connection is disconnected. Reconnect in Providers.",
-	background: "ChatGPT background use is off in this app. Enable Allow background use for all ChatGPT accounts in Providers, or explicitly select an API-key model for that workload.",
-	catalog: "The ChatGPT account model catalog is unavailable. Retry the connection; no API-key fallback was used.",
-	expired: "The ChatGPT session expired. Reconnect in Providers.",
-	network: "ChatGPT could not be reached. Check your connection and try again.",
-	pending: "A ChatGPT sign-in is already pending.",
-	unavailable: "ChatGPT sign-in is unavailable in browser-only mode.",
-}[err?.code] || "ChatGPT sign-in failed. Try again; no API-key fallback was used.");
+const publicError = (err) =>
+	({
+		cancelled: "ChatGPT sign-in cancelled.",
+		timeout: "ChatGPT sign-in timed out. Try again.",
+		storage: "ChatGPT credentials could not be read or saved. Check local file access, then reconnect before making requests.",
+		identity: "ChatGPT sign-in could not be verified. Select the intended saved account and try again.",
+		scope: "ChatGPT plan permission is missing. Reconnect and authorize ChatGPT plan use.",
+		disconnected: "This ChatGPT connection is disconnected. Reconnect in Providers.",
+		background:
+			"ChatGPT background use is off in this app. Enable Allow background use for all ChatGPT accounts in Providers, or explicitly select an API-key model for that workload.",
+		catalog: "The ChatGPT account model catalog is unavailable. Retry the connection; no API-key fallback was used.",
+		expired: "The ChatGPT session expired. Reconnect in Providers.",
+		network: "ChatGPT could not be reached. Check your connection and try again.",
+		pending: "A ChatGPT sign-in is already pending.",
+		unavailable: "ChatGPT sign-in is unavailable in browser-only mode.",
+	})[err?.code] || "ChatGPT sign-in failed. Try again; no API-key fallback was used.";
 
 const nonempty = (v) => typeof v === "string" && v.length > 0 && !/[\x00-\x20\x7f]/.test(v);
 const planScopes = (tokens) => !!tokens?.accessToken && SCOPES.every((scope) => tokens.scopes.includes(scope));
 /** Reject the entire credential record when its schema is invalid. */
 function validateState(state) {
-	if (!state || state.version !== 1 || !nonempty(state.hostId) || !Array.isArray(state.registrations) || !(state.activeId === null || nonempty(state.activeId))) throw fail("storage");
+	if (
+		!state ||
+		state.version !== 1 ||
+		!nonempty(state.hostId) ||
+		!Array.isArray(state.registrations) ||
+		!(state.activeId === null || nonempty(state.activeId))
+	)
+		throw fail("storage");
 	if (Object.hasOwn(state, "allowBackgroundUse") && typeof state.allowBackgroundUse !== "boolean") throw fail("storage");
-	const ids = new Set(); const clients = new Set();
+	const ids = new Set();
+	const clients = new Set();
 	for (const r of state.registrations) {
-		if (!r || !nonempty(r.id) || ids.has(r.id) || !nonempty(r.clientId) || r.clientId === "dynamic_agent_client" || clients.has(r.clientId) || r.issuer !== ISSUER || !nonempty(r.subject) || (Object.hasOwn(r, "background") && typeof r.background !== "boolean") || (r.email !== undefined && typeof r.email !== "string") || (Object.hasOwn(r, "reconnectRequired") && r.reconnectRequired !== true)) throw fail("storage");
-		ids.add(r.id); clients.add(r.clientId);
+		if (
+			!r ||
+			!nonempty(r.id) ||
+			ids.has(r.id) ||
+			!nonempty(r.clientId) ||
+			r.clientId === "dynamic_agent_client" ||
+			clients.has(r.clientId) ||
+			r.issuer !== ISSUER ||
+			!nonempty(r.subject) ||
+			(Object.hasOwn(r, "background") && typeof r.background !== "boolean") ||
+			(r.email !== undefined && typeof r.email !== "string") ||
+			(Object.hasOwn(r, "reconnectRequired") && r.reconnectRequired !== true)
+		)
+			throw fail("storage");
+		ids.add(r.id);
+		clients.add(r.clientId);
 		if (r.tokens !== undefined) {
 			const t = r.tokens;
-			if (!t || !nonempty(t.idToken) || !Array.isArray(t.scopes) || t.scopes.some((s) => !nonempty(s)) || !Number.isFinite(t.expiresAt) || t.expiresAt < 0 || (t.accessToken !== undefined && (!nonempty(t.accessToken) || t.accessToken.startsWith("sk-"))) || (t.refreshToken !== undefined && !nonempty(t.refreshToken))) throw fail("storage");
+			if (
+				!t ||
+				!nonempty(t.idToken) ||
+				!Array.isArray(t.scopes) ||
+				t.scopes.some((s) => !nonempty(s)) ||
+				!Number.isFinite(t.expiresAt) ||
+				t.expiresAt < 0 ||
+				(t.accessToken !== undefined && (!nonempty(t.accessToken) || t.accessToken.startsWith("sk-"))) ||
+				(t.refreshToken !== undefined && !nonempty(t.refreshToken))
+			)
+				throw fail("storage");
 		}
 	}
 	if (state.activeId !== null && !ids.has(state.activeId)) throw fail("storage");
@@ -80,7 +122,11 @@ function fileStore(file) {
 				// Directory fsync is supported on Unix; the file fsync above is mandatory.
 				if (process.platform !== "win32") {
 					const dir = await fs.open(path.dirname(file), "r");
-					try { await dir.sync(); } finally { await dir.close(); }
+					try {
+						await dir.sync();
+					} finally {
+						await dir.close();
+					}
 				}
 			} catch {
 				throw fail("storage");
@@ -96,7 +142,9 @@ function allowedAuthEndpoint(value) {
 	try {
 		const url = new URL(value);
 		return url.origin === ISSUER && !url.username && !url.password && !url.search && !url.hash;
-	} catch { return false; }
+	} catch {
+		return false;
+	}
 }
 
 function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch, onChange = () => {}, timeoutMs = 180000 }) {
@@ -125,19 +173,26 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		queue = next.catch(() => {});
 		return next;
 	};
-	const active = () => !storageDenied && !suspended && !closed && !paused ? state?.registrations.find((r) => r.id === state.activeId && r.tokens && !r.reconnectRequired) : undefined;
+	const active = () =>
+		!storageDenied && !suspended && !closed && !paused
+			? state?.registrations.find((r) => r.id === state.activeId && r.tokens && !r.reconnectRequired)
+			: undefined;
 	// These fields are validated/verified before storage. Email is never identity.
 	const sameAccount = (a, b) => a.issuer === b.issuer && a.subject === b.subject;
 	function accountGroups() {
 		const groups = [];
 		for (const record of state?.registrations || []) {
 			const group = groups.find((members) => sameAccount(members[0], record));
-			if (group) group.push(record); else groups.push([record]);
+			if (group) group.push(record);
+			else groups.push([record]);
 		}
 		return groups;
 	}
 	const backgroundAllowed = () => state?.allowBackgroundUse !== false && backgroundIntent?.enabled !== false;
-	const notify = (invalidate = "none") => { revision++; onChange({ channel: "lh:chatgpt", kind: "state", stamp: stamp(), status: snapshot(), invalidate }); };
+	const notify = (invalidate = "none") => {
+		revision++;
+		onChange({ channel: "lh:chatgpt", kind: "state", stamp: stamp(), status: snapshot(), invalidate });
+	};
 	function stop(backgroundOnly = false) {
 		if (backgroundOnly) {
 			backgroundAbort.abort();
@@ -157,22 +212,35 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	}
 	async function ready() {
 		if (closed) throw fail("disconnected");
-		if (!init) init = (async () => {
-			const loaded = await store.read();
-			state = loaded ? validateState(loaded) : null;
-			if (!state) {
-				const first = { version: 1, hostId: `urn:uuid:${crypto.randomUUID()}`, activeId: null, registrations: [] };
-				await store.write(first);
-				state = first;
-			}
-		})();
-		try { await init; } catch (err) { denyStorage(err); throw err; }
+		if (!init)
+			init = (async () => {
+				const loaded = await store.read();
+				state = loaded ? validateState(loaded) : null;
+				if (!state) {
+					const first = { version: 1, hostId: `urn:uuid:${crypto.randomUUID()}`, activeId: null, registrations: [] };
+					await store.write(first);
+					state = first;
+				}
+			})();
+		try {
+			await init;
+		} catch (err) {
+			denyStorage(err);
+			throw err;
+		}
 	}
 	function denyStorage(err) {
-		if (!storageDenied) { storageDenied = true; lastError = publicError(err); stop(); }
+		if (!storageDenied) {
+			storageDenied = true;
+			lastError = publicError(err);
+			stop();
+		}
 	}
 	async function save(next) {
-		try { validateState(next); await store.write(next); } catch (err) {
+		try {
+			validateState(next);
+			await store.write(next);
+		} catch (err) {
 			// A rotated token may already have invalidated its predecessor. Fail closed.
 			denyStorage(err);
 			lastError = publicError(err);
@@ -191,7 +259,8 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				// Preserve the actual active registration ID at the private transport
 				// boundary; inactive groups prefer a usable registration, then a
 				// remembered one. No credential/client records are merged or deleted.
-				const r = members.find((r) => r.id === state.activeId) ?? members.find((r) => !r.reconnectRequired && planScopes(r.tokens)) ?? members[0];
+				const r =
+					members.find((r) => r.id === state.activeId) ?? members.find((r) => !r.reconnectRequired && planScopes(r.tokens)) ?? members[0];
 				return {
 					id: r.id,
 					email: r.email || "ChatGPT account",
@@ -208,7 +277,11 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		};
 	}
 	async function status() {
-		try { await ready(); } catch (err) { return { ...snapshot(), available: false, error: publicError(err) }; }
+		try {
+			await ready();
+		} catch (err) {
+			return { ...snapshot(), available: false, error: publicError(err) };
+		}
 		return snapshot();
 	}
 	async function json(url, options = {}) {
@@ -217,7 +290,10 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			if (!response.ok) {
 				const body = await response.json().catch(() => ({}));
 				const oauthCode = typeof body.error === "string" ? body.error : body.error?.code;
-				throw Object.assign(fail(oauthCode === "invalid_grant" || response.status === 401 || response.status === 403 ? "expired" : "network"), { oauthCode, retryable: response.status >= 500 });
+				throw Object.assign(
+					fail(oauthCode === "invalid_grant" || response.status === 401 || response.status === 403 ? "expired" : "network"),
+					{ oauthCode, retryable: response.status >= 500 },
+				);
 			}
 			return await response.json();
 		} catch (err) {
@@ -235,28 +311,70 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			// Fixed, documented JWKS origin; never follow a discovery-supplied URL.
 			const keys = await json(JWKS);
 			const { payload } = await jwtVerify(idToken, createLocalJWKSet(keys), {
-				issuer: ISSUER, audience: clientId, algorithms: ["RS256"],
-				requiredClaims: ["sub", "exp", "iat"], clockTolerance: 5,
+				issuer: ISSUER,
+				audience: clientId,
+				algorithms: ["RS256"],
+				requiredClaims: ["sub", "exp", "iat"],
+				clockTolerance: 5,
 			});
-			if (typeof payload.sub !== "string" || !payload.sub || (nonce !== undefined && payload.nonce !== nonce) || (expectedSubject && payload.sub !== expectedSubject)) throw fail("identity");
-			if ((payload.azp !== undefined && payload.azp !== clientId) || (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== clientId)) throw fail("identity");
+			if (
+				typeof payload.sub !== "string" ||
+				!payload.sub ||
+				(nonce !== undefined && payload.nonce !== nonce) ||
+				(expectedSubject && payload.sub !== expectedSubject)
+			)
+				throw fail("identity");
+			if (
+				(payload.azp !== undefined && payload.azp !== clientId) ||
+				(Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== clientId)
+			)
+				throw fail("identity");
 			return { subject: payload.sub, email: typeof payload.email === "string" ? payload.email : undefined };
-		} catch { throw fail("identity"); }
+		} catch {
+			throw fail("identity");
+		}
 	}
 	function tokenSet(body, previous) {
 		const scopes = typeof body.scope === "string" ? body.scope.split(/\s+/) : previous?.scopes;
 		if (!scopes || SCOPES.some((scope) => !scopes.includes(scope))) {
 			// Lack of entitlement is not lack of revocable material.
-			return { idToken: body.id_token ?? previous?.idToken, scopes: scopes ?? [], expiresAt: 0,
-				...(nonempty(body.refresh_token) ? { refreshToken: body.refresh_token } : previous?.refreshToken ? { refreshToken: previous.refreshToken } : {}) };
+			return {
+				idToken: body.id_token ?? previous?.idToken,
+				scopes: scopes ?? [],
+				expiresAt: 0,
+				...(nonempty(body.refresh_token)
+					? { refreshToken: body.refresh_token }
+					: previous?.refreshToken
+						? { refreshToken: previous.refreshToken }
+						: {}),
+			};
 		}
-		if (typeof body.access_token !== "string" || !body.access_token || body.access_token.startsWith("sk-") || body.token_type?.toLowerCase() !== "bearer" || !Number.isFinite(body.expires_in) || body.expires_in <= 0) throw fail("identity");
+		if (
+			typeof body.access_token !== "string" ||
+			!body.access_token ||
+			body.access_token.startsWith("sk-") ||
+			body.token_type?.toLowerCase() !== "bearer" ||
+			!Number.isFinite(body.expires_in) ||
+			body.expires_in <= 0
+		)
+			throw fail("identity");
 		const refreshToken = body.refresh_token ?? previous?.refreshToken;
 		if (!nonempty(refreshToken)) throw fail("identity");
-		return { accessToken: body.access_token, refreshToken, idToken: body.id_token ?? previous?.idToken, scopes, expiresAt: Date.now() + body.expires_in * 1000 };
+		return {
+			accessToken: body.access_token,
+			refreshToken,
+			idToken: body.id_token ?? previous?.idToken,
+			scopes,
+			expiresAt: Date.now() + body.expires_in * 1000,
+		};
 	}
 	async function grant(fields, signal) {
-		return json(TOKEN, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body: new URLSearchParams({ ...fields, resource: RESOURCE }), signal });
+		return json(TOKEN, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+			body: new URLSearchParams({ ...fields, resource: RESOURCE }),
+			signal,
+		});
 	}
 
 	async function login(accountId) {
@@ -271,11 +389,17 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		const expectedState = random();
 		const abort = new AbortController();
 		let finish;
-		const completion = new Promise((resolve) => { finish = resolve; });
+		const completion = new Promise((resolve) => {
+			finish = resolve;
+		});
 		const listener = http.createServer();
 		let timer;
 		let consumed = false;
-		const cleanup = () => { clearTimeout(timer); listener.close(); listener.closeAllConnections(); };
+		const cleanup = () => {
+			clearTimeout(timer);
+			listener.close();
+			listener.closeAllConnections();
+		};
 		const cancel = (code = "cancelled") => {
 			abort.abort();
 			cleanup();
@@ -295,25 +419,61 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			const redirectUri = `http://127.0.0.1:${listener.address().port}/auth/callback`;
 			listener.on("request", async (req, res) => {
 				let callback;
-				try { callback = new URL(req.url || "/", redirectUri); }
-				catch { res.writeHead(400).end(); return; }
+				try {
+					callback = new URL(req.url || "/", redirectUri);
+				} catch {
+					res.writeHead(400).end();
+					return;
+				}
 				res.setHeader("Cache-Control", "no-store");
 				res.setHeader("Content-Security-Policy", "default-src 'none'");
 				res.setHeader("Referrer-Policy", "no-referrer");
-				if (req.method !== "GET" || callback.origin !== new URL(redirectUri).origin || callback.pathname !== "/auth/callback" || req.headers.host !== new URL(redirectUri).host || consumed) { res.writeHead(404).end(); return; }
+				if (
+					req.method !== "GET" ||
+					callback.origin !== new URL(redirectUri).origin ||
+					callback.pathname !== "/auth/callback" ||
+					req.headers.host !== new URL(redirectUri).host ||
+					consumed
+				) {
+					res.writeHead(404).end();
+					return;
+				}
 				const params = callback.searchParams;
 				// Reject duplicate parameters and unsolicited callbacks without consuming a valid pending attempt.
-				if (["state", "code", "client_id", "error"].some((key) => params.getAll(key).length > 1) || params.get("state") !== expectedState) { res.writeHead(400).end("Sign-in could not be verified."); return; }
+				if (["state", "code", "client_id", "error"].some((key) => params.getAll(key).length > 1) || params.get("state") !== expectedState) {
+					res.writeHead(400).end("Sign-in could not be verified.");
+					return;
+				}
 				consumed = true;
-				res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end("Return to LearnHarness to view the sign-in result. You may close this tab.");
+				res
+					.writeHead(200, { "content-type": "text/plain; charset=utf-8" })
+					.end("Return to LearnHarness to view the sign-in result. You may close this tab.");
 				cleanup();
 				try {
 					if (params.has("error")) throw fail(params.get("error") === "access_denied" ? "cancelled" : "identity");
 					const clientId = params.get("client_id") || selected?.clientId;
-					if (!clientId || clientId === "dynamic_agent_client" || clientId.length > 512 || /[\s\x00-\x1f]/.test(clientId) || (selected && clientId !== selected.clientId) || !params.get("code")) throw fail("identity");
+					if (
+						!clientId ||
+						clientId === "dynamic_agent_client" ||
+						clientId.length > 512 ||
+						/[\s\x00-\x1f]/.test(clientId) ||
+						(selected && clientId !== selected.clientId) ||
+						!params.get("code")
+					)
+						throw fail("identity");
 					let body;
-					try { body = await grant({ grant_type: "authorization_code", client_id: clientId, code: params.get("code"), code_verifier: verifier, redirect_uri: redirectUri }, AbortSignal.any([abort.signal, AbortSignal.timeout(15000)])); }
-					catch (err) {
+					try {
+						body = await grant(
+							{
+								grant_type: "authorization_code",
+								client_id: clientId,
+								code: params.get("code"),
+								code_verifier: verifier,
+								redirect_uri: redirectUri,
+							},
+							AbortSignal.any([abort.signal, AbortSignal.timeout(15000)]),
+						);
+					} catch (err) {
 						if (err.oauthCode === "invalid_grant" && !selected?.subject) retryRegistration = { clientId };
 						throw err;
 					}
@@ -340,8 +500,13 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 						retryRegistration = undefined;
 					});
 					lastError = planScopes(tokens) ? null : publicError(fail("scope"));
-				} catch (err) { if (!abort.signal.aborted) lastError = publicError(err); }
-				finally { if (pending?.abort === abort) pending = null; finish(); notify(); }
+				} catch (err) {
+					if (!abort.signal.aborted) lastError = publicError(err);
+				} finally {
+					if (pending?.abort === abort) pending = null;
+					finish();
+					notify();
+				}
 			});
 			timer = setTimeout(() => cancel("timeout"), timeoutMs);
 			const url = new URL(AUTHORIZE);
@@ -351,22 +516,38 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				ext_agent_host_id: state.hostId,
 				...(selected?.tokens?.idToken ? { id_token_hint: selected.tokens.idToken } : {}),
 				...(selected?.email ? { login_hint: selected.email } : {}),
-				response_type: "code", redirect_uri: redirectUri, scope: SCOPES.join(" "), resource: RESOURCE,
-				state: expectedState, nonce, code_challenge_method: "S256",
+				response_type: "code",
+				redirect_uri: redirectUri,
+				scope: SCOPES.join(" "),
+				resource: RESOURCE,
+				state: expectedState,
+				nonce,
+				code_challenge_method: "S256",
 				code_challenge: crypto.createHash("sha256").update(verifier).digest("base64url"),
 			}).toString();
 			await openExternal(url.toString()); // Trusted main only. Never return this URL to the renderer.
-		} catch (err) { cancel(err.code || "network"); }
+		} catch (err) {
+			cancel(err.code || "network");
+		}
 		void completion;
 		return snapshot();
 	}
-	function cancelLogin() { pending?.cancel(); return snapshot(); }
+	function cancelLogin() {
+		pending?.cancel();
+		return snapshot();
+	}
 
 	function authorized(background, expected, capturedEpoch) {
 		const account = active();
 		if (!account || (capturedEpoch !== undefined && capturedEpoch !== epoch)) throw fail("disconnected");
 		if (!planScopes(account.tokens)) throw fail("scope");
-		if (expected && (expected.expectedAccountId !== account.id || expected.expectedAuthorityRevision !== authorityRevision || !catalog.some((m) => m.id === expected.selectedModelId))) throw fail("catalog");
+		if (
+			expected &&
+			(expected.expectedAccountId !== account.id ||
+				expected.expectedAuthorityRevision !== authorityRevision ||
+				!catalog.some((m) => m.id === expected.selectedModelId))
+		)
+			throw fail("catalog");
 		if (background && !backgroundAllowed()) throw fail("background");
 		return account;
 	}
@@ -377,10 +558,18 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			const account = authorized(background, expected);
 			if (account.tokens.expiresAt <= Date.now() + 60000) {
 				const refreshEpoch = epoch;
-				const signal = AbortSignal.any([transportAbort.signal, ...(background ? [backgroundAbort.signal] : []), AbortSignal.timeout(15000)]);
+				const signal = AbortSignal.any([
+					transportAbort.signal,
+					...(background ? [backgroundAbort.signal] : []),
+					AbortSignal.timeout(15000),
+				]);
 				let body;
-				try { body = await grant({ grant_type: "refresh_token", client_id: account.clientId, refresh_token: account.tokens.refreshToken }, signal); }
-				catch (err) {
+				try {
+					body = await grant(
+						{ grant_type: "refresh_token", client_id: account.clientId, refresh_token: account.tokens.refreshToken },
+						signal,
+					);
+				} catch (err) {
 					if (err.oauthCode === "invalid_grant") {
 						const next = structuredClone(state);
 						delete next.registrations.find((r) => r.id === account.id).tokens;
@@ -404,7 +593,8 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 					record.reconnectRequired = true;
 					if (nonempty(body.refresh_token)) record.tokens.refreshToken = body.refresh_token;
 					await save(restricted);
-					lastError = publicError(fail("identity")); notify();
+					lastError = publicError(fail("identity"));
+					notify();
 					throw err;
 				}
 				// A successful remote rotation must be durably retained even when
@@ -420,7 +610,14 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		});
 	}
 	async function lease(background, expected) {
-		if (typeof background !== "boolean" || !expected || !nonempty(expected.expectedAccountId) || !Number.isSafeInteger(expected.expectedAuthorityRevision) || !nonempty(expected.selectedModelId)) throw fail("catalog");
+		if (
+			typeof background !== "boolean" ||
+			!expected ||
+			!nonempty(expected.expectedAccountId) ||
+			!Number.isSafeInteger(expected.expectedAuthorityRevision) ||
+			!nonempty(expected.selectedModelId)
+		)
+			throw fail("catalog");
 		return credential(background, expected);
 	}
 	const modelValue = () => ({ ...stamp(), status: snapshot(), accountId: active()?.id ?? null, models: catalog });
@@ -431,7 +628,11 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			if (!active()) return modelValue();
 			// Discovery is identity/scope authorization, not an invented model lease.
 			const token = await credential(false);
-			const discover = () => json(`${RESOURCE}/models`, { headers: { Authorization: `Bearer ${token.accessToken}` }, signal: AbortSignal.any([transportAbort.signal, AbortSignal.timeout(15000)]) });
+			const discover = () =>
+				json(`${RESOURCE}/models`, {
+					headers: { Authorization: `Bearer ${token.accessToken}` },
+					signal: AbortSignal.any([transportAbort.signal, AbortSignal.timeout(15000)]),
+				});
 			let body;
 			try {
 				body = await discover();
@@ -447,17 +648,24 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			}
 			authorized(false, undefined, token.epoch);
 			if (sequence !== catalogSequence || active()?.id !== token.accountId || !Array.isArray(body.models)) throw fail("catalog");
-			const visible = body.models.filter((m) => m && m.visibility === "list" && nonempty(m.slug) && typeof m.display_name === "string").map((m) => ({ id: m.slug, name: m.display_name }));
+			const visible = body.models
+				.filter((m) => m && m.visibility === "list" && nonempty(m.slug) && typeof m.display_name === "string")
+				.map((m) => ({ id: m.slug, name: m.display_name }));
 			const changed = JSON.stringify(visible) !== JSON.stringify(catalog);
 			catalog = visible;
 			if (changed) authorityRevision++;
-			const hadError = catalogError !== null; catalogError = null;
+			const hadError = catalogError !== null;
+			catalogError = null;
 			if (changed || hadError) notify();
 			return modelValue();
 		} catch {
 			if (sequence === catalogSequence) {
-				if (catalog.length) { catalog = []; authorityRevision++; }
-				catalogError = publicError(fail("catalog")); notify();
+				if (catalog.length) {
+					catalog = [];
+					authorityRevision++;
+				}
+				catalogError = publicError(fail("catalog"));
+				notify();
 			}
 			return modelValue();
 		}
@@ -501,13 +709,27 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				for (let attempt = 0; attempt < 2; attempt++) {
 					if (attempt) await new Promise((resolve) => setTimeout(resolve, 200));
 					try {
-						const response = await request(config.revocation_endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000), headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: account.tokens.refreshToken, token_type_hint: "refresh_token", client_id: account.clientId }) });
+						const response = await request(config.revocation_endpoint, {
+							method: "POST",
+							redirect: "error",
+							signal: AbortSignal.timeout(5000),
+							headers: { "content-type": "application/x-www-form-urlencoded" },
+							body: new URLSearchParams({
+								token: account.tokens.refreshToken,
+								token_type_hint: "refresh_token",
+								client_id: account.clientId,
+							}),
+						});
 						revoked = response.status === 200;
 						if (revoked || response.status < 500) break;
-					} catch { /* retry only while the refresh token is still in memory */ }
+					} catch {
+						/* retry only while the refresh token is still in memory */
+					}
 				}
 			}
-		} catch { /* local action is mandatory even when revocation is unavailable */ }
+		} catch {
+			/* local action is mandatory even when revocation is unavailable */
+		}
 		return revoked;
 	}
 	async function disconnect(id) {
@@ -523,10 +745,16 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			if (!target) throw fail("identity");
 			const members = state.registrations.filter((r) => sameAccount(r, target));
 			const activeGroup = members.some((r) => r.id === state.activeId);
-			if (activeGroup && !stopped) { stop(); stopped = true; }
+			if (activeGroup && !stopped) {
+				stop();
+				stopped = true;
+			}
 			const disconnectEpoch = epoch;
 			let revoked = true;
-			for (const member of members) { const confirmed = await revoke(member); revoked = confirmed && revoked; }
+			for (const member of members) {
+				const confirmed = await revoke(member);
+				revoked = confirmed && revoked;
+			}
 			const next = structuredClone(state);
 			next.registrations = next.registrations.filter((r) => !sameAccount(r, target));
 			if (activeGroup) next.activeId = null; // Never silently select another account.
@@ -557,9 +785,22 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			return snapshot();
 		});
 	}
-	function close() { closed = true; pending?.cancel(); stop(); }
-	function pause() { paused = true; pending?.cancel(); stop(); notify(); }
-	function resume() { paused = false; if (!storageDenied) suspended = false; notify(); }
+	function close() {
+		closed = true;
+		pending?.cancel();
+		stop();
+	}
+	function pause() {
+		paused = true;
+		pending?.cancel();
+		stop();
+		notify();
+	}
+	function resume() {
+		paused = false;
+		if (!storageDenied) suspended = false;
+		notify();
+	}
 	return { status, login, cancelLogin, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
 }
 

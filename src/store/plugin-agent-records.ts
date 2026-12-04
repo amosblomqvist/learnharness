@@ -9,13 +9,21 @@ function safeId(id: string): void {
 }
 function validate(value: unknown, id: string): PluginAgentRecord {
 	const r = value as PluginAgentRecord | null;
-	if (!r || r.version !== 1 || r.id !== id || typeof r.definitionId !== "string"
-		|| !Array.isArray(r.messages) || !Array.isArray(r.pending) || !Array.isArray(r.acceptedInputs)
-		|| typeof r.createdAt !== "string" || typeof r.updatedAt !== "string"
-		|| !["idle", "running", "waiting", "error", "interrupted"].includes(r.status)
-		|| r.acceptedInputs.some((i) => typeof i !== "string")
-		|| r.pending.some((p) => !p || typeof p.toolCallId !== "string" || typeof p.toolName !== "string")
-		|| r.messages.some((m) => !m || !["user", "assistant", "toolResult", "system"].includes(m.role))) {
+	if (
+		!r ||
+		r.version !== 1 ||
+		r.id !== id ||
+		typeof r.definitionId !== "string" ||
+		!Array.isArray(r.messages) ||
+		!Array.isArray(r.pending) ||
+		!Array.isArray(r.acceptedInputs) ||
+		typeof r.createdAt !== "string" ||
+		typeof r.updatedAt !== "string" ||
+		!["idle", "running", "waiting", "error", "interrupted"].includes(r.status) ||
+		r.acceptedInputs.some((i) => typeof i !== "string") ||
+		r.pending.some((p) => !p || typeof p.toolCallId !== "string" || typeof p.toolName !== "string") ||
+		r.messages.some((m) => !m || !["user", "assistant", "toolResult", "system"].includes(m.role))
+	) {
 		throw new Error(`Invalid plugin agent record: ${id}`);
 	}
 	safeId(r.definitionId);
@@ -32,27 +40,38 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 	// Plugin data directories are runtime inputs, never deployment assets.
 	const root = path.resolve(/* turbopackIgnore: true */ directory);
 	fs.mkdirSync(root, { recursive: true });
-	const filename = (id: string) => { safeId(id); return path.join(/* turbopackIgnore: true */ root, `${id}.json`); };
+	const filename = (id: string) => {
+		safeId(id);
+		return path.join(/* turbopackIgnore: true */ root, `${id}.json`);
+	};
 	const get = (id: string): PluginAgentRecord | null => {
 		const file = filename(id);
 		let text: string;
-		try { text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8"); }
-		catch (error) {
+		try {
+			text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
+		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 			throw error;
 		}
-		try { return validate(JSON.parse(text), id); }
-		catch (error) { throw new Error(`Unable to read plugin agent record ${id}`, { cause: error }); }
+		try {
+			return validate(JSON.parse(text), id);
+		} catch (error) {
+			throw new Error(`Unable to read plugin agent record ${id}`, { cause: error });
+		}
 	};
 	return {
 		get,
 		list() {
-			return fs.readdirSync(/* turbopackIgnore: true */ root).filter((name) => name.endsWith(".json")).sort().map((name) => {
-				const id = name.slice(0, -5);
-				const record = get(id);
-				if (!record) throw new Error(`Plugin agent record disappeared while loading: ${id}`);
-				return record;
-			});
+			return fs
+				.readdirSync(/* turbopackIgnore: true */ root)
+				.filter((name) => name.endsWith(".json"))
+				.sort()
+				.map((name) => {
+					const id = name.slice(0, -5);
+					const record = get(id);
+					if (!record) throw new Error(`Plugin agent record disappeared while loading: ${id}`);
+					return record;
+				});
 		},
 		save(record) {
 			const file = filename(record.id);
@@ -66,12 +85,16 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 				fd = fs.openSync(temporary, "wx", 0o600);
 				fs.writeFileSync(fd, body, "utf8");
 				fs.fsyncSync(fd);
-				fs.closeSync(fd); fd = undefined;
+				fs.closeSync(fd);
+				fd = undefined;
 				fs.renameSync(temporary, file);
 			} finally {
 				if (fd !== undefined) fs.closeSync(fd);
-				try { fs.unlinkSync(temporary); }
-				catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+				try {
+					fs.unlinkSync(temporary);
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+				}
 			}
 		},
 	};

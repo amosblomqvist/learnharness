@@ -46,9 +46,23 @@ function assistant(content: AssistantMessage["content"], stopReason: AssistantMe
 	return { ...base, content, stopReason, id: `msg_a${seq++}` } as LhMessage;
 }
 const text = (t: string) => ({ type: "text" as const, text: t });
-const call = (id: string, name: string, args: Record<string, unknown>): ToolCall => ({ type: "toolCall", id, name, arguments: args as ToolCall["arguments"] });
+const call = (id: string, name: string, args: Record<string, unknown>): ToolCall => ({
+	type: "toolCall",
+	id,
+	name,
+	arguments: args as ToolCall["arguments"],
+});
 function result(toolCallId: string, toolName: string, details: unknown, isError = false): LhMessage {
-	return { role: "toolResult", toolCallId, toolName, content: [text("ok")], details, isError, timestamp: Date.now(), id: `msg_r${seq++}` } as LhMessage;
+	return {
+		role: "toolResult",
+		toolCallId,
+		toolName,
+		content: [text("ok")],
+		details,
+		isError,
+		timestamp: Date.now(),
+		id: `msg_r${seq++}`,
+	} as LhMessage;
 }
 
 const QUIZ_ARGS = {
@@ -105,7 +119,7 @@ describe("side ask input", () => {
 	it("refuses bad shapes", () => {
 		for (const bad of [
 			null,
-			{ text: "" , anchor },
+			{ text: "", anchor },
 			{ text: "q" },
 			{ text: "q", anchor: { ...anchor, partId: "other-t0" } },
 			{ text: "q", anchor: { ...anchor, blockIndex: -1 } },
@@ -127,10 +141,18 @@ describe("side lesson document", () => {
 	it("renders prose, learner text and answered checks in full", () => {
 		const doc = sideChatLessonDocument([
 			newUserMessage("I want to learn arithmetic"),
-			assistant([text("Addition combines counts."), call("q1", "quiz", {
-				...QUIZ_ARGS, question: "What is 2+2?", correctAnswer: "4",
-				options: [{ label: "4", value: "4" }, { label: "3", value: "3" }],
-			})]),
+			assistant([
+				text("Addition combines counts."),
+				call("q1", "quiz", {
+					...QUIZ_ARGS,
+					question: "What is 2+2?",
+					correctAnswer: "4",
+					options: [
+						{ label: "4", value: "4" },
+						{ label: "3", value: "3" },
+					],
+				}),
+			]),
 			result("q1", "quiz", answeredQuiz()),
 		]);
 		assert.match(doc, /### Learner\n\nI want to learn arithmetic/);
@@ -145,10 +167,18 @@ describe("side lesson document", () => {
 	});
 
 	it("attributes current and legacy written notes to the learner", () => {
-		const posed = assistant([text("Addition combines counts."), call("q1", "quiz", {
-			...QUIZ_ARGS, question: "What is 2+2?", correctAnswer: "4",
-			options: [{ label: "4", value: "4" }, { label: "3", value: "3" }],
-		})]);
+		const posed = assistant([
+			text("Addition combines counts."),
+			call("q1", "quiz", {
+				...QUIZ_ARGS,
+				question: "What is 2+2?",
+				correctAnswer: "4",
+				options: [
+					{ label: "4", value: "4" },
+					{ label: "3", value: "3" },
+				],
+			}),
+		]);
 		const current = answeredQuiz();
 		const legacy = { ...current, thinking: undefined, note: current.thinking };
 		for (const answer of [current, legacy]) {
@@ -159,7 +189,11 @@ describe("side lesson document", () => {
 
 	it("shows the OPEN check without its key, explanation or committed answer", () => {
 		const doc = sideChatLessonDocument([
-			assistant([text("Derivatives measure change."), call("q2", "quiz", QUIZ_ARGS), call("q3", "explain", { type: "check", nodeId: "n", question: "Explain the slope.", correctAnswer: "SECRET-COMMITTED" })]),
+			assistant([
+				text("Derivatives measure change."),
+				call("q2", "quiz", QUIZ_ARGS),
+				call("q3", "explain", { type: "check", nodeId: "n", question: "Explain the slope.", correctAnswer: "SECRET-COMMITTED" }),
+			]),
 		]);
 		assert.match(doc, /OPEN question/);
 		assert.match(doc, /Which limit defines the derivative\?/);
@@ -177,7 +211,11 @@ describe("side lesson document", () => {
 		const open = sideChatLessonDocument([posed]);
 		assert.doesNotMatch(open, /SECRET-EXPLANATION|chosen by the learner|\*\(correct\)\*/);
 		const qd = {
-			id, kind: "quiz", question: QUIZ_ARGS.question, mode: "single-select", ...displayed,
+			id,
+			kind: "quiz",
+			question: QUIZ_ARGS.question,
+			mode: "single-select",
+			...displayed,
 			correctIndices: core.resolveCorrect(QUIZ_ARGS.correctAnswer, displayed.options).indices,
 			createdAt: new Date().toISOString(),
 		} as const;
@@ -205,10 +243,18 @@ describe("side lesson document", () => {
 			assert.doesNotMatch(open, /^- [A-Z]\. |SECRET-EXPLANATION|\*\(correct\)\*/m);
 			for (const [i, option] of displayed.options.entries()) assert.ok(open.includes(`${i + 1}. ${option.label}`));
 
-			const answer = core.buildAnswer({
-				id, kind, question: parsed.question, mode: "multi-select", ...displayed,
-				createdAt: "2026-01-01",
-			}, { values: [displayed.options[0]!.value] }, tool);
+			const answer = core.buildAnswer(
+				{
+					id,
+					kind,
+					question: parsed.question,
+					mode: "multi-select",
+					...displayed,
+					createdAt: "2026-01-01",
+				},
+				{ values: [displayed.options[0]!.value] },
+				tool,
+			);
 			const answered = sideChatLessonDocument([posed, core.newAnswerResult(id, tool, answer)]);
 			assert.doesNotMatch(answered, /^- [A-Z]\. /m);
 			assert.ok(answered.includes(`- ${displayed.options[0]!.label} *(chosen by the learner)*`));
@@ -218,15 +264,22 @@ describe("side lesson document", () => {
 	for (const olderMulti of [true, false]) {
 		it(`uses each reused call ID's preceding occurrence (older ${olderMulti ? "multi" : "single"}-select)`, () => {
 			const id = "call_0";
-			const posed = (when: string, multi: boolean) => assistant([call(id, "ask_user_question", {
-				question: `${when} question`,
-				options: ["one", "two", "three"].map((option) => ({ label: `${when} ${option}` })),
-				...(multi ? { multiSelect: "true" } : {}),
-			})]);
-			const answered = (when: string) => result(id, "ask_user_question", {
-				kind: "ask", questionText: `${when} question`, dontKnow: false, answers: [],
-				options: ["one", "two", "three"].map((option, i) => ({ index: i + 1, label: `${when} ${option}` })),
-			});
+			const posed = (when: string, multi: boolean) =>
+				assistant([
+					call(id, "ask_user_question", {
+						question: `${when} question`,
+						options: ["one", "two", "three"].map((option) => ({ label: `${when} ${option}` })),
+						...(multi ? { multiSelect: "true" } : {}),
+					}),
+				]);
+			const answered = (when: string) =>
+				result(id, "ask_user_question", {
+					kind: "ask",
+					questionText: `${when} question`,
+					dontKnow: false,
+					answers: [],
+					options: ["one", "two", "three"].map((option, i) => ({ index: i + 1, label: `${when} ${option}` })),
+				});
 			const older = answered("Older");
 			const history = [posed("Older", olderMulti), older, posed("Later", !olderMulti), answered("Later")];
 			const cut = newCompactionMarker("PRIVATE SUMMARY", { firstKeptMessageId: older.id, tokensBefore: 1, at: "2026-01-01" });
@@ -286,7 +339,10 @@ describe("side lesson document", () => {
 		assert.equal(anchorPointsAtProse(messages, at(3)), false);
 		assert.equal(anchorPointsAtProse(messages, { ...at(0), messageId: "msg_nope", partId: "msg_nope-t0" }), false);
 		const streaming = assistant([text("live")], "pending");
-		assert.equal(anchorPointsAtProse([streaming], { messageId: streaming.id, partId: `${streaming.id}-t0`, blockIndex: 0, blockText: "x" }), false);
+		assert.equal(
+			anchorPointsAtProse([streaming], { messageId: streaming.id, partId: `${streaming.id}-t0`, blockIndex: 0, blockText: "x" }),
+			false,
+		);
 	});
 
 	it("puts the lesson + passage in the first turn and replays answers with notes", () => {
@@ -302,7 +358,10 @@ describe("side lesson document", () => {
 			],
 		};
 		const turns = sideChatModelTurns(thread, "LESSON-DOC");
-		assert.deepEqual(turns.map((t) => t.role), ["user", "assistant", "user"]);
+		assert.deepEqual(
+			turns.map((t) => t.role),
+			["user", "assistant", "user"],
+		);
 		assert.match(turns[0]!.text, /<lesson>\nLESSON-DOC\n<\/lesson>/);
 		assert.match(turns[0]!.text, /<passage>\nTHE-PASSAGE\n<\/passage>/);
 		assert.match(turns[0]!.text, /<quote>\nHIGHLIGHT\n<\/quote>/);
@@ -322,7 +381,10 @@ describe("side instructions", () => {
 		assert.match(prompt, /## Accuracy/);
 		assert.match(prompt, /## Formatting/);
 		assert.match(prompt, /normally one or two short sentences in plain prose/);
-		assert.ok(prompt.indexOf("## Side-answer brevity") > prompt.indexOf("## Formatting"), "side-specific brevity wins over the shared appendix");
+		assert.ok(
+			prompt.indexOf("## Side-answer brevity") > prompt.indexOf("## Formatting"),
+			"side-specific brevity wins over the shared appendix",
+		);
 		assert.match(prompt, /Use the supplied context; don't claim to have inspected files or images that weren't provided/);
 		assert.doesNotMatch(prompt, /one to three|You have no tools/);
 		assert.doesNotMatch(prompt, /probe_done|plan_init/, "no teaching base or tool doctrine");
@@ -338,7 +400,9 @@ describe("side instructions", () => {
 			assert.match(prompt, /OVERRIDE VOICE/);
 			assert.ok(prompt.indexOf("## Side-answer brevity") > prompt.indexOf("OVERRIDE VOICE"));
 			assert.doesNotMatch(composeSideChatInstructions(), /OVERRIDE VOICE/);
-		} finally { fs.rmSync(file); }
+		} finally {
+			fs.rmSync(file);
+		}
 	});
 });
 
@@ -348,7 +412,13 @@ describe("side store seam", () => {
 	it("updates threads without touching messages, and the list omits them", () => {
 		const chat = chatStore.createChat("store");
 		chatStore.saveMessages(chat.id, [newUserMessage("hello")]);
-		const thread: SideChatThread = { id: "side_a", anchor: { messageId: "m", partId: "m-t0", blockIndex: 0, blockText: "b" }, open: true, createdAt: "", messages: [] };
+		const thread: SideChatThread = {
+			id: "side_a",
+			anchor: { messageId: "m", partId: "m-t0", blockIndex: 0, blockText: "b" },
+			open: true,
+			createdAt: "",
+			messages: [],
+		};
 		assert.equal(chatStore.updateSideChats(chat.id, (t) => [...t, thread])?.length, 1);
 		// A concurrent turn persist re-reads the record: the thread survives.
 		chatStore.saveMessages(chat.id, [newUserMessage("hello"), newUserMessage("again")]);
@@ -360,7 +430,10 @@ describe("side store seam", () => {
 		// Emptying drops the field; unknown chats answer null.
 		chatStore.updateSideChats(chat.id, () => []);
 		assert.equal(chatStore.getChat(chat.id)!.sideChats, undefined);
-		assert.equal(chatStore.updateSideChats("chat_missing", (t) => t), null);
+		assert.equal(
+			chatStore.updateSideChats("chat_missing", (t) => t),
+			null,
+		);
 	});
 });
 
@@ -430,9 +503,15 @@ describe("side chat service", () => {
 		assert.equal(thread.anchor.messageId, anchor.messageId);
 		assert.equal(thread.anchor.blockIndex, 0);
 		assert.equal(thread.anchor.blockText, "First paragraph.\n\nSecond paragraph.");
-		assert.deepEqual(thread.messages.map((m) => m.role), ["user", "assistant"]);
+		assert.deepEqual(
+			thread.messages.map((m) => m.role),
+			["user", "assistant"],
+		);
 		assert.deepEqual(thread.messages[0]!.quotes, ["the limit"]);
-		assert.ok(record.turns?.some((t) => t.messageId === thread.messages[1]!.id), "usage keyed to the side answer");
+		assert.ok(
+			record.turns?.some((t) => t.messageId === thread.messages[1]!.id),
+			"usage keyed to the side answer",
+		);
 		assert.ok(events.includes("side-chats-changed"));
 		assert.ok(events.includes("record-changed"));
 
@@ -458,16 +537,29 @@ describe("side chat service", () => {
 		answer("three");
 		await readAll(await service.ask(chatId, { threadId: first.id, text: "q3", quotes: [] }));
 		const threads = chatStore.getChat(chatId)!.sideChats!;
-		assert.deepEqual(threads.map((t) => t.id), [first.id]);
-		assert.deepEqual(threads[0]!.messages.map((m) => m.text), ["q1", "one", "q2", "two", "q3", "three"]);
-		assert.deepEqual(contexts.at(-1)!.messages.map((m) => m.role), ["system", "user", "assistant", "user", "assistant", "user"]);
+		assert.deepEqual(
+			threads.map((t) => t.id),
+			[first.id],
+		);
+		assert.deepEqual(
+			threads[0]!.messages.map((m) => m.text),
+			["q1", "one", "q2", "two", "q3", "three"],
+		);
+		assert.deepEqual(
+			contexts.at(-1)!.messages.map((m) => m.role),
+			["system", "user", "assistant", "user", "assistant", "user"],
+		);
 		assert.match(JSON.stringify(contexts.at(-1)!.messages), /first selection/);
 		assert.match(JSON.stringify(contexts.at(-1)!.messages), /second selection/);
 	});
 
 	it("refuses bad anchors, unknown threads and a busy thread; refusals save nothing", async () => {
 		const { service, chatId, anchor, answer, refuse, faux } = setup();
-		assert.equal((await service.ask(chatId, { anchor: { ...anchor, messageId: "msg_missing", partId: "msg_missing-t0" }, text: "q", quotes: [] })).status, 400);
+		assert.equal(
+			(await service.ask(chatId, { anchor: { ...anchor, messageId: "msg_missing", partId: "msg_missing-t0" }, text: "q", quotes: [] }))
+				.status,
+			400,
+		);
 		assert.equal((await service.ask(chatId, { threadId: "side_nope", text: "q", quotes: [] })).status, 404);
 		assert.equal((await service.ask("chat_nope", { anchor, text: "q", quotes: [] })).status, 404);
 
@@ -498,7 +590,7 @@ describe("side chat service", () => {
 		const reader = res.body!.getReader();
 		const decoder = new TextDecoder();
 		let seen = "";
-		while (!seen.includes('word')) seen += decoder.decode((await reader.read()).value);
+		while (!seen.includes("word")) seen += decoder.decode((await reader.read()).value);
 		assert.equal(service.stop(chatId, threadId), true);
 		await service.settled(chatId, threadId);
 		const last = chatStore.getChat(chatId)!.sideChats![0]!.messages.at(-1)!;
@@ -519,7 +611,14 @@ describe("side chat service", () => {
 		answer("recovered");
 		await readAll(await service.ask(chatId, { threadId: thread.id, text: "", quotes: [], retry: true }));
 		thread = chatStore.getChat(chatId)!.sideChats![0]!;
-		assert.deepEqual(thread.messages.map((m) => [m.role, m.text, m.error]), [["user", "q", undefined], ["assistant", "", "upstream 500"], ["assistant", "recovered", undefined]]);
+		assert.deepEqual(
+			thread.messages.map((m) => [m.role, m.text, m.error]),
+			[
+				["user", "q", undefined],
+				["assistant", "", "upstream 500"],
+				["assistant", "recovered", undefined],
+			],
+		);
 		assert.equal((await service.ask(chatId, { threadId: thread.id, text: "", quotes: [], retry: true })).status, 409, "nothing to retry");
 	});
 
@@ -571,13 +670,21 @@ describe("side chat provider routing", () => {
 		let seen: string | undefined;
 		const engine: PiEngine = {
 			model: { ...faux.getModel(), provider: "opencode-go", id: "claude-haiku-5-5" },
-			streamFn: (model, context, options) => { seen = options?.sessionId; return faux.streamSimple(model, context, options); },
+			streamFn: (model, context, options) => {
+				seen = options?.sessionId;
+				return faux.streamSimple(model, context, options);
+			},
 		};
 		const service = createSideChatService({ chatStore, engineFor: async () => engine, instructions: () => "SIDE-INSTRUCTIONS" });
 		const chat = chatStore.createChat("side routing");
 		const prose = assistant([text("A paragraph the learner selects."), call("q-routing", "quiz", QUIZ_ARGS)]);
 		chatStore.saveMessages(chat.id, [newUserMessage("teach me"), prose]);
-		const anchor: SideChatAnchor = { messageId: prose.id, partId: `${prose.id}-t0`, blockIndex: 0, blockText: "A paragraph the learner selects." };
+		const anchor: SideChatAnchor = {
+			messageId: prose.id,
+			partId: `${prose.id}-t0`,
+			blockIndex: 0,
+			blockText: "A paragraph the learner selects.",
+		};
 		const lines = await readAll(await service.ask(chat.id, { anchor, text: "why?", quotes: [] }));
 		assert.equal(lines.at(-1)!.type, "done");
 		assert.equal(seen, chat.id);

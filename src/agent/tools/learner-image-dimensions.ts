@@ -37,20 +37,28 @@ export function checkImageDimensions(bytes: Uint8Array, mime: string): { width: 
 		}
 		if (mime === "image/gif") {
 			const geometry = bounded(b.readUInt16LE(6), b.readUInt16LE(8));
-			let at = 13 + ((b[10]! & 0x80) ? 3 * (1 << ((b[10]! & 7) + 1)) : 0);
+			let at = 13 + (b[10]! & 0x80 ? 3 * (1 << ((b[10]! & 7) + 1)) : 0);
 			const skipBlocks = () => {
-				while (at < b.length) { const n = b[at++]!; if (!n) return; at += n; }
+				while (at < b.length) {
+					const n = b[at++]!;
+					if (!n) return;
+					at += n;
+				}
 				throw new Error("Incomplete GIF");
 			};
 			while (at < b.length) {
 				const tag = b[at++];
 				if (tag === 0x3b) return geometry;
-				if (tag === 0x21) { at++; skipBlocks(); continue; }
+				if (tag === 0x21) {
+					at++;
+					skipBlocks();
+					continue;
+				}
 				if (tag !== 0x2c) break;
 				const frame = bounded(b.readUInt16LE(at + 4), b.readUInt16LE(at + 6));
 				if (b.readUInt16LE(at) + frame.width > geometry.width || b.readUInt16LE(at + 2) + frame.height > geometry.height) break;
 				const packed = b[at + 8]!;
-				at += 9 + ((packed & 0x80) ? 3 * (1 << ((packed & 7) + 1)) : 0);
+				at += 9 + (packed & 0x80 ? 3 * (1 << ((packed & 7) + 1)) : 0);
 				at++; // LZW minimum code size
 				skipBlocks();
 			}

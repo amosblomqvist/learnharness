@@ -71,16 +71,14 @@ export function KeyboardShortcuts() {
 			if (e.key === "Tab") {
 				if (!controller) e.preventDefault();
 				if (e.shiftKey) {
-					if (!dispatchFocusedPluginShortcut("cycle-thinking", controller))
-						window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking"));
+					if (!dispatchFocusedPluginShortcut("cycle-thinking", controller)) window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking"));
 				}
 				// Plain Tab cycles the active surface's text fields (owner,
 				// keyboard round 2026-10-06) — forward-only, wrapping; each
 				// composer-bearing page answers with its own chain. The quiz
 				// dock's rows↔thinking claim stops propagation at document
 				// level, so a claimed Tab never reaches this dispatch.
-				else if (!e.metaKey && !e.ctrlKey && !e.altKey)
-					window.dispatchEvent(new CustomEvent("lh:kbd-cycle-fields"));
+				else if (!e.metaKey && !e.ctrlKey && !e.altKey) window.dispatchEvent(new CustomEvent("lh:kbd-cycle-fields"));
 				return;
 			}
 
@@ -112,7 +110,10 @@ export function KeyboardShortcuts() {
 			// ── Registry dispatch. Leaf editors/rebinding keep their claims.
 			if (e.defaultPrevented) return;
 			const action = actionForBinding(eventBinding(e));
-			if (!action) { dispatchPluginActionShortcut(e, manager, controller); return; }
+			if (!action) {
+				dispatchPluginActionShortcut(e, manager, controller);
+				return;
+			}
 
 			// The input guard: inside a typing surface only mod/alt combos
 			// fire (they never type a character). Bare keys — "?" included —
@@ -179,51 +180,75 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 		graph: "Graph view",
 	};
 	return (
-		<HostDialog open={open} onClose={() => { onClose(); return "closed"; }} aria-labelledby={headingId}
+		<HostDialog
+			open={open}
+			onClose={() => {
+				onClose();
+				return "closed";
+			}}
+			aria-labelledby={headingId}
 			backdropProps={{
 				"data-testid": "cheat-sheet",
 				className: "fixed inset-0 z-50 flex items-center justify-center bg-black/50",
 			}}
-			frame={<div
-				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-xl border bg-card p-5 shadow-2xl"
-				onClick={(e) => e.stopPropagation()}
-			/>}
+			frame={
+				<div
+					className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-xl border bg-card p-5 shadow-2xl"
+					onClick={(e) => e.stopPropagation()}
+				/>
+			}
 		>
-				<div className="mb-4 flex items-baseline justify-between">
-					<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">Keyboard shortcuts</span>
-					<span className="text-xs text-muted-foreground">Esc to close</span>
-				</div>
-				{scopes.map((scope) => {
-					const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
-					if (actions.length === 0) return null;
-					return (
-						<div key={scope} className="mb-4">
-							<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">
-								{scopeLabels[scope]}
-							</div>
-							<div className="flex flex-col gap-1">
-								{actions.map((a) => {
-									const binding = bindingForAction(a.id);
-									return (
-										<div key={a.id} className="flex items-center justify-between gap-4 text-sm">
-											<span className="text-muted-foreground">{a.label}</span>
-											<kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">
-												{binding ? formatBinding(binding) : "Unbound"}
-											</kbd>
-										</div>
-									);
-								})}
-							</div>
+			<div className="mb-4 flex items-baseline justify-between">
+				<span id={headingId} role="heading" aria-level={2} className="text-sm font-medium text-card-foreground">
+					Keyboard shortcuts
+				</span>
+				<span className="text-xs text-muted-foreground">Esc to close</span>
+			</div>
+			{scopes.map((scope) => {
+				const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
+				if (actions.length === 0) return null;
+				return (
+					<div key={scope} className="mb-4">
+						<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">{scopeLabels[scope]}</div>
+						<div className="flex flex-col gap-1">
+							{actions.map((a) => {
+								const binding = bindingForAction(a.id);
+								return (
+									<div key={a.id} className="flex items-center justify-between gap-4 text-sm">
+										<span className="text-muted-foreground">{a.label}</span>
+										<kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">
+											{binding ? formatBinding(binding) : "Unbound"}
+										</kbd>
+									</div>
+								);
+							})}
 						</div>
-					);
-				})}
-				{[...new Set(pluginRows.map(row => row.pluginId))].map(pluginId => <div key={pluginId} className="mb-4" data-testid={`kbd-cheat-plugin-${pluginId}`}>
-					<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">{pluginRows.find(row => row.pluginId === pluginId)!.pluginName}</div>
-					{pluginRows.filter(row => row.pluginId === pluginId).map(row => <div key={row.id} className="mb-1 text-sm">
-						<div className="flex items-center justify-between gap-4"><span className="text-muted-foreground">{row.name}</span><kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">{row.binding ? formatBinding(row.binding) : "Unbound"}</kbd></div>
-						<div className="text-xs text-muted-foreground/70">{pluginShortcutScopeLabel(row)}{row.reason ? ` · Inactive: ${row.reason}` : ""}</div>
-					</div>)}
-				</div>)}
+					</div>
+				);
+			})}
+			{[...new Set(pluginRows.map((row) => row.pluginId))].map((pluginId) => (
+				<div key={pluginId} className="mb-4" data-testid={`kbd-cheat-plugin-${pluginId}`}>
+					<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">
+						{pluginRows.find((row) => row.pluginId === pluginId)!.pluginName}
+					</div>
+					{pluginRows
+						.filter((row) => row.pluginId === pluginId)
+						.map((row) => (
+							<div key={row.id} className="mb-1 text-sm">
+								<div className="flex items-center justify-between gap-4">
+									<span className="text-muted-foreground">{row.name}</span>
+									<kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">
+										{row.binding ? formatBinding(row.binding) : "Unbound"}
+									</kbd>
+								</div>
+								<div className="text-xs text-muted-foreground/70">
+									{pluginShortcutScopeLabel(row)}
+									{row.reason ? ` · Inactive: ${row.reason}` : ""}
+								</div>
+							</div>
+						))}
+				</div>
+			))}
 		</HostDialog>
 	);
 }

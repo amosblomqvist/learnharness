@@ -70,9 +70,7 @@ describe("the curated dev-browser fallback", () => {
 
 describe("FontMenuList (thin SSR)", () => {
 	it("renders the DEFAULT row, the families, and the custom escape", () => {
-		const html = renderToStaticMarkup(
-			<FontMenuList families={["Georgia", "Menlo"]} effectiveFamily={null} onPick={() => {}} />,
-		);
+		const html = renderToStaticMarkup(<FontMenuList families={["Georgia", "Menlo"]} effectiveFamily={null} onPick={() => {}} />);
 		assert.ok(html.includes('data-testid="font-option-default"'), "the default row");
 		assert.ok(html.includes("default</span>"), "the default row carries its mark");
 		assert.ok(html.includes('data-testid="font-option-Georgia"'), "a family row");
@@ -88,15 +86,11 @@ describe("FontMenuList (thin SSR)", () => {
 	});
 
 	it("the effective family's row carries the quiet highlight; the default row does when unset", () => {
-		const unset = renderToStaticMarkup(
-			<FontMenuList families={["Georgia", "Menlo"]} effectiveFamily={null} onPick={() => {}} />,
-		);
+		const unset = renderToStaticMarkup(<FontMenuList families={["Georgia", "Menlo"]} effectiveFamily={null} onPick={() => {}} />);
 		const defaultRow = unset.split('data-testid="font-option-default"')[1]?.split("</button>")[0] ?? "";
 		assert.ok(defaultRow.includes("bg-muted/60"), "unset → the default row is the effective one");
 
-		const menlo = renderToStaticMarkup(
-			<FontMenuList families={["Georgia", "Menlo"]} effectiveFamily="Menlo" onPick={() => {}} />,
-		);
+		const menlo = renderToStaticMarkup(<FontMenuList families={["Georgia", "Menlo"]} effectiveFamily="Menlo" onPick={() => {}} />);
 		const menloRow = menlo.split('data-testid="font-option-Menlo"')[1]?.split("</button>")[0] ?? "";
 		const georgiaRow = menlo.split('data-testid="font-option-Georgia"')[1]?.split("</button>")[0] ?? "";
 		assert.ok(menloRow.includes("bg-muted/60"), "the stored family highlights");
@@ -104,18 +98,14 @@ describe("FontMenuList (thin SSR)", () => {
 	});
 
 	it("undefined families = the enumerating state (Loading fonts…), not an empty picker", () => {
-		const html = renderToStaticMarkup(
-			<FontMenuList families={undefined} effectiveFamily={null} onPick={() => {}} />,
-		);
+		const html = renderToStaticMarkup(<FontMenuList families={undefined} effectiveFamily={null} onPick={() => {}} />);
 		assert.ok(html.includes("Loading fonts…"));
 	});
 });
 
 describe("the appearance section's font control (thin SSR)", () => {
 	it("the reading-font row renders the dropdown TRIGGER — the old free-text input is gone", () => {
-		const html = renderToStaticMarkup(
-			<AppearanceSection appearance={undefined} onSectionChange={() => true} />,
-		);
+		const html = renderToStaticMarkup(<AppearanceSection appearance={undefined} onSectionChange={() => true} />);
 		assert.ok(html.includes('data-testid="font-trigger"'), "the trigger");
 		assert.ok(html.includes(DEFAULT_READING_FONT), "unset shows the factory family");
 		assert.ok(html.includes('aria-expanded="false"'), "the collapsed state");
@@ -125,9 +115,7 @@ describe("the appearance section's font control (thin SSR)", () => {
 	});
 
 	it("a stored family shows in the trigger (the record never lies)", () => {
-		const html = renderToStaticMarkup(
-			<AppearanceSection appearance={{ fontFamily: "Georgia" }} onSectionChange={() => true} />,
-		);
+		const html = renderToStaticMarkup(<AppearanceSection appearance={{ fontFamily: "Georgia" }} onSectionChange={() => true} />);
 		assert.ok(html.includes("Georgia"));
 	});
 });
@@ -148,9 +136,7 @@ describe("the emphasis-ink factory ruling (globals.css)", () => {
 	});
 
 	it("the bold and italic override rows' empty-state hints name the text color", () => {
-		const html = renderToStaticMarkup(
-			<AppearanceSection appearance={undefined} onSectionChange={() => true} />,
-		);
+		const html = renderToStaticMarkup(<AppearanceSection appearance={undefined} onSectionChange={() => true} />);
 		const text = html.match(/data-testid="row-color-text"[\s\S]*?Empty = (#[0-9a-f]{6})/)?.[1];
 		assert.ok(text, "the text row's hint");
 		for (const key of ["bold", "italic"]) {

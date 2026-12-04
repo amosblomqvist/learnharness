@@ -20,7 +20,10 @@ describe("composer action row", () => {
 		assert.equal(renderToStaticMarkup(<ComposerActions picker={false} setup={false} />), "");
 	});
 
-	for (const [label, setup] of [["provider key", keySetup], ["models", modelSetup]] as const) {
+	for (const [label, setup] of [
+		["provider key", keySetup],
+		["models", modelSetup],
+	] as const) {
 		it(`${label}: setup-only stays centered`, () => {
 			const document = documentFor(<ComposerActions setup={setup} />);
 			const row = document.querySelector('[data-testid="composer-actions"]')!;
@@ -44,7 +47,9 @@ describe("composer action row", () => {
 		});
 
 		it(`${label}: the practice draft uses that same row and order`, () => {
-			const document = documentFor(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" setupCta={setup} />);
+			const document = documentFor(
+				<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" setupCta={setup} />,
+			);
 			const rows = document.querySelectorAll('[data-testid="composer-actions"]');
 			assert.equal(rows.length, 1);
 			assert.ok(rows[0]!.classList.contains("justify-start"));
@@ -79,7 +84,16 @@ describe("composer action row", () => {
 	});
 
 	it("the practice shell preserves a selected node in teaching mode", () => {
-		const document = documentFor(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="teach" picks={[{id:"n_1",name:"Parity",statement:"Odd + odd = even."}]} />);
+		const document = documentFor(
+			<DraftShell
+				busy={false}
+				text=""
+				onChange={() => {}}
+				onSend={() => {}}
+				mode="teach"
+				picks={[{ id: "n_1", name: "Parity", statement: "Odd + odd = even." }]}
+			/>,
+		);
 		assert.equal(document.querySelector('[data-testid="practice-props-chip"]')!.textContent, "1 node selected");
 		assert.ok(document.querySelector('[data-testid="practice-props-clear"]'));
 	});

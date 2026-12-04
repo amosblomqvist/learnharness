@@ -22,14 +22,16 @@ export interface ProcessImageOptions {
 	resizeOptions?: ModelImageResizeOptions;
 }
 
-export type ProcessImageResult = {
-	ok: true;
-	data: string;
-	mimeType: string;
-	hints: string[];
-} | {
-	ok: false;
-	message: string;
-};
+export type ProcessImageResult =
+	| {
+			ok: true;
+			data: string;
+			mimeType: string;
+			hints: string[];
+	  }
+	| {
+			ok: false;
+			message: string;
+	  };
 
 export type SupportedImageMimeType = "image/jpeg" | "image/png" | "image/gif" | "image/webp" | "image/bmp";

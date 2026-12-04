@@ -50,18 +50,19 @@ export function ImageCard({ part }: ArtifactPartProps) {
 	if (part.state !== "output-available") return <ToolCallCard part={part} />;
 	const image = part.output;
 	if (!isShowImageDetails(image)) {
-		return (
-			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				Image shown, but it could not be displayed.
-			</div>
-		);
+		return <div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">Image shown, but it could not be displayed.</div>;
 	}
 	return <StoredImageCard details={image} />;
 }
 
 function StoredImageCard({ details }: { details: ShowImageDetails }) {
 	const { image, failed } = useImageSnapshot(details.snapshotId);
-	if (!image) return <div className="my-4 text-sm text-muted-foreground" role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
+	if (!image)
+		return (
+			<div className="my-4 text-sm text-muted-foreground" role="status">
+				{failed ? "Image snapshot could not be loaded." : "Loading image…"}
+			</div>
+		);
 	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} />;
 }
 

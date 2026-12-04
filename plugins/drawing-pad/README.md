@@ -92,11 +92,11 @@ Settings → Keyboard → Drawing Pad lists all four actions, including when the
 is closed. They use the host's shared action/shortcut registry, so Rebind, Clear,
 and Reset work without reloading.
 
-| Action | Default |
-| --- | --- |
+| Action                    | Default          |
+| ------------------------- | ---------------- |
 | Draw (toggle open/closed) | Cmd/Ctrl+Shift+D |
-| Undo drawing | Cmd/Ctrl+Z |
-| Toggle pen/eraser | Cmd/Ctrl+Shift+E |
+| Undo drawing              | Cmd/Ctrl+Z       |
+| Toggle pen/eraser         | Cmd/Ctrl+Shift+E |
 | Hand (select, not toggle) | Cmd/Ctrl+Shift+H |
 
 These shortcuts are scoped to teaching/practice pages. Undo and tool switching

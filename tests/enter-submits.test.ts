@@ -37,17 +37,13 @@ describe("buttonKeepsNativeEnter (the pointer/keyboard Enter split)", () => {
 	it("a keyboard-focused button keeps native Enter (:focus-visible)", () => {
 		const b = buttonIn({});
 		// linkedom lacks the pseudo — stub the one call the helper makes.
-		(b as unknown as { matches: (sel: string) => boolean }).matches = (sel: string) =>
-			sel === ":focus-visible";
+		(b as unknown as { matches: (sel: string) => boolean }).matches = (sel: string) => sel === ":focus-visible";
 		assert.equal(buttonKeepsNativeEnter(b), true);
 	});
 
 	it("buttons inside overlays keep native Enter: hand-rolled menu, Radix popper, dialog, menu role", () => {
 		assert.equal(buttonKeepsNativeEnter(buttonIn({ "data-lh-menu": "" })), true);
-		assert.equal(
-			buttonKeepsNativeEnter(buttonIn({ "data-radix-popper-content-wrapper": "" })),
-			true,
-		);
+		assert.equal(buttonKeepsNativeEnter(buttonIn({ "data-radix-popper-content-wrapper": "" })), true);
 		assert.equal(buttonKeepsNativeEnter(buttonIn({ role: "dialog" })), true);
 		assert.equal(buttonKeepsNativeEnter(buttonIn({ role: "menu" })), true);
 	});

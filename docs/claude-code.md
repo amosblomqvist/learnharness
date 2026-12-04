@@ -47,15 +47,15 @@ Tokens come from CLI stream usage, including cache counts. A best-effort local C
 
 Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness does not import successful CLI result-line dollar totals; internal zero rates are placeholders, not free inference. Check actual charges and entitlements independently. See [accounting](compaction-accounting.md).
 
-| Symptom | Check |
-| --- | --- |
-| Model absent/unavailable | Enable opt-in; check executable discovery under the server's OS user/environment. |
-| Not found, unchecked, or update required | Repair/update the external executable, then **Check again**. The bounded version probe times out after five seconds. |
-| Meets minimum but requests fail | Check native authentication, routing, model access, and quota externally. |
-| Model refused to complete the request | The provider declined the request. LearnHarness displays any refusal category and explanation supplied in the terminal stream; missing details leave the generic refusal message. |
-| MCP identity/admission error | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks. |
-| Answer starts a new process | Expected after idle expiry, restart, or failed reuse validation. |
-| No context maximum/dollar estimate | Missing budget metadata or CLI-controlled billing—not zero usage. |
+| Symptom                                  | Check                                                                                                                                                                             |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Model absent/unavailable                 | Enable opt-in; check executable discovery under the server's OS user/environment.                                                                                                 |
+| Not found, unchecked, or update required | Repair/update the external executable, then **Check again**. The bounded version probe times out after five seconds.                                                              |
+| Meets minimum but requests fail          | Check native authentication, routing, model access, and quota externally.                                                                                                         |
+| Model refused to complete the request    | The provider declined the request. LearnHarness displays any refusal category and explanation supplied in the terminal stream; missing details leave the generic refusal message. |
+| MCP identity/admission error             | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks.                                                                                             |
+| Answer starts a new process              | Expected after idle expiry, restart, or failed reuse validation.                                                                                                                  |
+| No context maximum/dollar estimate       | Missing budget metadata or CLI-controlled billing—not zero usage.                                                                                                                 |
 
 ## Maintainer entry points
 

@@ -24,7 +24,7 @@ export class SessionStarter {
 				body: JSON.stringify(body),
 			});
 			if (!res.ok) throw new Error(OPENING_PROMPT_FAILURE);
-			const result = await res.json() as { id?: unknown };
+			const result = (await res.json()) as { id?: unknown };
 			if (typeof result.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.id)) throw new Error(OPENING_PROMPT_FAILURE);
 			this.created = { identity, id: result.id };
 		}

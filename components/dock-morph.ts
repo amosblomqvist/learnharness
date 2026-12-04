@@ -22,8 +22,12 @@ export function naturalDockHeight(shell: HTMLElement) {
 export function createDockMorph() {
 	let previous: { shell: HTMLElement; key: string; height: number } | null = null;
 	let owned: {
-		shell: HTMLElement; key: string; animation: Animation; opening: boolean;
-		target: number; duration: number;
+		shell: HTMLElement;
+		key: string;
+		animation: Animation;
+		opening: boolean;
+		target: number;
+		duration: number;
 	} | null = null;
 	const live = (animation: Animation) => animation.playState !== "finished" && animation.playState !== "idle";
 	const cancel = () => {
@@ -44,9 +48,10 @@ export function createDockMorph() {
 			const height = shell.getBoundingClientRect().height;
 			onNaturalLayout();
 			if (previous?.shell === shell && Math.abs(previous.height - height) > EPSILON) {
-				const animation = shell.animate([
-					{ height: `${previous.height}px` }, { height: `${height}px` },
-				], { duration: DURATION, easing: EASING });
+				const animation = shell.animate([{ height: `${previous.height}px` }, { height: `${height}px` }], {
+					duration: DURATION,
+					easing: EASING,
+				});
 				owned = { shell, key, animation, opening, target: height, duration: DURATION };
 			}
 			previous = { shell, key, height };
@@ -104,7 +109,10 @@ export function createDockWidthMorph() {
 			const changed = pending?.el !== el || Math.abs(pending.width - width) > EPSILON;
 			pending = { el, width };
 			if (!frame && typeof requestAnimationFrame === "function") {
-				frame = requestAnimationFrame(() => { frame = 0; painted = pending; });
+				frame = requestAnimationFrame(() => {
+					frame = 0;
+					painted = pending;
+				});
 			}
 			if (!changed) return;
 			running?.cancel();
@@ -112,7 +120,15 @@ export function createDockWidthMorph() {
 			if (!Number.isFinite(from) || Math.abs(from - width) <= EPSILON) return;
 			const animation = el.animate([{ maxWidth: `${from}px` }, { maxWidth: `${width}px` }], { duration: DURATION, easing: EASING });
 			running = animation;
-			animation.finished.then(() => { if (running === animation) { running = null; onFinish(); } }, () => {});
+			animation.finished.then(
+				() => {
+					if (running === animation) {
+						running = null;
+						onFinish();
+					}
+				},
+				() => {},
+			);
 		},
 		/** A width morph is mid-flight: block heights are not settled. */
 		animating: live,

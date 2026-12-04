@@ -72,7 +72,15 @@ import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
 import Link from "next/link";
 import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import {
+	graphFolderIds,
+	graphFolderVisibleIds,
+	incrementalLayout,
+	propositionSessionHref,
+	type GraphCostSummary,
+	type GraphNode,
+	type GraphSnapshot,
+} from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
@@ -147,7 +155,11 @@ export function isNodeVisible(node: Pick<GraphNode, "name" | "statement">, query
 
 /** Search alone retains its existing behavior. With an active folder filter,
  * a junction can only draw if every endpoint survives the combined view. */
-export function graphVisibleIds(snapshot: Pick<GraphSnapshot, "nodes" | "impLinks">, query: string, folderVisibleIds: ReadonlySet<string> | null): Set<string> {
+export function graphVisibleIds(
+	snapshot: Pick<GraphSnapshot, "nodes" | "impLinks">,
+	query: string,
+	folderVisibleIds: ReadonlySet<string> | null,
+): Set<string> {
 	const visible = new Set<string>();
 	for (const node of snapshot.nodes) {
 		if ((folderVisibleIds === null || folderVisibleIds.has(node.id)) && isNodeVisible(node, query)) visible.add(node.id);
@@ -230,9 +242,7 @@ function cssColorToHex(css: string): string {
 	ctx.fillStyle = css;
 	ctx.fillRect(0, 0, 1, 1);
 	const { data } = ctx.getImageData(0, 0, 1, 1);
-	return `#${[data[0]!, data[1]!, data[2]!]
-		.map((v) => v.toString(16).padStart(2, "0"))
-		.join("")}`;
+	return `#${[data[0]!, data[1]!, data[2]!].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
 function tokenHex(cssVar: string): string {
@@ -337,18 +347,22 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 				side="bottom"
 			>
 				<button
-				type="button"
-				aria-expanded={open}
-				onClick={() => setOpen((o) => !o)}
-				className={`rounded-lg px-2 py-1 text-xs tabular-nums transition-colors hover:bg-accent ${
-					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
-				}`}
-			>
-				{graphUsageLabel(costs)}
-			</button>
+					type="button"
+					aria-expanded={open}
+					onClick={() => setOpen((o) => !o)}
+					className={`rounded-lg px-2 py-1 text-xs tabular-nums transition-colors hover:bg-accent ${
+						open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+					}`}
+				>
+					{graphUsageLabel(costs)}
+				</button>
 			</Hint>
 			{open && (
-				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 max-h-[60vh] overflow-y-auto">
+				<div
+					ref={panelRef}
+					style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
+					className="absolute right-0 top-full mt-2 max-h-[60vh] overflow-y-auto"
+				>
 					<GraphCostPanel costs={costs} />
 				</div>
 			)}
@@ -377,14 +391,10 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 	return (
 		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-card/95 p-3 text-xs shadow-lg backdrop-blur">
 			<div className="mb-2 flex items-baseline justify-between">
-				<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-					Graph pipeline costs
-				</span>
+				<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Graph pipeline costs</span>
 				<span className="text-foreground tabular-nums">
 					{graphUsageLabel(costs)}
-					{unpricedRuns > 0 && (
-						<span className="text-muted-foreground"> · {unpricedRuns} unpriced</span>
-					)}
+					{unpricedRuns > 0 && <span className="text-muted-foreground"> · {unpricedRuns} unpriced</span>}
 				</span>
 			</div>
 			<div className="flex flex-col gap-1">
@@ -392,10 +402,14 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 					<div key={label} className="flex items-baseline justify-between gap-2 text-[11px]">
 						<span className="shrink-0 text-muted-foreground">{label}</span>
 						<span className="min-w-0 text-right tabular-nums">
-							{fmtRunCost(stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) <= 0 ? null : stage.dollars, graphProviders(stage))}
-							{stage.unpricedRuns > 0 && (stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) > 0 || (stage.subscriptionRuns ?? 0) > 0) && (
-								<span className="text-muted-foreground"> +{stage.unpricedRuns} unpriced</span>
+							{fmtRunCost(
+								stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) <= 0 ? null : stage.dollars,
+								graphProviders(stage),
 							)}
+							{stage.unpricedRuns > 0 &&
+								(stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) > 0 || (stage.subscriptionRuns ?? 0) > 0) && (
+									<span className="text-muted-foreground"> +{stage.unpricedRuns} unpriced</span>
+								)}
 							<span className="text-muted-foreground">
 								{" "}
 								· {fmtTokens(stage.tokens.inputTokens)} in / {fmtTokens(stage.tokens.outputTokens)} out
@@ -406,20 +420,17 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 			</div>
 			<div className="mt-2 flex flex-col gap-0.5 border-t pt-2">
 				{costs.runs.map((run) => (
-						<div key={run.startedAt} className="flex items-baseline justify-between gap-2 text-[11px]">
-							<span className="min-w-0 flex-1 truncate text-muted-foreground">
-								<span className="text-foreground/70">{timeAgo(run.startedAt)}</span>{" "}
-								{run.title}
-								{run.merged && (
-									<span className="text-muted-foreground">
-										{" "}
-										+{run.merged.nodes}n
-									</span>
-								)}
-							</span>
-							<span className="shrink-0 tabular-nums">{fmtRunCost(run.dollars, graphProviders(run))}{run.dollars === null && run.subscriptionRuns === 1 ? " +1 unpriced" : ""}</span>
-						</div>
-					))}
+					<div key={run.startedAt} className="flex items-baseline justify-between gap-2 text-[11px]">
+						<span className="min-w-0 flex-1 truncate text-muted-foreground">
+							<span className="text-foreground/70">{timeAgo(run.startedAt)}</span> {run.title}
+							{run.merged && <span className="text-muted-foreground"> +{run.merged.nodes}n</span>}
+						</span>
+						<span className="shrink-0 tabular-nums">
+							{fmtRunCost(run.dollars, graphProviders(run))}
+							{run.dollars === null && run.subscriptionRuns === 1 ? " +1 unpriced" : ""}
+						</span>
+					</div>
+				))}
 			</div>
 		</div>
 	);
@@ -454,15 +465,15 @@ function GraphSettingsControl({
 				side="bottom"
 			>
 				<button
-				type="button"
-				aria-expanded={open}
-				onClick={() => setOpen((o) => !o)}
-				className={`flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
-					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
-				}`}
-			>
-				<SettingsIcon className="size-4" />
-			</button>
+					type="button"
+					aria-expanded={open}
+					onClick={() => setOpen((o) => !o)}
+					className={`flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
+						open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
+					}`}
+				>
+					<SettingsIcon className="size-4" />
+				</button>
 			</Hint>
 			{open && (
 				// Viewport-capped + internally scrollable — the coverage
@@ -476,64 +487,63 @@ function GraphSettingsControl({
 				// (pr-2.5) -> scrollbar -> 10px (p-2.5) -> panel edge. The
 				// scrollbar itself does NOT move: it stays pinned at the same
 				// distance from the panel's right border.
-				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/85 p-2.5 shadow-lg backdrop-blur">
+				<div
+					ref={panelRef}
+					style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
+					className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/85 p-2.5 shadow-lg backdrop-blur"
+				>
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
-							{/* Size/zoom/region sliders: LADDER-mapped 0-100, step 10 (11
+						{/* Size/zoom/region sliders: LADDER-mapped 0-100, step 10 (11
 							    stops, every DEFAULT dead-center at 50, every value a nice
 							    number — src/core/render-settings.ts). Physics keeps the
 							    fine-grained log sliders (step 5). */}
-							<SettingSlider
-								label="Node size"
-								min={0}
-								max={100}
-								step={10}
-								value={toLadderPosition(settings.nodeSize, NODE_SIZE_LADDER)}
-								display={sizeDisplay(settings.nodeSize)}
-								onChange={(p) =>
-									changeSettings((cur) => ({ ...cur, nodeSize: fromLadderPosition(p, NODE_SIZE_LADDER) }))}
-							/>
-							<SettingSlider
-								label="Edge width"
-								min={0}
-								max={100}
-								step={10}
-								value={toLadderPosition(settings.edgeWidth, EDGE_WIDTH_LADDER)}
-								display={sizeDisplay(settings.edgeWidth)}
-								onChange={(p) =>
-									changeSettings((cur) => ({ ...cur, edgeWidth: fromLadderPosition(p, EDGE_WIDTH_LADDER) }))}
-							/>
-							<SettingSlider
-								label="Arrowhead size"
-								min={0}
-								max={100}
-								step={10}
-								value={toLadderPosition(settings.arrowLength, ARROW_LENGTH_LADDER)}
-								display={sizeDisplay(settings.arrowLength)}
-								onChange={(p) =>
-									changeSettings((cur) => ({ ...cur, arrowLength: fromLadderPosition(p, ARROW_LENGTH_LADDER) }))}
-							/>
-							<SettingSlider
-								label="Label size"
-								min={0}
-								max={100}
-								step={10}
-								value={toLadderPosition(settings.labelSize, LABEL_SIZE_LADDER)}
-								display={sizeDisplay(settings.labelSize)}
-								onChange={(p) =>
-									changeSettings((cur) => ({ ...cur, labelSize: fromLadderPosition(p, LABEL_SIZE_LADDER) }))}
-							/>
-							{/* Display is absolute (ratio / 0.5): "1×" is the default, dead-center (owner, 2026-10-07). */}
-							<SettingSlider
-								label="Labels until zoom"
-								min={0}
-								max={100}
-								step={10}
-								value={toLadderPosition(settings.labelZoom, LABEL_ZOOM_LADDER)}
-								display={labelZoomDisplay(settings.labelZoom)}
-								onChange={(p) =>
-									changeSettings((cur) => ({ ...cur, labelZoom: fromLadderPosition(p, LABEL_ZOOM_LADDER) }))}
-							/>
-							{/* Regions: the blurred cluster tints. Sliders + a fixed-set
+						<SettingSlider
+							label="Node size"
+							min={0}
+							max={100}
+							step={10}
+							value={toLadderPosition(settings.nodeSize, NODE_SIZE_LADDER)}
+							display={sizeDisplay(settings.nodeSize)}
+							onChange={(p) => changeSettings((cur) => ({ ...cur, nodeSize: fromLadderPosition(p, NODE_SIZE_LADDER) }))}
+						/>
+						<SettingSlider
+							label="Edge width"
+							min={0}
+							max={100}
+							step={10}
+							value={toLadderPosition(settings.edgeWidth, EDGE_WIDTH_LADDER)}
+							display={sizeDisplay(settings.edgeWidth)}
+							onChange={(p) => changeSettings((cur) => ({ ...cur, edgeWidth: fromLadderPosition(p, EDGE_WIDTH_LADDER) }))}
+						/>
+						<SettingSlider
+							label="Arrowhead size"
+							min={0}
+							max={100}
+							step={10}
+							value={toLadderPosition(settings.arrowLength, ARROW_LENGTH_LADDER)}
+							display={sizeDisplay(settings.arrowLength)}
+							onChange={(p) => changeSettings((cur) => ({ ...cur, arrowLength: fromLadderPosition(p, ARROW_LENGTH_LADDER) }))}
+						/>
+						<SettingSlider
+							label="Label size"
+							min={0}
+							max={100}
+							step={10}
+							value={toLadderPosition(settings.labelSize, LABEL_SIZE_LADDER)}
+							display={sizeDisplay(settings.labelSize)}
+							onChange={(p) => changeSettings((cur) => ({ ...cur, labelSize: fromLadderPosition(p, LABEL_SIZE_LADDER) }))}
+						/>
+						{/* Display is absolute (ratio / 0.5): "1×" is the default, dead-center (owner, 2026-10-07). */}
+						<SettingSlider
+							label="Labels until zoom"
+							min={0}
+							max={100}
+							step={10}
+							value={toLadderPosition(settings.labelZoom, LABEL_ZOOM_LADDER)}
+							display={labelZoomDisplay(settings.labelZoom)}
+							onChange={(p) => changeSettings((cur) => ({ ...cur, labelZoom: fromLadderPosition(p, LABEL_ZOOM_LADDER) }))}
+						/>
+						{/* Regions: the blurred cluster tints. Sliders + a fixed-set
 						    dropdown for the bitmap resolution (it's a discrete
 						    choice, not a free number). Server-persisted like the
 						    sizes; every range end was sweep-validated on the real
@@ -541,9 +551,7 @@ function GraphSettingsControl({
 						    the whole build (splat/blur/readback/blit), not just
 						    the paint. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
-							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-								Regions
-							</span>
+							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Regions</span>
 							<label className="flex cursor-pointer items-center justify-between text-[11px] text-muted-foreground">
 								<span>Background colors</span>
 								<input
@@ -553,8 +561,9 @@ function GraphSettingsControl({
 										changeSettings((cur) => ({
 											...cur,
 											regions: { ...cur.regions, enabled: e.target.checked },
-										}))}
-										className="accent-primary"
+										}))
+									}
+									className="accent-primary"
 								/>
 							</label>
 							<SettingSlider
@@ -569,7 +578,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										regions: { ...cur.regions, dilation: fromLadderPosition(p, REGION_DILATION_LADDER) },
-									}))}
+									}))
+								}
 							/>
 							<SettingSlider
 								label="Blur"
@@ -598,7 +608,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										regions: { ...cur.regions, edgeAlpha: fromLadderPosition(p, REGION_EDGE_ALPHA_LADDER) },
-									}))}
+									}))
+								}
 							/>
 							<label
 								className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}
@@ -648,7 +659,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										clusterLabelSize: fromLadderPosition(p, CLUSTER_LABEL_SIZE_LADDER),
-									}))}
+									}))
+								}
 							/>
 						</div>
 						{/* Physics: the live sim's forces. Every value feeds the SAME
@@ -662,9 +674,7 @@ function GraphSettingsControl({
 						    Order (user 2026-09-17): general forces first; depth
 						    anchor + its gray-out-able controls last. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
-							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-								Physics
-							</span>
+							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Physics</span>
 							<SettingSlider
 								label="Node repulsion"
 								min={0}
@@ -676,7 +686,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										physics: { ...cur.physics, chargeStrength: -fromSliderPosition(p, -CHARGE_RANGE.max, -CHARGE_RANGE.min) },
-									}))}
+									}))
+								}
 							/>
 							<SettingSlider
 								label="Edge attraction"
@@ -689,7 +700,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										physics: { ...cur.physics, linkStrength: fromSliderPosition(p, LINK_STRENGTH_RANGE.min, LINK_STRENGTH_RANGE.max) },
-									}))}
+									}))
+								}
 							/>
 							<SettingSlider
 								label="Edge length"
@@ -702,7 +714,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										physics: { ...cur.physics, linkDistance: fromSliderPosition(p, LINK_DISTANCE_RANGE.min, LINK_DISTANCE_RANGE.max) },
-									}))}
+									}))
+								}
 							/>
 							<SettingSlider
 								label="Central pull"
@@ -715,7 +728,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										physics: { ...cur.physics, gravity: fromSliderPosition(p, GRAVITY_RANGE.min, GRAVITY_RANGE.max) },
-									}))}
+									}))
+								}
 							/>
 							<SettingSlider
 								label="Cluster pull"
@@ -728,7 +742,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										physics: { ...cur.physics, clusterPull: fromOffSliderPosition(p, CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max) },
-									}))}
+									}))
+								}
 							/>
 							<SettingSlider
 								label="Friction"
@@ -741,7 +756,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										physics: { ...cur.physics, velocityDecay: fromSliderPosition(p, VELOCITY_DECAY_RANGE.min, VELOCITY_DECAY_RANGE.max) },
-									}))}
+									}))
+								}
 							/>
 							{/* Depth anchor LAST (user 2026-09-17): general
 							    forces first, then the mode + its conditional
@@ -776,7 +792,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										physics: { ...cur.physics, depthStrength: fromSliderPosition(p, DEPTH_STRENGTH_RANGE.min, DEPTH_STRENGTH_RANGE.max) },
-									}))}
+									}))
+								}
 							/>
 							<SettingSlider
 								label="Depth spacing"
@@ -790,7 +807,8 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({
 										...cur,
 										physics: { ...cur.physics, depthSpacing: fromSliderPosition(p, DEPTH_SPACING_RANGE.min, DEPTH_SPACING_RANGE.max) },
-									}))}
+									}))
+								}
 							/>
 							<SettingSlider
 								label="Base ring radius"
@@ -803,8 +821,12 @@ function GraphSettingsControl({
 								onChange={(p) =>
 									changeSettings((cur) => ({
 										...cur,
-										physics: { ...cur.physics, depthBaseRadius: fromSliderPosition(p, DEPTH_BASE_RADIUS_RANGE.min, DEPTH_BASE_RADIUS_RANGE.max) },
-									}))}
+										physics: {
+											...cur.physics,
+											depthBaseRadius: fromSliderPosition(p, DEPTH_BASE_RADIUS_RANGE.min, DEPTH_BASE_RADIUS_RANGE.max),
+										},
+									}))
+								}
 							/>
 						</div>
 					</div>
@@ -859,39 +881,37 @@ export function GraphChromeRow({
 						action="find"
 						side="bottom"
 					>
-					<div className="relative">
-						<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-						<input
-							ref={searchInputRef}
-							value={query}
-							onChange={(e) => onQuery(e.target.value)}
-							placeholder="Search nodes…"
-							aria-label="Search nodes"
-							spellCheck={false}
-							className="h-7 w-full rounded-lg border bg-background pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
-						/>
-					</div>
+						<div className="relative">
+							<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+							<input
+								ref={searchInputRef}
+								value={query}
+								onChange={(e) => onQuery(e.target.value)}
+								placeholder="Search nodes…"
+								aria-label="Search nodes"
+								spellCheck={false}
+								className="h-7 w-full rounded-lg border bg-background pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
+							/>
+						</div>
 					</Hint>
-					{noMatch && (
-						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">No matching nodes.</div>
-					)}
+					{noMatch && <div className="px-1.5 pt-1 text-[11px] text-muted-foreground">No matching nodes.</div>}
 				</div>
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
 			<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
-					<Hint label="Every reasoning chain" side="bottom">
-						<button
-							type="button"
-							onClick={onOpenChains}
-							data-testid="open-chain-table"
-							className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
-						>
-							<ListTreeIcon className="size-3" />
-							Chains
-						</button>
-					</Hint>
-				</div>
+				<Hint label="Every reasoning chain" side="bottom">
+					<button
+						type="button"
+						onClick={onOpenChains}
+						data-testid="open-chain-table"
+						className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
+					>
+						<ListTreeIcon className="size-3" />
+						Chains
+					</button>
+				</Hint>
+			</div>
 			{/* Import notes — its own container (36px, header band); ALWAYS
 			    rendered (the empty-graph ruling above — the entry point). */}
 			<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
@@ -915,7 +935,8 @@ export function GraphChromeRow({
  *  and Markdown, never streamed. `.lh-prose` sets the chat font and size
  *  in unlayered CSS that beats Tailwind's type utilities — the variable
  *  overrides are what keep the card's own type. */
-const NODE_CARD_TYPE = "[--font-prose:var(--font-ui)] " +
+const NODE_CARD_TYPE =
+	"[--font-prose:var(--font-ui)] " +
 	"[&_[data-streamdown=inline-code]]:[font-size:inherit] [&_[data-streamdown=inline-code]]:[color:inherit]";
 export function NodeCardText({ name, statement }: Pick<GraphNode, "name" | "statement">) {
 	return (
@@ -944,10 +965,7 @@ export function observeNodeCardPosition(card: HTMLDivElement, container: HTMLDiv
 		const height = card.offsetHeight;
 		const margin = 8;
 		const gap = 12;
-		const left = Math.min(
-			Math.max(anchor.x - width / 2, margin),
-			Math.max(container.clientWidth - width - margin, margin),
-		);
+		const left = Math.min(Math.max(anchor.x - width / 2, margin), Math.max(container.clientWidth - width - margin, margin));
 		let top = anchor.y + gap;
 		if (top + height > container.clientHeight - margin) {
 			top = Math.max(anchor.y - gap - height, margin);
@@ -1078,19 +1096,27 @@ export function GraphView({
 		for (const node of snapshot.propositions) for (const id of snapshot.nodeSessions[node.id] ?? []) sources.add(id);
 		return graphFolderIds(organization, sources);
 	}, [organization, snapshot]);
-	const folderVisibleIds = useMemo(() => !organization || !snapshot ? null : graphFolderVisibleIds({
-		organization,
-		selected: folderSelection,
-		listed: listedFolders,
-		propositionIds: snapshot.propositions.map((node) => node.id),
-		nodeSources: snapshot.nodeSessions,
-		impLinks: snapshot.impLinks,
-	}), [organization, snapshot, folderSelection, listedFolders]);
+	const folderVisibleIds = useMemo(
+		() =>
+			!organization || !snapshot
+				? null
+				: graphFolderVisibleIds({
+						organization,
+						selected: folderSelection,
+						listed: listedFolders,
+						propositionIds: snapshot.propositions.map((node) => node.id),
+						nodeSources: snapshot.nodeSessions,
+						impLinks: snapshot.impLinks,
+					}),
+		[organization, snapshot, folderSelection, listedFolders],
+	);
 	const filtering = query.trim() !== "" || folderVisibleIds !== null;
 	// The id set that survives the current search AND folder filter —
 	// consumed by the visibility feed and the "no matches" hint.
-	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds) : new Set<string>(),
-		[snapshot, query, folderVisibleIds]);
+	const visibleIds = useMemo(
+		() => (snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds) : new Set<string>()),
+		[snapshot, query, folderVisibleIds],
+	);
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
@@ -1100,7 +1126,9 @@ export function GraphView({
 	const [chainsOpen, setChainsOpen] = useState(false);
 	useEffect(() => {
 		if (chainsOpen) return;
-		const onFind = () => { if (isInteractionScopeEligible(searchInputRef.current, interactions)) searchInputRef.current?.focus(); };
+		const onFind = () => {
+			if (isInteractionScopeEligible(searchInputRef.current, interactions)) searchInputRef.current?.focus();
+		};
 		window.addEventListener("lh:kbd-find", onFind);
 		return () => window.removeEventListener("lh:kbd-find", onFind);
 	}, [chainsOpen, interactions]);
@@ -1262,7 +1290,10 @@ export function GraphView({
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
 		window.addEventListener("lh:source-renamed", onSourceRenamed);
-		return () => { window.removeEventListener("lh:chat-renamed", onRenamed); window.removeEventListener("lh:source-renamed", onSourceRenamed); };
+		return () => {
+			window.removeEventListener("lh:chat-renamed", onRenamed);
+			window.removeEventListener("lh:source-renamed", onSourceRenamed);
+		};
 	}, []);
 
 	// The node context menu (node interlude): right-click a node → Delete.
@@ -1341,9 +1372,13 @@ export function GraphView({
 			if (stored) {
 				const parsed = JSON.parse(stored) as { k?: unknown; x?: unknown; y?: unknown };
 				if (
-					typeof parsed.k === "number" && Number.isFinite(parsed.k) && parsed.k > 0 &&
-					typeof parsed.x === "number" && Number.isFinite(parsed.x) &&
-					typeof parsed.y === "number" && Number.isFinite(parsed.y)
+					typeof parsed.k === "number" &&
+					Number.isFinite(parsed.k) &&
+					parsed.k > 0 &&
+					typeof parsed.x === "number" &&
+					Number.isFinite(parsed.x) &&
+					typeof parsed.y === "number" &&
+					Number.isFinite(parsed.y)
 				)
 					initialCamera = { k: parsed.k, x: parsed.x, y: parsed.y };
 			}
@@ -1528,14 +1563,10 @@ export function GraphView({
 					    right-click position (canvas-relative == container-relative,
 					    the canvas fills this div). */}
 					{ctxNode !== null && (
-						<div
-							ref={ctxAnchorRef}
-							style={{ position: "absolute", left: ctxNode.x, top: ctxNode.y, width: 0, height: 0 }}
-						/>
+						<div ref={ctxAnchorRef} style={{ position: "absolute", left: ctxNode.x, top: ctxNode.y, width: 0, height: 0 }} />
 					)}
 				</div>
 			)}
-
 			{/* The node context menu (node interlude): Delete is its one action
 			    (the same MenuShell discipline as the sidebar's session menu —
 			    placement, focus, arrow cycling; the dismissal effect above owns
@@ -1543,7 +1574,10 @@ export function GraphView({
 			{ctxNode !== null && (
 				<MenuShell
 					anchorRef={ctxAnchorRef}
-					onClose={() => { setCtxNode(null); return "closed"; }}
+					onClose={() => {
+						setCtxNode(null);
+						return "closed";
+					}}
 					testid="node-context-menu"
 					preferredSide="down"
 					menuClass="flex w-fit flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
@@ -1561,7 +1595,6 @@ export function GraphView({
 					</button>
 				</MenuShell>
 			)}
-
 			{/* The full-death confirm dialog (node interlude) — portaled to
 			    body by the component itself, lives here for state locality. */}
 			<DeleteNodeDialog
@@ -1578,11 +1611,7 @@ export function GraphView({
 					window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { graphRevision } }));
 				}}
 			/>
-
-
-
 			<PluginGraphActions />
-
 			{/* Legend + filters: search box and per-state toggle rows. */}
 			{/* Top-right controls — separate floating containers (owner,
 			    graph-view round 2). Row order (2026-09-17): search,
@@ -1610,56 +1639,62 @@ export function GraphView({
 			    rejected the two-row fold); in narrow windows the search is
 			    the flexible element and shrinks instead. */}
 			<div className="lh-no-drag lh-wco-floating absolute right-2 top-2 z-10 flex max-w-[calc(100%-5.5rem)] flex-col items-end gap-2">
-			{/* z-20 (2026-09-20): the row paints above the cost number below
+				{/* z-20 (2026-09-20): the row paints above the cost number below
 			    it — without this, the later-in-DOM cost control layered over
 			    the settings/coverage dropdowns (owner report), still hoverable
 			    and clickable on top of them. The row is a stacking context, so
 			    its open dropdowns cover the number; clicks land on the panel. */}
-			<div className="relative z-20 flex min-w-0 items-start gap-2">
-				{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
+				<div className="relative z-20 flex min-w-0 items-start gap-2">
+					{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
 				    Import Notes always — the empty graph's entry point; search +
 				    settings only when nodes exist, fading in on their mount. */}
-				{folderFilterSlot && !isEmpty && organization && createPortal(
-					<GraphFolderFilterControl organization={organization} listed={listedFolders}
-						selected={folderSelection} onChange={setFolderSelection} />,
-					folderFilterSlot,
-				)}
-				<GraphChromeRow
-					isEmpty={isEmpty}
-					query={query}
-					onQuery={setQuery}
-					noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
-					importing={importing}
-					searchInputRef={searchInputRef}
-					onImportFiles={onImportFiles}
-					settings={settings}
-					changeSettings={changeSettings}
-					onOpenChains={() => setChainsOpen(true)}
-				/>
-			</div>
+					{folderFilterSlot &&
+						!isEmpty &&
+						organization &&
+						createPortal(
+							<GraphFolderFilterControl
+								organization={organization}
+								listed={listedFolders}
+								selected={folderSelection}
+								onChange={setFolderSelection}
+							/>,
+							folderFilterSlot,
+						)}
+					<GraphChromeRow
+						isEmpty={isEmpty}
+						query={query}
+						onQuery={setQuery}
+						noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
+						importing={importing}
+						searchInputRef={searchInputRef}
+						onImportFiles={onImportFiles}
+						settings={settings}
+						changeSettings={changeSettings}
+						onOpenChains={() => setChainsOpen(true)}
+					/>
+				</div>
 
-			<NotesImportErrors errors={notesImport.errors} />
-			<NotesImportNotices notices={notesImport.notices} />
-			{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
+				<NotesImportErrors errors={notesImport.errors} />
+				<NotesImportNotices notices={notesImport.notices} />
+				{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
 			    just a number, hover-highlighted, dropdown breakdown — then
 			    the running-pipeline pills under it. Lives BELOW the actions
 			    row so narrow windows can never push it over the composer
 			    the way the old bottom-left stack did; the whole top-right
 			    cluster is one column, right-aligned. */}
-			{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
-			{pipelineRuns.map((run) => (
-				<div
-					key={run.id}
-					className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur"
-				>
-					<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
-					<span className="capitalize">{run.phase}</span>
-					<span className="max-w-48 truncate text-foreground">{run.title}</span>
-					<span className="tabular-nums">{Math.max(0, Math.round((Date.now() - run.startedAt) / 1000))}s</span>
-				</div>
-			))}
+				{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
+				{pipelineRuns.map((run) => (
+					<div
+						key={run.id}
+						className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur"
+					>
+						<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
+						<span className="capitalize">{run.phase}</span>
+						<span className="max-w-48 truncate text-foreground">{run.title}</span>
+						<span className="tabular-nums">{Math.max(0, Math.round((Date.now() - run.startedAt) / 1000))}s</span>
+					</div>
+				))}
 			</div>
-
 			{selected && !isEmpty && (
 				<div
 					ref={cardRef}
@@ -1743,6 +1778,7 @@ export function GraphView({
 					}
 					onPracticeSelectionChange?.(picked);
 				}}
-			/>		</div>
+			/>{" "}
+		</div>
 	);
 }

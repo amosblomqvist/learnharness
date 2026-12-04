@@ -20,17 +20,7 @@
  * with the other navigations — mod+, pushes /settings from anywhere.)
  */
 
-import {
-	createContext,
-	useCallback,
-	useContext,
-	useEffect,
-	useInsertionEffect,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	BUILTIN_THEMES,
 	DISCLOSURE_KINDS,
@@ -81,10 +71,7 @@ export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
  *  set on <html>. Colors: the theme with every override applied
  *  (core/themes.ts effectiveColors → themeVars). Type knobs: absent
  *  entries leave the stylesheet value in place. Pure — exported for tests. */
-export function appearanceVars(
-	a: ReturnType<typeof resolveAppearance>,
-	theme: Theme,
-): Record<string, string> {
+export function appearanceVars(a: ReturnType<typeof resolveAppearance>, theme: Theme): Record<string, string> {
 	const vars: Record<string, string> = themeVars(effectiveColors(theme, a), theme.mode);
 	if (a.fontFamily !== null) {
 		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
@@ -113,10 +100,7 @@ export function appearanceVars(
  *  (Owner repro, fix wave: resets and toggle-backs never reverted because
  *  application only ever SET properties — the removal half was missing.)
  *  Exported for tests. */
-export function staleVarNames(
-	prevNames: readonly string[],
-	nextVars: Record<string, string>,
-): string[] {
+export function staleVarNames(prevNames: readonly string[], nextVars: Record<string, string>): string[] {
 	return prevNames.filter((n) => !(n in nextVars));
 }
 
@@ -168,13 +152,15 @@ export function AppearanceProvider({
 	initialTheme: Theme;
 }) {
 	const [delta, setDelta] = useState<AppearanceSettings | undefined>(initialAppearance);
-	const [themes, setThemes] = useState<Theme[]>(() =>
-		initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme],
-	);
+	const [themes, setThemes] = useState<Theme[]>(() => (initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme]));
 	const appliedRef = useRef<string>("");
 	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
 	const activeTheme = useMemo(
-		() => resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
+		() =>
+			resolveTheme(
+				appearance.theme,
+				themes.filter((t) => !t.builtin),
+			),
 		[appearance.theme, themes],
 	);
 	const mode = activeTheme.mode;

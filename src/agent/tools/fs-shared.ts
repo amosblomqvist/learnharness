@@ -3,7 +3,14 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { AUTH_FILE } from "../../../config.ts";
-import { comparisonPath, guardSourcePath, isWithin, realSourcePath as realOrMissing, resolvePolicy, type ResolvedFileAccessPolicy } from "./file-access.ts";
+import {
+	comparisonPath,
+	guardSourcePath,
+	isWithin,
+	realSourcePath as realOrMissing,
+	resolvePolicy,
+	type ResolvedFileAccessPolicy,
+} from "./file-access.ts";
 
 /**
  * Shared plumbing for the learner-filesystem tools (ls / find / grep) —
@@ -87,7 +94,8 @@ const SENSITIVE_HOME_PATHS = [
 const ENV_FILE = /^\.env(\..*)?$/i;
 const SUBSCRIPTION_FILES = ["chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json"];
 // Match the actual writers in store/auth.ts and electron/{chatgpt,subscription-store}.cjs.
-const CREDENTIAL_TEMP = /^(?:\.auth\.json\.tmp-\d+|(?:chatgpt|github-copilot|xai)-credentials\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
+const CREDENTIAL_TEMP =
+	/^(?:\.auth\.json\.tmp-\d+|(?:chatgpt|github-copilot|xai)-credentials\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
 const ATOMIC_TEMP_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function credentialFiles(authFile: string): string[] {
@@ -99,8 +107,9 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
 	if (path.relative(comparisonPath(directory), path.dirname(file)) !== "") return false;
 	const name = path.basename(file);
 	const prefix = `${authBasename}.tmp-`;
-	return CREDENTIAL_TEMP.test(name) ||
-		(name.toLowerCase().startsWith(prefix.toLowerCase()) && ATOMIC_TEMP_UUID.test(name.slice(prefix.length)));
+	return (
+		CREDENTIAL_TEMP.test(name) || (name.toLowerCase().startsWith(prefix.toLowerCase()) && ATOMIC_TEMP_UUID.test(name.slice(prefix.length)))
+	);
 }
 
 /** String-only check, also usable with synthetic home/credential locations.
@@ -108,17 +117,23 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
  *  Only credentials are app-private denials: learning data remains readable. */
 export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
 	const file = comparisonPath(absolute);
-	return ENV_FILE.test(path.basename(file)) ||
+	return (
+		ENV_FILE.test(path.basename(file)) ||
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
 		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
-		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile)));
+		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile)))
+	);
 }
 
 /** An unrelated inaccessible/broken protected root must not break ordinary
  *  notes. Its named location remains denied; a source's OWN realpath errors
  *  still fail closed in checkedSourcePath, never opening its unchecked alias. */
 function protectedRealPath(absolute: string): string {
-	try { return realOrMissing(absolute); } catch { return absolute; }
+	try {
+		return realOrMissing(absolute);
+	} catch {
+		return absolute;
+	}
 }
 
 /** Expand actual spellings of each protected home location, segment by
@@ -134,8 +149,11 @@ export function sensitiveHomeLocations(
 	const listings = new Map<string, readonly string[]>();
 	const entries = (directory: string): readonly string[] => {
 		if (!listings.has(directory)) {
-			try { listings.set(directory, readDirectory(directory)); }
-			catch { listings.set(directory, []); }
+			try {
+				listings.set(directory, readDirectory(directory));
+			} catch {
+				listings.set(directory, []);
+			}
 		}
 		return listings.get(directory)!;
 	};
@@ -158,16 +176,18 @@ function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 	const homeRoots = sensitiveHomeLocations(home).map(protectedRealPath);
 	const files = credentialFiles(AUTH_FILE).map(protectedRealPath);
 	const credentialDir = protectedRealPath(path.dirname(AUTH_FILE));
-	return (absolute) => isSensitivePath(absolute, home) ||
+	return (absolute) =>
+		isSensitivePath(absolute, home) ||
 		homeRoots.some((p) => isWithin(absolute, p, true)) ||
-		files.some((p) => isWithin(absolute, p)) || isCredentialTemp(absolute, credentialDir, path.basename(comparisonPath(AUTH_FILE)));
+		files.some((p) => isWithin(absolute, p)) ||
+		isCredentialTemp(absolute, credentialDir, path.basename(comparisonPath(AUTH_FILE)));
 }
 
 function checkedSourcePath(absolute: string, denied: (absolute: string) => boolean): string {
 	const refuse = () => {
 		throw new Error(
 			`Access denied: ${absolute} is a protected location. Learner file tools cannot open it. ` +
-			"Do not paste credentials or private transcripts into chat. Use another source or a manually reviewed, non-sensitive excerpt.",
+				"Do not paste credentials or private transcripts into chat. Use another source or a manually reviewed, non-sensitive excerpt.",
 		);
 	};
 	if (denied(absolute)) refuse();
@@ -181,25 +201,37 @@ function checkedSourcePath(absolute: string, denied: (absolute: string) => boole
  *  These path checks are not protection against a hostile concurrent OS user. */
 export function resolveSourcePath(p?: string, policy?: ResolvedFileAccessPolicy): string {
 	const home = os.homedir();
-	const resolved = !p ? home : p === "~" || p.startsWith("~/") || p.startsWith(`~${path.sep}`)
-		? path.join(home, p.slice(1))
-		: path.resolve(home, p);
+	const resolved = !p
+		? home
+		: p === "~" || p.startsWith("~/") || p.startsWith(`~${path.sep}`)
+			? path.join(home, p.slice(1))
+			: path.resolve(home, p);
 	return guardSourcePath(checkedSourcePath(resolved, sourcePathCheck(home)), policy);
 }
 
 /** Explicit paths retain their HOME meaning. Only an omitted directory in
  * restricted mode selects the union of available roots, never home. */
-export function sourceSearchRoots(p?: string, policy: ResolvedFileAccessPolicy = resolvePolicy()): { roots: string[]; notices: string[]; multiRoot: boolean } {
+export function sourceSearchRoots(
+	p?: string,
+	policy: ResolvedFileAccessPolicy = resolvePolicy(),
+): { roots: string[]; notices: string[]; multiRoot: boolean } {
 	if (p || !policy.restricted) return { roots: [resolveSourcePath(p, policy)], notices: [], multiRoot: false };
-	const notices = policy.unavailable.length ? [`Skipped ${policy.unavailable.length} unavailable allowed folder(s). Check File access settings`] : [];
+	const notices = policy.unavailable.length
+		? [`Skipped ${policy.unavailable.length} unavailable allowed folder(s). Check File access settings`]
+		: [];
 	const roots: string[] = [];
 	let protectedRoots = 0;
 	for (const folder of policy.folders) {
-		try { roots.push(resolveSourcePath(folder, policy)); }
-		catch { protectedRoots++; }
+		try {
+			roots.push(resolveSourcePath(folder, policy));
+		} catch {
+			protectedRoots++;
+		}
 	}
-	if (protectedRoots) notices.push(`Skipped ${protectedRoots} protected allowed folder(s); sensitive-location denials cannot be overridden`);
-	if (!roots.length) throw new Error("Access denied: no accessible allowed folders. Add or repair folders in Settings → Agent → Tools → File access.");
+	if (protectedRoots)
+		notices.push(`Skipped ${protectedRoots} protected allowed folder(s); sensitive-location denials cannot be overridden`);
+	if (!roots.length)
+		throw new Error("Access denied: no accessible allowed folders. Add or repair folders in Settings → Agent → Tools → File access.");
 	return { roots, notices, multiRoot: true };
 }
 

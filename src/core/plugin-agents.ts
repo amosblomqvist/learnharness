@@ -15,17 +15,17 @@ export type PluginAgentTool = {
 	formatResult?: (value: unknown) => AgentToolResult<unknown>;
 } & (
 	| {
-		/** Declarative external input is persisted, never a suspended Promise. */
-		kind: "input";
-		execute?: never;
-		endRun?: never;
-	}
+			/** Declarative external input is persisted, never a suspended Promise. */
+			kind: "input";
+			execute?: never;
+			endRun?: never;
+	  }
 	| {
-		kind?: "server";
-		execute: AgentTool<any>["execute"];
-		/** A successful ordinary tool may return its result and pause the run. */
-		endRun?: boolean;
-	}
+			kind?: "server";
+			execute: AgentTool<any>["execute"];
+			/** A successful ordinary tool may return its result and pause the run. */
+			endRun?: boolean;
+	  }
 );
 export interface PluginAgentDefinition {
 	id: string;

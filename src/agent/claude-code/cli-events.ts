@@ -105,9 +105,7 @@ function toStopDetails(raw: RawStopDetails | null | undefined): CliStopDetails |
 function toBlock(raw: RawContentBlock): CliBlock | null {
 	switch (raw.type) {
 		case "text":
-			return typeof raw.text === "string" && raw.text.length > 0
-				? { type: "text", text: raw.text }
-				: { type: "text" };
+			return typeof raw.text === "string" && raw.text.length > 0 ? { type: "text", text: raw.text } : { type: "text" };
 
 		case "thinking":
 			return typeof raw.thinking === "string" && raw.thinking.length > 0
@@ -226,7 +224,9 @@ export function parseCliLine(text: string): CliEvent | null {
 
 		case "user": {
 			const blocks = Array.isArray(line.message?.content) ? line.message.content : [];
-			const ids = blocks.flatMap((block) => block.type === "tool_result" && typeof block.tool_use_id === "string" ? [block.tool_use_id] : []);
+			const ids = blocks.flatMap((block) =>
+				block.type === "tool_result" && typeof block.tool_use_id === "string" ? [block.tool_use_id] : [],
+			);
 			return ids.length ? { type: "toolResults", ids } : null;
 		}
 

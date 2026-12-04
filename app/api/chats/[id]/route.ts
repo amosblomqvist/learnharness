@@ -1,4 +1,21 @@
-import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
+import {
+	compactionInFlight,
+	deleteChatSession,
+	getChat,
+	isTurnRunning,
+	sessionCoverage,
+	sessionCost,
+	stores,
+	turnFailure,
+	type ChatDeleteMode,
+	pluginQuestionAvailabilityOf,
+	reconcilePluginQuestionCompatibility,
+	type QuestionTypeResolver,
+	getPluginQuestionTypeResolver,
+	getPluginHost,
+	pluginProblemAvailabilityOf,
+	type ProblemTypeResolver,
+} from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -6,22 +23,29 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	if (new URL(req.url).searchParams.get("view") === "stats") {
 		// Stats refreshes don't adopt history or need plugin availability.
 		const chat = getChat(id);
-		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) })
-			: Response.json({ error: "Not found" }, { status: 404 });
+		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) }) : Response.json({ error: "Not found" }, { status: 404 });
 	}
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 	let chat = getChat(id);
 	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 	let questionResolver: QuestionTypeResolver | undefined;
 	if (pendingPluginQuestionOf(chat.messages)) {
-		try { questionResolver = await getPluginQuestionTypeResolver(); } catch { /* unavailable fallback */ }
+		try {
+			questionResolver = await getPluginQuestionTypeResolver();
+		} catch {
+			/* unavailable fallback */
+		}
 		// No awaited plugin startup may separate this read from the response projection.
 		chat = getChat(id);
 		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 	}
 	let problemResolver: ProblemTypeResolver | undefined;
 	if (activeProblemOf(chat.messages)?.pluginProblem) {
-		try { problemResolver = (await getPluginHost()).resolveProblemType; } catch { /* unavailable fallback */ }
+		try {
+			problemResolver = (await getPluginHost()).resolveProblemType;
+		} catch {
+			/* unavailable fallback */
+		}
 		chat = getChat(id);
 		if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 	}
@@ -109,7 +133,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 				error: outcome.error,
 				code: outcome.code,
 				...("jobIds" in outcome ? { jobIds: outcome.jobIds } : {}),
-		},
+			},
 			{ status: outcome.status },
 		);
 	}
@@ -121,4 +145,3 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 		graphRevision: outcome.graphRevision,
 	});
 }
-

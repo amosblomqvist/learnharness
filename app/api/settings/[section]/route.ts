@@ -57,10 +57,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	const { section } = await ctx.params;
 	const parser = (SETTINGS_SECTIONS as Record<string, AnySectionParser>)[section];
 	if (!parser) {
-		return Response.json(
-			{ error: `unknown settings section "${section}"`, supported: Object.keys(SETTINGS_SECTIONS) },
-			{ status: 404 },
-		);
+		return Response.json({ error: `unknown settings section "${section}"`, supported: Object.keys(SETTINGS_SECTIONS) }, { status: 404 });
 	}
 	const body = await request.json().catch(() => null);
 	const parsed = parser(body);

@@ -8,14 +8,25 @@ import { deleteIdleChatRecord, runningWorkBlocker, settleChatsForDeletion } from
 import { graphRevision } from "./graph.ts";
 
 export class SourceDeletionError extends Error {
-	constructor(message: string, public status = 400, public code = "invalid_source_deletion") { super(message); }
+	constructor(
+		message: string,
+		public status = 400,
+		public code = "invalid_source_deletion",
+	) {
+		super(message);
+	}
 }
-export interface SourceDeletionRequest { sourceIds: string[]; folderIds: string[]; deleteSessions: boolean }
+export interface SourceDeletionRequest {
+	sourceIds: string[];
+	folderIds: string[];
+	deleteSessions: boolean;
+}
 export function parseSourceDeletion(raw: unknown): SourceDeletionRequest {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new SourceDeletionError("Invalid source deletion request.");
 	const r = raw as Record<string, unknown>;
 	const ids = (value: unknown) => {
-		if (!Array.isArray(value) || !value.every((id) => typeof id === "string" && id.length > 0)) throw new SourceDeletionError("Source and folder IDs must be arrays of non-empty strings.");
+		if (!Array.isArray(value) || !value.every((id) => typeof id === "string" && id.length > 0))
+			throw new SourceDeletionError("Source and folder IDs must be arrays of non-empty strings.");
 		return [...new Set(value)] as string[];
 	};
 	if (typeof r.deleteSessions !== "boolean") throw new SourceDeletionError("Session deletion must be explicitly selected or declined.");
@@ -31,11 +42,14 @@ export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: 
 	const request = parseSourceDeletion(raw);
 	const directory = sourceDirectory.read(); // validate organization before any destructive write
 	const targets = directory.sources.filter((s) => request.sourceIds.includes(s.id));
-	if (targets.length && extractionStatuses().length) throw new SourceDeletionError("An extraction is running — try again when the activity dock drains.", 409, "extraction_running");
-	if (request.deleteSessions) for (const entry of targets) if (entry.kind === "chat") {
-		const blocker = runningWorkBlocker(entry.id);
-		if (blocker) throw new SourceDeletionError(blocker.error, blocker.status, blocker.code);
-	}
+	if (targets.length && extractionStatuses().length)
+		throw new SourceDeletionError("An extraction is running — try again when the activity dock drains.", 409, "extraction_running");
+	if (request.deleteSessions)
+		for (const entry of targets)
+			if (entry.kind === "chat") {
+				const blocker = runningWorkBlocker(entry.id);
+				if (blocker) throw new SourceDeletionError(blocker.error, blocker.status, blocker.code);
+			}
 	// Clear the whole selected batch in one graph rewrite. Kept chats lose
 	// coverage/checkpoints too, so their unchanged messages can be re-extracted.
 	deleteSourcesTraces(stores.graphStore, new Set(targets.map((s) => s.id)), "delete-nodes");
@@ -84,19 +98,31 @@ function requireFolderDeletionScope(directory: SourceDirectory, folderId: string
 	const actual = folderDeletionScope(directory, folderId);
 	if (!actual) throw new SourceDeletionError("This folder no longer exists.", 404, "not_found");
 	const equalIds = (a: string[], b: string[]) => a.length === b.length && a.every((id, i) => id === b[i]);
-	if (actual.parentId !== expected.parentId || !equalIds(actual.folderIds, expected.folderIds)
-		|| !equalIds(actual.chatIds, expected.chatIds) || !equalIds(actual.noteIds, expected.noteIds)) {
-		throw new SourceDeletionError("The folder changed. Nothing was deleted. Open Delete again to review its current contents.", 409, "folder_scope_changed");
+	if (
+		actual.parentId !== expected.parentId ||
+		!equalIds(actual.folderIds, expected.folderIds) ||
+		!equalIds(actual.chatIds, expected.chatIds) ||
+		!equalIds(actual.noteIds, expected.noteIds)
+	) {
+		throw new SourceDeletionError(
+			"The folder changed. Nothing was deleted. Open Delete again to review its current contents.",
+			409,
+			"folder_scope_changed",
+		);
 	}
 	return actual;
 }
 
 function blockedIn(title: string | null, code: string, error: string): SourceDeletionError {
 	const name = `“${title ?? "Untitled"}”`;
-	const message = code === "turn_in_flight" ? `A turn is running in ${name} — try again when it finishes`
-		: code === "jobs_running" ? `Background jobs are still running in ${name} — try again when they finish`
-		: code === "extraction_winding_down" ? `The extraction of ${name} is still winding down — try again in a moment`
-		: error;
+	const message =
+		code === "turn_in_flight"
+			? `A turn is running in ${name} — try again when it finishes`
+			: code === "jobs_running"
+				? `Background jobs are still running in ${name} — try again when they finish`
+				: code === "extraction_winding_down"
+					? `The extraction of ${name} is still winding down — try again in a moment`
+					: error;
 	return new SourceDeletionError(message, code === "extraction_winding_down" ? 503 : 409, code);
 }
 
@@ -113,8 +139,13 @@ function blockedIn(title: string | null, code: string, error: string): SourceDel
  * the session records, then the organization). Chains' source deletion is
  * unchanged.
  */
-export async function deleteFolderWithSessions(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[] }> {
-	if (mode !== "preserve-graph" && mode !== "delete-nodes") throw new SourceDeletionError('mode must be "preserve-graph" or "delete-nodes"', 400, "bad_mode");
+export async function deleteFolderWithSessions(
+	folderId: string,
+	mode: ChatDeleteMode,
+	rawScope: unknown,
+): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[] }> {
+	if (mode !== "preserve-graph" && mode !== "delete-nodes")
+		throw new SourceDeletionError('mode must be "preserve-graph" or "delete-nodes"', 400, "bad_mode");
 	const expected = parseFolderDeletionScope(rawScope);
 	const initial = sourceDirectory.read();
 	const before = requireFolderDeletionScope(initial, folderId, expected);
@@ -147,11 +178,13 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 	const folderIds = new Set(targets.folderIds);
 	const parentId = targets.parentId;
 	state.folders = state.folders.filter((f) => !folderIds.has(f.id));
-	state.placements = Object.fromEntries(Object.entries(state.placements).flatMap(([id, placement]) => {
-		if (chatIds.has(id)) return [];
-		if (placement.folderId !== null && folderIds.has(placement.folderId)) return [[id, { ...placement, folderId: parentId }]];
-		return [[id, placement]];
-	}));
+	state.placements = Object.fromEntries(
+		Object.entries(state.placements).flatMap(([id, placement]) => {
+			if (chatIds.has(id)) return [];
+			if (placement.folderId !== null && folderIds.has(placement.folderId)) return [[id, { ...placement, folderId: parentId }]];
+			return [[id, placement]];
+		}),
+	);
 	stores.sourceOrganizationStore.write(state);
 	return { ...sourceDirectory.read(), graphRevision: graphRevision(), deletedChatIds: [...chatIds] };
 }

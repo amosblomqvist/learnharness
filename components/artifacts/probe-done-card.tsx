@@ -41,23 +41,28 @@ export function ProbeDoneCard({ part }: { part: { input?: unknown; output?: unkn
 	const assessment = input?.assessment;
 	const strands = assessment && Array.isArray(assessment.strands) ? assessment.strands : null;
 
-	const heading = <>
-		<ClipboardCheckIcon className="size-3.5 text-primary" />
-		<span className="min-w-0 truncate">Probe assessment</span>
-	</>;
-	const note = output && !output.ok ? <>
-		The prober retried: {output.error}
-	</> : state === "output-error" ? "The assessment was malformed — the prober retried with a corrected one."
-		: !strands ? "Writing the assessment…" : null;
-
-	if (note || !strands) return (
-		<div data-testid="probe-done-card" className="my-3 rounded-xl border bg-card/60 p-3">
-			<div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				{heading}
-			</div>
-			<p className="text-sm text-muted-foreground">{note}</p>
-		</div>
+	const heading = (
+		<>
+			<ClipboardCheckIcon className="size-3.5 text-primary" />
+			<span className="min-w-0 truncate">Probe assessment</span>
+		</>
 	);
+	const note =
+		output && !output.ok ? (
+			<>The prober retried: {output.error}</>
+		) : state === "output-error" ? (
+			"The assessment was malformed — the prober retried with a corrected one."
+		) : !strands ? (
+			"Writing the assessment…"
+		) : null;
+
+	if (note || !strands)
+		return (
+			<div data-testid="probe-done-card" className="my-3 rounded-xl border bg-card/60 p-3">
+				<div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{heading}</div>
+				<p className="text-sm text-muted-foreground">{note}</p>
+			</div>
+		);
 
 	return (
 		<details data-testid="probe-done-card" className="group my-3 overflow-hidden rounded-xl border bg-card/60">

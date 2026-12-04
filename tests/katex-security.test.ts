@@ -15,7 +15,11 @@ import { MessageResponse } from "../components/ai-elements/message.tsx";
 const blocked = String.raw`\href{https://katex-security.invalid/blocked}{blocked}`;
 function withoutAuthority(html: string) {
 	const { document } = parseHTML(html);
-	assert.equal(document.querySelectorAll("[href], [src], a, img, script, iframe").length, 0, "inherited authority must not emit active HTML or URL attributes");
+	assert.equal(
+		document.querySelectorAll("[href], [src], a, img, script, iframe").length,
+		0,
+		"inherited authority must not emit active HTML or URL attributes",
+	);
 	assert.ok(html.includes("blocked"), "the formula was actually processed");
 }
 function withPrototype(key: string, value: unknown, run: () => void) {
@@ -50,19 +54,28 @@ describe("KaTeX prototype read-side security", { concurrency: false }, () => {
 		});
 	});
 	it("ignores inherited schema processors, including for own trust:false", () => {
-		withPrototype("processor", (value: unknown) => value === false ? true : value, () => {
-			withoutAuthority(katex.renderToString(blocked, { strict: false, trust: false }));
-			withoutAuthority(markdown());
-		});
+		withPrototype(
+			"processor",
+			(value: unknown) => (value === false ? true : value),
+			() => {
+				withoutAuthority(katex.renderToString(blocked, { strict: false, trust: false }));
+				withoutAuthority(markdown());
+			},
+		);
 	});
 	it("keeps own trust:false and own restricted callbacks restrictive", () => {
 		withPrototype("trust", true, () => {
 			withoutAuthority(katex.renderToString(blocked, { strict: false, trust: false }));
 			const commands: string[] = [];
-			withoutAuthority(katex.renderToString(blocked, {
-				strict: false,
-				trust: (context) => { commands.push(context.command); return context.command === "\\url"; },
-			}));
+			withoutAuthority(
+				katex.renderToString(blocked, {
+					strict: false,
+					trust: (context) => {
+						commands.push(context.command);
+						return context.command === "\\url";
+					},
+				}),
+			);
 			assert.deepEqual(commands, ["\\href"]);
 		});
 	});

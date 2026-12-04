@@ -12,16 +12,24 @@ function baseMimeType(mimeType: string): string {
 
 function normalizeSupportedImageMimeType(mimeType: string): string | null {
 	switch (baseMimeType(mimeType)) {
-		case "image/png": return "image/png";
+		case "image/png":
+			return "image/png";
 		case "image/jpeg":
-		case "image/jpg": return "image/jpeg";
-		case "image/gif": return "image/gif";
-		case "image/webp": return "image/webp";
-		default: return null;
+		case "image/jpg":
+			return "image/jpeg";
+		case "image/gif":
+			return "image/gif";
+		case "image/webp":
+			return "image/webp";
+		default:
+			return null;
 	}
 }
 
-async function normalizeImage(bytes: Uint8Array, mimeType: string): Promise<{ bytes: Uint8Array; mimeType: string; convertedFrom?: string } | null> {
+async function normalizeImage(
+	bytes: Uint8Array,
+	mimeType: string,
+): Promise<{ bytes: Uint8Array; mimeType: string; convertedFrom?: string } | null> {
 	const normalizedMimeType = normalizeSupportedImageMimeType(mimeType);
 	if (normalizedMimeType) return { bytes, mimeType: normalizedMimeType };
 	const pngBytes = await convertImageBytesToPng(bytes);

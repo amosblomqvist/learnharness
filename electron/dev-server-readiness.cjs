@@ -30,18 +30,19 @@ async function waitForDevServer(url, { signal, timeoutMs = 30000, retryMs = 200 
 			else resolve();
 		};
 		const abort = () => finish(signal.reason instanceof Error ? signal.reason : new Error("Development server startup cancelled"));
-		const deadline = setTimeout(() => finish(new Error(
-			`Development server ${url} did not respond within ${timeoutMs}ms`, { cause: lastError },
-		)), timeoutMs);
+		const deadline = setTimeout(
+			() => finish(new Error(`Development server ${url} did not respond within ${timeoutMs}ms`, { cause: lastError })),
+			timeoutMs,
+		);
 		const attempt = () => {
 			if (settled) return;
-			const request = transport.get(target, { agent: false }, response => {
+			const request = transport.get(target, { agent: false }, (response) => {
 				response.on("error", () => {}); // Closing an unneeded response is intentional.
 				response.resume();
 				finish();
 			});
 			activeRequest = request;
-			request.once("error", error => {
+			request.once("error", (error) => {
 				if (settled) return;
 				lastError = error;
 				activeRequest = undefined;

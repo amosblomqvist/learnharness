@@ -17,7 +17,11 @@ export interface CitationEditTarget {
 
 /** The toolbar's Cite button: quote the selection into the composer and
  *  open the comment editor on the new chip. */
-export function createCiteAction({ chatId, composer, openEditor }: {
+export function createCiteAction({
+	chatId,
+	composer,
+	openEditor,
+}: {
 	chatId: string;
 	/** The intended editable root: composer or the active thinking field. */
 	composer: () => HTMLElement | null;

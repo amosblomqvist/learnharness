@@ -89,7 +89,8 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 	return {
 		pdf_info: {
 			name: "pdf_info",
-			description: "Metadata + per-page triage signals for the PDF (page count, text length, image count, math density). ALWAYS call this first.",
+			description:
+				"Metadata + per-page triage signals for the PDF (page count, text length, image count, math density). ALWAYS call this first.",
 			parameters: Type.Object({}),
 		},
 		pdf_extract: {
@@ -105,19 +106,16 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 				"Render pages to images and show them to you for visual reading (equations, diagrams, layout). DPI: 100 text, 150 default, 200 dense small print. Max 6 pages per call.",
 			parameters: Type.Object({
 				pages: Type.String({ description: "Page spec, e.g. '1-3' or '2,5,8'" }),
-				dpi: Type.Optional(
-					Type.Integer({ minimum: 72, maximum: 300, description: "Render DPI (100 text / 150 default / 200 dense)" }),
-				),
+				dpi: Type.Optional(Type.Integer({ minimum: 72, maximum: 300, description: "Render DPI (100 text / 150 default / 200 dense)" })),
 			}),
 		},
 		pdf_search: {
 			name: "pdf_search",
-			description: "Search the PDF's text by keyword or regex (case-insensitive); returns hits with context lines. Use for long documents before reading anything at length.",
+			description:
+				"Search the PDF's text by keyword or regex (case-insensitive); returns hits with context lines. Use for long documents before reading anything at length.",
 			parameters: Type.Object({
 				query: Type.String({ description: "Keyword or regex" }),
-				context_lines: Type.Optional(
-					Type.Integer({ minimum: 0, maximum: 8, description: "Context lines around each hit (default 3)" }),
-				),
+				context_lines: Type.Optional(Type.Integer({ minimum: 0, maximum: 8, description: "Context lines around each hit (default 3)" })),
 				literal: Type.Optional(Type.Boolean({ description: "true = treat the query literally (no regex; default false)" })),
 			}),
 		},
@@ -130,10 +128,7 @@ async function pdfInfoText(pdfPath: string): Promise<string> {
 	const lines = [
 		`File: ${info.path}`,
 		`Pages: ${info.page_count} (mean text length/page: ${info.mean_text_length})`,
-		...info.pages.map(
-			(p) =>
-				`p${p.page}: len=${p.text_length} img=${p.image_count} math=${p.math_density.toFixed(2)}`,
-		),
+		...info.pages.map((p) => `p${p.page}: len=${p.text_length} img=${p.image_count} math=${p.math_density.toFixed(2)}`),
 	];
 	return lines.join("\n");
 }
@@ -164,10 +159,7 @@ function toolText(toolCallId: string, toolName: string, value: string): ToolResu
 const UNREAD_FINISH_MESSAGE =
 	"You finished without consulting any page of the PDF — your brief would be invention, not reading. Extract or render the relevant pages first, then write the brief from what you actually saw.";
 
-export async function runPdfReaderAgent(
-	input: PdfReaderInput,
-	opts: PdfReaderOptions = {},
-): Promise<PdfResult> {
+export async function runPdfReaderAgent(input: PdfReaderInput, opts: PdfReaderOptions = {}): Promise<PdfResult> {
 	const maxIterations = opts.maxIterations;
 	let pdfPath = input.path;
 	let openError: string | null;
@@ -232,9 +224,7 @@ export async function runPdfReaderAgent(
 			opts.onUsage?.(result.usage);
 			messages = [...messages, result];
 
-			const toolCalls = result.content.filter(
-				(c): c is Extract<typeof c, { type: "toolCall" }> => c.type === "toolCall",
-			);
+			const toolCalls = result.content.filter((c): c is Extract<typeof c, { type: "toolCall" }> => c.type === "toolCall");
 			if (toolCalls.length === 0) {
 				finalText = result.content
 					.filter((c): c is { type: "text"; text: string } => c.type === "text")
@@ -247,13 +237,16 @@ export async function runPdfReaderAgent(
 				// count, not a delivery gate.
 				if (consulted.size === 0 && !nudged) {
 					nudged = true;
-					messages = [
-						...messages,
-						{ role: "user", content: UNREAD_FINISH_MESSAGE, timestamp: Date.now() },
-					];
+					messages = [...messages, { role: "user", content: UNREAD_FINISH_MESSAGE, timestamp: Date.now() }];
 					continue;
 				}
-				return { path: pdfPath, question: input.question, brief: finalText || "(no brief text)", pagesRead: [...read].sort((a, b) => a - b), pagesConsulted: [...consulted].sort((a, b) => a - b) };
+				return {
+					path: pdfPath,
+					question: input.question,
+					brief: finalText || "(no brief text)",
+					pagesRead: [...read].sort((a, b) => a - b),
+					pagesConsulted: [...consulted].sort((a, b) => a - b),
+				};
 			}
 
 			const toolResults: ToolResultMessage[] = [];
@@ -349,12 +342,14 @@ export async function runPdfReaderAgent(
 								type: "text",
 								text: `The rendered page(s), in order (${renderedImages.map((p) => `p${p.page}`).join(", ")}):`,
 							},
-							...renderedImages.flatMap(({ page, image }) => image.ok
-								? [
-									{ type: "text" as const, text: [`Page ${page}`, ...image.hints].join("\n") },
-									{ type: "image" as const, data: image.data, mimeType: image.mimeType },
-								]
-								: [{ type: "text" as const, text: `Page ${page}: ${image.message}` }]),
+							...renderedImages.flatMap(({ page, image }) =>
+								image.ok
+									? [
+											{ type: "text" as const, text: [`Page ${page}`, ...image.hints].join("\n") },
+											{ type: "image" as const, data: image.data, mimeType: image.mimeType },
+										]
+									: [{ type: "text" as const, text: `Page ${page}: ${image.message}` }],
+							),
 						],
 						timestamp: Date.now(),
 					},
@@ -364,7 +359,13 @@ export async function runPdfReaderAgent(
 	} catch (err) {
 		captureError = err;
 		const msg = err instanceof Error ? err.message : String(err);
-		return { path: pdfPath, question: input.question, brief: `PDF failed: the reader crashed — ${msg}`, pagesRead: [...read].sort((a, b) => a - b), pagesConsulted: [...consulted].sort((a, b) => a - b) };
+		return {
+			path: pdfPath,
+			question: input.question,
+			brief: `PDF failed: the reader crashed — ${msg}`,
+			pagesRead: [...read].sort((a, b) => a - b),
+			pagesConsulted: [...consulted].sort((a, b) => a - b),
+		};
 	} finally {
 		requests.close();
 		capture?.finish(captureError);
@@ -446,7 +447,10 @@ async function streamOnce(
 		onProviderStreamEvent: onProviderStreamEvent as never,
 	} as never);
 	for await (const event of stream) {
-		if (event.type === "done") { capture?.reply(event.message); return event.message; }
+		if (event.type === "done") {
+			capture?.reply(event.message);
+			return event.message;
+		}
 		if (event.type === "error") {
 			capture?.reply(event.error);
 			if (event.reason === "aborted") {

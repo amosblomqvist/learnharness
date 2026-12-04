@@ -79,7 +79,10 @@ it("the transcript column reads the variable; unset leaves today's full-bleed co
 
 it("inline code and inline math never wrap on the session page; a span wider than its column scrolls", () => {
 	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-	const rule = /\[data-session-surface\] \[data-streamdown="inline-code"\],\s*\[data-session-surface\] :not\(\.katex-display\) > \.katex \{([^}]*)\}/.exec(css)?.[1] ?? "";
+	const rule =
+		/\[data-session-surface\] \[data-streamdown="inline-code"\],\s*\[data-session-surface\] :not\(\.katex-display\) > \.katex \{([^}]*)\}/.exec(
+			css,
+		)?.[1] ?? "";
 	for (const decl of ["white-space: nowrap", "display: inline-block", "max-width: 100%", "overflow-x: auto", "baseline-source: first"]) {
 		assert.ok(rule.includes(decl), decl);
 	}
@@ -101,7 +104,9 @@ it("Appearance rows: the slider commits on release (Full = absent) and the toggl
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	const globals = globalThis as Record<string, unknown>;
 	for (const [key, value] of Object.entries({
-		window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+		window: dom.window,
+		document: dom.document,
+		HTMLElement: dom.window.HTMLElement,
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async () => Response.json({ themes: [DEFAULT_THEME] }),
 	})) {
@@ -113,7 +118,16 @@ it("Appearance rows: the slider commits on release (Full = absent) and the toggl
 	const writes: AppearanceSettings[] = [];
 	function Panel() {
 		const { delta, onAppearanceChange } = useAppearance();
-		return <AppearanceSection appearance={delta} onSectionChange={next => { writes.push(next); onAppearanceChange(next); return true; }} />;
+		return (
+			<AppearanceSection
+				appearance={delta}
+				onSectionChange={(next) => {
+					writes.push(next);
+					onAppearanceChange(next);
+					return true;
+				}}
+			/>
+		);
 	}
 	const slider = () => document.querySelector<HTMLInputElement>('[data-testid="input-transcript-width"]')!;
 	const label = () => document.querySelector('[data-testid="transcript-width-value"]')!.textContent;
@@ -125,7 +139,15 @@ it("Appearance rows: the slider commits on release (Full = absent) and the toggl
 	};
 	const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Adapt question layout"]')!;
 	try {
-		await act(async () => root.render(<InteractionLayersProvider><AppearanceProvider initialAppearance={{ proseFontSize: 20 }} initialTheme={DEFAULT_THEME}><Panel /></AppearanceProvider></InteractionLayersProvider>));
+		await act(async () =>
+			root.render(
+				<InteractionLayersProvider>
+					<AppearanceProvider initialAppearance={{ proseFontSize: 20 }} initialTheme={DEFAULT_THEME}>
+						<Panel />
+					</AppearanceProvider>
+				</InteractionLayersProvider>,
+			),
+		);
 		assert.equal(slider().getAttribute("min"), "46");
 		assert.equal(slider().getAttribute("max"), "122", "one step past 120rem is Full");
 		assert.equal(slider().getAttribute("step"), "2");

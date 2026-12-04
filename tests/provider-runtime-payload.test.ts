@@ -16,7 +16,8 @@ describe("offline native Pi Google initialization gate", () => {
 		// This is an unbundled positive control, NOT proof of standalone completeness.
 		const result = run(checkout);
 		assert.equal(result.status, 0, String(result.stderr));
-		for (const provider of ["google", "opencode", "opencode-go"]) assert.ok(String(result.stdout).includes(`${provider}: native lazy Google adapter reached onPayload`));
+		for (const provider of ["google", "opencode", "opencode-go"])
+			assert.ok(String(result.stdout).includes(`${provider}: native lazy Google adapter reached onPayload`));
 		assert.ok(String(result.stdout).includes("amazon-bedrock: native lazy Bedrock adapter reached onPayload"));
 		assert.match(String(result.stdout), /zero network attempts/);
 	});
@@ -28,16 +29,24 @@ describe("offline native Pi Google initialization gate", () => {
 			assert.doesNotMatch(String(result.stdout), /initialization passed/);
 			assert.match(String(result.stderr), /MODULE_NOT_FOUND|ENOENT/);
 			assert.deepEqual(fs.readdirSync(root), [], "gate modified the payload");
-		} finally { fs.rmSync(root, { recursive: true, force: true }); }
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	});
 	it("rejects an otherwise complete SDK outside the payload (no host fallback)", () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-provider-escape-"));
 		try {
-			fs.symlinkSync(path.join(checkout, "node_modules"), path.join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+			fs.symlinkSync(
+				path.join(checkout, "node_modules"),
+				path.join(root, "node_modules"),
+				process.platform === "win32" ? "junction" : "dir",
+			);
 			const result = run(root);
 			assert.equal(result.status, 1);
 			assert.match(String(result.stderr), /dependency escaped standalone payload/);
 			assert.doesNotMatch(String(result.stdout), /initialization passed/);
-		} finally { fs.rmSync(root, { recursive: true, force: true }); }
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

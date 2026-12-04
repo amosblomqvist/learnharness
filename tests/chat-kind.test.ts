@@ -20,7 +20,8 @@ const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-chat-kind-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
 const { chatStore } = await import("../src/store/chats.ts");
-const { PRACTICE_PROBLEM_TOOL, PRACTICE_CONCLUDE_TOOL, newProblemDismissedMarker, newThinkingMessage, newUserMessage } = await import("../src/core/native-messages.ts");
+const { PRACTICE_PROBLEM_TOOL, PRACTICE_CONCLUDE_TOOL, newProblemDismissedMarker, newThinkingMessage, newUserMessage } =
+	await import("../src/core/native-messages.ts");
 
 type LhMessage = import("../src/core/native-messages.ts").LhMessage;
 
@@ -29,13 +30,28 @@ function practicePair(name: typeof PRACTICE_PROBLEM_TOOL | typeof PRACTICE_CONCL
 		{
 			id: `msg_a_${callId}`,
 			role: "assistant",
-			content: [{ type: "toolCall", id: callId, name, arguments: name === PRACTICE_PROBLEM_TOOL
-				? { statement: "Show that…", mode: "recall", modelSolution: "Show that…" }
-				: { outcome: "solved" } }],
+			content: [
+				{
+					type: "toolCall",
+					id: callId,
+					name,
+					arguments:
+						name === PRACTICE_PROBLEM_TOOL
+							? { statement: "Show that…", mode: "recall", modelSolution: "Show that…" }
+							: { outcome: "solved" },
+				},
+			],
 			api: "faux",
 			provider: "test",
 			model: "test-model",
-			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
 			stopReason: "toolUse",
 			timestamp: 1,
 		},
@@ -82,11 +98,25 @@ describe("session kind (practice sessions, 2026-10-04)", () => {
 			{
 				id: "msg_a_call_p1",
 				role: "assistant",
-				content: [{ type: "toolCall", id: "call_p1", name: PRACTICE_PROBLEM_TOOL, arguments: { statement: "Show that…", mode: "recall", modelSolution: "Show that…" } }],
+				content: [
+					{
+						type: "toolCall",
+						id: "call_p1",
+						name: PRACTICE_PROBLEM_TOOL,
+						arguments: { statement: "Show that…", mode: "recall", modelSolution: "Show that…" },
+					},
+				],
 				api: "faux",
 				provider: "test",
 				model: "test-model",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
 				stopReason: "toolUse",
 				timestamp: 1,
 			},
@@ -121,13 +151,29 @@ describe("session kind (practice sessions, 2026-10-04)", () => {
 	const cases: Array<{ name: string; messages: LhMessage[]; pending: boolean }> = [
 		{ name: "thinking keeps the posed problem waiting", messages: [...pose(), newThinkingMessage("p1", "My attempt")], pending: true },
 		{ name: "a clean conclusion clears the waiting status", messages: [...pose(), ...conclude()], pending: false },
-		{ name: "dismissal clears the stored waiting status before conclusion synthesis", messages: [...pose(), newProblemDismissedMarker("p1")], pending: false },
+		{
+			name: "dismissal clears the stored waiting status before conclusion synthesis",
+			messages: [...pose(), newProblemDismissedMarker("p1")],
+			pending: false,
+		},
 		{ name: "a failed pose never waits for input", messages: practicePair(PRACTICE_PROBLEM_TOOL, "p1", true), pending: false },
 		{ name: "a dangling pose never waits for input", messages: pose().slice(0, 1), pending: false },
-		{ name: "a failed conclusion keeps the problem waiting", messages: [...pose(), ...practicePair(PRACTICE_CONCLUDE_TOOL, "c1", true)], pending: true },
+		{
+			name: "a failed conclusion keeps the problem waiting",
+			messages: [...pose(), ...practicePair(PRACTICE_CONCLUDE_TOOL, "c1", true)],
+			pending: true,
+		},
 		{ name: "a dangling conclusion keeps the problem waiting", messages: [...pose(), ...conclude().slice(0, 1)], pending: true },
-		{ name: "a rejected newer pose leaves the prior problem waiting", messages: [...pose(), ...practicePair(PRACTICE_PROBLEM_TOOL, "p2", true)], pending: true },
-		{ name: "a new problem after a conclusion waits again", messages: [...pose(), ...conclude(), ...practicePair(PRACTICE_PROBLEM_TOOL, "p2")], pending: true },
+		{
+			name: "a rejected newer pose leaves the prior problem waiting",
+			messages: [...pose(), ...practicePair(PRACTICE_PROBLEM_TOOL, "p2", true)],
+			pending: true,
+		},
+		{
+			name: "a new problem after a conclusion waits again",
+			messages: [...pose(), ...conclude(), ...practicePair(PRACTICE_PROBLEM_TOOL, "p2")],
+			pending: true,
+		},
 	];
 
 	for (const { name, messages, pending } of cases) {

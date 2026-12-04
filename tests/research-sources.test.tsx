@@ -11,7 +11,15 @@ import { isWebSourceUrl } from "../src/core/contracts/jobs.ts";
 describe("research sources", () => {
 	it("isWebSourceUrl accepts only http and https", () => {
 		for (const url of ["https://example.com/a", "http://example.com", "HTTPS://EXAMPLE.COM"]) assert.equal(isWebSourceUrl(url), true, url);
-		for (const url of ["smb://attacker.example/share", "file:///etc/passwd", "search-ms://x", "javascript:alert(1)", "mailto:a@b.c", "not a url", ""]) {
+		for (const url of [
+			"smb://attacker.example/share",
+			"file:///etc/passwd",
+			"search-ms://x",
+			"javascript:alert(1)",
+			"mailto:a@b.c",
+			"not a url",
+			"",
+		]) {
 			assert.equal(isWebSourceUrl(url), false, url);
 		}
 	});

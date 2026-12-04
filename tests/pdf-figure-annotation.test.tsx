@@ -29,7 +29,13 @@ import {
 } from "@earendil-works/pi-ai";
 import { PATHS } from "../config.ts";
 import { learnerImageFromBytes } from "../src/agent/tools/learner-image.ts";
-import { checkPdfPage, cropFraction, loadPdfFigureSource, type PdfFigureImage, type PdfFigureSource } from "../src/agent/tools/pdf-figure.ts";
+import {
+	checkPdfPage,
+	cropFraction,
+	loadPdfFigureSource,
+	type PdfFigureImage,
+	type PdfFigureSource,
+} from "../src/agent/tools/pdf-figure.ts";
 import { jobTools } from "../src/agent/tools/jobs.ts";
 import { createVisualTools, LEARNER_IMAGE_HREF, runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { headlessOverride, realHeadless, renderOpenPdfPage, type HeadlessApi, type PdfCrop } from "../src/agent/subagents/headless.ts";
@@ -151,7 +157,9 @@ function fakeHeadless(): HeadlessApi & { svgCalls: string[] } {
 			svgCalls.push(svg);
 			return raster(4, 3);
 		},
-		renderPdfPages: async () => { throw new Error("the figure job must not reopen the PDF by path"); },
+		renderPdfPages: async () => {
+			throw new Error("the figure job must not reopen the PDF by path");
+		},
 	};
 }
 
@@ -242,8 +250,8 @@ describe("job-owned PDF page", () => {
 			assert.ok(width > height);
 			// /Rotate 90 moves the PDF's bottom-right block to display bottom-left.
 			const preview = decode(source.pageImage.data);
-			assert.ok(isRed(preview.at(Math.floor(width / 4), Math.floor(3 * height / 4))));
-			assert.ok(isWhite(preview.at(Math.floor(3 * width / 4), Math.floor(height / 4))));
+			assert.ok(isRed(preview.at(Math.floor(width / 4), Math.floor((3 * height) / 4))));
+			assert.ok(isWhite(preview.at(Math.floor((3 * width) / 4), Math.floor(height / 4))));
 			const crop = await source.crop({ x: width * 0.05, y: height * 0.55, width: width * 0.4, height: height * 0.4 });
 			const png = decode(crop.data);
 			assert.ok(isRed(png.at(10, 10)) && isRed(png.at(png.width - 11, png.height - 11)));
@@ -255,9 +263,13 @@ describe("job-owned PDF page", () => {
 	it("cancels and settles an active page render with the original abort reason", async () => {
 		const controller = new AbortController();
 		let began!: () => void;
-		const started = new Promise<void>((resolve) => { began = resolve; });
+		const started = new Promise<void>((resolve) => {
+			began = resolve;
+		});
 		let rejectRender!: (reason: Error) => void;
-		const renderResult = new Promise<void>((_resolve, reject) => { rejectRender = reject; });
+		const renderResult = new Promise<void>((_resolve, reject) => {
+			rejectRender = reject;
+		});
 		let cancelled = 0;
 		const page = {
 			getViewport: () => ({ width: 24, height: 24 }),
@@ -265,7 +277,10 @@ describe("job-owned PDF page", () => {
 				began();
 				return {
 					promise: renderResult,
-					cancel: () => { cancelled++; rejectRender(new Error("pdfjs stopped rendering")); },
+					cancel: () => {
+						cancelled++;
+						rejectRender(new Error("pdfjs stopped rendering"));
+					},
 				};
 			},
 		} as unknown as PDFPageProxy;
@@ -319,7 +334,10 @@ describe("visual with a PDF page: dispatch", () => {
 		const { tools, created, spawned } = fakeJobs();
 		const good = deck("dispatch.pdf");
 		const notPdf = file("notes.txt", "plain text, not a PDF");
-		await assert.rejects(tools.visual!.execute("c1", { brief: "b", pdf: { path: path.join(scratch, "gone.pdf"), page: 1 } }), /Cannot open PDF .*gone\.pdf: no such file/);
+		await assert.rejects(
+			tools.visual!.execute("c1", { brief: "b", pdf: { path: path.join(scratch, "gone.pdf"), page: 1 } }),
+			/Cannot open PDF .*gone\.pdf: no such file/,
+		);
 		await assert.rejects(tools.visual!.execute("c2", { brief: "b", pdf: { path: notPdf, page: 1 } }), /Cannot open PDF .*notes\.txt: /);
 		await assert.rejects(tools.visual!.execute("c3", { brief: "b", pdf: { path: good, page: 3 } }), /has 2 pages; page 3 does not exist/);
 		await assert.rejects(tools.visual!.execute("c4", { brief: "b", pdf: { path: scratch, page: 1 } }), /not a regular file/);
@@ -372,7 +390,9 @@ describe("visual with a PDF page: dispatch", () => {
 			controller.abort();
 			return Reflect.apply(read, this, args);
 		});
-		await assert.rejects(tools.visual!.execute("cancel", { brief: "b", pdf: { path: p, page: 1 } }, controller.signal), { name: "AbortError" });
+		await assert.rejects(tools.visual!.execute("cancel", { brief: "b", pdf: { path: p, page: 1 } }, controller.signal), {
+			name: "AbortError",
+		});
 		assert.equal(reads, 1, "do not start another read after cancellation");
 		assert.equal(actual?.fd, -1);
 		assert.equal(created.length, 0);
@@ -389,7 +409,9 @@ describe("visual with a PDF page: dispatch", () => {
 	});
 
 	it("resolves relative paths against the learner's home, like read", async () => {
-		await assert.rejects(checkPdfPage("lh-no-such-deck.pdf", 1), (err: Error) => err.message.includes(path.join(os.homedir(), "lh-no-such-deck.pdf")));
+		await assert.rejects(checkPdfPage("lh-no-such-deck.pdf", 1), (err: Error) =>
+			err.message.includes(path.join(os.homedir(), "lh-no-such-deck.pdf")),
+		);
 	});
 });
 
@@ -424,36 +446,53 @@ describe("visual maker with a PDF page (fake model + fake source)", () => {
 		assert.equal(cropImage.width, 40);
 		assert.ok(headless.svgCalls[0]!.includes(`href="data:${cropImage.mimeType};base64,${cropImage.data}"`), "renders embed the crop");
 		assert.equal(result.svg, marked(40, 30));
-		assert.deepEqual(result.image, { path: source.path, snapshotId: cropImage.snapshotId, page: 3, crop: { x: 0.5, y: 0.5, width: 0.5, height: 0.5 } });
+		assert.deepEqual(result.image, {
+			path: source.path,
+			snapshotId: cropImage.snapshotId,
+			page: 3,
+			crop: { x: 0.5, y: 0.5, width: 0.5, height: 0.5 },
+		});
 		for (const request of requests) {
-			assert.ok(!text(request).includes(source.pageImage.data) && !text(request).includes(cropImage.data), "base64 never enters the model's text");
+			assert.ok(
+				!text(request).includes(source.pageImage.data) && !text(request).includes(cropImage.data),
+				"base64 never enters the model's text",
+			);
 		}
 	});
 
 	it("shows only the last successful crop in one reply and marks earlier previews superseded", async () => {
 		const { source, crops, made } = await fakeSource();
 		const { engine, requests } = scripted([
-			fauxAssistantMessage([
-				fauxToolCall("crop_page", { x: 0, y: 0, width: 30, height: 30 }, { id: "superseded" }),
-				fauxToolCall("crop_page", { x: 40, y: 25, width: 40, height: 35 }, { id: "active" }),
-				fauxToolCall("crop_page", { x: 0, y: 0, width: 2, height: 2 }, { id: "invalid" }),
-			], { stopReason: "toolUse" }),
-			fauxAssistantMessage([
-				fauxToolCall("write_svg", { svg: marked(40, 35) }, { id: "w1" }),
-				fauxToolCall("render_svg", {}, { id: "r1" }),
-			], { stopReason: "toolUse" }),
+			fauxAssistantMessage(
+				[
+					fauxToolCall("crop_page", { x: 0, y: 0, width: 30, height: 30 }, { id: "superseded" }),
+					fauxToolCall("crop_page", { x: 40, y: 25, width: 40, height: 35 }, { id: "active" }),
+					fauxToolCall("crop_page", { x: 0, y: 0, width: 2, height: 2 }, { id: "invalid" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage(
+				[fauxToolCall("write_svg", { svg: marked(40, 35) }, { id: "w1" }), fauxToolCall("render_svg", {}, { id: "r1" })],
+				{ stopReason: "toolUse" },
+			),
 			fauxAssistantMessage([fauxText("Annotated the second crop.")]),
 		]);
 		const result = await runVisualMaker({ brief: "b", pdf: source }, { engine, headless: fakeHeadless() });
 		const feedback = requests[1]!.messages.filter((message) => message.role === "toolResult");
-		assert.deepEqual(feedback.map((message) => message.toolCallId), ["superseded", "active", "invalid"]);
-		const texts = feedback.map((message) => message.content.map((part) => part.type === "text" ? part.text : "").join("\n"));
+		assert.deepEqual(
+			feedback.map((message) => message.toolCallId),
+			["superseded", "active", "invalid"],
+		);
+		const texts = feedback.map((message) => message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"));
 		assert.match(texts[0]!, /Cropped: 30×30 px — superseded .* preview is not shown; do not annotate it\./);
 		assert.match(texts[1]!, /Cropped: 40×35 px — the crop follows .* It is now the picture you annotate/);
 		assert.match(texts[2]!, /ERROR: crop failed/);
 		assert.equal(crops.length, 2);
 		const [, , finalCrop] = [...made.values()];
-		assert.deepEqual(images(requests[1]!).map(({ data }) => data), [source.pageImage.data, finalCrop!.data]);
+		assert.deepEqual(
+			images(requests[1]!).map(({ data }) => data),
+			[source.pageImage.data, finalCrop!.data],
+		);
 		assert.equal(result.svg, marked(40, 35));
 		assert.equal(result.image?.snapshotId, finalCrop!.snapshotId);
 	});
@@ -500,7 +539,10 @@ describe("visual maker with a PDF page (fake model + fake source)", () => {
 		const { source, crops } = await fakeSource();
 		const { engine, requests } = scripted([
 			fauxAssistantMessage(
-				[fauxToolCall("crop_page", { x: 0, y: 0, width: 5, height: 5 }, { id: "c1" }), fauxToolCall("crop_page", { x: "left" }, { id: "c2" })],
+				[
+					fauxToolCall("crop_page", { x: 0, y: 0, width: 5, height: 5 }, { id: "c1" }),
+					fauxToolCall("crop_page", { x: "left" }, { id: "c2" }),
+				],
 				{ stopReason: "toolUse" },
 			),
 			fauxAssistantMessage(
@@ -593,7 +635,12 @@ describe("visual job runner with a PDF page", () => {
 		}
 
 		const result = jobStore.getJob(job.id)!.result as VisualResult;
-		assert.deepEqual(result.image, { path: fs.realpathSync.native(p), snapshotId: expectedCrop.snapshotId, page: 2, crop: expectedCrop.crop });
+		assert.deepEqual(result.image, {
+			path: fs.realpathSync.native(p),
+			snapshotId: expectedCrop.snapshotId,
+			page: 2,
+			crop: expectedCrop.crop,
+		});
 		assert.ok(Math.abs(expectedCrop.crop!.x - 0.5) < 0.001 && Math.abs(expectedCrop.crop!.width - 0.5) < 0.001);
 		const stored = chatStore.getChat(job.chatId)?.imageSnapshots ?? {};
 		assert.deepEqual(Object.keys(stored), [expectedCrop.snapshotId], "only the crop is stored, never the page");
@@ -608,10 +655,14 @@ describe("visual job runner with a PDF page", () => {
 		const p = deck("cancelled-runner.pdf");
 		const job = visualChat("Test: cancel PDF figure", { brief: "b", pdf: { path: p, page: 2 } });
 		headlessOverride.current = fakeHeadless();
-		const { engine, requests } = scripted([() => {
-			assert.equal(fireJobAbort(job.id), true);
-			return fauxAssistantMessage([fauxToolCall("crop_page", { x: 0, y: 0, width: 100, height: 100 }, { id: "crop-aborted" })], { stopReason: "toolUse" });
-		}]);
+		const { engine, requests } = scripted([
+			() => {
+				assert.equal(fireJobAbort(job.id), true);
+				return fauxAssistantMessage([fauxToolCall("crop_page", { x: 0, y: 0, width: 100, height: 100 }, { id: "crop-aborted" })], {
+					stopReason: "toolUse",
+				});
+			},
+		]);
 		visualModelOverride.current = engine;
 		const { steers, runner } = testRunner();
 		try {

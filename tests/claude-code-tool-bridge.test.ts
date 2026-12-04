@@ -107,9 +107,11 @@ test("tools/call stays pending until resolved and returns its text and image con
 	t.after(() => client.close());
 
 	let settled = false;
-	const pending = client.callTool({ name: "read", arguments: { path: "notes.md" }, _meta: { "claudecode/toolUseId": "call-1" } }).finally(() => {
-		settled = true;
-	});
+	const pending = client
+		.callTool({ name: "read", arguments: { path: "notes.md" }, _meta: { "claudecode/toolUseId": "call-1" } })
+		.finally(() => {
+			settled = true;
+		});
 
 	const [call] = await bridge.waitForToolCalls(1);
 	assert.ok(call);
@@ -138,18 +140,28 @@ test("tools/call stays pending until resolved and returns its text and image con
 
 test("individual MCP cancellation removes only that request and leaves the other request resolvable", async (t) => {
 	let acknowledgeCancel!: () => void;
-	const cancelled = new Promise<void>((resolve) => { acknowledgeCancel = resolve; });
+	const cancelled = new Promise<void>((resolve) => {
+		acknowledgeCancel = resolve;
+	});
 	const cancellations: string[] = [];
 	const bridge = await createToolBridge([READ_TOOL], {
-		onCall() {}, onError(error) { throw error; },
-		onCancel(call) { cancellations.push(call.id); acknowledgeCancel(); },
+		onCall() {},
+		onError(error) {
+			throw error;
+		},
+		onCancel(call) {
+			cancellations.push(call.id);
+			acknowledgeCancel();
+		},
 	});
 	t.after(() => bridge.close());
 	const client = await connectClient(bridge);
 	t.after(() => client.close());
 	const first = client.callTool({ name: "read", arguments: { path: "a" }, _meta: { "claudecode/toolUseId": "call-a" } });
 	const controller = new AbortController();
-	const second = client.callTool({ name: "read", arguments: { path: "b" }, _meta: { "claudecode/toolUseId": "call-b" } }, undefined, { signal: controller.signal });
+	const second = client.callTool({ name: "read", arguments: { path: "b" }, _meta: { "claudecode/toolUseId": "call-b" } }, undefined, {
+		signal: controller.signal,
+	});
 	const rejected = assert.rejects(second, /cancelled B/);
 	await bridge.waitForToolCalls(2);
 	controller.abort("cancelled B");
@@ -157,7 +169,10 @@ test("individual MCP cancellation removes only that request and leaves the other
 	await rejected;
 	assert.deepEqual(cancellations, ["call-b"]);
 	const pending = bridge.getPendingToolCalls();
-	assert.deepEqual(pending.map((call) => call.id), ["call-a"]);
+	assert.deepEqual(
+		pending.map((call) => call.id),
+		["call-a"],
+	);
 	bridge.resolveToolCall(pending[0]!, toolResult([{ type: "text", text: "A" }]));
 	assert.deepEqual((await first).content, [{ type: "text", text: "A" }]);
 	assert.deepEqual(bridge.getPendingToolCalls(), []);

@@ -36,13 +36,28 @@ function request(url: string, init: { method?: string; headers?: Record<string, 
 
 describe("browser-only Host check", () => {
 	it("accepts localhost names and IP literals on any port", () => {
-		for (const host of ["localhost:3000", "LOCALHOST", "app.localhost:3000", "127.0.0.1:3000", "[::1]:3000", "192.168.1.20:3000", "10.0.0.5"]) {
+		for (const host of [
+			"localhost:3000",
+			"LOCALHOST",
+			"app.localhost:3000",
+			"127.0.0.1:3000",
+			"[::1]:3000",
+			"192.168.1.20:3000",
+			"10.0.0.5",
+		]) {
 			assert.equal(browserHostAllowed(host, {}), true, host);
 		}
 	});
 
 	it("rejects other names, the shape a DNS-rebinding page arrives with", () => {
-		for (const host of ["rebind.attacker.example:3000", "mymac.local:3000", "localhost.attacker.example", "127.0.0.1.nip.io:3000", "", null]) {
+		for (const host of [
+			"rebind.attacker.example:3000",
+			"mymac.local:3000",
+			"localhost.attacker.example",
+			"127.0.0.1.nip.io:3000",
+			"",
+			null,
+		]) {
 			assert.equal(browserHostAllowed(host, {}), false, String(host));
 		}
 	});
@@ -66,7 +81,11 @@ describe("browser-only cross-site check", () => {
 
 	it("leaves reads alone, since a cross-site page cannot read the response", () => {
 		for (const method of ["GET", "HEAD", "OPTIONS"]) {
-			assert.equal(browserAPIRefusal(request(api, { method, headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" } }), {}), undefined, method);
+			assert.equal(
+				browserAPIRefusal(request(api, { method, headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" } }), {}),
+				undefined,
+				method,
+			);
 		}
 	});
 
@@ -86,7 +105,13 @@ describe("browser-only cross-site check", () => {
 	});
 
 	it("allows same-origin browser writes and header-less clients such as curl", () => {
-		assert.equal(browserAPIRefusal(request(api, { method: "POST", headers: { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" } }), {}), undefined);
+		assert.equal(
+			browserAPIRefusal(
+				request(api, { method: "POST", headers: { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" } }),
+				{},
+			),
+			undefined,
+		);
 		assert.equal(browserAPIRefusal(request(api, { method: "POST", headers: { origin: "http://localhost:3000" } }), {}), undefined);
 		assert.equal(browserAPIRefusal(request(api, { method: "POST" }), {}), undefined);
 	});
@@ -101,17 +126,29 @@ describe("proxy", () => {
 
 	it("blocks cross-site writes and rebinding hosts in browser-only mode", () => {
 		withEnv(browserEnv, () => {
-			const csrf = proxy(new NextRequest("http://localhost:3000/api/chats", { method: "POST", headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site", "content-type": "text/plain" } }));
+			const csrf = proxy(
+				new NextRequest("http://localhost:3000/api/chats", {
+					method: "POST",
+					headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site", "content-type": "text/plain" },
+				}),
+			);
 			assert.equal(csrf.status, 403);
 			assert.equal(proxy(new NextRequest("http://rebind.attacker.example:3000/api/settings")).status, 403);
-			const ok = proxy(new NextRequest("http://localhost:3000/api/chats", { method: "POST", headers: { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" } }));
+			const ok = proxy(
+				new NextRequest("http://localhost:3000/api/chats", {
+					method: "POST",
+					headers: { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" },
+				}),
+			);
 			assert.equal(ok.headers.get("x-middleware-next"), "1");
 		});
 	});
 
 	it("keeps the desktop path unchanged: the secret decides, not Host or Origin", () => {
 		withEnv({ LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret, LH_ALLOWED_HOSTS: undefined }, () => {
-			const viaGateway = proxy(new NextRequest("http://mymac.local:4747/api/chats", { method: "POST", headers: { "x-learnharness-desktop": secret } }));
+			const viaGateway = proxy(
+				new NextRequest("http://mymac.local:4747/api/chats", { method: "POST", headers: { "x-learnharness-desktop": secret } }),
+			);
 			assert.equal(viaGateway.headers.get("x-middleware-next"), "1");
 			assert.equal(proxy(new NextRequest("http://127.0.0.1:3000/api/chats", { method: "POST" })).status, 403);
 		});
@@ -120,7 +157,9 @@ describe("proxy", () => {
 
 describe("package scripts", () => {
 	it("serve on loopback unless the developer passes a later -H", () => {
-		const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: { dev: string; start: string; "desktop:dev": string } };
+		const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+			scripts: { dev: string; start: string; "desktop:dev": string };
+		};
 		assert.match(scripts.dev, /^npm run plugins:build-core && npm run plugins:build-authoring && next dev -H localhost\b/);
 		assert.match(scripts.start, /^next start -H localhost\b/);
 		assert.match(scripts["desktop:dev"], /"npm run dev"/);

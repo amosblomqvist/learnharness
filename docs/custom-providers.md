@@ -20,11 +20,11 @@ Discovery is not a continuous health or capability check. LearnHarness does not 
 
 Edit each model's pins offline:
 
-| Setting | Resolution |
-| --- | --- |
-| Context budget | User pin → reported limit → **8192 fallback** |
-| Maximum output | User pin → reported limit → **4096 fallback** |
-| Reasoning support | User declaration → reported support |
+| Setting           | Resolution                                    |
+| ----------------- | --------------------------------------------- |
+| Context budget    | User pin → reported limit → **8192 fallback** |
+| Maximum output    | User pin → reported limit → **4096 fallback** |
+| Reasoning support | User declaration → reported support           |
 
 Positive integer token pins are accepted, including small output limits; blank removes a pin. The editor labels reported, fallback, and pinned values. **These are request/compaction budgets, not commands to resize the backend's context.** Configure the server separately and match its active limits. Reconnecting prunes pins only to the resulting model IDs.
 

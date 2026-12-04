@@ -13,18 +13,18 @@ these are separate numbers, not interchangeable compatibility guarantees.
 
 ## Documentation map
 
-| Need | Read |
-| --- | --- |
-| First plugin and installation | [Quick start](#quick-start), then [package layout](#package-and-installation) |
-| Every public signature, property and supporting type | [Complete API reference](plugin-api/README.md) |
-| Real projects and source reading routes | [Examples](plugin-examples.md) |
-| Teaching questions and grading | [Question contract](plugin-question-contract.md) |
-| Practice problems and processing | [Problem contract](plugin-problem-contract.md) |
-| Submission interception, images and surfaces | [Session extensions](plugin-session-extension-contract.md) |
-| Current session snapshots and drafts | [View context](plugin-view-context.md) |
-| Controlled trees | [Tree contract](plugin-tree-contract.md) |
-| Modal, menu, focus and Escape rules | [Interaction contract](dialog-overlay-contract.md) |
-| Host ownership and implementation boundaries | [Architecture](plugin-architecture.md) |
+| Need                                                 | Read                                                                          |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------- |
+| First plugin and installation                        | [Quick start](#quick-start), then [package layout](#package-and-installation) |
+| Every public signature, property and supporting type | [Complete API reference](plugin-api/README.md)                                |
+| Real projects and source reading routes              | [Examples](plugin-examples.md)                                                |
+| Teaching questions and grading                       | [Question contract](plugin-question-contract.md)                              |
+| Practice problems and processing                     | [Problem contract](plugin-problem-contract.md)                                |
+| Submission interception, images and surfaces         | [Session extensions](plugin-session-extension-contract.md)                    |
+| Current session snapshots and drafts                 | [View context](plugin-view-context.md)                                        |
+| Controlled trees                                     | [Tree contract](plugin-tree-contract.md)                                      |
+| Modal, menu, focus and Escape rules                  | [Interaction contract](dialog-overlay-contract.md)                            |
+| Host ownership and implementation boundaries         | [Architecture](plugin-architecture.md)                                        |
 
 The API reference is generated from the same public contracts as the portable SDK.
 It indexes every public type and declared member, including overloads and referenced
@@ -78,21 +78,21 @@ a plugin.
 
 ## Choose the extension point
 
-| Goal | API / reference |
-| --- | --- |
-| Own screen and controls | `registerView`, actions, `ctx.ui` below |
-| Dedicated plugin settings | `registerSettings` below |
-| Inspect the current session, including unsent input | Session top-bar `context.view`; [view context](plugin-view-context.md) |
-| Add instructions or tools to existing agents | `registerInstructions`, `registerTools` below |
-| Custom teaching question and editor | `registerQuestionType` + `registerQuestionRenderer`; [question contract](plugin-question-contract.md) |
-| Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
-| Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
-| Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
-| Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
-| Display a controlled hierarchy | `ctx.ui.mountTree`; [tree contract](plugin-tree-contract.md) |
-| Convert an uploaded PDF/text file | Frontend `ctx.documents.toMarkdown` below |
-| Read saved learning records | Backend `ctx.learning` below |
-| Call models, run conversations or result tasks | Backend `ctx.inference`, `ctx.agents`, `ctx.workers` below |
+| Goal                                                | API / reference                                                                                          |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Own screen and controls                             | `registerView`, actions, `ctx.ui` below                                                                  |
+| Dedicated plugin settings                           | `registerSettings` below                                                                                 |
+| Inspect the current session, including unsent input | Session top-bar `context.view`; [view context](plugin-view-context.md)                                   |
+| Add instructions or tools to existing agents        | `registerInstructions`, `registerTools` below                                                            |
+| Custom teaching question and editor                 | `registerQuestionType` + `registerQuestionRenderer`; [question contract](plugin-question-contract.md)    |
+| Custom practice problem and editor                  | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md)        |
+| Transform learner input or attach images            | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md)              |
+| Cover the current page body                         | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
+| Render code fences or tool results                  | `registerCodeBlock`, `registerToolRenderer` below                                                        |
+| Display a controlled hierarchy                      | `ctx.ui.mountTree`; [tree contract](plugin-tree-contract.md)                                             |
+| Convert an uploaded PDF/text file                   | Frontend `ctx.documents.toMarkdown` below                                                                |
+| Read saved learning records                         | Backend `ctx.learning` below                                                                             |
+| Call models, run conversations or result tasks      | Backend `ctx.inference`, `ctx.agents`, `ctx.workers` below                                               |
 
 Feature contracts define lifecycle and acceptance rules; this guide is the entry point.
 Browse the [complete API reference](plugin-api/README.md) for exact signatures and
@@ -187,9 +187,9 @@ Keep the same project layout and build locally. Either copy the completed `dist/
 
    ```json
    {
-     "scripts": {
-       "install:local": "npm run build && node scripts/install-plugin-local.mjs"
-     }
+   	"scripts": {
+   		"install:local": "npm run build && node scripts/install-plugin-local.mjs"
+   	}
    }
    ```
 
@@ -221,21 +221,27 @@ The command does not automatically enable plugins or restart the app.
 
 ```js
 export function activate(ctx) {
-  ctx.registerView({
-    id: "library",
-    name: "My library",
-    mount(container, signal) {
-      const button = ctx.ui.mountButton(container, {
-        label: "Plugin settings", onClick: () => ctx.app.openSettings()
-      }, { signal });
-      return () => button.dispose();
-    }
-  });
-  ctx.registerAction({
-    id: "open-library", name: "Open my library",
-    run: () => ctx.app.openView("library")
-  });
-  ctx.placeAction({ id: "library-sidebar", actionId: "open-library", location: "sidebar" });
+	ctx.registerView({
+		id: "library",
+		name: "My library",
+		mount(container, signal) {
+			const button = ctx.ui.mountButton(
+				container,
+				{
+					label: "Plugin settings",
+					onClick: () => ctx.app.openSettings(),
+				},
+				{ signal },
+			);
+			return () => button.dispose();
+		},
+	});
+	ctx.registerAction({
+		id: "open-library",
+		name: "Open my library",
+		run: () => ctx.app.openView("library"),
+	});
+	ctx.placeAction({ id: "library-sidebar", actionId: "open-library", location: "sidebar" });
 }
 ```
 
@@ -274,15 +280,15 @@ Placements have independent IDs/unregister handles: `{ id, actionId, location }`
 requires explicit `sessions: ["teaching", "practice"]` (either subset) and/or `views`
 (this plugin's view IDs). Registration alone creates no navigation chrome.
 
-| Context `placement` / `surface` | Additional fields |
-| --- | --- |
-| `top-bar` / `session` | `sessionId`, `kind`, opaque `surfaceTarget`, readonly `view` |
-| `top-bar` / `plugin-view` | `pluginId`, `viewId` |
-| `sidebar` / `sidebar` | None |
-| `graph` / `graph` | None |
-| `keyboard` / `session` | Same session fields, including a fresh readonly `view` |
-| `keyboard` / `plugin-view` | `pluginId`, `viewId` |
-| `keyboard` / `app` | Current `pathname` (other app pages) |
+| Context `placement` / `surface` | Additional fields                                            |
+| ------------------------------- | ------------------------------------------------------------ |
+| `top-bar` / `session`           | `sessionId`, `kind`, opaque `surfaceTarget`, readonly `view` |
+| `top-bar` / `plugin-view`       | `pluginId`, `viewId`                                         |
+| `sidebar` / `sidebar`           | None                                                         |
+| `graph` / `graph`               | None                                                         |
+| `keyboard` / `session`          | Same session fields, including a fresh readonly `view`       |
+| `keyboard` / `plugin-view`      | `pluginId`, `viewId`                                         |
+| `keyboard` / `app`              | Current `pathname` (other app pages)                         |
 
 Session `context.view` is a fresh detached/frozen snapshot: full browser-native
 `messages`, host-projected `transcript`, metadata/status, queued steers, retained
@@ -299,16 +305,17 @@ Opt an existing action into Keyboard Settings and the shortcut cheat sheet:
 
 ```ts
 ctx.registerAction({
-  id: "open-board", name: "Open board",
-  shortcut: {
-    scope: { sessions: ["teaching", "practice"], views: ["board"] },
-    defaultBinding: "mod+shift+d", // illustrative; omit to start unbound
-  },
-  run(context) {
-    if (context.surface === "session") {
-      // Keyboard and top-bar invocations both receive context.view.
-    }
-  },
+	id: "open-board",
+	name: "Open board",
+	shortcut: {
+		scope: { sessions: ["teaching", "practice"], views: ["board"] },
+		defaultBinding: "mod+shift+d", // illustrative; omit to start unbound
+	},
+	run(context) {
+		if (context.surface === "session") {
+			// Keyboard and top-bar invocations both receive context.view.
+		}
+	},
 });
 ```
 
@@ -355,23 +362,23 @@ shallow `update(partialProps)` and idempotent `dispose()`. Replace whole nested 
 when updating them. Abort/plugin disable disposes associated mounts/overlays. The
 plugin owns values and persistence; feed accepted values back through `update`.
 
-| Method | Main props |
-| --- | --- |
-| `mountModelPicker` | `value: {provider,id} \| undefined`, `onChange`, optional `disabled` |
-| `mountThinkingPicker` | `model`, `value: ThinkingLevel \| undefined`, `onChange`, optional `disabled` |
-| `mountKnowledgePicker` | `value: readonly string[]`, `onChange`, optional `disabled` |
-| `mountComposer` | `value`, `onChange`, `onSend`; optional `busy`, `onStop`, `canSend`, `placeholder`, `autoFocus` |
-| `mountDictation` | `onTranscript`, optional `disabled`; extra handle methods `toggle`, `finish`, `cancel` |
-| `mountStandardComposer` | `{composer,model,thinking,dictation}` using independent control props |
-| `mountButton` | `label`, `onClick`; optional `icon`, `iconOnly`, `disabled`, `variant`, `colors`, `size`, `title` |
-| `mountBadge` | `text`, optional `color` |
-| `mountSettingsRows` | `{rows}` as described below |
-| `mountWorkerResult` | `label`, terminal `status`, `text`; optional `content`, `presentation` |
-| `mountMarkdown` | `text` (complete static Markdown) |
-| `mountTree` | Accessible `label`, controlled `rows`; optional `header`, trailing `columns` |
-| `openMenu` | `items: [{key,label,onSelect,disabled?}]`; optional `label`, `preferredSide`, `onClose` |
-| `openDialog` | Accessible `title`, `content`, optional `onClose` |
-| `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit native-view target |
+| Method                  | Main props                                                                                            |
+| ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| `mountModelPicker`      | `value: {provider,id} \| undefined`, `onChange`, optional `disabled`                                  |
+| `mountThinkingPicker`   | `model`, `value: ThinkingLevel \| undefined`, `onChange`, optional `disabled`                         |
+| `mountKnowledgePicker`  | `value: readonly string[]`, `onChange`, optional `disabled`                                           |
+| `mountComposer`         | `value`, `onChange`, `onSend`; optional `busy`, `onStop`, `canSend`, `placeholder`, `autoFocus`       |
+| `mountDictation`        | `onTranscript`, optional `disabled`; extra handle methods `toggle`, `finish`, `cancel`                |
+| `mountStandardComposer` | `{composer,model,thinking,dictation}` using independent control props                                 |
+| `mountButton`           | `label`, `onClick`; optional `icon`, `iconOnly`, `disabled`, `variant`, `colors`, `size`, `title`     |
+| `mountBadge`            | `text`, optional `color`                                                                              |
+| `mountSettingsRows`     | `{rows}` as described below                                                                           |
+| `mountWorkerResult`     | `label`, terminal `status`, `text`; optional `content`, `presentation`                                |
+| `mountMarkdown`         | `text` (complete static Markdown)                                                                     |
+| `mountTree`             | Accessible `label`, controlled `rows`; optional `header`, trailing `columns`                          |
+| `openMenu`              | `items: [{key,label,onSelect,disabled?}]`; optional `label`, `preferredSide`, `onClose`               |
+| `openDialog`            | Accessible `title`, `content`, optional `onClose`                                                     |
+| `openSurface`           | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit native-view target |
 
 Mount methods take a container before props; `openMenu` takes an anchor. See the types
 for complete signatures. Callbacks may be async; errors surface rather than count as success.
@@ -518,12 +525,12 @@ writes for important plugin-owned state under `ctx.dataDirectory`.
 
 `ctx.learning` is read-only:
 
-| Member | Meaning |
-| --- | --- |
-| `directory` | Learning-data path, not a credential path |
-| `listSessions()`, `getSession(id)` | Summaries and complete native records |
-| `graph()` | Current graph projection |
-| `readGraphFile(name)` | Host-interpreted ledgers, sources, positions, format/render metadata; sources are a record array |
+| Member                             | Meaning                                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `directory`                        | Learning-data path, not a credential path                                                        |
+| `listSessions()`, `getSession(id)` | Summaries and complete native records                                                            |
+| `graph()`                          | Current graph projection                                                                         |
+| `readGraphFile(name)`              | Host-interpreted ledgers, sources, positions, format/render metadata; sources are a record array |
 
 Read transcripts for learner answers/thinking/mistakes: the graph is extracted from
 teacher prose, not a complete learner-response record. Cross-file reads are not

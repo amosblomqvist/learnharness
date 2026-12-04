@@ -180,7 +180,10 @@ export function citationsToReadableText(text: string): string {
 	let out = "";
 	let cursor = 0;
 	for (const occurrence of collectCitations(text)) {
-		const quote = occurrence.citation.text.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
+		const quote = occurrence.citation.text
+			.split(/\r?\n/)
+			.map((line) => `> ${line}`)
+			.join("\n");
 		const comment = occurrence.citation.comment ? `Comment: ${occurrence.citation.comment}\n\n` : "";
 		out += `${text.slice(cursor, occurrence.start)}\n\n> ${CITATION_LABEL}:\n${quote}\n\n${comment}`;
 		cursor = occurrence.end;
@@ -226,10 +229,12 @@ export function findCitationText(text: string, selector: TextSelector): { start:
 	if (!quote.trim()) return null;
 	const matches: number[] = [];
 	for (let index = normalized.indexOf(quote); index !== -1; index = normalized.indexOf(quote, index + 1)) matches.push(index);
-	const inContext = matches.filter((index) =>
-		normalized.slice(index - prefix.length, index) === prefix
-		&& index - prefix.length >= 0
-		&& normalized.slice(index + quote.length, index + quote.length + suffix.length) === suffix);
+	const inContext = matches.filter(
+		(index) =>
+			normalized.slice(index - prefix.length, index) === prefix &&
+			index - prefix.length >= 0 &&
+			normalized.slice(index + quote.length, index + quote.length + suffix.length) === suffix,
+	);
 	if (inContext.length > 1) return null; // ambiguous: never guess
 	const index = inContext.length === 1 ? inContext[0]! : matches.length === 1 ? matches[0]! : null;
 	return index === null ? null : { start: index, end: index + quote.length };

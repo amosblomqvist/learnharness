@@ -20,54 +20,77 @@ class InputError extends Error {}
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 async function objectBody(request: Request): Promise<Record<string, unknown>> {
 	let body: unknown;
-	try { body = await request.json(); } catch { throw new InputError("Expected a JSON object"); }
+	try {
+		body = await request.json();
+	} catch {
+		throw new InputError("Expected a JSON object");
+	}
 	if (!body || typeof body !== "object" || Array.isArray(body)) throw new InputError("Expected a JSON object");
 	return body as Record<string, unknown>;
 }
 export function createPluginTransport(deps: { getHost(): Promise<PluginTransportHost>; directory: string }) {
 	const guarded = async (handle: () => Promise<Response>) => {
-		try { return await handle(); }
-		catch (error) {
+		try {
+			return await handle();
+		} catch (error) {
 			const status = error instanceof InputError ? 400 : isPluginHostError(error) ? error.status : 500;
 			return json({ error: error instanceof Error || isPluginHostError(error) ? error.message : "Plugin request failed" }, status);
 		}
 	};
-	const catalog = (host: PluginTransportHost) => ({ plugins: host.list(), directory: deps.directory, conflicts: host.conflicts(), ...(host.communityEnabled ? { communityEnabled: host.communityEnabled(), communityModeError: host.communityModeError?.(), catalogUninstallableIds: host.catalogUninstallableIds?.() ?? [] } : {}) });
+	const catalog = (host: PluginTransportHost) => ({
+		plugins: host.list(),
+		directory: deps.directory,
+		conflicts: host.conflicts(),
+		...(host.communityEnabled
+			? {
+					communityEnabled: host.communityEnabled(),
+					communityModeError: host.communityModeError?.(),
+					catalogUninstallableIds: host.catalogUninstallableIds?.() ?? [],
+				}
+			: {}),
+	});
 	return {
 		list: () => guarded(async () => json(catalog(await deps.getHost()))),
-		refresh: (request: Request) => guarded(async () => {
-			const body = await objectBody(request);
-			if (body.action !== "refresh") throw new InputError("Expected action: refresh");
-			const host = await deps.getHost();
-			await host.refresh();
-			return json(catalog(host));
-		}),
-		setCommunityEnabled: (request: Request) => guarded(async () => {
-			const body = await objectBody(request);
-			if (typeof body.enabled !== "boolean") throw new InputError("enabled must be a boolean");
-			const host = await deps.getHost();
-			if (!host.setCommunityEnabled) return json({ error: "Community plugin mode unavailable" }, 503);
-			await host.setCommunityEnabled(body.enabled, { background: true });
-			return json(catalog(host));
-		}),
-		setEnabled: (id: string, request: Request) => guarded(async () => {
-			const body = await objectBody(request);
-			if (typeof body.enabled !== "boolean") throw new InputError("enabled must be a boolean");
-			const host = await deps.getHost();
-			await host.setEnabled(id, body.enabled, { background: true });
-			return json(catalog(host));
-		}),
-		call: (id: string, request: Request) => guarded(async () => {
-			const body = await objectBody(request);
-			if (typeof body.operation !== "string" || !body.operation.trim()) throw new InputError("operation must be a nonempty string");
-			const host = await deps.getHost();
-			return json({ result: (await host.call(id, body.operation, body.input)) ?? null });
-		}),
+		refresh: (request: Request) =>
+			guarded(async () => {
+				const body = await objectBody(request);
+				if (body.action !== "refresh") throw new InputError("Expected action: refresh");
+				const host = await deps.getHost();
+				await host.refresh();
+				return json(catalog(host));
+			}),
+		setCommunityEnabled: (request: Request) =>
+			guarded(async () => {
+				const body = await objectBody(request);
+				if (typeof body.enabled !== "boolean") throw new InputError("enabled must be a boolean");
+				const host = await deps.getHost();
+				if (!host.setCommunityEnabled) return json({ error: "Community plugin mode unavailable" }, 503);
+				await host.setCommunityEnabled(body.enabled, { background: true });
+				return json(catalog(host));
+			}),
+		setEnabled: (id: string, request: Request) =>
+			guarded(async () => {
+				const body = await objectBody(request);
+				if (typeof body.enabled !== "boolean") throw new InputError("enabled must be a boolean");
+				const host = await deps.getHost();
+				await host.setEnabled(id, body.enabled, { background: true });
+				return json(catalog(host));
+			}),
+		call: (id: string, request: Request) =>
+			guarded(async () => {
+				const body = await objectBody(request);
+				if (typeof body.operation !== "string" || !body.operation.trim()) throw new InputError("operation must be a nonempty string");
+				const host = await deps.getHost();
+				return json({ result: (await host.call(id, body.operation, body.input)) ?? null });
+			}),
 		convertDocument: (id: string, request: Request) => guarded(async () => json(await (await deps.getHost()).convertDocument(id, request))),
-		asset: (id: string, segments: string[]) => guarded(async () => {
-			const { bytes, contentType } = (await deps.getHost()).asset(id, segments);
-			return new Response(new Uint8Array(bytes), { headers: { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
-		}),
+		asset: (id: string, segments: string[]) =>
+			guarded(async () => {
+				const { bytes, contentType } = (await deps.getHost()).asset(id, segments);
+				return new Response(new Uint8Array(bytes), {
+					headers: { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+				});
+			}),
 	};
 }
 
@@ -87,6 +110,10 @@ export function createPluginDocumentRoute(transport: Pick<ReturnType<typeof crea
 			return transport.convertDocument((await context.params).id, request);
 		},
 		OPTIONS: (request: Request) => refusal(request) ?? new Response(null, { status: 204, headers: { Allow: "OPTIONS, POST" } }),
-		GET: unsupported, HEAD: unsupported, PUT: unsupported, PATCH: unsupported, DELETE: unsupported,
+		GET: unsupported,
+		HEAD: unsupported,
+		PUT: unsupported,
+		PATCH: unsupported,
+		DELETE: unsupported,
 	};
 }

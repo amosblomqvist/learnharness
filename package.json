@@ -1,16 +1,15 @@
 {
 	"name": "learnharness",
 	"version": "0.7.0",
+	"private": true,
+	"description": "An agent harness for learning: adaptive teaching, practice, and a persistent knowledge graph.",
+	"homepage": "https://github.com/amosblomqvist/learnharness",
 	"license": "AGPL-3.0-only",
 	"author": {
 		"name": "Amos Blomqvist",
 		"email": "255718537+amosblomqvist@users.noreply.github.com"
 	},
-	"homepage": "https://github.com/amosblomqvist/learnharness",
-	"desktopName": "learnharness.desktop",
-	"description": "An agent harness for learning: adaptive teaching, practice, and a persistent knowledge graph.",
 	"type": "module",
-	"private": true,
 	"main": "electron/main.cjs",
 	"scripts": {
 		"dev": "npm run plugins:build-core && npm run plugins:build-authoring && next dev -H localhost",
@@ -86,9 +85,6 @@
 		"use-stick-to-bottom": "^1.1.6",
 		"zod": "^4.4.3"
 	},
-	"overrides": {
-		"katex": "$katex"
-	},
 	"devDependencies": {
 		"@tailwindcss/postcss": "^4.3.3",
 		"@types/node": "^24.0.0",
@@ -104,5 +100,9 @@
 		"tsrs": "7.1.0-beta.tsrs9",
 		"tsx": "^4.19.0",
 		"typescript": "^5.6.0"
-	}
+	},
+	"overrides": {
+		"katex": "$katex"
+	},
+	"desktopName": "learnharness.desktop"
 }

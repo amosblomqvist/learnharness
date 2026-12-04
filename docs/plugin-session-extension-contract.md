@@ -27,13 +27,13 @@ arbitrary interleaving is not promised.
 
 `PluginSubmission` is a readonly discriminated union:
 
-| `type` | Mutable learner channels |
-| --- | --- |
-| `text` | `content` (send vs steer is host delivery) |
-| `thinking` | `content` on a captured native practice problem |
-| `answer` | `answer: PluginBuiltinSubmissionAnswer`, `thinking`, `readingThinking` |
-| `plugin-question-answer` | JSON `answer`, `answerImages`, `thinking`, `readingThinking` |
-| `plugin-problem-submission` | JSON `submission`, `submissionImages`, `thinking` |
+| `type`                      | Mutable learner channels                                               |
+| --------------------------- | ---------------------------------------------------------------------- |
+| `text`                      | `content` (send vs steer is host delivery)                             |
+| `thinking`                  | `content` on a captured native practice problem                        |
+| `answer`                    | `answer: PluginBuiltinSubmissionAnswer`, `thinking`, `readingThinking` |
+| `plugin-question-answer`    | JSON `answer`, `answerImages`, `thinking`, `readingThinking`           |
+| `plugin-problem-submission` | JSON `submission`, `submissionImages`, `thinking`                      |
 
 `PluginBuiltinSubmissionAnswer` contains optional `dontKnow`, stable option `values`
 (not display indices), `other`, `text`, `confidence`, plus `images`. Thinking stays
@@ -46,13 +46,13 @@ coercion, trimming or truthiness filtering.
 `PluginSubmissionTarget` is the host-produced readonly target, sharing the input's `type`:
 `sessionId`, `sessionKind`, applicable `channels`, opaque `surfaceTarget` and variant data:
 
-| Target | Additional data |
-| --- | --- |
-| `text` | `channels:["content"]` |
-| `thinking` | `problem:{occurrence,statement}`, `channels:["content"]` |
-| `answer` | Learner-facing `ClientQuestion` plus `occurrence`, optional `questionType`, actual displayed options/stable values; applicable answer/thinking/reading channels |
-| `plugin-question-answer` | `question:{questionId,occurrence,pluginId,typeId,contractVersion,label,variant,showThinking}`; applicable answer/thinking/reading channels |
-| `plugin-problem-submission` | `problem:{problemId,occurrence,pluginId,typeId,contractVersion,label,statement}`; `channels:["submission","thinking"]` |
+| Target                      | Additional data                                                                                                                                                 |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text`                      | `channels:["content"]`                                                                                                                                          |
+| `thinking`                  | `problem:{occurrence,statement}`, `channels:["content"]`                                                                                                        |
+| `answer`                    | Learner-facing `ClientQuestion` plus `occurrence`, optional `questionType`, actual displayed options/stable values; applicable answer/thinking/reading channels |
+| `plugin-question-answer`    | `question:{questionId,occurrence,pluginId,typeId,contractVersion,label,variant,showThinking}`; applicable answer/thinking/reading channels                      |
+| `plugin-problem-submission` | `problem:{problemId,occurrence,pluginId,typeId,contractVersion,label,statement}`; `channels:["submission","thinking"]`                                          |
 
 `PluginSubmissionOccurrence` is exactly `{messageId,contentIndex,toolCallId,toolName}`.
 `PluginSubmissionChannel` includes content, answer, submission, thinking and readingThinking.
@@ -179,12 +179,12 @@ discard deferred snapshots and reconcile afresh, including refusal/lost acknowle
 Retire only that attempt's provisional entries; preserve drafts/external input and never
 infer acceptance from reconciliation.
 
-| Channel | Saved/UI placement | Model placement |
-| --- | --- | --- |
-| Message/steer | Native user image blocks | Native user images |
-| Native practice thinking | Marker details / thinking block | Labelled text + native images |
-| Builtin/custom question answer | Host answer container | Native answer tool result |
-| Question thinking / reading | Separate host thinking containers | Separately labelled sections in tool result |
+| Channel                               | Saved/UI placement                           | Model placement                              |
+| ------------------------------------- | -------------------------------------------- | -------------------------------------------- |
+| Message/steer                         | Native user image blocks                     | Native user images                           |
+| Native practice thinking              | Marker details / thinking block              | Labelled text + native images                |
+| Builtin/custom question answer        | Host answer container                        | Native answer tool result                    |
+| Question thinking / reading           | Separate host thinking containers            | Separately labelled sections in tool result  |
 | Custom practice submission / thinking | Marker details / submitted card and thinking | Labelled submission/thinking + native images |
 
 Model bytes must be native image content, never metadata-only or base64 inside answer JSON.

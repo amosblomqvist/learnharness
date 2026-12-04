@@ -36,15 +36,7 @@ export function SettingsSection({
 
 /** A labeled sub-group inside a section (owner, 2026-09-20: clear
  *  separation — Models / Tools / Prompts read as three blocks). */
-export function SettingsGroup({
-	label,
-	children,
-	testid,
-}: {
-	label: string;
-	children: React.ReactNode;
-	testid?: string;
-}) {
+export function SettingsGroup({ label, children, testid }: { label: string; children: React.ReactNode; testid?: string }) {
 	return (
 		<div data-testid={testid} className="mt-5 border-t border-border/60 pt-4 first:mt-0 first:border-t-0 first:pt-0">
 			<p className="mb-2 text-xs uppercase tracking-widest text-muted-foreground">{label}</p>
@@ -85,27 +77,42 @@ export function SettingsRow({
  * `unavailable` preserves callers that gate clicks without native disabling;
  * `disabled` retains native button semantics where the caller requires them. */
 export function SettingsMenuTrigger({
-	value, unavailable, disabled, className, ...props
+	value,
+	unavailable,
+	disabled,
+	className,
+	...props
 }: Omit<ComponentPropsWithRef<"button">, "value" | "children"> & {
 	value: string;
 	unavailable?: boolean;
 }) {
-	return <button
-		type="button"
-		{...props}
-		disabled={disabled}
-		className={cn(
-			"flex h-7 items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors",
-			disabled || unavailable ? "cursor-not-allowed" : "hover:border-muted-foreground/50",
-			className,
-		)}
-	>
-		<span className="min-w-0 flex-1 truncate">{value}</span>
-		<span aria-hidden className="text-muted-foreground">▾</span>
-	</button>;
+	return (
+		<button
+			type="button"
+			{...props}
+			disabled={disabled}
+			className={cn(
+				"flex h-7 items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors",
+				disabled || unavailable ? "cursor-not-allowed" : "hover:border-muted-foreground/50",
+				className,
+			)}
+		>
+			<span className="min-w-0 flex-1 truncate">{value}</span>
+			<span aria-hidden className="text-muted-foreground">
+				▾
+			</span>
+		</button>
+	);
 }
 
-export function SettingsSegmentedControl<T extends string>({ label, options, value, disabled, testidPrefix, onChange }: {
+export function SettingsSegmentedControl<T extends string>({
+	label,
+	options,
+	value,
+	disabled,
+	testidPrefix,
+	onChange,
+}: {
 	label: string;
 	options: readonly { value: T; label: string }[];
 	value: T;
@@ -113,15 +120,27 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 	testidPrefix?: string;
 	onChange: (value: T) => void;
 }) {
-	return <div role="radiogroup" aria-label={label} className="flex rounded-lg border border-border/60 bg-muted/30 p-0.5">
-		{options.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
-			data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined}
-			disabled={disabled} onClick={() => onChange(option.value)}
-			className={cn("h-8 rounded-md px-3 text-sm font-medium transition-colors",
-				option.value === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-			{option.label}
-		</button>)}
-	</div>;
+	return (
+		<div role="radiogroup" aria-label={label} className="flex rounded-lg border border-border/60 bg-muted/30 p-0.5">
+			{options.map((option) => (
+				<button
+					key={option.value}
+					type="button"
+					role="radio"
+					aria-checked={option.value === value}
+					data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined}
+					disabled={disabled}
+					onClick={() => onChange(option.value)}
+					className={cn(
+						"h-8 rounded-md px-3 text-sm font-medium transition-colors",
+						option.value === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{option.label}
+				</button>
+			))}
+		</div>
+	);
 }
 
 /** The on/off switch — a plain button in the switch role. */
@@ -223,7 +242,17 @@ export function ThinSelect({
 }
 
 /** Shared graph/settings range control; the label and value stay paired. */
-export function SettingsSlider({ label, min, max, step, value, display, onChange, disabled, showLabel = true }: {
+export function SettingsSlider({
+	label,
+	min,
+	max,
+	step,
+	value,
+	display,
+	onChange,
+	disabled,
+	showLabel = true,
+}: {
 	label: string;
 	min?: number;
 	max?: number;
@@ -235,13 +264,25 @@ export function SettingsSlider({ label, min, max, step, value, display, onChange
 	onChange: (value: number) => void;
 	disabled?: boolean;
 }) {
-	return <label className={`flex flex-col gap-1${disabled ? " opacity-40" : ""}`}>
-		<span className="flex items-center justify-between text-[11px] text-muted-foreground">
-			{showLabel && label}<span className="tabular-nums">{display ?? value}</span>
-		</span>
-		<input type="range" aria-label={label} min={min} max={max} step={step} value={value} disabled={disabled}
-			onChange={(e) => onChange(Number(e.target.value))} className="h-1.5 w-full accent-primary" />
-	</label>;
+	return (
+		<label className={`flex flex-col gap-1${disabled ? " opacity-40" : ""}`}>
+			<span className="flex items-center justify-between text-[11px] text-muted-foreground">
+				{showLabel && label}
+				<span className="tabular-nums">{display ?? value}</span>
+			</span>
+			<input
+				type="range"
+				aria-label={label}
+				min={min}
+				max={max}
+				step={step}
+				value={value}
+				disabled={disabled}
+				onChange={(e) => onChange(Number(e.target.value))}
+				className="h-1.5 w-full accent-primary"
+			/>
+		</label>
+	);
 }
 
 /** Internal acknowledgement: false retains a rejected/unsaved draft. */
@@ -333,7 +374,9 @@ export function CommitInput({
 				dirty.current = true;
 				revision.current++;
 			}}
-			onBlur={(e) => { void commit(e.currentTarget); }}
+			onBlur={(e) => {
+				void commit(e.currentTarget);
+			}}
 			onKeyDown={(e) => {
 				if (e.key === "Enter") e.currentTarget.blur();
 				if (e.key === "Escape") {

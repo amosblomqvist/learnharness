@@ -243,13 +243,6 @@ describe("sanitizeUserSettings", () => {
 	});
 
 	it("BACKGROUND_MODEL_ROLES matches the six override roles (practice trio deleted 2026-10-04, sideQuestion added)", () => {
-		assert.deepEqual([...BACKGROUND_MODEL_ROLES], [
-			"researcher",
-			"demoBuilder",
-			"visualMaker",
-			"extractor",
-			"auditor",
-			"sideQuestion",
-		]);
+		assert.deepEqual([...BACKGROUND_MODEL_ROLES], ["researcher", "demoBuilder", "visualMaker", "extractor", "auditor", "sideQuestion"]);
 	});
 });

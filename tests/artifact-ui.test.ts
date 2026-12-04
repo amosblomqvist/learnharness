@@ -53,14 +53,8 @@ describe("POST /api/chats/:id/artifact-ui", () => {
 
 	it("400s a malformed body and a non-artifact message id", async () => {
 		const chat = createChat("Artifact UI guards");
-		const steer = buildSubagentSteerFn(
-			{ id: "jg", kind: "demo", toolCallId: "cg" },
-			{ title: "T", html: "<p>x</p>", tested: true },
-		);
-		saveMessages(chat.id, [
-			{ id: "m1", role: "user", content: "hi" },
-			steer as never,
-		]);
+		const steer = buildSubagentSteerFn({ id: "jg", kind: "demo", toolCallId: "cg" }, { title: "T", html: "<p>x</p>", tested: true });
+		saveMessages(chat.id, [{ id: "m1", role: "user", content: "hi" }, steer as never]);
 		assert.equal((await post(chat.id, { input: { messageId: "m1", inverted: true } })).status, 400);
 		assert.equal((await post(chat.id, { input: { messageId: "missing", inverted: true } })).status, 400);
 		assert.equal((await post(chat.id, {})).status, 400);

@@ -35,7 +35,9 @@ process.env = {
 	LH_DATA_DIR: path.join(scratch, "data"),
 	LH_AUTH_FILE: path.join(scratch, "auth.json"),
 };
-globalThis.fetch = async () => { throw new Error("CLOSED: unexpected network request"); };
+globalThis.fetch = async () => {
+	throw new Error("CLOSED: unexpected network request");
+};
 after(() => {
 	process.env = originalEnv;
 	globalThis.fetch = originalFetch;
@@ -48,7 +50,8 @@ const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts
 const { runVisualMaker } = await import("../src/agent/subagents/visual-maker.ts");
 
 const PDF = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
-const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="4800" height="120" viewBox="0 0 4800 120"><rect width="4800" height="120" fill="white"/></svg>';
+const SVG =
+	'<svg xmlns="http://www.w3.org/2000/svg" width="4800" height="120" viewBox="0 0 4800 120"><rect width="4800" height="120" fill="white"/></svg>';
 const CUSTOM_RESIZE = { maxWidth: 320, maxHeight: 200 };
 
 function png(width: number, height: number): Buffer {
@@ -63,19 +66,28 @@ function dimensions(image: ImageContent): { width: number; height: number } {
 	const decoded = photon.PhotonImage.new_from_byteslice(Buffer.from(image.data, "base64"));
 	try {
 		return { width: decoded.get_width(), height: decoded.get_height() };
-	} finally { decoded.free(); }
+	} finally {
+		decoded.free();
+	}
 }
 
 function images(context: TranscriptContext): ImageContent[] {
-	return context.messages.flatMap((message) => Array.isArray(message.content)
-		? message.content.filter((part): part is ImageContent => part.type === "image")
-		: []);
+	return context.messages.flatMap((message) =>
+		Array.isArray(message.content) ? message.content.filter((part): part is ImageContent => part.type === "image") : [],
+	);
 }
 
 function text(context: TranscriptContext): string {
-	return context.messages.map((message) => typeof message.content === "string"
-		? message.content
-		: message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n")).join("\n");
+	return context.messages
+		.map((message) =>
+			typeof message.content === "string"
+				? message.content
+				: message.content
+						.filter((part) => part.type === "text")
+						.map((part) => part.text)
+						.join("\n"),
+		)
+		.join("\n");
 }
 
 function scripted(steps: FauxResponseStep[], resize?: ModelImageResizeOptions, vision = true) {
@@ -112,7 +124,9 @@ function fakeHeadless(rendered: Buffer | ((page: number) => Buffer)) {
 	const headless: HeadlessApi = {
 		available: () => true,
 		unavailableReason: () => null,
-		runDemo: async () => { throw new Error("unexpected browser execution"); },
+		runDemo: async () => {
+			throw new Error("unexpected browser execution");
+		},
 		renderSvg: async (svg) => {
 			svgCalls.push(svg);
 			return typeof rendered === "function" ? rendered(1) : rendered;
@@ -200,25 +214,38 @@ for (const [role, resize, expected] of [
 		const textFile = path.join(scratch, `${role}-actual-registry.txt`);
 		fs.writeFileSync(imageFile, bytes);
 		fs.writeFileSync(textFile, "first\nsecond\nthird\nfourth\nfifth");
-		const { engine, requests } = scripted([
-			fauxAssistantMessage([fauxToolCall("read", { path: imageFile }, { id: "registry-image" })], { stopReason: "toolUse" }),
-			// Exact existing heal contract: schema-integer fields encoded as
-			// JSON number strings heal before validation. The path stays intact.
-			fauxAssistantMessage([fauxToolCall("read", { path: textFile, offset: "2", limit: "2" }, { id: "registry-text" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage([fauxText("Inspected the image and selected text lines.")]),
-		], resize);
+		const { engine, requests } = scripted(
+			[
+				fauxAssistantMessage([fauxToolCall("read", { path: imageFile }, { id: "registry-image" })], { stopReason: "toolUse" }),
+				// Exact existing heal contract: schema-integer fields encoded as
+				// JSON number strings heal before validation. The path stays intact.
+				fauxAssistantMessage([fauxToolCall("read", { path: textFile, offset: "2", limit: "2" }, { id: "registry-text" })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage([fauxText("Inspected the image and selected text lines.")]),
+			],
+			resize,
+		);
 		const originalExecute = readTool.execute;
-		const forbidden = () => { throw new Error("unexpected job dispatch or handoff"); };
+		const forbidden = () => {
+			throw new Error("unexpected job dispatch or handoff");
+		};
 		const chatStore = { getChat: () => null };
 		// Only context ports are mocked; no app/store imports or explicit
 		// tool overrides. Job/handoff operations must never execute here.
-		const agent = role === "prober"
-			? createProberAgent({
-				chatId: "offline-read-prober", chatStore,
-				jobStore: new Proxy({}, { get: forbidden }),
-				spawn: forbidden, deliver: forbidden,
-			} as never, { engine })
-			: createPracticeAgent({ chatId: "offline-read-practice", chatStore }, { engine });
+		const agent =
+			role === "prober"
+				? createProberAgent(
+						{
+							chatId: "offline-read-prober",
+							chatStore,
+							jobStore: new Proxy({}, { get: forbidden }),
+							spawn: forbidden,
+							deliver: forbidden,
+						} as never,
+						{ engine },
+					)
+				: createPracticeAgent({ chatId: "offline-read-practice", chatStore }, { engine });
 		const names = agent.state.tools.map((tool) => tool.name);
 		assert.ok(names.includes(role === "prober" ? "probe_done" : "problem"), "real role registry was assembled");
 		const boundRead = agent.state.tools.find((tool) => tool.name === "read");
@@ -239,12 +266,15 @@ for (const [role, resize, expected] of [
 test("PDF reader preserves both processed image outputs from multiple render calls in one batch", async () => {
 	const wide = png(4800, 120);
 	const tall = png(120, 4800);
-	const { headless, pdfCalls } = fakeHeadless((page) => page === 1 ? wide : tall);
+	const { headless, pdfCalls } = fakeHeadless((page) => (page === 1 ? wide : tall));
 	const { engine, requests } = scripted([
-		fauxAssistantMessage([
-			fauxToolCall("pdf_render", { pages: "1", dpi: 150 }, { id: "batch-render-1" }),
-			fauxToolCall("pdf_render", { pages: "2", dpi: 150 }, { id: "batch-render-2" }),
-		], { stopReason: "toolUse" }),
+		fauxAssistantMessage(
+			[
+				fauxToolCall("pdf_render", { pages: "1", dpi: 150 }, { id: "batch-render-1" }),
+				fauxToolCall("pdf_render", { pages: "2", dpi: 150 }, { id: "batch-render-2" }),
+			],
+			{ stopReason: "toolUse" },
+		),
 		fauxAssistantMessage([fauxText("Both rendered pages are visible (p. 1, p. 2). Pages consulted: 1, 2")]),
 	]);
 	const result = await runPdfReaderAgent({ path: PDF, question: "Compare the two figures." }, { engine, headless });
@@ -253,17 +283,24 @@ test("PDF reader preserves both processed image outputs from multiple render cal
 	const visible = requests[1]!;
 	const parts = images(visible);
 	assert.equal(parts.length, 2, "the second render call must not overwrite the first call's images");
-	assert.deepEqual(parts.map(dimensions), [{ width: 2000, height: 50 }, { width: 50, height: 2000 }]);
+	assert.deepEqual(parts.map(dimensions), [
+		{ width: 2000, height: 50 },
+		{ width: 50, height: 2000 },
+	]);
 	for (let i = 0; i < parts.length; i++) {
 		assert.ok(parts[i]!.data.length < 4.5 * 1024 * 1024);
 		assert.notEqual(parts[i]!.data, [wide, tall][i]!.toString("base64"));
 	}
-	assert.deepEqual(visible.messages.slice(-3).map((message) => message.role), ["toolResult", "toolResult", "user"]);
+	assert.deepEqual(
+		visible.messages.slice(-3).map((message) => message.role),
+		["toolResult", "toolResult", "user"],
+	);
 	const pageMessage = visible.messages.at(-1)!;
 	assert.ok(Array.isArray(pageMessage.content));
-	assert.deepEqual(pageMessage.content.filter((part) => part.type === "text").map((part) => part.text.split("\n")[0]), [
-		"The rendered page(s), in order (p1, p2):", "Page 1", "Page 2",
-	]);
+	assert.deepEqual(
+		pageMessage.content.filter((part) => part.type === "text").map((part) => part.text.split("\n")[0]),
+		["The rendered page(s), in order (p1, p2):", "Page 1", "Page 2"],
+	);
 	assert.deepEqual(result.pagesRead, [1, 2]);
 	assert.deepEqual(result.pagesConsulted, [1, 2]);
 });
@@ -274,11 +311,14 @@ for (const [label, resize, expected] of [
 ] as const) {
 	test(`PDF reader sends processed renders using ${label}; failed page is not counted`, async () => {
 		const bytes = png(4800, 120);
-		const { headless, pdfCalls } = fakeHeadless((page) => page === 1 ? bytes : Buffer.from("invalid rendered page"));
-		const { engine, requests } = scripted([
-			fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "1-2", dpi: 150 }, { id: "render-1" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage([fauxText("The visible figure is on page 1 (p. 1). Pages consulted: 1")]),
-		], resize);
+		const { headless, pdfCalls } = fakeHeadless((page) => (page === 1 ? bytes : Buffer.from("invalid rendered page")));
+		const { engine, requests } = scripted(
+			[
+				fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "1-2", dpi: 150 }, { id: "render-1" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("The visible figure is on page 1 (p. 1). Pages consulted: 1")]),
+			],
+			resize,
+		);
 		const result = await runPdfReaderAgent({ path: PDF, question: "Inspect the page figure." }, { engine, headless });
 		assert.equal(requests.length, 2);
 		assert.deepEqual(pdfCalls, [[1, 2]]);
@@ -296,17 +336,19 @@ for (const [label, resize, expected] of [
 		test(`visual maker ${forced ? "forced-final" : "explicit render_svg"} path processes images using ${label}`, async () => {
 			const bytes = png(4800, 120);
 			const { headless, svgCalls } = fakeHeadless(bytes);
-			const steps: FauxResponseStep[] = forced ? [
-				fauxAssistantMessage([fauxToolCall("write_svg", { svg: SVG }, { id: "write-1" })], { stopReason: "toolUse" }),
-				fauxAssistantMessage([fauxText("Premature notes without inspection.")]),
-				fauxAssistantMessage([fauxText("Confirmed after inspecting the final render.")]),
-			] : [
-				fauxAssistantMessage([
-					fauxToolCall("write_svg", { svg: SVG }, { id: "write-1" }),
-					fauxToolCall("render_svg", {}, { id: "render-1" }),
-				], { stopReason: "toolUse" }),
-				fauxAssistantMessage([fauxText("Confirmed after inspecting the render.")]),
-			];
+			const steps: FauxResponseStep[] = forced
+				? [
+						fauxAssistantMessage([fauxToolCall("write_svg", { svg: SVG }, { id: "write-1" })], { stopReason: "toolUse" }),
+						fauxAssistantMessage([fauxText("Premature notes without inspection.")]),
+						fauxAssistantMessage([fauxText("Confirmed after inspecting the final render.")]),
+					]
+				: [
+						fauxAssistantMessage(
+							[fauxToolCall("write_svg", { svg: SVG }, { id: "write-1" }), fauxToolCall("render_svg", {}, { id: "render-1" })],
+							{ stopReason: "toolUse" },
+						),
+						fauxAssistantMessage([fauxText("Confirmed after inspecting the render.")]),
+					];
 			const { engine, requests } = scripted(steps, resize);
 			const result = await runVisualMaker({ brief: "One precise synthetic figure." }, { engine, headless });
 			assert.equal(requests.length, forced ? 3 : 2);
@@ -330,15 +372,21 @@ for (const forced of [false, true]) {
 	test(`visual maker ${forced ? "forced-final" : "explicit render_svg"} processing failure never verifies or delivers the SVG`, async () => {
 		const { headless, svgCalls } = fakeHeadless(Buffer.from("corrupt render"));
 		const steps: FauxResponseStep[] = [
-			fauxAssistantMessage([
-				fauxToolCall("write_svg", { svg: SVG }, { id: "write-1" }),
-				...(!forced ? [fauxToolCall("render_svg", {}, { id: "render-1" })] : []),
-			], { stopReason: "toolUse" }),
+			fauxAssistantMessage(
+				[
+					fauxToolCall("write_svg", { svg: SVG }, { id: "write-1" }),
+					...(!forced ? [fauxToolCall("render_svg", {}, { id: "render-1" })] : []),
+				],
+				{ stopReason: "toolUse" },
+			),
 			fauxAssistantMessage([fauxText("Unverified claim that the picture is correct.")]),
 		];
 		const { engine, requests } = scripted(steps);
 		const activity: string[] = [];
-		const result = await runVisualMaker({ brief: "One synthetic figure." }, { engine, headless, onActivity: (line) => activity.push(line) });
+		const result = await runVisualMaker(
+			{ brief: "One synthetic figure." },
+			{ engine, headless, onActivity: (line) => activity.push(line) },
+		);
 		assert.equal(requests.length, 2);
 		assert.ok(requests.every((request) => images(request).length === 0));
 		assert.equal(result.svg, "");

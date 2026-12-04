@@ -40,9 +40,7 @@ function newChat(title: string): string {
 }
 
 const ASSESSMENT = {
-	strands: [
-		{ strand: "the derivative as a limit", assessment: "Floor: slope intuition. Ceiling: formal ε–δ." },
-	],
+	strands: [{ strand: "the derivative as a limit", assessment: "Floor: slope intuition. Ceiling: formal ε–δ." }],
 	summary: "Enter at the formal definition.",
 };
 
@@ -93,7 +91,12 @@ describe("probe_done: the probe→planning seam", () => {
 		assert.match(tool.probe_done!.description, /A topic request alone isn't that evidence/);
 		assert.match(tool.probe_done!.description, /Report bounds supported by the evidence/);
 		const assessment = {
-			strands: [{ strand: "Instantaneous rate", assessment: "Explains how the secant approaches the tangent. Build from that intuition; formal limits untested." }],
+			strands: [
+				{
+					strand: "Instantaneous rate",
+					assessment: "Explains how the secant approaches the tangent. Build from that intuition; formal limits untested.",
+				},
+			],
 			summary: "The goal is to connect the geometric intuition to the derivative definition.",
 		};
 		assert.equal((await execute(tool, { assessment })).ok, true);
@@ -102,9 +105,7 @@ describe("probe_done: the probe→planning seam", () => {
 
 	it("REFUSES while a question is still open — resolve it first", async () => {
 		const chatId = newChat("Probe: open question");
-		chatStore.saveMessages(chatId, [
-			assistantWithCall("m1", "quiz", { question: "q?", options: [{ label: "a" }], correctAnswer: "a" }),
-		]);
+		chatStore.saveMessages(chatId, [assistantWithCall("m1", "quiz", { question: "q?", options: [{ label: "a" }], correctAnswer: "a" })]);
 		const delivered: SteerMessage[] = [];
 		const tools = probeDoneTool({ chatId, chatStore, deliver: (s) => delivered.push(s) });
 
@@ -154,21 +155,30 @@ describe("probe_done: the probe→planning seam", () => {
 			},
 		});
 		const res = await execute(tools, { assessment: ASSESSMENT });
-		assert.equal(res.ok, true, "ok:true even when the queue is lost — the next client message constructs the teacher off the transcript seam");
+		assert.equal(
+			res.ok,
+			true,
+			"ok:true even when the queue is lost — the next client message constructs the teacher off the transcript seam",
+		);
 	});
 });
 
 /** A real record result, distinct from the calling assistant message. */
 function probeResult(overrides: Partial<Extract<LhMessage, { role: "toolResult" }>> = {}): LhMessage {
 	return {
-		id: "probe-result", role: "toolResult", toolCallId: "call_probe", toolName: "probe_done",
-		content: [{ type: "text", text: "ok" }], isError: false, timestamp: 1,
+		id: "probe-result",
+		role: "toolResult",
+		toolCallId: "call_probe",
+		toolName: "probe_done",
+		content: [{ type: "text", text: "ok" }],
+		isError: false,
+		timestamp: 1,
 		...overrides,
 	};
 }
 
 const probeCall = () => assistantWithCall("probe", "probe_done", { assessment: ASSESSMENT });
-const failedProbeCall = (stopReason: "error" | "aborted"): LhMessage => ({ ...probeCall(), stopReason } as LhMessage);
+const failedProbeCall = (stopReason: "error" | "aborted"): LhMessage => ({ ...probeCall(), stopReason }) as LhMessage;
 const incompleteProbes: Array<[string, () => LhMessage[]]> = [
 	["unmatched call", () => [probeCall()]],
 	["errored result", () => [probeCall(), probeResult({ isError: true })]],

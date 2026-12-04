@@ -116,11 +116,10 @@ function practiceFactory(chatId: string, engine: PiEngine): Parameters<typeof ha
 function scripted(steps: FauxResponseStep[]): { engine: PiEngine; calls: string[] } {
 	const calls: string[] = [];
 	const faux = createFauxCore({});
-	const wrap = (step: FauxResponseStep) =>
+	const wrap =
+		(step: FauxResponseStep) =>
 		async (context: TranscriptContext): Promise<AssistantMessage> => {
-			calls.push(
-				context.messages.map((m) => JSON.stringify((m as { content?: unknown }).content)).join("\n"),
-			);
+			calls.push(context.messages.map((m) => JSON.stringify((m as { content?: unknown }).content)).join("\n"));
 			return typeof step === "function"
 				? await (step as FauxResponseFactory)(context, undefined, undefined as never, undefined as never)
 				: step;
@@ -168,7 +167,12 @@ describe("practice flow (scripted model)", () => {
 		// the learner's go-ahead paces the next problem).
 		assert.ok((concludeAck.content[0] as { text: string }).text.includes("END YOUR TURN"));
 		// The turn continued past conclude to the reveal text.
-		assert.ok(afterConclude.some((m) => (m as { role?: string }).role === "assistant" && JSON.stringify((m as { content?: unknown }).content).includes("Clean proof.")));
+		assert.ok(
+			afterConclude.some(
+				(m) =>
+					(m as { role?: string }).role === "assistant" && JSON.stringify((m as { content?: unknown }).content).includes("Clean proof."),
+			),
+		);
 		assert.equal(activeProblemOf(afterConclude), null);
 	});
 
@@ -212,14 +216,11 @@ describe("practice flow (scripted model)", () => {
 		// The next plain input synthesizes the conclude pair ahead of itself.
 		await drainTurn(post(chat.id, { type: "text", text: "something easier" }), factory);
 		const msgs = chatStore.getChat(chat.id)!.messages;
-		const synth = msgs.find(
-			(m) => (m as ToolResultMessage).role === "toolResult" && (m as ToolResultMessage).toolName === "conclude",
-		) as (LhMessage & ToolResultMessage) | undefined;
+		const synth = msgs.find((m) => (m as ToolResultMessage).role === "toolResult" && (m as ToolResultMessage).toolName === "conclude") as
+			| (LhMessage & ToolResultMessage)
+			| undefined;
 		assert.ok(synth, "the synthesized conclude result persisted");
-		assert.ok(
-			(synth.content[0] as { text: string }).text.includes(CONCLUDE_ACK_TEXT),
-			"the pair carries the shared conclude ack text",
-		);
+		assert.ok((synth.content[0] as { text: string }).text.includes(CONCLUDE_ACK_TEXT), "the pair carries the shared conclude ack text");
 		assert.ok(lastSaw(calls, "dismissed"), "the model saw the dismissed outcome");
 	});
 });

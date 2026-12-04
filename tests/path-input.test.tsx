@@ -5,9 +5,23 @@ import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PathInput, INSERT_CITATION_EVENT, INSERT_FILE_PATHS_EVENT, UPDATE_CITATION_EVENT } from "../components/path-input.tsx";
 import {
-	PATH_CARET_ATTRIBUTE, PATH_SOURCE_ATTRIBUTE, PathInputHistory, adjacentPathRange, atomicPathRange,
-	insertCitation, insertFilePaths, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput,
-	readPathSelection, renderPathInput, replacePathSelection, restorePathSelection,
+	PATH_CARET_ATTRIBUTE,
+	PATH_SOURCE_ATTRIBUTE,
+	PathInputHistory,
+	adjacentPathRange,
+	atomicPathRange,
+	insertCitation,
+	insertFilePaths,
+	normalizePathEdit,
+	normalizePathInputValue,
+	pathInputOffset,
+	pathInputPoint,
+	pathInputStaticRange,
+	readPathInput,
+	readPathSelection,
+	renderPathInput,
+	replacePathSelection,
+	restorePathSelection,
 } from "../components/path-input-dom.ts";
 import { quoteFilePath } from "../src/core/file-paths.ts";
 import { serializeCitation } from "../src/core/citations.ts";
@@ -93,7 +107,10 @@ test("range replacement/deletion is atomic and leaves neighboring whitespace unt
 	assert.deepEqual(atomicPathRange(value, { anchor: 5, focus: 1 }), { start: 1, end: 2 + token.length });
 	assert.equal(replacePathSelection(value, { anchor: 3, focus: 8 }, "").value, "a  b");
 	assert.deepEqual(adjacentPathRange(value, { anchor: 2, focus: 2 }, "forward"), { anchor: 2, focus: 2 + token.length });
-	assert.deepEqual(adjacentPathRange(value, { anchor: 2 + token.length, focus: 2 + token.length }, "backward"), { anchor: 2, focus: 2 + token.length });
+	assert.deepEqual(adjacentPathRange(value, { anchor: 2 + token.length, focus: 2 + token.length }, "backward"), {
+		anchor: 2,
+		focus: 2 + token.length,
+	});
 	assert.equal(adjacentPathRange(value, { anchor: 1, focus: 1 }, "forward"), null);
 });
 
@@ -120,15 +137,28 @@ test("owned history restores values and directional selections; a new edit disca
 });
 
 test("textbox exposes accessibility, placeholder, global-drop markers and requested sizing", () => {
-	const html = renderToStaticMarkup(<PathInput value="" onValueChange={() => {}} placeholder="Ask" aria-label="Message" defaultDropTarget className="min-h-24 max-h-64" />);
-	for (const pattern of [/role="textbox"/, /aria-multiline="true"/, /aria-label="Message"/, /data-file-path-input=""/, /data-file-path-default=""/, /data-placeholder="Ask"/, /min-h-24 max-h-64/]) assert.match(html, pattern);
+	const html = renderToStaticMarkup(
+		<PathInput value="" onValueChange={() => {}} placeholder="Ask" aria-label="Message" defaultDropTarget className="min-h-24 max-h-64" />,
+	);
+	for (const pattern of [
+		/role="textbox"/,
+		/aria-multiline="true"/,
+		/aria-label="Message"/,
+		/data-file-path-input=""/,
+		/data-file-path-default=""/,
+		/data-placeholder="Ask"/,
+		/min-h-24 max-h-64/,
+	])
+		assert.match(html, pattern);
 });
 
 test("SSR preserves the full escaped initial draft without waiting for client effects", () => {
 	const draft = "  Restored <reasoning> & notes\n`/course/full notes.pdf`\n ";
-	const html = renderToStaticMarkup(<PathInput value={draft} onValueChange={() => assert.fail("SSR cannot emit changes")} placeholder="Reasoning" />);
+	const html = renderToStaticMarkup(
+		<PathInput value={draft} onValueChange={() => assert.fail("SSR cannot emit changes")} placeholder="Reasoning" />,
+	);
 	const { document } = parseHTML(`<html><body>${html}</body></html>`);
-	const field = document.querySelector('[data-file-path-input]')!;
+	const field = document.querySelector("[data-file-path-input]")!;
 	assert.equal(field.textContent, draft);
 	assert.equal(field.getAttribute("contenteditable") ?? field.getAttribute("contentEditable"), "true");
 	assert.equal(field.getAttribute("data-empty"), "false");
@@ -141,13 +171,18 @@ test("SSR preserves the full escaped initial draft without waiting for client ef
 test("textbox accessible name falls back to placeholder and preserves explicit aria-label", () => {
 	const fallback = renderToStaticMarkup(<PathInput value="" onValueChange={() => {}} placeholder="Your reasoning" />);
 	assert.match(fallback, /aria-label="Your reasoning"/);
-	const explicit = renderToStaticMarkup(<PathInput value="" onValueChange={() => {}} placeholder="Your reasoning" aria-label="Custom answer" />);
+	const explicit = renderToStaticMarkup(
+		<PathInput value="" onValueChange={() => {}} placeholder="Your reasoning" aria-label="Custom answer" />,
+	);
 	assert.match(explicit, /aria-label="Custom answer"/);
 	assert.doesNotMatch(explicit, /aria-label="Your reasoning"/);
 });
 
 let cleanup: (() => Promise<void>) | undefined;
-afterEach(async () => { await cleanup?.(); cleanup = undefined; });
+afterEach(async () => {
+	await cleanup?.();
+	cleanup = undefined;
+});
 
 /** linkedom has no Selection/default editing actions. The shim tests our offset
  * contract, NOT browser caret navigation or the native IME implementation. */
@@ -156,15 +191,28 @@ async function fixture(initial: string, singleLine = false) {
 	let active: Element = doc.body;
 	Object.defineProperty(doc, "activeElement", { get: () => active });
 	const selection = {
-		anchorNode: null as Node | null, anchorOffset: 0, focusNode: null as Node | null, focusOffset: 0,
+		anchorNode: null as Node | null,
+		anchorOffset: 0,
+		focusNode: null as Node | null,
+		focusOffset: 0,
 		setBaseAndExtent(anchorNode: Node, anchorOffset: number, focusNode: Node, focusOffset: number) {
 			Object.assign(this, { anchorNode, anchorOffset, focusNode, focusOffset });
 		},
 	};
 	Object.assign(doc, { getSelection: () => selection, oninput: null });
-	win.HTMLElement.prototype.focus = function () { active = this; };
+	win.HTMLElement.prototype.focus = function () {
+		active = this;
+	};
 	const previous = new Map<string, PropertyDescriptor | undefined>();
-	for (const [name, value] of Object.entries({ React, window: win, document: doc, HTMLElement: win.HTMLElement, Element: win.Element, Event: win.Event, IS_REACT_ACT_ENVIRONMENT: true })) {
+	for (const [name, value] of Object.entries({
+		React,
+		window: win,
+		document: doc,
+		HTMLElement: win.HTMLElement,
+		Element: win.Element,
+		Event: win.Event,
+		IS_REACT_ACT_ENVIRONMENT: true,
+	})) {
 		previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 		Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
 	}
@@ -175,11 +223,29 @@ async function fixture(initial: string, singleLine = false) {
 	const writes: string[] = [];
 	let keys = 0;
 	function draw() {
-		reactRoot.render(<PathInput ref={ref} singleLine={singleLine} value={value} onValueChange={(next) => { writes.push(next); value = next; draw(); }} onKeyDown={() => { keys++; }} />);
+		reactRoot.render(
+			<PathInput
+				ref={ref}
+				singleLine={singleLine}
+				value={value}
+				onValueChange={(next) => {
+					writes.push(next);
+					value = next;
+					draw();
+				}}
+				onKeyDown={() => {
+					keys++;
+				}}
+			/>,
+		);
 	}
-	await act(async () => { draw(); });
+	await act(async () => {
+		draw();
+	});
 	cleanup = async () => {
-		await act(async () => { reactRoot.unmount(); });
+		await act(async () => {
+			reactRoot.unmount();
+		});
 		for (const [name, descriptor] of previous) {
 			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
 			else delete (globalThis as Record<string, unknown>)[name];
@@ -194,13 +260,30 @@ async function fixture(initial: string, singleLine = false) {
 	async function event(type: string, properties: Record<string, unknown> = {}) {
 		const event = new win.Event(type, { bubbles: true, cancelable: true });
 		Object.assign(event, properties);
-		await act(async () => { root.dispatchEvent(event); });
+		await act(async () => {
+			root.dispatchEvent(event);
+		});
 		return event;
 	}
 	return {
-		root, doc, select, event, writes, selection,
-		get value() { return value; }, get keys() { return keys; },
-		async external(next: string) { await act(async () => { value = next; draw(); }); },
+		root,
+		doc,
+		select,
+		event,
+		writes,
+		selection,
+		get value() {
+			return value;
+		},
+		get keys() {
+			return keys;
+		},
+		async external(next: string) {
+			await act(async () => {
+				value = next;
+				draw();
+			});
+		},
 		async nativeText(next: string, inputType = "insertText") {
 			await event("beforeinput", { inputType, isComposing: false });
 			root.replaceChildren(doc.createTextNode(next));
@@ -234,7 +317,10 @@ test("the focused composer offers Mod+Y to chat and keeps redo available", async
 	await f.nativeText("draft");
 	await f.event("keydown", { key: "z", ctrlKey: true });
 	let toggles = 0;
-	const claimWhy = (event: Event) => { toggles++; event.preventDefault(); };
+	const claimWhy = (event: Event) => {
+		toggles++;
+		event.preventDefault();
+	};
 	window.addEventListener("lh:kbd-toggle-why", claimWhy);
 	try {
 		for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
@@ -262,7 +348,9 @@ test("Cmd+Backspace delegates line extent to beforeinput instead of deleting jus
 	assert.equal(f.value, source);
 	const deletion = await f.event("beforeinput", {
 		inputType: "deleteSoftLineBackward",
-		getTargetRanges: () => [{ startContainer: f.root.firstChild!, startOffset: 0, endContainer: f.root, endOffset: f.root.childNodes.length }],
+		getTargetRanges: () => [
+			{ startContainer: f.root.firstChild!, startOffset: 0, endContainer: f.root, endOffset: f.root.childNodes.length },
+		],
 	});
 	assert.equal(deletion.defaultPrevented, true);
 	assert.equal(f.value, "");
@@ -277,9 +365,12 @@ test("native word and soft/hard line deletion ranges retain mixed text/chip exte
 	const lineEnd = source.indexOf("\n");
 	const chipEnd = source.indexOf(" tail");
 	const cases = [
-		["deleteWordBackward", 5, lineEnd], ["deleteWordForward", 5, chipEnd],
-		["deleteSoftLineBackward", 0, lineEnd], ["deleteSoftLineForward", 5, lineEnd],
-		["deleteHardLineBackward", 0, chipEnd], ["deleteHardLineForward", 5, lineEnd],
+		["deleteWordBackward", 5, lineEnd],
+		["deleteWordForward", 5, chipEnd],
+		["deleteSoftLineBackward", 0, lineEnd],
+		["deleteSoftLineForward", 5, lineEnd],
+		["deleteHardLineBackward", 0, chipEnd],
+		["deleteHardLineForward", 5, lineEnd],
 	] as const;
 	for (const [inputType, start, end] of cases) {
 		await f.external(source);
@@ -348,7 +439,14 @@ test("missing or invalid word/line target ranges defer to native editing and pre
 			assert.equal(f.value, source);
 		}
 	}
-	for (const inputType of ["deleteWordBackward", "deleteWordForward", "deleteSoftLineBackward", "deleteSoftLineForward", "deleteHardLineBackward", "deleteHardLineForward"]) {
+	for (const inputType of [
+		"deleteWordBackward",
+		"deleteWordForward",
+		"deleteSoftLineBackward",
+		"deleteSoftLineForward",
+		"deleteHardLineBackward",
+		"deleteHardLineForward",
+	]) {
 		for (const getTargetRanges of [undefined, () => []]) {
 			const beforeInput = await f.event("beforeinput", { inputType, getTargetRanges });
 			assert.equal(beforeInput.defaultPrevented, false, `${inputType} must not fall through to adjacent-chip deletion`);
@@ -357,9 +455,16 @@ test("missing or invalid word/line target ranges defer to native editing and pre
 	}
 	const valid = { startContainer: f.root, startOffset: 0, endContainer: f.root, endOffset: f.root.childNodes.length };
 	for (const getTargetRanges of [
-		undefined, () => [], () => [{ ...valid, startContainer: f.doc.body }],
-		() => [{ ...valid, startOffset: -1 }], () => [{ ...valid, endOffset: 999 }],
-		() => [{ ...valid, endOffset: 0 }], () => [valid, valid], () => { throw new Error("not available"); },
+		undefined,
+		() => [],
+		() => [{ ...valid, startContainer: f.doc.body }],
+		() => [{ ...valid, startOffset: -1 }],
+		() => [{ ...valid, endOffset: 999 }],
+		() => [{ ...valid, endOffset: 0 }],
+		() => [valid, valid],
+		() => {
+			throw new Error("not available");
+		},
 	]) {
 		const beforeInput = await f.event("beforeinput", { inputType: "deleteWordBackward", getTargetRanges });
 		assert.equal(beforeInput.defaultPrevented, false);
@@ -435,7 +540,10 @@ test("plaintext paste ignores HTML and copy/cut use full token source in either 
 	const f = await fixture(source);
 	f.select(source.length - 4, 5);
 	const clipboard = new Map<string, string>();
-	const clipboardData = { setData: (type: string, text: string) => clipboard.set(type, text), getData: (type: string) => type === "text/plain" ? "<img src=x onerror=alert(1)>\n中" : "<b>unsafe HTML</b>" };
+	const clipboardData = {
+		setData: (type: string, text: string) => clipboard.set(type, text),
+		getData: (type: string) => (type === "text/plain" ? "<img src=x onerror=alert(1)>\n中" : "<b>unsafe HTML</b>"),
+	};
 	await f.event("copy", { clipboardData });
 	assert.equal(clipboard.get("text/plain"), "`/deep/course/notes.pdf`");
 	await f.event("cut", { clipboardData });
@@ -451,7 +559,10 @@ test("image/file-only paste prevents native insertion without deleting selected 
 	const source = "plain `/course/notes.pdf` end";
 	const f = await fixture(source);
 	const clipboardData = { types: ["Files", "image/png"], getData: () => "" };
-	for (const [anchor, focus] of [[0, 5], [6, source.length - 4]]) {
+	for (const [anchor, focus] of [
+		[0, 5],
+		[6, source.length - 4],
+	]) {
 		f.select(anchor!, focus!);
 		const paste = await f.event("paste", { clipboardData });
 		assert.equal(paste.defaultPrevented, true);
@@ -481,14 +592,24 @@ test("empty clipboard text stays a no-op before, during and after IME with a chi
 
 test("Shift+Delete delegates to cut, preserving full-source clipboard and deleting only once", async () => {
 	const f = await fixture("plain`/next.pdf`");
-	for (const [source, selected] of [["plain`/next.pdf`", "plain"], ["`/course/notes.pdf` `/next.pdf`", "`/course/notes.pdf` "]] as const) {
+	for (const [source, selected] of [
+		["plain`/next.pdf`", "plain"],
+		["`/course/notes.pdf` `/next.pdf`", "`/course/notes.pdf` "],
+	] as const) {
 		await f.external(source);
 		f.select(0, selected.length);
 		const key = await f.event("keydown", { key: "Delete", shiftKey: true });
 		assert.equal(key.defaultPrevented, false, "native Cut shortcut must reach the browser");
 		assert.equal(f.value, source, "keydown alone must not delete the selection");
 		let copied = "";
-		const cut = await f.event("cut", { clipboardData: { setData: (type: string, value: string) => { assert.equal(type, "text/plain"); copied = value; } } });
+		const cut = await f.event("cut", {
+			clipboardData: {
+				setData: (type: string, value: string) => {
+					assert.equal(type, "text/plain");
+					copied = value;
+				},
+			},
+		});
 		assert.equal(cut.defaultPrevented, true);
 		assert.equal(copied, selected);
 		assert.equal(f.value, "`/next.pdf`");
@@ -504,7 +625,13 @@ test("copying even a partial visual chip label copies its complete source", asyn
 	f.selection.setBaseAndExtent(label, 1, label, 3);
 	f.doc.dispatchEvent(new window.Event("selectionchange"));
 	let copied = "";
-	await f.event("copy", { clipboardData: { setData: (_type: string, value: string) => { copied = value; } } });
+	await f.event("copy", {
+		clipboardData: {
+			setData: (_type: string, value: string) => {
+				copied = value;
+			},
+		},
+	});
 	assert.equal(copied, "`/deep/course/notes.pdf`");
 });
 
@@ -588,7 +715,8 @@ test("single-line normalization strips only CR/LF and remaps directional UTF-16 
 	assert.equal(normalizePathInputValue(source, false), source);
 	assert.equal(normalizePathInputValue(source, true), "🙂中\t xy");
 	assert.deepEqual(normalizePathEdit({ value: source, selection: { anchor: source.length, focus: 4 } }, true), {
-		value: "🙂中\t xy", selection: { anchor: 7, focus: 2 },
+		value: "🙂中\t xy",
+		selection: { anchor: 7, focus: 2 },
 	});
 });
 
@@ -653,18 +781,35 @@ test("single-line IME sanitizes after completion, and queued external assignment
 	assert.deepEqual(f.writes, ["a中文"]);
 });
 
-const citationLink = (text: string, comment?: string) => serializeCitation({ version: 1, chatId: "c", messageId: "m", text, start: 0, end: text.length, prefix: "", suffix: "", ...(comment ? { comment } : {}) });
+const citationLink = (text: string, comment?: string) =>
+	serializeCitation({
+		version: 1,
+		chatId: "c",
+		messageId: "m",
+		text,
+		start: 0,
+		end: text.length,
+		prefix: "",
+		suffix: "",
+		...(comment ? { comment } : {}),
+	});
 
 test("tutor citations render as atomic chips that keep their full link source", () => {
 	const root = editor();
 	const link = citationLink("the derivatives multiply");
 	const value = `why ${link} ${quoteFilePath("/a.pdf")}`;
 	const hosts = renderPathInput(root, value);
-	assert.deepEqual(hosts.map(({ token }) => token.kind), ["citation", "path"]);
+	assert.deepEqual(
+		hosts.map(({ token }) => token.kind),
+		["citation", "path"],
+	);
 	assert.equal(hosts[0]!.host.getAttribute(PATH_SOURCE_ATTRIBUTE), link);
 	assert.equal(readPathInput(root), value);
 	assert.deepEqual(atomicPathRange(value, { anchor: 6, focus: 6 }), { start: 4, end: 4 + link.length });
-	assert.deepEqual(adjacentPathRange(value, { anchor: 4 + link.length, focus: 4 + link.length }, "backward"), { anchor: 4, focus: 4 + link.length });
+	assert.deepEqual(adjacentPathRange(value, { anchor: 4 + link.length, focus: 4 + link.length }, "backward"), {
+		anchor: 4,
+		focus: 4 + link.length,
+	});
 });
 
 test("citation insertion adds a separating space before and one after, swallowing an existing one", () => {
@@ -683,13 +828,22 @@ test("citation events insert, re-comment and remove the chip through the owned h
 	f.select(2);
 	const link = citationLink("q");
 	let inserted: { start: number; end: number; spaceBefore: boolean; spaceAfter: boolean } | undefined;
-	await f.event(INSERT_CITATION_EVENT, { detail: { link, onInserted: (range: typeof inserted) => { inserted = range; } } });
+	await f.event(INSERT_CITATION_EVENT, {
+		detail: {
+			link,
+			onInserted: (range: typeof inserted) => {
+				inserted = range;
+			},
+		},
+	});
 	assert.equal(f.value, `ab ${link} `);
 	assert.deepEqual(inserted, { start: 3, end: 3 + link.length, spaceBefore: true, spaceAfter: true });
 	const commented = citationLink("q", "why");
 	await f.event(UPDATE_CITATION_EVENT, { detail: { start: 3, end: 3 + link.length, previous: link, source: commented } });
 	assert.equal(f.value, `ab ${commented} `);
-	await f.event(UPDATE_CITATION_EVENT, { detail: { start: 3, end: 3 + commented.length, previous: commented, source: null, spaceBefore: true, spaceAfter: true } });
+	await f.event(UPDATE_CITATION_EVENT, {
+		detail: { start: 3, end: 3 + commented.length, previous: commented, source: null, spaceBefore: true, spaceAfter: true },
+	});
 	assert.equal(f.value, "ab");
 	await f.event("keydown", { key: "z", metaKey: true });
 	assert.equal(f.value, `ab ${commented} `);

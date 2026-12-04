@@ -21,7 +21,10 @@ const showImageInput = Type.Object({
 	caption: Type.Optional(Type.String({ description: "One short line shown under the image" })),
 });
 
-export function createShowImageTool(ctx: { chatId: string; chatStore: Pick<ChatStore, "saveImageSnapshot"> }): AgentTool<typeof showImageInput> {
+export function createShowImageTool(ctx: {
+	chatId: string;
+	chatStore: Pick<ChatStore, "saveImageSnapshot">;
+}): AgentTool<typeof showImageInput> {
 	return {
 		name: "show_image",
 		label: "show_image",

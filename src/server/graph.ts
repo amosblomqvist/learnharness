@@ -5,10 +5,7 @@ import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { graphSnapshot } from "../core/graph.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";
-import {
-	deleteNodeTraces,
-	type NodeDeletionStats,
-} from "../core/graph-deletion.ts";
+import { deleteNodeTraces, type NodeDeletionStats } from "../core/graph-deletion.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { callCost } from "./pricing.ts";
@@ -21,7 +18,9 @@ import { callCost } from "./pricing.ts";
  */
 export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
-	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
+	const names = Object.fromEntries(
+		Object.entries(organization.placements).flatMap(([id, p]) => (p.name === undefined ? [] : [[id, p.name]])),
+	);
 	return graphSnapshot(stores, names);
 }
 
@@ -32,14 +31,10 @@ export function graphView(): GraphSnapshot {
  *  dollars are inferred by the pure core fold (core/cost-summary.ts +
  *  prices.ts) — nothing here stores or caches money. */
 export function graphCosts(): GraphCostSummary {
-	const chats = stores.chatStore
-		.listChats()
-		.flatMap((summary) => {
-			const record = stores.chatStore.getChat(summary.id);
-			return record?.extractions?.length
-				? [{ title: record.title ?? summary.id, extractions: record.extractions }]
-				: [];
-		});
+	const chats = stores.chatStore.listChats().flatMap((summary) => {
+		const record = stores.chatStore.getChat(summary.id);
+		return record?.extractions?.length ? [{ title: record.title ?? summary.id, extractions: record.extractions }] : [];
+	});
 	const sources = stores.graphStore
 		.readSources()
 		.filter((s) => s.extractions?.length)
@@ -56,13 +51,7 @@ export function graphCosts(): GraphCostSummary {
  *  must refetch — the "graph changed underneath me" signal. */
 export function graphRevision(): number {
 	let revision = 0;
-	for (const file of [
-		LEDGER_FILES.nodes,
-		LEDGER_FILES.chains,
-		LEDGER_FILES.sessions,
-		LEDGER_FILES.coverage,
-		POSITIONS_FILE,
-	]) {
+	for (const file of [LEDGER_FILES.nodes, LEDGER_FILES.chains, LEDGER_FILES.sessions, LEDGER_FILES.coverage, POSITIONS_FILE]) {
 		try {
 			revision = Math.max(revision, fs.statSync(file).mtimeMs);
 		} catch {
@@ -120,4 +109,3 @@ export function deleteGraphNode(nodeId: string): NodeDeleteOutcome {
 	}
 	return { ok: true, stats, graphRevision: graphRevision() };
 }
-

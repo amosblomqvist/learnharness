@@ -64,10 +64,7 @@ function parseEndpoint(text: string): Endpoint | null {
 	if (!m || !m[1]) return null;
 	let label = (m[2] ?? m[3] ?? m[4] ?? "").trim();
 	// `id["title"]` is idiomatic mermaid — don't keep the quote pair in the title.
-	if (
-		label.length >= 2 &&
-		((label.startsWith('"') && label.endsWith('"')) || (label.startsWith("'") && label.endsWith("'")))
-	) {
+	if (label.length >= 2 && ((label.startsWith('"') && label.endsWith('"')) || (label.startsWith("'") && label.endsWith("'")))) {
 		label = label.slice(1, -1).trim();
 	}
 	return { id: m[1], label };

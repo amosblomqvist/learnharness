@@ -6,10 +6,7 @@ import type { LhMessage } from "./native-messages.ts";
  * must exclude assistant slots that have not received message_end.
  * Reasoning is already inside output; totalTokens is deliberately not used.
  */
-export function measuredContextTokens(
-	messages: readonly LhMessage[],
-	incompleteIds: ReadonlySet<string> = new Set(),
-): number | null {
+export function measuredContextTokens(messages: readonly LhMessage[], incompleteIds: ReadonlySet<string> = new Set()): number | null {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i]!;
 		if (message.role === "custom" && message.customType === "compaction") return null;

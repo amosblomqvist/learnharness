@@ -154,12 +154,7 @@ export interface GraphStore {
 	 *  original); absent keys leave their ledger untouched. The pure
 	 *  computation is core/graph-deletion.ts — the store only makes the
 	 *  replacement atomic. */
-	rewriteLedgers(next: {
-		nodes?: GraphNode[];
-		chains?: GraphChain[];
-		coverage?: CoverageEntry[];
-		checkpoints?: SessionCheckpoint[];
-	}): void;
+	rewriteLedgers(next: { nodes?: GraphNode[]; chains?: GraphChain[]; coverage?: CoverageEntry[]; checkpoints?: SessionCheckpoint[] }): void;
 }
 
 /** Separate from graph ledgers and source identity, for future shared views. */
@@ -282,4 +277,3 @@ export interface AuthStore {
 	/** Remove one VAR if present (absent = no-op, still a silent success). */
 	deleteAuthVar(name: string): void;
 }
-

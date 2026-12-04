@@ -12,8 +12,16 @@ import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 
 const selector = { text: "Continuity preserves limits.", start: 0, end: 27, prefix: "", suffix: "" };
 const link = serializeCitation({ ...selector, version: 1, chatId: "chat", messageId: "lesson", comment: "Why?" });
-const answer: QuestionAnswerData = { kind: "quiz", questionText: "Which?", dontKnow: false, answers: [], answeredAt: "2026-11-05T00:00:00Z",
-	text: link, thinking: link, readingThinking: link };
+const answer: QuestionAnswerData = {
+	kind: "quiz",
+	questionText: "Which?",
+	dontKnow: false,
+	answers: [],
+	answeredAt: "2026-11-05T00:00:00Z",
+	text: link,
+	thinking: link,
+	readingThinking: link,
+};
 
 describe("Cite in learner thinking fields", () => {
 	it("keeps the stored answer raw, but expands each learner-authored model field before JSON encoding", () => {
@@ -44,7 +52,13 @@ describe("Cite in learner thinking fields", () => {
 			const detail = (event as CustomEvent<InsertCitationDetail>).detail;
 			detail.onInserted?.({ start: 0, end: detail.link.length, spaceBefore: false, spaceAfter: false });
 		});
-		const action = createCiteAction({ chatId: "chat", composer: () => input, openEditor: (value) => { target = value; } });
+		const action = createCiteAction({
+			chatId: "chat",
+			composer: () => input,
+			openEditor: (value) => {
+				target = value;
+			},
+		});
 		const capture = { messageId: "lesson", selector, range: document.createRange() };
 		assert.equal(action.visible(capture), true);
 		assert.equal(action.onSelect(capture), true);
@@ -54,7 +68,7 @@ describe("Cite in learner thinking fields", () => {
 	it("hands the raw citation link to the shared chip-input engine in reading thinking", () => {
 		const markup = renderToStaticMarkup(<ReadingThinkingField value={link} revision={0} onChange={() => {}} claim={false} />);
 		const doc = parseHTML(`<html><body>${markup}</body></html>`).document;
-		const input = doc.querySelector('[data-file-path-input]')!;
+		const input = doc.querySelector("[data-file-path-input]")!;
 		assert.match(input.textContent!, /Tutor quote/);
 		assert.doesNotMatch(input.textContent!, /Continuity preserves limits/);
 		// PathInput materializes atomic DOM chips on mount, not during SSR.

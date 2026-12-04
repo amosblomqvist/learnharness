@@ -81,10 +81,7 @@ export function Home({
 	// composer is its OWN textarea, not the shared Composer component,
 	// so the chain is the ref itself (the smoke caught a selector that
 	// matched nothing here).
-	const cycleTopicField = useCallback(
-		(): readonly HTMLElement[] => (topicInputRef.current ? [topicInputRef.current] : []),
-		[],
-	);
+	const cycleTopicField = useCallback((): readonly HTMLElement[] => (topicInputRef.current ? [topicInputRef.current] : []), []);
 	useFieldCycle(cycleTopicField);
 	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
@@ -153,11 +150,15 @@ export function Home({
 			// graph-context marker as message[0] (a separate custom message
 			// before the learner's first user message, propositions + the
 			// chains among them); the prompt stays the learner's own words.
-			const target = await starterRef.current.start({
-				title: t,
-				...(mode === "practice" ? { kind: "practice" } : {}),
-				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong));
+			const target = await starterRef.current.start(
+				{
+					title: t,
+					...(mode === "practice" ? { kind: "practice" } : {}),
+					...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
+				},
+				fetch,
+				JSON.stringify(catalog?.slots.strong),
+			);
 			router.push(target);
 		} catch {
 			startingRef.current = false;
@@ -187,145 +188,153 @@ export function Home({
 			    chrome's survivors; data, extraction, and the pick flow are
 			    untouched, and the chain table stays behind its button. */}
 			<div ref={bodyRef} className="absolute inset-0">
-			<main className="absolute inset-0">
-				{rendering ? (
-					<GraphView
-						folderFilterSlot={folderFilterSlot}
-						chainSelectOpen={chainSelectOpen}
-						practiceSelection={pickedIds}
-						onPracticeSelectionChange={setPracticeProps}
-						onChainSelectClose={() => setChainSelectOpen(false)}
-					/>
-				) : (
-					<MinimalHome
-						chainSelectOpen={chainSelectOpen}
-						practiceSelection={pickedIds}
-						onPracticeSelectionChange={setPracticeProps}
-						onChainSelectClose={() => setChainSelectOpen(false)}
-					/>
-				)}
-			</main>
+				<main className="absolute inset-0">
+					{rendering ? (
+						<GraphView
+							folderFilterSlot={folderFilterSlot}
+							chainSelectOpen={chainSelectOpen}
+							practiceSelection={pickedIds}
+							onPracticeSelectionChange={setPracticeProps}
+							onChainSelectClose={() => setChainSelectOpen(false)}
+						/>
+					) : (
+						<MinimalHome
+							chainSelectOpen={chainSelectOpen}
+							practiceSelection={pickedIds}
+							onPracticeSelectionChange={setPracticeProps}
+							onChainSelectClose={() => setChainSelectOpen(false)}
+						/>
+					)}
+				</main>
 
-
-			{/* New session — same floating blob as the chat composer, docked
+				{/* New session — same floating blob as the chat composer, docked
 			    OVER the graph (no gradient: the graph runs clean under it to the
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
 			    px-4) so nothing shifts when a session starts (owner). */}
-			<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
-				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
-					{/* The pick bar (owner vision, 2026-10-04): the chain
+				<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
+					<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
+						{/* The pick bar (owner vision, 2026-10-04): the chain
 					    table's selection is PERSISTENT — picked
 					    propositions show here as a count + Clear in EITHER
 					    mode (it survives mode switches; only a practice
 					    send consumes it). Practice mode with nothing picked
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
-					<ComposerActions
-						picker={(practiceProps.length > 0 || mode === "practice") && (
-							<NodePickerControl
-								count={practiceProps.length}
-								onOpen={() => setChainSelectOpen(true)}
-								onClear={() => setPracticeProps([])}
-							/>
-						)}
-						setup={zeroKeys ? (
-							<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
-						) : (
-							!configured && (
-								<button
-									type="button"
-									data-testid="setup-cta"
-									onClick={() => setSetupOpen(true)}
-									className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
-								>
-									Set up your models
-								</button>
-							)
-						)}
-					/>
-					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
-					<form
-						data-attachment-composer=""
-						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
-					onSubmit={(e) => {
-						e.preventDefault();
-						void start();
-					}}
-				>
-					<PathInput
-						ref={topicInputRef}
-						value={topic}
-						onValueChange={(value) => {
-							topicRef.current = value;
-							setTopic(value);
-						}}
-						defaultDropTarget
-						onKeyDown={(e) => {
-							if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-							// Esc ends dictation (the dictate decisions: click-again or
-							// Esc) — stopPropagation claims it (keyboard wave A) so
-							// the window chain doesn't also abort a turn.
-							if (e.key === "Escape" && dictation.active) {
-								controller?.claimEscape(e);
-								e.preventDefault();
-								e.stopPropagation();
-								dictation.cancel();
-								return;
+						<ComposerActions
+							picker={
+								(practiceProps.length > 0 || mode === "practice") && (
+									<NodePickerControl
+										count={practiceProps.length}
+										onOpen={() => setChainSelectOpen(true)}
+										onClear={() => setPracticeProps([])}
+									/>
+								)
 							}
-							if (e.key === "Enter" && !e.shiftKey) {
+							setup={
+								zeroKeys ? (
+									<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
+								) : (
+									!configured && (
+										<button
+											type="button"
+											data-testid="setup-cta"
+											onClick={() => setSetupOpen(true)}
+											className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+										>
+											Set up your models
+										</button>
+									)
+								)
+							}
+						/>
+						{startError && (
+							<p role="alert" className="mb-2 text-sm text-destructive">
+								{OPENING_PROMPT_FAILURE}
+							</p>
+						)}
+						<form
+							data-attachment-composer=""
+							className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
+							onSubmit={(e) => {
 								e.preventDefault();
 								void start();
-							}
-						}}
-						placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
-						autoFocus
-						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
-					/>
-					<AttachFilesButton editorRef={topicInputRef} />
-					{/* No tooltip on the start square — the ↵ glyph is the
+							}}
+						>
+							<PathInput
+								ref={topicInputRef}
+								value={topic}
+								onValueChange={(value) => {
+									topicRef.current = value;
+									setTopic(value);
+								}}
+								defaultDropTarget
+								onKeyDown={(e) => {
+									if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
+									// Esc ends dictation (the dictate decisions: click-again or
+									// Esc) — stopPropagation claims it (keyboard wave A) so
+									// the window chain doesn't also abort a turn.
+									if (e.key === "Escape" && dictation.active) {
+										controller?.claimEscape(e);
+										e.preventDefault();
+										e.stopPropagation();
+										dictation.cancel();
+										return;
+									}
+									if (e.key === "Enter" && !e.shiftKey) {
+										e.preventDefault();
+										void start();
+									}
+								}}
+								placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+								autoFocus
+								className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+							/>
+							<AttachFilesButton editorRef={topicInputRef} />
+							{/* No tooltip on the start square — the ↵ glyph is the
 					    affordance (owner, subtlety round 2026-09-25). */}
-					<button
-						type="submit"
-						aria-label="Start session"
-						disabled={(!topic.trim() && !dictation.active) || busy}
-						className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
-					>
-						<CornerDownLeftIcon className="size-5" />
-					</button>
-					</form>
-					{/* Same as the chat view's under-composer stats bar (owner) — no
+							<button
+								type="submit"
+								aria-label="Start session"
+								disabled={(!topic.trim() && !dictation.active) || busy}
+								className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
+							>
+								<CornerDownLeftIcon className="size-5" />
+							</button>
+						</form>
+						{/* Same as the chat view's under-composer stats bar (owner) — no
 					    session yet, so the LEFT side renders nothing (wave 7 sweep)
 					    while the RIGHT keeps the strong-slot control (fix wave: the
 					    pills write /api/settings/models). */}
-					<StatsBar
-						dictationSlot={<DictationBar dictation={dictation} />}
-						turns={[] as TurnUsage[]}
-						leadingSlot={
-							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
-								{(["teach", "practice"] as const).map((m) => (
-									<button
-										key={m}
-										type="button"
-										data-testid={`home-mode-${m}`}
-										onClick={() => setMode(m)}
-										className={
-											"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
-											(mode === m
-												? "bg-accent text-foreground"
-												: "text-muted-foreground hover:text-foreground")
-										}
-									>
-										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}
-										{m === "teach" ? "Teach" : "Practice"}
-									</button>
-								))}
-							</div>
-						}
-					/>
+						<StatsBar
+							dictationSlot={<DictationBar dictation={dictation} />}
+							turns={[] as TurnUsage[]}
+							leadingSlot={
+								<div
+									className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5"
+									data-testid="home-mode-switch"
+								>
+									{(["teach", "practice"] as const).map((m) => (
+										<button
+											key={m}
+											type="button"
+											data-testid={`home-mode-${m}`}
+											onClick={() => setMode(m)}
+											className={
+												"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
+												(mode === m ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")
+											}
+										>
+											{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}
+											{m === "teach" ? "Teach" : "Practice"}
+										</button>
+									))}
+								</div>
+							}
+						/>
+					</div>
 				</div>
-			</div>
 
-			<SurfaceRegion target={surfaceTarget} />
+				<SurfaceRegion target={surfaceTarget} />
 			</div>
 			{/* Floating host chrome stays outside page-content coverage, after
 			    the region at the same owned-surface rank. The drag mask remains
@@ -353,7 +362,7 @@ export function Home({
 					setSetupOpen(false);
 					// Save only saves: the draft waits in the composer.
 				}}
-				/>
+			/>
 		</div>
 	);
 }

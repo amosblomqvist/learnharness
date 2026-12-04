@@ -25,7 +25,8 @@ const dom = parseHTML("<html><head><style></style></head><body></body></html>");
 describe("findSessionTextMatches — literal, case-insensitive, regex-inert", () => {
 	it("finds every literal occurrence, any case — substrings included", () => {
 		assert.deepEqual(findSessionTextMatches("Cat and CAT", "cat"), [
-			{ start: 0, end: 3 }, { start: 8, end: 11 },
+			{ start: 0, end: 3 },
+			{ start: 8, end: 11 },
 		]);
 		assert.deepEqual(findSessionTextMatches("scat", "cat"), [{ start: 1, end: 4 }]);
 	});
@@ -135,10 +136,10 @@ describe("sessionFindHasForegroundLayer — the one-Esc law", () => {
 
 	it("a surfaced menu/dialog/cheat sheet outranks the Find bar", () => {
 		for (const html of [
-			'<div data-lh-menu></div>',
+			"<div data-lh-menu></div>",
 			'<div data-testid="cheat-sheet"></div>',
 			'<div role="dialog"></div>',
-			'<div data-radix-popper-content-wrapper></div>',
+			"<div data-radix-popper-content-wrapper></div>",
 		]) {
 			mount(html);
 			assert.equal(sessionFindHasForegroundLayer(document), true, html);

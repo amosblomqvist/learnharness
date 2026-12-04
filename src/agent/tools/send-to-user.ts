@@ -13,11 +13,7 @@ export function needsSendToUser(model: { provider: string; id: string }): boolea
 
 /** One availability rule for the tool and its teacher-only delivery guard.
  * Practice uses ordinary final prose; explicit registries remain caller-owned. */
-export function sendToUserApplies(
-	kind: string,
-	model: { provider: string; id: string },
-	toolsOverridden: boolean,
-): boolean {
+export function sendToUserApplies(kind: string, model: { provider: string; id: string }, toolsOverridden: boolean): boolean {
 	return (kind === "prober" || kind === "teacher") && !toolsOverridden && needsSendToUser(model);
 }
 

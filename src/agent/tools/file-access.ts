@@ -19,14 +19,24 @@ export interface ResolvedFileAccessPolicy {
 const OPEN_POLICY: FileAccessPolicy = { restricted: false, folders: [] };
 let currentPolicy: () => FileAccessPolicy = () => OPEN_POLICY;
 
-export function setFileAccessPolicy(provider: () => FileAccessPolicy): void { currentPolicy = provider; }
+export function setFileAccessPolicy(provider: () => FileAccessPolicy): void {
+	currentPolicy = provider;
+}
 
 export function fileAccessPolicy(): FileAccessPolicy {
 	let policy: FileAccessPolicy;
-	try { policy = currentPolicy(); }
-	catch { throw new Error("File-access configuration error: preferences cannot be read. Repair File access in Settings → Agent → Tools."); }
+	try {
+		policy = currentPolicy();
+	} catch {
+		throw new Error("File-access configuration error: preferences cannot be read. Repair File access in Settings → Agent → Tools.");
+	}
 	if (policy?.error) throw new Error(policy.error);
-	if (!policy || typeof policy.restricted !== "boolean" || !Array.isArray(policy.folders) || policy.folders.some((folder) => typeof folder !== "string" || !path.isAbsolute(folder) || folder.includes("\0"))) {
+	if (
+		!policy ||
+		typeof policy.restricted !== "boolean" ||
+		!Array.isArray(policy.folders) ||
+		policy.folders.some((folder) => typeof folder !== "string" || !path.isAbsolute(folder) || folder.includes("\0"))
+	) {
 		throw new Error("File-access configuration error: invalid policy. Repair File access in Settings → Agent → Tools.");
 	}
 	return policy;
@@ -51,7 +61,10 @@ export function comparisonPath(absolute: string): string {
 export function isWithin(absolute: string, root: string, ignoreCase = false): boolean {
 	let child = comparisonPath(absolute);
 	let parent = comparisonPath(root);
-	if (ignoreCase) { child = child.toLowerCase(); parent = parent.toLowerCase(); }
+	if (ignoreCase) {
+		child = child.toLowerCase();
+		parent = parent.toLowerCase();
+	}
 	const rel = path.relative(parent, child);
 	return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
@@ -59,8 +72,9 @@ export function isWithin(absolute: string, root: string, ignoreCase = false): bo
 /** The accepted strict canonical resolver, including missing descendants.
  * Loops/permissions must not turn a source into an unchecked lexical path. */
 export function realSourcePath(absolute: string): string {
-	try { return fs.realpathSync.native(/* turbopackIgnore: true */ absolute); }
-	catch (error) {
+	try {
+		return fs.realpathSync.native(/* turbopackIgnore: true */ absolute);
+	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code;
 		if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
 		const parent = path.dirname(absolute);
@@ -83,7 +97,9 @@ export function resolvePolicy(policy: FileAccessPolicy = fileAccessPolicy()): Re
 			if (folders.some((root) => isWithin(real, root))) continue;
 			for (let i = folders.length - 1; i >= 0; i--) if (isWithin(folders[i]!, real)) folders.splice(i, 1);
 			folders.push(real);
-		} catch { unavailable.push(`Unavailable allowed folder: ${folder}`); }
+		} catch {
+			unavailable.push(`Unavailable allowed folder: ${folder}`);
+		}
 	}
 	return { restricted: true, folders, unavailable };
 }
@@ -96,7 +112,7 @@ export function guardSourcePath(absolute: string, policy: ResolvedFileAccessPoli
 	if (policy.restricted && !policy.folders.some((folder) => isWithin(real, folder))) {
 		throw new Error(
 			`Access denied: ${absolute} is outside the allowed folders, or no allowed folders are available. ` +
-			"Use ls without a path to list allowed folders, or ask the learner to adjust File access in Settings → Agent → Tools.",
+				"Use ls without a path to list allowed folders, or ask the learner to adjust File access in Settings → Agent → Tools.",
 		);
 	}
 	return real;

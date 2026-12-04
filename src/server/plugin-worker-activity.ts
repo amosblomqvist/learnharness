@@ -15,10 +15,12 @@ interface Activation {
 	cancel(taskId: string): void;
 	cleanup(): void;
 }
-interface ActivityGlobal { __lhPluginWorkerActivity?: Map<string, Activation> }
+interface ActivityGlobal {
+	__lhPluginWorkerActivity?: Map<string, Activation>;
+}
 function registry(): Map<string, Activation> {
 	const global = globalThis as typeof globalThis & ActivityGlobal;
-	return global.__lhPluginWorkerActivity ??= new Map();
+	return (global.__lhPluginWorkerActivity ??= new Map());
 }
 
 /** One registration per activation. Old signals/callbacks cannot erase a replacement. */
@@ -35,21 +37,27 @@ export function registerPluginWorkerActivity(deps: {
 		deps.signal.removeEventListener("abort", cleanup);
 		if (entries.get(deps.pluginId) !== activation) return;
 		entries.delete(deps.pluginId);
-		if (activation.rows.size) { activation.rows.clear(); emit("activity-changed", {}); }
+		if (activation.rows.size) {
+			activation.rows.clear();
+			emit("activity-changed", {});
+		}
 	}
 	if (!deps.signal.aborted) {
 		entries.set(deps.pluginId, activation);
 		deps.signal.addEventListener("abort", cleanup, { once: true });
 	}
-	return metadata => {
+	return (metadata) => {
 		if (deps.signal.aborted || entries.get(deps.pluginId) !== activation) return;
 		if (metadata.status !== "queued" && metadata.status !== "running") {
 			if (activation.rows.delete(metadata.id)) emit("activity-changed", {});
 			return;
 		}
 		const row: PluginWorkerActivity = {
-			...structuredClone(metadata), status: metadata.status, id: `${deps.pluginId}:${metadata.id}`,
-			taskId: metadata.id, pluginId: deps.pluginId,
+			...structuredClone(metadata),
+			status: metadata.status,
+			id: `${deps.pluginId}:${metadata.id}`,
+			taskId: metadata.id,
+			pluginId: deps.pluginId,
 			title: `${deps.pluginName} · ${metadata.definitionId}`,
 		};
 		activation.rows.set(metadata.id, row);
@@ -59,7 +67,7 @@ export function registerPluginWorkerActivity(deps: {
 
 /** Read-only projection across active services; no filesystem or task subscriptions. */
 export function pluginWorkerActivities(): PluginWorkerActivity[] {
-	return [...registry().values()].flatMap(activation => [...activation.rows.values()].map(row => structuredClone(row)));
+	return [...registry().values()].flatMap((activation) => [...activation.rows.values()].map((row) => structuredClone(row)));
 }
 
 /** Only the currently active service may receive END. Storage/cancellation errors propagate. */

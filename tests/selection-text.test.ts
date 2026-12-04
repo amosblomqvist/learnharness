@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
-import {
-	chunkPoint, rawRangeFor, readSourceText, selectorFromBoundaries, sourceElements,
-} from "../components/selection-text.ts";
+import { chunkPoint, rawRangeFor, readSourceText, selectorFromBoundaries, sourceElements } from "../components/selection-text.ts";
 
 function viewport(html: string) {
 	const { document } = parseHTML(`<html><body><div id="v">${html}</div></body></html>`);
@@ -24,7 +22,9 @@ describe("readSourceText", () => {
 	});
 
 	it("reads KaTeX as its TeX source, display math with double dollars", () => {
-		const v = viewport(`<div data-source-message-id="m"><p>so <span class="katex"><span class="katex-mathml"><math><semantics><mrow/><annotation encoding="application/x-tex">x^2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">x2</span></span> grows</p><span class="katex-display"><span class="katex"><annotation encoding="application/x-tex">\\int f</annotation></span></span></div>`);
+		const v = viewport(
+			`<div data-source-message-id="m"><p>so <span class="katex"><span class="katex-mathml"><math><semantics><mrow/><annotation encoding="application/x-tex">x^2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">x2</span></span> grows</p><span class="katex-display"><span class="katex"><annotation encoding="application/x-tex">\\int f</annotation></span></span></div>`,
+		);
 		const { text, chunks } = readSourceText(sourceElements(v, "m"));
 		assert.equal(text, "so $x^2$ grows\n$$\\int f$$");
 		assert.equal(chunks.filter((c) => c.atomic).length, 2);
@@ -53,7 +53,9 @@ describe("selectorFromBoundaries", () => {
 	});
 
 	it("widens a boundary inside a formula to the whole formula", () => {
-		const v = viewport(`<div data-source-message-id="m"><p>so <span class="katex" data-tex="x^2"><span class="katex-html" aria-hidden="true">x2</span></span> grows</p></div>`);
+		const v = viewport(
+			`<div data-source-message-id="m"><p>so <span class="katex" data-tex="x^2"><span class="katex-html" aria-hidden="true">x2</span></span> grows</p></div>`,
+		);
 		const { text, chunks } = readSourceText(sourceElements(v, "m"));
 		const so = chunks[0]!;
 		const inner = v.querySelector(".katex-html")!.firstChild!;

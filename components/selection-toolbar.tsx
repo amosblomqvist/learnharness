@@ -8,8 +8,11 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { captureSelection, type CapturedSelection } from "./selection-text";
 import {
-	isSelectionRectVisible, observeSelectionActions, resolveSelectionActionPosition,
-	type RectLike, type SelectionActionPoint,
+	isSelectionRectVisible,
+	observeSelectionActions,
+	resolveSelectionActionPosition,
+	type RectLike,
+	type SelectionActionPoint,
 } from "./selection-actions";
 
 /** One button on the toolbar. Cite is the first; side questions adds more. */
@@ -31,34 +34,42 @@ export function runSelectionAction(action: SelectionAction, capture: CapturedSel
 	return action.onSelect(capture);
 }
 
-export function SelectionToolbarButtons({ capture, actions, onDone }: {
+export function SelectionToolbarButtons({
+	capture,
+	actions,
+	onDone,
+}: {
 	capture: CapturedSelection;
 	actions: readonly SelectionAction[];
 	onDone: () => void;
 }) {
 	return (
 		<>
-			{actions.filter((action) => action.visible(capture)).map((action) => {
-				const disabled = action.disabledLabel?.(capture) ?? null;
-				const Icon = action.icon;
-				return (
-					<Button
-						key={action.id}
-						type="button"
-						size="xs"
-						variant="outline"
-						disabled={disabled !== null}
-						aria-label={disabled ?? action.ariaLabel}
-						className="bg-popover shadow-md dark:bg-popover dark:hover:bg-accent"
-						// Keep the learner's selection alive through the click.
-						onPointerDown={(event) => event.preventDefault()}
-						onClick={() => { if (runSelectionAction(action, capture)) onDone(); }}
-					>
-						<Icon aria-hidden="true" className="size-3.5" />
-						{disabled ?? action.label}
-					</Button>
-				);
-			})}
+			{actions
+				.filter((action) => action.visible(capture))
+				.map((action) => {
+					const disabled = action.disabledLabel?.(capture) ?? null;
+					const Icon = action.icon;
+					return (
+						<Button
+							key={action.id}
+							type="button"
+							size="xs"
+							variant="outline"
+							disabled={disabled !== null}
+							aria-label={disabled ?? action.ariaLabel}
+							className="bg-popover shadow-md dark:bg-popover dark:hover:bg-accent"
+							// Keep the learner's selection alive through the click.
+							onPointerDown={(event) => event.preventDefault()}
+							onClick={() => {
+								if (runSelectionAction(action, capture)) onDone();
+							}}
+						>
+							<Icon aria-hidden="true" className="size-3.5" />
+							{disabled ?? action.label}
+						</Button>
+					);
+				})}
 		</>
 	);
 }
@@ -124,16 +135,30 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 		if (!viewport) return;
 		const clear = () => setState(null);
 		const eligible = () => isInteractionScopeEligible(viewport, controller);
-		const unsubscribe = controller?.subscribe(() => { if (!eligible()) clear(); });
+		const unsubscribe = controller?.subscribe(() => {
+			if (!eligible()) clear();
+		});
 		const update = (pointer: SelectionActionPoint | null) => {
-			if (!eligible()) { clear(); return; }
+			if (!eligible()) {
+				clear();
+				return;
+			}
 			const capture = captureSelection(viewport, window.getSelection());
-			if (!capture || !actionsRef.current.some((action) => action.visible(capture))) { clear(); return; }
+			if (!capture || !actionsRef.current.some((action) => action.visible(capture))) {
+				clear();
+				return;
+			}
 			const viewportRect = viewport.getBoundingClientRect();
-			if (!isSelectionRectVisible(capture.range.getBoundingClientRect(), [viewportRect]) || !selectionVisible(capture.range, viewport)) { clear(); return; }
+			if (!isSelectionRectVisible(capture.range.getBoundingClientRect(), [viewportRect]) || !selectionVisible(capture.range, viewport)) {
+				clear();
+				return;
+			}
 			const lines = Array.from(capture.range.getClientRects());
-			const onText = pointer !== null && lines.some((line) =>
-				pointer.x >= line.left - 8 && pointer.x <= line.right + 8 && pointer.y >= line.top - 8 && pointer.y <= line.bottom + 8);
+			const onText =
+				pointer !== null &&
+				lines.some(
+					(line) => pointer.x >= line.left - 8 && pointer.x <= line.right + 8 && pointer.y >= line.top - 8 && pointer.y <= line.bottom + 8,
+				);
 			setState({
 				capture,
 				position: resolveSelectionActionPosition({
@@ -155,7 +180,16 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 		// Tab from the transcript reaches the toolbar first.
 		const focusToolbar = (event: KeyboardEvent) => {
 			const toolbar = toolbarRef.current;
-			if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.defaultPrevented) return;
+			if (
+				event.key !== "Tab" ||
+				event.shiftKey ||
+				event.altKey ||
+				event.ctrlKey ||
+				event.metaKey ||
+				event.isComposing ||
+				event.defaultPrevented
+			)
+				return;
 			if (!toolbar || !eligible() || toolbar.contains(event.target as Node)) return;
 			const first = toolbar.querySelector<HTMLButtonElement>("button:not([disabled])");
 			if (!first) return;
@@ -197,10 +231,14 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 				}
 			}}
 		>
-			<SelectionToolbarButtons capture={state.capture} actions={actions.map(action => ({
-				...action,
-				onSelect: capture => isInteractionScopeEligible(viewport, controller) && action.onSelect(capture),
-			}))} onDone={done} />
+			<SelectionToolbarButtons
+				capture={state.capture}
+				actions={actions.map((action) => ({
+					...action,
+					onSelect: (capture) => isInteractionScopeEligible(viewport, controller) && action.onSelect(capture),
+				}))}
+				onDone={done}
+			/>
 		</div>,
 		document.body,
 	);

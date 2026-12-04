@@ -40,7 +40,8 @@ const json = (body: unknown) => ({ method: "POST", headers: { "content-type": "a
 const put = (section: string, body: unknown) =>
 	putSection(new Request(`http://x/api/settings/${section}`, { ...json(body), method: "PUT" }), { params: Promise.resolve({ section }) });
 const post = (body: unknown) => postTheme(new Request("http://x/api/themes", json(body)));
-const del = (id: string) => deleteTheme(new Request(`http://x/api/themes/${id}`, { method: "DELETE" }), { params: Promise.resolve({ id }) });
+const del = (id: string) =>
+	deleteTheme(new Request(`http://x/api/themes/${id}`, { method: "DELETE" }), { params: Promise.resolve({ id }) });
 const list = async () => ((await (await getThemes()).json()) as { themes: Theme[] }).themes;
 
 /** The Settings section exactly as the app mounts it after a reload. */
@@ -65,9 +66,18 @@ const ayu = {
 	name: "My Ayu",
 	mode: "dark",
 	colors: {
-		background: "#0f1419", surface: "#14191f", border: "#253340", text: "#e6e1cf", textMuted: "#5c6773",
-		accent: "#ffb454", bold: "#ffb454", italic: "#95e6cb", code: "#e6b673",
-		error: "#f07178", success: "#aad94c", warning: "#ffb454",
+		background: "#0f1419",
+		surface: "#14191f",
+		border: "#253340",
+		text: "#e6e1cf",
+		textMuted: "#5c6773",
+		accent: "#ffb454",
+		bold: "#ffb454",
+		italic: "#95e6cb",
+		code: "#e6b673",
+		error: "#f07178",
+		success: "#aad94c",
+		warning: "#ffb454",
 	},
 };
 
@@ -104,7 +114,10 @@ describe("picking a preset recolors the app and keeps my overrides", () => {
 			const res = await put("appearance", { ...readSettingsRecord()!.appearance, proseFontSize: 20 });
 			assert.equal(res.status, 200);
 			assert.deepEqual(readSettingsRecord()!.appearance, {
-				theme: "default", background: "#123456", codeLigatures: true, proseFontSize: 20,
+				theme: "default",
+				background: "#123456",
+				codeLigatures: true,
+				proseFontSize: 20,
 			});
 			assert.equal((await put("appearance", { theme: "another-missing" })).status, 400, "new unknown selections still fail");
 		});
@@ -119,18 +132,22 @@ describe("picking a preset recolors the app and keeps my overrides", () => {
 });
 
 describe("importing a theme file makes it a selectable card; a bad file leaves no trace", () => {
-	it("server first paint reads only the selected custom file, not the whole catalog", async t => {
+	it("server first paint reads only the selected custom file, not the whole catalog", async (t) => {
 		await post(ayu);
 		await put("appearance", { theme: "my-ayu" });
-		t.mock.method(themeStore, "listThemes", () => { throw new Error("Must not enumerate for first paint"); });
+		t.mock.method(themeStore, "listThemes", () => {
+			throw new Error("Must not enumerate for first paint");
+		});
 		assert.equal(readThemeBoot().theme.id, "my-ayu");
 	});
 
-	it("storage failure cannot return import success, and invalid store ids fail loudly", async t => {
+	it("storage failure cannot return import success, and invalid store ids fail loudly", async (t) => {
 		for (const id of ["default", "../escape", "a-", "a".repeat(65)]) {
 			assert.throws(() => themeStore.writeTheme(id, mocha), /Invalid custom theme id/);
 		}
-		t.mock.method(themeStore, "writeTheme", () => { throw new Error("Synthetic disk failure"); });
+		t.mock.method(themeStore, "writeTheme", () => {
+			throw new Error("Synthetic disk failure");
+		});
 		await assert.rejects(post(ayu), /Synthetic disk failure/);
 		assert.equal(fs.existsSync(THEMES_DIR), false);
 	});
@@ -141,7 +158,10 @@ describe("importing a theme file makes it a selectable card; a bad file leaves n
 		assert.equal(theme.id, "my-ayu");
 		assert.ok(fs.existsSync(path.join(THEMES_DIR, "my-ayu.json")));
 		const themes = await list();
-		assert.deepEqual(themes.map((t) => t.id), [...BUILTIN_THEMES.map((t) => t.id), "my-ayu"]);
+		assert.deepEqual(
+			themes.map((t) => t.id),
+			[...BUILTIN_THEMES.map((t) => t.id), "my-ayu"],
+		);
 		assert.equal((await put("appearance", { theme: "my-ayu" })).status, 200);
 		assert.ok(pressed(renderSection(), "my-ayu"));
 	});
@@ -151,7 +171,7 @@ describe("importing a theme file makes it a selectable card; a bad file leaves n
 			for (let n = 0; n < 3; n++) {
 				const res = await post({ ...ayu, name });
 				assert.equal(res.status, 201);
-				const { theme } = await res.json() as { theme: Theme };
+				const { theme } = (await res.json()) as { theme: Theme };
 				assert.ok(theme.id.length <= 64);
 				assert.match(theme.id, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 				assert.ok(fs.existsSync(path.join(THEMES_DIR, `${theme.id}.json`)));
@@ -167,7 +187,10 @@ describe("importing a theme file makes it a selectable card; a bad file leaves n
 		assert.equal(res.status, 400);
 		assert.match(((await res.json()) as { error: string }).error, /colors\.error/);
 		assert.equal(fs.existsSync(THEMES_DIR) && fs.readdirSync(THEMES_DIR).length > 0, false);
-		assert.deepEqual((await list()).map((t) => t.id), BUILTIN_THEMES.map((t) => t.id));
+		assert.deepEqual(
+			(await list()).map((t) => t.id),
+			BUILTIN_THEMES.map((t) => t.id),
+		);
 	});
 
 	it("a name taken by a preset or an earlier import gets a numbered id", async () => {

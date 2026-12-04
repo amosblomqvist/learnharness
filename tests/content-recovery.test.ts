@@ -68,7 +68,8 @@ test("numeric percentages recover, including percentages inside text groups", ()
 		[math`$60\\%$`, math`$60\%$`],
 		[math`$50\\%+10\\%=60\\%$`, math`$50\%+10\%=60\%$`],
 		[math`$\text{ (50\\%)}$`, math`$\text{ (50\%)}$`],
-	] as const) assert.equal(repairMathForDisplay(source), expected);
+	] as const)
+		assert.equal(repairMathForDisplay(source), expected);
 });
 test("numeric row breaks followed by genuine comments are not percentage escapes", () => {
 	const source = "$60\\\\% explanation of this row\nx$";
@@ -120,8 +121,12 @@ test("escaped fenced code blocks recover with physical newlines and language tag
 	assert.equal(repairMathForDisplay(expectedPython), expectedPython);
 });
 test("recovery converges after one pass, including multiple debris characters", () => {
-	for (const source of ["$\forall x,\theta+\to$", math`First.\n\n$$\nJ=\\frac{1}{2}+60\\%\n$$`,
-		math`$\begin{pmatrix}a&b\\c&d\end{pmatrix}$`, "```text\n\\(\nabla\\)\n```", "$\nabla f$",
+	for (const source of [
+		"$\forall x,\theta+\to$",
+		math`First.\n\n$$\nJ=\\frac{1}{2}+60\\%\n$$`,
+		math`$\begin{pmatrix}a&b\\c&d\end{pmatrix}$`,
+		"```text\n\\(\nabla\\)\n```",
+		"$\nabla f$",
 	]) {
 		const once = repairMathForDisplay(source);
 		assert.equal(repairMathForDisplay(once), once);

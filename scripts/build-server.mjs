@@ -69,7 +69,8 @@ for (const secret of ["auth.json", ...subscriptionSecrets, ".env", ".env.local"]
 // not interpreted as build-time imports by webpack/Turbopack.
 copyTree(path.join(ROOT, "scripts", "plugin-loader.cjs"), path.join(STANDALONE, "scripts", "plugin-loader.cjs"));
 try {
-	const core = path.join(ROOT, "core-plugins"), packagedCore = path.join(STANDALONE, "core-plugins");
+	const core = path.join(ROOT, "core-plugins"),
+		packagedCore = path.join(STANDALONE, "core-plugins");
 	validateCorePackages(ROOT, core);
 	fs.rmSync(packagedCore, { recursive: true, force: true });
 	copyTree(core, packagedCore);
@@ -127,7 +128,9 @@ for (const link of externalLinks(path.join(STANDALONE, ".next", "node_modules"))
 	const parts = target.split(path.sep);
 	const topLevel = !path.isAbsolute(target) && parts[0] !== ".." && parts.length === (parts[0].startsWith("@") ? 2 : 1);
 	if (!topLevel) {
-		console.error(`[build-server] REFUSING: external module link ${path.relative(STANDALONE, link)} → node_modules/${target} is not a top-level package.`);
+		console.error(
+			`[build-server] REFUSING: external module link ${path.relative(STANDALONE, link)} → node_modules/${target} is not a top-level package.`,
+		);
 		console.error("             Installers that copy links as directories leave it unable to load its nested dependencies.");
 		console.error("             Make the package resolvable from the project root (e.g. a direct dependency).");
 		process.exit(1);

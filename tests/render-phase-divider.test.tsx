@@ -144,14 +144,16 @@ describe("planNodeCount (the seam message's tree)", () => {
 	});
 
 	it("skips streaming/failed parts (an empty or failed tree gives no count)", () => {
-		assert.equal(
-			planNodeCount({ parts: [{ type: "tool-plan_init", state: "input-streaming" }] }),
-			undefined,
-		);
+		assert.equal(planNodeCount({ parts: [{ type: "tool-plan_init", state: "input-streaming" }] }), undefined);
 		assert.equal(
 			planNodeCount({
 				parts: [
-					{ type: "tool-plan_init", state: "output-available", toolCallId: "p1", output: { ok: false, tree: { nodes: [], edges: [], currentNodeId: null, doneNodeIds: [], version: 0 } } },
+					{
+						type: "tool-plan_init",
+						state: "output-available",
+						toolCallId: "p1",
+						output: { ok: false, tree: { nodes: [], edges: [], currentNodeId: null, doneNodeIds: [], version: 0 } },
+					},
 				],
 			}),
 			undefined,

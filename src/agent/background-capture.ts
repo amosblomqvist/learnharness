@@ -47,12 +47,12 @@ export function backgroundCaptureEnabled(role: ModelRole): boolean {
 
 // Headers and credential fields are not part of behavioral inspection, including
 // when a provider nests HTTP options inside its payload. Never read auth/env keys.
-const PRIVATE_FIELD = /^(?:headers|authorization|proxyauthorization|apikey|accesstoken|refreshtoken|clientsecret|credentials|password|token)$/i;
+const PRIVATE_FIELD =
+	/^(?:headers|authorization|proxyauthorization|apikey|accesstoken|refreshtoken|clientsecret|credentials|password|token)$/i;
 function snapshot(value: unknown): unknown {
 	try {
-		const json = JSON.stringify(value, (key, item: unknown) =>
-			PRIVATE_FIELD.test(key.replace(/[-_]/g, "")) ? "[redacted]" : item);
-		return json === undefined ? null : JSON.parse(json) as unknown;
+		const json = JSON.stringify(value, (key, item: unknown) => (PRIVATE_FIELD.test(key.replace(/[-_]/g, "")) ? "[redacted]" : item));
+		return json === undefined ? null : (JSON.parse(json) as unknown);
 	} catch {
 		return { captureError: "Value could not be serialized." };
 	}
@@ -73,8 +73,14 @@ export function createBackgroundCapture(input: { role: ModelRole; runId: string;
 	const file = path.join(/* turbopackIgnore: true */ backgroundCaptureDir.current, `${safe(input.role)}-${safe(input.runId)}.json`);
 	const temporary = `${file}.tmp`;
 	const record: CaptureRecord = {
-		version: 1, ...input, startedAt: Date.now(), timings: [],
-		request: null, response: null, toolResults: [], error: null,
+		version: 1,
+		...input,
+		startedAt: Date.now(),
+		timings: [],
+		request: null,
+		response: null,
+		toolResults: [],
+		error: null,
 	};
 	let warned = false;
 	function write() {
@@ -83,7 +89,11 @@ export function createBackgroundCapture(input: { role: ModelRole; runId: string;
 			fs.writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
 			fs.renameSync(temporary, file);
 		} catch {
-			try { fs.unlinkSync(temporary); } catch { /* Nothing to remove. */ }
+			try {
+				fs.unlinkSync(temporary);
+			} catch {
+				/* Nothing to remove. */
+			}
 			if (!warned) {
 				warned = true;
 				console.warn("Background capture could not be saved; the worker will continue normally.");
@@ -95,7 +105,13 @@ export function createBackgroundCapture(input: { role: ModelRole; runId: string;
 		begin(model: CaptureModel, context: unknown, thinkingLevel?: string) {
 			const turn = record.timings.length + 1;
 			record.timings.push({ turn, startedAt: Date.now() });
-			record.request = { turn, model: modelIdentity(model), thinkingLevel: thinkingLevel ?? "off", format: "context", payload: snapshot(context) };
+			record.request = {
+				turn,
+				model: modelIdentity(model),
+				thinkingLevel: thinkingLevel ?? "off",
+				format: "context",
+				payload: snapshot(context),
+			};
 			// Never pair a new failed request with the previous turn's successful reply.
 			record.response = null;
 			record.toolResults = [];
@@ -111,7 +127,10 @@ export function createBackgroundCapture(input: { role: ModelRole; runId: string;
 		},
 		headers(status: number) {
 			const timing = record.timings.at(-1);
-			if (timing) { timing.headersReceivedAt = Date.now(); timing.responseStatus = status; }
+			if (timing) {
+				timing.headersReceivedAt = Date.now();
+				timing.responseStatus = status;
+			}
 			write();
 		},
 		reply(message: AssistantMessage) {
@@ -120,7 +139,10 @@ export function createBackgroundCapture(input: { role: ModelRole; runId: string;
 			const timing = record.timings.at(-1);
 			if (timing) timing.finishedAt = at;
 			if (message.stopReason === "error" || message.stopReason === "aborted") {
-				record.error = { name: message.stopReason === "aborted" ? "AbortError" : "Error", message: message.errorMessage ?? message.stopReason };
+				record.error = {
+					name: message.stopReason === "aborted" ? "AbortError" : "Error",
+					message: message.errorMessage ?? message.stopReason,
+				};
 			}
 			write();
 		},
@@ -142,7 +164,7 @@ export type BackgroundCapture = NonNullable<ReturnType<typeof createBackgroundCa
 // Next dev can instantiate callers/adapters in different route modules. Keep
 // their association process-wide, like the app's extraction/event registries.
 const captureGlobal = globalThis as typeof globalThis & { __lhBackgroundCaptureContext?: AsyncLocalStorage<BackgroundCapture> };
-const activeCapture = captureGlobal.__lhBackgroundCaptureContext ??= new AsyncLocalStorage<BackgroundCapture>();
+const activeCapture = (captureGlobal.__lhBackgroundCaptureContext ??= new AsyncLocalStorage<BackgroundCapture>());
 const preparedPayloadProviders = new Set(["chatgpt", ...NATIVE_SUBSCRIPTIONS.map((provider) => provider.logicalId)]);
 
 /** Observe an app adapter's FINAL prepared body, after caller replacement and
@@ -154,24 +176,29 @@ export function capturePreparedBackgroundPayload(payload: unknown, model: Captur
 
 /** Shared by the native Agent runner and the hand-written PDF/visual loops.
  * Caller callbacks retain their awaited replacement/exception semantics. */
-export function backgroundCaptureStream(streamFn: StreamFunction, capture: BackgroundCapture | undefined): StreamFunction<Api, SimpleStreamOptions> {
+export function backgroundCaptureStream(
+	streamFn: StreamFunction,
+	capture: BackgroundCapture | undefined,
+): StreamFunction<Api, SimpleStreamOptions> {
 	if (!capture) return streamFn;
 	return (model, context, options) => {
 		capture.begin(model, context, options?.reasoning);
-		return activeCapture.run(capture, () => streamFn(model, context, {
-			...options,
-			onPayload: async (raw, nativeModel) => {
-				const replacement = await options?.onPayload?.(raw, nativeModel);
-				// App subscription adapters still rewrite this payload. They call
-				// the final prepared-body observer themselves; until then retain
-				// the honestly labeled context (also on pre-dispatch failures).
-				if (!preparedPayloadProviders.has(model.provider)) capture.payload(replacement === undefined ? raw : replacement, nativeModel);
-				return replacement;
-			},
-			onResponse: async (response, nativeModel) => {
-				capture.headers(response.status);
-				await options?.onResponse?.(response, nativeModel);
-			},
-		}));
+		return activeCapture.run(capture, () =>
+			streamFn(model, context, {
+				...options,
+				onPayload: async (raw, nativeModel) => {
+					const replacement = await options?.onPayload?.(raw, nativeModel);
+					// App subscription adapters still rewrite this payload. They call
+					// the final prepared-body observer themselves; until then retain
+					// the honestly labeled context (also on pre-dispatch failures).
+					if (!preparedPayloadProviders.has(model.provider)) capture.payload(replacement === undefined ? raw : replacement, nativeModel);
+					return replacement;
+				},
+				onResponse: async (response, nativeModel) => {
+					capture.headers(response.status);
+					await options?.onResponse?.(response, nativeModel);
+				},
+			}),
+		);
 	};
 }

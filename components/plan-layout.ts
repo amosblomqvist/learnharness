@@ -161,11 +161,7 @@ export type PlanLayout = ReturnType<typeof blockLayout>;
  *  Each box hugs its measured, width-wrapped lines; dagre returns node
  *  CENTERS, we hand back top-lefts. Dangling edges are ignored defensively
  *  — a ghost endpoint would spawn an unmeasured node. */
-export function blockLayout(
-	nodes: readonly LayoutNode[],
-	edges: ReadonlyArray<{ from: string; to: string }>,
-	measure: LabelMeasure,
-) {
+export function blockLayout(nodes: readonly LayoutNode[], edges: ReadonlyArray<{ from: string; to: string }>, measure: LabelMeasure) {
 	const x = new Map<string, number>();
 	const y = new Map<string, number>();
 	const nodeH = new Map<string, number>();
@@ -176,7 +172,8 @@ export function blockLayout(
 	 *  border intersection on whatever SIDE the edge leaves/enters
 	 *  (round 11: the mermaid line drawing). Keyed `${from}->${to}`. */
 	const edgePts = new Map<string, Array<{ x: number; y: number }>>();
-	if (nodes.length === 0) return { x, y, nodeH, nodeW, lines, lineH, fontSize: measure.fontSize, edgePts, originX: 0, originY: 0, width: 0, height: 0 };
+	if (nodes.length === 0)
+		return { x, y, nodeH, nodeW, lines, lineH, fontSize: measure.fontSize, edgePts, originX: 0, originY: 0, width: 0, height: 0 };
 	const ids = new Set(nodes.map((n) => n.id));
 	const routed: Array<{ from: string; to: string }> = [];
 	const g = new graphlib.Graph({ compound: false, multigraph: true });
@@ -219,7 +216,11 @@ export function blockLayout(
 	}
 	for (const e of routed) {
 		const pts: Array<{ x: number; y: number }> | undefined = g.edge(graphId(e.from), graphId(e.to))?.points;
-		if (pts) edgePts.set(`${e.from}->${e.to}`, pts.map((pt) => ({ x: pt.x, y: pt.y })));
+		if (pts)
+			edgePts.set(
+				`${e.from}->${e.to}`,
+				pts.map((pt) => ({ x: pt.x, y: pt.y })),
+			);
 	}
 	// THE CANVAS MUST COVER THE ARROWS (owner, 2026-10-10): dagre's
 	// graph extent is the NODE bounding box — the edge curves drawn on
@@ -322,10 +323,7 @@ const edgeLine = line<{ x: number; y: number }>()
 
 /** The entry face's outward unit normal — whichever face of the target
  *  box dagre's border point sits on. Pure. */
-function faceNormal(
-	border: { x: number; y: number },
-	box: { x: number; y: number; w: number; h: number },
-): { x: number; y: number } {
+function faceNormal(border: { x: number; y: number }, box: { x: number; y: number; w: number; h: number }): { x: number; y: number } {
 	const d = { top: border.y - box.y, bottom: box.y + box.h - border.y, left: border.x - box.x, right: box.x + box.w - border.x };
 	const face = (Object.keys(d) as Array<keyof typeof d>).reduce((a, b) => (d[a] <= d[b] ? a : b));
 	switch (face) {
@@ -351,10 +349,7 @@ function faceNormal(
  *  the 40° cone edge instead of breaking the head's silhouette. Without
  *  a target box the unclamped geometry applies. Straight collinear
  *  routes render identically. Pure. */
-export function edgePathD(
-	points: Array<{ x: number; y: number }>,
-	target?: { x: number; y: number; w: number; h: number },
-): string {
+export function edgePathD(points: Array<{ x: number; y: number }>, target?: { x: number; y: number; w: number; h: number }): string {
 	const pts = points.map((p) => ({ ...p }));
 	if (pts.length >= 2) {
 		const last = pts[pts.length - 1]!;

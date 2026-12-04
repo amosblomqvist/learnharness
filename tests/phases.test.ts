@@ -21,11 +21,7 @@ function user(text: string): LhViewMessage {
 }
 
 /** An assistant message carrying a tool part in the given state. */
-function assistantTool(
-	name: string,
-	state: "input-available" | "output-available" | "output-error",
-	output?: unknown,
-): LhViewMessage {
+function assistantTool(name: string, state: "input-available" | "output-available" | "output-error", output?: unknown): LhViewMessage {
 	return {
 		id: `a_${name}_${state}_${Math.random().toString(36).slice(2, 6)}`,
 		role: "assistant",
@@ -49,10 +45,7 @@ test("phaseAt3: probe until a concluded probe_done; plan until the first nodeId-
 	const probe = phaseAt3([user("teach me calculus"), assistantQuiz({ question: "q", correctAnswer: "a" })]);
 	assert.equal(probe, "probe", "an UNTAGGED quiz alone never ends the probe (probe quizzes carry no nodeId)");
 
-	const concluded = phaseAt3([
-		user("teach me"),
-		assistantTool("probe_done", "output-available", DONE_ASSESSMENT),
-	]);
+	const concluded = phaseAt3([user("teach me"), assistantTool("probe_done", "output-available", DONE_ASSESSMENT)]);
 	assert.equal(concluded, "plan", "a concluded probe_done ends the probe (planning begins)");
 
 	const presented = phaseAt3([
@@ -184,11 +177,7 @@ test("phaseAt3Lh (native fold): probe→plan at the clean probe_done result; pla
 	assert.equal(phaseAt3Lh([call, done, untagged]), "plan", "an untagged quiz call never starts teaching");
 	assert.equal(phaseAt3Lh([call, done, tagged]), "teach", "the tagged quiz CALL is the seam");
 	assert.equal(phaseAt3Lh([tagged]), "probe", "the chain never skips (tag before probe_done)");
-	assert.equal(
-		phaseAt3Lh([call, toolResult("probe_done", true), tagged]),
-		"probe",
-		"an ERRORED probe_done concludes nothing",
-	);
+	assert.equal(phaseAt3Lh([call, toolResult("probe_done", true), tagged]), "probe", "an ERRORED probe_done concludes nothing");
 	// The two folds agree on the same settled transcript (the view projection
 	// of the tagged call carries its arguments as the part input).
 	assert.equal(

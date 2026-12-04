@@ -107,8 +107,16 @@ function solveWithFloors(q: ColumnSpec, a: ColumnSpec, qMin: number, aMin: numbe
 	if (!qs.length || !as.length) return null;
 	const qMemo = new Map<number, number>();
 	const aMemo = new Map<number, number>();
-	const qh = (i: number) => { let h = qMemo.get(i); if (h === undefined) qMemo.set(i, (h = q.height(qs[i]!))); return h; };
-	const ah = (j: number) => { let h = aMemo.get(j); if (h === undefined) aMemo.set(j, (h = a.height(as[j]!))); return h; };
+	const qh = (i: number) => {
+		let h = qMemo.get(i);
+		if (h === undefined) qMemo.set(i, (h = q.height(qs[i]!)));
+		return h;
+	};
+	const ah = (j: number) => {
+		let h = aMemo.get(j);
+		if (h === undefined) aMemo.set(j, (h = a.height(as[j]!)));
+		return h;
+	};
 	// The widest answer width the budget leaves beside question width i.
 	const aFor = (i: number) => firstTrue(0, as.length - 1, (j) => as[j]! > available - qs[i]! + 0.5) - 1;
 	// Question widths that leave room for at least the answer floor.
@@ -282,8 +290,14 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 	wrapper.setAttribute("data-question-layout-probe", "");
 	wrapper.setAttribute("inert", "");
 	Object.assign(wrapper.style, {
-		position: "absolute", left: "0", top: "0", width: "0", height: "0",
-		overflow: "hidden", visibility: "hidden", pointerEvents: "none",
+		position: "absolute",
+		left: "0",
+		top: "0",
+		width: "0",
+		height: "0",
+		overflow: "hidden",
+		visibility: "hidden",
+		pointerEvents: "none",
 		// Measurement reflows stay inside the probe.
 		contain: "strict",
 	});
@@ -402,14 +416,15 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 					? parseFloat(holder) * holderFs
 					: 0;
 			const inline = svg.style.maxWidth.endsWith("px") ? parseFloat(svg.style.maxWidth) : 0;
-			const natural = capped > 0 ? capped : inline > 0 ? inline : svg.viewBox?.baseVal?.width ?? 0;
+			const natural = capped > 0 ? capped : inline > 0 ? inline : (svg.viewBox?.baseVal?.width ?? 0);
 			if (natural > widest) widest = natural;
 		}
 		for (const img of live.querySelectorAll("img")) if (img.naturalWidth > widest) widest = img.naturalWidth;
 		if (!widest) return 0;
 		const cs = getComputedStyle(box);
-		return Math.ceil(widest + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
-			+ parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth));
+		return Math.ceil(
+			widest + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth),
+		);
 	};
 	const chPx = ch.getBoundingClientRect().width;
 
@@ -422,7 +437,9 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 			return [sQuestion.getBoundingClientRect().height, sAnswer.getBoundingClientRect().height];
 		},
 		/** Move the parts into the two-column boxes (after stacked measuring). */
-		toColumns() { arrange("columns"); },
+		toColumns() {
+			arrange("columns");
+		},
 		question: qBox,
 		answer: aBox,
 		chPx,
@@ -432,14 +449,16 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 		/** Column constraints for the two-column solver. */
 		column(box: HTMLElement, floor: number): ColumnSpec {
 			const cs = getComputedStyle(box);
-			const chrome = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
-				+ parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+			const chrome =
+				parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
 			const min = Math.max(floor, unbreakable(box, floor));
 			const preferredMin = Math.max(min, mediaNatural(box));
 			const max = Math.max(preferredMin, Math.ceil(chPx + chrome));
 			return { min, preferredMin, max, height: (w) => height(box, Math.round(w)) };
 		},
-		dispose() { wrapper.remove(); },
+		dispose() {
+			wrapper.remove();
+		},
 	};
 }
 
@@ -507,7 +526,11 @@ export function curveWidths(min: number, preferredMin: number, max: number): num
 	const widths = widthGrid(min, max);
 	const p = Math.ceil(preferredMin);
 	if (!widths.includes(p) && p > widths[0]! && p < widths.at(-1)!) {
-		widths.splice(widths.findIndex((w) => w > p), 0, p);
+		widths.splice(
+			widths.findIndex((w) => w > p),
+			0,
+			p,
+		);
 	}
 	return widths;
 }
@@ -551,18 +574,28 @@ export function measureQuestionContent(probe: Probe, options: Pick<MeasureOption
 /** Decide the layout for a budget from the measured numbers alone. */
 export function solveMeasured(m: QuestionMeasure, input: Pick<MeasureOptions, "available" | "base">): QuestionLayout {
 	const spec = (c: MeasuredColumn): ColumnSpec => ({
-		min: c.min, preferredMin: c.preferredMin, max: c.max, widths: c.widths, height: (w) => curveHeight(c, w),
+		min: c.min,
+		preferredMin: c.preferredMin,
+		max: c.max,
+		widths: c.widths,
+		height: (w) => curveHeight(c, w),
 	});
 	return solveQuestionLayout({
 		available: input.available,
 		base: input.base,
 		stackedNeed: m.stackedNeed,
-		...(m.columns ? { columns: { triggered: m.columns.triggered, question: spec(m.columns.question), answer: spec(m.columns.answer) } } : {}),
+		...(m.columns
+			? { columns: { triggered: m.columns.triggered, question: spec(m.columns.question), answer: spec(m.columns.answer) } }
+			: {}),
 	});
 }
 
 /** Measure the live parts once and decide. One probe per call; removed after. */
-export function measureQuestionLayout(parts: QuestionParts, options: MeasureOptions, host?: HTMLElement): { layout: QuestionLayout; measure: QuestionMeasure } {
+export function measureQuestionLayout(
+	parts: QuestionParts,
+	options: MeasureOptions,
+	host?: HTMLElement,
+): { layout: QuestionLayout; measure: QuestionMeasure } {
 	const probe = createQuestionProbe(parts, host);
 	try {
 		const measure = measureQuestionContent(probe, options);
@@ -584,8 +617,15 @@ export function createProbeHost(root: HTMLElement): HTMLElement {
 	host.setAttribute("inert", "");
 	host.setAttribute("data-question-layout-host", "");
 	Object.assign(host.style, {
-		position: "absolute", left: "0", top: "0", width: "0", height: "0",
-		overflow: "hidden", visibility: "hidden", pointerEvents: "none", contain: "strict",
+		position: "absolute",
+		left: "0",
+		top: "0",
+		width: "0",
+		height: "0",
+		overflow: "hidden",
+		visibility: "hidden",
+		pointerEvents: "none",
+		contain: "strict",
 	});
 	// First child: never the card's :last-child (cards key spacing off it).
 	root.prepend(host);
@@ -604,7 +644,8 @@ export function questionContentFingerprint(parts: Pick<QuestionParts, "question"
 	let text = options?.textContent?.length ?? 0;
 	if (options) {
 		for (const el of options.querySelectorAll(".katex, svg, img, code, table")) if (!el.closest(DRAFT_FIELD)) rich++;
-		for (const field of options.querySelectorAll(DRAFT_FIELD)) if (!field.parentElement?.closest(DRAFT_FIELD)) text -= field.textContent?.length ?? 0;
+		for (const field of options.querySelectorAll(DRAFT_FIELD))
+			if (!field.parentElement?.closest(DRAFT_FIELD)) text -= field.textContent?.length ?? 0;
 	}
 	return `${parts.question.querySelectorAll("*").length}|${rich}|${text}|${fontEpoch(parts.question.ownerDocument?.fonts)}`;
 }
@@ -647,7 +688,9 @@ export function onFontsLoaded(set: FontFaceSet | undefined, listener: () => void
 	const t = fontTracker(set);
 	if (!t) return () => {};
 	t.listeners.add(listener);
-	return () => { t.listeners.delete(listener); };
+	return () => {
+		t.listeners.delete(listener);
+	};
 }
 
 /** Rich content still settling: a diagram rendering (or its font-parity cap

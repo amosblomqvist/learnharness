@@ -63,10 +63,7 @@ describe("appearanceVars — the mapping the provider applies", () => {
 
 	it("JetBrains Mono renders from the bundled face when it is not installed", () => {
 		const vars = appearanceVars(resolveAppearance({ fontFamily: "JetBrains Mono" }), mocha);
-		assert.equal(
-			vars["--font-prose"],
-			`"JetBrains Mono", var(--font-jetbrains), var(--font-sans3), ui-sans-serif, system-ui, sans-serif`,
-		);
+		assert.equal(vars["--font-prose"], `"JetBrains Mono", var(--font-jetbrains), var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
 	});
 
 	it("full delta: every knob lands on its token, overrides over the theme", () => {
@@ -95,7 +92,8 @@ describe("appearanceVars — the mapping the provider applies", () => {
 	it("sessionNameSerif false alone: only the title token changes", () => {
 		const factory = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
 		assert.deepEqual(appearanceVars(resolveAppearance({ sessionNameSerif: false }), DEFAULT_THEME), {
-			...factory, "--font-title": "var(--font-prose)",
+			...factory,
+			"--font-title": "var(--font-prose)",
 		});
 	});
 });
@@ -169,10 +167,22 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 	it("worker concurrency commits exact whole values, preserving every sibling without mutation", () => {
 		const before: AgentSettings = {
 			workerRequestConcurrency: 3,
-			models: { auditor: { thinkingLevel: "high" } }, tools: { research: false },
-			prompts: { "system-prompt.md": true }, search: { engine: "brave" }, graphTools: { enabled: false },
+			models: { auditor: { thinkingLevel: "high" } },
+			tools: { research: false },
+			prompts: { "system-prompt.md": true },
+			search: { engine: "brave" },
+			graphTools: { enabled: false },
 		};
-		for (const [draft, value] of [["1", 1], ["8", 8], ["8.0", 8], ["1e1", 10], ["10e-1", 1], ["10.5e1", 105], ["100000", 100000], [String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER]] as const) {
+		for (const [draft, value] of [
+			["1", 1],
+			["8", 8],
+			["8.0", 8],
+			["1e1", 10],
+			["10e-1", 1],
+			["10.5e1", 105],
+			["100000", 100000],
+			[String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER],
+		] as const) {
 			const next = composeWorkerRequestConcurrency(before, draft);
 			assert.ok(next.ok, draft);
 			assert.deepEqual(next.settings, { ...before, workerRequestConcurrency: value });
@@ -188,7 +198,21 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 	});
 
 	it("worker concurrency rejects invalid drafts, including fractions rounded away by Number", () => {
-		for (const draft of ["0", "-1", "1.5", "1e-1", "8.0000000000000001", "99999999999999.99999", "9007199254740992", "1e999999", "1e", "NaN", "Infinity", "hello", "0x10"]) {
+		for (const draft of [
+			"0",
+			"-1",
+			"1.5",
+			"1e-1",
+			"8.0000000000000001",
+			"99999999999999.99999",
+			"9007199254740992",
+			"1e999999",
+			"1e",
+			"NaN",
+			"Infinity",
+			"hello",
+			"0x10",
+		]) {
 			const result = composeWorkerRequestConcurrency(undefined, draft);
 			assert.equal(result.ok, false, draft);
 			if (!result.ok) assert.match(result.error, /positive, safely representable whole number/);
@@ -203,13 +227,7 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 	});
 
 	it("composeSlotModel: empty+empty REMOVES the slot (absent = factory pin)", () => {
-		const after = composeSlotModel(
-			{ strong: { model: { provider: "openrouter", id: "x" } }, cheap: {} },
-			"strong",
-			"",
-			"",
-			"",
-		);
+		const after = composeSlotModel({ strong: { model: { provider: "openrouter", id: "x" } }, cheap: {} }, "strong", "", "", "");
 		assert.equal(after.strong, undefined, "slot dropped");
 		assert.deepEqual(after.cheap, {}, "sibling untouched");
 	});
@@ -228,7 +246,11 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 	it("composeSlotModel: per-field independence — clearing the model keeps the thinking pin", () => {
 		const prev: ModelsSettings = { strong: { model: { provider: "zai", id: "glm-4.7-flash" }, thinkingLevel: "high" } };
 		const after = composeSlotModel(prev, "strong", "", "", "high");
-		assert.deepEqual(after.strong, { model: { provider: "zai", id: "glm-4.7-flash" }, thinkingLevel: "high" }, "model carried, thinking kept");
+		assert.deepEqual(
+			after.strong,
+			{ model: { provider: "zai", id: "glm-4.7-flash" }, thinkingLevel: "high" },
+			"model carried, thinking kept",
+		);
 		// clearing thinking keeps the model
 		const after2 = composeSlotModel(prev, "strong", "zai", "glm-4.7-flash", "");
 		assert.deepEqual(after2.strong, { model: { provider: "zai", id: "glm-4.7-flash" } }, "thinking dropped, model kept");
@@ -300,14 +322,10 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 
 	it("curated tool ids always render (synthesized when absent)", () => {
 		const out = classifyKeys([synth("DEEPGRAM_API_KEY", true)], undefined);
-		assert.deepEqual(out.toolRows.map((r) => r.id), [
-			"DEEPGRAM_API_KEY",
-			"TAVILY_API_KEY",
-			"BRAVE_API_KEY",
-			"EXA_API_KEY",
-			"FIRECRAWL_API_KEY",
-			"OLLAMA_API_KEY",
-		]);
+		assert.deepEqual(
+			out.toolRows.map((r) => r.id),
+			["DEEPGRAM_API_KEY", "TAVILY_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "FIRECRAWL_API_KEY", "OLLAMA_API_KEY"],
+		);
 		assert.ok(out.toolRows[0]!.present);
 		assert.ok(!out.toolRows[1]!.present);
 	});
@@ -315,14 +333,28 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 	it("stored Qwen regional keys stay in the editable provider group; Add offers the plan-specific keys", () => {
 		const known = AUTH_PROVIDER_KEYS.filter(({ id }) => id.startsWith("qwen-token-plan"));
 		const regional = ["QWEN_TOKEN_PLAN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY"];
-		const out = classifyKeys(regional.map((id) => synth(id, true)), known);
-		assert.deepEqual(out.providerRows.map(({ id }) => id), regional);
+		const out = classifyKeys(
+			regional.map((id) => synth(id, true)),
+			known,
+		);
+		assert.deepEqual(
+			out.providerRows.map(({ id }) => id),
+			regional,
+		);
 		assert.deepEqual(out.unknownRows, []);
-		assert.deepEqual(out.addable.map(({ envVar }) => envVar), [
-			"QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
-			"QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
-		]);
-		assert.deepEqual(regional.map((id) => providerKeyLabel(id, known)), ["Qwen Token Plan", "Qwen Token Plan CN"]);
+		assert.deepEqual(
+			out.addable.map(({ envVar }) => envVar),
+			[
+				"QWEN_TOKEN_PLAN_TEAM_API_KEY",
+				"QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+				"QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+				"QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+			],
+		);
+		assert.deepEqual(
+			regional.map((id) => providerKeyLabel(id, known)),
+			["Qwen Token Plan", "Qwen Token Plan CN"],
+		);
 	});
 
 	it("unknown file vars surface read-only, out of the provider rows", () => {
@@ -390,7 +422,14 @@ describe("first-run gate — slotsConfigured + setupStage (model-slots wave)", (
 		assert.equal(setupStage(null), "loading", "unknown catalog must not claim keys are missing");
 		assert.equal(setupStage([]), "keys", "no providers = keys");
 		assert.equal(setupStage([{ id: "zai", keyPresent: false }]), "keys", "provider present but keyless");
-		assert.equal(setupStage([{ id: "zai", keyPresent: false }, { id: "openai", keyPresent: true }]), "pickers", "one keyed provider widens the pickers");
+		assert.equal(
+			setupStage([
+				{ id: "zai", keyPresent: false },
+				{ id: "openai", keyPresent: true },
+			]),
+			"pickers",
+			"one keyed provider widens the pickers",
+		);
 	});
 });
 
@@ -432,11 +471,23 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 	it("the Shared section holds the shared chunks in assembly order; the agents' sections hold their own", () => {
 		const [teacher, prober, practice, shared] = sectionedSegments(view);
 		assert.ok(teacher && prober && practice && shared, "all four sections present");
-		assert.deepEqual(teacher.segments.map((s) => s.path), ["teacher/05-method.md", "teacher/10-planning.md"]);
-		assert.deepEqual(prober.segments.map((s) => s.path), ["prober/10-probe-doctrine.md"]);
+		assert.deepEqual(
+			teacher.segments.map((s) => s.path),
+			["teacher/05-method.md", "teacher/10-planning.md"],
+		);
+		assert.deepEqual(
+			prober.segments.map((s) => s.path),
+			["prober/10-probe-doctrine.md"],
+		);
 		// assembly order: the base file first, then the shared fragments
-		assert.deepEqual(shared.segments.map((s) => s.path), ["system-prompt.md", "shared/20-question-tools.md", "shared/10-personality.md"]);
-		assert.deepEqual(practice.segments.map((s) => s.path), ["practice/00-base.md", "practice/10-doctrine.md"]);
+		assert.deepEqual(
+			shared.segments.map((s) => s.path),
+			["system-prompt.md", "shared/20-question-tools.md", "shared/10-personality.md"],
+		);
+		assert.deepEqual(
+			practice.segments.map((s) => s.path),
+			["practice/00-base.md", "practice/10-doctrine.md"],
+		);
 		assert.equal(practice.segments[1]!.overrideText, "practice custom");
 		assert.equal(practice.segments[1]!.enabled, true);
 		assert.ok(practice.segments.every((s) => s.usageHint === undefined));
@@ -455,7 +506,6 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 		assert.equal(sectionedSegments(changed).at(-1)!.segments[0]!.usageHint, "Used by Teacher and Prober");
 		assert.equal(sectionedSegments({ teacher: [], prober: [], practice: [fragment] }).at(-1)!.segments[0]!.usageHint, "Used by Practice");
 	});
-
 });
 
 // ─── the quizzing-mechanics segmented control (owner 2026-09-27) ───────────

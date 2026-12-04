@@ -67,10 +67,7 @@ export function chainsForSelection(
  *  sessions and future graph-tools poses stay valid. The debris strip
  *  (whitehead, 2026-10-09) heals copy-syntax (`:node-id`, quoted ids)
  *  before matching — targets are membership values like correctAnswer. */
-export function resolveTargetId(
-	target: string,
-	nodes: ReadonlyArray<Pick<GraphNode, "id" | "name">>,
-): string | null {
+export function resolveTargetId(target: string, nodes: ReadonlyArray<Pick<GraphNode, "id" | "name">>): string | null {
 	const t = stripModelValueDebris(target);
 	if (t.length === 0) return null;
 	if (nodes.some((n) => n.id === t)) return t;
@@ -87,7 +84,5 @@ export function formatChainLine(
 ): string {
 	const nameOf = (id: string) => propositions[id]?.name ?? id;
 	const premises = [...chain.premises].sort().map(nameOf).join(", ");
-	return premises !== ""
-		? `${premises} → ${nameOf(chain.conclusion)}`
-		: `${nameOf(chain.conclusion)} (no premises)`;
+	return premises !== "" ? `${premises} → ${nameOf(chain.conclusion)}` : `${nameOf(chain.conclusion)} (no premises)`;
 }

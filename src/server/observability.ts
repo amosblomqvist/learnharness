@@ -110,26 +110,24 @@ export function activityFeed(): {
 	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
 		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
 		chatId: run.chatId,
-		...(run.kind === "chat" && chats.some(chat => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
+		...(run.kind === "chat" && chats.some((chat) => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
 		part: run.part,
 		// The run's own label never reaches this feed (unlike the graph
 		// status route) — the chat store's title, or the bare id for notes
 		// sources, plus the chunk suffix when the source fanned out.
-		title:
-			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
-			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
+		title: (run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) + (run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
 		phase: run.phase,
 		startedAt: run.startedAt,
 	}));
 	// A native createBackgroundTool job already owns its worker row and durable END.
 	// Acceptance and job linkage are synchronous, so the queued→running bridge
 	// cannot briefly expose both representations.
-	const linked = new Set(jobs.flatMap(job => job.kind === "plugin" && job.plugin?.taskId
-		? [`${job.plugin.pluginId}:${job.plugin.taskId}`] : []));
+	const linked = new Set(
+		jobs.flatMap((job) => (job.kind === "plugin" && job.plugin?.taskId ? [`${job.plugin.pluginId}:${job.plugin.taskId}`] : [])),
+	);
 	const pluginWorkers: ActivityPluginWorker[] = pluginWorkerActivities()
-		.filter(task => !linked.has(task.id))
-		.map(task => ({ ...task, costUsd: jobCost(task),
-			contextLimit: task.usage ? (limits.get(task.usage.model) ?? null) : null }))
+		.filter((task) => !linked.has(task.id))
+		.map((task) => ({ ...task, costUsd: jobCost(task), contextLimit: task.usage ? (limits.get(task.usage.model) ?? null) : null }))
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	// oldest-first on last activity: the stable blob order (ISO strings sort chronologically)
 	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));

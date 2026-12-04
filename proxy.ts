@@ -8,10 +8,7 @@ import { apiRequestRefusal } from "./src/server/desktop-access.ts";
 export function proxy(request: NextRequest) {
 	const refusal = apiRequestRefusal(request);
 	if (refusal) {
-		return NextResponse.json(
-			{ error: refusal },
-			{ status: 403, headers: { "Cache-Control": "no-store" } },
-		);
+		return NextResponse.json({ error: refusal }, { status: 403, headers: { "Cache-Control": "no-store" } });
 	}
 	return NextResponse.next();
 }

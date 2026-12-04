@@ -16,7 +16,19 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 		const file = (relative: string) => root + (windows ? "\\" : "/") + (windows ? relative.replaceAll("/", "\\") : relative);
 		const ignored = picomatch(patterns, { contains: true, dot: true, windows });
 		it(`excludes genuine data directories and secrets (${windows ? "Windows" : "POSIX"})`, () => {
-			for (const relative of ["data/canary.json", "nested/data/private.json", "auth.json", ".env", ".env.local", "chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json", "chatgpt-credentials.json.fixture.tmp", "github-copilot-credentials.json.fixture.tmp", "xai-credentials.json.fixture.tmp"]) {
+			for (const relative of [
+				"data/canary.json",
+				"nested/data/private.json",
+				"auth.json",
+				".env",
+				".env.local",
+				"chatgpt-credentials.json",
+				"github-copilot-credentials.json",
+				"xai-credentials.json",
+				"chatgpt-credentials.json.fixture.tmp",
+				"github-copilot-credentials.json.fixture.tmp",
+				"xai-credentials.json.fixture.tmp",
+			]) {
 				assert.equal(ignored(file(relative)), true, relative);
 			}
 			// The explicit includes remain necessary: this raw ignore still matches SDK data.
@@ -24,9 +36,19 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 			assert.ok(nextConfig.outputFileTracingIncludes!["*"]!.includes("node_modules/@earendil-works/pi-ai/dist/providers/data/**/*"));
 		});
 		it(`does not confuse dependency suffixes with data directories (${windows ? "Windows" : "POSIX"})`, () => {
-			for (const relative of ["node_modules/gcp-metadata/build/src/index.js", "node_modules/form-data/lib/form_data.js", "node_modules/@swc/helpers/_/_ts_metadata.js", "node_modules/@swc/helpers/_/_ts_metadata/index.js", "node_modules/somedata/runtime.js"]) {
+			for (const relative of [
+				"node_modules/gcp-metadata/build/src/index.js",
+				"node_modules/form-data/lib/form_data.js",
+				"node_modules/@swc/helpers/_/_ts_metadata.js",
+				"node_modules/@swc/helpers/_/_ts_metadata/index.js",
+				"node_modules/somedata/runtime.js",
+			]) {
 				assert.equal(ignored(file(relative)), false, relative);
-				assert.equal(picomatch("data/**/*", { contains: true, dot: true, windows })(file("node_modules/gcp-metadata/build/src/index.js")), true, "old pattern must reproduce the bug");
+				assert.equal(
+					picomatch("data/**/*", { contains: true, dot: true, windows })(file("node_modules/gcp-metadata/build/src/index.js")),
+					true,
+					"old pattern must reproduce the bug",
+				);
 			}
 		});
 	}
@@ -37,7 +59,14 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 		assert.equal(ignore(`${root}/node_modules/gcp-metadata/build/src/index.js`), false);
 	});
 	it("preserves all secret exclusions exactly", () => {
-		assert.deepEqual(patterns, ["**/data/**/*", "auth.json", "chatgpt-credentials.json*", "github-copilot-credentials.json*", "xai-credentials.json*", ".env*"]);
+		assert.deepEqual(patterns, [
+			"**/data/**/*",
+			"auth.json",
+			"chatgpt-credentials.json*",
+			"github-copilot-credentials.json*",
+			"xai-credentials.json*",
+			".env*",
+		]);
 	});
 	it("retains exactly the narrow native-Turbopack closure workaround and existing runtime includes", () => {
 		assert.deepEqual(nextConfig.outputFileTracingIncludes!["*"], [
@@ -62,7 +91,20 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 	it("limits the workaround to its three packages, never learner data or unrelated dependencies", () => {
 		const closure = nextConfig.outputFileTracingIncludes!["*"]!.slice(-3);
 		const included = picomatch(closure, { dot: true });
-		for (const file of ["node_modules/gcp-metadata/build/src/index.js", "node_modules/json-bigint/lib/parse.js", "node_modules/bignumber.js/bignumber.js"]) assert.equal(included(file), true, file);
-		for (const file of ["data/private.json", "nested/data/private.json", "auth.json", ".env.local", "node_modules/unrelated/runtime.js", "node_modules/gcp-metadata-lookalike/index.js"]) assert.equal(included(file), false, file);
+		for (const file of [
+			"node_modules/gcp-metadata/build/src/index.js",
+			"node_modules/json-bigint/lib/parse.js",
+			"node_modules/bignumber.js/bignumber.js",
+		])
+			assert.equal(included(file), true, file);
+		for (const file of [
+			"data/private.json",
+			"nested/data/private.json",
+			"auth.json",
+			".env.local",
+			"node_modules/unrelated/runtime.js",
+			"node_modules/gcp-metadata-lookalike/index.js",
+		])
+			assert.equal(included(file), false, file);
 	});
 });

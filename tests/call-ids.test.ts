@@ -48,7 +48,9 @@ describe("ToolCallIdUniquifier", () => {
 			const e = u.event(asEvent({ type: t, message: m1 }));
 			assert.equal(firstCallId(e), "call_0~2", `${t} shows the mint`);
 		}
-		const exec = u.event(asEvent({ type: "tool_execution_end", toolCallId: "call_0", toolName: "quiz", result: null, isError: false })) as { toolCallId: string };
+		const exec = u.event(asEvent({ type: "tool_execution_end", toolCallId: "call_0", toolName: "quiz", result: null, isError: false })) as {
+			toolCallId: string;
+		};
 		assert.equal(exec.toolCallId, "call_0~2");
 		// settle: the SAME mint, paired call + result (m1 is the state object)
 		const settled = u.remapSettled([m1, toolResultMsg("call_0")]) as Array<{

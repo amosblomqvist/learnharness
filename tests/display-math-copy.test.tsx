@@ -15,7 +15,13 @@ test("display equation Copy writes the TeX from the rendered formula, including 
 	const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
 	Object.defineProperty(globalThis, "navigator", {
 		configurable: true,
-		value: { clipboard: { writeText: async (text: string) => { writes.push(text); } } },
+		value: {
+			clipboard: {
+				writeText: async (text: string) => {
+					writes.push(text);
+				},
+			},
+		},
 	});
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -28,9 +34,18 @@ test("display equation Copy writes the TeX from the rendered formula, including 
 		await act(async () => copy());
 		assert.deepEqual(writes, [tex]);
 
-		await act(async () => root.render(<MathDisplay className="katex-display">
-			<span className="katex" dangerouslySetInnerHTML={{ __html: '<math><semantics><annotation encoding="application/x-tex">legacy TeX</annotation></semantics></math>' }} />
-		</MathDisplay>));
+		await act(async () =>
+			root.render(
+				<MathDisplay className="katex-display">
+					<span
+						className="katex"
+						dangerouslySetInnerHTML={{
+							__html: '<math><semantics><annotation encoding="application/x-tex">legacy TeX</annotation></semantics></math>',
+						}}
+					/>
+				</MathDisplay>,
+			),
+		);
 		await act(async () => copy());
 		assert.deepEqual(writes, [tex, "legacy TeX"]);
 	} finally {

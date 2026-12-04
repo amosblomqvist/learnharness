@@ -77,7 +77,13 @@ describe("two-column widths", () => {
 
 	it("evaluates few widths: each height is a real layout of the probe", () => {
 		let calls = 0;
-		const count = (spec: ColumnSpec): ColumnSpec => ({ ...spec, height: (w) => { calls++; return spec.height(w); } });
+		const count = (spec: ColumnSpec): ColumnSpec => ({
+			...spec,
+			height: (w) => {
+				calls++;
+				return spec.height(w);
+			},
+		});
 		solveColumns(count(textColumn(600 * 24 * 20)), count(textColumn(368 * 24 * 6)), 1100);
 		assert.ok(calls <= 24, `${calls} height evaluations`);
 	});
@@ -131,7 +137,10 @@ describe("question layout", () => {
 	});
 
 	it("an untriggered question stays stacked; a triggered one that fits goes to columns", () => {
-		assert.equal(solveQuestionLayout({ available: 1400, base: 702, stackedNeed: 0, columns: { triggered: false, question, answer } }).kind, "stacked");
+		assert.equal(
+			solveQuestionLayout({ available: 1400, base: 702, stackedNeed: 0, columns: { triggered: false, question, answer } }).kind,
+			"stacked",
+		);
 		const layout = solveQuestionLayout({ available: 1400, base: 702, stackedNeed: 0, columns: { triggered: true, question, answer } });
 		assert.equal(layout.kind, "columns");
 		assert.equal(layout.width, 968);
@@ -155,7 +164,6 @@ describe("reusing a solved layout", () => {
 		assert.equal(solveQuestionLayout({ available: 1400, base: 702, stackedNeed: 900 }).binding, false);
 		assert.equal(solveQuestionLayout({ available: 800, base: 702, stackedNeed: 900 }).binding, true);
 	});
-
 });
 
 describe("height curves: measure once, decide by arithmetic", () => {
@@ -164,7 +172,10 @@ describe("height curves: measure once, decide by arithmetic", () => {
 	const curve = (c: ColumnSpec) => {
 		let calls = 0;
 		const widths = curveWidths(c.min, c.preferredMin, c.max);
-		const heights = heightCurve(widths, (w) => { calls++; return c.height(w); });
+		const heights = heightCurve(widths, (w) => {
+			calls++;
+			return c.height(w);
+		});
 		return { column: { min: c.min, preferredMin: c.preferredMin, max: c.max, widths, heights }, calls };
 	};
 
@@ -192,20 +203,26 @@ describe("height curves: measure once, decide by arithmetic", () => {
 		// wrapping options. The arithmetic decision compares only measured
 		// heights, so it equals a solve that measures on demand at the same
 		// candidate widths.
-		const text = (lines: number, max: number): ColumnSpec => ({ min: 368, preferredMin: 368, max, height: (w) => Math.ceil((lines * 368) / w) * 24 });
-		for (const lines of [2, 6, 12, 20, 30]) for (const answerLines of [0, 3, 10]) {
-			const q = text(lines, 700);
-			const a = answerLines ? text(answerLines, 600) : answer;
-			const qc = curve(q).column;
-			const ac = curve(a).column;
-			const live = (c: ColumnSpec, m: typeof qc): ColumnSpec => ({ ...c, widths: m.widths });
-			const cheap = (m: typeof qc): ColumnSpec => ({ ...m, height: (w) => curveHeight(m, w) });
-			for (let available = 700; available <= 1500; available += 3) {
-				const input = { available, base: 702, stackedNeed: 0 };
-				const exact = solveQuestionLayout({ ...input, columns: { triggered: true, question: live(q, qc), answer: live(a, ac) } });
-				const decided = solveQuestionLayout({ ...input, columns: { triggered: true, question: cheap(qc), answer: cheap(ac) } });
-				assert.deepEqual(decided, exact, `${lines}/${answerLines} lines at ${available}`);
+		const text = (lines: number, max: number): ColumnSpec => ({
+			min: 368,
+			preferredMin: 368,
+			max,
+			height: (w) => Math.ceil((lines * 368) / w) * 24,
+		});
+		for (const lines of [2, 6, 12, 20, 30])
+			for (const answerLines of [0, 3, 10]) {
+				const q = text(lines, 700);
+				const a = answerLines ? text(answerLines, 600) : answer;
+				const qc = curve(q).column;
+				const ac = curve(a).column;
+				const live = (c: ColumnSpec, m: typeof qc): ColumnSpec => ({ ...c, widths: m.widths });
+				const cheap = (m: typeof qc): ColumnSpec => ({ ...m, height: (w) => curveHeight(m, w) });
+				for (let available = 700; available <= 1500; available += 3) {
+					const input = { available, base: 702, stackedNeed: 0 };
+					const exact = solveQuestionLayout({ ...input, columns: { triggered: true, question: live(q, qc), answer: live(a, ac) } });
+					const decided = solveQuestionLayout({ ...input, columns: { triggered: true, question: cheap(qc), answer: cheap(ac) } });
+					assert.deepEqual(decided, exact, `${lines}/${answerLines} lines at ${available}`);
+				}
 			}
-		}
 	});
 });

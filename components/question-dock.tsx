@@ -53,7 +53,14 @@ import {
 	type QuestionLayout,
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
-import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
+import {
+	captureReadingPosition,
+	holdAcrossSwitch,
+	restoreReadingPosition,
+	revealFocused,
+	trackReadingPosition,
+	visibleFocused,
+} from "@/components/dock-switch";
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
 
@@ -112,15 +119,21 @@ export interface QuestionCardContent {
  * layout probe: the answered card's layout is then exactly the one the
  * question card had (owner: "exactly when the question card would").
  */
-export function questionCardStandIn(doc: Document, c: QuestionCardContent): { question: HTMLElement; options: HTMLElement; confidence: HTMLElement | null } {
+export function questionCardStandIn(
+	doc: Document,
+	c: QuestionCardContent,
+): { question: HTMLElement; options: HTMLElement; confidence: HTMLElement | null } {
 	const el = (tag: string, className: string, ...children: (Node | string)[]) => {
 		const node = doc.createElement(tag);
 		node.className = className;
 		node.append(...children);
 		return node;
 	};
-	const contents = (live: HTMLElement) => [...live.childNodes].map((n) => (n instanceof HTMLElement ? cloneWithImageSizes(n) : n.cloneNode(true)));
-	const question = el("div", "",
+	const contents = (live: HTMLElement) =>
+		[...live.childNodes].map((n) => (n instanceof HTMLElement ? cloneWithImageSizes(n) : n.cloneNode(true)));
+	const question = el(
+		"div",
+		"",
 		el("div", QC_LABEL, c.label + (c.multiSelect ? " · select all that apply" : "")),
 		el("div", QC_QUESTION, ...contents(c.question)),
 	);
@@ -141,13 +154,20 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), input));
 	}
 	const options = el("div", "", list);
-	const confidence = c.kind === "quiz"
-		? el("div", CONFIDENCE_ROW_PAD,
-			el("div", QC_CONFIDENCE_ROW,
-				el("span", QC_CONFIDENCE_LABEL, "Confidence"),
-				el("div", QC_CONFIDENCE_TRACK),
-				el("span", QC_CONFIDENCE_VALUE, "50%")))
-		: null;
+	const confidence =
+		c.kind === "quiz"
+			? el(
+					"div",
+					CONFIDENCE_ROW_PAD,
+					el(
+						"div",
+						QC_CONFIDENCE_ROW,
+						el("span", QC_CONFIDENCE_LABEL, "Confidence"),
+						el("div", QC_CONFIDENCE_TRACK),
+						el("span", QC_CONFIDENCE_VALUE, "50%"),
+					),
+				)
+			: null;
 	return { question, options, confidence };
 }
 
@@ -248,8 +268,7 @@ export function QuestionDock({
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
 	// the probe quiz ("probe") is quiz-shaped, the probe free-recall
 	// ("recall") is explain-shaped. Old records keep the teach names.
-	const canonical =
-		toolName === "probe" ? "quiz" : toolName === "recall" ? "explain" : toolName;
+	const canonical = toolName === "probe" ? "quiz" : toolName === "recall" ? "explain" : toolName;
 	// The chip's display name carries the tool's OWN name (owner
 	// 2026-10-09): probe-phase questions label Probe/Recall in the
 	// composer; teach tools keep the standing labels.
@@ -260,8 +279,10 @@ export function QuestionDock({
 	// bridge), so this is pure defense in depth — but it is STRUCTURAL now:
 	// anything that slips through renders the quiet fallback, never a
 	// crash on `.map` over model-authored bytes.
-	const parsed = useMemo(() =>
-		canonical === "quiz" ? parseQuizInput(input) : canonical === "explain" ? parseExplainInput(input) : parseAskInput(input), [canonical, input]);
+	const parsed = useMemo(
+		() => (canonical === "quiz" ? parseQuizInput(input) : canonical === "explain" ? parseExplainInput(input) : parseAskInput(input)),
+		[canonical, input],
+	);
 	if (!parsed) {
 		return <MalformedQuestion />;
 	}
@@ -275,8 +296,7 @@ export function QuestionDock({
 					variant={reveal ? "reveal" : "collapsed"}
 					toolLabel={toolLabel}
 					label={
-						(canonical === "quiz" || canonical === "explain") &&
-						normalizeQuizType((parsed as { type?: unknown }).type) === "predict"
+						(canonical === "quiz" || canonical === "explain") && normalizeQuizType((parsed as { type?: unknown }).type) === "predict"
 							? "Prediction"
 							: undefined
 					}
@@ -363,9 +383,7 @@ export function QuestionDockBar({
 			className="dock-variant flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm transition-colors hover:bg-accent/40"
 		>
 			<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				{label ??
-							toolLabel ??
-							(toolName === "quiz" ? "Check" : toolName === "explain" ? "Explain" : "Question")}
+				{label ?? toolLabel ?? (toolName === "quiz" ? "Check" : toolName === "explain" ? "Explain" : "Question")}
 			</span>
 			<span className="min-w-0 flex-1 text-muted-foreground">
 				<QuestionPreview>{question}</QuestionPreview>
@@ -423,7 +441,7 @@ function QuestionDockForm({
 					? multi
 						? "multi-select"
 						: "single-select"
-						: "text";
+					: "text";
 		const { options: ordered, optionOrder } = questionDisplayOptions(quizInput?.options ?? askInput?.options, kind, multi, toolCallId);
 		const q: QuestionData = {
 			id: toolCallId,
@@ -467,7 +485,12 @@ function QuestionDockForm({
 	useEffect(() => {
 		if (workingRef) workingRef.current = (qd.mode === "text" ? text : thinking).trim();
 	}, [workingRef, qd.mode, text, thinking]);
-	useEffect(() => () => { if (workingRef) workingRef.current = ""; }, [workingRef]);
+	useEffect(
+		() => () => {
+			if (workingRef) workingRef.current = "";
+		},
+		[workingRef],
+	);
 	/* Refs MIRROR the two dictation-target fields ("nothing gets lost"
 	 * round, owner 2026-10-01): the run's flush lands via setState, which
 	 * a closure waiting through `await finishDictation()` cannot observe
@@ -512,33 +535,54 @@ function QuestionDockForm({
 	const toggle = (idx: number) => setSel(toggleOption(selectMode, sel, idx));
 
 	const nativeCanSubmit =
-		qd.mode === "text"
-			? text.trim().length > 0
-			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
+		qd.mode === "text" ? text.trim().length > 0 : sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
 	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
-	const currentQuestion = useRef(qd); currentQuestion.current = qd;
+	const currentQuestion = useRef(qd);
+	currentQuestion.current = qd;
 	const mounted = useRef(true);
-	useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-	const formValues = useRef({ sel, other, confIdx }); formValues.current = { sel, other, confIdx };
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
+	const formValues = useRef({ sel, other, confIdx });
+	formValues.current = { sel, other, confIdx };
 	useLayoutEffect(() => {
 		if (!viewReader) return;
 		const read = (): NativeQuestionViewState => {
 			const { sel, other, confIdx } = formValues.current;
-			return { question: qd, draft: { dontKnow: sel.dontKnow,
-				values: [...sel.selected].flatMap(index => qd.options[index] ? [qd.options[index]!.value] : []),
-				otherSelected: sel.otherSelected, other, text: answerTextRef.current, thinking: thinkingTextRef.current,
-				...(kind === "quiz" ? { confidence: CONFIDENCE_STOPS[confIdx] } : {}) } };
+			return {
+				question: qd,
+				draft: {
+					dontKnow: sel.dontKnow,
+					values: [...sel.selected].flatMap((index) => (qd.options[index] ? [qd.options[index]!.value] : [])),
+					otherSelected: sel.otherSelected,
+					other,
+					text: answerTextRef.current,
+					thinking: thinkingTextRef.current,
+					...(kind === "quiz" ? { confidence: CONFIDENCE_STOPS[confIdx] } : {}),
+				},
+			};
 		};
 		viewReader.current = read;
-		return () => { if (viewReader.current === read) viewReader.current = null; };
+		return () => {
+			if (viewReader.current === read) viewReader.current = null;
+		};
 	}, [viewReader, qd, kind]);
 	const viewPresentationKey = JSON.stringify({ ...toClientQuestion(qd), questionType: qd.questionType });
-	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, sel, other, text, thinking, confIdx, viewPresentationKey]);
+	useLayoutEffect(() => {
+		viewReader?.changed?.();
+	}, [viewReader, sel, other, text, thinking, confIdx, viewPresentationKey]);
 	const submit = () => {
 		if (!canSubmit || compactionRunning || preparing) return;
 		if (onPrepareSubmission) {
-			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller), capture: captureRequest });
+			onPrepareSubmission({
+				question: qd,
+				isCurrent: () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller),
+				capture: captureRequest,
+			});
 			return;
 		}
 		/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while
@@ -616,8 +660,7 @@ function QuestionDockForm({
 
 	const kbdAct = (idx: number) => {
 		if (idx < optionCount) toggle(idx);
-		else if (kind === "quiz")
-			setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
+		else if (kind === "quiz") setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
 		else {
 			// Space on the ask's Other row (owner refinement round,
 			// 2026-09-24): SELECTING it focuses the input for typing, but
@@ -656,10 +699,7 @@ function QuestionDockForm({
 			// input, whose focus after a click or drag must not kill the
 			// arrow cycling. Everywhere else the arrows act.
 			const typing =
-				!!t &&
-				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
-					t.tagName === "TEXTAREA" ||
-					t.isContentEditable);
+				!!t && ((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") || t.tagName === "TEXTAREA" || t.isContentEditable);
 			// Alt/Cmd/Ctrl combos are never ours (Alt+arrows cycle sessions
 			// globally — they must not ALSO walk the question rows).
 			const modded = e.altKey || e.metaKey || e.ctrlKey;
@@ -701,12 +741,7 @@ function QuestionDockForm({
 				// (the slider grays out and nothing is sent).
 				if (kind !== "quiz" || sel.dontKnow) return;
 				e.preventDefault();
-				setConfIdx((i) =>
-					Math.min(
-						CONFIDENCE_STOPS.length - 1,
-						Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)),
-					),
-				);
+				setConfIdx((i) => Math.min(CONFIDENCE_STOPS.length - 1, Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1))));
 				// Confidence scrolls with the options: keep it in view.
 				confidenceRef.current?.scrollIntoView({ block: "nearest" });
 			} else if (e.key === " ") {
@@ -726,9 +761,7 @@ function QuestionDockForm({
 	// Keep the walked row visible (the question area scrolls internally).
 	useEffect(() => {
 		if (kbdIdx === null) return;
-		rootRef.current
-			?.querySelector(`[data-kbdrow="${kbdIdx}"]`)
-			?.scrollIntoView({ block: "nearest" });
+		rootRef.current?.querySelector(`[data-kbdrow="${kbdIdx}"]`)?.scrollIntoView({ block: "nearest" });
 	}, [kbdIdx]);
 
 	const switchPosition = useRef<{ anchors: ReturnType<typeof captureReadingPosition>; focused: Element | null } | null>(null);
@@ -738,9 +771,13 @@ function QuestionDockForm({
 	useIsoLayoutEffect(() => {
 		const question = questionPartRef.current;
 		if (!trackPosition || !question) return;
-		return trackReadingPosition(question, () => optionsRef.current, (anchors) => {
-			if (!holdingPosition.current) readingPosition.current = { id: qd.id, anchors };
-		});
+		return trackReadingPosition(
+			question,
+			() => optionsRef.current,
+			(anchors) => {
+				if (!holdingPosition.current) readingPosition.current = { id: qd.id, anchors };
+			},
+		);
 	}, [trackPosition, qd.id]);
 
 	// ADAPTIVE LAYOUT (Appearance → Adapt question layout): solved by the
@@ -762,7 +799,8 @@ function QuestionDockForm({
 		onSwitch: (_, to) => {
 			const question = questionPartRef.current;
 			const saved = readingPosition.current;
-			const anchors = saved?.id === qd.id ? saved.anchors : question ? captureReadingPosition(question, optionsRef.current, to?.kind === "columns") : [];
+			const anchors =
+				saved?.id === qd.id ? saved.anchors : question ? captureReadingPosition(question, optionsRef.current, to?.kind === "columns") : [];
 			const root = rootRef.current;
 			switchPosition.current = {
 				anchors: to?.kind === "columns" ? anchors : anchors.filter((a) => a.edge === "top" && a.section === question),
@@ -784,10 +822,18 @@ function QuestionDockForm({
 		const { anchors, focused } = position;
 		if (!anchors.length && !focused) return;
 		holdingPosition.current = true;
-		return holdAcrossSwitch(root, () => {
-			restoreReadingPosition(anchors);
-			if (focused && root.ownerDocument.activeElement === focused) revealFocused(root);
-		}, { onStop: () => { holdingPosition.current = false; } });
+		return holdAcrossSwitch(
+			root,
+			() => {
+				restoreReadingPosition(anchors);
+				if (focused && root.ownerDocument.activeElement === focused) revealFocused(root);
+			},
+			{
+				onStop: () => {
+					holdingPosition.current = false;
+				},
+			},
+		);
 	}, [arrangement, qd.id]);
 
 	/* Confidence (owner, 2026-10-01; UI rounds same day): a snapped
@@ -806,21 +852,12 @@ function QuestionDockForm({
 		layout): right under the options, scrolling with them and sharing
 		their padding — in the stacked question area, or in the answer
 		column's scroller (owner: the same in both arrangements). */
-	const confidenceRow = kind === "quiz" ? (
+	const confidenceRow =
+		kind === "quiz" ? (
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
 				<div className={QC_CONFIDENCE_ROW}>
-					<span
-						className={cn(
-							QC_CONFIDENCE_LABEL,
-							sel.dontKnow ? "text-muted-foreground/50" : "text-muted-foreground",
-						)}
-					>
-						Confidence
-					</span>
-					<div
-						className={cn(QC_CONFIDENCE_TRACK, sel.dontKnow && "opacity-40")}
-						data-testid="confidence-track"
-					>
+					<span className={cn(QC_CONFIDENCE_LABEL, sel.dontKnow ? "text-muted-foreground/50" : "text-muted-foreground")}>Confidence</span>
+					<div className={cn(QC_CONFIDENCE_TRACK, sel.dontKnow && "opacity-40")} data-testid="confidence-track">
 						{/* The RAIL is painted here, not on the input: this overlay spans
 							exactly the thumb-CENTER range (inset 8px = half the 16px disc,
 							left and right), so at 0 and 100 the disc sits flush against the
@@ -887,7 +924,7 @@ function QuestionDockForm({
 					</span>
 				</div>
 			</div>
-	) : null;
+		) : null;
 
 	// The question part (label, question, context) and the answer list are
 	// shared by both arrangements; the refs feed the layout probe.
@@ -907,145 +944,142 @@ function QuestionDockForm({
 			)}
 		</div>
 	);
-	const optionList = qd.mode === "text" ? null : (
-		<div ref={optionsRef} data-question-options="">
-			<div className={QC_OPTION_LIST} role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
-				{qd.options.map((opt, i) => {
-					const isSel = sel.selected.has(i);
-					const letter = displayedOptionLetter(qd.optionOrder, i + 1);
-					return (
+	const optionList =
+		qd.mode === "text" ? null : (
+			<div ref={optionsRef} data-question-options="">
+				<div className={QC_OPTION_LIST} role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
+					{qd.options.map((opt, i) => {
+						const isSel = sel.selected.has(i);
+						const letter = displayedOptionLetter(qd.optionOrder, i + 1);
+						return (
+							<button
+								key={opt.value}
+								type="button"
+								role={qd.mode === "multi-select" ? "checkbox" : "radio"}
+								aria-checked={isSel}
+								data-kbdrow={i}
+								onClick={() => toggle(i)}
+								className={cn(
+									QC_OPTION_ROW,
+									isSel ? "border-primary bg-accent" : "hover:bg-accent/50",
+									i === kbdIdx && !isSel && "ring-1 ring-border bg-accent/40",
+								)}
+							>
+								<span
+									className={cn(
+										QC_OPTION_MARK,
+										qd.mode === "multi-select" ? "rounded-sm" : "rounded-full",
+										isSel ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
+									)}
+								>
+									{letter ? (
+										<span data-option-letter={letter} className={cn(QC_OPTION_LETTER, !isSel && "text-muted-foreground/70")}>
+											{letter}
+										</span>
+									) : (
+										isSel && (
+											<span className={cn(qd.mode === "multi-select" ? "text-base leading-none" : "size-1.5 rounded-full bg-current")}>
+												{qd.mode === "multi-select" ? "✓" : ""}
+											</span>
+										)
+									)}
+								</span>
+								<span>
+									<ToolContentResponse>{opt.label}</ToolContentResponse>
+									{kind !== "quiz" && opt.description && (
+										// Option subtext renders in Source Sans 3 (owner's mockup);
+										// the "I don't know" copy stays JetBrains Mono. QUIZ options render
+										// NO description (owner ruling 2026-09-26): the model used them to
+										// telegraph correctness — the schema dropped the field and old
+										// records must not leak either. Same MessageResponse path as the
+										// label (owner, 2026-10-12): descriptions are full markdown —
+										// LaTeX included — not plain text.
+										<ToolContentResponse className="lh-prose block text-xs text-muted-foreground">{opt.description}</ToolContentResponse>
+									)}
+								</span>
+							</button>
+						);
+					})}
+
+					{kind === "quiz" && (
 						<button
-							key={opt.value}
 							type="button"
+							onClick={() => setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }))}
+							data-kbdrow={optionCount}
+							aria-pressed={sel.dontKnow}
+							className={cn(
+								// Option-row layout + radio circle (owner); the dashed
+								// outline stays — this is the deliberate non-answer.
+								QC_OPTION_ROW,
+								"border-dashed",
+								sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
+								kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
+							)}
+						>
+							<span
+								className={cn(
+									QC_OPTION_MARK,
+									"rounded-full",
+									sel.dontKnow ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
+								)}
+							>
+								{sel.dontKnow && <span className="size-1.5 rounded-full bg-current" />}
+							</span>
+							<span>I don't know</span>
+						</button>
+					)}
+
+					{kind === "ask" && (
+						<div
 							role={qd.mode === "multi-select" ? "checkbox" : "radio"}
-							aria-checked={isSel}
-							data-kbdrow={i}
-							onClick={() => toggle(i)}
+							aria-checked={sel.otherSelected}
+							data-testid="other-option"
+							data-kbdrow={optionCount}
+							onClick={selectOther}
 							className={cn(
 								QC_OPTION_ROW,
-								isSel ? "border-primary bg-accent" : "hover:bg-accent/50",
-								i === kbdIdx && !isSel && "ring-1 ring-border bg-accent/40",
+								sel.otherSelected ? "border-primary bg-accent" : "border-dashed hover:bg-accent/50",
+								kbdIdx === optionCount && !sel.otherSelected && "ring-1 ring-border bg-accent/40",
 							)}
 						>
 							<span
 								className={cn(
 									QC_OPTION_MARK,
 									qd.mode === "multi-select" ? "rounded-sm" : "rounded-full",
-									isSel ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
+									sel.otherSelected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
 								)}
 							>
-								{letter ? (
-									<span data-option-letter={letter} className={cn(QC_OPTION_LETTER, !isSel && "text-muted-foreground/70")}>
-										{letter}
-									</span>
-								) : isSel && (
+								{sel.otherSelected && (
 									<span className={cn(qd.mode === "multi-select" ? "text-base leading-none" : "size-1.5 rounded-full bg-current")}>
 										{qd.mode === "multi-select" ? "✓" : ""}
 									</span>
 								)}
 							</span>
-							<span>
-								<ToolContentResponse>{opt.label}</ToolContentResponse>
-								{kind !== "quiz" && opt.description && (
-									// Option subtext renders in Source Sans 3 (owner's mockup);
-									// the "I don't know" copy stays JetBrains Mono. QUIZ options render
-									// NO description (owner ruling 2026-09-26): the model used them to
-									// telegraph correctness — the schema dropped the field and old
-									// records must not leak either. Same MessageResponse path as the
-									// label (owner, 2026-10-12): descriptions are full markdown —
-									// LaTeX included — not plain text.
-									<ToolContentResponse className="lh-prose block text-xs text-muted-foreground">
-										{opt.description}
-									</ToolContentResponse>
-								)}
-							</span>
-						</button>
-					);
-				})}
-
-				{kind === "quiz" && (
-					<button
-						type="button"
-						onClick={() =>
-							setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }))
-						}
-						data-kbdrow={optionCount}
-						aria-pressed={sel.dontKnow}
-						className={cn(
-							// Option-row layout + radio circle (owner); the dashed
-							// outline stays — this is the deliberate non-answer.
-							QC_OPTION_ROW, "border-dashed",
-							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
-							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
-						)}
-					>
-						<span
-							className={cn(
-								QC_OPTION_MARK, "rounded-full",
-								sel.dontKnow
-									? "border-primary bg-primary text-primary-foreground"
-									: "border-muted-foreground/40",
-							)}
-						>
-							{sel.dontKnow && <span className="size-1.5 rounded-full bg-current" />}
-						</span>
-						<span>I don't know</span>
-					</button>
-				)}
-
-				{kind === "ask" && (
-					<div
-						role={qd.mode === "multi-select" ? "checkbox" : "radio"}
-						aria-checked={sel.otherSelected}
-						data-testid="other-option"
-						data-kbdrow={optionCount}
-						onClick={selectOther}
-						className={cn(
-							QC_OPTION_ROW,
-							sel.otherSelected ? "border-primary bg-accent" : "border-dashed hover:bg-accent/50",
-							kbdIdx === optionCount && !sel.otherSelected && "ring-1 ring-border bg-accent/40",
-						)}
-					>
-						<span
-							className={cn(
-								QC_OPTION_MARK,
-								qd.mode === "multi-select" ? "rounded-sm" : "rounded-full",
-								sel.otherSelected
-									? "border-primary bg-primary text-primary-foreground"
-									: "border-muted-foreground/40",
-							)}
-						>
-							{sel.otherSelected && (
-								<span className={cn(qd.mode === "multi-select" ? "text-base leading-none" : "size-1.5 rounded-full bg-current")}>
-									{qd.mode === "multi-select" ? "✓" : ""}
-								</span>
-							)}
-						</span>
-						<PathInput
-							ref={otherInputRef}
-							singleLine
-							value={other}
-							onValueChange={(value) => {
-								setOther(value);
-								// Typing selects the row — displacing in
-								// single-select, alongside the siblings in multi.
-								setSel((prev) => (prev.otherSelected ? prev : toggleOther(selectMode, prev)));
-							}}
-							onKeyDown={(e) => {
-								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-								// Esc escapes the typing (owner refinement round,
-								// 2026-09-24): focus leaves the input, the row STAYS
-								// selected — deselection is the next Space's job, acting
-								// on the row — and the arrow walk resumes from this
-								// row (kbdIdx pins it). stopPropagation keeps the
-								// window chain from reading this Esc as abort-turn.
-								if (e.key === "Escape") {
-									controller?.claimEscape(e);
-									e.preventDefault();
-									e.stopPropagation();
-									e.currentTarget.blur();
-									setKbdIdx(optionCount);
-								}
+							<PathInput
+								ref={otherInputRef}
+								singleLine
+								value={other}
+								onValueChange={(value) => {
+									setOther(value);
+									// Typing selects the row — displacing in
+									// single-select, alongside the siblings in multi.
+									setSel((prev) => (prev.otherSelected ? prev : toggleOther(selectMode, prev)));
+								}}
+								onKeyDown={(e) => {
+									if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
+									// Esc escapes the typing (owner refinement round,
+									// 2026-09-24): focus leaves the input, the row STAYS
+									// selected — deselection is the next Space's job, acting
+									// on the row — and the arrow walk resumes from this
+									// row (kbdIdx pins it). stopPropagation keeps the
+									// window chain from reading this Esc as abort-turn.
+									if (e.key === "Escape") {
+										controller?.claimEscape(e);
+										e.preventDefault();
+										e.stopPropagation();
+										e.currentTarget.blur();
+										setKbdIdx(optionCount);
+									}
 									// Enter submits directly (owner, keyboard round 2026-10-06):
 									// the custom answer is a single-line input — no newline
 									// to protect, and typing has already selected the row, so
@@ -1057,16 +1091,16 @@ function QuestionDockForm({
 										e.preventDefault();
 										submit();
 									}
-							}}
-							placeholder={OTHER_PLACEHOLDER}
-							className={QC_OTHER_INPUT}
-							onClick={(e) => e.stopPropagation()}
-						/>
-					</div>
-				)}
+								}}
+								placeholder={OTHER_PLACEHOLDER}
+								className={QC_OTHER_INPUT}
+								onClick={(e) => e.stopPropagation()}
+							/>
+						</div>
+					)}
+				</div>
 			</div>
-		</div>
-	);
+		);
 
 	return (
 		<div ref={rootRef} data-testid="question-dock" data-question-layout={columns ? "columns" : "stacked"} className="relative">
@@ -1195,7 +1229,7 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+							{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
 						<Button
 							type="submit"

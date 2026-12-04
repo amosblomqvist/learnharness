@@ -7,7 +7,10 @@ export { claimPluginInputFocus, dispatchFocusedPluginShortcut } from "@/componen
 
 /** The callback is the explicit plugin destination. It is never registered
  * as the core composer/question target or core submit finisher. */
-export function usePluginDictation({ append, disabled = false }: {
+export function usePluginDictation({
+	append,
+	disabled = false,
+}: {
 	append: (text: string) => void | Promise<void>;
 	disabled?: boolean;
 }): Dictation {
@@ -16,10 +19,7 @@ export function usePluginDictation({ append, disabled = false }: {
 
 /** Standalone and preset composition share the exact engine and meter.
  * The caller owns the hook/controller and can await finish() before send. */
-export function PluginDictationControl({ dictation, disabled = false }: {
-	dictation: Dictation;
-	disabled?: boolean;
-}) {
+export function PluginDictationControl({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
 	const rootRef = useRef<HTMLDivElement>(null);
 	const latest = useRef({ dictation, disabled });
 	latest.current = { dictation, disabled };

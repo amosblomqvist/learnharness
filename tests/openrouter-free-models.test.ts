@@ -28,13 +28,26 @@ describe("bundled OpenRouter free catalog (offline, no live discovery)", { concu
 				const model = { provider: "openrouter", id };
 				assert.deepEqual(validateChatSettings({ model }), { ok: true });
 				assert.deepEqual(validateModelsSettings({ strong: { model }, cheap: { model } }), { ok: true });
-				assert.equal(validateModelsSettings({ vision: { model } }).ok, true, "server catalog validation stays provider/model based; vision filtering belongs to the picker");
-				assert.equal(catalog.models.filter((m) => m.input.includes("image")).some((m) => m.provider === "openrouter" && m.id === id), input.includes("image"));
+				assert.equal(
+					validateModelsSettings({ vision: { model } }).ok,
+					true,
+					"server catalog validation stays provider/model based; vision filtering belongs to the picker",
+				);
+				assert.equal(
+					catalog.models.filter((m) => m.input.includes("image")).some((m) => m.provider === "openrouter" && m.id === id),
+					input.includes("image"),
+				);
 				const engine = piEngineForSpec(model);
 				assert.equal(engine.model, piModels().getModel("openrouter", id));
 				assert.equal(engine.model.api, "openai-completions");
 				assert.deepEqual(engine.model.input, input);
-				assert.equal(callCost({ inputTokens: 1_000_000, outputTokens: 500_000, cacheReadTokens: 100_000, cacheWriteTokens: 50_000 }, `openrouter:${id}`), 0);
+				assert.equal(
+					callCost(
+						{ inputTokens: 1_000_000, outputTokens: 500_000, cacheReadTokens: 100_000, cacheWriteTokens: 50_000 },
+						`openrouter:${id}`,
+					),
+					0,
+				);
 				let payload: Record<string, unknown> | undefined;
 				globalThis.fetch = async (input, init) => {
 					const request = new Request(input, init);
@@ -43,12 +56,24 @@ describe("bundled OpenRouter free catalog (offline, no live discovery)", { concu
 					payload = JSON.parse(await request.text());
 					return new Response("{}", { status: 400, headers: { "content-type": "application/json" } });
 				};
-				await engine.streamFn(engine.model, normalizeContext({ messages: [{ role: "user", content: "offline", timestamp: 1 }], tools: [{ name: "offline_tool", description: "offline", parameters: Type.Object({}) }] }), { sessionId: "chat_free_offline" }).result();
+				await engine
+					.streamFn(
+						engine.model,
+						normalizeContext({
+							messages: [{ role: "user", content: "offline", timestamp: 1 }],
+							tools: [{ name: "offline_tool", description: "offline", parameters: Type.Object({}) }],
+						}),
+						{ sessionId: "chat_free_offline" },
+					)
+					.result();
 				assert.equal(payload?.model, id);
 				assert.match(JSON.stringify(payload?.tools), /offline_tool/);
 				delete process.env.OPENROUTER_API_KEY;
 				assert.ok(!modelCatalog().models.some((m) => m.provider === "openrouter"), "even free models retain the provider key gate");
-			} finally { process.env = before; globalThis.fetch = originalFetch; }
+			} finally {
+				process.env = before;
+				globalThis.fetch = originalFetch;
+			}
 		});
 	}
 	it("removed/unknown native models remain unpriced and unresolvable, never aliased to a paid fallback", () => {

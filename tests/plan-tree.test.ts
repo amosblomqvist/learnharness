@@ -51,7 +51,10 @@ describe("plan-tree pure ops", () => {
 		assert.equal(t.version, 1);
 		assert.ok(!("currentNodeId" in t), "no stored progress — structure only");
 		assert.ok(!("doneNodeIds" in t), "no done ledger of any kind");
-		assert.deepEqual(t.nodes.map((n) => n.id), ["a", "b"]);
+		assert.deepEqual(
+			t.nodes.map((n) => n.id),
+			["a", "b"],
+		);
 		assert.deepEqual(t.edges, [E("a", "b")]);
 		// Input arrays untouched (deep-copied into the tree).
 		assert.deepEqual(nodes, [N("a", "A"), N("b", "B")]);
@@ -71,17 +74,13 @@ describe("plan-tree pure ops", () => {
 		assertReject(() => createTree([N("a")], [E("a", "a")]), /self-loop/);
 		assertReject(() => createTree([N("a"), N("b")], [E("a", "b"), E("a", "b")]), /already exists/);
 		// a→b→c→a is a cycle.
-		assertReject(
-			() => createTree([N("a"), N("b"), N("c")], [E("a", "b"), E("b", "c"), E("c", "a")]),
-			/cycle/,
-		);
+		assertReject(() => createTree([N("a"), N("b"), N("c")], [E("a", "b"), E("b", "c"), E("c", "a")]), /cycle/);
 	});
 
 	it("createTree rejects invalid node shapes", () => {
 		assertReject(() => createTree([N("")], []), /non-empty `id`/);
 		assertReject(() => createTree([{ id: "a", title: "" }], []), /non-empty `title`/);
 	});
-
 });
 
 // ─── 2. tool execute against the real store ─────────────────────────────────
@@ -116,7 +115,8 @@ describe("plan_init — the author-once mermaid tool (execute against the real s
 		const tools = planTools({ chatId, chatStore });
 
 		const res = await exec(tools, "plan_init", {
-			mermaid: "graph TD\n  primitives[Number primitives] --> operators[Arithmetic operators]\n  operators --> expressions[Evaluating expressions]\n  detour[Side quest]\n",
+			mermaid:
+				"graph TD\n  primitives[Number primitives] --> operators[Arithmetic operators]\n  operators --> expressions[Evaluating expressions]\n  detour[Side quest]\n",
 		});
 		assert.equal(res.ok, true);
 		assert.equal(res.error, undefined);
@@ -214,7 +214,7 @@ describe("parseMermaidPlan (the constrained mermaid subset)", () => {
 	});
 
 	it("bare ids fall back to id-as-title; bracket and paren labels both work", () => {
-		const res = parse("graph TD\n  bare\n  bracket[Bracket title]\n  paren(\"Paren title\")\n");
+		const res = parse('graph TD\n  bare\n  bracket[Bracket title]\n  paren("Paren title")\n');
 		assert.deepEqual(res.plan!.nodes, [
 			{ id: "bare", title: "bare" },
 			{ id: "bracket", title: "Bracket title" },
@@ -343,10 +343,7 @@ describe("derivePlanStatuses (the map tracks position, not completion)", () => {
 	});
 
 	it("visited = earlier tagged nodes, sticky; results feed nothing", () => {
-		const st = derivePlanStatuses(tree, [
-			msg(quizPart("output-available", "a", true)),
-			msg(quizPart("output-available", "b", true)),
-		]);
+		const st = derivePlanStatuses(tree, [msg(quizPart("output-available", "a", true)), msg(quizPart("output-available", "b", true))]);
 		assert.equal(st.current, "b");
 		assert.deepEqual([...st.visited], ["a"]);
 		// a passed check never marks anything finished — only moving on does
@@ -398,10 +395,7 @@ describe("derivePlanStatuses (the map tracks position, not completion)", () => {
 		const st = derivePlanStatuses(tree, [msg(quizPart("output-available", "a", true))]);
 		assert.equal(derivedNodeStatus(st, "a"), "current");
 		assert.equal(derivedNodeStatus(st, "b"), "upcoming");
-		const later = derivePlanStatuses(tree, [
-			msg(quizPart("output-available", "a", true)),
-			msg(quizPart("output-available", "b", true)),
-		]);
+		const later = derivePlanStatuses(tree, [msg(quizPart("output-available", "a", true)), msg(quizPart("output-available", "b", true))]);
 		assert.equal(derivedNodeStatus(later, "a"), "visited");
 		assert.equal(derivedNodeStatus(later, "b"), "current");
 		assert.equal(derivedNodeStatus(later, "c"), "upcoming");
@@ -428,10 +422,7 @@ describe("derivePlanStatuses: tagged explain calls move the map like quiz calls"
 	const msg = (...parts: Part[]) => ({ parts });
 
 	it("a tagged explain call is the current position; earlier ones are visited", () => {
-		const st = derivePlanStatuses(tree, [
-			msg(explainPart("a")),
-			msg(explainPart("b")),
-		]);
+		const st = derivePlanStatuses(tree, [msg(explainPart("a")), msg(explainPart("b"))]);
 		assert.equal(st.current, "b");
 		assert.deepEqual([...st.visited], ["a"]);
 	});

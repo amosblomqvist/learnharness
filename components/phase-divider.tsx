@@ -61,10 +61,7 @@ export function PhaseChip({ phase }: { phase: Phase3 }) {
  */
 export function PhaseDivider({ phase, nodeCount }: { phase: Phase3; nodeCount?: number }) {
 	if (phase === "probe") return null;
-	const label =
-		phase === "plan" && nodeCount
-			? `Plan · ${nodeCount} node${nodeCount === 1 ? "" : "s"}`
-			: CHIP_LABEL[phase];
+	const label = phase === "plan" && nodeCount ? `Plan · ${nodeCount} node${nodeCount === 1 ? "" : "s"}` : CHIP_LABEL[phase];
 	return (
 		<div className="my-4 flex w-full items-center gap-3" data-testid={`phase-divider-${phase}`}>
 			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
@@ -81,9 +78,9 @@ export function PhaseDivider({ phase, nodeCount }: { phase: Phase3; nodeCount?: 
  * message that carries the seam (the plan_init that made the phase flip).
  * Structural slice of a UI message, same shape-of-shapes as core/phases.ts.
  */
-export function planNodeCount(
-	message: { parts: ReadonlyArray<{ type: string; state?: string; output?: unknown; [k: string]: unknown }> },
-): number | undefined {
+export function planNodeCount(message: {
+	parts: ReadonlyArray<{ type: string; state?: string; output?: unknown; [k: string]: unknown }>;
+}): number | undefined {
 	for (const part of message.parts) {
 		if (!part.type.startsWith("tool-plan_") || part.state !== "output-available") continue;
 		const tree = (part.output as { tree?: { nodes?: unknown[] } } | undefined)?.tree;

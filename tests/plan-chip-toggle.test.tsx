@@ -66,62 +66,58 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 	});
 	let fixture: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		fixture = await mountPluginChrome(
-			{ activate() {} },
-			<Chat chatId="one" title="Plan chip toggle" initialMessages={messages} />,
-			{
-				strictMode: true,
-				pathname: "/chat/one",
-				prepareDom(dom) {
-					const prototype = dom.window.HTMLElement.prototype;
-					const saved = [
-						[dom.window, "location"],
-						[dom.window, "localStorage"],
-						[prototype, "getAnimations"],
-						[prototype, "offsetWidth"],
-					].map(([object, key]) => ({
-						object: object as object,
-						key: key as string,
-						descriptor: Object.getOwnPropertyDescriptor(object, key as string),
-					}));
-					const values = new Map<string, string>();
-					Object.defineProperty(dom.window, "location", {
-						configurable: true,
-						value: new URL("http://fixture/chat/one"),
-					});
-					Object.defineProperty(dom.window, "localStorage", {
-						configurable: true,
-						value: {
-							getItem: (key: string) => values.get(key) ?? null,
-							setItem: (key: string, value: string) => values.set(key, value),
-							removeItem: (key: string) => values.delete(key),
-						},
-					});
-					Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
-					Object.defineProperty(prototype, "offsetWidth", {
-						configurable: true,
-						get() {
-							return this.clientWidth;
-						},
-					});
-					return () => {
-						for (const { object, key, descriptor } of saved) {
-							if (descriptor) Object.defineProperty(object, key, descriptor);
-							else Reflect.deleteProperty(object, key);
-						}
-					};
-				},
-				fetch: async (input) => {
-					const url = String(input);
-					if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
-					if (url === "/api/settings") return Response.json({});
-					if (url === "/api/chats/one") return Response.json({ id: "one", messages });
-					if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
-					if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
-					assert.fail(`Unexpected fixture request: ${url}`);
-				},
+		fixture = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Plan chip toggle" initialMessages={messages} />, {
+			strictMode: true,
+			pathname: "/chat/one",
+			prepareDom(dom) {
+				const prototype = dom.window.HTMLElement.prototype;
+				const saved = [
+					[dom.window, "location"],
+					[dom.window, "localStorage"],
+					[prototype, "getAnimations"],
+					[prototype, "offsetWidth"],
+				].map(([object, key]) => ({
+					object: object as object,
+					key: key as string,
+					descriptor: Object.getOwnPropertyDescriptor(object, key as string),
+				}));
+				const values = new Map<string, string>();
+				Object.defineProperty(dom.window, "location", {
+					configurable: true,
+					value: new URL("http://fixture/chat/one"),
+				});
+				Object.defineProperty(dom.window, "localStorage", {
+					configurable: true,
+					value: {
+						getItem: (key: string) => values.get(key) ?? null,
+						setItem: (key: string, value: string) => values.set(key, value),
+						removeItem: (key: string) => values.delete(key),
+					},
+				});
+				Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+				Object.defineProperty(prototype, "offsetWidth", {
+					configurable: true,
+					get() {
+						return this.clientWidth;
+					},
+				});
+				return () => {
+					for (const { object, key, descriptor } of saved) {
+						if (descriptor) Object.defineProperty(object, key, descriptor);
+						else Reflect.deleteProperty(object, key);
+					}
+				};
 			},
-		);
+			fetch: async (input) => {
+				const url = String(input);
+				if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+				if (url === "/api/settings") return Response.json({});
+				if (url === "/api/chats/one") return Response.json({ id: "one", messages });
+				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
+				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
+				assert.fail(`Unexpected fixture request: ${url}`);
+			},
+		});
 
 		const doc = fixture.document;
 		const chip = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-chip"]');

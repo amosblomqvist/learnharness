@@ -13,7 +13,16 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
-import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
+import type {
+	ChatRecord,
+	ChatSettings,
+	ChatSummary,
+	ExtractionRunUsage,
+	ImageSnapshot,
+	PlanTree,
+	SideChatThread,
+	TurnUsage,
+} from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
@@ -57,7 +66,9 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
  *  lazy migration means existing files only get stamped on their next write.
  *  A future-version guard lives on the read side (getChat). */
 function writeChat(record: ChatRecord): void {
-	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: true });
+	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), {
+		allowInPlaceFallback: true,
+	});
 }
 
 function getChat(id: string): ChatRecord | null {
@@ -72,7 +83,9 @@ function getChat(id: string): ChatRecord | null {
 	// the next read-modify-write must not rewrite what it doesn't understand.
 	const v = (parsed as { version?: unknown }).version;
 	if (typeof v === "number" && v > CURRENT_CHAT_VERSION) {
-		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
+		console.error(
+			`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`,
+		);
 		return null;
 	}
 	return parsed as ChatRecord;
@@ -147,9 +160,15 @@ function saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot)
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	if (record.imageSnapshots?.[snapshotId]) return;
-	record.imageSnapshots = { ...record.imageSnapshots, [snapshotId]: {
-		mimeType: image.mimeType, data: image.data, width: image.width, height: image.height,
-	} };
+	record.imageSnapshots = {
+		...record.imageSnapshots,
+		[snapshotId]: {
+			mimeType: image.mimeType,
+			data: image.data,
+			width: image.width,
+			height: image.height,
+		},
+	};
 	writeChat(record);
 }
 
@@ -160,9 +179,7 @@ function saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot)
 function appendTurnUsage(id: string, entry: TurnUsage): void {
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
-	record.turns = record.turns?.some((t) => t.id === entry.id)
-		? record.turns
-		: [...(record.turns ?? []), entry];
+	record.turns = record.turns?.some((t) => t.id === entry.id) ? record.turns : [...(record.turns ?? []), entry];
 	writeChat(record);
 }
 

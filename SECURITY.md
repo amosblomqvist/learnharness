@@ -31,11 +31,11 @@ Use the private reporting process above for vulnerability reports. Do not report
 
 These are targets, not guarantees:
 
-| Step | Target |
-| --- | --- |
-| Acknowledge your report | within 7 days |
-| Initial assessment (confirmed or not, severity) | within 14 days |
-| Fix released and advisory published | within 90 days of the report |
+| Step                                            | Target                       |
+| ----------------------------------------------- | ---------------------------- |
+| Acknowledge your report                         | within 7 days                |
+| Initial assessment (confirmed or not, severity) | within 14 days               |
+| Fix released and advisory published             | within 90 days of the report |
 
 The fix is developed privately in a GitHub security advisory. We will keep you updated, agree on a disclosure date with you, and credit you in the published advisory unless you prefer to stay anonymous. A CVE can be requested through GitHub when one is warranted.
 

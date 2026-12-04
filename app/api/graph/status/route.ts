@@ -22,9 +22,7 @@ export async function GET() {
 		// The run's own label (the file path for notes imports) wins; chat
 		// runs fall back to the chat store's title. Chunk jobs append their
 		// part ("· 2/5") — one row per chunk of the fan-out.
-		title:
-			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
-			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
+		title: (run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) + (run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
 		phase: run.phase,
 		startedAt: run.startedAt,
 		// Live per-stage usage (the money channel): model + per-step CallUsage,

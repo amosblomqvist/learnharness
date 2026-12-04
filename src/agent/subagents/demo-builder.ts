@@ -89,9 +89,7 @@ const writeDemoInput = Type.Object({
 const runDemoInput = Type.Object({
 	probe: Type.Optional(
 		Type.String({
-			description:
-				"Optional JS expression evaluated in the page after settling, e.g. \"document.querySelectorAll('input').length\".",
-
+			description: "Optional JS expression evaluated in the page after settling, e.g. \"document.querySelectorAll('input').length\".",
 		}),
 	),
 });
@@ -137,9 +135,7 @@ export function createDemoBuilderTools(
 				}
 				state.testedHtml = state.html;
 				state.lastResult = result;
-				onActivity?.(
-					result.ok ? "run_demo: clean" : `run_demo: ${summarizeCounts(result)}`,
-				);
+				onActivity?.(result.ok ? "run_demo: clean" : `run_demo: ${summarizeCounts(result)}`);
 				return formatRunResult(result);
 			}),
 		},
@@ -150,26 +146,40 @@ function summarizeCounts(result: DemoRunResult): string {
 	const counts = [
 		result.consoleErrors.length > 0 ? `${result.consoleErrors.length} console error${result.consoleErrors.length === 1 ? "" : "s"}` : null,
 		result.pageErrors.length > 0 ? `${result.pageErrors.length} page error${result.pageErrors.length === 1 ? "" : "s"}` : null,
-		result.failedRequests.length > 0 ? `${result.failedRequests.length} failed request${result.failedRequests.length === 1 ? "" : "s"}` : null,
+		result.failedRequests.length > 0
+			? `${result.failedRequests.length} failed request${result.failedRequests.length === 1 ? "" : "s"}`
+			: null,
 	].filter(Boolean);
 	return counts.length > 0 ? counts.join(", ") : "ok";
 }
 
 function formatRunResult(result: DemoRunResult): string {
 	if (result.ok) {
-		const probe =
-			result.probeResult !== undefined
-				? ` Probe result: ${JSON.stringify(result.probeResult) ?? "undefined"}.`
-				: "";
+		const probe = result.probeResult !== undefined ? ` Probe result: ${JSON.stringify(result.probeResult) ?? "undefined"}.` : "";
 		return `PASSED: no console errors, no uncaught errors, no failed requests.${probe} If you are satisfied, finish with your notes; otherwise keep improving and re-test.`;
 	}
 	const sections: string[] = [`FAILED: ${summarizeCounts(result)}.`];
 	if (result.consoleErrors.length > 0)
-		sections.push(`Console errors:\n${result.consoleErrors.slice(0, 10).map((e) => `- ${e}`).join("\n")}`);
+		sections.push(
+			`Console errors:\n${result.consoleErrors
+				.slice(0, 10)
+				.map((e) => `- ${e}`)
+				.join("\n")}`,
+		);
 	if (result.pageErrors.length > 0)
-		sections.push(`Uncaught errors:\n${result.pageErrors.slice(0, 10).map((e) => `- ${e}`).join("\n")}`);
+		sections.push(
+			`Uncaught errors:\n${result.pageErrors
+				.slice(0, 10)
+				.map((e) => `- ${e}`)
+				.join("\n")}`,
+		);
 	if (result.failedRequests.length > 0)
-		sections.push(`Failed requests:\n${result.failedRequests.slice(0, 10).map((r) => `- ${r}`).join("\n")}`);
+		sections.push(
+			`Failed requests:\n${result.failedRequests
+				.slice(0, 10)
+				.map((r) => `- ${r}`)
+				.join("\n")}`,
+		);
 	sections.push("Fix the document (write_demo) and re-test (run_demo).");
 	return sections.join("\n");
 }

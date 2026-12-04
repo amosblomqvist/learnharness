@@ -33,7 +33,13 @@ async function simulate({ installer = false, source: code = source }: Options = 
 		"../util/dynamicImport": {},
 		crypto: { ...crypto, randomBytes: () => Buffer.alloc(32, 42) },
 		"fs/promises": {},
-		"lazy-val": { Lazy: class { get value() { throw new Error("Unexpected real certificate-cache initialization"); } } },
+		"lazy-val": {
+			Lazy: class {
+				get value() {
+					throw new Error("Unexpected real certificate-cache initialization");
+				}
+			},
+		},
 		os: { tmpdir: () => "/fixture/tmp" },
 		path,
 		"temp-file": {},
@@ -47,16 +53,20 @@ async function simulate({ installer = false, source: code = source }: Options = 
 		},
 	};
 	const exports: { createKeychain?: (options: unknown) => Promise<{ keychainFile: string }> } = {};
-	vm.runInNewContext(code, {
-		exports,
-		__dirname: path.dirname(sourcePath),
-		// Skip the unrelated bundled-root-certificate cache in this sandbox.
-		process: { env: { TRAVIS: "true" }, platform: "darwin" },
-		require: (id: string) => {
-			assert.ok(Object.hasOwn(fakeModules, id), `Unexpected dependency: ${id}`);
-			return fakeModules[id];
+	vm.runInNewContext(
+		code,
+		{
+			exports,
+			__dirname: path.dirname(sourcePath),
+			// Skip the unrelated bundled-root-certificate cache in this sandbox.
+			process: { env: { TRAVIS: "true" }, platform: "darwin" },
+			require: (id: string) => {
+				assert.ok(Object.hasOwn(fakeModules, id), `Unexpected dependency: ${id}`);
+				return fakeModules[id];
+			},
 		},
-	}, { filename: sourcePath });
+		{ filename: sourcePath },
+	);
 	assert.ok(exports.createKeychain);
 	const result = await exports.createKeychain({
 		tmpDir: {},
@@ -75,14 +85,18 @@ function argument(command: Command, flag: string) {
 }
 
 function verifyKeychainPassword(commands: Command[]) {
-	const created = commands.find(c => c.args[0] === "create-keychain")!;
+	const created = commands.find((c) => c.args[0] === "create-keychain")!;
 	assert.equal(argument(created, "-p"), generatedPassword);
-	const unlocked = commands.find(c => c.args[0] === "unlock-keychain")!;
+	const unlocked = commands.find((c) => c.args[0] === "unlock-keychain")!;
 	assert.equal(argument(unlocked, "-p"), generatedPassword);
-	const partitions = commands.filter(c => c.args[0] === "set-key-partition-list");
+	const partitions = commands.filter((c) => c.args[0] === "set-key-partition-list");
 	assert.ok(partitions.length > 0);
 	for (const command of partitions) {
-		assert.equal(argument(command, "-k"), generatedPassword, "partition-list access requires the generated keychain password, not an export password");
+		assert.equal(
+			argument(command, "-k"),
+			generatedPassword,
+			"partition-list access requires the generated keychain password, not an export password",
+		);
 		assert.equal(command.args.at(-1), created.args.at(-1));
 	}
 }
@@ -99,7 +113,7 @@ describe("macOS signing toolchain password separation", () => {
 	it("uses the export password for import and the generated password for keychain access", async () => {
 		const { commands, imports, result } = await simulate();
 		assert.deepEqual(imports, ["fixture-application"]);
-		const imported = commands.filter(c => c.args[0] === "import");
+		const imported = commands.filter((c) => c.args[0] === "import");
 		assert.equal(imported.length, 1);
 		assert.equal(argument(imported[0]!, "-P"), applicationPassword);
 		assert.equal(argument(imported[0]!, "-k"), result.keychainFile);
@@ -109,9 +123,12 @@ describe("macOS signing toolchain password separation", () => {
 	it("keeps both certificate export passwords distinct from their shared keychain password", async () => {
 		const { commands, imports } = await simulate({ installer: true });
 		assert.deepEqual(imports, ["fixture-application", "fixture-installer"]);
-		const imported = commands.filter(c => c.args[0] === "import");
-		assert.deepEqual(imported.map(c => argument(c, "-P")), [applicationPassword, installerPassword]);
-		assert.equal(commands.filter(c => c.args[0] === "set-key-partition-list").length, 2);
+		const imported = commands.filter((c) => c.args[0] === "import");
+		assert.deepEqual(
+			imported.map((c) => argument(c, "-P")),
+			[applicationPassword, installerPassword],
+		);
+		assert.equal(commands.filter((c) => c.args[0] === "set-key-partition-list").length, 2);
 		verifyKeychainPassword(commands);
 	});
 

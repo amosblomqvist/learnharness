@@ -31,7 +31,12 @@ function segments(root: HTMLElement): Segment[] {
 		const raw = element.getAttribute(PATH_SOURCE_ATTRIBUTE);
 		if (raw !== null) {
 			const index = childIndex(node);
-			result.push({ text: raw, start: { node: node.parentNode!, offset: index }, end: { node: node.parentNode!, offset: index + 1 }, token: element });
+			result.push({
+				text: raw,
+				start: { node: node.parentNode!, offset: index },
+				end: { node: node.parentNode!, offset: index + 1 },
+				token: element,
+			});
 			return;
 		}
 		if (element.tagName === "BR") {
@@ -56,15 +61,20 @@ function segments(root: HTMLElement): Segment[] {
 }
 
 export function readPathInput(root: HTMLElement): string {
-	return segments(root).map((part) => part.text).join("");
+	return segments(root)
+		.map((part) => part.text)
+		.join("");
 }
 
 /** Map a logical UTF-16 offset to a DOM boundary, snapping a chip interior atomically. */
 export function pathInputPoint(root: HTMLElement, offset: number): DOMPoint {
 	const parts = segments(root);
 	const trailing = root.lastChild;
-	if (trailing?.nodeType === 1 && (trailing as Element).hasAttribute(PATH_CARET_ATTRIBUTE)
-		&& offset >= parts.reduce((length, part) => length + part.text.length, 0)) {
+	if (
+		trailing?.nodeType === 1 &&
+		(trailing as Element).hasAttribute(PATH_CARET_ATTRIBUTE) &&
+		offset >= parts.reduce((length, part) => length + part.text.length, 0)
+	) {
 		// A text-node endpoint after its final newline has no line box in Chromium.
 		// The boundary immediately before this BR is on the visible final line.
 		return { node: root, offset: childIndex(trailing) };
@@ -90,15 +100,23 @@ export function pathInputOffset(root: HTMLElement, node: Node, offset: number): 
 			// A mouse/programmatic selection can end inside a noneditable label.
 			// Keep distinct interior endpoints so atomicPathRange expands copy/cut
 			// to the complete source instead of leaking the abbreviated filename.
-			let visualOffset = node.nodeType === 3 ? offset : Array.from(node.childNodes).slice(0, offset).reduce((length, child) => length + (child.textContent?.length ?? 0), 0);
+			let visualOffset =
+				node.nodeType === 3
+					? offset
+					: Array.from(node.childNodes)
+							.slice(0, offset)
+							.reduce((length, child) => length + (child.textContent?.length ?? 0), 0);
 			let cursor = node;
 			while (cursor !== part.token) {
 				let sibling = cursor.previousSibling;
-				while (sibling) { visualOffset += sibling.textContent?.length ?? 0; sibling = sibling.previousSibling; }
+				while (sibling) {
+					visualOffset += sibling.textContent?.length ?? 0;
+					sibling = sibling.previousSibling;
+				}
 				cursor = cursor.parentNode!;
 			}
 			const visualLength = part.token.textContent?.length ?? 0;
-			return total + (visualLength ? Math.round(Math.min(visualLength, visualOffset) / visualLength * part.text.length) : 0);
+			return total + (visualLength ? Math.round((Math.min(visualLength, visualOffset) / visualLength) * part.text.length) : 0);
 		}
 		if (part.start.node === node && part.start.offset >= offset) return total;
 		if (part.end.node === node && part.end.offset <= offset) {
@@ -115,10 +133,17 @@ export function pathInputOffset(root: HTMLElement, node: Node, offset: number): 
 }
 
 /** Validate a browser beforeinput StaticRange before projecting its exact endpoints. */
-export function pathInputStaticRange(root: HTMLElement, range: Pick<StaticRange, "startContainer" | "startOffset" | "endContainer" | "endOffset">): TextSelection | null {
+export function pathInputStaticRange(
+	root: HTMLElement,
+	range: Pick<StaticRange, "startContainer" | "startOffset" | "endContainer" | "endOffset">,
+): TextSelection | null {
 	function valid(node: Node, offset: number) {
-		return (node === root || root.contains(node)) && Number.isInteger(offset) && offset >= 0
-			&& offset <= (node.nodeType === 3 ? (node as Text).length : node.childNodes.length);
+		return (
+			(node === root || root.contains(node)) &&
+			Number.isInteger(offset) &&
+			offset >= 0 &&
+			offset <= (node.nodeType === 3 ? (node as Text).length : node.childNodes.length)
+		);
 	}
 	if (!valid(range.startContainer, range.startOffset) || !valid(range.endContainer, range.endOffset)) return null;
 	const anchor = pathInputOffset(root, range.startContainer, range.startOffset);
@@ -232,7 +257,10 @@ export function adjacentPathRange(value: string, selection: TextSelection, direc
 	if (selection.anchor !== selection.focus) return selection;
 	const caret = selection.focus;
 	for (const part of parseComposerTokens(value)) {
-		if (part.kind !== "text" && (direction === "backward" ? caret > part.start && caret <= part.end : caret >= part.start && caret < part.end)) {
+		if (
+			part.kind !== "text" &&
+			(direction === "backward" ? caret > part.start && caret <= part.end : caret >= part.start && caret < part.end)
+		) {
 			return { anchor: part.start, focus: part.end };
 		}
 	}
@@ -266,7 +294,10 @@ export class PathInputHistory {
 		this.undoStack.push({ value: snapshot.value, selection: { ...snapshot.selection } });
 		this.redoStack = [];
 	}
-	reset() { this.undoStack = []; this.redoStack = []; }
+	reset() {
+		this.undoStack = [];
+		this.redoStack = [];
+	}
 	undo(current: PathEditSnapshot): PathEditSnapshot | null {
 		const previous = this.undoStack.pop();
 		if (!previous) return null;

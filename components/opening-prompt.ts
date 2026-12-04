@@ -32,11 +32,20 @@ export function readOpeningPromptEntry(id: string): OpeningPrompt | undefined {
 		if (!value) return undefined;
 		try {
 			const entry: unknown = JSON.parse(value);
-			if (entry && typeof entry === "object" && "text" in entry && typeof entry.text === "string" &&
-				entry.text.length > 0 && "attempted" in entry && typeof entry.attempted === "boolean") {
+			if (
+				entry &&
+				typeof entry === "object" &&
+				"text" in entry &&
+				typeof entry.text === "string" &&
+				entry.text.length > 0 &&
+				"attempted" in entry &&
+				typeof entry.attempted === "boolean"
+			) {
 				return { text: entry.text, attempted: entry.attempted };
 			}
-		} catch { /* Old raw-text stashes have no proof that sending never began. */ }
+		} catch {
+			/* Old raw-text stashes have no proof that sending never began. */
+		}
 		return { text: value, attempted: true };
 	} catch {
 		return undefined;

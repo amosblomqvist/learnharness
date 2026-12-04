@@ -126,19 +126,11 @@ function assistant(id: string, calls: NativeCall[]): LhMessage[] {
 	return out;
 }
 
-function quizPart(
-	toolCallId: string,
-	input: Record<string, unknown>,
-	output: QuestionAnswerData,
-): NativeCall {
+function quizPart(toolCallId: string, input: Record<string, unknown>, output: QuestionAnswerData): NativeCall {
 	return { name: "quiz", toolCallId, input, output };
 }
 
-function askPart(
-	toolCallId: string,
-	input: Record<string, unknown>,
-	output: QuestionAnswerData,
-): NativeCall {
+function askPart(toolCallId: string, input: Record<string, unknown>, output: QuestionAnswerData): NativeCall {
 	return { name: "ask_user_question", toolCallId, input, output };
 }
 
@@ -210,11 +202,7 @@ function fixtureMessages(): LhMessage[] {
 				{ question: "Q6", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" },
 				answer({ questionText: "Q6 text", dismissed: true }),
 			),
-			askPart(
-				"call-7",
-				{ question: "free text?" },
-				answer({ kind: "ask", questionText: "free text?", text: "because" }),
-			),
+			askPart("call-7", { question: "free text?" }, answer({ kind: "ask", questionText: "free text?", text: "because" })),
 		]),
 	].flat();
 }
@@ -305,7 +293,6 @@ describe("the merger (mergeFindings)", () => {
 		assert.deepEqual(chain.premises, [idByStatement.get("Alpha intuition")]);
 		assert.equal(chain.conclusion, idByStatement.get("Beta rule"));
 		assert.deepEqual(chain.provenance, [{ chatId: chat1.id, messageId: "" }]);
-
 	});
 
 	it("messageId anchors (2026-10-13): creates AND link-appends stamp the passage id; chains stay chat-level", () => {
@@ -315,11 +302,7 @@ describe("the merger (mergeFindings)", () => {
 		// caller without one (notes, legacy/core — pinned above) keeps "".
 		const chat = fixtureChat(
 			"Anchor fixture",
-			[
-				...user("u1", "teach anchors"),
-				...teacher("t1", "First anchored passage."),
-				...teacher("t2", "Second anchored passage."),
-			].flat(),
+			[...user("u1", "teach anchors"), ...teacher("t1", "First anchored passage."), ...teacher("t2", "Second anchored passage.")].flat(),
 		);
 		const first = mergeFindings(
 			chat.id,
@@ -403,16 +386,19 @@ describe("the merger (mergeFindings)", () => {
 
 	it("applies a linkTo verdict: phrasings join aliases, provenance unions, no duplicate node", () => {
 		const alphaId = scopedGraph([chat1.id]).nodes.find((n) => n.statement === "Alpha intuition")!.id;
-		const chat2 = fixtureChat("Graph fixture 2", [
-			user("u1", "again"),
-			assistant("a1", [
-				quizPart(
-					"call-9",
-					{ question: "Q9", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" },
-					answer({ questionText: "Q9 text", correct: true, answeredAt: "2026-08-22T03:00:00.000Z" }),
-				),
-			]),
-		].flat());
+		const chat2 = fixtureChat(
+			"Graph fixture 2",
+			[
+				user("u1", "again"),
+				assistant("a1", [
+					quizPart(
+						"call-9",
+						{ question: "Q9", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" },
+						answer({ questionText: "Q9 text", correct: true, answeredAt: "2026-08-22T03:00:00.000Z" }),
+					),
+				]),
+			].flat(),
+		);
 		chat2Id = chat2.id;
 
 		// The auditor's identity verdict: this proposition IS the alpha node.
@@ -519,23 +505,30 @@ describe("the merger (mergeFindings)", () => {
 	it("preserves chat precedence and omits unknown sources when resolving mixed provenance", () => {
 		const ids = [chat1.id, "src_mixed_notes", "src_mixed_unknown"];
 		const nodes: GraphNode[] = ids.map((chatId, i) => ({
-			id: `n_mixed_${i}`, name: `Mixed ${i}`, statement: `Mixed provenance ${i}`, aliases: [],
-			createdAt: "2026-09-13T00:00:00.000Z", provenance: [{ chatId, messageId: "m1" }],
+			id: `n_mixed_${i}`,
+			name: `Mixed ${i}`,
+			statement: `Mixed provenance ${i}`,
+			aliases: [],
+			createdAt: "2026-09-13T00:00:00.000Z",
+			provenance: [{ chatId, messageId: "m1" }],
 		}));
 		let reads = 0;
-		const snap = graphSnapshot({ chatStore, graphStore: {
-			...graphStore,
-			readNodes: () => nodes,
-			readChains: () => [],
-			readPositions: () => ({}),
-			readSources: () => {
-				reads++;
-				return [
-					{ id: chat1.id, filePath: "/vault/not-a-chat-title.md", importedAt: "fixture" },
-					{ id: "src_mixed_notes", filePath: "/vault/mixed notes.md", importedAt: "fixture" },
-				];
+		const snap = graphSnapshot({
+			chatStore,
+			graphStore: {
+				...graphStore,
+				readNodes: () => nodes,
+				readChains: () => [],
+				readPositions: () => ({}),
+				readSources: () => {
+					reads++;
+					return [
+						{ id: chat1.id, filePath: "/vault/not-a-chat-title.md", importedAt: "fixture" },
+						{ id: "src_mixed_notes", filePath: "/vault/mixed notes.md", importedAt: "fixture" },
+					];
+				},
 			},
-		} });
+		});
 		assert.equal(reads, 1);
 		assert.deepEqual(snap.sessions, { [chat1.id]: "Graph fixture" });
 		assert.deepEqual(snap.fileSources, { src_mixed_notes: "/vault/mixed notes.md" });
@@ -544,13 +537,28 @@ describe("the merger (mergeFindings)", () => {
 
 	it("keeps empty and chat-only snapshots valid without imported sources", () => {
 		for (const chatOnly of [false, true]) {
-			const nodes: GraphNode[] = chatOnly ? [{
-				id: "n_chat_only", name: "Chat only", statement: "Chat-only fixture", aliases: [],
-				createdAt: "fixture", provenance: [{ chatId: chat1.id, messageId: "m1" }],
-			}] : [];
-			const snap = graphSnapshot({ chatStore, graphStore: {
-				...graphStore, readNodes: () => nodes, readChains: () => [], readPositions: () => ({}), readSources: () => [],
-			} });
+			const nodes: GraphNode[] = chatOnly
+				? [
+						{
+							id: "n_chat_only",
+							name: "Chat only",
+							statement: "Chat-only fixture",
+							aliases: [],
+							createdAt: "fixture",
+							provenance: [{ chatId: chat1.id, messageId: "m1" }],
+						},
+					]
+				: [];
+			const snap = graphSnapshot({
+				chatStore,
+				graphStore: {
+					...graphStore,
+					readNodes: () => nodes,
+					readChains: () => [],
+					readPositions: () => ({}),
+					readSources: () => [],
+				},
+			});
 			assert.deepEqual(snap.fileSources, {});
 			assert.deepEqual(snap.sessions, chatOnly ? { [chat1.id]: "Graph fixture" } : {});
 			assert.deepEqual(snap.nodeSessions, chatOnly ? { n_chat_only: [chat1.id] } : {});
@@ -564,9 +572,20 @@ describe("the merger (mergeFindings)", () => {
 		fs.writeFileSync(GRAPH_FORMAT_FILE, newer);
 		let sourceReads = 0;
 		try {
-			assert.throws(() => graphSnapshot({ chatStore, graphStore: {
-				...graphStore, readSources: () => { sourceReads++; return graphStore.readSources(); },
-			} }), /older than its data/);
+			assert.throws(
+				() =>
+					graphSnapshot({
+						chatStore,
+						graphStore: {
+							...graphStore,
+							readSources: () => {
+								sourceReads++;
+								return graphStore.readSources();
+							},
+						},
+					}),
+				/older than its data/,
+			);
 			assert.equal(sourceReads, 0, "the existing node-read guard still refuses before the new lookup map is built");
 			assert.deepEqual(fs.readFileSync(GRAPH_FORMAT_FILE), newer, "snapshot reads never rewrite the format stamp");
 		} finally {
@@ -592,8 +611,8 @@ describe("the merger (mergeFindings)", () => {
 					aliases: [],
 				})),
 				chains: [
-					{ premises: ["p1"], conclusion: "p2", },
-					{ premises: ["p2"], conclusion: "p3", },
+					{ premises: ["p1"], conclusion: "p2" },
+					{ premises: ["p2"], conclusion: "p3" },
 				],
 			},
 			{ links: [] },
@@ -606,7 +625,9 @@ describe("the merger (mergeFindings)", () => {
 		assert.ok(snap.clusters.every((c) => c.members.length >= 3));
 		// Our trio is exactly one cluster — the notes file that BIRTHED it,
 		// labeled with its path, id = the source id (stable, no content hash).
-		const mine = snap.clusters.find((c) => c.members.length === 3 && tri.every((s) => c.members.includes(snap.nodes.find((n) => n.statement === s)!.id)));
+		const mine = snap.clusters.find(
+			(c) => c.members.length === 3 && tri.every((s) => c.members.includes(snap.nodes.find((n) => n.statement === s)!.id)),
+		);
 		assert.ok(mine, "the trio is one cluster");
 		assert.equal(mine!.id, "src_clusterfixture");
 		assert.equal(mine!.label, "cluster notes", "a notes file label is its exact filename minus extension");
@@ -620,13 +641,21 @@ describe("the merger (mergeFindings)", () => {
 		// arrows — zero imp nodes here).
 		const stored = graphStore.readChains();
 		const live = new Set(snap.propositions.map((n) => n.id));
-		const impChains = stored.filter(
-			(c) => c.premises.length >= 2 && live.has(c.conclusion) && c.premises.every((p) => live.has(p)),
+		const impChains = stored.filter((c) => c.premises.length >= 2 && live.has(c.conclusion) && c.premises.every((p) => live.has(p)));
+		assert.ok(
+			snap.propositions.every((n) => !n.id.startsWith("arg_")),
+			"the stored-truth list never carries imp nodes",
 		);
-		assert.ok(snap.propositions.every((n) => !n.id.startsWith("arg_")), "the stored-truth list never carries imp nodes");
-		assert.equal(snap.nodes.length, snap.propositions.length + impChains.length, "image = truth + one imp node per MULTI-premise live chain");
+		assert.equal(
+			snap.nodes.length,
+			snap.propositions.length + impChains.length,
+			"image = truth + one imp node per MULTI-premise live chain",
+		);
 		const imp = snap.nodes.filter((n) => n.id.startsWith("arg_"));
-		assert.ok(imp.length === impChains.length && imp.every((n) => snap.propositions.every((p) => p.id !== n.id)), "the extra nodes are exactly the derived implication nodes");
+		assert.ok(
+			imp.length === impChains.length && imp.every((n) => snap.propositions.every((p) => p.id !== n.id)),
+			"the extra nodes are exactly the derived implication nodes",
+		);
 		assert.equal(imp.length, 0, "this fixture's chains are single-premise — all collapsed to direct arrows");
 	});
 
@@ -641,10 +670,7 @@ describe("the merger (mergeFindings)", () => {
 
 		assert.equal(snap.sessions[chat1.id], "Graph fixture");
 		assert.equal(snap.sessions[chat2Id], "Graph fixture 2");
-		assert.deepEqual(
-			(snap.nodeSessions[idByStatement.get("Alpha intuition")!] ?? []).sort(),
-			[chat1.id, chat2Id].sort(),
-		);
+		assert.deepEqual((snap.nodeSessions[idByStatement.get("Alpha intuition")!] ?? []).sort(), [chat1.id, chat2Id].sort());
 		// Gamma was only ever touched by chat1.
 		assert.deepEqual(snap.nodeSessions[idByStatement.get("Gamma application")!], [chat1.id]);
 	});
@@ -697,12 +723,15 @@ describe("the merger (mergeFindings)", () => {
 		assert.deepEqual(stats, { nodes: 1, chains: 0 });
 
 		const node = getGraph(graphStore).nodes.find((n) => n.statement.startsWith("Vim starts"))!;
-		assert.deepEqual(node.provenance, [{ chatId: "src_notesfixture", messageId: "" }], "one chat-level point — the source key, no message anchors");
+		assert.deepEqual(
+			node.provenance,
+			[{ chatId: "src_notesfixture", messageId: "" }],
+			"one chat-level point — the source key, no message anchors",
+		);
 		// The checkpoint stamps the import time.
 		assert.equal(graphStore.readCheckpoints().find((c) => c.chatId === "src_notesfixture")?.foldedAt, "2026-09-13T00:00:00.000Z");
 	});
 });
-
 
 // ─── store primitives ────────────────────────────────────────────────────────
 
@@ -731,7 +760,6 @@ describe("graph ledger store", () => {
 		assert.deepEqual(nodes[0]!.provenance, [{ chatId: "chat_c", messageId: "m1" }]);
 	});
 
-
 	it("returns RAW node lines — repeated ids (link-appends) are each their own line; getGraph merges", () => {
 		const line = (msgId: string) =>
 			JSON.stringify({
@@ -748,7 +776,10 @@ describe("graph ledger store", () => {
 		const merged = getGraph(graphStore).nodes.find((n) => n.id === "n_linktest")!;
 		assert.equal(merged.statement, "Phrasing m1", "the FIRST line defines the node");
 		assert.ok(merged.aliases.includes("Phrasing m2"), "later phrasings join the aliases");
-		assert.deepEqual(merged.provenance.map((p) => p.messageId), ["m1", "m2"]);
+		assert.deepEqual(
+			merged.provenance.map((p) => p.messageId),
+			["m1", "m2"],
+		);
 	});
 });
 
@@ -759,10 +790,7 @@ import { deleteChatSession, sessionCoverage } from "../src/server/chats.ts";
 import { rememberTurnFailure, settledTurnResponse } from "../src/server/turn-runs.ts";
 import { beginTurn, endTurn } from "../src/server/turn-liveness.ts";
 import { jobStore } from "../src/store/jobs.ts";
-import {
-	deleteNodeTraces,
-	type NodeDeletionStats,
-} from "../src/core/graph-deletion.ts";
+import { deleteNodeTraces, type NodeDeletionStats } from "../src/core/graph-deletion.ts";
 import { deleteGraphNode, graphRevision } from "../src/server/graph.ts";
 
 describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () => {
@@ -772,22 +800,25 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 	 *  aliases stripped — the identity stays), kill Y (orphan), keep Z and
 	 *  dB's edge, kill dA's coverage/checkpoints. */
 	function buildTwoSessionScenario() {
-		const dA = fixtureChat("Deletion session A", [
-			user("du1", "teach me the deletion topic"),
-			assistant("da1", [
-				quizPart(
-					"d-call-1",
-					{ question: "DQ1", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" },
-					answer({ questionText: "DQ1 text", correct: true, answeredAt: "2026-09-23T00:00:00.000Z" }),
-				),
-			]),
-		].flat());
+		const dA = fixtureChat(
+			"Deletion session A",
+			[
+				user("du1", "teach me the deletion topic"),
+				assistant("da1", [
+					quizPart(
+						"d-call-1",
+						{ question: "DQ1", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" },
+						answer({ questionText: "DQ1 text", correct: true, answeredAt: "2026-09-23T00:00:00.000Z" }),
+					),
+				]),
+			].flat(),
+		);
 		const findingsA: SessionFindings = {
 			propositions: [
-				{ id: "p1", name: "Shared core", statement: "Shared core statement", aliases: ["shared feel"], },
-				{ id: "p2", name: "Solo fact", statement: "Solo fact statement", aliases: ["solo feel"], },
+				{ id: "p1", name: "Shared core", statement: "Shared core statement", aliases: ["shared feel"] },
+				{ id: "p2", name: "Solo fact", statement: "Solo fact statement", aliases: ["solo feel"] },
 			],
-			chains: [{ premises: ["p1"], conclusion: "p2", }],
+			chains: [{ premises: ["p1"], conclusion: "p2" }],
 		};
 		mergeFindings(dA.id, findingsA, { links: [] }, graphDeps, sessionSource(dA.id));
 		// Resolve through THIS session's provenance — the shared ledger
@@ -797,22 +828,25 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		const xId = bornOf(dA.id, "Shared core statement");
 		const yId = bornOf(dA.id, "Solo fact statement");
 
-		const dB = fixtureChat("Deletion session B", [
-			user("eu1", "more on the shared core"),
-			assistant("eb1", [
-				quizPart(
-					"e-call-1",
-					{ question: "EQ1", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" },
-					answer({ questionText: "EQ1 text", correct: false, answeredAt: "2026-09-23T00:01:00.000Z" }),
-				),
-			]),
-		].flat());
+		const dB = fixtureChat(
+			"Deletion session B",
+			[
+				user("eu1", "more on the shared core"),
+				assistant("eb1", [
+					quizPart(
+						"e-call-1",
+						{ question: "EQ1", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" },
+						answer({ questionText: "EQ1 text", correct: false, answeredAt: "2026-09-23T00:01:00.000Z" }),
+					),
+				]),
+			].flat(),
+		);
 		const findingsB: SessionFindings = {
 			propositions: [
 				{ id: "q1", name: "Shared again", statement: "Shared core, rephrased", aliases: ["B phrasing"] },
-				{ id: "q2", name: "B extra", statement: "B extra statement", aliases: ["b extra feel"], },
+				{ id: "q2", name: "B extra", statement: "B extra statement", aliases: ["b extra feel"] },
 			],
-			chains: [{ premises: ["q1"], conclusion: "q2", }],
+			chains: [{ premises: ["q1"], conclusion: "q2" }],
 		};
 		mergeFindings(dB.id, findingsB, { links: [{ id: "q1", linkTo: xId }] }, graphDeps, sessionSource(dB.id));
 		const zId = bornOf(dB.id, "B extra statement");
@@ -850,8 +884,14 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		assert.ok(x.aliases.includes("B phrasing") && x.aliases.includes("Shared core, rephrased"));
 		assert.deepEqual(x.provenance, [{ chatId: dB.id, messageId: "" }], "only dB's provenance remains");
 		// Y (the orphan) is gone entirely.
-		assert.equal(graph.nodes.some((n) => n.id === yId), false);
-		assert.equal(graphStore.readNodes().some((n) => n.id === yId), false);
+		assert.equal(
+			graph.nodes.some((n) => n.id === yId),
+			false,
+		);
+		assert.equal(
+			graphStore.readNodes().some((n) => n.id === yId),
+			false,
+		);
 		// Z (dB-only) is untouched, byte-identical.
 		assert.equal(JSON.stringify(graphStore.readNodes().find((n) => n.id === zId)), zLineBefore);
 		// Chains: dA's argument X⇒Y died (Y died); dB's X⇒Z survived.
@@ -873,10 +913,23 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		const nodesBefore = graphStore.readNodes().length;
 		// Foreign provenance: the probe is another chat's data, so later
 		// deletions must leave it untouched (the foreign-data doctrine).
-		graphStore.appendNode({ id: "n_del_append_probe", name: "Probe", statement: "Probe statement", aliases: [], createdAt: "2026-09-23T00:04:00.000Z", provenance: [{ chatId: "chat_foreign_probe", messageId: "" }] });
+		graphStore.appendNode({
+			id: "n_del_append_probe",
+			name: "Probe",
+			statement: "Probe statement",
+			aliases: [],
+			createdAt: "2026-09-23T00:04:00.000Z",
+			provenance: [{ chatId: "chat_foreign_probe", messageId: "" }],
+		});
 		assert.equal(graphStore.readNodes().length, nodesBefore + 1);
 		// Idempotent: a second run finds nothing.
-		assert.deepEqual(deleteChatTraces(graphStore, dA.id, "delete-nodes"), { ...stats, nodesRemoved: 0, chainsRemoved: 0, coverageRemoved: 0, checkpointsRemoved: 0 } satisfies ChatDeletionStats);
+		assert.deepEqual(deleteChatTraces(graphStore, dA.id, "delete-nodes"), {
+			...stats,
+			nodesRemoved: 0,
+			chainsRemoved: 0,
+			coverageRemoved: 0,
+			checkpointsRemoved: 0,
+		} satisfies ChatDeletionStats);
 	});
 
 	it("preserve-graph: only the extraction bookkeeping dies — the graph ledgers are byte-identical", () => {
@@ -896,20 +949,39 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		assert.deepEqual(graphStore.readNodes(), before.nodes);
 		assert.deepEqual(graphStore.readChains(), before.chains);
 		assert.deepEqual(graphStore.readPositions(), before.positions);
-		assert.equal(graphStore.readCoverage().some((row) => row.chatId === dA.id), false);
-		assert.equal(graphStore.readCoverage().some((row) => row.chatId === dB.id), true);
-		void xId; void yId; void zId;
+		assert.equal(
+			graphStore.readCoverage().some((row) => row.chatId === dA.id),
+			false,
+		);
+		assert.equal(
+			graphStore.readCoverage().some((row) => row.chatId === dB.id),
+			true,
+		);
+		void xId;
+		void yId;
+		void zId;
 	});
 
 	it("deleteChatSession: the orchestration's gates and the sync block", async () => {
 		// 404 — unknown chat.
-		assert.deepEqual(await deleteChatSession("chat_missing_delete", "delete-nodes"), { ok: false, status: 404, code: "not_found", error: "No such session" });
+		assert.deepEqual(await deleteChatSession("chat_missing_delete", "delete-nodes"), {
+			ok: false,
+			status: 404,
+			code: "not_found",
+			error: "No such session",
+		});
 
 		const { dA } = buildTwoSessionScenario();
 		// 409 — a turn in flight.
 		beginTurn(dA.id);
 		const turnedAway = await deleteChatSession(dA.id, "delete-nodes");
-		assert.deepEqual(turnedAway, { ok: false, status: 409, code: "turn_in_flight", error: "A turn is running in this session — try again when it finishes", jobIds: [] });
+		assert.deepEqual(turnedAway, {
+			ok: false,
+			status: 409,
+			code: "turn_in_flight",
+			error: "A turn is running in this session — try again when it finishes",
+			jobIds: [],
+		});
 		endTurn(dA.id);
 		// 409 — running background jobs; a refused delete keeps its notice.
 		rememberTurnFailure(dA.id, "The reply could not be saved.");
@@ -935,7 +1007,12 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		assert.doesNotMatch(await settledTurnResponse(dA.id).text(), /"type":"error"/, "deletion clears its transient notice");
 		assert.equal(jobStore.getJob(doneJob.id), null, "the chat's job records are gone");
 		// And a second call is an honest 404.
-		assert.deepEqual(await deleteChatSession(dA.id, "delete-nodes"), { ok: false, status: 404, code: "not_found", error: "No such session" });
+		assert.deepEqual(await deleteChatSession(dA.id, "delete-nodes"), {
+			ok: false,
+			status: 404,
+			code: "not_found",
+			error: "No such session",
+		});
 	});
 });
 
@@ -978,13 +1055,36 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 			createdAt: "2026-09-23T00:00:00.000Z",
 			provenance: [{ chatId: "chat_node_a", messageId: "m2" }],
 		});
-		graphStore.appendChain({ id: "arg_dead_keep", premises: ["n_dead"], conclusion: "n_keep", createdAt: "2026-09-23T00:00:00.000Z", provenance: [{ chatId: "chat_node_a", messageId: "m1" }] });
-		graphStore.appendChain({ id: "arg_keep_dead", premises: ["n_keep"], conclusion: "n_dead", createdAt: "2026-09-23T00:00:00.000Z", provenance: [{ chatId: "chat_node_b", messageId: "m3" }] });
+		graphStore.appendChain({
+			id: "arg_dead_keep",
+			premises: ["n_dead"],
+			conclusion: "n_keep",
+			createdAt: "2026-09-23T00:00:00.000Z",
+			provenance: [{ chatId: "chat_node_a", messageId: "m1" }],
+		});
+		graphStore.appendChain({
+			id: "arg_keep_dead",
+			premises: ["n_keep"],
+			conclusion: "n_dead",
+			createdAt: "2026-09-23T00:00:00.000Z",
+			provenance: [{ chatId: "chat_node_b", messageId: "m3" }],
+		});
 		// A FOREIGN chain the deletion must not touch (destructive rewriting
 		// may not exceed the blast radius — foreign data rides untouched).
-		graphStore.appendChain({ id: "arg_keep_other", premises: ["n_keep"], conclusion: "n_other", createdAt: "2026-09-23T00:00:00.000Z", provenance: [{ chatId: "chat_node_b", messageId: "m3" }] });
+		graphStore.appendChain({
+			id: "arg_keep_other",
+			premises: ["n_keep"],
+			conclusion: "n_other",
+			createdAt: "2026-09-23T00:00:00.000Z",
+			provenance: [{ chatId: "chat_node_b", messageId: "m3" }],
+		});
 		// Resting positions for both nodes and both dying chains' imp nodes.
-		graphStore.writePositions({ n_dead: { x: 1, y: 1 }, n_keep: { x: 2, y: 2 }, arg_dead_keep: { x: 1.5, y: 1.5 }, arg_keep_dead: { x: 2.5, y: 2.5 } });
+		graphStore.writePositions({
+			n_dead: { x: 1, y: 1 },
+			n_keep: { x: 2, y: 2 },
+			arg_dead_keep: { x: 1.5, y: 1.5 },
+			arg_keep_dead: { x: 2.5, y: 2.5 },
+		});
 	}
 
 	it("deleteNodeTraces: FULL DEATH — the node, its edges, its evidence, its anchors, its position", () => {
@@ -996,7 +1096,10 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 		// The node's EVERY line is gone; the neighbor is byte-identical
 		// (full death is node-scoped — other nodes' sessions keep their
 		// aliases and provenance).
-		assert.equal(graphStore.readNodes().some((n) => n.id === "n_dead"), false);
+		assert.equal(
+			graphStore.readNodes().some((n) => n.id === "n_dead"),
+			false,
+		);
 		assert.equal(
 			JSON.stringify(graphStore.readNodes().find((n) => n.id === "n_keep")),
 			keepLineBefore,
@@ -1030,7 +1133,10 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 		});
 		const stats = deleteNodeTraces(graphStore, "n_solo");
 		assert.deepEqual(stats, { chainsRemoved: 0 } satisfies NodeDeletionStats);
-		assert.equal(graphStore.readNodes().some((n) => n.id === "n_solo"), false);
+		assert.equal(
+			graphStore.readNodes().some((n) => n.id === "n_solo"),
+			false,
+		);
 	});
 
 	it("deleteGraphNode: the orchestration — extraction gate, 404, success", () => {
@@ -1051,7 +1157,10 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 		const realRuns = g.__lhExtractionRuns;
 		g.__lhExtractionRuns = {
 			running: new Map([
-				["chat_busy", { chatId: "chat_busy", kind: "chat", phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() }],
+				[
+					"chat_busy",
+					{ chatId: "chat_busy", kind: "chat", phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() },
+				],
 			]),
 			inFlight: new Set(),
 			lastStartedAt: 0,
@@ -1082,7 +1191,10 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 		assert.deepEqual(outcome.stats, { chainsRemoved: 0 });
 		assert.ok(outcome.graphRevision > 0);
 		assert.ok(outcome.graphRevision >= revisionBefore, "the version stamp moved");
-		assert.equal(graphStore.readNodes().some((n) => n.id === "n_orch"), false);
+		assert.equal(
+			graphStore.readNodes().some((n) => n.id === "n_orch"),
+			false,
+		);
 		// And a second call is an honest 404.
 		assert.deepEqual(deleteGraphNode("n_orch"), { ok: false, status: 404, code: "not_found", error: "No such node" });
 	});
@@ -1093,11 +1205,14 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 		// Empty coverage: everything uncovered, no fold yet, not running.
 		// Teacher prose only (owner, 2026-09-28): coverage slots are the
 		// teacher's text blocks, so the fixture is all-teacher.
-		const chat = fixtureChat("coverage read", [
-			teacher("cov_t1", "tell me about coverage reads"),
-			teacher("cov_t2", "and about per-session blocks"),
-			teacher("cov_t3", "a third distinct message"),
-		].flat());
+		const chat = fixtureChat(
+			"coverage read",
+			[
+				teacher("cov_t1", "tell me about coverage reads"),
+				teacher("cov_t2", "and about per-session blocks"),
+				teacher("cov_t3", "a third distinct message"),
+			].flat(),
+		);
 		const empty = sessionCoverage(chat.id)!;
 		assert.ok(empty);
 		assert.equal(empty.totalMessages, 3);
@@ -1133,8 +1248,14 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 			g.__lhExtractionRuns = {
 				running: new Map([
 					// a notes run for the same id is NOT this session's chat run
-					["src_notes", { chatId: "src_notes", kind: "notes", phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() }],
-					["other_chat", { chatId: "other_chat", kind: "chat", phase: "auditing", startedAt: 2, usage: {}, controller: new AbortController() }],
+					[
+						"src_notes",
+						{ chatId: "src_notes", kind: "notes", phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() },
+					],
+					[
+						"other_chat",
+						{ chatId: "other_chat", kind: "chat", phase: "auditing", startedAt: 2, usage: {}, controller: new AbortController() },
+					],
 				]),
 				inFlight: new Set(),
 				lastStartedAt: 0,
@@ -1179,7 +1300,11 @@ describe("deriveView (the argument's geometry)", () => {
 
 	it("a SINGLE-premise chain collapses to ONE direct arrow — no imp node", () => {
 		const view = deriveView({ nodes: [prop("a"), prop("b")], chains: [chain("arg_ab", ["a"], "b")] });
-		assert.deepEqual(view.nodes.map((n) => n.id), ["a", "b"], "no arg_ node minted");
+		assert.deepEqual(
+			view.nodes.map((n) => n.id),
+			["a", "b"],
+			"no arg_ node minted",
+		);
 		assert.deepEqual(view.edges, [{ from: "a", to: "b" }], "the argument IS a plain arrow");
 	});
 
@@ -1206,17 +1331,17 @@ describe("deriveView (the argument's geometry)", () => {
 			nodes: [prop("a"), prop("b"), prop("c"), prop("d"), prop("e")],
 			chains: [chain("arg_e1", ["a", "b"], "e"), chain("arg_e2", ["c", "d"], "e")],
 		});
-		assert.deepEqual(
-			view.nodes.map((n) => n.id).sort(),
-			["a", "arg_e1", "arg_e2", "b", "c", "d", "e"],
-		);
+		assert.deepEqual(view.nodes.map((n) => n.id).sort(), ["a", "arg_e1", "arg_e2", "b", "c", "d", "e"]);
 		assert.ok(view.edges.some((x) => x.from === "arg_e1" && x.to === "e"));
 		assert.ok(view.edges.some((x) => x.from === "arg_e2" && x.to === "e"));
 	});
 
 	it("dangling chains drop (missing member — the honest belt)", () => {
 		const view = deriveView({ nodes: [prop("a")], chains: [chain("arg_ghost", ["a"], "gone"), chain("arg_gone", ["ghost"], "a")] });
-		assert.deepEqual(view.nodes.map((n) => n.id), ["a"]);
+		assert.deepEqual(
+			view.nodes.map((n) => n.id),
+			["a"],
+		);
 		assert.deepEqual(view.edges, []);
 	});
 

@@ -12,15 +12,15 @@ then use the [complete API reference](../../docs/plugin-api/README.md) for exact
 signatures, members and linked data/event types. Read the feature contracts relevant
 to the task:
 
-| Area | Reference |
-| --- | --- |
-| Host boundaries and implementation map | [Architecture](../../docs/plugin-architecture.md) |
-| Teaching questions/editors/grading | [Question contract](../../docs/plugin-question-contract.md) |
-| Practice problems/editors/processing | [Problem contract](../../docs/plugin-problem-contract.md) |
-| Submission interception, images, surfaces | [Session extensions](../../docs/plugin-session-extension-contract.md) |
-| Read-only transcript/presentation/unsent drafts | [View context](../../docs/plugin-view-context.md) |
-| Controlled hierarchy presentation | [Tree contract](../../docs/plugin-tree-contract.md) |
-| Modal/menu/Escape/focus ownership | [Interaction contract](../../docs/dialog-overlay-contract.md) |
+| Area                                            | Reference                                                             |
+| ----------------------------------------------- | --------------------------------------------------------------------- |
+| Host boundaries and implementation map          | [Architecture](../../docs/plugin-architecture.md)                     |
+| Teaching questions/editors/grading              | [Question contract](../../docs/plugin-question-contract.md)           |
+| Practice problems/editors/processing            | [Problem contract](../../docs/plugin-problem-contract.md)             |
+| Submission interception, images, surfaces       | [Session extensions](../../docs/plugin-session-extension-contract.md) |
+| Read-only transcript/presentation/unsent drafts | [View context](../../docs/plugin-view-context.md)                     |
+| Controlled hierarchy presentation               | [Tree contract](../../docs/plugin-tree-contract.md)                   |
+| Modal/menu/Escape/focus ownership               | [Interaction contract](../../docs/dialog-overlay-contract.md)         |
 
 In a checkout, public types are under `src/core/`: `plugins.ts`, `plugin-ui.ts`,
 `plugin-agents.ts`, `plugin-workers.ts`, `plugin-questions.ts`, `plugin-problems.ts`,

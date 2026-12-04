@@ -52,7 +52,11 @@ const MAX_HEADING_CHARS = 150;
 // Control bytes (NUL from emoji and stretchy math glyphs) carry no text; tab and newline are whitespace already.
 const CONTROL = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
-const clean = (s: string) => s.replace(COMPAT, (m) => m.normalize("NFKC")).replace(PRIVATE_USE, "").replace(CONTROL, "");
+const clean = (s: string) =>
+	s
+		.replace(COMPAT, (m) => m.normalize("NFKC"))
+		.replace(PRIVATE_USE, "")
+		.replace(CONTROL, "");
 const roundSize = (l: Line) => Math.round(l.size * 10) / 10;
 // A heading is mostly letters; figure labels ("∑=") and chart or zone digits ("2 2/3 43") are not.
 const mostlyLetters = (s: string) => (s.match(/\p{L}/gu) ?? []).length >= s.replace(/\s/g, "").length / 2;
@@ -116,7 +120,12 @@ function gapsIn(line: readonly Glyph[]): { lo: number; hi: number; y: number; si
  * pieces of 15+ characters, and mostly lowercase words (table cells are codes and numbers: "SDA0 SA5 PCLK"). */
 function isProseColumn(halves: readonly Glyph[][]): boolean {
 	if (halves.filter((half) => gapsIn(half).length > 0).length > halves.length * 0.3) return false;
-	const texts = halves.map((half) => visible(half).map((g) => g.str).join(" ").trim());
+	const texts = halves.map((half) =>
+		visible(half)
+			.map((g) => g.str)
+			.join(" ")
+			.trim(),
+	);
 	const lengths = texts.map((t) => t.length).sort((a, b) => a - b);
 	const words = texts.join(" ").split(/\s+/).filter(Boolean);
 	const lowercase = words.filter((w) => /\p{Ll}/u.test(w)).length;
@@ -144,7 +153,7 @@ function splitColumns(lines: Glyph[][]): Glyph[][] {
 		const region = lines.flatMap((line, i) => (visible(line).some((g) => g.y <= top && g.y >= bottom) ? [i] : []));
 		if (region.some((i) => visible(lines[i]!).some((g) => g.x < hi - 1 && g.x + g.width > lo + 1))) continue;
 		const mid = (lo + hi) / 2;
-		const half = (line: Glyph[], left: boolean) => line.filter((g) => (g.x + g.width / 2 < mid) === left);
+		const half = (line: Glyph[], left: boolean) => line.filter((g) => g.x + g.width / 2 < mid === left);
 		if (![true, false].every((left) => isProseColumn([...members].map((i) => half(lines[i]!, left))))) continue;
 		const column = (left: boolean) => region.map((i) => half(lines[i]!, left)).filter((l) => l.some((g) => g.str.trim()));
 		const outside = (keep: (i: number) => boolean) => lines.filter((_, i) => !region.includes(i) && keep(i));

@@ -23,7 +23,8 @@ export function usePluginMenuDismiss(open: boolean, root: RefObject<HTMLElement 
 		if (!open) return;
 		const pointer = (event: PointerEvent) => {
 			const popup = interactions.getTopLayer();
-			if (popup?.kind !== "popup" || popup.anchorRef?.current !== root.current || !interactions.isElementEligible(popup.rootRef.current)) return;
+			if (popup?.kind !== "popup" || popup.anchorRef?.current !== root.current || !interactions.isElementEligible(popup.rootRef.current))
+				return;
 			const target = event.target;
 			if (!(target instanceof Element)) return;
 			if (root.current?.contains(target) || target.closest("[data-lh-menu]")) return;
@@ -43,27 +44,69 @@ export function PluginModelPicker({ value, onChange, disabled, onError, commandR
 	const [error, setError] = useState<string>();
 	const close = () => setOpen(false);
 	const interactions = useInteractionLayers();
-	const invoke = () => { if (!disabled && isInputShortcutScopeEligible(root.current, interactions)) { setOpen(true); refresh(); } };
+	const invoke = () => {
+		if (!disabled && isInputShortcutScopeEligible(root.current, interactions)) {
+			setOpen(true);
+			refresh();
+		}
+	};
 	usePluginMenuDismiss(open, root, close);
 	useEffect(() => {
 		if (commandRef) commandRef.current = { invoke };
 		const off = root.current ? claimPluginInputFocus(root.current, { cycleModel: invoke }) : undefined;
-		return () => { off?.(); if (commandRef) commandRef.current = null; };
+		return () => {
+			off?.();
+			if (commandRef) commandRef.current = null;
+		};
 	});
-	return <div ref={root} className="relative inline-flex" data-plugin-model-picker="">
-		<ModelPickerPill disabled={disabled} aria-label="Model selector" aria-expanded={open} onClick={() => { if (open) close(); else invoke(); }}>
-			{value ? prettyModel(value.id) : "—"}
-		</ModelPickerPill>
-		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-model-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl">
-			{error && <div role="alert" className="text-destructive">{error}</div>}
-			<ModelMenuList models={catalog?.models} effectiveId={value?.id} effectiveProvider={value?.provider} onPick={(model) => {
-				setError(undefined);
-				Promise.resolve().then(() => onChange({ provider: model.provider, id: model.id })).then(close).catch((error: unknown) => {
-					setError(error instanceof Error ? error.message : String(error)); onError?.(error);
-				});
-			}} />
-		</MenuShell>}
-	</div>;
+	return (
+		<div ref={root} className="relative inline-flex" data-plugin-model-picker="">
+			<ModelPickerPill
+				disabled={disabled}
+				aria-label="Model selector"
+				aria-expanded={open}
+				onClick={() => {
+					if (open) close();
+					else invoke();
+				}}
+			>
+				{value ? prettyModel(value.id) : "—"}
+			</ModelPickerPill>
+			{open && !disabled && (
+				<MenuShell
+					anchorRef={root}
+					preferredSide="up"
+					testid="plugin-model-menu"
+					onClose={() => {
+						close();
+						return "closed";
+					}}
+					menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
+				>
+					{error && (
+						<div role="alert" className="text-destructive">
+							{error}
+						</div>
+					)}
+					<ModelMenuList
+						models={catalog?.models}
+						effectiveId={value?.id}
+						effectiveProvider={value?.provider}
+						onPick={(model) => {
+							setError(undefined);
+							Promise.resolve()
+								.then(() => onChange({ provider: model.provider, id: model.id }))
+								.then(close)
+								.catch((error: unknown) => {
+									setError(error instanceof Error ? error.message : String(error));
+									onError?.(error);
+								});
+						}}
+					/>
+				</MenuShell>
+			)}
+		</div>
+	);
 }
 
 export function PluginThinkingPicker({ model, value, onChange, disabled, onError, commandRef }: PluginThinkingPickerProps & Extra) {
@@ -75,9 +118,13 @@ export function PluginThinkingPicker({ model, value, onChange, disabled, onError
 	const close = () => setOpen(false);
 	const pick = (level: ThinkingLevel) => {
 		setError(undefined);
-		Promise.resolve().then(() => onChange(level)).then(close).catch((error: unknown) => {
-			setError(error instanceof Error ? error.message : String(error)); onError?.(error);
-		});
+		Promise.resolve()
+			.then(() => onChange(level))
+			.then(close)
+			.catch((error: unknown) => {
+				setError(error instanceof Error ? error.message : String(error));
+				onError?.(error);
+			});
 	};
 	const interactions = useInteractionLayers();
 	const cycle = () => {
@@ -89,15 +136,40 @@ export function PluginThinkingPicker({ model, value, onChange, disabled, onError
 	useEffect(() => {
 		if (commandRef) commandRef.current = { invoke: cycle };
 		const off = root.current ? claimPluginInputFocus(root.current, { cycleThinking: cycle }) : undefined;
-		return () => { off?.(); if (commandRef) commandRef.current = null; };
+		return () => {
+			off?.();
+			if (commandRef) commandRef.current = null;
+		};
 	});
-	return <div ref={root} className="relative inline-flex" data-plugin-thinking-picker="">
-		<ModelPickerPill disabled={disabled || !model} aria-label="Thinking" aria-expanded={open} onClick={() => setOpen(!open)}>
-			{value === undefined ? "—" : THINKING_LABEL[value] ?? value}
-		</ModelPickerPill>
-		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-thinking-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl">
-			<ThinkingMenuList levels={levels} effectiveLevel={value} onPick={(level) => pick(level as ThinkingLevel)} empty={catalog ? "No thinking levels." : "Loading…"} />
-			{error && <div role="alert" className="text-destructive">{error}</div>}
-		</MenuShell>}
-	</div>;
+	return (
+		<div ref={root} className="relative inline-flex" data-plugin-thinking-picker="">
+			<ModelPickerPill disabled={disabled || !model} aria-label="Thinking" aria-expanded={open} onClick={() => setOpen(!open)}>
+				{value === undefined ? "—" : (THINKING_LABEL[value] ?? value)}
+			</ModelPickerPill>
+			{open && !disabled && (
+				<MenuShell
+					anchorRef={root}
+					preferredSide="up"
+					testid="plugin-thinking-menu"
+					onClose={() => {
+						close();
+						return "closed";
+					}}
+					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+				>
+					<ThinkingMenuList
+						levels={levels}
+						effectiveLevel={value}
+						onPick={(level) => pick(level as ThinkingLevel)}
+						empty={catalog ? "No thinking levels." : "Loading…"}
+					/>
+					{error && (
+						<div role="alert" className="text-destructive">
+							{error}
+						</div>
+					)}
+				</MenuShell>
+			)}
+		</div>
+	);
 }

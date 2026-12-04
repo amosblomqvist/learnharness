@@ -1,13 +1,33 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, sidebarFolderBox, sidebarRail, sidebarRowBox, sidebarRuleInset } from "../components/sidebar-folders.tsx";
+import {
+	NewFolderRow,
+	SidebarFolderRow,
+	SidebarFolderRule,
+	sidebarFolderBox,
+	sidebarRail,
+	sidebarRowBox,
+	sidebarRuleInset,
+} from "../components/sidebar-folders.tsx";
 
 const folder = { id: "f1", name: "Physics", parentId: null, createdAt: "2026-10-01T00:00:00.000Z" };
-const row = (depth: number, open: boolean, compact = false) => renderToStaticMarkup(
-	<SidebarFolderRow folder={folder} depth={depth} open={open} compact={compact} dropActive={false} renaming={false} draggable
-		onToggle={() => {}} onContextMenu={() => {}} onRename={async () => {}} onRenameDone={() => {}} />,
-);
+const row = (depth: number, open: boolean, compact = false) =>
+	renderToStaticMarkup(
+		<SidebarFolderRow
+			folder={folder}
+			depth={depth}
+			open={open}
+			compact={compact}
+			dropActive={false}
+			renaming={false}
+			draggable
+			onToggle={() => {}}
+			onContextMenu={() => {}}
+			onRename={async () => {}}
+			onRenameDone={() => {}}
+		/>,
+	);
 
 it("nested rows still start at the parent's rail without a rule on the folder heading itself", () => {
 	assert.equal(sidebarRail(0), 15);
@@ -31,16 +51,35 @@ it("folder names use the reading font by default and the same compact styling as
 });
 
 it("folder boundaries use top and bottom rules aligned to the parent rail", () => {
-	assert.match(renderToStaticMarkup(<SidebarFolderRule depth={0} edge="top" />), /data-sidebar-folder-rule="top"[^>]*\btop-0[^>]*style="left:0"/);
-	assert.match(renderToStaticMarkup(<SidebarFolderRule depth={2} edge="bottom" />), /data-sidebar-folder-rule="bottom"[^>]*\bbottom-0[^>]*style="left:33px"/);
-	assert.match(renderToStaticMarkup(<NewFolderRow depth={1} onCreate={async () => {}} onDone={() => {}} />), /style="margin-left:15px;padding-left:11px"/);
+	assert.match(
+		renderToStaticMarkup(<SidebarFolderRule depth={0} edge="top" />),
+		/data-sidebar-folder-rule="top"[^>]*\btop-0[^>]*style="left:0"/,
+	);
+	assert.match(
+		renderToStaticMarkup(<SidebarFolderRule depth={2} edge="bottom" />),
+		/data-sidebar-folder-rule="bottom"[^>]*\bbottom-0[^>]*style="left:33px"/,
+	);
+	assert.match(
+		renderToStaticMarkup(<NewFolderRow depth={1} onCreate={async () => {}} onDone={() => {}} />),
+		/style="margin-left:15px;padding-left:11px"/,
+	);
 });
 
 it("the folder Delete reuses the session dialog's surface with plural wording", async () => {
 	const { DeleteSessionBody, folderDeleteCopy } = await import("../components/delete-session-dialog.tsx");
 	const copy = folderDeleteCopy({ sessions: 3, subfolders: 1, notes: 2, parentName: null });
-	const html = renderToStaticMarkup(<DeleteSessionBody chat={{ id: "f1", title: "Physics" }} copy={copy} traces={false} busy={false}
-		failure={null} onTraces={() => {}} onClose={() => {}} onRun={() => {}} />);
+	const html = renderToStaticMarkup(
+		<DeleteSessionBody
+			chat={{ id: "f1", title: "Physics" }}
+			copy={copy}
+			traces={false}
+			busy={false}
+			failure={null}
+			onTraces={() => {}}
+			onClose={() => {}}
+			onRun={() => {}}
+		/>,
+	);
 	assert.match(html, /data-testid="delete-folder-dialog"/);
 	assert.match(html, /Delete folder\?/);
 	assert.match(html, />Physics</);

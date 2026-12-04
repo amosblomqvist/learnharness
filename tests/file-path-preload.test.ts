@@ -19,17 +19,37 @@ function fixture(resolve: (file: unknown) => string) {
 	const imports: string[] = [];
 	const exposed: string[] = [];
 	const electron = {
-		contextBridge: { exposeInMainWorld(name: string, surface: PathBridge) { exposed.push(name); bridge = surface; } },
-		webUtils: { getPathForFile(file: unknown) { supplied.push(file); return resolve(file); } },
+		contextBridge: {
+			exposeInMainWorld(name: string, surface: PathBridge) {
+				exposed.push(name);
+				bridge = surface;
+			},
+		},
+		webUtils: {
+			getPathForFile(file: unknown) {
+				supplied.push(file);
+				return resolve(file);
+			},
+		},
 		ipcRenderer: {
-			on() {}, removeListener() {},
-			send: (...args: unknown[]) => { sent.push(args); },
-			invoke: (...args: unknown[]) => { invoked.push(args); return Promise.resolve(); },
+			on() {},
+			removeListener() {},
+			send: (...args: unknown[]) => {
+				sent.push(args);
+			},
+			invoke: (...args: unknown[]) => {
+				invoked.push(args);
+				return Promise.resolve();
+			},
 		},
 	};
 	runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
 		process: { platform: "darwin", argv: [] },
-		require: (name: string) => { imports.push(name); assert.equal(name, "electron"); return electron; },
+		require: (name: string) => {
+			imports.push(name);
+			assert.equal(name, "electron");
+			return electron;
+		},
 	});
 	return { bridge, supplied, sent, invoked, imports, exposed, electron };
 }
@@ -39,10 +59,18 @@ describe("path-only preload bridge", () => {
 		const file = new File(["synthetic fixture"], "display-name.pdf", { type: "application/pdf" });
 		let reads = 0;
 		for (const method of ["text", "arrayBuffer", "stream"] as const) {
-			Object.defineProperty(file, method, { value: () => { reads++; throw new Error("Must not read file content"); } });
+			Object.defineProperty(file, method, {
+				value: () => {
+					reads++;
+					throw new Error("Must not read file content");
+				},
+			});
 		}
 		const fullPath = "/actual/course/notes with `backticks`.pdf";
-		const f = fixture((supplied) => { assert.equal(supplied, file); return fullPath; });
+		const f = fixture((supplied) => {
+			assert.equal(supplied, file);
+			return fullPath;
+		});
 		assert.deepEqual(f.exposed, ["lh"]);
 		assert.deepEqual(f.imports, ["electron"]);
 		assert.equal(f.bridge.getPathForFile(file), fullPath);
@@ -66,8 +94,14 @@ describe("path-only preload bridge", () => {
 	it("preserves webUtils errors for invalid File arguments instead of inventing a path", () => {
 		const invalid = { name: "/misleading/filename.pdf", path: "/not/a/capability.pdf" };
 		const error = new TypeError("Expected a File");
-		const f = fixture((supplied) => { assert.equal(supplied, invalid); throw error; });
-		assert.throws(() => f.bridge.getPathForFile(invalid), (caught) => caught === error);
+		const f = fixture((supplied) => {
+			assert.equal(supplied, invalid);
+			throw error;
+		});
+		assert.throws(
+			() => f.bridge.getPathForFile(invalid),
+			(caught) => caught === error,
+		);
 		assert.equal(f.supplied[0], invalid);
 		assert.deepEqual(f.sent, []);
 		assert.deepEqual(f.invoked, []);
@@ -76,8 +110,23 @@ describe("path-only preload bridge", () => {
 	it("keeps the explicit preload surface free of general Electron and filesystem APIs", () => {
 		const f = fixture(() => "");
 		assert.deepEqual(Object.keys(f.bridge).sort(), [
-			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom",
-			"installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginsFolder", "platform", "setAppearance", "subscriptions", "takeStartupMessage",
+			"chatgpt",
+			"checkForUpdates",
+			"chooseAttachmentFolder",
+			"dismissStartupMessage",
+			"expandWindow",
+			"getPathForFile",
+			"getUpdateState",
+			"getZoom",
+			"installUpdate",
+			"onOpenSettings",
+			"onUpdateStatus",
+			"onZoom",
+			"openPluginsFolder",
+			"platform",
+			"setAppearance",
+			"subscriptions",
+			"takeStartupMessage",
 		]);
 		assert.equal(f.bridge.platform, "darwin");
 		for (const name of ["webUtils", "ipcRenderer", "electron", "fs", "require", "readFile", "writeFile", "uploadFile", "openPath"]) {

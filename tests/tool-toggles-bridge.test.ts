@@ -32,8 +32,7 @@ function fauxEngine(): PiEngine {
 import type { AgentSettings } from "../src/core/settings.ts";
 
 describe("AgentBuildOptions.toolToggles (the P2 bridge)", () => {
-	const toolNames = (agent: { state: { tools: Array<{ name: string }> } }) =>
-		agent.state.tools.map((t) => t.name).sort();
+	const toolNames = (agent: { state: { tools: Array<{ name: string }> } }) => agent.state.tools.map((t) => t.name).sort();
 
 	it("flows into the teacher's registry: a job-tool delta is a no-op on the bare set", () => {
 		// No ctx → bare agent: quiz/ask only. A job-tool delta names tools
@@ -71,9 +70,7 @@ describe("AgentBuildOptions.toolToggles (the P2 bridge)", () => {
 
 describe("parseAgentSettingsBody: tool keys validate at write time", () => {
 	const parse = (tools: Record<string, boolean>) =>
-		parseAgentSettingsBody({ tools }) as
-			| { ok: true; settings: AgentSettings }
-			| { ok: false; error: string };
+		parseAgentSettingsBody({ tools }) as { ok: true; settings: AgentSettings } | { ok: false; error: string };
 
 	it("a valid job-tool delta parses", () => {
 		const r = parse({ research: false, pdf: false });

@@ -91,9 +91,7 @@ function readValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
 }
 
 /** Provenance points are (chatId, messageId) pairs — message-granular. */
-const isProvenancePoint = (v: unknown): v is ProvenancePoint =>
-	isRecord(v) && isString(v.chatId) && isString(v.messageId);
-
+const isProvenancePoint = (v: unknown): v is ProvenancePoint => isRecord(v) && isString(v.chatId) && isString(v.messageId);
 
 const isGraphNode = (v: unknown): v is GraphNode =>
 	isRecord(v) &&
@@ -121,8 +119,7 @@ const isGraphChain = (v: unknown): v is GraphChain =>
 	v.provenance.every(isProvenancePoint) &&
 	isString(v.createdAt);
 
-const isCheckpoint = (v: unknown): v is SessionCheckpoint =>
-	isRecord(v) && isString(v.chatId) && isString(v.foldedAt);
+const isCheckpoint = (v: unknown): v is SessionCheckpoint => isRecord(v) && isString(v.chatId) && isString(v.foldedAt);
 
 const isCoverageEntry = (v: unknown): v is CoverageEntry =>
 	isRecord(v) && isString(v.chatId) && isString(v.fp) && typeof v.tokens === "number" && isString(v.foldedAt);
@@ -179,7 +176,11 @@ export const graphStore: GraphStore = {
 		if (ids.size === 0) return 0;
 		const all = readSourceMap();
 		let removed = 0;
-		for (const id of ids) if (Object.hasOwn(all, id)) { delete all[id]; removed++; }
+		for (const id of ids)
+			if (Object.hasOwn(all, id)) {
+				delete all[id];
+				removed++;
+			}
 		if (removed === 0) return 0;
 		writeFileAtomicSync(SOURCES_FILE, JSON.stringify(all, null, "\t"));
 		removeLeftoverTemps(SOURCES_FILE); // crash leftovers would still hold the deleted sources
@@ -314,5 +315,4 @@ function writeSourceMap(map: Record<string, NotesSource>): void {
 	}
 }
 
-const isNotesSource = (v: unknown): v is NotesSource =>
-	isRecord(v) && isString(v.id) && isString(v.filePath) && isString(v.importedAt);
+const isNotesSource = (v: unknown): v is NotesSource => isRecord(v) && isString(v.id) && isString(v.filePath) && isString(v.importedAt);

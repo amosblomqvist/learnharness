@@ -103,7 +103,14 @@ export async function streamSideAnswer(opts: {
 					api: opts.engine.model.api,
 					provider: opts.engine.model.provider,
 					model: opts.engine.model.id,
-					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
 					stopReason: "stop",
 					timestamp: now,
 				} as AssistantMessage),
@@ -117,12 +124,16 @@ export async function streamSideAnswer(opts: {
 	// which a side question must never do.
 	const sessionId = opts.chatId && opts.engine.model.provider !== CLAUDE_CODE_PROVIDER ? opts.chatId : undefined;
 	try {
-		const stream = backgroundCaptureStream(opts.engine.streamFn, capture)(opts.engine.model, normalizeContext({ systemPrompt: opts.instructions, messages, tools: [] }), {
-			signal: opts.signal,
-			reasoning: opts.engine.level === "off" ? undefined : opts.engine.level,
-			...(sessionId ? { sessionId } : {}),
-			...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
-		});
+		const stream = backgroundCaptureStream(opts.engine.streamFn, capture)(
+			opts.engine.model,
+			normalizeContext({ systemPrompt: opts.instructions, messages, tools: [] }),
+			{
+				signal: opts.signal,
+				reasoning: opts.engine.level === "off" ? undefined : opts.engine.level,
+				...(sessionId ? { sessionId } : {}),
+				...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
+			},
+		);
 		for await (const event of stream) {
 			if (event.type === "text_delta" || event.type === "text_end") {
 				const next = textOf(event.partial);
@@ -138,7 +149,12 @@ export async function streamSideAnswer(opts: {
 				failure = new Error(event.error.errorMessage ?? event.reason);
 				const partial = textOf(event.error) || text;
 				if (event.reason === "aborted") return { text: partial, usage: event.error.usage, outcome: "aborted" };
-				return { text: partial, usage: event.error.usage, outcome: "error", errorMessage: event.error.errorMessage ?? "The model call failed." };
+				return {
+					text: partial,
+					usage: event.error.usage,
+					outcome: "error",
+					errorMessage: event.error.errorMessage ?? "The model call failed.",
+				};
 			}
 		}
 		failure = new Error("The model stream ended without a result.");

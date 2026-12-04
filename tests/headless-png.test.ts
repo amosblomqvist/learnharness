@@ -87,11 +87,7 @@ function chromeStyleMultiIdatPng(width = 4, height = 4): Buffer {
 test("providerSafePng merges a Chrome-style split IDAT stream into ONE chunk, byte-identical stream", async () => {
 	const chromeStyle = chromeStyleMultiIdatPng();
 	const inChunks = walkChunks(chromeStyle);
-	assert.equal(
-		inChunks.filter((c) => c.type === "IDAT").length,
-		2,
-		"fixture sanity: the input is the multi-IDAT shape",
-	);
+	assert.equal(inChunks.filter((c) => c.type === "IDAT").length, 2, "fixture sanity: the input is the multi-IDAT shape");
 
 	const fixed = providerSafePng(chromeStyle);
 	const outChunks = walkChunks(fixed);
@@ -114,7 +110,11 @@ test("providerSafePng merges a Chrome-style split IDAT stream into ONE chunk, by
 	while (off < fixedBuf.length) {
 		const len = fixedBuf.readUInt32BE(off);
 		const crc = fixedBuf.readUInt32BE(off + 8 + len);
-		assert.equal(crc, crc32(fixedBuf.subarray(off + 4, off + 8 + len)), `valid CRC on ${fixedBuf.subarray(off + 4, off + 8).toString("ascii")}`);
+		assert.equal(
+			crc,
+			crc32(fixedBuf.subarray(off + 4, off + 8 + len)),
+			`valid CRC on ${fixedBuf.subarray(off + 4, off + 8).toString("ascii")}`,
+		);
 		off += 12 + len;
 	}
 	// And it is still a decodable image: the stream inflates to EXACTLY the
@@ -145,12 +145,7 @@ test("a single-IDAT PNG is already canonical: returned byte-identical (no-op)", 
 	ihdr.writeUInt32BE(4, 4);
 	ihdr[8] = 8;
 	ihdr[9] = 2;
-	const single = Buffer.concat([
-		PNG_SIG,
-		chunk("IHDR", ihdr),
-		chunk("IDAT", zlib.deflateSync(raw)),
-		chunk("IEND", Buffer.alloc(0)),
-	]);
+	const single = Buffer.concat([PNG_SIG, chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 	assert.ok(providerSafePng(single).equals(single), "byte-identical — canonical input is untouched");
 });
 

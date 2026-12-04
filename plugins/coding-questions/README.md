@@ -22,7 +22,6 @@ must reconsider conflicting contribution/type IDs, tool names and fence names;
 changing the package ID alone does not rename `coding_question` or `coding_problem`.
 Do not install this build into a Community `plugins/coding-questions/` folder.
 
-
 Requires a matching LearnHarness build with the public native-question grading API
 (`registerQuestionType` with `gradeAnswer`), `registerQuestionRenderer`, the practice APIs
 `registerProblemType` with `processSubmission` and `registerProblemRenderer`, and
@@ -90,18 +89,18 @@ There is no language-specific execution convention to maintain. The teacher choo
 an installed interpreter or shell and writes the complete driver/test code. For example,
 Python tests can be supplied in the original tool call as:
 
-```json
+````json
 {
-  "language": "Python",
-  "starterCode": "def square(x):\n    pass\n",
-  "modelSolution": "```python\ndef square(x):\n    return x * x\n```\n\nMultiply the value by itself.",
-  "tests": {
-    "program": "python3",
-    "args": ["-"],
-    "code": "from pathlib import Path\nnamespace = {}\nexec(compile(Path('answer.txt').read_text(encoding='utf-8'), 'answer.txt', 'exec'), namespace)\nassert namespace['square'](3) == 9\nassert namespace['square'](-2) == 4\nprint('Two supplied tests passed')\n"
-  }
+	"language": "Python",
+	"starterCode": "def square(x):\n    pass\n",
+	"modelSolution": "```python\ndef square(x):\n    return x * x\n```\n\nMultiply the value by itself.",
+	"tests": {
+		"program": "python3",
+		"args": ["-"],
+		"code": "from pathlib import Path\nnamespace = {}\nexec(compile(Path('answer.txt').read_text(encoding='utf-8'), 'answer.txt', 'exec'), namespace)\nassert namespace['square'](3) == 9\nassert namespace['square'](-2) == 4\nprint('Two supplied tests passed')\n"
+	}
 }
-```
+````
 
 For C++, the teacher can choose `program: "sh"`, `args: ["-s"]` and send a shell
 script that writes a small test driver including `answer.txt`, invokes the user's

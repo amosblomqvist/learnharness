@@ -11,21 +11,22 @@ import {
 import { toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 
 const model = { provider: "chatgpt", api: "openai-responses", id: "reasoning-fixture" } as Model<Api>;
-const signed = (id: string, output = 8_000): LhMessage => ({
-	id,
-	role: "assistant",
-	provider: model.provider,
-	api: model.api,
-	model: model.id,
-	content: [
-		{ type: "thinking", thinking: "", thinkingSignature: "opaque-a" },
-		{ type: "thinking", thinking: "", thinkingSignature: "opaque-b" },
-		{ type: "text", text: "answer" },
-	],
-	stopReason: "stop",
-	usage: { input: 900_000, output, cacheRead: 0, cacheWrite: 0, totalTokens: 900_000 + output },
-	timestamp: 1,
-}) as LhMessage;
+const signed = (id: string, output = 8_000): LhMessage =>
+	({
+		id,
+		role: "assistant",
+		provider: model.provider,
+		api: model.api,
+		model: model.id,
+		content: [
+			{ type: "thinking", thinking: "", thinkingSignature: "opaque-a" },
+			{ type: "thinking", thinking: "", thinkingSignature: "opaque-b" },
+			{ type: "text", text: "answer" },
+		],
+		stopReason: "stop",
+		usage: { input: 900_000, output, cacheRead: 0, cacheWrite: 0, totalTokens: 900_000 + output },
+		timestamp: 1,
+	}) as LhMessage;
 
 describe("reasoning-aware compaction estimates", () => {
 	it("charges output once per replayable signed response, never input or total usage", () => {
@@ -94,7 +95,9 @@ describe("reasoning-aware compaction estimates", () => {
 	it("counts retained reasoning when a compaction invalidates the provider usage anchor", () => {
 		const kept = signed("kept", 8_000);
 		const marker = newCompactionMarker("Earlier work", {
-			firstKeptMessageId: kept.id, tokensBefore: 150_000, at: "fixture",
+			firstKeptMessageId: kept.id,
+			tokensBefore: 150_000,
+			at: "fixture",
 		});
 		const messages = [signed("old", 100_000), kept, marker];
 		assert.equal(estimateContextTokens(messages, model).lastUsageIndex, null);
@@ -112,8 +115,13 @@ describe("reasoning-aware compaction estimates", () => {
 			],
 		} as LhMessage;
 		const result = {
-			id: "result", role: "toolResult", toolCallId: "question", toolName: "quiz",
-			content: [{ type: "text", text: "answer" }], isError: false, timestamp: 2,
+			id: "result",
+			role: "toolResult",
+			toolCallId: "question",
+			toolName: "quiz",
+			content: [{ type: "text", text: "answer" }],
+			isError: false,
+			timestamp: 2,
 		} as LhMessage;
 		const messages = [signed("old"), pending, result];
 		assert.equal(compactionCutIndex(messages, 20_000, model), 1);

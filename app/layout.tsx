@@ -36,22 +36,22 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			suppressHydrationWarning
 		>
 			<body className="min-h-dvh antialiased">
-			{/* The notification channel rides OUTSIDE everything: sidebar, dock,
+				{/* The notification channel rides OUTSIDE everything: sidebar, dock,
 				 and pages all subscribe as the polls retire (push S3, 2026-10-02). */}
-			<ServerEventsProvider>
-				<PluginsProvider>
-					<AppearanceProvider initialAppearance={appearance} initialTheme={theme}>
-						<SidebarProvider>
-							<ActivityProvider>
-								<AppShell>{children}</AppShell>
-							</ActivityProvider>
-						</SidebarProvider>
-					</AppearanceProvider>
-				</PluginsProvider>
-			</ServerEventsProvider>
-			{/* Auto-update banner (Wave C): fixed card, Electron-only pushes. */}
-			<UpdateBanner />
-		</body>
+				<ServerEventsProvider>
+					<PluginsProvider>
+						<AppearanceProvider initialAppearance={appearance} initialTheme={theme}>
+							<SidebarProvider>
+								<ActivityProvider>
+									<AppShell>{children}</AppShell>
+								</ActivityProvider>
+							</SidebarProvider>
+						</AppearanceProvider>
+					</PluginsProvider>
+				</ServerEventsProvider>
+				{/* Auto-update banner (Wave C): fixed card, Electron-only pushes. */}
+				<UpdateBanner />
+			</body>
 		</html>
 	);
 }

@@ -13,12 +13,7 @@ import { describe, it } from "node:test";
 import { quizInputProblems } from "../src/core/question-core.ts";
 import { Value } from "typebox/value";
 import { repairMathForDisplay, restoreMathEscapes } from "../src/core/math-delims.ts";
-import {
-	parseAskInput,
-	parseProbeDoneInput,
-	parseQuizInput,
-	parseExplainInput,
-} from "../src/core/tool-parts.ts";
+import { parseAskInput, parseProbeDoneInput, parseQuizInput, parseExplainInput } from "../src/core/tool-parts.ts";
 import { quizInputSchema, probeQuizInputSchema } from "../src/core/question-core.ts";
 import { probeDoneInputSchema } from "../src/core/contracts/probe.ts";
 
@@ -284,7 +279,10 @@ describe("dollar-delimiter recognition — existing escape restoration rules", (
 	it("restores question, option, and explanation debris in dollar math", () => {
 		const parsed = parseQuizInput({
 			question: "What does $\x0corall x$ mean?",
-			options: [{ label: "$\x0barphi$ holds", value: "yes" }, { label: "No", value: "no" }],
+			options: [
+				{ label: "$\x0barphi$ holds", value: "yes" },
+				{ label: "No", value: "no" },
+			],
 			correctAnswer: "yes",
 			explanation: "Here $p\to q$ is an implication.",
 		});
@@ -296,8 +294,12 @@ describe("dollar-delimiter recognition — existing escape restoration rules", (
 
 	it("keeps the same six-character inline recovery map", () => {
 		for (const [debris, command] of [
-			["\beta", "\\beta"], ["\to", "\\to"], ["\neq", "\\neq"],
-			["\x0barphi", "\\varphi"], ["\x0corall", "\\forall"], ["\rho", "\\rho"],
+			["\beta", "\\beta"],
+			["\to", "\\to"],
+			["\neq", "\\neq"],
+			["\x0barphi", "\\varphi"],
+			["\x0corall", "\\forall"],
+			["\rho", "\\rho"],
 		]) {
 			assert.equal(restoreMathEscapes(`$${debris}$`), `$${command}$`);
 		}
@@ -310,13 +312,13 @@ describe("dollar-delimiter recognition — existing escape restoration rules", (
 
 	it("restores five display debris characters but keeps newline ambiguity unchanged", () => {
 		for (const [debris, command] of [
-			["\beta", "\\beta"], ["\to", "\\to"], ["\x0barphi", "\\varphi"],
-			["\x0corall", "\\forall"], ["\\left(x \right)", "\\left(x \\right)"],
+			["\beta", "\\beta"],
+			["\to", "\\to"],
+			["\x0barphi", "\\varphi"],
+			["\x0corall", "\\forall"],
+			["\\left(x \right)", "\\left(x \\right)"],
 		]) {
-			assert.equal(
-				restoreMathEscapes(`Compare:\n$$\n${debris}, p \neq q\n$$`),
-				`Compare:\n$$\n${command}, p \neq q\n$$`,
-			);
+			assert.equal(restoreMathEscapes(`Compare:\n$$\n${debris}, p \neq q\n$$`), `Compare:\n$$\n${command}, p \neq q\n$$`);
 		}
 	});
 
@@ -452,10 +454,7 @@ describe("over-escaped command recovery after shape parsing", () => {
 	it("presentation heals doubled ask-option descriptions the same way", () => {
 		const parsed = parseAskInput({
 			question: "Depth?",
-			options: [
-				{ label: "Rigorous", description: DOUBLE("why $-\\nabla f$ is steepest descent") },
-				{ label: "Intuition" },
-			],
+			options: [{ label: "Rigorous", description: DOUBLE("why $-\\nabla f$ is steepest descent") }, { label: "Intuition" }],
 		});
 		assert.ok(parsed, "parses");
 		assert.equal(repairMathForDisplay(parsed.options![0]!.description!), "why $-\\nabla f$ is steepest descent");
@@ -469,8 +468,7 @@ describe("over-escaped command recovery after shape parsing", () => {
 	});
 
 	it("legitimate row breaks inside matrices survive the seam", () => {
-		const matrix =
-			"Which matrix matches? $$\\begin{pmatrix} 1 \\ 2 \\\\ 3 \\ 4\\end{pmatrix}$$";
+		const matrix = "Which matrix matches? $$\\begin{pmatrix} 1 \\ 2 \\\\ 3 \\ 4\\end{pmatrix}$$";
 		const parsed = parseQuizInput({ ...BASE, question: matrix });
 		assert.ok(parsed, "parses");
 		assert.equal(parsed.question, matrix);

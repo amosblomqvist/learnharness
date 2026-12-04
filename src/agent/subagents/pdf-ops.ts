@@ -78,10 +78,15 @@ export async function openPdfBytes(data: Uint8Array, signal?: AbortSignal, loadT
 	signal?.throwIfAborted();
 	const loadingTask = await loadTask(data, signal);
 	let destruction: Promise<void> | undefined;
-	const destroy = () => destruction ??= Promise.resolve().then(() => loadingTask.destroy()).finally(() => {
-		signal?.removeEventListener("abort", onAbort);
-	});
-	const onAbort = () => { void destroy().catch(() => {}); };
+	const destroy = () =>
+		(destruction ??= Promise.resolve()
+			.then(() => loadingTask.destroy())
+			.finally(() => {
+				signal?.removeEventListener("abort", onAbort);
+			}));
+	const onAbort = () => {
+		void destroy().catch(() => {});
+	};
 	try {
 		// Opening bytes is a cooperative checkpoint. pdfjs's Node fake worker
 		// can leave the loading promise pending and reject internally without
@@ -216,9 +221,10 @@ export function createPdfConverter(loadTask: PdfTaskLoader = loadBytes) {
 		try {
 			opened = await openPdfBytes(data, signal, loadTask);
 			signal?.throwIfAborted();
-			result = opened.doc.numPages > maxPages
-				? { kind: "too-long", pageCount: opened.doc.numPages }
-				: { kind: "converted", pages: await documentToMarkdown(opened.doc, undefined, signal) };
+			result =
+				opened.doc.numPages > maxPages
+					? { kind: "too-long", pageCount: opened.doc.numPages }
+					: { kind: "converted", pages: await documentToMarkdown(opened.doc, undefined, signal) };
 		} catch (error) {
 			failure = error;
 		} finally {

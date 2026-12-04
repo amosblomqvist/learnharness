@@ -12,12 +12,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 
-import {
-	activeProblemOf,
-	PRACTICE_CONCLUDE_TOOL,
-	PRACTICE_PROBLEM_TOOL,
-	type LhMessage,
-} from "../src/core/native-messages.ts";
+import { activeProblemOf, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, type LhMessage } from "../src/core/native-messages.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
 import { concludeInputObject, concludeTool, createPracticeGate, problemTool, practiceTools } from "../src/agent/tools/practice.ts";
 import { composeInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
@@ -45,9 +40,7 @@ function activeProblemRecord(): LhMessage[] {
 	const pose: LhMessage & AssistantMessage = {
 		id: "msg_a1",
 		role: "assistant",
-		content: [
-			{ type: "toolCall", id: "call_p1", name: PRACTICE_PROBLEM_TOOL, arguments: { statement: "Show…" } },
-		],
+		content: [{ type: "toolCall", id: "call_p1", name: PRACTICE_PROBLEM_TOOL, arguments: { statement: "Show…" } }],
 		timestamp: 1,
 		...STAMPS,
 	};
@@ -109,9 +102,7 @@ describe("the practice tool gating law", () => {
 	it("conclude is REJECTED with nothing active", async () => {
 		const result = await concludeTool(createPracticeGate(ctxOf([]))).execute("call_x", CONCLUDE_INPUT as never);
 		assert.equal(result.isError, true);
-		assert.deepEqual((result.details as { problems: string[] }).problems, [
-			"no active problem to conclude — pose one first",
-		]);
+		assert.deepEqual((result.details as { problems: string[] }).problems, ["no active problem to conclude — pose one first"]);
 	});
 
 	it("conclude acks on the active problem and the turn CONTINUES (no terminate)", async () => {
@@ -198,10 +189,7 @@ describe("target validation — names normalize to ids, unknowns reject", () => 
 describe("the practice agent", () => {
 	it("bare registry: the session pair + the learner-filesystem set — no question, plan, or lesson tools", () => {
 		const tools = practiceTools(ctxOf([]));
-		assert.deepEqual(
-			Object.keys(tools).sort(),
-			["conclude", "find", "grep", "ls", "problem", "read"],
-		);
+		assert.deepEqual(Object.keys(tools).sort(), ["conclude", "find", "grep", "ls", "problem", "read"]);
 	});
 
 	it("THE RARELY-NEEDED SET (owner round 10): jobs + map readers compose in when their roots are passed", () => {
@@ -211,10 +199,18 @@ describe("the practice agent", () => {
 		// Both jobs remain available keylessly; the prober's two map
 		// readers stay behind their existing settings gate. Practice does
 		// not apply the teacher/prober user tool-toggle filter.
-		assert.deepEqual(
-			Object.keys(tools).sort(),
-			["conclude", "find", "grep", "list_propositions", "list_sessions", "ls", "pdf", "problem", "read", "research"],
-		);
+		assert.deepEqual(Object.keys(tools).sort(), [
+			"conclude",
+			"find",
+			"grep",
+			"list_propositions",
+			"list_sessions",
+			"ls",
+			"pdf",
+			"problem",
+			"read",
+			"research",
+		]);
 		const withSearch = practiceTools({ ...ctxOf([]), jobs: { ...jobs, searchAvailable: () => true }, graph });
 		assert.ok(withSearch.research, "a live engine also keeps research");
 	});
@@ -273,8 +269,10 @@ describe("persistent practice nudges", () => {
 	});
 
 	it("preserves the approved concluded-problem switch and unbounded structural repair in source and the effective default prompt", () => {
-		const approvedDifficulty = "3. **Difficulty** — from the last outcomes on this target: clean success, one notch up; success that needed hints, hold; a miss, one notch down and consider dropping a mode. Two missed concluded problems in a row on this target: switch targets for the next demand. Never switch away from an active problem because of the number of attempts.";
-		const approvedClassification = "Classify every miss: cue miss (nothing came), discrimination error (wrong candidate won), execution slip (right proposition, wrong run), careless, or structural (the retrieved proposition is itself wrong — a misconception). The first four are practice information. Structural misses call for minimal nudges toward repairing the misconception, not an immediate correction or re-teaching. Keep each nudge surgical; do not impose a one-line or one-attempt limit on the repair as a whole.";
+		const approvedDifficulty =
+			"3. **Difficulty** — from the last outcomes on this target: clean success, one notch up; success that needed hints, hold; a miss, one notch down and consider dropping a mode. Two missed concluded problems in a row on this target: switch targets for the next demand. Never switch away from an active problem because of the number of attempts.";
+		const approvedClassification =
+			"Classify every miss: cue miss (nothing came), discrimination error (wrong candidate won), execution slip (right proposition, wrong run), careless, or structural (the retrieved proposition is itself wrong — a misconception). The first four are practice information. Structural misses call for minimal nudges toward repairing the misconception, not an immediate correction or re-teaching. Keep each nudge surgical; do not impose a one-line or one-attempt limit on the repair as a whole.";
 		for (const text of [doctrine, composeInstructions("practice")]) {
 			const normalized = normalizeWhitespace(text);
 			assert.ok(normalized.includes(approvedDifficulty), "preserve the difficulty readout and exact approved switching rule");
@@ -287,10 +285,14 @@ describe("persistent practice nudges", () => {
 	});
 
 	it("preserves the approved misconception introduction without an affirmative one-line repair cap", () => {
-		const approvedIntroduction = "- **Not a teaching session.** You will find misconceptions. Address them with minimal, surgical nudges, over as many exchanges as needed. A practice session that drifts into re-teaching has stopped practicing.";
+		const approvedIntroduction =
+			"- **Not a teaching session.** You will find misconceptions. Address them with minimal, surgical nudges, over as many exchanges as needed. A practice session that drifts into re-teaching has stopped practicing.";
 		for (const text of [doctrine, composeInstructions("practice")]) {
 			const normalized = normalizeWhitespace(text);
-			assert.ok(normalized.includes(approvedIntroduction), "preserve the exact approved introduction and the rest of the not-teaching bullet");
+			assert.ok(
+				normalized.includes(approvedIntroduction),
+				"preserve the exact approved introduction and the rest of the not-teaching bullet",
+			);
 			assert.doesNotMatch(normalized, /Repair them in a line, surgically, and return to practice\./i);
 		}
 	});
@@ -311,13 +313,17 @@ describe("persistent practice nudges", () => {
 		const tool = concludeTool(createPracticeGate(ctxOf(activeProblemRecord())));
 		const description = normalizeWhitespace(tool.description);
 		assert.match(description, /records the outcome \+ verdict, reveals the committed solution, and frees the learner's composer/);
-		assert.match(description, /After the result, say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls/);
+		assert.match(
+			description,
+			/After the result, say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls/,
+		);
 		assert.ok(description.includes(CONCLUDE_ACK_TEXT.slice(CONCLUDE_ACK_TEXT.indexOf("The next problem"))));
 		assert.match(description, /Nothing may conclude unless a problem is active/);
 		assert.doesNotMatch(description, /turn CONTINUES|reveal, then pose the next problem/);
-		assert.deepEqual(concludeInputObject.properties.outcome.anyOf.map((outcome) => outcome.const), [
-			"solved", "solvedWithHints", "movedOn", "surrendered", "dismissed",
-		]);
+		assert.deepEqual(
+			concludeInputObject.properties.outcome.anyOf.map((outcome) => outcome.const),
+			["solved", "solvedWithHints", "movedOn", "surrendered", "dismissed"],
+		);
 		const result = await tool.execute("call_persistent_nudges", CONCLUDE_INPUT as never);
 		assert.equal((result.content[0] as { text: string }).text, CONCLUDE_ACK_TEXT);
 		assert.equal(result.terminate, undefined, "closing prose stays possible; the pause remains an instruction, not a new runtime gate");

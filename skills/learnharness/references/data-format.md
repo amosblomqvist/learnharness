@@ -32,16 +32,16 @@ automatically followed by the readers.
 
 Each `chats/*.json` file is an object with:
 
-| Field | Meaning |
-| --- | --- |
-| `id`, `title` | Stable session identity and user-visible name |
-| `createdAt`, `updatedAt` | ISO date strings for the session, not a date for every idea |
-| `kind` | `teach` or `practice`; absent means `teach` |
-| `version` | Format stamp; absent means v1 |
-| `messages` | Complete stored chronological history, including custom app markers |
-| `tree` | Optional session plan: nodes, prerequisite edges, revision number |
-| `turns`, `extractions` | Parallel usage/cost-observation logs, not learner answers |
-| `settings` | Per-session model/thinking overrides, not an understanding assessment |
+| Field                    | Meaning                                                               |
+| ------------------------ | --------------------------------------------------------------------- |
+| `id`, `title`            | Stable session identity and user-visible name                         |
+| `createdAt`, `updatedAt` | ISO date strings for the session, not a date for every idea           |
+| `kind`                   | `teach` or `practice`; absent means `teach`                           |
+| `version`                | Format stamp; absent means v1                                         |
+| `messages`               | Complete stored chronological history, including custom app markers   |
+| `tree`                   | Optional session plan: nodes, prerequisite edges, revision number     |
+| `turns`, `extractions`   | Parallel usage/cost-observation logs, not learner answers             |
+| `settings`               | Per-session model/thinking overrides, not an understanding assessment |
 
 The plan is session scaffolding, not the persistent knowledge graph. Its visited
 or current positions are not proof of mastery. Context compaction changes what the
@@ -65,15 +65,15 @@ An assistant tool call has roughly this shape:
 
 ```json
 {
-  "type": "toolCall",
-  "id": "call_EXAMPLE",
-  "name": "probe",
-  "arguments": {
-    "question": "Which claim follows?",
-    "options": [{"label": "A claim", "value": "claim"}],
-    "correctAnswer": "claim",
-    "explanation": "The teacher's explanation."
-  }
+	"type": "toolCall",
+	"id": "call_EXAMPLE",
+	"name": "probe",
+	"arguments": {
+		"question": "Which claim follows?",
+		"options": [{ "label": "A claim", "value": "claim" }],
+		"correctAnswer": "claim",
+		"explanation": "The teacher's explanation."
+	}
 }
 ```
 
@@ -105,21 +105,21 @@ silently reconciled; `--include-operations` also restores verified duplicates.
 
 Important answer-detail fields:
 
-| Field | Meaning |
-| --- | --- |
-| `kind` | `quiz`, `ask`, or `explain` |
-| `tool`, `questionType` | Optional tool/role snapshots; a quiz can be `predict` or `check` |
-| `questionText`, `options` | Question and displayed-option snapshots |
-| `answers` | Selected `{label, value, index}` tuples; index is 1-based **display order** |
-| `text`, `other` | Free-text response or ask's Other answer |
-| `dontKnow`, `dismissed` | Explicit don't-know or skipped state |
-| `thinking` | Learner reasoning about the question |
-| `note` | Legacy name for that same channel; use `thinking ?? note` |
-| `readingThinking` | Separate learner thinking while reading the teaching |
-| `confidence` | Self-reported 0–100 probability that the selected quiz answer is correct |
-| `correct`, `correctIndices` | Mechanical quiz grading in displayed-option order |
-| `committed`, `explanation` | Teacher's committed answer / quiz explanation, not learner speech |
-| `answeredAt` | ISO answer timestamp |
+| Field                       | Meaning                                                                     |
+| --------------------------- | --------------------------------------------------------------------------- |
+| `kind`                      | `quiz`, `ask`, or `explain`                                                 |
+| `tool`, `questionType`      | Optional tool/role snapshots; a quiz can be `predict` or `check`            |
+| `questionText`, `options`   | Question and displayed-option snapshots                                     |
+| `answers`                   | Selected `{label, value, index}` tuples; index is 1-based **display order** |
+| `text`, `other`             | Free-text response or ask's Other answer                                    |
+| `dontKnow`, `dismissed`     | Explicit don't-know or skipped state                                        |
+| `thinking`                  | Learner reasoning about the question                                        |
+| `note`                      | Legacy name for that same channel; use `thinking ?? note`                   |
+| `readingThinking`           | Separate learner thinking while reading the teaching                        |
+| `confidence`                | Self-reported 0–100 probability that the selected quiz answer is correct    |
+| `correct`, `correctIndices` | Mechanical quiz grading in displayed-option order                           |
+| `committed`, `explanation`  | Teacher's committed answer / quiz explanation, not learner speech           |
+| `answeredAt`                | ISO answer timestamp                                                        |
 
 **Options are shuffled.** Never apply a learner's display index to the raw call's
 authored option order. Use the answer snapshot and its label/value tuples. Missing
@@ -133,17 +133,17 @@ recall/explain response: the teacher's subsequent prose is its interpretation.
 
 ### Practice and custom markers
 
-| `customType` | Interpretation |
-| --- | --- |
+| `customType`        | Interpretation                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `practice-thinking` | **Learner-authored work**, including intermediate attempts and claimed answers; raw text is `details.text`, associated through `details.problemCallId` |
-| `graph-context` | Picked propositions/chains supplied as session context; app-injected, not learner speech |
-| `plan-block` | Historical plan presentation snapshot in `details.block` |
-| `subagent-steer` | Delivered teaching artifact; `details.kind` and `details.result` identify the payload |
-| `subagent-abort` | Background work was aborted; no result should be invented |
-| `probe-handoff` | Probe-to-teach transition |
-| `practice-next` | Learner moved on to another problem |
-| `problem-dismissed` | Learner skipped a practice problem; points to its problem call |
-| `compaction` | Context-management bookkeeping, not a learner statement or replacement for history |
+| `graph-context`     | Picked propositions/chains supplied as session context; app-injected, not learner speech                                                               |
+| `plan-block`        | Historical plan presentation snapshot in `details.block`                                                                                               |
+| `subagent-steer`    | Delivered teaching artifact; `details.kind` and `details.result` identify the payload                                                                  |
+| `subagent-abort`    | Background work was aborted; no result should be invented                                                                                              |
+| `probe-handoff`     | Probe-to-teach transition                                                                                                                              |
+| `practice-next`     | Learner moved on to another problem                                                                                                                    |
+| `problem-dismissed` | Learner skipped a practice problem; points to its problem call                                                                                         |
+| `compaction`        | Context-management bookkeeping, not a learner statement or replacement for history                                                                     |
 
 The practice `problem` tool holds the statement, target proposition IDs, and
 precommitted `modelSolution`. There may be many `practice-thinking` submissions for

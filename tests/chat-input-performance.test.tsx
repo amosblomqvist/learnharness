@@ -24,7 +24,9 @@ const selection = {
 	},
 };
 Object.assign(document, { getSelection: () => selection, oninput: null });
-window.HTMLElement.prototype.focus = function () { active = this; };
+window.HTMLElement.prototype.focus = function () {
+	active = this;
+};
 Object.assign(globalThis, {
 	window,
 	document,
@@ -42,7 +44,9 @@ async function mount(element: React.ReactElement) {
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(host);
 	roots.push({ root, host });
-	await act(async () => { root.render(element); });
+	await act(async () => {
+		root.render(element);
+	});
 	return host;
 }
 
@@ -55,7 +59,9 @@ async function typeText(editor: HTMLElement, value: string) {
 
 afterEach(async () => {
 	for (const { root, host } of roots.splice(0)) {
-		await act(async () => { root.unmount(); });
+		await act(async () => {
+			root.unmount();
+		});
 		host.remove();
 	}
 });
@@ -80,7 +86,9 @@ describe("session text fields keep keystrokes local", () => {
 					busy={false}
 					value={external.value}
 					revision={external.revision}
-					onChange={(value) => { latest = value; }}
+					onChange={(value) => {
+						latest = value;
+					}}
 					onSend={() => {}}
 					onStop={() => {}}
 					sendAllowed
@@ -98,7 +106,9 @@ describe("session text fields keep keystrokes local", () => {
 		assert.equal(parentRenders, 1, "typing only renders the local composer subtree");
 		assert.equal(host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled, false);
 
-		await act(async () => { reset("restored draft"); });
+		await act(async () => {
+			reset("restored draft");
+		});
 		assert.equal(readPathInput(editor), "restored draft", "explicit external resets still reach PathInput");
 		assert.equal(parentRenders, 2);
 	});
@@ -115,7 +125,9 @@ describe("session text fields keep keystrokes local", () => {
 				<ReadingThinkingField
 					value={external.value}
 					revision={external.revision}
-					onChange={(value) => { latest = value; }}
+					onChange={(value) => {
+						latest = value;
+					}}
 					claim={false}
 				/>
 			);
@@ -129,7 +141,9 @@ describe("session text fields keep keystrokes local", () => {
 		assert.equal(latest, "thinking while reading");
 		assert.equal(parentRenders, 1, "typing doesn't rerender the chat owner");
 
-		await act(async () => { reset("restored thought"); });
+		await act(async () => {
+			reset("restored thought");
+		});
 		assert.equal(readPathInput(editor), "restored thought", "explicit per-question resets still reach PathInput");
 		assert.equal(parentRenders, 2);
 	});
@@ -147,43 +161,70 @@ describe("session text fields keep keystrokes local", () => {
 			const [revision, setRevision] = useState(0);
 			const [, setTick] = useState(0);
 			const [visible, setVisible] = useState(true);
-			refresh = () => setTick(tick => tick + 1);
+			refresh = () => setTick((tick) => tick + 1);
 			remount = setVisible;
-			replace = value => {
+			replace = (value) => {
 				draft.current = value;
-				setRevision(previous => previous + 1);
+				setRevision((previous) => previous + 1);
 			};
-			append = value => replace(joinDictation(draft.current, value));
-			return visible ? <ChatSessionComposer
-				busy={false} value={draft.current} revision={revision}
-				onChange={value => { draft.current = value; }}
-				onSend={() => { sent.push(draft.current); replace(""); }}
-				onStop={() => {}} sendAllowed dictationActive={false}
-			/> : null;
+			append = (value) => replace(joinDictation(draft.current, value));
+			return visible ? (
+				<ChatSessionComposer
+					busy={false}
+					value={draft.current}
+					revision={revision}
+					onChange={(value) => {
+						draft.current = value;
+					}}
+					onSend={() => {
+						sent.push(draft.current);
+						replace("");
+					}}
+					onStop={() => {}}
+					sendAllowed
+					dictationActive={false}
+				/>
+			) : null;
 		}
 		const host = await mount(<Parent />);
 		let editor = editorIn(host);
 		await typeText(editor, "typed");
 		assert.equal(parentRenders, 1);
-		await act(async () => { refresh(); });
+		await act(async () => {
+			refresh();
+		});
 		assert.equal(readPathInput(editor), "typed", "an unrelated owner render must not restore an old seed");
-		await act(async () => { append("dictated"); });
+		await act(async () => {
+			append("dictated");
+		});
 		assert.equal(readPathInput(editor), "typed dictated");
-		await act(async () => { host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
+		await act(async () => {
+			host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+		});
 		assert.deepEqual(sent, ["typed dictated"]);
 		assert.equal(readPathInput(editor), "");
 		assert.equal(host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.disabled, true);
 
 		// The seed is already empty; a new explicit reset must still clear local edits.
 		await typeText(editor, "unsent");
-		await act(async () => { replace(""); });
+		await act(async () => {
+			replace("");
+		});
 		assert.equal(readPathInput(editor), "");
-		await act(async () => { replace("refused send restored"); });
+		await act(async () => {
+			replace("refused send restored");
+		});
 		await typeText(editor, "new edit");
-		await act(async () => { replace("refused send restored"); });
+		await act(async () => {
+			replace("refused send restored");
+		});
 		assert.equal(readPathInput(editor), "refused send restored");
-		await act(async () => { remount(false); });
-		await act(async () => { remount(true); });
+		await act(async () => {
+			remount(false);
+		});
+		await act(async () => {
+			remount(true);
+		});
 		editor = editorIn(host);
 		assert.equal(readPathInput(editor), "refused send restored", "a remounted composer takes the current owner ref");
 	});
@@ -196,20 +237,46 @@ describe("session text fields keep keystrokes local", () => {
 		let nexts = 0;
 		function Parent() {
 			const [state, setState] = useState(flags);
-			update = patch => { flags = { ...flags, ...patch }; setState(flags); };
-			return <ChatSessionComposer {...state} value="" revision={0} onChange={() => {}}
-				onSend={() => { sends++; }} onStop={() => { stops++; }} onNext={() => { nexts++; }} />;
+			update = (patch) => {
+				flags = { ...flags, ...patch };
+				setState(flags);
+			};
+			return (
+				<ChatSessionComposer
+					{...state}
+					value=""
+					revision={0}
+					onChange={() => {}}
+					onSend={() => {
+						sends++;
+					}}
+					onStop={() => {
+						stops++;
+					}}
+					onNext={() => {
+						nexts++;
+					}}
+				/>
+			);
 		}
 		const host = await mount(<Parent />);
-		const submit = async () => { await act(async () => { host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); }); };
+		const submit = async () => {
+			await act(async () => {
+				host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+			});
+		};
 		assert.ok(host.querySelector('[aria-label="Next problem"]'));
 		await submit();
 		assert.equal(nexts, 1);
-		await act(async () => { update({ dictationActive: true }); });
+		await act(async () => {
+			update({ dictationActive: true });
+		});
 		assert.equal(host.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.disabled, false);
 		await submit();
 		assert.equal(sends, 1, "empty input still allows finish-first dictation send");
-		await act(async () => { update({ busy: true, dictationActive: false, nextProblem: false }); });
+		await act(async () => {
+			update({ busy: true, dictationActive: false, nextProblem: false });
+		});
 		assert.ok(host.querySelector('[aria-label="Stop"]'));
 		await submit();
 		assert.equal(stops, 1);
@@ -217,7 +284,9 @@ describe("session text fields keep keystrokes local", () => {
 		assert.ok(host.querySelector('[aria-label="Send"]'));
 		await submit();
 		assert.equal(sends, 2);
-		await act(async () => { update({ busy: false, sendAllowed: false }); });
+		await act(async () => {
+			update({ busy: false, sendAllowed: false });
+		});
 		assert.equal(host.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.disabled, true);
 		await submit();
 		assert.equal(sends, 2, "a closed send gate must win over local text");
@@ -230,21 +299,40 @@ describe("session text fields keep keystrokes local", () => {
 		function Parent() {
 			const [seed, setSeed] = useState({ value: "", revision: 0 });
 			const [, setTick] = useState(0);
-			refresh = () => setTick(tick => tick + 1);
-			replace = value => { latest = value; setSeed(previous => ({ value, revision: previous.revision + 1 })); };
-			return <ReadingThinkingField {...seed} onChange={value => { latest = value; }} claim={false} />;
+			refresh = () => setTick((tick) => tick + 1);
+			replace = (value) => {
+				latest = value;
+				setSeed((previous) => ({ value, revision: previous.revision + 1 }));
+			};
+			return (
+				<ReadingThinkingField
+					{...seed}
+					onChange={(value) => {
+						latest = value;
+					}}
+					claim={false}
+				/>
+			);
 		}
 		const host = await mount(<Parent />);
 		const editor = editorIn(host);
 		await typeText(editor, "reading draft");
-		await act(async () => { refresh(); });
+		await act(async () => {
+			refresh();
+		});
 		assert.equal(readPathInput(editor), "reading draft");
 		assert.equal(latest, "reading draft");
-		await act(async () => { replace(""); });
+		await act(async () => {
+			replace("");
+		});
 		assert.equal(readPathInput(editor), "");
-		await act(async () => { replace("saved question thoughts"); });
+		await act(async () => {
+			replace("saved question thoughts");
+		});
 		await typeText(editor, "edited after restoration");
-		await act(async () => { replace("saved question thoughts"); });
+		await act(async () => {
+			replace("saved question thoughts");
+		});
 		assert.equal(readPathInput(editor), "saved question thoughts");
 		assert.equal(latest, "saved question thoughts");
 	});
@@ -252,8 +340,17 @@ describe("session text fields keep keystrokes local", () => {
 	it("reading append uses the latest typed draft synchronously, including consecutive file/dictation insertions", async () => {
 		let latest = "";
 		let forwardedEdits = 0;
-		const host = await mount(<ReadingThinkingField value="" revision={0} claim
-			onChange={value => { latest = value; forwardedEdits++; }} />);
+		const host = await mount(
+			<ReadingThinkingField
+				value=""
+				revision={0}
+				claim
+				onChange={(value) => {
+					latest = value;
+					forwardedEdits++;
+				}}
+			/>,
+		);
 		const editor = editorIn(host);
 		await typeText(editor, "typed thoughts");
 		await act(async () => {

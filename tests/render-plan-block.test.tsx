@@ -7,16 +7,7 @@ import assert from "node:assert/strict";
 import { PlanBlock, PlanPopup, type PopupMessage } from "../components/plan-block.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
-import {
-	blockLayout,
-	chartMeasure,
-	edgePathD,
-	topoFor,
-	GAP_X,
-	NODE_W_MIN,
-	PAD_X,
-	type LabelMeasure,
-} from "../components/plan-layout.ts";
+import { blockLayout, chartMeasure, edgePathD, topoFor, GAP_X, NODE_W_MIN, PAD_X, type LabelMeasure } from "../components/plan-layout.ts";
 import type { PlanBlockData, PlanTree } from "../src/core/contracts.ts";
 
 // Plan blocks: the pure layered layout, the frozen-snapshot rendering
@@ -64,12 +55,17 @@ function fake(fontSize: number, width: (s: string) => number): LabelMeasure {
 /** Monospace at 11px: every grapheme 6.6px (JetBrains Mono's advance). */
 const mono = fake(11, (s) => graphemesOf(s).length * 6.6);
 /** CJK-aware: ideographs/kana full-width (1em), the rest like mono. */
-const cjk = fake(11, (s) => graphemesOf(s).reduce((w, g) => w + (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}、。「」]/u.test(g) ? 11 : 6.6), 0));
+const cjk = fake(11, (s) =>
+	graphemesOf(s).reduce((w, g) => w + (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}、。「」]/u.test(g) ? 11 : 6.6), 0),
+);
 
 describe("plan block layout (pure)", () => {
 	it("layers a chain top-down, one node per depth row", () => {
 		const { order, depth } = topoFor(CHAIN.nodes, CHAIN.edges);
-		assert.deepEqual(order.map((n) => n.id), ["a", "b", "c"]);
+		assert.deepEqual(
+			order.map((n) => n.id),
+			["a", "b", "c"],
+		);
 		assert.equal(depth.get("c"), 2);
 		const layout = blockLayout(CHAIN.nodes, CHAIN.edges, chartMeasure);
 		// Text-first sizing (owner, plan-hug round 2026-10-07): short titles
@@ -111,7 +107,11 @@ describe("plan block layout (pure)", () => {
 		// the head's TIP floats 2.67 short of the border with its mouth at
 		// the path's end, on a straight shaft (owner, rounds 11–12; the head
 		// + gap scaled ⅔ with the 1px lines, 2026-09-26).
-		const d = edgePathD([{ x: 80, y: 44 }, { x: 80, y: 68 }, { x: 80, y: 92 }]);
+		const d = edgePathD([
+			{ x: 80, y: 44 },
+			{ x: 80, y: 68 },
+			{ x: 80, y: 92 },
+		]);
 		assert.ok(d.startsWith("M80,44"), "starts at the source border point");
 		assert.ok(d.endsWith("L80,86.974"), "mouth pulled back; tip floats 2.67 off the border");
 		// The whole run stays on-axis (every x is 80): a collinear route
@@ -119,7 +119,14 @@ describe("plan block layout (pure)", () => {
 		const xs = [...d.matchAll(/(?:[MLC]|,)(-?[\d.]+),/g)].map((m) => m[1]);
 		assert.ok(xs.length > 0 && xs.every((v) => v === "80"), "collinear route renders on-axis");
 		// A perpendicular entry with the target box is the SAME geometry.
-		const pd = edgePathD([{ x: 80, y: 44 }, { x: 80, y: 68 }, { x: 80, y: 92 }], { x: 0, y: 92, w: 160, h: 44 });
+		const pd = edgePathD(
+			[
+				{ x: 80, y: 44 },
+				{ x: 80, y: 68 },
+				{ x: 80, y: 92 },
+			],
+			{ x: 0, y: 92, w: 160, h: 44 },
+		);
 		assert.equal(pd, d);
 	});
 
@@ -129,7 +136,13 @@ describe("plan block layout (pure)", () => {
 		// mouth lands at (97.726, 93.289) and the final segment runs at
 		// exactly 40° (Δx/Δy = tan 40°). The tip floats DOCK_GAP (4) off the
 		// face along the normal: border (100,100) → tip (100,96).
-		const clamped = edgePathD([{ x: 70, y: 70 }, { x: 100, y: 100 }], box);
+		const clamped = edgePathD(
+			[
+				{ x: 70, y: 70 },
+				{ x: 100, y: 100 },
+			],
+			box,
+		);
 		assert.ok(clamped.endsWith("L98.484,95.526"), "swung to the cone edge");
 		// final L's from-point is the previous number pair; recompute direction
 		const nums = [...clamped.matchAll(/(-?[\d.]+)/g)].map((m) => Number(m[1]));
@@ -142,7 +155,13 @@ describe("plan block layout (pure)", () => {
 		const tipY = by + 0.766 * 2.359;
 		assert.ok(Math.abs(tipY - 97.333) < 0.01, "docking gap along the face normal");
 		// A shallow (~9.5°) tilt is WITHIN the limit: no swing.
-		const free = edgePathD([{ x: 90, y: 40 }, { x: 100, y: 100 }], box);
+		const free = edgePathD(
+			[
+				{ x: 90, y: 40 },
+				{ x: 100, y: 100 },
+			],
+			box,
+		);
 		assert.ok(free.endsWith("L99.612,95.006"), "unclamped within the cone");
 	});
 
@@ -192,7 +211,11 @@ describe("plan block layout fits any font (#671)", () => {
 		"",
 	];
 
-	for (const [name, measure] of [["chart (Source Sans)", chartMeasure], ["monospace", mono], ["CJK full-width", cjk]] as const) {
+	for (const [name, measure] of [
+		["chart (Source Sans)", chartMeasure],
+		["monospace", mono],
+		["CJK full-width", cjk],
+	] as const) {
 		it(`${name}: every line fits inside its box with the full padding`, () => {
 			for (const title of TITLES) {
 				const { lines, w, h, lineH } = single(title, measure);
@@ -282,7 +305,10 @@ describe("plan block render", () => {
 		assert.doesNotMatch(probe[1]!, /viewBox=/);
 		// …plus the HTML block where the browser breaks lines: never inside a
 		// word, never hyphenated.
-		assert.match(html, /<foreignObject[^>]*><div class="text-xs font-medium" style="width:max-content;white-space:normal;overflow-wrap:normal;word-break:normal;hyphens:none"><\/div><\/foreignObject>/);
+		assert.match(
+			html,
+			/<foreignObject[^>]*><div class="text-xs font-medium" style="width:max-content;white-space:normal;overflow-wrap:normal;word-break:normal;hyphens:none"><\/div><\/foreignObject>/,
+		);
 		// The in-chat block speaks the dock language (owner, 2026-10-07):
 		// lighter-background boxes like the composer shells — with the strong
 		// line ink outlines (white in dark; owner follow-up: gray fill good,
@@ -298,7 +324,6 @@ describe("plan block render", () => {
 		assert.match(html, /data-testid="plan-node-b" data-status="upcoming"/);
 		assert.ok(html.includes('aria-label="Open the full plan"'), "the trigger names itself (tooltip copy)");
 	});
-
 });
 
 describe("plan popup (live derivation)", () => {

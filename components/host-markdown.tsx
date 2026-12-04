@@ -25,13 +25,23 @@ function StaticMarkdownImage({ className, src, alt, node, onLoad, onError, ...pr
 				alt={alt}
 				className={cn("max-w-full rounded-lg", fallback && "hidden", className)}
 				data-streamdown="image"
-				onError={event => { setFailed(true); onError?.(event); }}
-				onLoad={event => { setFailed(false); onLoad?.(event); }}
+				onError={(event) => {
+					setFailed(true);
+					onError?.(event);
+				}}
+				onLoad={(event) => {
+					setFailed(false);
+					onLoad?.(event);
+				}}
 				ref={image}
 				src={src}
 				{...props}
 			/>
-			{fallback && <span className="text-muted-foreground text-xs italic" data-streamdown="image-fallback">Image not available</span>}
+			{fallback && (
+				<span className="text-muted-foreground text-xs italic" data-streamdown="image-fallback">
+					Image not available
+				</span>
+			)}
 			<div className="pointer-events-none absolute inset-0 hidden rounded-lg bg-black/10 group-hover:block" />
 		</div>
 	);
@@ -41,7 +51,7 @@ function StaticMarkdownImage({ className, src, alt, node, onLoad, onError, ...pr
 // Once initialized, the module-scoped identity stays stable across snapshots.
 let components: typeof mdComponents & { img: typeof StaticMarkdownImage };
 function getComponents() {
-	return components ??= { ...mdComponents, img: StaticMarkdownImage };
+	return (components ??= { ...mdComponents, img: StaticMarkdownImage });
 }
 const linkSafety = { enabled: false };
 
@@ -52,7 +62,14 @@ const linkSafety = { enabled: false };
 export function HostMarkdown({ text }: { text: string }) {
 	return (
 		<MarkdownDisplayOnlyContext.Provider value={true}>
-			<ToolContentResponse key={text} mode="static" isAnimating={false} controls={false} components={getComponents()} linkSafety={linkSafety}>
+			<ToolContentResponse
+				key={text}
+				mode="static"
+				isAnimating={false}
+				controls={false}
+				components={getComponents()}
+				linkSafety={linkSafety}
+			>
 				{text}
 			</ToolContentResponse>
 		</MarkdownDisplayOnlyContext.Provider>

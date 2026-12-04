@@ -23,24 +23,24 @@ source management in the knowledge picker is not a programmable graph-write API.
 
 ## Source map
 
-| Boundary | Main implementation |
-| --- | --- |
-| Public browser-safe contracts | `src/core/plugins.ts`, `plugin-ui.ts`, `plugin-agents.ts`, `plugin-workers.ts`, `plugin-questions.ts`, `plugin-problems.ts`, `plugin-submissions.ts`, `plugin-view-context.ts`, `plugin-tree.ts` |
-| Server composition and runtime | `src/server/plugins.ts`, `plugin-host.ts` |
-| Native external backend loading | `scripts/plugin-loader.cjs` |
-| Browser module loading | `public/plugin-loader.js`, `components/plugin-manager.ts`, `plugins.tsx` |
-| Core selection/build staging | `core-plugins.json`, `scripts/build-core-plugins.mjs` |
-| Origin-aware writable data paths | `src/store/plugin-data-paths.ts` |
-| Data/model adapters | `src/server/plugin-learning.ts`, `plugin-inference.ts` |
-| Persistent conversations/tasks | `src/agent/plugin-agents.ts`, `plugin-workers.ts`; `src/store/plugin-agent-records.ts`, `plugin-task-records.ts` |
-| Background result delivery/activity | `src/server/plugin-background-tools.ts`, `plugin-worker-activity.ts` and existing host jobs/steers |
-| Agent tool contributions | Native agent composition plus `src/agent/plugin-question-tools.ts`, `plugin-problem-tools.ts` |
-| Canonical question/problem submission | `src/server/plugin-questions.ts`, `plugin-problems.ts` |
-| Frontend submission preparation | `components/plugin-submission-runner.ts`, `plugin-submission-adapters.ts` |
-| Chrome/controlled UI/settings | `components/plugin-chrome.tsx`, `plugin-ui-host.tsx`, `plugin-settings-rows.tsx` |
-| Surface identity and body coverage | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx` |
-| View-local snapshot readers | `components/chat.tsx`, `session-view-readers.ts`, native/custom dock owners |
-| Authoring payload/types | `scripts/build-server.mjs`, `build-plugin-types.mjs` |
+| Boundary                              | Main implementation                                                                                                                                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Public browser-safe contracts         | `src/core/plugins.ts`, `plugin-ui.ts`, `plugin-agents.ts`, `plugin-workers.ts`, `plugin-questions.ts`, `plugin-problems.ts`, `plugin-submissions.ts`, `plugin-view-context.ts`, `plugin-tree.ts` |
+| Server composition and runtime        | `src/server/plugins.ts`, `plugin-host.ts`                                                                                                                                                        |
+| Native external backend loading       | `scripts/plugin-loader.cjs`                                                                                                                                                                      |
+| Browser module loading                | `public/plugin-loader.js`, `components/plugin-manager.ts`, `plugins.tsx`                                                                                                                         |
+| Core selection/build staging          | `core-plugins.json`, `scripts/build-core-plugins.mjs`                                                                                                                                            |
+| Origin-aware writable data paths      | `src/store/plugin-data-paths.ts`                                                                                                                                                                 |
+| Data/model adapters                   | `src/server/plugin-learning.ts`, `plugin-inference.ts`                                                                                                                                           |
+| Persistent conversations/tasks        | `src/agent/plugin-agents.ts`, `plugin-workers.ts`; `src/store/plugin-agent-records.ts`, `plugin-task-records.ts`                                                                                 |
+| Background result delivery/activity   | `src/server/plugin-background-tools.ts`, `plugin-worker-activity.ts` and existing host jobs/steers                                                                                               |
+| Agent tool contributions              | Native agent composition plus `src/agent/plugin-question-tools.ts`, `plugin-problem-tools.ts`                                                                                                    |
+| Canonical question/problem submission | `src/server/plugin-questions.ts`, `plugin-problems.ts`                                                                                                                                           |
+| Frontend submission preparation       | `components/plugin-submission-runner.ts`, `plugin-submission-adapters.ts`                                                                                                                        |
+| Chrome/controlled UI/settings         | `components/plugin-chrome.tsx`, `plugin-ui-host.tsx`, `plugin-settings-rows.tsx`                                                                                                                 |
+| Surface identity and body coverage    | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx`                                                                                                        |
+| View-local snapshot readers           | `components/chat.tsx`, `session-view-readers.ts`, native/custom dock owners                                                                                                                      |
+| Authoring payload/types               | `scripts/build-server.mjs`, `build-plugin-types.mjs`                                                                                                                                             |
 
 Bare filenames in a row share the preceding directory. These are implementation seams,
 not supported runtime imports for plugin code.
@@ -62,13 +62,13 @@ An ordinary activation still in progress remains serialized by the lifecycle que
 
 Code/data locations are explicit:
 
-| Purpose | Location |
-| --- | --- |
-| Authoring projects | Repository `plugins/<id>/` with generated `dist/` |
-| Core code, app-owned/read-only | App `core-plugins/<id>/manifest.json` and flat built assets |
-| Core writable records | `<learning data>/core-plugin-data/<id>/` |
-| Community code | `<learning data>/plugins/<id>/dist/manifest.json` and built assets |
-| Community writable records | `<learning data>/plugins/<id>/data/` |
+| Purpose                        | Location                                                           |
+| ------------------------------ | ------------------------------------------------------------------ |
+| Authoring projects             | Repository `plugins/<id>/` with generated `dist/`                  |
+| Core code, app-owned/read-only | App `core-plugins/<id>/manifest.json` and flat built assets        |
+| Core writable records          | `<learning data>/core-plugin-data/<id>/`                           |
+| Community code                 | `<learning data>/plugins/<id>/dist/manifest.json` and built assets |
+| Community writable records     | `<learning data>/plugins/<id>/data/`                               |
 
 `core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks.
 `plugins:build-core` builds/stages those packages, assets and licenses before supported

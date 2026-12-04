@@ -1,9 +1,17 @@
 import type { Agent, AgentEvent, AgentMessage, AgentTool, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import {
-	createPluginQuestionParameters, validatePluginQuestionInput, freezePluginQuestionValue,
-	type PluginQuestionTypeDefinition, type PluginQuestionVariant, type PluginQuestionAttempt,
-	type PluginQuestionSnapshot, type PluginQuestionInput, type PluginQuestionValidationContext, type PluginQuestionAnswerValidationContext,
-	type PluginQuestionGradingContext, type JsonValue,
+	createPluginQuestionParameters,
+	validatePluginQuestionInput,
+	freezePluginQuestionValue,
+	type PluginQuestionTypeDefinition,
+	type PluginQuestionVariant,
+	type PluginQuestionAttempt,
+	type PluginQuestionSnapshot,
+	type PluginQuestionInput,
+	type PluginQuestionValidationContext,
+	type PluginQuestionAnswerValidationContext,
+	type PluginQuestionGradingContext,
+	type JsonValue,
 } from "../core/plugin-questions.ts";
 import { newMessageId } from "../core/native-messages.ts";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
@@ -29,9 +37,14 @@ interface Pose {
 	input: PluginQuestionInput;
 	contribution: NativePluginQuestionContribution;
 }
-interface Epoch { poses: Map<number, Pose>; message?: AgentMessage }
+interface Epoch {
+	poses: Map<number, Pose>;
+	message?: AgentMessage;
+}
 const ledgers = new WeakMap<Agent, PluginQuestionLedger>();
-export function pluginQuestionLedgerFor(agent: Agent): PluginQuestionLedger | undefined { return ledgers.get(agent); }
+export function pluginQuestionLedgerFor(agent: Agent): PluginQuestionLedger | undefined {
+	return ledgers.get(agent);
+}
 
 /** Private per-Agent proof of actual native execution, not a model-authored token. */
 export class PluginQuestionLedger {
@@ -42,20 +55,27 @@ export class PluginQuestionLedger {
 	private current?: Epoch;
 	readonly tools: AgentTool<any>[];
 
-	constructor(contributions: readonly NativePluginQuestionContribution[], private readonly chatId: string,
-		private readonly nodeExists?: (nodeId: string) => boolean) {
-		this.tools = contributions.map(contribution => {
+	constructor(
+		contributions: readonly NativePluginQuestionContribution[],
+		private readonly chatId: string,
+		private readonly nodeExists?: (nodeId: string) => boolean,
+	) {
+		this.tools = contributions.map((contribution) => {
 			const { definition, variant } = contribution;
 			const spec = definition[variant]!;
 			this.definitions.set(spec.toolName, contribution);
 			return {
-				name: spec.toolName, label: definition.label, description: spec.description,
-				parameters: createPluginQuestionParameters(definition, variant), executionMode: "sequential" as const,
+				name: spec.toolName,
+				label: definition.label,
+				description: spec.description,
+				parameters: createPluginQuestionParameters(definition, variant),
+				executionMode: "sequential" as const,
 				execute: async (toolCallId: string, input: unknown, signal?: AbortSignal) => {
 					contribution.requireActive();
 					if (signal?.aborted || contribution.signal.aborted) throw new Error("Operation aborted");
 					const call = input && typeof input === "object" ? this.validatedCalls.get(input) : undefined;
-					if (!call || call.toolName !== spec.toolName || call.toolCallId !== toolCallId) throw new Error("Question call occurrence unavailable");
+					if (!call || call.toolName !== spec.toolName || call.toolCallId !== toolCallId)
+						throw new Error("Question call occurrence unavailable");
 					this.validatedCalls.delete(input as object);
 					const accepted = validatePluginQuestionInput(definition, { chatId: this.chatId, variant, input });
 					if (!accepted.ok) return invalidInputResult(spec.toolName, accepted.problems);
@@ -82,7 +102,7 @@ export class PluginQuestionLedger {
 
 	bind(agent: Agent): void {
 		ledgers.set(agent, this);
-		agent.subscribe(event => {
+		agent.subscribe((event) => {
 			if (event.type !== "message_start" && event.type !== "message_update" && event.type !== "message_end") return;
 			if (event.message.role !== "assistant") return;
 			if (event.type === "message_start") this.current = { poses: new Map() };
@@ -104,21 +124,35 @@ export class PluginQuestionLedger {
 		const annotations: Record<string, PluginQuestionAttempt | PluginQuestionSnapshot> = {};
 		const epoch = this.epochs.get(source);
 		if (!epoch) return mapped; // historical records are never reclassified by current tool names
-		const id = canonical ? (mapped as AgentMessage & { id?: string }).id ?? newMessageId() : undefined;
+		const id = canonical ? ((mapped as AgentMessage & { id?: string }).id ?? newMessageId()) : undefined;
 		mapped.content.forEach((call, index) => {
 			if (call.type !== "toolCall") return;
 			const contribution = this.definitions.get(call.name);
 			if (!contribution) return;
 			const { definition, pluginId, variant } = contribution;
-			const attempt: PluginQuestionAttempt = { ...(definition.gradeAnswer ? { protocolVersion: 2 as const, requiresGrading: true as const } : { protocolVersion: 1 as const }), pluginId, typeId: definition.id, label: definition.label, variant };
+			const attempt: PluginQuestionAttempt = {
+				...(definition.gradeAnswer ? { protocolVersion: 2 as const, requiresGrading: true as const } : { protocolVersion: 1 as const }),
+				pluginId,
+				typeId: definition.id,
+				label: definition.label,
+				variant,
+			};
 			const pose = canonical ? epoch?.poses.get(index) : undefined;
-			annotations[String(index)] = freezePluginQuestionValue(pose ? {
-				...attempt, questionId: pose.questionId,
-				occurrence: { messageId: id!, contentIndex: index, toolCallId: call.id, toolName: call.name },
-				contractVersion: definition.contractVersion, input: pose.input,
-				questionSchema: definition.questionSchema, answerSchema: definition.answerSchema,
-				showThinking: definition.showThinking, requiresAnswerRefinement: !!definition.validateAnswer,
-			} : attempt);
+			annotations[String(index)] = freezePluginQuestionValue(
+				pose
+					? {
+							...attempt,
+							questionId: pose.questionId,
+							occurrence: { messageId: id!, contentIndex: index, toolCallId: call.id, toolName: call.name },
+							contractVersion: definition.contractVersion,
+							input: pose.input,
+							questionSchema: definition.questionSchema,
+							answerSchema: definition.answerSchema,
+							showThinking: definition.showThinking,
+							requiresAnswerRefinement: !!definition.validateAnswer,
+						}
+					: attempt,
+			);
 		});
 		if (!Object.keys(annotations).length) return mapped;
 		return { ...mapped, ...(id ? { id } : {}), lhQuestions: Object.freeze(annotations) } as AgentMessage;
@@ -132,17 +166,25 @@ export class PluginQuestionLedger {
 			const e = mapped as typeof original;
 			return { ...e, message: this.decorate(original.message, e.message, false) } as AgentEvent;
 		}
-		if (original.type === "turn_end" && mapped.type === "turn_end") return {
-			...mapped, message: this.decorate(original.message, mapped.message, false),
-			toolResults: mapped.toolResults.filter((_, index) => !this.isAcknowledgment(original.toolResults[index])),
-		};
-		if (original.type === "agent_end" && mapped.type === "agent_end") return {
-			...mapped, messages: mapped.messages.flatMap((message, index) => this.isAcknowledgment(original.messages[index]) ? [] : [this.decorate(original.messages[index]!, message, false)]),
-		};
+		if (original.type === "turn_end" && mapped.type === "turn_end")
+			return {
+				...mapped,
+				message: this.decorate(original.message, mapped.message, false),
+				toolResults: mapped.toolResults.filter((_, index) => !this.isAcknowledgment(original.toolResults[index])),
+			};
+		if (original.type === "agent_end" && mapped.type === "agent_end")
+			return {
+				...mapped,
+				messages: mapped.messages.flatMap((message, index) =>
+					this.isAcknowledgment(original.messages[index]) ? [] : [this.decorate(original.messages[index]!, message, false)],
+				),
+			};
 		return mapped;
 	}
 
 	settled(original: readonly AgentMessage[], mapped: readonly AgentMessage[]): AgentMessage[] {
-		return mapped.flatMap((message, index) => this.isAcknowledgment(original[index]) ? [] : [this.decorate(original[index]!, message, true)]);
+		return mapped.flatMap((message, index) =>
+			this.isAcknowledgment(original[index]) ? [] : [this.decorate(original[index]!, message, true)],
+		);
 	}
 }

@@ -25,13 +25,7 @@
  * (PUT /api/settings/agent) — file presence alone is never the override.
  */
 
-import {
-	allSegmentPaths,
-	isValidSegmentPath,
-	promptOverrides,
-	readSettingsRecord,
-	writeSettingsRecord,
-} from "@/src/server";
+import { allSegmentPaths, isValidSegmentPath, promptOverrides, readSettingsRecord, writeSettingsRecord } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -51,10 +45,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ segment: st
 		return Response.json({ error: "body must be {text: string}" }, { status: 400 });
 	}
 	if (!new Set(allSegmentPaths()).has(path)) {
-		return Response.json(
-			{ error: `"${path}" is not a current source segment`, supported: allSegmentPaths() },
-			{ status: 400 },
-		);
+		return Response.json({ error: `"${path}" is not a current source segment`, supported: allSegmentPaths() }, { status: 400 });
 	}
 	promptOverrides.writeOverride(path, body.text);
 	return Response.json({ path, text: body.text });

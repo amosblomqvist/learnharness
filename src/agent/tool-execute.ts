@@ -52,11 +52,7 @@ export const toolTimeoutMs = { current: TOOL_TIMEOUT_MS };
  *  partial results within a tick or two (the fs tools check per file). */
 const TOOL_ABORT_GRACE_MS = 250;
 
-function runWithAbortGuard<T>(
-	toolName: string,
-	run: (signal: AbortSignal) => T | Promise<T>,
-	parent: AbortSignal | undefined,
-): Promise<T> {
+function runWithAbortGuard<T>(toolName: string, run: (signal: AbortSignal) => T | Promise<T>, parent: AbortSignal | undefined): Promise<T> {
 	const controller = new AbortController();
 	const forwardAbort = () => controller.abort();
 	if (parent) {
@@ -88,9 +84,7 @@ function runWithAbortGuard<T>(
 				() =>
 					reject(
 						new Error(
-							parent?.aborted
-								? "Operation aborted"
-								: `Tool "${toolName}" timed out after ${humanTimeout} — the result was discarded`,
+							parent?.aborted ? "Operation aborted" : `Tool "${toolName}" timed out after ${humanTimeout} — the result was discarded`,
 						),
 					),
 				TOOL_ABORT_GRACE_MS,
@@ -104,8 +98,7 @@ function runWithAbortGuard<T>(
 				(v) => settle(() => resolve(v)),
 				(e) => settle(() => reject(e)),
 			);
-	})
-		.finally(cleanup);
+	}).finally(cleanup);
 }
 
 /** The 1.0-native authoring-failure result (pi convention, agent-core
@@ -114,10 +107,7 @@ function runWithAbortGuard<T>(
  *  from a thrown ToolInputError), but `details` now keeps the problems as
  *  DATA for the record and the UI instead of the throw path's empty {}.
  *  Content text is byte-identical to the old thrown message. */
-export function invalidInputResult(
-	toolName: string,
-	problems: string[],
-): AgentToolResult<{ tool: string; problems: string[] }> {
+export function invalidInputResult(toolName: string, problems: string[]): AgentToolResult<{ tool: string; problems: string[] }> {
 	return {
 		content: [
 			{
@@ -147,9 +137,7 @@ export interface ImageFileResult {
 }
 
 function isImageResult(v: unknown): v is ImageFileResult {
-	return (
-		typeof v === "object" && v !== null && "text" in v && typeof (v as ImageFileResult).text === "string"
-	);
+	return typeof v === "object" && v !== null && "text" in v && typeof (v as ImageFileResult).text === "string";
 }
 
 /**
@@ -206,9 +194,7 @@ export function serverExecute<P extends TSchema>(
 	// precise Static<P> input; `schema` exists in the signature precisely so
 	// P infers from the call site, not the loose surface.
 	return async (toolCallId, input: unknown, signal) =>
-		toToolResult(
-			await runWithAbortGuard(toolName, (toolSignal) => run(input as Static<P>, { toolCallId, signal: toolSignal }), signal),
-		);
+		toToolResult(await runWithAbortGuard(toolName, (toolSignal) => run(input as Static<P>, { toolCallId, signal: toolSignal }), signal));
 }
 
 /**

@@ -12,7 +12,14 @@ import { actionForBinding, eventBinding, KEYBOARD_ACTIONS } from "../src/core/ke
  * the intended letter) are untouched.
  */
 
-function press(init: { key: string; code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): KeyboardEvent {
+function press(init: {
+	key: string;
+	code: string;
+	ctrlKey?: boolean;
+	metaKey?: boolean;
+	altKey?: boolean;
+	shiftKey?: boolean;
+}): KeyboardEvent {
 	return { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...init } as KeyboardEvent;
 }
 
@@ -29,7 +36,7 @@ describe("eventBinding — non-Latin layouts", () => {
 		assert.equal(actionForBinding(binding), "sessions-search");
 	});
 
-	it("Cmd+, on a Russian layout (key \"б\") opens settings", () => {
+	it('Cmd+, on a Russian layout (key "б") opens settings', () => {
 		const binding = eventBinding(press({ key: "б", code: "Comma", metaKey: true }));
 		assert.equal(binding, "mod+,");
 		assert.equal(actionForBinding(binding), "open-settings");

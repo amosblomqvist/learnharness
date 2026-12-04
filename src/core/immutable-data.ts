@@ -4,8 +4,10 @@ import { Settings } from "typebox/system";
 // Only copies created here carry this proof. An arbitrary plugin object, even
 // a frozen one, is not evidence of ownership or stable reads (e.g. proxies).
 const immutable = new WeakSet<object>();
-const container = (value: object) => Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;
-const immutableValue = (value: unknown): boolean => value === null || (typeof value === "object" ? immutable.has(value) : typeof value !== "function");
+const container = (value: object) =>
+	Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;
+const immutableValue = (value: unknown): boolean =>
+	value === null || (typeof value === "object" ? immutable.has(value) : typeof value !== "function");
 
 /** Detach host history at ingress, preserving undefined, sparse/malformed data
  * and TypeBox metadata for the existing parsers to judge. Never invoke getters
@@ -35,8 +37,11 @@ export function copyImmutableData<T>(value: T): T {
 		if (eligible) immutable.add(result);
 		return result;
 	}
-	try { return copy(value) as T; }
-	catch { return value; } // Unsupported runtime data must still reach the fail-closed readers.
+	try {
+		return copy(value) as T;
+	} catch {
+		return value;
+	} // Unsupported runtime data must still reach the fail-closed readers.
 }
 
 // A compiled/parsed result must not outlive a change to TypeBox's validation
@@ -46,10 +51,17 @@ let formats = Format.Entries();
 let settings = Object.entries(Settings.Get());
 let epoch = {};
 function validationEpoch(): object {
-	const nextFormats = Format.Entries(), nextSettings = Object.entries(Settings.Get());
-	if (formats.length !== nextFormats.length || formats.some(([key, value], i) => key !== nextFormats[i]![0] || value !== nextFormats[i]![1]) ||
-		settings.length !== nextSettings.length || settings.some(([key, value], i) => key !== nextSettings[i]![0] || value !== nextSettings[i]![1])) {
-		formats = nextFormats; settings = nextSettings; epoch = {};
+	const nextFormats = Format.Entries(),
+		nextSettings = Object.entries(Settings.Get());
+	if (
+		formats.length !== nextFormats.length ||
+		formats.some(([key, value], i) => key !== nextFormats[i]![0] || value !== nextFormats[i]![1]) ||
+		settings.length !== nextSettings.length ||
+		settings.some(([key, value], i) => key !== nextSettings[i]![0] || value !== nextSettings[i]![1])
+	) {
+		formats = nextFormats;
+		settings = nextSettings;
+		epoch = {};
 	}
 	return epoch;
 }
@@ -61,13 +73,15 @@ export class ImmutableReadCache<T> {
 	private entries = new WeakMap<object, { context: unknown; epoch: object; value: T }>();
 	read(input: unknown, context: unknown, compute: () => T): T {
 		if (input === null || typeof input !== "object" || !immutable.has(input) || !immutableValue(context)) return compute();
-		const currentEpoch = validationEpoch(), previous = this.entries.get(input);
+		const currentEpoch = validationEpoch(),
+			previous = this.entries.get(input);
 		if (previous && previous.context === context && previous.epoch === currentEpoch) return previous.value;
 		const value = copyImmutableData(compute());
 		this.entries.set(input, { context, epoch: currentEpoch, value });
 		return value;
 	}
 	seed(input: object, context: unknown, value: T): void {
-		if (immutable.has(input) && immutableValue(context)) this.entries.set(input, { context, epoch: validationEpoch(), value: copyImmutableData(value) });
+		if (immutable.has(input) && immutableValue(context))
+			this.entries.set(input, { context, epoch: validationEpoch(), value: copyImmutableData(value) });
 	}
 }

@@ -18,29 +18,41 @@ function rewriteExec(value, oldPath, newPath) {
 
 function rewriteEntry(text, oldPath, newPath) {
 	let group = "";
-	return text.split("\n").map((raw) => {
-		const cr = raw.endsWith("\r") ? "\r" : "";
-		const line = cr ? raw.slice(0, -1) : raw;
-		if (line.trimStart().startsWith("[")) {
-			group = line === "[Desktop Entry]" ? "entry" : /^\[Desktop Action [^\[\]]+\]$/.test(line) ? "action" : "";
+	return text
+		.split("\n")
+		.map((raw) => {
+			const cr = raw.endsWith("\r") ? "\r" : "";
+			const line = cr ? raw.slice(0, -1) : raw;
+			if (line.trimStart().startsWith("[")) {
+				group = line === "[Desktop Entry]" ? "entry" : /^\[Desktop Action [^\[\]]+\]$/.test(line) ? "action" : "";
+				return raw;
+			}
+			const match = /^(Exec|TryExec)([ \t]*=[ \t]*)(.*)$/.exec(line);
+			if (!match) return raw;
+			const [, key, separator, value] = match;
+			if (key === "Exec" && (group === "entry" || group === "action")) {
+				return key + separator + rewriteExec(value, oldPath, newPath) + cr;
+			}
+			// TryExec is a single string path, not a command with args or quotes.
+			if (key === "TryExec" && group === "entry" && value === oldPath) return key + separator + newPath + cr;
 			return raw;
-		}
-		const match = /^(Exec|TryExec)([ \t]*=[ \t]*)(.*)$/.exec(line);
-		if (!match) return raw;
-		const [, key, separator, value] = match;
-		if (key === "Exec" && (group === "entry" || group === "action")) {
-			return key + separator + rewriteExec(value, oldPath, newPath) + cr;
-		}
-		// TryExec is a single string path, not a command with args or quotes.
-		if (key === "TryExec" && group === "entry" && value === oldPath) return key + separator + newPath + cr;
-		return raw;
-	}).join("\n");
+		})
+		.join("\n");
 }
 
 function sameEntry(a, b) {
-	return b.isFile() && a.dev === b.dev && a.ino === b.ino && a.mode === b.mode &&
-		a.uid === b.uid && a.gid === b.gid && a.nlink === b.nlink && a.size === b.size &&
-		a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+	return (
+		b.isFile() &&
+		a.dev === b.dev &&
+		a.ino === b.ino &&
+		a.mode === b.mode &&
+		a.uid === b.uid &&
+		a.gid === b.gid &&
+		a.nlink === b.nlink &&
+		a.size === b.size &&
+		a.mtimeMs === b.mtimeMs &&
+		a.ctimeMs === b.ctimeMs
+	);
 }
 
 function readEntry(file, before) {
@@ -78,7 +90,8 @@ function repointDesktopEntries({ dir, oldPath, newPath }) {
 		if (!name.endsWith(".desktop")) continue;
 		const file = path.join(dir, name);
 		const temp = path.join(dir, `.learnharness-${randomUUID()}.tmp`);
-		let fd, created = false;
+		let fd,
+			created = false;
 		try {
 			const stat = fs.lstatSync(file);
 			if (!stat.isFile()) continue;
@@ -110,8 +123,20 @@ function repointDesktopEntries({ dir, oldPath, newPath }) {
 		} catch (err) {
 			result.failed.push(`${file} (${err?.code ?? err?.message ?? err})`);
 		} finally {
-			if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* Best-effort cleanup. */ } }
-			if (created) { try { fs.unlinkSync(temp); } catch { /* Never remove a temp we didn't create. */ } }
+			if (fd !== undefined) {
+				try {
+					fs.closeSync(fd);
+				} catch {
+					/* Best-effort cleanup. */
+				}
+			}
+			if (created) {
+				try {
+					fs.unlinkSync(temp);
+				} catch {
+					/* Never remove a temp we didn't create. */
+				}
+			}
 		}
 	}
 	return result;

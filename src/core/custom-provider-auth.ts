@@ -17,10 +17,29 @@ export function parseCustomAuthBinding(value: unknown): CustomAuthBinding | unde
 		if (!["apiKey", "keyless", "disabled"].includes(b.authMode)) return;
 		if (b.authMode !== "disabled" && b.baseUrl === undefined) return;
 		if (b.baseUrl !== undefined && (typeof b.baseUrl !== "string" || !b.baseUrl || normalizeBaseUrl(b.baseUrl) !== b.baseUrl)) return;
-		if (b.fileKeyBaseUrl !== undefined && (typeof b.fileKeyBaseUrl !== "string" || !b.fileKeyBaseUrl || normalizeBaseUrl(b.fileKeyBaseUrl) !== b.fileKeyBaseUrl)) return;
-		return { version: 1, id: b.id, authMode: b.authMode, ...(b.baseUrl !== undefined ? { baseUrl: b.baseUrl } : {}), ...(b.fileKeyBaseUrl !== undefined ? { fileKeyBaseUrl: b.fileKeyBaseUrl } : {}) };
-	} catch { return; }
+		if (
+			b.fileKeyBaseUrl !== undefined &&
+			(typeof b.fileKeyBaseUrl !== "string" || !b.fileKeyBaseUrl || normalizeBaseUrl(b.fileKeyBaseUrl) !== b.fileKeyBaseUrl)
+		)
+			return;
+		return {
+			version: 1,
+			id: b.id,
+			authMode: b.authMode,
+			...(b.baseUrl !== undefined ? { baseUrl: b.baseUrl } : {}),
+			...(b.fileKeyBaseUrl !== undefined ? { fileKeyBaseUrl: b.fileKeyBaseUrl } : {}),
+		};
+	} catch {
+		return;
+	}
 }
 export function customBindingMatches(cp: CustomProviderSettings | undefined, binding: CustomAuthBinding | undefined): boolean {
-	return Boolean(cp?.baseUrl && binding && binding.authMode !== "disabled" && cp.credentialBindingId === binding.id && cp.baseUrl === binding.baseUrl && cp.authMode === binding.authMode);
+	return Boolean(
+		cp?.baseUrl &&
+		binding &&
+		binding.authMode !== "disabled" &&
+		cp.credentialBindingId === binding.id &&
+		cp.baseUrl === binding.baseUrl &&
+		cp.authMode === binding.authMode,
+	);
 }

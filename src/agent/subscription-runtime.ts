@@ -9,19 +9,27 @@ interface Runtime {
 const KEY = Symbol.for("lh.webSubscriptionRuntime");
 function runtime(): Runtime {
 	const global = globalThis as typeof globalThis & { [KEY]?: Runtime };
-	return global[KEY] ??= { listeners: new Map() };
+	return (global[KEY] ??= { listeners: new Map() });
 }
-export function configureWebSubscriptionRuntime(request: NonNullable<Runtime["request"]>): void { runtime().request = request; }
+export function configureWebSubscriptionRuntime(request: NonNullable<Runtime["request"]>): void {
+	runtime().request = request;
+}
 export function webSubscriptionsEnabled(): boolean {
 	return process.env.LH_DESKTOP_SERVER !== "1" && !process.env.LH_DESKTOP_API_SECRET && !!runtime().request;
 }
 export function onWebSubscriptionPacket(channel: SubscriptionRuntimeChannel, listener: (packet: SubscriptionRuntimePacket) => void): void {
-	const state = runtime(); const listeners = state.listeners.get(channel) ?? new Set();
-	listeners.add(listener); state.listeners.set(channel, listeners);
+	const state = runtime();
+	const listeners = state.listeners.get(channel) ?? new Set();
+	listeners.add(listener);
+	state.listeners.set(channel, listeners);
 }
 export function publishWebSubscriptionPacket(channel: SubscriptionRuntimeChannel, packet: SubscriptionRuntimePacket): void {
 	for (const listener of runtime().listeners.get(channel) ?? []) {
-		try { listener(packet); } catch { /* observer isolation */ }
+		try {
+			listener(packet);
+		} catch {
+			/* observer isolation */
+		}
 	}
 }
 export function webSubscriptionRequest<T>(channel: SubscriptionRuntimeChannel, op: string, fields: Record<string, unknown>): Promise<T> {

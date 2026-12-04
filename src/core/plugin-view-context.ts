@@ -14,61 +14,90 @@ type EditorState = { readonly status: "empty" } | { readonly status: "unready" |
 type QuestionInput = Readonly<PluginQuestionInput<ImmutableJson>>;
 type ProblemInput = Readonly<Omit<PluginProblemInput<ImmutableJson>, "target">> & { readonly target?: readonly string[] };
 export interface PluginNativeQuestionViewDraft {
-  readonly dontKnow: boolean;
-  readonly values: readonly string[];
-  readonly otherSelected: boolean;
-  readonly other: string;
-  readonly text: string;
-  readonly thinking: string;
-  readonly readingThinking: string;
-  readonly confidence?: number;
+	readonly dontKnow: boolean;
+	readonly values: readonly string[];
+	readonly otherSelected: boolean;
+	readonly other: string;
+	readonly text: string;
+	readonly thinking: string;
+	readonly readingThinking: string;
+	readonly confidence?: number;
 }
 export type PluginSessionViewInput =
-  | Target<"text">
-  | (Target<"answer"> & { readonly expanded: boolean; readonly revealed: boolean; readonly available: boolean; readonly draft: PluginNativeQuestionViewDraft })
-  | (Target<"thinking"> & { readonly expanded: boolean; readonly draft: { readonly thinking: string } })
-  | (Target<"plugin-question-answer"> & { readonly input: QuestionInput; readonly expanded: boolean; readonly revealed: boolean; readonly available: boolean;
-      readonly draft: { readonly answer: EditorState; readonly thinking: string; readonly readingThinking: string } })
-  | (Target<"plugin-problem-submission"> & { readonly input: ProblemInput; readonly expanded: boolean; readonly available: boolean;
-      readonly draft: { readonly submission: EditorState; readonly thinking: string } })
-  | { readonly type: "unavailable"; readonly occurrence?: PluginSubmissionOccurrence; readonly expanded: boolean; readonly revealed: boolean };
+	| Target<"text">
+	| (Target<"answer"> & {
+			readonly expanded: boolean;
+			readonly revealed: boolean;
+			readonly available: boolean;
+			readonly draft: PluginNativeQuestionViewDraft;
+	  })
+	| (Target<"thinking"> & { readonly expanded: boolean; readonly draft: { readonly thinking: string } })
+	| (Target<"plugin-question-answer"> & {
+			readonly input: QuestionInput;
+			readonly expanded: boolean;
+			readonly revealed: boolean;
+			readonly available: boolean;
+			readonly draft: { readonly answer: EditorState; readonly thinking: string; readonly readingThinking: string };
+	  })
+	| (Target<"plugin-problem-submission"> & {
+			readonly input: ProblemInput;
+			readonly expanded: boolean;
+			readonly available: boolean;
+			readonly draft: { readonly submission: EditorState; readonly thinking: string };
+	  })
+	| {
+			readonly type: "unavailable";
+			readonly occurrence?: PluginSubmissionOccurrence;
+			readonly expanded: boolean;
+			readonly revealed: boolean;
+	  };
 export interface PluginSessionViewContext {
-  readonly sessionId: string;
-  readonly kind: "teaching" | "practice";
-  readonly title: string;
-  /** Same browser-history visibility as submission context, including streamed content. */
-  readonly messages: readonly Immutable<LhMessage>[];
-  /** The existing host projection, not another consumer-authored transcript parser. */
-  readonly transcript: readonly Immutable<LhViewMessage>[];
-  readonly status: "ready" | "submitted" | "streaming" | "error";
-  readonly reconciliation: "ready" | "syncing" | "failed";
-  readonly busy: boolean;
-  readonly compacting: boolean;
-  readonly phase: Phase3 | "practice";
-  readonly contextTokens: number | null;
-  readonly queuedSteers: readonly { readonly id: string; readonly text: string }[];
-  readonly composer: { readonly text: string };
-  readonly input: PluginSessionViewInput;
+	readonly sessionId: string;
+	readonly kind: "teaching" | "practice";
+	readonly title: string;
+	/** Same browser-history visibility as submission context, including streamed content. */
+	readonly messages: readonly Immutable<LhMessage>[];
+	/** The existing host projection, not another consumer-authored transcript parser. */
+	readonly transcript: readonly Immutable<LhViewMessage>[];
+	readonly status: "ready" | "submitted" | "streaming" | "error";
+	readonly reconciliation: "ready" | "syncing" | "failed";
+	readonly busy: boolean;
+	readonly compacting: boolean;
+	readonly phase: Phase3 | "practice";
+	readonly contextTokens: number | null;
+	readonly queuedSteers: readonly { readonly id: string; readonly text: string }[];
+	readonly composer: { readonly text: string };
+	readonly input: PluginSessionViewInput;
 }
 type SessionViewSource = Omit<PluginSessionViewContext, "messages" | "transcript"> & {
-  messages: readonly LhMessage[];
-  transcript: readonly LhViewMessage[];
+	messages: readonly LhMessage[];
+	transcript: readonly LhViewMessage[];
 };
 function freeze<T>(value: T): T {
-  if (value && typeof value === "object") { for (const child of Object.values(value)) freeze(child); Object.freeze(value); }
-  return value;
+	if (value && typeof value === "object") {
+		for (const child of Object.values(value)) freeze(child);
+		Object.freeze(value);
+	}
+	return value;
 }
 /** Detach all data, but never clone/freeze the existing live opaque surface capability. */
 export function capturePluginSessionView(source: SessionViewSource): PluginSessionViewContext {
-  const { input, ...rest } = source;
-  if (input.type === "unavailable") return freeze(structuredClone(source)) as unknown as PluginSessionViewContext;
-  const { surfaceTarget, ...data } = input;
-  const copy = freeze(structuredClone({ ...rest, input: data }));
-  return Object.freeze({ ...copy, input: Object.freeze({ ...copy.input, surfaceTarget }) }) as PluginSessionViewContext;
+	const { input, ...rest } = source;
+	if (input.type === "unavailable") return freeze(structuredClone(source)) as unknown as PluginSessionViewContext;
+	const { surfaceTarget, ...data } = input;
+	const copy = freeze(structuredClone({ ...rest, input: data }));
+	return Object.freeze({ ...copy, input: Object.freeze({ ...copy.input, surfaceTarget }) }) as PluginSessionViewContext;
 }
 /** Lazy for render-time disabled predicates; the chrome forces a fresh capture on click. */
-export function createPluginSessionActionContext(base: Omit<Extract<PluginActionContext, { surface: "session"; placement: "top-bar" }>, "view">,
-  read: () => SessionViewSource): Extract<PluginActionContext, { surface: "session"; placement: "top-bar" }> {
-  let snapshot: PluginSessionViewContext | undefined;
-  return { ...base, get view() { return snapshot ??= capturePluginSessionView(read()); } };
+export function createPluginSessionActionContext(
+	base: Omit<Extract<PluginActionContext, { surface: "session"; placement: "top-bar" }>, "view">,
+	read: () => SessionViewSource,
+): Extract<PluginActionContext, { surface: "session"; placement: "top-bar" }> {
+	let snapshot: PluginSessionViewContext | undefined;
+	return {
+		...base,
+		get view() {
+			return (snapshot ??= capturePluginSessionView(read()));
+		},
+	};
 }

@@ -16,7 +16,11 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 
 export type CommentDismissal = "escape" | "outside" | "focus-out";
 
-export function commentDismissalOutcome({ reason, draft, saved }: {
+export function commentDismissalOutcome({
+	reason,
+	draft,
+	saved,
+}: {
 	reason: CommentDismissal;
 	/** null = nothing typed since opening. */
 	draft: string | null;
@@ -28,14 +32,25 @@ export function commentDismissalOutcome({ reason, draft, saved }: {
 	return "commit";
 }
 
-export function commentKeyAction(event: { key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; isComposing: boolean }): "save" | "save-send" | "cancel" | null {
+export function commentKeyAction(event: {
+	key: string;
+	shiftKey: boolean;
+	metaKey: boolean;
+	ctrlKey: boolean;
+	isComposing: boolean;
+}): "save" | "save-send" | "cancel" | null {
 	if (event.isComposing) return null;
 	if (event.key === "Escape") return "cancel";
 	if (event.key !== "Enter" || event.shiftKey) return null;
 	return event.metaKey || event.ctrlKey ? "save-send" : "save";
 }
 
-export function CitationCommentEditor({ initial, onDraftChange, onSave, onCancel }: {
+export function CitationCommentEditor({
+	initial,
+	onDraftChange,
+	onSave,
+	onCancel,
+}: {
 	initial: string | undefined;
 	/** Every keystroke, so the dismissal policy can commit what was typed. */
 	onDraftChange: (draft: string) => void;
@@ -46,7 +61,9 @@ export function CitationCommentEditor({ initial, onDraftChange, onSave, onCancel
 	const [draft, setDraft] = useState(initial ?? "");
 	const areaRef = useRef<HTMLTextAreaElement>(null);
 	const tooLong = draft.length > CITATION_MAX_COMMENT_LENGTH;
-	useEffect(() => { if (isInteractionScopeEligible(areaRef.current, controller)) areaRef.current?.focus(); }, [controller]);
+	useEffect(() => {
+		if (isInteractionScopeEligible(areaRef.current, controller)) areaRef.current?.focus();
+	}, [controller]);
 	return (
 		<div className="flex flex-col gap-2">
 			<textarea
@@ -57,7 +74,10 @@ export function CitationCommentEditor({ initial, onDraftChange, onSave, onCancel
 				aria-description="Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line."
 				placeholder="Add an optional comment..."
 				className="field-sizing-content max-h-40 min-h-16 w-full resize-none rounded-md border bg-background px-2 py-1.5 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-				onChange={(event) => { setDraft(event.target.value); onDraftChange(event.target.value); }}
+				onChange={(event) => {
+					setDraft(event.target.value);
+					onDraftChange(event.target.value);
+				}}
 				onKeyDown={(event) => {
 					if (!isInteractionScopeEligible(areaRef.current, controller)) return;
 					const action = commentKeyAction({ ...event, isComposing: event.nativeEvent.isComposing || event.keyCode === 229 });
@@ -69,11 +89,21 @@ export function CitationCommentEditor({ initial, onDraftChange, onSave, onCancel
 				}}
 			/>
 			{tooLong ? (
-				<p role="status" className="text-xs text-destructive">Comments can contain up to 8,000 characters.</p>
+				<p role="status" className="text-xs text-destructive">
+					Comments can contain up to 8,000 characters.
+				</p>
 			) : null}
 			<div className="flex justify-end gap-2">
-				<Button type="button" size="xs" variant="outline" onPointerDown={(event) => event.preventDefault()} onClick={onCancel}>Cancel</Button>
-				<Button type="button" size="xs" disabled={tooLong} onPointerDown={(event) => event.preventDefault()} onClick={() => onSave(draft, false)}>
+				<Button type="button" size="xs" variant="outline" onPointerDown={(event) => event.preventDefault()} onClick={onCancel}>
+					Cancel
+				</Button>
+				<Button
+					type="button"
+					size="xs"
+					disabled={tooLong}
+					onPointerDown={(event) => event.preventDefault()}
+					onClick={() => onSave(draft, false)}
+				>
 					{tooLong ? "Shorten comment" : "Save"}
 				</Button>
 			</div>

@@ -11,8 +11,13 @@ const context = newGraphContextMessage([], []);
 for (const customType of ["subagent-steer", "subagent-abort"] as const) {
 	test(`projected ${customType} does not end the newest learner turn`, () => {
 		const marker: LhMarkerMessage = {
-			id: customType, role: "custom", customType, display: true, content: "Background update for the teacher.",
-			details: { kind: "research", ...(customType === "subagent-abort" ? { aborted: true } : {}) }, timestamp: 0,
+			id: customType,
+			role: "custom",
+			customType,
+			display: true,
+			content: "Background update for the teacher.",
+			details: { kind: "research", ...(customType === "subagent-abort" ? { aborted: true } : {}) },
+			timestamp: 0,
 		};
 		const [projected] = projectView([marker]);
 		assert.ok(projected);
@@ -31,8 +36,14 @@ test("learner text and image-only rows start turns; projected data-only rows do 
 	const rows = projectView([learner, photo, context]);
 	assert.equal(rows[0]?.id, learner.id);
 	assert.equal(rows[1]?.id, photo.id);
-	assert.deepEqual(rows[1]?.parts.map((part) => part.type), ["image"]);
-	assert.deepEqual(rows[2]?.parts.map((part) => part.type), ["data-graph-context"]);
+	assert.deepEqual(
+		rows[1]?.parts.map((part) => part.type),
+		["image"],
+	);
+	assert.deepEqual(
+		rows[2]?.parts.map((part) => part.type),
+		["data-graph-context"],
+	);
 	assert.equal(newestLearnerTurnFrom(rows.slice(0, 1)), 0);
 	assert.equal(newestLearnerTurnFrom(rows), 1);
 	assert.equal(newestLearnerTurnFrom([answer, ...projectView([context])]), -1);

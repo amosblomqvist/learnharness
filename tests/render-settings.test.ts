@@ -154,8 +154,12 @@ describe("sanitizeRenderSettings", () => {
 		// cannot be carried into world units honestly → reset; everything
 		// whose semantics did NOT change keeps its stored value.
 		const s = sanitizeRenderSettings({
-			nodeSize: 2, labelSize: 2, arrowLength: 2,
-			edgeWidth: 3, labelZoom: 0.75, clusterLabelSize: 21,
+			nodeSize: 2,
+			labelSize: 2,
+			arrowLength: 2,
+			edgeWidth: 3,
+			labelZoom: 0.75,
+			clusterLabelSize: 21,
 			regions: { dilation: 28, blur: 8.1, bitmap: 512, edgeAlpha: 0.6, enabled: false },
 			physics: { linkStrength: 2 },
 		});
@@ -217,7 +221,14 @@ describe("sanitizeRenderSettings", () => {
 
 	test("the pre-wave stored shape (no labelSize) still loads", () => {
 		// localStorage-era records lacked labelSize — must not shift anything.
-		const s = sanitizeRenderSettings({ sizeUnits: "world", nodeSize: 4, edgeWidth: 1, arrowLength: 5, labelZoom: 0.5, clusterLabels: true });
+		const s = sanitizeRenderSettings({
+			sizeUnits: "world",
+			nodeSize: 4,
+			edgeWidth: 1,
+			arrowLength: 5,
+			labelZoom: 0.5,
+			clusterLabels: true,
+		});
 		assert.equal(s.labelSize, DEFAULT_RENDER_SETTINGS.labelSize);
 		assert.equal(s.nodeSize, 4);
 		assert.equal(s.labelZoom, 0.5); // 0.5 IS the dead-center stop now
@@ -323,7 +334,11 @@ describe("physics sliders (fine-grained log, unchanged 2026-09-17)", () => {
 	test("off-slider mapping: position 0 ↔ value 0; the log part round-trips", () => {
 		assert.equal(toOffSliderPosition(0, CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max), 0);
 		assert.equal(fromOffSliderPosition(0, CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max), 0);
-		const v = fromOffSliderPosition(toOffSliderPosition(0.15, CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max), CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max);
+		const v = fromOffSliderPosition(
+			toOffSliderPosition(0.15, CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max),
+			CLUSTER_PULL_RANGE.min,
+			CLUSTER_PULL_RANGE.max,
+		);
 		assert.ok(Math.abs(v - 0.15) < 1e-9);
 		// One step in (position 5) sits just above the log floor:
 		// min * (max/min)^(5/100), NOT the floor itself (that's position 0,

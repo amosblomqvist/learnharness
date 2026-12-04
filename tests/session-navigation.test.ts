@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	firstSourceTextParts, messageAnchorId, messageIdFromHash, propositionSessionHref, textPartMessageId,
+	firstSourceTextParts,
+	messageAnchorId,
+	messageIdFromHash,
+	propositionSessionHref,
+	textPartMessageId,
 } from "../src/core/session-navigation.ts";
 import { projectView } from "../src/core/view.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -12,12 +16,14 @@ function teacher(id: string, content: unknown[]): LhMessage {
 
 describe("proposition source-session links (owner, 2026-10-13)", () => {
 	it("chooses the first recorded non-empty anchor for that source", () => {
-		const node = { provenance: [
-			{ chatId: "other", messageId: "unrelated" },
-			{ chatId: "chat_a", messageId: "" },
-			{ chatId: "chat_a", messageId: "msg_first" },
-			{ chatId: "chat_a", messageId: "msg_latest" },
-		] };
+		const node = {
+			provenance: [
+				{ chatId: "other", messageId: "unrelated" },
+				{ chatId: "chat_a", messageId: "" },
+				{ chatId: "chat_a", messageId: "msg_first" },
+				{ chatId: "chat_a", messageId: "msg_latest" },
+			],
+		};
 		assert.equal(propositionSessionHref(node, "chat_a"), "/chat/chat_a#message-msg_first");
 		assert.equal(propositionSessionHref(node, "other"), "/chat/other#message-unrelated");
 	});
@@ -47,23 +53,33 @@ describe("native message anchors survive assistant grouping", () => {
 	it("anchors each native teacher message, not only the group's first ID", () => {
 		const messages = [
 			teacher("msg_a", [{ type: "text", text: "First passage." }]),
-			teacher("msg_b", [{ type: "thinking", thinking: "Noise" }, { type: "text", text: "Second passage." }]),
+			teacher("msg_b", [
+				{ type: "thinking", thinking: "Noise" },
+				{ type: "text", text: "Second passage." },
+			]),
 			teacher("msg_c", [{ type: "text", text: "Third passage." }]),
 		];
 		const view = projectView(messages);
 		assert.equal(view.length, 1, "three native messages form one assistant group");
-		assert.deepEqual([...firstSourceTextParts(view)], [
-			["msg_a", "msg_a-t0"], ["msg_b", "msg_b-t0"], ["msg_c", "msg_c-t0"],
-		]);
+		assert.deepEqual(
+			[...firstSourceTextParts(view)],
+			[
+				["msg_a", "msg_a-t0"],
+				["msg_b", "msg_b-t0"],
+				["msg_c", "msg_c-t0"],
+			],
+		);
 	});
 
 	it("empty prose and tools do not steal the first non-empty prose anchor", () => {
-		const view = projectView([teacher("msg_a", [
-			{ type: "text", text: " \n " },
-			{ type: "toolCall", id: "tool_a", name: "probe", arguments: {} },
-			{ type: "text", text: "Actual source passage." },
-			{ type: "text", text: "Later prose from the same message." },
-		])]);
+		const view = projectView([
+			teacher("msg_a", [
+				{ type: "text", text: " \n " },
+				{ type: "toolCall", id: "tool_a", name: "probe", arguments: {} },
+				{ type: "text", text: "Actual source passage." },
+				{ type: "text", text: "Later prose from the same message." },
+			]),
+		]);
 		assert.deepEqual([...firstSourceTextParts(view)], [["msg_a", "msg_a-t1"]]);
 	});
 

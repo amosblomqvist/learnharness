@@ -24,7 +24,10 @@ describe("FilePathChip", () => {
 		assert.equal(chip.querySelector("svg")!.getAttribute("aria-hidden"), "true");
 		assert.ok(chip.querySelector(".lucide-file-text"));
 		assert.equal(document.querySelector("a, button, input, [tabindex]"), null);
-		assert.equal(chip.getAttributeNames().some((name) => name.toLowerCase() === "contenteditable"), false);
+		assert.equal(
+			chip.getAttributeNames().some((name) => name.toLowerCase() === "contenteditable"),
+			false,
+		);
 		assert.ok(chip.classList.contains("inline-flex"));
 		assert.ok(chip.querySelector(".truncate"));
 	});
@@ -41,9 +44,14 @@ describe("FilePathChip", () => {
 
 	it("chooses type icons without accessing files or changing their names", () => {
 		for (const [filename, icon] of [
-			["figure.PNG", "file-image"], ["lecture.mp3", "file-headphone"], ["clip.mp4", "file-play"],
-			["course.zip", "file-archive"], ["data.csv", "file-spreadsheet"], ["example.ts", "file-code"],
-			["notes.md", "file-text"], ["unknown.xyz", "file"],
+			["figure.PNG", "file-image"],
+			["lecture.mp3", "file-headphone"],
+			["clip.mp4", "file-play"],
+			["course.zip", "file-archive"],
+			["data.csv", "file-spreadsheet"],
+			["example.ts", "file-code"],
+			["notes.md", "file-text"],
+			["unknown.xyz", "file"],
 		]) {
 			const document = documentFor(<FilePathChip path={`/not/real/${filename}`} />);
 			assert.equal(document.body.textContent, filename);
@@ -75,7 +83,7 @@ describe("FilePathChip", () => {
 
 describe("PathText", () => {
 	it("keeps ordinary text, markup-looking text and inline code completely unchanged", () => {
-		const text = 'Ordinary <b>prose</b>\n`code` ./relative `file:///tmp/a` & words';
+		const text = "Ordinary <b>prose</b>\n`code` ./relative `file:///tmp/a` & words";
 		const document = documentFor(<PathText text={text} />);
 		assert.equal(document.body.textContent, text);
 		assert.equal(document.body.children.length, 0);
@@ -88,7 +96,10 @@ describe("PathText", () => {
 		const document = documentFor(<PathText text={text} />);
 		const chips = document.querySelectorAll('[role="img"]');
 		assert.equal(chips.length, paths.length);
-		assert.deepEqual(Array.from(chips, (chip) => chip.getAttribute("title")), paths);
+		assert.deepEqual(
+			Array.from(chips, (chip) => chip.getAttribute("title")),
+			paths,
+		);
 		assert.equal(document.body.textContent, "beforea.pdf then b.md then c.png then d`e.txtafter");
 		assert.equal(text, `before${paths.map(quoteFilePath).join(" then ")}after`, "presentation never rewrites saved text");
 	});
@@ -99,7 +110,10 @@ describe("PathText", () => {
 		const restored = JSON.parse(JSON.stringify({ text })).text;
 		const document = documentFor(<PathText text={restored} />);
 		assert.equal(document.querySelectorAll(".lucide-folder").length, paths.length);
-		assert.deepEqual(Array.from(document.querySelectorAll('[role="img"]'), (chip) => chip.getAttribute("title")), paths);
+		assert.deepEqual(
+			Array.from(document.querySelectorAll('[role="img"]'), (chip) => chip.getAttribute("title")),
+			paths,
+		);
 	});
 
 	it("does not interpret HTML in ordinary text or path labels", () => {
@@ -113,7 +127,16 @@ describe("PathText", () => {
 
 describe("PathText citations", () => {
 	it("renders a sent citation as a chip with its label, never the raw link", () => {
-		const link = serializeCitation({ version: 1, chatId: "c", messageId: "m", text: "the derivatives multiply", start: 0, end: 24, prefix: "", suffix: "" });
+		const link = serializeCitation({
+			version: 1,
+			chatId: "c",
+			messageId: "m",
+			text: "the derivatives multiply",
+			start: 0,
+			end: 24,
+			prefix: "",
+			suffix: "",
+		});
 		const document = documentFor(<PathText text={`why ${link}?`} />);
 		const chip = document.querySelector('[data-testid="citation-chip"]')!;
 		assert.ok(chip);

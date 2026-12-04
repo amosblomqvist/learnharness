@@ -32,9 +32,7 @@ describe("SessionRow — the right-click seam", () => {
 
 describe("RenameRow — the inline rename surface", () => {
 	it("renders the draft input with the current title, keeping the meta line", () => {
-		const html = renderToStaticMarkup(
-			<RenameRow chat={chat} onCommit={() => {}} onCancel={() => {}} />,
-		);
+		const html = renderToStaticMarkup(<RenameRow chat={chat} onCommit={() => {}} onCancel={() => {}} />);
 		assert.ok(html.includes('data-testid="session-rename-input"'));
 		// controlled draft starts from the current title
 		assert.ok(html.includes(`value="${chat.title}"`));
@@ -53,9 +51,7 @@ describe("RenameRow — the inline rename surface", () => {
 
 describe("DeleteSessionDialog — the node-dialog shape (owner flow rework 2026-09-24; portals no-op in SSR; pin the pure body)", () => {
 	it("closed (chat=null) renders nothing", () => {
-		const html = renderToStaticMarkup(
-			<DeleteSessionDialog chat={null} onClose={() => {}} onDeleted={() => {}} />,
-		);
+		const html = renderToStaticMarkup(<DeleteSessionDialog chat={null} onClose={() => {}} onDeleted={() => {}} />);
 		assert.equal(html, "");
 	});
 

@@ -25,12 +25,7 @@ import { describe, it } from "node:test";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import { healEncodedArguments } from "../src/core/argument-heal.ts";
 import { stripModelValueDebris } from "../src/core/value-debris.ts";
-import {
-	coerceCorrectAnswer,
-	normalizeQuizType,
-	quizInputObject,
-	quizInputProblems,
-} from "../src/core/question-core.ts";
+import { coerceCorrectAnswer, normalizeQuizType, quizInputObject, quizInputProblems } from "../src/core/question-core.ts";
 import { parseQuizInput } from "../src/core/tool-parts.ts";
 import { resolveTargetId } from "../src/core/chains.ts";
 import { bareQuestionTools } from "../src/agent/teacher-agent.ts";
@@ -70,12 +65,15 @@ describe("the death-loop shape — quiz type with quotes baked in", () => {
 	it("END-TO-END: the healed args pass pi-ai validation where the raw threw", () => {
 		const raw = whiteheadQuiz(QUOTED("predict"), ["parmenides"]);
 		assert.throws(() => {
-			validateToolArguments({ name: "quiz", parameters: quizInputObject } as never, {
-				id: "call_x",
-				type: "toolCall",
-				name: "quiz",
-				arguments: raw,
-			} as never);
+			validateToolArguments(
+				{ name: "quiz", parameters: quizInputObject } as never,
+				{
+					id: "call_x",
+					type: "toolCall",
+					name: "quiz",
+					arguments: raw,
+				} as never,
+			);
 		});
 		const validated = validateToolArguments(
 			{ name: "quiz", parameters: quizInputObject } as never,
@@ -94,9 +92,7 @@ describe("the death-loop shape — quiz type with quotes baked in", () => {
 		const quiz = tools.quiz;
 		assert.ok(quiz, "the bare quiz must exist");
 		assert.ok(quiz.prepareArguments, "the bare quiz must carry the standard heal");
-		const healed = quiz.prepareArguments!(
-			whiteheadQuiz(QUOTED("predict"), ["parmenides"]),
-		) as { type: unknown };
+		const healed = quiz.prepareArguments!(whiteheadQuiz(QUOTED("predict"), ["parmenides"])) as { type: unknown };
 		assert.equal(healed.type, "predict");
 	});
 
@@ -110,10 +106,7 @@ describe("the death-loop shape — quiz type with quotes baked in", () => {
 		const stringified = { ...input, options: JSON.stringify(input.options) };
 		const healed = quiz.prepareArguments!(stringified) as { options: unknown };
 		assert.ok(Array.isArray(healed.options), "the JSON string heals to the array");
-		assert.equal(
-				(healed.options as Array<{ value?: string }>)[0]?.value,
-			"parmenides",
-		);
+		assert.equal((healed.options as Array<{ value?: string }>)[0]?.value, "parmenides");
 	});
 });
 
@@ -133,9 +126,7 @@ describe("the colon shape — correctAnswer with copy-syntax debris", () => {
 	});
 
 	it("the incident's exact call passes the semantic boundary (quizInputProblems)", () => {
-		const input = whiteheadQuiz("predict", [":parmenides"]) as Parameters<
-			typeof quizInputProblems
-		>[0];
+		const input = whiteheadQuiz("predict", [":parmenides"]) as Parameters<typeof quizInputProblems>[0];
 		assert.deepEqual(quizInputProblems(input), []);
 	});
 
@@ -185,6 +176,14 @@ describe("the display mirror — raw records heal on read", () => {
 		// which strips the recorded wobble to the intended role.
 		assert.equal(normalizeQuizType(parsed?.type), "predict");
 		// The graded answer resolves to the option despite the recorded colon.
-		assert.deepEqual(parsed ? coerceCorrectAnswer(parsed.correctAnswer, parsed.options.map((o) => o.value ?? o.label)) : [], ["parmenides"]);
+		assert.deepEqual(
+			parsed
+				? coerceCorrectAnswer(
+						parsed.correctAnswer,
+						parsed.options.map((o) => o.value ?? o.label),
+					)
+				: [],
+			["parmenides"],
+		);
 	});
 });

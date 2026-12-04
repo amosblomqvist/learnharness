@@ -109,24 +109,34 @@ describe("POST /api/chats — graphContext becomes message[0]", () => {
 	it("writes the marker before any user message; chains derive from the live graph", async () => {
 		// Seed the map: two picked nodes joined by one chain.
 		const node = (id: string, name: string, statement: string) => ({
-			id, name, statement, aliases: [] as string[], createdAt: "2026-10-01T00:00:00.000Z", provenance: [],
+			id,
+			name,
+			statement,
+			aliases: [] as string[],
+			createdAt: "2026-10-01T00:00:00.000Z",
+			provenance: [],
 		});
 		graphStore.appendNode(node("n_a", "Modus ponens", "If P implies Q and P holds, Q holds."));
 		graphStore.appendNode(node("n_b", "Soundness", "A valid argument from true premises has a true conclusion."));
 		graphStore.appendChain({
-			id: "arg_1", premises: ["n_a"], conclusion: "n_b",
-			provenance: [], createdAt: "2026-10-01T00:00:00.000Z",
+			id: "arg_1",
+			premises: ["n_a"],
+			conclusion: "n_b",
+			provenance: [],
+			createdAt: "2026-10-01T00:00:00.000Z",
 		});
 
-		const res = await POST(new Request("http://test/api/chats", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				title: "drill me on logic",
-				kind: "practice",
-				graphContext: { propositions: PICKS },
+		const res = await POST(
+			new Request("http://test/api/chats", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					title: "drill me on logic",
+					kind: "practice",
+					graphContext: { propositions: PICKS },
+				}),
 			}),
-		}));
+		);
 		assert.equal(res.status, 200);
 		const { id } = (await res.json()) as { id: string };
 
@@ -142,11 +152,13 @@ describe("POST /api/chats — graphContext becomes message[0]", () => {
 
 	it("no picks (or malformed) → no marker, an empty record as before", async () => {
 		for (const body of [{ title: "t" }, { title: "t", graphContext: { propositions: "junk" } }]) {
-			const res = await POST(new Request("http://test/api/chats", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			}));
+			const res = await POST(
+				new Request("http://test/api/chats", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(body),
+				}),
+			);
 			const { id } = (await res.json()) as { id: string };
 			assert.equal(chatStore.getChat(id)!.messages.length, 0);
 		}

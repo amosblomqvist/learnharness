@@ -52,7 +52,10 @@ export class ContextWindowProbe {
 		this.request(this.summaryId, { subtype: "get_context_usage", detail: "summary" });
 	}
 
-	close(): void { this.closed = true; clearTimeout(this.timer); }
+	close(): void {
+		this.closed = true;
+		clearTimeout(this.timer);
+	}
 
 	private proceed(query: boolean): void {
 		if (this.ready || this.closed) return;

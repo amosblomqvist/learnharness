@@ -24,7 +24,14 @@ import { afterEach, describe, it } from "node:test";
 import { absorbed, pendingCallTool, SessionModel } from "../components/session-core.ts";
 import type { ChatInput } from "../src/core/input-events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
-import { newUserMessage, newAnswerResult, newThinkingMessage, needsContinuation, endsInDismissal, pendingQuestionOf } from "../src/core/native-messages.ts";
+import {
+	newUserMessage,
+	newAnswerResult,
+	newThinkingMessage,
+	needsContinuation,
+	endsInDismissal,
+	pendingQuestionOf,
+} from "../src/core/native-messages.ts";
 import { endsInFailedTurn, newCompactionMarker, newPlanBlockMessage, projectView } from "../src/core/index.ts";
 import { buildProbeHandoffSteer, buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { dismissedAnswer } from "../src/core/question-core.ts";
@@ -34,11 +41,15 @@ it("usage-only reads neither adopt a transcript nor supersede a canonical read",
 	const transcript = Promise.withResolvers<Response>();
 	const lateStats = Promise.withResolvers<Response>();
 	let calls = 0;
-	const m = new SessionModel({ chatId: "chat_stats", initialMessages: [], fetch: async url => {
-		if (url === "/api/chats/chat_stats") return transcript.promise;
-		assert.equal(url, "/api/chats/chat_stats?view=stats");
-		return ++calls === 1 ? Response.json({ turns: [], messages: [newUserMessage("not canonical")] }) : lateStats.promise;
-	} });
+	const m = new SessionModel({
+		chatId: "chat_stats",
+		initialMessages: [],
+		fetch: async (url) => {
+			if (url === "/api/chats/chat_stats") return transcript.promise;
+			assert.equal(url, "/api/chats/chat_stats?view=stats");
+			return ++calls === 1 ? Response.json({ turns: [], messages: [newUserMessage("not canonical")] }) : lateStats.promise;
+		},
+	});
 	const adoption = m.readRecord();
 	assert.deepEqual((await m.readStats())?.turns, []);
 	assert.deepEqual(m.getState().nativeMessages, []);
@@ -104,11 +115,13 @@ function dietFetch(opts: {
 			return opts.post?.() ?? Response.json({ ok: true });
 		}
 		if (url === "/api/chats/chat_x") {
-			const messages =
-				opts.userText === undefined ? [] : [{ id: "u1", role: "user", content: opts.userText, timestamp: 1 }];
+			const messages = opts.userText === undefined ? [] : [{ id: "u1", role: "user", content: opts.userText, timestamp: 1 }];
 			return Response.json({ messages: attached && opts.settledMessages ? [...messages, ...opts.settledMessages] : messages });
 		}
-		if (url === "/api/chats/chat_x/stream") { attached = true; return opts.stream(); }
+		if (url === "/api/chats/chat_x/stream") {
+			attached = true;
+			return opts.stream();
+		}
 		throw new Error(`unexpected fetch: ${url}`);
 	}) as typeof globalThis.fetch;
 }
@@ -155,10 +168,7 @@ interface Call {
 	body: string | undefined;
 }
 
-function installFetch(routes: {
-	chatPOST: (call: Call, attempt: number) => Response;
-	jobsGET?: (poll: number) => boolean;
-}): Call[] {
+function installFetch(routes: { chatPOST: (call: Call, attempt: number) => Response; jobsGET?: (poll: number) => boolean }): Call[] {
 	const calls: Call[] = [];
 	let poll = 0;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -181,11 +191,11 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 		// Node's undici doesn't care, so every test passed while the app was
 		// dead). Pin the browser's receiver discipline with a strict stub.
 		let receiverWasGlobal = false;
-		globalThis.fetch = (function (this: unknown, ...args: Parameters<typeof fetch>) {
+		globalThis.fetch = function (this: unknown, ...args: Parameters<typeof fetch>) {
 			if (this !== globalThis) throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
 			receiverWasGlobal = true;
 			return Promise.resolve(sseResponse("[DONE]"));
-		}) as typeof fetch;
+		} as typeof fetch;
 		const m = model(); // NO injected fetch — exercises the default wrapper
 		const res = await m.postInputEvent({ type: "text", text: "hi" });
 		assert.equal(res.status, 200);
@@ -202,9 +212,17 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 	});
 
 	it("plugin answers return a readable busy refusal without polling or automatically invoking grading again", async () => {
-		const calls = installFetch({ chatPOST: (_c, n) => n === 1 ? Response.json({ error: "A turn is already running for this session" }, { status: 409 }) : Response.json({ ok: true }) });
+		const calls = installFetch({
+			chatPOST: (_c, n) =>
+				n === 1 ? Response.json({ error: "A turn is already running for this session" }, { status: 409 }) : Response.json({ ok: true }),
+		});
 		const m = model({ pollMs: 1, waitMaxMs: 10 });
-		const response = await m.postInputEvent({ type: "plugin-question-answer", questionId: "question", occurrence: { messageId: "assistant", contentIndex: 0, toolCallId: "call", toolName: "plugin_code" }, answer: "code" });
+		const response = await m.postInputEvent({
+			type: "plugin-question-answer",
+			questionId: "question",
+			occurrence: { messageId: "assistant", contentIndex: 0, toolCallId: "call", toolName: "plugin_code" },
+			answer: "code",
+		});
 		assert.equal(response.status, 409);
 		assert.deepEqual(await response.json(), { error: "A turn is already running for this session" });
 		assert.equal(calls.length, 1, "no automatic busy polling or repost for plugin answers");
@@ -230,11 +248,7 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 		});
 		const m = model({ pollMs: 10, waitMaxMs: 100 });
 		assert.equal((await m.postInputEvent({ type: "text", text: "q" })).status, 200);
-		assert.equal(
-			calls.filter((c) => c.url.startsWith("/api/chats/")).length,
-			0,
-			"the retry never reads the record — the server owns it",
-		);
+		assert.equal(calls.filter((c) => c.url.startsWith("/api/chats/")).length, 0, "the retry never reads the record — the server owns it");
 	});
 
 	it("loops on repeated 409s, re-POSTing the same event each time", async () => {
@@ -246,7 +260,10 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 		assert.equal((await m.postInputEvent(event)).status, 200);
 		const posts = calls.filter((c) => c.url === "/api/chat");
 		assert.equal(posts.length, 3);
-		assert.ok(posts.every((c) => c.body === posts[0]!.body), "every attempt carries the same event");
+		assert.ok(
+			posts.every((c) => c.body === posts[0]!.body),
+			"every attempt carries the same event",
+		);
 	});
 
 	it("gives up after the deadline and surfaces the last 409", async () => {
@@ -312,28 +329,61 @@ describe("send (one input event, verbatim consumption)", () => {
 				push = (e) => controller.enqueue(enc.encode(e === "[DONE]" ? "data: [DONE]\n\n" : `data: ${JSON.stringify(e)}\n\n`));
 			},
 		});
-		globalThis.fetch = dietFetch({ userText: "go", settledMessages: [{ ...assistantMsg("saved-reply", "Hello world"), content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Hello world" }] } as LhMessage], stream: () => new Response(body, { status: 200 }) });
+		globalThis.fetch = dietFetch({
+			userText: "go",
+			settledMessages: [
+				{
+					...assistantMsg("saved-reply", "Hello world"),
+					content: [
+						{ type: "thinking", thinking: "hmm" },
+						{ type: "text", text: "Hello world" },
+					],
+				} as LhMessage,
+			],
+			stream: () => new Response(body, { status: 200 }),
+		});
 		const m = model();
 		const done = m.send({ type: "text", text: "go" });
 		const settle = () => new Promise((r) => setTimeout(r, 0));
 
 		push({ type: "message_start", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }] } });
 		for (const text of ["Hel", "Hello", "Hello wor", "Hello world"]) {
-			push(partial([{ type: "thinking", thinking: "hmm" }, { type: "text", text }]));
+			push(
+				partial([
+					{ type: "thinking", thinking: "hmm" },
+					{ type: "text", text },
+				]),
+			);
 			await settle();
 		}
 		// MID-STREAM: exactly ONE assistant message in the tail — never one
 		// per chunk — carrying the LATEST partial (full snapshot, not deltas).
 		const assistants = m.getState().nativeMessages.filter((x) => (x as { role?: string }).role === "assistant");
 		assert.equal(assistants.length, 1, "one streaming message, replaced in place");
-		assert.equal(m.getState().messages.at(-1)!.parts.filter((p) => p.type === "text").length, 1);
+		assert.equal(
+			m
+				.getState()
+				.messages.at(-1)!
+				.parts.filter((p) => p.type === "text").length,
+			1,
+		);
 		assert.equal(m.getState().messages.at(-1)!.parts.at(-1)!.text, "Hello world");
 		// Stable id across updates → stable view-part keys (no per-chunk
 		// remount of the whole transcript, mermaid included).
 		const idMid = (assistants[0] as { id?: string }).id;
 		assert.match(idMid ?? "", /^c_/, "client-minted slot id");
 
-		push({ type: "message_end", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Hello world" }], stopReason: "stop" } });
+		push({
+			type: "message_end",
+			message: {
+				role: "assistant",
+				content: [
+					{ type: "thinking", thinking: "hmm" },
+					{ type: "text", text: "Hello world" },
+				],
+				stopReason: "stop",
+			},
+		});
 		await settle();
 		assert.equal(m.getState().nativeMessages.at(-1)?.id, idMid, "same live slot through message_end, before canonical adoption");
 		push({ type: "agent_end", messages: [] });
@@ -386,9 +436,7 @@ describe("send (one input event, verbatim consumption)", () => {
 		const pending = m.submitAnswer("quiz", "call-1", { correct: true } as never);
 		// The dock's AnsweredCard state — before any server round-trip:
 		const state = m.getState();
-		const quizPart = state.messages
-			.flatMap((v) => v.parts)
-			.find((p) => p.type === "tool-quiz")!;
+		const quizPart = state.messages.flatMap((v) => v.parts).find((p) => p.type === "tool-quiz")!;
 		assert.equal(quizPart.state, "output-available");
 		assert.deepEqual(quizPart.output, { correct: true });
 		await pending;
@@ -426,10 +474,25 @@ describe("send (one input event, verbatim consumption)", () => {
 			},
 		});
 		await settle();
-		push({ type: "tool_execution_end", toolCallId: "q1", toolName: "quiz", isError: false, result: { content: [{ type: "text", text: "Question posed" }], details: { placeholder: true } } });
-		push({ type: "tool_execution_end", toolCallId: "bad1", toolName: "quiz", isError: true, result: { content: [{ type: "text", text: "correctAnswer does not match any option value" }], details: undefined } });
+		push({
+			type: "tool_execution_end",
+			toolCallId: "q1",
+			toolName: "quiz",
+			isError: false,
+			result: { content: [{ type: "text", text: "Question posed" }], details: { placeholder: true } },
+		});
+		push({
+			type: "tool_execution_end",
+			toolCallId: "bad1",
+			toolName: "quiz",
+			isError: true,
+			result: { content: [{ type: "text", text: "correctAnswer does not match any option value" }], details: undefined },
+		});
 		await settle();
-		const parts = m.getState().messages.flatMap((v) => v.parts).filter((p) => p.type === "tool-quiz");
+		const parts = m
+			.getState()
+			.messages.flatMap((v) => v.parts)
+			.filter((p) => p.type === "tool-quiz");
 		assert.equal(parts.length, 2);
 		assert.equal(parts[0]!.state, "input-available", "the clean placeholder is IGNORED — the dock mounts on it");
 		assert.equal(parts[1]!.state, "output-error");
@@ -443,18 +506,23 @@ describe("send (one input event, verbatim consumption)", () => {
 			message: { role: "assistant", content: [{ type: "text", text: "" }], stopReason: "toolUse" },
 			toolResults: [
 				{
-				id: "tr_q1",
-				role: "toolResult",
-				toolCallId: "q1",
-				toolName: "quiz",
-				content: [{ type: "text", text: "Question posed — the turn ends here; the learner's graded answer arrives as this call's result." }],
-				details: null,
-				isError: false,
-			} as never,
+					id: "tr_q1",
+					role: "toolResult",
+					toolCallId: "q1",
+					toolName: "quiz",
+					content: [
+						{ type: "text", text: "Question posed — the turn ends here; the learner's graded answer arrives as this call's result." },
+					],
+					details: null,
+					isError: false,
+				} as never,
 			],
 		});
 		await settle();
-		const afterTurnEnd = m.getState().messages.flatMap((v) => v.parts).filter((p) => p.type === "tool-quiz");
+		const afterTurnEnd = m
+			.getState()
+			.messages.flatMap((v) => v.parts)
+			.filter((p) => p.type === "tool-quiz");
 		assert.equal(afterTurnEnd[0]!.state, "input-available", "the placeholder toolResult keeps the dock's mount state");
 		assert.equal(afterTurnEnd[0]!.output, undefined, "no null output ever reaches the AnsweredCard");
 		push({ type: "agent_end", messages: [] });
@@ -462,54 +530,62 @@ describe("send (one input event, verbatim consumption)", () => {
 		await done;
 	});
 
-it("Wave C: markers injected mid-run (custom role, follow-up delivery) append to the tail by id", () => {
-	// A never-settling fetch: the send only needs to flip the model into its
-	// streaming status synchronously — its POST floats (never rejects) while
-	// the injected wire events are asserted.
-	const m = model({ fetch: () => new Promise<Response>(() => {}) });
-	m.adoptRecord([
-		{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never,
-	] as never);
-	void m.send({ type: "text", text: "hello" });
+	it("Wave C: markers injected mid-run (custom role, follow-up delivery) append to the tail by id", () => {
+		// A never-settling fetch: the send only needs to flip the model into its
+		// streaming status synchronously — its POST floats (never rejects) while
+		// the injected wire events are asserted.
+		const m = model({ fetch: () => new Promise<Response>(() => {}) });
+		m.adoptRecord([{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never] as never);
+		void m.send({ type: "text", text: "hello" });
 
-	// pi emits message_start + message_end for an injected follow-up marker
-	// (no streaming partials) — both must UPSERT the same tail slot by id.
-	const marker = {
-		id: "steer_job_x_1",
-		role: "custom",
-		customType: "subagent-steer",
-		content: "The research result arrived.",
-		display: true,
-		details: { jobId: "job_x", kind: "research" },
-		timestamp: 2,
-	};
-	m.applyWireEvent({ type: "message_start", message: marker } as never);
-	m.applyWireEvent({ type: "message_end", message: marker } as never);
+		// pi emits message_start + message_end for an injected follow-up marker
+		// (no streaming partials) — both must UPSERT the same tail slot by id.
+		const marker = {
+			id: "steer_job_x_1",
+			role: "custom",
+			customType: "subagent-steer",
+			content: "The research result arrived.",
+			display: true,
+			details: { jobId: "job_x", kind: "research" },
+			timestamp: 2,
+		};
+		m.applyWireEvent({ type: "message_start", message: marker } as never);
+		m.applyWireEvent({ type: "message_end", message: marker } as never);
 
-	const state = m.getState();
-	const ids = state.messages.map((v) => v.parts.length);
-	assert.ok(state.messages.length >= 2, "the marker produced a view message");
-	const tail = state.messages.at(-1)!;
-	assert.equal(tail.role, "user", "a steer marker projects as a user-role view message");
-	assert.ok(
-		tail.parts.some((p) => p.type === "data-subagent-artifact"),
-		"the marker renders its artifact part (SubagentSteerCard)",
-	);
+		const state = m.getState();
+		const ids = state.messages.map((v) => v.parts.length);
+		assert.ok(state.messages.length >= 2, "the marker produced a view message");
+		const tail = state.messages.at(-1)!;
+		assert.equal(tail.role, "user", "a steer marker projects as a user-role view message");
+		assert.ok(
+			tail.parts.some((p) => p.type === "data-subagent-artifact"),
+			"the marker renders its artifact part (SubagentSteerCard)",
+		);
 
-	// A re-delivery of the same id (message_end replay) must NOT duplicate.
-	m.applyWireEvent({ type: "message_end", message: marker } as never);
-	const again = m.getState();
-	assert.equal(again.messages.length, state.messages.length, "same id upserts, never appends a second copy");
-});
+		// A re-delivery of the same id (message_end replay) must NOT duplicate.
+		m.applyWireEvent({ type: "message_end", message: marker } as never);
+		const again = m.getState();
+		assert.equal(again.messages.length, state.messages.length, "same id upserts, never appends a second copy");
+	});
 
 	it("a provider error rides VERBATIM (owner ruling) — no masking anywhere", async () => {
 		globalThis.fetch = dietFetch({
 			userText: "q",
-			settledMessages: [{ ...assistantMsg("saved-error", ""), stopReason: "error", errorMessage: "OpenRouter 429: rate limited" } as LhMessage],
+			settledMessages: [
+				{ ...assistantMsg("saved-error", ""), stopReason: "error", errorMessage: "OpenRouter 429: rate limited" } as LhMessage,
+			],
 			stream: () =>
 				sseResponse(
 					partial([{ type: "text", text: "" }]),
-					{ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "" }], stopReason: "error", errorMessage: "OpenRouter 429: rate limited" } },
+					{
+						type: "message_end",
+						message: {
+							role: "assistant",
+							content: [{ type: "text", text: "" }],
+							stopReason: "error",
+							errorMessage: "OpenRouter 429: rate limited",
+						},
+					},
 					{ type: "agent_end", messages: [] },
 					"[DONE]",
 				),
@@ -579,14 +655,24 @@ describe("provider-error banner (live and saved)", () => {
 		for (const marker of markers) {
 			const saved = [...record, marker];
 			let posts = 0;
-			const m = model({ initialMessages: record, fetch: async () => { posts++; throw new Error("unexpected request"); } });
+			const m = model({
+				initialMessages: record,
+				fetch: async () => {
+					posts++;
+					throw new Error("unexpected request");
+				},
+			});
 			m.setMessages(saved);
 			assert.equal(m.getState().error?.message, failure.role === "assistant" ? failure.errorMessage : undefined);
 			assert.equal(model({ initialMessages: saved }).getState().error?.message, m.getState().error?.message);
 			const adopted = model({ initialMessages: record });
 			adopted.adoptRecord(saved);
 			assert.equal(adopted.getState().error?.message, m.getState().error?.message);
-			assert.equal(endsInFailedTurn(saved), marker.customType === "plan-block", "later compaction removes Retry eligibility, not the error notice");
+			assert.equal(
+				endsInFailedTurn(saved),
+				marker.customType === "plan-block",
+				"later compaction removes Retry eligibility, not the error notice",
+			);
 			await m.continueIfOwed(saved);
 			assert.equal(posts, 0, "restoring the banner is never an automatic retry");
 			m.setMessages([...saved, newUserMessage("continue from here")]);
@@ -618,24 +704,31 @@ describe("provider-error banner (live and saved)", () => {
 	for (const input of [{ type: "text", text: "retry" }, { type: "continue" }, { type: "retry" }] as const) {
 		it(`hides the old failure during the optimistic ${input.type} wait, then shows a new live failure`, async () => {
 			let acknowledge!: (response: Response) => void;
-			const ack = new Promise<Response>((resolve) => { acknowledge = resolve; });
+			const ack = new Promise<Response>((resolve) => {
+				acknowledge = resolve;
+			});
 			const old = failed("old", "old failure");
 			const fresh = failed("fresh", "new failure");
 			let settled = false;
 			let finish!: () => void;
-			const stream = new ReadableStream<Uint8Array>({ start(controller) {
-				finish = () => {
-					settled = true;
-					controller.enqueue(new TextEncoder().encode(sse("[DONE]")));
-					controller.close();
-				};
-			} });
-			const m = model({ initialMessages: [old], fetch: async (url) => {
-				if (url === "/api/chat") return ack;
-				if (url === "/api/chats/chat_x") return Response.json({ messages: settled ? [old, fresh] : [old] });
-				if (url === "/api/chats/chat_x/stream") return new Response(stream);
-				throw new Error(`unexpected fetch: ${url}`);
-			} });
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					finish = () => {
+						settled = true;
+						controller.enqueue(new TextEncoder().encode(sse("[DONE]")));
+						controller.close();
+					};
+				},
+			});
+			const m = model({
+				initialMessages: [old],
+				fetch: async (url) => {
+					if (url === "/api/chat") return ack;
+					if (url === "/api/chats/chat_x") return Response.json({ messages: settled ? [old, fresh] : [old] });
+					if (url === "/api/chats/chat_x/stream") return new Response(stream);
+					throw new Error(`unexpected fetch: ${url}`);
+				},
+			});
 			assert.equal(m.getState().error?.message, "old failure");
 			const sending = m.send(input);
 			assert.equal(m.getState().status, "submitted");
@@ -656,7 +749,9 @@ describe("provider-error banner (live and saved)", () => {
 
 	it("hides the old failure immediately on fresh-mount reattach, and restores final-entry truth at idle", async () => {
 		let settle!: (response: Response) => void;
-		const response = new Promise<Response>((resolve) => { settle = resolve; });
+		const response = new Promise<Response>((resolve) => {
+			settle = resolve;
+		});
 		const m = model({ initialMessages: [failed()], fetch: async () => response });
 		const attaching = m.resumeStream(false);
 		assert.equal(m.getState().status, "submitted");
@@ -668,12 +763,14 @@ describe("provider-error banner (live and saved)", () => {
 
 	it("recovers a failure that settled before the submitter could attach to its stream", async () => {
 		const record = [newUserMessage("topic"), failed()];
-		const m = model({ fetch: async (url) => {
-			if (url === "/api/chat") return Response.json({ ok: true });
-			if (url === "/api/chats/chat_x") return Response.json({ messages: record });
-			if (url === "/api/chats/chat_x/stream") return sseResponse({ type: "turn-settled" }, "[DONE]");
-			throw new Error(`unexpected fetch: ${url}`);
-		} });
+		const m = model({
+			fetch: async (url) => {
+				if (url === "/api/chat") return Response.json({ ok: true });
+				if (url === "/api/chats/chat_x") return Response.json({ messages: record });
+				if (url === "/api/chats/chat_x/stream") return sseResponse({ type: "turn-settled" }, "[DONE]");
+				throw new Error(`unexpected fetch: ${url}`);
+			},
+		});
 		m.setReattachSettled(() => m.setMessages(record));
 		await m.send({ type: "text", text: "topic" });
 		assert.equal(m.getState().status, "ready");
@@ -683,50 +780,74 @@ describe("provider-error banner (live and saved)", () => {
 	it("a newer live provider failure replaces an earlier attachment error immediately", async () => {
 		let attempts = 0;
 		const seen: Array<{ status: string; error: string | undefined }> = [];
-		const m = model({ fetch: async () => {
-			if (++attempts === 1) return new Response("earlier attach failure", { status: 500 });
-			return sseResponse(
-				{ type: "message_start", message: failed("new", "new provider failure") },
-				{ type: "message_end", message: failed("new", "new provider failure") },
-				"[DONE]",
-			);
-		} });
+		const m = model({
+			fetch: async () => {
+				if (++attempts === 1) return new Response("earlier attach failure", { status: 500 });
+				return sseResponse(
+					{ type: "message_start", message: failed("new", "new provider failure") },
+					{ type: "message_end", message: failed("new", "new provider failure") },
+					"[DONE]",
+				);
+			},
+		});
 		await m.resumeStream(false);
 		assert.equal(m.getState().error?.message, "earlier attach failure");
-		m.onChange = () => { seen.push({ status: m.status, error: m.getState().error?.message }); };
+		m.onChange = () => {
+			seen.push({ status: m.status, error: m.getState().error?.message });
+		};
 		await m.resumeStream(false);
-		assert.ok(seen.some((s) => s.status === "streaming" && s.error === "new provider failure"), "new failure wins before stream closure");
+		assert.ok(
+			seen.some((s) => s.status === "streaming" && s.error === "new provider failure"),
+			"new failure wins before stream closure",
+		);
 		assert.equal(m.getState().error?.message, "new provider failure");
-		assert.equal(model({ initialMessages: m.getState().nativeMessages }).getState().error?.message, "new provider failure", "live and reopened views agree");
+		assert.equal(
+			model({ initialMessages: m.getState().nativeMessages }).getState().error?.message,
+			"new provider failure",
+			"live and reopened views agree",
+		);
 	});
 
 	it("an aborted older consume cannot restore the old banner during a replacement reattach", async () => {
 		let attempts = 0;
 		let firstRead!: () => void;
-		const reading = new Promise<void>((resolve) => { firstRead = resolve; });
+		const reading = new Promise<void>((resolve) => {
+			firstRead = resolve;
+		});
 		let settleReplacement!: (response: Response) => void;
-		const replacement = new Promise<Response>((resolve) => { settleReplacement = resolve; });
-		const m = model({ initialMessages: [failed()], fetch: async (_url, init) => {
-			if (++attempts > 1) return replacement;
-			return new Response(new ReadableStream<Uint8Array>({
-				start(controller) {
-					controller.enqueue(new TextEncoder().encode(sse({ type: "agent_start" })));
-					init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")), { once: true });
-				},
-				pull() { firstRead(); },
-			}));
-		} });
+		const replacement = new Promise<Response>((resolve) => {
+			settleReplacement = resolve;
+		});
+		const m = model({
+			initialMessages: [failed()],
+			fetch: async (_url, init) => {
+				if (++attempts > 1) return replacement;
+				return new Response(
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							controller.enqueue(new TextEncoder().encode(sse({ type: "agent_start" })));
+							init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")), { once: true });
+						},
+						pull() {
+							firstRead();
+						},
+					}),
+				);
+			},
+		});
 		const first = m.resumeStream(false);
 		await reading;
 		const second = m.resumeStream(false);
 		await first;
 		assert.equal(m.getState().status, "submitted", "old cleanup must not settle the replacement attempt");
 		assert.equal(m.getState().error, null, "old saved failure stays hidden during the replacement's Thinking wait");
-		settleReplacement(sseResponse(
-			{ type: "message_start", message: failed("new", "replacement failure") },
-			{ type: "message_end", message: failed("new", "replacement failure") },
-			"[DONE]",
-		));
+		settleReplacement(
+			sseResponse(
+				{ type: "message_start", message: failed("new", "replacement failure") },
+				{ type: "message_end", message: failed("new", "replacement failure") },
+				"[DONE]",
+			),
+		);
 		await second;
 		assert.equal(m.getState().error?.message, "replacement failure");
 	});
@@ -741,31 +862,55 @@ describe("provider-error banner (live and saved)", () => {
 		m.fetch = async () => new Response("request refused", { status: 500 });
 		await m.send({ type: "text", text: "retry" });
 		assert.equal(m.getState().error?.message, "request refused");
-		assert.equal(model({ initialMessages: m.getState().nativeMessages }).getState().error, null, "request errors are not fabricated as saved messages");
+		assert.equal(
+			model({ initialMessages: m.getState().nativeMessages }).getState().error,
+			null,
+			"request errors are not fabricated as saved messages",
+		);
 		m.clearError();
 		assert.equal(m.getState().error, null);
 	});
 });
 
 describe("truncated stream recovery", () => {
-	const truncated = () => sseResponse({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "partial" }] } });
-	const completed = () => sseResponse({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "complete" }] } }, { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "complete" }], stopReason: "stop" } }, "[DONE]");
+	const truncated = () =>
+		sseResponse({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "partial" }] } });
+	const completed = () =>
+		sseResponse(
+			{ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "complete" }] } },
+			{ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "complete" }], stopReason: "stop" } },
+			"[DONE]",
+		);
 
 	it("reattaches once after EOF without DONE and replaces the incomplete replay", async () => {
 		let streams = 0;
-		const m = model({ fetch: dietFetch({ userText: "go", settledMessages: [assistantMsg("saved-complete", "complete")], stream: () => ++streams === 1 ? truncated() : completed() }) });
+		const m = model({
+			fetch: dietFetch({
+				userText: "go",
+				settledMessages: [assistantMsg("saved-complete", "complete")],
+				stream: () => (++streams === 1 ? truncated() : completed()),
+			}),
+		});
 		await m.send({ type: "text", text: "go" });
 		assert.equal(streams, 2);
 		assert.equal(m.status, "ready");
 		assert.equal(m.getState().error, null);
-		assert.equal(m.getState().nativeMessages.filter(m => m.role === "assistant").length, 1);
+		assert.equal(m.getState().nativeMessages.filter((m) => m.role === "assistant").length, 1);
 		assert.equal(m.getState().messages.at(-1)!.parts.at(-1)!.text, "complete");
 	});
 
 	it("surfaces an error after a second truncation without retrying the input", async () => {
 		let streams = 0;
 		let posts = 0;
-		const m = model({ fetch: dietFetch({ onPost: () => posts++, stream: () => { streams++; return truncated(); } }) });
+		const m = model({
+			fetch: dietFetch({
+				onPost: () => posts++,
+				stream: () => {
+					streams++;
+					return truncated();
+				},
+			}),
+		});
 		await m.send({ type: "text", text: "go" });
 		assert.equal(posts, 1);
 		assert.equal(streams, 2);
@@ -775,12 +920,14 @@ describe("truncated stream recovery", () => {
 
 	it("reports the approved connection error when the recovery record read fails", async () => {
 		let reads = 0;
-		const m = model({ fetch: async (url) => {
-			if (String(url) === "/api/chat") return Response.json({ ok: true });
-			if (String(url).endsWith("/stream")) return truncated();
-			if (++reads === 1) return Response.json({ messages: [] });
-			throw new TypeError("synthetic offline");
-		} });
+		const m = model({
+			fetch: async (url) => {
+				if (String(url) === "/api/chat") return Response.json({ ok: true });
+				if (String(url).endsWith("/stream")) return truncated();
+				if (++reads === 1) return Response.json({ messages: [] });
+				throw new TypeError("synthetic offline");
+			},
+		});
 		await m.send({ type: "text", text: "go" });
 		assert.equal(m.status, "error");
 		assert.equal(m.getState().error?.message, "The connection dropped before the turn completed.");
@@ -789,7 +936,12 @@ describe("truncated stream recovery", () => {
 	it("accepts turn-settled when the original turn finished during the disconnection", async () => {
 		let streams = 0;
 		let settled = 0;
-		const m = model({ onReattachSettled: () => { settled++; }, fetch: dietFetch({ stream: () => ++streams === 1 ? truncated() : sseResponse({ type: "turn-settled" }, "[DONE]") }) });
+		const m = model({
+			onReattachSettled: () => {
+				settled++;
+			},
+			fetch: dietFetch({ stream: () => (++streams === 1 ? truncated() : sseResponse({ type: "turn-settled" }, "[DONE]")) }),
+		});
 		await m.send({ type: "text", text: "go" });
 		assert.equal(streams, 2);
 		assert.equal(settled, 1);
@@ -799,13 +951,35 @@ describe("truncated stream recovery", () => {
 
 	it("also recovers a rejected body read but does not relabel event-application bugs", async () => {
 		let streams = 0;
-		const m = model({ fetch: dietFetch({ stream: () => ++streams === 1 ? new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("synthetic read failure")); } })) : completed() }) });
+		const m = model({
+			fetch: dietFetch({
+				stream: () =>
+					++streams === 1
+						? new Response(
+								new ReadableStream({
+									start(controller) {
+										controller.error(new TypeError("synthetic read failure"));
+									},
+								}),
+							)
+						: completed(),
+			}),
+		});
 		await m.send({ type: "text", text: "go" });
 		assert.equal(streams, 2);
 		assert.equal(m.status, "ready");
 		streams = 0;
-		const broken = model({ fetch: dietFetch({ stream: () => { streams++; return completed(); } }) });
-		broken.applyWireEvent = () => { throw new Error("synthetic event application bug"); };
+		const broken = model({
+			fetch: dietFetch({
+				stream: () => {
+					streams++;
+					return completed();
+				},
+			}),
+		});
+		broken.applyWireEvent = () => {
+			throw new Error("synthetic event application bug");
+		};
 		await broken.send({ type: "text", text: "go" });
 		assert.equal(streams, 1);
 		assert.equal(broken.getState().error?.message, "synthetic event application bug");
@@ -813,9 +987,20 @@ describe("truncated stream recovery", () => {
 
 	it("recovers an AbortError body rejection unless the view was actually cancelled", async () => {
 		let streams = 0;
-		const m = model({ fetch: dietFetch({ stream: () => ++streams === 1 ? new Response(new ReadableStream({
-			start(controller) { controller.error(new DOMException("synthetic unexpected read abort", "AbortError")); },
-		})) : completed() }) });
+		const m = model({
+			fetch: dietFetch({
+				stream: () =>
+					++streams === 1
+						? new Response(
+								new ReadableStream({
+									start(controller) {
+										controller.error(new DOMException("synthetic unexpected read abort", "AbortError"));
+									},
+								}),
+							)
+						: completed(),
+			}),
+		});
 		await m.send({ type: "text", text: "go" });
 		assert.equal(streams, 2);
 		assert.equal(m.status, "ready");
@@ -824,12 +1009,20 @@ describe("truncated stream recovery", () => {
 
 	it("uses the approved drop message when recovery record headers arrive but its body read fails", async () => {
 		let reads = 0;
-		const m = model({ fetch: async (url) => {
-			if (String(url) === "/api/chat") return Response.json({ ok: true });
-			if (String(url).endsWith("/stream")) return truncated();
-			if (++reads === 1) return Response.json({ messages: [] });
-			return new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("synthetic record-body transport failure")); } }));
-		} });
+		const m = model({
+			fetch: async (url) => {
+				if (String(url) === "/api/chat") return Response.json({ ok: true });
+				if (String(url).endsWith("/stream")) return truncated();
+				if (++reads === 1) return Response.json({ messages: [] });
+				return new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.error(new TypeError("synthetic record-body transport failure"));
+						},
+					}),
+				);
+			},
+		});
 		await m.send({ type: "text", text: "go" });
 		assert.equal(m.status, "error");
 		assert.equal(m.getState().error?.message, "The connection dropped before the turn completed.");
@@ -837,7 +1030,14 @@ describe("truncated stream recovery", () => {
 
 	it("preserves malformed-event diagnostics rather than calling them network drops", async () => {
 		let streams = 0;
-		const m = model({ fetch: dietFetch({ stream: () => { streams++; return new Response("data: {broken}\n\n"); } }) });
+		const m = model({
+			fetch: dietFetch({
+				stream: () => {
+					streams++;
+					return new Response("data: {broken}\n\n");
+				},
+			}),
+		});
 		await m.send({ type: "text", text: "go" });
 		assert.equal(streams, 1);
 		assert.equal(m.status, "error");
@@ -847,7 +1047,9 @@ describe("truncated stream recovery", () => {
 
 	it("reports a failed recovery stream request without attempting a third attachment", async () => {
 		let streams = 0;
-		const m = model({ fetch: dietFetch({ stream: () => ++streams === 1 ? truncated() : new Response("synthetic unavailable", { status: 503 }) }) });
+		const m = model({
+			fetch: dietFetch({ stream: () => (++streams === 1 ? truncated() : new Response("synthetic unavailable", { status: 503 })) }),
+		});
 		await m.send({ type: "text", text: "go" });
 		assert.equal(streams, 2);
 		assert.equal(m.status, "error");
@@ -858,11 +1060,30 @@ describe("truncated stream recovery", () => {
 		let streams = 0;
 		let closeFirst!: () => void;
 		let beganReading!: () => void;
-		const reading = new Promise<void>(resolve => { beganReading = resolve; });
-		const m = model({ fetch: dietFetch({ settledMessages: [assistantMsg("saved-complete", "complete")], stream: () => ++streams === 1 ? new Response(new ReadableStream({
-			start(controller) { closeFirst = () => controller.close(); },
-			pull() { beganReading(); },
-		}, { highWaterMark: 0 })) : completed() }) });
+		const reading = new Promise<void>((resolve) => {
+			beganReading = resolve;
+		});
+		const m = model({
+			fetch: dietFetch({
+				settledMessages: [assistantMsg("saved-complete", "complete")],
+				stream: () =>
+					++streams === 1
+						? new Response(
+								new ReadableStream(
+									{
+										start(controller) {
+											closeFirst = () => controller.close();
+										},
+										pull() {
+											beganReading();
+										},
+									},
+									{ highWaterMark: 0 },
+								),
+							)
+						: completed(),
+			}),
+		});
 		const first = m.resumeStream(false);
 		await reading;
 		await m.resumeStream(false);
@@ -876,13 +1097,23 @@ describe("truncated stream recovery", () => {
 });
 
 describe("automatic continuation after recovery failure", () => {
-	const question = { ...assistantMsg("question", ""), content: [{ type: "toolCall", id: "q1", name: "quiz", arguments: { question: "Q?" } }] } as LhMessage;
-	const answer = buildAnswer({ id: "q1", kind: "quiz", question: "Q?", mode: "single-select", options: [], createdAt: "fixture" }, { dontKnow: true });
+	const question = {
+		...assistantMsg("question", ""),
+		content: [{ type: "toolCall", id: "q1", name: "quiz", arguments: { question: "Q?" } }],
+	} as LhMessage;
+	const answer = buildAnswer(
+		{ id: "q1", kind: "quiz", question: "Q?", mode: "single-select", options: [], createdAt: "fixture" },
+		{ dontKnow: true },
+	);
 	const answered = [question, newAnswerResult("q1", "quiz", answer)];
 
 	it("a retained failure seeds the banner and blocks continuation even after banner dismissal", async () => {
 		let posts = 0;
-		const m = model({ initialMessages: answered, initialError: "The reply could not be saved.", fetch: dietFetch({ onPost: () => posts++, stream: () => sseResponse("[DONE]") }) });
+		const m = model({
+			initialMessages: answered,
+			initialError: "The reply could not be saved.",
+			fetch: dietFetch({ onPost: () => posts++, stream: () => sseResponse("[DONE]") }),
+		});
 		assert.equal(SessionModel.needsContinuation(answered), true);
 		assert.equal(m.getState().error?.message, "The reply could not be saved.");
 		await m.continueIfOwed(answered);
@@ -924,24 +1155,37 @@ describe("automatic continuation after recovery failure", () => {
 describe("answer submission recovery", () => {
 	const question = {
 		...assistantMsg("question", "Q?"),
-		content: [{ type: "toolCall", id: "q1", name: "quiz", arguments: { question: "Q?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." } }],
+		content: [
+			{
+				type: "toolCall",
+				id: "q1",
+				name: "quiz",
+				arguments: { question: "Q?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." },
+			},
+		],
 	} as LhMessage;
-	const answer = buildAnswer({ id: "q1", kind: "quiz", question: "Q?", mode: "single-select", options: [], createdAt: "fixture" }, { dontKnow: true, thinking: "keep my reasoning" });
+	const answer = buildAnswer(
+		{ id: "q1", kind: "quiz", question: "Q?", mode: "single-select", options: [], createdAt: "fixture" },
+		{ dontKnow: true, thinking: "keep my reasoning" },
+	);
 
 	it("restores the question after a failed POST and checks the record before another POST", async () => {
 		const calls: string[] = [];
 		let posts = 0;
-		const m = model({ initialMessages: [question], fetch: async (url) => {
-			calls.push(String(url));
-			if (String(url) === "/api/chat") {
-				posts++;
-				return posts === 1 ? new Response("request refused", { status: 500 }) : Response.json({ ok: true });
-			}
-			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
-			return Response.json({ messages: [question], turnInFlight: false });
-		} });
+		const m = model({
+			initialMessages: [question],
+			fetch: async (url) => {
+				calls.push(String(url));
+				if (String(url) === "/api/chat") {
+					posts++;
+					return posts === 1 ? new Response("request refused", { status: 500 }) : Response.json({ ok: true });
+				}
+				if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+				return Response.json({ messages: [question], turnInFlight: false });
+			},
+		});
 		await m.submitAnswer("quiz", "q1", answer);
-		assert.equal(m.getState().messages[0]!.parts.find(p => p.toolCallId === "q1")!.state, "input-available");
+		assert.equal(m.getState().messages[0]!.parts.find((p) => p.toolCallId === "q1")!.state, "input-available");
 		assert.equal(m.status, "error");
 		m.clearError(); // dismissing the banner must not disable recovery
 		await m.submitAnswer("quiz", "q1", answer);
@@ -950,8 +1194,19 @@ describe("answer submission recovery", () => {
 	});
 
 	it("retains all submitted draft channels until the canonical answer resolves the call", async () => {
-		const form = { selection: { selected: new Set([1]), otherSelected: true, dontKnow: false }, thinking: "reasoning", other: "custom answer", text: "free text", confidenceIndex: 4 };
-		const m = model({ initialMessages: [question], fetch: async () => { throw new TypeError("offline"); } });
+		const form = {
+			selection: { selected: new Set([1]), otherSelected: true, dontKnow: false },
+			thinking: "reasoning",
+			other: "custom answer",
+			text: "free text",
+			confidenceIndex: 4,
+		};
+		const m = model({
+			initialMessages: [question],
+			fetch: async () => {
+				throw new TypeError("offline");
+			},
+		});
 		m.saveQuestionDraft("q1", { form });
 		m.saveQuestionDraft("q1", { readingThinking: "reading reasoning" });
 		await m.submitAnswer("quiz", "q1", answer);
@@ -973,10 +1228,16 @@ describe("answer submission recovery", () => {
 	it("does not repost an answer whose acceptance acknowledgement was lost", async () => {
 		let posts = 0;
 		const saved = JSON.parse(JSON.stringify([question, newAnswerResult("q1", "quiz", answer)])) as LhMessage[];
-		const m = model({ initialMessages: [question], fetch: async (url) => {
-			if (String(url) === "/api/chat") { posts++; throw new TypeError("failed fetch"); }
-			return Response.json({ messages: saved, turnInFlight: false });
-		} });
+		const m = model({
+			initialMessages: [question],
+			fetch: async (url) => {
+				if (String(url) === "/api/chat") {
+					posts++;
+					throw new TypeError("failed fetch");
+				}
+				return Response.json({ messages: saved, turnInFlight: false });
+			},
+		});
 		await m.submitAnswer("quiz", "q1", answer);
 		await m.submitAnswer("quiz", "q1", answer);
 		assert.equal(posts, 1);
@@ -986,12 +1247,15 @@ describe("answer submission recovery", () => {
 
 	it("reattaches to an accepted running turn instead of posting another answer", async () => {
 		const calls: string[] = [];
-		const m = model({ initialMessages: [question], fetch: async (url) => {
-			calls.push(String(url));
-			if (String(url) === "/api/chat") throw new TypeError("failed fetch");
-			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
-			return Response.json({ messages: [question, newAnswerResult("q1", "quiz", answer)], turnInFlight: true });
-		} });
+		const m = model({
+			initialMessages: [question],
+			fetch: async (url) => {
+				calls.push(String(url));
+				if (String(url) === "/api/chat") throw new TypeError("failed fetch");
+				if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+				return Response.json({ messages: [question, newAnswerResult("q1", "quiz", answer)], turnInFlight: true });
+			},
+		});
 		await m.submitAnswer("quiz", "q1", answer);
 		await m.submitAnswer("quiz", "q1", answer);
 		assert.deepEqual(calls, ["/api/chat", "/api/chats/chat_x", "/api/chats/chat_x/stream", "/api/chats/chat_x"]);
@@ -1000,23 +1264,38 @@ describe("answer submission recovery", () => {
 
 	it("keeps the question and makes no further POST while reconciliation is unreachable", async () => {
 		const calls: string[] = [];
-		const m = model({ initialMessages: [question], fetch: async (url) => { calls.push(String(url)); throw new TypeError("offline"); } });
+		const m = model({
+			initialMessages: [question],
+			fetch: async (url) => {
+				calls.push(String(url));
+				throw new TypeError("offline");
+			},
+		});
 		await m.submitAnswer("quiz", "q1", answer);
 		await m.submitAnswer("quiz", "q1", answer);
 		assert.deepEqual(calls, ["/api/chat", "/api/chats/chat_x"]);
 		assert.equal(m.status, "error");
-		assert.equal(m.getState().nativeMessages.some(m => m.role === "toolResult"), false);
+		assert.equal(
+			m.getState().nativeMessages.some((m) => m.role === "toolResult"),
+			false,
+		);
 	});
 
 	it("does not undo an acknowledged dismissal when an unrelated send's record read fails", async () => {
-		const m = model({ initialMessages: [question], fetch: async (url) => {
-			if (String(url).endsWith("/dismiss") || String(url) === "/api/chat") return Response.json({ ok: true });
-			throw new TypeError("record read failed");
-		} });
+		const m = model({
+			initialMessages: [question],
+			fetch: async (url) => {
+				if (String(url).endsWith("/dismiss") || String(url) === "/api/chat") return Response.json({ ok: true });
+				throw new TypeError("record read failed");
+			},
+		});
 		await m.dismissQuestion("q1", dismissedAnswer("quiz", "Q?"));
 		await m.send({ type: "text", text: "move on" });
 		assert.equal(m.status, "error");
-		const part = m.getState().messages.flatMap(m => m.parts).find(p => p.toolCallId === "q1")!;
+		const part = m
+			.getState()
+			.messages.flatMap((m) => m.parts)
+			.find((p) => p.toolCallId === "q1")!;
 		assert.equal(part.state, "output-available");
 		assert.equal((part.output as { dismissed: boolean }).dismissed, true);
 	});
@@ -1025,34 +1304,49 @@ describe("answer submission recovery", () => {
 		let posts = 0;
 		let reads = 0;
 		const saved = JSON.parse(JSON.stringify([question, newAnswerResult("q1", "quiz", answer)])) as LhMessage[];
-		const m = model({ initialMessages: [question], fetch: async (url) => {
-			if (String(url) === "/api/chat") { posts++; return Response.json({ ok: true }); }
-			if (++reads === 1) throw new TypeError("record read failed");
-			return Response.json({ messages: saved, turnInFlight: false });
-		} });
+		const m = model({
+			initialMessages: [question],
+			fetch: async (url) => {
+				if (String(url) === "/api/chat") {
+					posts++;
+					return Response.json({ ok: true });
+				}
+				if (++reads === 1) throw new TypeError("record read failed");
+				return Response.json({ messages: saved, turnInFlight: false });
+			},
+		});
 		await m.submitAnswer("quiz", "q1", answer);
 		assert.equal(m.status, "error");
-		assert.equal(m.getState().nativeMessages.some(m => m.role === "toolResult"), false);
+		assert.equal(
+			m.getState().nativeMessages.some((m) => m.role === "toolResult"),
+			false,
+		);
 		await m.submitAnswer("quiz", "q1", answer);
 		assert.equal(posts, 1, "the acknowledged answer must not be reposted");
 		assert.equal(m.status, "ready");
 		assert.deepEqual(m.getState().nativeMessages, saved);
 	});
 
-	for (const next of [{ type: "text", text: "a distinct new message" }, { type: "thinking", problemCallId: "problem1", text: "new practice thinking" }] as const) {
+	for (const next of [
+		{ type: "text", text: "a distinct new message" },
+		{ type: "thinking", problemCallId: "problem1", text: "new practice thinking" },
+	] as const) {
 		it(`preserves the existing POST/409-wait path for a new ${next.type} submission after an error`, async () => {
 			const posted: ChatInput[] = [];
-			const m = model({ pollMs: 0, fetch: async (url, init) => {
-				if (String(url) === "/api/chat") {
-					posted.push(JSON.parse(String(init?.body)).input);
-					if (posted.length === 1) throw new TypeError("failed fetch");
-					if (posted.length === 2) return new Response("busy", { status: 409 });
-					return Response.json({ ok: true });
-				}
-				if (String(url).startsWith("/api/jobs")) return Response.json({ turnInFlight: false });
-				if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
-				return Response.json({ messages: [], turnInFlight: true });
-			} });
+			const m = model({
+				pollMs: 0,
+				fetch: async (url, init) => {
+					if (String(url) === "/api/chat") {
+						posted.push(JSON.parse(String(init?.body)).input);
+						if (posted.length === 1) throw new TypeError("failed fetch");
+						if (posted.length === 2) return new Response("busy", { status: 409 });
+						return Response.json({ ok: true });
+					}
+					if (String(url).startsWith("/api/jobs")) return Response.json({ turnInFlight: false });
+					if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+					return Response.json({ messages: [], turnInFlight: true });
+				},
+			});
 			await m.send({ type: "text", text: "original input" });
 			await m.send(next);
 			assert.deepEqual(posted, [{ type: "text", text: "original input" }, next, next]);
@@ -1063,15 +1357,31 @@ describe("answer submission recovery", () => {
 	it("accepts immediate/recovery submissions and dismissals while a live question placeholder is in the tail", async () => {
 		for (const dismiss of [false, true]) {
 			let posts = 0;
-			const m = model({ initialMessages: [question], fetch: async (url) => {
-				if (String(url) === "/api/chat" || String(url).endsWith("/dismiss")) {
-					posts++;
-					return new Response("refused", { status: 500 });
-				}
-				return Response.json({ messages: [question], turnInFlight: false });
-			} });
-			m.applyWireEvent({ type: "turn_end", message: question, toolResults: [{ role: "toolResult", toolCallId: "q1", toolName: "quiz",
-				content: [{ type: "text", text: "Question posed" }], details: null, isError: false, timestamp: 1 }] });
+			const m = model({
+				initialMessages: [question],
+				fetch: async (url) => {
+					if (String(url) === "/api/chat" || String(url).endsWith("/dismiss")) {
+						posts++;
+						return new Response("refused", { status: 500 });
+					}
+					return Response.json({ messages: [question], turnInFlight: false });
+				},
+			});
+			m.applyWireEvent({
+				type: "turn_end",
+				message: question,
+				toolResults: [
+					{
+						role: "toolResult",
+						toolCallId: "q1",
+						toolName: "quiz",
+						content: [{ type: "text", text: "Question posed" }],
+						details: null,
+						isError: false,
+						timestamp: 1,
+					},
+				],
+			});
 			const key = pendingQuestionOf([question])!.key;
 			if (dismiss) await m.dismissQuestion("q1", answer, key);
 			else {
@@ -1086,10 +1396,16 @@ describe("answer submission recovery", () => {
 		let posts = 0;
 		const newer = { ...question, id: "new-question" } as LhMessage;
 		const record = [question, newAnswerResult("q1", "quiz", answer), newer];
-		const m = model({ initialMessages: record, fetch: async (url) => {
-			if (String(url) === "/api/chat") { posts++; return new Response("refused", { status: 500 }); }
-			return Response.json({ messages: record, turnInFlight: false });
-		} });
+		const m = model({
+			initialMessages: record,
+			fetch: async (url) => {
+				if (String(url) === "/api/chat") {
+					posts++;
+					return new Response("refused", { status: 500 });
+				}
+				return Response.json({ messages: record, turnInFlight: false });
+			},
+		});
 		const key = pendingQuestionOf(record)!.key;
 		m.saveQuestionDraft(key, { readingThinking: "NEW reasoning" });
 		await m.submitAnswer("quiz", "q1", answer, key);
@@ -1103,10 +1419,16 @@ describe("answer submission recovery", () => {
 	it("adopts a newer same-id occurrence instead of reposting an older question's answer", async () => {
 		let posts = 0;
 		const newer = { ...question, id: "new-question" } as LhMessage;
-		const m = model({ initialMessages: [question], fetch: async (url) => {
-			if (String(url) === "/api/chat") { posts++; throw new TypeError("offline"); }
-			return Response.json({ messages: [question, newer], turnInFlight: false });
-		} });
+		const m = model({
+			initialMessages: [question],
+			fetch: async (url) => {
+				if (String(url) === "/api/chat") {
+					posts++;
+					throw new TypeError("offline");
+				}
+				return Response.json({ messages: [question, newer], turnInFlight: false });
+			},
+		});
 		const key = pendingQuestionOf([question])!.key;
 		await m.submitAnswer("quiz", "q1", answer, key);
 		await m.submitAnswer("quiz", "q1", answer, key);
@@ -1117,7 +1439,13 @@ describe("answer submission recovery", () => {
 
 	it("rejects stale render callbacks locally, including same-id silent dismissals", async () => {
 		let requests = 0;
-		const m = model({ initialMessages: [question], fetch: async () => { requests++; return Response.json({ ok: true }); } });
+		const m = model({
+			initialMessages: [question],
+			fetch: async () => {
+				requests++;
+				return Response.json({ ok: true });
+			},
+		});
 		const oldKey = pendingQuestionOf([question])!.key;
 		const newer = { ...question, id: "new-question" } as LhMessage;
 		m.setMessages([question, newer]);
@@ -1128,13 +1456,22 @@ describe("answer submission recovery", () => {
 	});
 
 	it("uses the newest occurrence's tool for optimistic answers and dismissals", async () => {
-		const older = { ...question, id: "old-ask", content: [{ type: "toolCall", id: "q1", name: "ask_user_question", arguments: {} }] } as LhMessage;
+		const older = {
+			...question,
+			id: "old-ask",
+			content: [{ type: "toolCall", id: "q1", name: "ask_user_question", arguments: {} }],
+		} as LhMessage;
 		for (const dismiss of [false, true]) {
-			const m = model({ initialMessages: [older, question], fetch: async () => { throw new TypeError("offline"); } });
+			const m = model({
+				initialMessages: [older, question],
+				fetch: async () => {
+					throw new TypeError("offline");
+				},
+			});
 			const key = pendingQuestionOf([older, question])!.key;
 			let optimisticTool: string | undefined;
 			m.onChange = () => {
-				const result = m.getState().nativeMessages.find(m => m.role === "toolResult");
+				const result = m.getState().nativeMessages.find((m) => m.role === "toolResult");
 				if (result?.role === "toolResult") optimisticTool = result.toolName;
 			};
 			if (dismiss) await m.dismissQuestion("q1", answer, key);
@@ -1165,10 +1502,16 @@ describe("answer submission recovery", () => {
 	it("adopts a changed pending question instead of sending the stale answer", async () => {
 		let posts = 0;
 		const newer = { ...question, id: "new-question", content: [{ type: "toolCall", id: "q2", name: "quiz", arguments: {} }] } as LhMessage;
-		const m = model({ initialMessages: [question], fetch: async (url) => {
-			if (String(url) === "/api/chat") { posts++; throw new TypeError("failed fetch"); }
-			return Response.json({ messages: [question, newer], turnInFlight: false });
-		} });
+		const m = model({
+			initialMessages: [question],
+			fetch: async (url) => {
+				if (String(url) === "/api/chat") {
+					posts++;
+					throw new TypeError("failed fetch");
+				}
+				return Response.json({ messages: [question, newer], turnInFlight: false });
+			},
+		});
 		await m.submitAnswer("quiz", "q1", answer);
 		await m.submitAnswer("quiz", "q1", answer);
 		assert.equal(posts, 1);
@@ -1187,7 +1530,10 @@ describe("resumeStream (the reattach path)", () => {
 			urls.push(url);
 			if (url === "/api/chats/chat_x") return Response.json({ messages: urls.length > 1 ? [assistantMsg("saved-hi", "hi")] : [] });
 			if (url === "/api/chats/chat_x/stream")
-				return dripped(sse({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "hi" }] } }, "[DONE]"), 8);
+				return dripped(
+					sse({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "hi" }] } }, "[DONE]"),
+					8,
+				);
 			throw new Error(`unexpected fetch: ${url}`);
 		}) as typeof globalThis.fetch;
 		const m = model();
@@ -1275,11 +1621,7 @@ describe("resumeStream (the reattach path)", () => {
 		const p = m.send({ type: "text", text: "q" });
 		assert.equal(m.getState().status, "submitted", "the action is optimistic: placeholder up pre-everything");
 		await new Promise((r) => setTimeout(r, 25)); // agent_start + turn_start consumed
-		assert.equal(
-			m.getState().status,
-			"submitted",
-			"protocol events apply NOTHING — the placeholder holds through the connect gap",
-		);
+		assert.equal(m.getState().status, "submitted", "protocol events apply NOTHING — the placeholder holds through the connect gap");
 		releaseProtocol();
 		await new Promise((r) => setTimeout(r, 25)); // message_start consumed
 		assert.equal(m.getState().status, "streaming", "the first APPLIED event flips streaming — the thinking row renders");
@@ -1305,10 +1647,10 @@ describe("resumeStream (the reattach path)", () => {
 			fetches.push(url);
 			if (url === "/api/chat") {
 				init?.signal?.addEventListener("abort", () => {
-					 postAborted = true;
+					postAborted = true;
 				});
 				await new Promise<void>((r) => {
-					 resolvePost = () => r();
+					resolvePost = () => r();
 				});
 				return Response.json({ ok: true });
 			}
@@ -1346,9 +1688,7 @@ describe("resumeStream (the reattach path)", () => {
 					new ReadableStream<Uint8Array>({
 						async start(c) {
 							c.enqueue(
-								enc.encode(
-									sse({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "part one" }] } }),
-								),
+								enc.encode(sse({ type: "message_update", message: { role: "assistant", content: [{ type: "text", text: "part one" }] } })),
 							);
 							await holdGate; // aborted here (the partial stays in the tail)
 							c.enqueue(enc.encode(sse({ type: "agent_end", messages: [] }, "[DONE]")));
@@ -1417,8 +1757,15 @@ describe("resumeStream (the reattach path)", () => {
 		globalThis.fetch = (async (input: RequestInfo | URL) => {
 			const url = String(input);
 			if (url === "/api/chats/chat_x") {
-				if (attached) assert.deepEqual(m.getState().messages[0]!.parts.map(p => p.type), ["step-start", "text", "step-start", "text"], "wire continuation already renders beside the seed before canonical adoption");
-				return Response.json({ messages: [assistantMsg("seed", "the question"), ...(attached ? [assistantMsg("saved-reaction", "the reaction")] : [])] });
+				if (attached)
+					assert.deepEqual(
+						m.getState().messages[0]!.parts.map((p) => p.type),
+						["step-start", "text", "step-start", "text"],
+						"wire continuation already renders beside the seed before canonical adoption",
+					);
+				return Response.json({
+					messages: [assistantMsg("seed", "the question"), ...(attached ? [assistantMsg("saved-reaction", "the reaction")] : [])],
+				});
 			}
 			if (url === "/api/chats/chat_x/stream") {
 				attached = true;
@@ -1453,11 +1800,10 @@ describe("resumeStream (the reattach path)", () => {
 			}
 			if (url === "/api/chats/chat_x/stream")
 				return dripped(
-					sse(
-						{ type: "message_start", message: { role: "assistant", content: [] } },
-						partial([{ type: "text", text: "hi" }]),
-						{ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "hi" }], stopReason: "stop" } },
-					) + sse("[DONE]"),
+					sse({ type: "message_start", message: { role: "assistant", content: [] } }, partial([{ type: "text", text: "hi" }]), {
+						type: "message_end",
+						message: { role: "assistant", content: [{ type: "text", text: "hi" }], stopReason: "stop" },
+					}) + sse("[DONE]"),
 					1,
 				);
 			throw new Error(`unexpected fetch: ${url}`);
@@ -1543,11 +1889,23 @@ describe("adoptRecord — append-only adoption", () => {
 				if (order === "wire-first") m.adoptRecord(record);
 
 				const assertReconciled = () => {
-					assert.deepEqual(m.getState().nativeMessages.map((message) => message.id), ["u1", marker.id, assistantId]);
+					assert.deepEqual(
+						m.getState().nativeMessages.map((message) => message.id),
+						["u1", marker.id, assistantId],
+					);
 					assert.equal(m.getState().messages.filter((message) => message.id === marker.id).length, 1);
-					assert.equal(m.getState().messages.flatMap((message) => message.parts).filter((p) => p.type === part).length, 1);
+					assert.equal(
+						m
+							.getState()
+							.messages.flatMap((message) => message.parts)
+							.filter((p) => p.type === part).length,
+						1,
+					);
 					assert.deepEqual(m.getState().nativeMessages[1], marker, "the canonical marker's ID and all saved fields are retained");
-					assert.ok(Object.isFrozen(m.getState().nativeMessages[1]), "canonical adoption owns an immutable copy rather than the caller's mutable object");
+					assert.ok(
+						Object.isFrozen(m.getState().nativeMessages[1]),
+						"canonical adoption owns an immutable copy rather than the caller's mutable object",
+					);
 				};
 				assertReconciled();
 				for (let repeat = 0; repeat < 2; repeat++) {
@@ -1561,7 +1919,10 @@ describe("adoptRecord — append-only adoption", () => {
 				m.applyWireEvent(partial([{ type: "text", text: "still planning" }]));
 				assertReconciled();
 				assert.deepEqual(m.getState().nativeMessages.at(-1)!.content, [{ type: "text", text: "still planning" }]);
-				m.applyWireEvent({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "finished planning" }], stopReason: "stop" } });
+				m.applyWireEvent({
+					type: "message_end",
+					message: { role: "assistant", content: [{ type: "text", text: "finished planning" }], stopReason: "stop" },
+				});
 				assertReconciled();
 				assert.deepEqual(m.getState().nativeMessages.at(-1)!.content, [{ type: "text", text: "finished planning" }]);
 			});
@@ -1577,29 +1938,42 @@ describe("adoptRecord — append-only adoption", () => {
 					fetch: async (input) => {
 						const url = String(input);
 						requests.push(url);
-						if (url === "/api/chats/chat_x") return Response.json({ messages: requests.includes("/api/chats/chat_x/stream") ? [...record, assistantMsg("saved-assistant", "planned")] : record });
-						if (url === "/api/chats/chat_x/stream") return sseResponse(
-							{ type: "message_start", message: marker },
-							{ type: "message_end", message: marker },
-							{ type: "message_start", message: { role: "assistant", content: [] } },
-							partial([{ type: "text", text: "planning" }]),
-							{ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "planned" }], stopReason: "stop" } },
-							"[DONE]",
-						);
+						if (url === "/api/chats/chat_x")
+							return Response.json({
+								messages: requests.includes("/api/chats/chat_x/stream") ? [...record, assistantMsg("saved-assistant", "planned")] : record,
+							});
+						if (url === "/api/chats/chat_x/stream")
+							return sseResponse(
+								{ type: "message_start", message: marker },
+								{ type: "message_end", message: marker },
+								{ type: "message_start", message: { role: "assistant", content: [] } },
+								partial([{ type: "text", text: "planning" }]),
+								{ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "planned" }], stopReason: "stop" } },
+								"[DONE]",
+							);
 						throw new Error(`unexpected fetch: ${url}`);
 					},
 				});
 				await m.resumeStream(refetchRecordFirst);
 				// Stream settlement now reconciles canonical saved authority as well as
 				// the optional pre-reattach read; no replacement teacher POST is sent.
-				assert.deepEqual(requests, refetchRecordFirst ? ["/api/chats/chat_x", "/api/chats/chat_x/stream", "/api/chats/chat_x"] : ["/api/chats/chat_x/stream", "/api/chats/chat_x"]);
+				assert.deepEqual(
+					requests,
+					refetchRecordFirst
+						? ["/api/chats/chat_x", "/api/chats/chat_x/stream", "/api/chats/chat_x"]
+						: ["/api/chats/chat_x/stream", "/api/chats/chat_x"],
+				);
 				const state = m.getState();
 				assert.equal(state.status, "ready");
 				assert.equal(state.error, null);
 				assert.deepEqual(state.nativeMessages.slice(0, 2), record);
 				assert.equal(state.nativeMessages.length, 3);
 				assert.equal(state.messages.flatMap((message) => message.parts).filter((p) => p.type === part).length, 1);
-				assert.equal(state.nativeMessages[2]!.id, "saved-assistant", "the terminal read adopts the persisted assistant, without duplicating its live replay");
+				assert.equal(
+					state.nativeMessages[2]!.id,
+					"saved-assistant",
+					"the terminal read adopts the persisted assistant, without duplicating its live replay",
+				);
 				assert.deepEqual(state.nativeMessages[2]!.content, [{ type: "text", text: "planned" }]);
 			});
 		}
@@ -1743,12 +2117,16 @@ describe("the dismissal pause (needsContinuation + endsInDismissal)", () => {
 			...assistantWithCall("a1", "call-a"),
 			content: [
 				{ type: "toolCall", id: "call-a", name: "quiz", arguments: {} },
-			{ type: "toolCall", id: "call-b", name: "quiz", arguments: {} },
+				{ type: "toolCall", id: "call-b", name: "quiz", arguments: {} },
 			],
 		} as unknown as LhMessage;
 		const messages = [userText("u1", "topic"), assistant, resultMsg("call-a", "quiz"), dismissedMsg("call-b")];
 		assert.equal(endsInDismissal(messages), true, "tail ends in the dismissal");
-		assert.equal(needsContinuation(messages), false, "ending on a dismissal = the user signaled stop — the reaction rides the next message");
+		assert.equal(
+			needsContinuation(messages),
+			false,
+			"ending on a dismissal = the user signaled stop — the reaction rides the next message",
+		);
 	});
 
 	it("mixed tail dismissed-then-answered: the answer IS owed its reaction (round-2 wake)", () => {

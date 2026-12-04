@@ -35,8 +35,7 @@ function buildPdf(pageTexts: string[]): Uint8Array {
 		const escaped = text.replace(/([()\\])/g, "\\$1");
 		const stream = `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`;
 		objects[pageId] =
-			`<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${contentId} 0 R` +
-			`/Resources<</Font<</F1 ${fontId} 0 R>>>>>>`;
+			`<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents ${contentId} 0 R` + `/Resources<</Font<</F1 ${fontId} 0 R>>>>>>`;
 		objects[contentId] = `<</Length ${stream.length}>>\nstream\n${stream}\nendstream`;
 	});
 	objects[fontId] = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>";
@@ -57,8 +56,7 @@ function buildPdf(pageTexts: string[]): Uint8Array {
 }
 
 /** A fresh Response per call (bodies are single-use). */
-const pdfResponse = () =>
-	new Response(PDF_BYTES.slice().buffer as ArrayBuffer, { headers: { "content-type": "application/pdf" } });
+const pdfResponse = () => new Response(PDF_BYTES.slice().buffer as ArrayBuffer, { headers: { "content-type": "application/pdf" } });
 
 const PDF_BYTES = buildPdf([
 	"Hello PDF page one — the triage summary should see this.",
@@ -86,8 +84,7 @@ describe("researcher pdf tools — download + triage", () => {
 	it("web_fetch_pdf downloads, triages, and returns a usable summary", async () => {
 		const dir = await newDir();
 		const tools = createPdfReadTools(dir);
-		safeFetchOverride.current = (async () =>
-			pdfResponse()) as typeof fetch;
+		safeFetchOverride.current = (async () => pdfResponse()) as typeof fetch;
 		try {
 			const out = await tools.web_fetch_pdf!.execute!("t1", { url: "https://arxiv.org/pdf/2406.14058" });
 			const text = asText(out);
@@ -105,8 +102,7 @@ describe("researcher pdf tools — download + triage", () => {
 	it("the follow-up tools read the download page-level (extract + search)", async () => {
 		const dir = await newDir();
 		const tools = createPdfReadTools(dir);
-		safeFetchOverride.current = (async () =>
-			pdfResponse()) as typeof fetch;
+		safeFetchOverride.current = (async () => pdfResponse()) as typeof fetch;
 		try {
 			const out = await tools.web_fetch_pdf!.execute!("t2", { url: "https://example.com/paper.pdf" });
 			const { path: pdfPath } = (out as { details: { path: string } }).details;
@@ -154,8 +150,7 @@ describe("researcher pdf tools — the temp-dir wall", () => {
 	it("pdf_info reports per-page triage signals for a real download", async () => {
 		const dir = await newDir();
 		const tools = createPdfReadTools(dir);
-		safeFetchOverride.current = (async () =>
-			pdfResponse()) as typeof fetch;
+		safeFetchOverride.current = (async () => pdfResponse()) as typeof fetch;
 		try {
 			const out = await tools.web_fetch_pdf!.execute!("t9", { url: "https://example.com/x.pdf" });
 			const { path: pdfPath } = (out as { details: { path: string } }).details;
@@ -172,8 +167,7 @@ describe("researcher pdf tools — the temp-dir wall", () => {
 describe("web_fetch — PDF pointer + source header", () => {
 	it("a PDF URL points at web_fetch_pdf instead of dead-ending", async () => {
 		const web = createWebTools(() => null);
-		safeFetchOverride.current = (async () =>
-			pdfResponse()) as typeof fetch;
+		safeFetchOverride.current = (async () => pdfResponse()) as typeof fetch;
 		try {
 			const out = asText(await web.web_fetch!.execute!("t11", { url: "https://example.com/paper.pdf" }));
 			assert.match(out, /PDF document/);

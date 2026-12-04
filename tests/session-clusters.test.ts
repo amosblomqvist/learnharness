@@ -13,18 +13,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { GraphChain, GraphNode, NotesSource, ChatSummary } from "../src/core/contracts.ts";
 import type { ChatStore, GraphStore } from "../src/core/ports.ts";
-import {
-	graphSessionIndex,
-	graphSessionPropositions,
-	graphSnapshot,
-	type GraphDeps,
-} from "../src/core/graph.ts";
-import {
-	attachImpToCommunities,
-	birthSessionOf,
-	birthSessionPartition,
-	impClusterKey,
-} from "../src/core/session-clusters.ts";
+import { graphSessionIndex, graphSessionPropositions, graphSnapshot, type GraphDeps } from "../src/core/graph.ts";
+import { attachImpToCommunities, birthSessionOf, birthSessionPartition, impClusterKey } from "../src/core/session-clusters.ts";
 
 // ─── fixtures ────────────────────────────────────────────────────────────────
 
@@ -55,16 +45,13 @@ function fakeStores(
 		readChains: () => chains,
 		readCheckpoints: () => [],
 		readCoverage: () => [],
-		readSources: () =>
-			(over.sources ?? []).map((s) => ({ ...s, extractions: [] }) as unknown as NotesSource),
+		readSources: () => (over.sources ?? []).map((s) => ({ ...s, extractions: [] }) as unknown as NotesSource),
 		readPositions: () => ({}),
 		writePositions: () => {},
 	} as unknown as GraphStore;
 	const chatStore: ChatStore = {
-		listChats: () =>
-			(over.chats ?? []).map((c) => ({ ...c, messageCount: 0 }) as unknown as ChatSummary),
-		getChat: (id: string) =>
-			((over.chats ?? []).find((c) => c.id === id) as unknown as ChatSummary) ?? undefined,
+		listChats: () => (over.chats ?? []).map((c) => ({ ...c, messageCount: 0 }) as unknown as ChatSummary),
+		getChat: (id: string) => ((over.chats ?? []).find((c) => c.id === id) as unknown as ChatSummary) ?? undefined,
 	} as unknown as ChatStore;
 	return { chatStore, graphStore };
 }
@@ -92,10 +79,14 @@ describe("birthSessionPartition", () => {
 			node("born-1", "X-linked", [pt("chat2")]), // chat2 re-encountered it
 			node("born-2", "Y", [pt("chat2")]),
 		];
-		assert.deepEqual(birthSessionPartition(nodes), [
-			{ id: "chat1", members: ["born-1"] },
-			{ id: "chat2", members: ["born-2"] },
-		], "chat2 holds only what it BIRTHED — sizes tie (1/1), id order breaks it");
+		assert.deepEqual(
+			birthSessionPartition(nodes),
+			[
+				{ id: "chat1", members: ["born-1"] },
+				{ id: "chat2", members: ["born-2"] },
+			],
+			"chat2 holds only what it BIRTHED — sizes tie (1/1), id order breaks it",
+		);
 	});
 
 	it("deletion re-attribution: a stripped birth falls to the earliest remaining contributor; no provenance = unclustered", () => {
@@ -122,16 +113,20 @@ describe("notes files as birth sessions", () => {
 			sources: [{ id: "src_abc", filePath: "/vault/learn vim.md", importedAt: "2026-09-22T00:00:00.000Z" }],
 		});
 		const index = graphSessionIndex(deps);
-		assert.deepEqual(index, [
-			{
-				id: "src_abc",
-				name: "/vault/learn vim.md",
-				kind: "file",
-				createdAt: "2026-09-22T00:00:00.000Z",
-				updatedAt: "2026-09-22T00:00:00.000Z",
-				propositions: 3,
-			},
-		], "the file births under its src id; the childless chat has no entry (birth sessions only)");
+		assert.deepEqual(
+			index,
+			[
+				{
+					id: "src_abc",
+					name: "/vault/learn vim.md",
+					kind: "file",
+					createdAt: "2026-09-22T00:00:00.000Z",
+					updatedAt: "2026-09-22T00:00:00.000Z",
+					propositions: 3,
+				},
+			],
+			"the file births under its src id; the childless chat has no entry (birth sessions only)",
+		);
 	});
 
 	it("graphSessionPropositions lists the file's births under the src id (a pure birth list, 2026-09-27)", () => {
@@ -169,11 +164,15 @@ describe("graphSnapshot birth-session clusters", () => {
 			label: "Learning session",
 			members: ["a", "b", "c"],
 		});
-		assert.deepEqual(byLabel.get("notes"), {
-			id: "src_notes",
-			label: "notes",
-			members: ["d", "e", "f"],
-		}, "a notes file is a birth-session too (owner ruling)");
+		assert.deepEqual(
+			byLabel.get("notes"),
+			{
+				id: "src_notes",
+				label: "notes",
+				members: ["d", "e", "f"],
+			},
+			"a notes file is a birth-session too (owner ruling)",
+		);
 		// A 2-proposition session renders no hull (the presentation rule).
 		const two = fakeStores([node("x", "X", [pt("chat1")]), node("y", "Y", [pt("chat1")])], {
 			chats: [{ id: "chat1", title: "tiny", createdAt: "", updatedAt: "" }],
@@ -202,38 +201,40 @@ describe("graphSessionIndex (the prober's session list)", () => {
 			node("e", "E", [pt("gone")]), // its chat record no longer exists
 		];
 		const deps = fakeStores(nodes, {
-			chats: [
-				{ id: "chat1", title: "Older session", createdAt: "2026-09-20T00:00:00.000Z", updatedAt: "2026-09-21T00:00:00.000Z" },
-			],
+			chats: [{ id: "chat1", title: "Older session", createdAt: "2026-09-20T00:00:00.000Z", updatedAt: "2026-09-21T00:00:00.000Z" }],
 			sources: [{ id: "src_notes", filePath: "/vault/notes.md", importedAt: "2026-09-22T00:00:00.000Z" }],
 		});
 		const index = graphSessionIndex(deps);
-		assert.deepEqual(index, [
-			{
-				id: "src_notes",
-				name: "/vault/notes.md",
-				kind: "file",
-				createdAt: "2026-09-22T00:00:00.000Z",
-				updatedAt: "2026-09-22T00:00:00.000Z",
-				propositions: 1,
-			},
-			{
-				id: "chat1",
-				name: "Older session",
-				kind: "chat",
-				createdAt: "2026-09-20T00:00:00.000Z",
-				updatedAt: "2026-09-21T00:00:00.000Z",
-				propositions: 3,
-			},
-			{
-				id: "gone",
-				name: "gone",
-				kind: "file",
-				createdAt: null,
-				updatedAt: null,
-				propositions: 1,
-			},
-		], "most recent first; the undatable record sinks and names itself by id");
+		assert.deepEqual(
+			index,
+			[
+				{
+					id: "src_notes",
+					name: "/vault/notes.md",
+					kind: "file",
+					createdAt: "2026-09-22T00:00:00.000Z",
+					updatedAt: "2026-09-22T00:00:00.000Z",
+					propositions: 1,
+				},
+				{
+					id: "chat1",
+					name: "Older session",
+					kind: "chat",
+					createdAt: "2026-09-20T00:00:00.000Z",
+					updatedAt: "2026-09-21T00:00:00.000Z",
+					propositions: 3,
+				},
+				{
+					id: "gone",
+					name: "gone",
+					kind: "file",
+					createdAt: null,
+					updatedAt: null,
+					propositions: 1,
+				},
+			],
+			"most recent first; the undatable record sinks and names itself by id",
+		);
 	});
 });
 
@@ -276,7 +277,10 @@ describe("impClusterKey (majority among PREMISES' births)", () => {
 	});
 
 	it("no birth info at all → null is honest", () => {
-		assert.equal(impClusterKey(chainOf(["p1", "p2"]), () => null), null);
+		assert.equal(
+			impClusterKey(chainOf(["p1", "p2"]), () => null),
+			null,
+		);
 	});
 });
 
@@ -285,7 +289,13 @@ describe("attachImpToCommunities (the shared seam for pull + hulls)", () => {
 		const props = [node("p1", "P1", [pt("chatA")]), node("p2", "P2", [pt("chatA")]), node("p3", "P3", [pt("chatA")])];
 		const communities = birthSessionPartition(props);
 		attachImpToCommunities(communities, props, [
-			attachable({ id: "arg_t", premises: ["p1", "p2"], conclusion: "p3", provenance: [pt("chatA")], createdAt: "2026-09-30T00:00:00.000Z" }),
+			attachable({
+				id: "arg_t",
+				premises: ["p1", "p2"],
+				conclusion: "p3",
+				provenance: [pt("chatA")],
+				createdAt: "2026-09-30T00:00:00.000Z",
+			}),
 		]);
 		assert.deepEqual(communities[0]!.members, ["arg_t", "p1", "p2", "p3"]);
 	});
@@ -300,23 +310,27 @@ describe("attachImpToCommunities (the shared seam for pull + hulls)", () => {
 	});
 
 	it("dangling chains mint nothing; a home community ABSENT from the list stays unattached", () => {
-		const props = [
-			node("p1", "P1", [pt("chatA")]),
-			node("p1b", "P1b", [pt("chatA")]),
-			node("p1c", "P1c", [pt("chatA")]),
-		];
+		const props = [node("p1", "P1", [pt("chatA")]), node("p1b", "P1b", [pt("chatA")]), node("p1c", "P1c", [pt("chatA")])];
 		const elsewhere = [{ id: "chatB", members: ["q1"] }];
-		attachImpToCommunities(
-			elsewhere,
-			props,
-			[
-				// dangling conclusion — no imp node is minted, nothing to attach
-				attachable({ id: "arg_gone", premises: ["p1", "p1b"], conclusion: "ghost", provenance: [pt("chatA")], createdAt: "2026-09-30T00:00:00.000Z" }),
-				// fully live, but its home community (chatA) is not in the
-				// list — the post-hull-filter case: stays unclustered
-				attachable({ id: "arg_home", premises: ["p1", "p1b"], conclusion: "p1c", provenance: [pt("chatA")], createdAt: "2026-09-30T00:00:00.000Z" }),
-			],
-		);
+		attachImpToCommunities(elsewhere, props, [
+			// dangling conclusion — no imp node is minted, nothing to attach
+			attachable({
+				id: "arg_gone",
+				premises: ["p1", "p1b"],
+				conclusion: "ghost",
+				provenance: [pt("chatA")],
+				createdAt: "2026-09-30T00:00:00.000Z",
+			}),
+			// fully live, but its home community (chatA) is not in the
+			// list — the post-hull-filter case: stays unclustered
+			attachable({
+				id: "arg_home",
+				premises: ["p1", "p1b"],
+				conclusion: "p1c",
+				provenance: [pt("chatA")],
+				createdAt: "2026-09-30T00:00:00.000Z",
+			}),
+		]);
 		assert.deepEqual(elsewhere[0]!.members, ["q1"]);
 	});
 });
@@ -326,18 +340,25 @@ describe("attachImpToCommunities (the shared seam for pull + hulls)", () => {
 describe("graphSnapshot imp-node cluster assignment (physics arc, 2026-09-30)", () => {
 	const chats = [{ id: "chatA", title: "Session A", createdAt: "2026-09-30T00:00:00.000Z", updatedAt: "2026-09-30T00:00:00.000Z" }];
 	const multi = (id: string, premises: string[], conclusion: string, chatId = "chatA"): GraphChain => ({
-		id, premises, conclusion, provenance: [pt(chatId)], createdAt: "2026-09-30T00:00:00.000Z",
+		id,
+		premises,
+		conclusion,
+		provenance: [pt(chatId)],
+		createdAt: "2026-09-30T00:00:00.000Z",
 	});
 
 	it("a live multi-premise chain's imp id JOINS the cluster's members (pull + hull read this list)", () => {
 		const snap = graphSnapshot(
-			fakeStores(
-				[node("p1", "P1", [pt("chatA")]), node("p2", "P2", [pt("chatA")]), node("p3", "P3", [pt("chatA")])],
-				{ chats, chains: [multi("arg_t", ["p1", "p2"], "p3")] },
-			),
+			fakeStores([node("p1", "P1", [pt("chatA")]), node("p2", "P2", [pt("chatA")]), node("p3", "P3", [pt("chatA")])], {
+				chats,
+				chains: [multi("arg_t", ["p1", "p2"], "p3")],
+			}),
 		);
 		assert.equal(snap.clusters.length, 1);
-		assert.ok(snap.clusters[0]!.members.includes("arg_t"), "the imp node is a member — centroid pull AND hull rasterization consume members");
+		assert.ok(
+			snap.clusters[0]!.members.includes("arg_t"),
+			"the imp node is a member — centroid pull AND hull rasterization consume members",
+		);
 	});
 
 	it("the hull filter counts PROPOSITIONS — attaching an imp never resurrects a 2-member hull", () => {
@@ -345,10 +366,10 @@ describe("graphSnapshot imp-node cluster assignment (physics arc, 2026-09-30)", 
 		// live, its premises-majority home is chatA — a 2-proposition
 		// community the hull filter drops; the imp id must NOT tip it to 3.
 		const snap = graphSnapshot(
-			fakeStores(
-				[node("p1", "P1", [pt("chatA")]), node("p2", "P2", [pt("chatA")]), node("p3b", "P3b", [pt("chatB")])],
-				{ chats, chains: [multi("arg_t", ["p1", "p2"], "p3b")] },
-			),
+			fakeStores([node("p1", "P1", [pt("chatA")]), node("p2", "P2", [pt("chatA")]), node("p3b", "P3b", [pt("chatB")])], {
+				chats,
+				chains: [multi("arg_t", ["p1", "p2"], "p3b")],
+			}),
 		);
 		assert.equal(snap.clusters.length, 0, "two propositions + a bundle is still not a hull");
 	});

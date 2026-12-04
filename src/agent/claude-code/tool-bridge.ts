@@ -144,7 +144,11 @@ function createMcpServer(tools: Tool[], queue: ToolCallQueue, callbacks?: Bridge
 			throw error;
 		}
 		seenIds.add(id);
-		const result = queue.add({ id, name: request.params.name, arguments: (request.params.arguments ?? {}) as JsonObject }, extra.signal, callbacks?.onCancel);
+		const result = queue.add(
+			{ id, name: request.params.name, arguments: (request.params.arguments ?? {}) as JsonObject },
+			extra.signal,
+			callbacks?.onCancel,
+		);
 		callbacks?.onCall();
 		return result;
 	});

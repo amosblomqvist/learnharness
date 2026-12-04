@@ -24,33 +24,21 @@ function render(md: string): string {
 
 describe("math delimiter transform (pure unit)", () => {
 	it("converts inline \\(...\\) to the two-dollar inline form", () => {
-		assert.equal(
-			transformMathDelimiters("a \\(x^2\\) b"),
-			"a $$x^2$$ b",
-		);
+		assert.equal(transformMathDelimiters("a \\(x^2\\) b"), "a $$x^2$$ b");
 	});
 
 	it("converts block-positioned \\[...\\] to flow math in place", () => {
-		assert.equal(
-			transformMathDelimiters("text\n\n\\[\n\\int x\n\\]\n\nmore"),
-			"text\n\n$$\n\\int x\n$$\n\nmore",
-		);
+		assert.equal(transformMathDelimiters("text\n\n\\[\n\\int x\n\\]\n\nmore"), "text\n\n$$\n\\int x\n$$\n\nmore");
 	});
 
 	it("pads mid-paragraph \\[...\\) with blank lines (forces a clean block)", () => {
-		assert.equal(
-			transformMathDelimiters("mid \\[x^2\\] para"),
-			"mid \n\n$$\nx^2\n$$\n\n para",
-		);
+		assert.equal(transformMathDelimiters("mid \\[x^2\\] para"), "mid \n\n$$\nx^2\n$$\n\n para");
 	});
 
 	it("degrades indented display math (list items) to the inline form", () => {
 		// An indented $$ flow block half-parses inside list continuations;
 		// inline keeps the math inside the item.
-		assert.equal(
-			transformMathDelimiters("- item\n  \\[\n  x^2\n  \\]\n- next"),
-			"- item\n  $$x^2$$\n- next",
-		);
+		assert.equal(transformMathDelimiters("- item\n  \\[\n  x^2\n  \\]\n- next"), "- item\n  $$x^2$$\n- next");
 	});
 
 	it("leaves currency untouched", () => {
@@ -59,10 +47,7 @@ describe("math delimiter transform (pure unit)", () => {
 	});
 
 	it("leaves escaped delimiters untouched (\\\\( is a literal backslash)", () => {
-		assert.equal(
-			transformMathDelimiters("escaped \\\\( and \\\\[ stay"),
-			"escaped \\\\( and \\\\[ stay",
-		);
+		assert.equal(transformMathDelimiters("escaped \\\\( and \\\\[ stay"), "escaped \\\\( and \\\\[ stay");
 	});
 
 	it("does not transform inside fenced code blocks", () => {
@@ -76,21 +61,12 @@ describe("math delimiter transform (pure unit)", () => {
 	});
 
 	it("leaves unbalanced delimiters untouched (mid-stream chunks)", () => {
-		assert.equal(
-			transformMathDelimiters("partial \\[ mid-stream"),
-			"partial \\[ mid-stream",
-		);
-		assert.equal(
-			transformMathDelimiters("open \\( no close"),
-			"open \\( no close",
-		);
+		assert.equal(transformMathDelimiters("partial \\[ mid-stream"), "partial \\[ mid-stream");
+		assert.equal(transformMathDelimiters("open \\( no close"), "open \\( no close");
 	});
 
 	it("still converts a later balanced pair when an earlier one is unbalanced", () => {
-		assert.equal(
-			transformMathDelimiters("\\[ partial\n\nbut \\(ok\\)"),
-			"\\[ partial\n\nbut $$ok$$",
-		);
+		assert.equal(transformMathDelimiters("\\[ partial\n\nbut \\(ok\\)"), "\\[ partial\n\nbut $$ok$$");
 	});
 });
 
@@ -193,10 +169,7 @@ describe("render — mermaid", () => {
 	it("renders a mermaid fence synchronously as a Pele diagram container, not a raw code block", () => {
 		const html = render("```mermaid\ngraph TD\nA --> B\n```");
 		assert.ok(html.includes("pele-flowchart"), "diagram renders synchronously as Pele SVG");
-		assert.ok(
-			!html.includes('data-streamdown="code-block"'),
-			"mermaid fences must not render as code blocks",
-		);
+		assert.ok(!html.includes('data-streamdown="code-block"'), "mermaid fences must not render as code blocks");
 		assert.ok(!html.includes("graph TD"), "chart source is not leaked as text");
 	});
 
@@ -222,11 +195,7 @@ describe("render — mermaid", () => {
 		// The fallback component mounts client-side when mermaid fails to
 		// parse; render it directly to pin its contract.
 		const html = renderToStaticMarkup(
-			<MermaidError
-				chart={"not a diagram @@@\nA --> B"}
-				error="Parse error on line 1: unexpected text"
-				retry={() => {}}
-			/>,
+			<MermaidError chart={"not a diagram @@@\nA --> B"} error="Parse error on line 1: unexpected text" retry={() => {}} />,
 		);
 		assert.match(html, /Diagram failed to render/);
 		assert.match(html, /Parse error on line 1/);
@@ -235,7 +204,6 @@ describe("render — mermaid", () => {
 		assert.match(html, />Retry</);
 	});
 });
-
 
 describe("render — bold is the real <strong> (the dead Bold-color fix)", () => {
 	// Streamdown's default `strong` renders <span class="font-semibold"
@@ -246,10 +214,7 @@ describe("render — bold is the real <strong> (the dead Bold-color fix)", () =>
 	// renders the semantic element.
 	it("bold renders a real <strong> element inside .lh-prose", () => {
 		const html = render("plain **bold** plain");
-		assert.ok(
-			html.includes('<strong data-streamdown="strong">bold</strong>'),
-			"bold renders as a semantic strong element",
-		);
+		assert.ok(html.includes('<strong data-streamdown="strong">bold</strong>'), "bold renders as a semantic strong element");
 		assert.ok(html.includes("lh-prose"), "the markdown surface carries .lh-prose (the token rule's anchor)");
 	});
 
@@ -275,10 +240,7 @@ describe("render — bold is the real <strong> (the dead Bold-color fix)", () =>
 
 describe("escaped dollars inside math — transform units", () => {
 	it("replaces \\$ inside a balanced inline span", () => {
-		assert.equal(
-			transformMathDelimiters("It costs $x = \\$5$ at market."),
-			"It costs $x = \\text{\\textdollar}5$ at market.",
-		);
+		assert.equal(transformMathDelimiters("It costs $x = \\$5$ at market."), "It costs $x = \\text{\\textdollar}5$ at market.");
 	});
 
 	it("replaces every escaped dollar in the span, including the \\text{\\$} form", () => {
@@ -313,10 +275,7 @@ describe("escaped dollars inside math — transform units", () => {
 
 	it("clean spans stay byte-identical; only the escape-bearing span changes", () => {
 		const md = "$a$ costs $5\\$10$ and $b$";
-		assert.equal(
-			transformMathDelimiters(md),
-			"$a$ costs $5\\text{\\textdollar}10$ and $b$",
-		);
+		assert.equal(transformMathDelimiters(md), "$a$ costs $5\\text{\\textdollar}10$ and $b$");
 	});
 });
 
@@ -380,10 +339,7 @@ describe("over-escaped command heal — doubled backslashes in tool args (owner 
 	});
 
 	it("heals inside multi-line $$…$$ display spans", () => {
-		assert.equal(
-			healOverescapedCommands("$$\n\\\\nabla f(x)\n$$"),
-			"$$\n\\nabla f(x)\n$$",
-		);
+		assert.equal(healOverescapedCommands("$$\n\\\\nabla f(x)\n$$"), "$$\n\\nabla f(x)\n$$");
 	});
 
 	it("heals legacy \\(…\\) spans too", () => {
@@ -414,10 +370,7 @@ describe("over-escaped command heal — doubled backslashes in tool args (owner 
 	it("touches nothing outside math spans (prose, code spans, fences)", () => {
 		assert.equal(healOverescapedCommands("path C:\\\\Users\\\\amos"), "path C:\\\\Users\\\\amos");
 		assert.equal(healOverescapedCommands("`$\\\\nabla$` in code"), "`$\\\\nabla$` in code");
-		assert.equal(
-			healOverescapedCommands("```\n$\\\\nabla$\n```"),
-			"```\n$\\\\nabla$\n```",
-		);
+		assert.equal(healOverescapedCommands("```\n$\\\\nabla$\n```"), "```\n$\\\\nabla$\n```");
 	});
 
 	it("unbalanced spans pass through untouched (mid-stream safety)", () => {
@@ -444,8 +397,7 @@ describe("over-escaped command heal — doubled backslashes in tool args (owner 
 	it("the healed inference-runtime question renders ∈ and ×", () => {
 		// The real session record (chat_mv8ybpvs, msg 7) — mimo doubled the
 		// whole field; clean form with every backslash doubled.
-		const ir =
-			"Let $A \\in \\mathbb{R}^{m \\times k}$ and $B \\in \\mathbb{R}^{k \\times n}$, and let $C = AB$ be their matrix product.";
+		const ir = "Let $A \\in \\mathbb{R}^{m \\times k}$ and $B \\in \\mathbb{R}^{k \\times n}$, and let $C = AB$ be their matrix product.";
 		const html = render(healOverescapedCommands(ir.replace(/\\/g, "\\\\")));
 		assert.ok(html.includes("∈"), "in renders");
 		assert.ok(html.includes("mathbb"), "mathbb renders (double-struck class)");
@@ -453,4 +405,3 @@ describe("over-escaped command heal — doubled backslashes in tool args (owner 
 		assert.ok(!html.includes("katex-error"), "no KaTeX errors");
 	});
 });
-

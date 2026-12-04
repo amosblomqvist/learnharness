@@ -28,7 +28,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type AssistantMessage, type FauxResponseStep } from "@earendil-works/pi-ai";
+import {
+	createFauxCore,
+	fauxAssistantMessage,
+	fauxText,
+	fauxToolCall,
+	type AssistantMessage,
+	type FauxResponseStep,
+} from "@earendil-works/pi-ai";
 import {
 	accumulateJobUsage,
 	buildAbortSteer,
@@ -275,7 +282,11 @@ describe("job store", () => {
 
 		const listed = jobStore.listJobs("chat_storetest");
 		assert.ok(listed.some((j) => j.id === job.id));
-		assert.equal(jobStore.listJobs("chat_other").some((j) => j.id === job.id), false, "jobs are scoped to their chat");
+		assert.equal(
+			jobStore.listJobs("chat_other").some((j) => j.id === job.id),
+			false,
+			"jobs are scoped to their chat",
+		);
 
 		const byTool = jobStore.findJobByToolCallId("chat_storetest", "call-store");
 		assert.equal(byTool?.id, job.id);
@@ -345,25 +356,38 @@ describe("steer helpers (contracts.ts)", () => {
 			outputTokens: 5,
 			inputTokenDetails: { cacheReadTokens: 4 },
 		});
-		assert.deepEqual(total, {
-			model: "z-ai/glm-5.3-flash",
-			inputTokens: 10,
-			outputTokens: 5,
-			cacheReadTokens: 4,
-			cacheWriteTokens: undefined,
-			reasoningTokens: undefined,
-			cacheWrite1hTokens: undefined,
-			calls: [{ inputTokens: 10, outputTokens: 5, cacheReadTokens: 4, cacheWriteTokens: undefined, cacheWrite1hTokens: undefined, reasoningTokens: undefined }],
-			steps: 1,
-			lastStep: {
-				cacheWrite1hTokens: undefined,
+		assert.deepEqual(
+			total,
+			{
+				model: "z-ai/glm-5.3-flash",
 				inputTokens: 10,
 				outputTokens: 5,
 				cacheReadTokens: 4,
 				cacheWriteTokens: undefined,
 				reasoningTokens: undefined,
+				cacheWrite1hTokens: undefined,
+				calls: [
+					{
+						inputTokens: 10,
+						outputTokens: 5,
+						cacheReadTokens: 4,
+						cacheWriteTokens: undefined,
+						cacheWrite1hTokens: undefined,
+						reasoningTokens: undefined,
+					},
+				],
+				steps: 1,
+				lastStep: {
+					cacheWrite1hTokens: undefined,
+					inputTokens: 10,
+					outputTokens: 5,
+					cacheReadTokens: 4,
+					cacheWriteTokens: undefined,
+					reasoningTokens: undefined,
+				},
 			},
-		}, "lastStep is the most recent call's accounting, not cumulative");
+			"lastStep is the most recent call's accounting, not cumulative",
+		);
 		// a later call that reports nothing new keeps reported fields summing
 		// (unreported contributes 0) and bumps the billing step count.
 		total = accumulateJobUsage(total, "z-ai/glm-5.3-flash", { inputTokens: 20, outputTokens: 0 });
@@ -374,14 +398,18 @@ describe("steer helpers (contracts.ts)", () => {
 		assert.equal(total.reasoningTokens, undefined);
 		assert.equal(total.steps, 2, "one step per model call, reported or not");
 		assert.equal(total.calls?.length, 2);
-		assert.deepEqual(total.lastStep, {
-			cacheWrite1hTokens: undefined,
-			inputTokens: 20,
-			outputTokens: 0,
-			cacheReadTokens: undefined,
-			cacheWriteTokens: undefined,
-			reasoningTokens: undefined,
-		}, "lastStep always mirrors the LATEST call, never the sums");
+		assert.deepEqual(
+			total.lastStep,
+			{
+				cacheWrite1hTokens: undefined,
+				inputTokens: 20,
+				outputTokens: 0,
+				cacheReadTokens: undefined,
+				cacheWriteTokens: undefined,
+				reasoningTokens: undefined,
+			},
+			"lastStep always mirrors the LATEST call, never the sums",
+		);
 	});
 
 	it("buildAbortSteer: a subagent-abort marker — teacher-facing text on content, the abort payload in details", () => {
@@ -420,8 +448,14 @@ describe("steer helpers (contracts.ts)", () => {
 	});
 
 	it("failure steers tell the teacher how to recover (research/demo/visual wording)", () => {
-		const failResearch = buildSubagentSteer({ id: "j1", kind: "research", toolCallId: "c" }, { brief: "Research failed: API down", sources: [] });
-		const failDemo = buildSubagentSteer({ id: "j2", kind: "demo", toolCallId: "c" }, { title: "T", html: "", tested: true, notes: "FAILED: boom" });
+		const failResearch = buildSubagentSteer(
+			{ id: "j1", kind: "research", toolCallId: "c" },
+			{ brief: "Research failed: API down", sources: [] },
+		);
+		const failDemo = buildSubagentSteer(
+			{ id: "j2", kind: "demo", toolCallId: "c" },
+			{ title: "T", html: "", tested: true, notes: "FAILED: boom" },
+		);
 		const failVisual = buildSubagentSteer({ id: "j3", kind: "visual", toolCallId: "c" }, { svg: "", notes: "FAILED: boom" });
 		for (const steer of [failResearch, failDemo, failVisual]) {
 			assert.ok(!steer.content.includes("rendered in the lesson"), "failure text never claims the artifact landed");
@@ -430,7 +464,13 @@ describe("steer helpers (contracts.ts)", () => {
 	});
 
 	it("pdf steers (sources v0): brief + page citations on success, PDF failed: shape on failure, abort wording per kind", () => {
-		const pdf: PdfResult = { path: "/tmp/doc.pdf", question: "q?", brief: "The formula is on p. 2.", pagesRead: [2], pagesConsulted: [1, 2] };
+		const pdf: PdfResult = {
+			path: "/tmp/doc.pdf",
+			question: "q?",
+			brief: "The formula is on p. 2.",
+			pagesRead: [2],
+			pagesConsulted: [1, 2],
+		};
 		const ok = buildSubagentSteer({ id: "jp", kind: "pdf", toolCallId: "cp" }, pdf);
 		assert.ok(ok.content.includes("page citations"), "the teacher is told to cite pages");
 		assert.ok(ok.content.includes("The formula is on p. 2."));
@@ -473,7 +513,8 @@ function setTurnRunner(run: TurnRunner): void {
 		const status = await run(chatId, input);
 		if (status === 200 && input.type === "steers") {
 			const record = chatStore.getChat(chatId);
-			if (record) chatStore.saveMessages(chatId, [...record.messages, ...input.steers.filter((s) => !steerDelivered(record.messages, s.id))]);
+			if (record)
+				chatStore.saveMessages(chatId, [...record.messages, ...input.steers.filter((s) => !steerDelivered(record.messages, s.id))]);
 		}
 		return status;
 	});
@@ -624,33 +665,43 @@ describe("research runner (async protocol §3)", () => {
 		assert.ok(result.sources.length > 0, "sources parsed from the brief");
 		assert.equal(result.sources[0]!.url, "https://www.sigmajs.org/docs");
 
-				// The activity trail: the last recorded activity is the deliver
+		// The activity trail: the last recorded activity is the deliver
 		// flip; the search line fired before it. The search itself ran on
 		// the INJECTED port — the stub saw the query (no network):
 		assert.deepEqual(search.queries, ["sigma.js latest version (5)"]);
 	});
 
 	it("research beyond twelve tool turns delivers one final brief and accounts for every turn", async () => {
-		const chat = chatStore.createChat("Test: uncapped research"); trackChat(chat.id);
+		const chat = chatStore.createChat("Test: uncapped research");
+		trackChat(chat.id);
 		const toolCallId = "call-uncapped-research";
 		chatStore.saveMessages(chat.id, nativeToolMessages("which version?", "research", toolCallId, RESEARCH_INPUT));
-		const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId }); trackJob(job.id);
-		const delivery = fakeDeliver(), search = stubSearch();
+		const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId });
+		trackJob(job.id);
+		const delivery = fakeDeliver(),
+			search = stubSearch();
 		const runner = createJobRunner({ chatStore, jobStore, deliver: delivery.deliver, searchProvider: () => search });
 		researchModelOverride.current = fauxEngine([
-			...Array.from({ length: 15 }, (_, index) => fauxAssistantMessage([
-				fauxText("Progress, not the final brief."),
-				fauxToolCall("web_search", { query: `source ${index}` }, { id: `search_${index}` }),
-			], { stopReason: "toolUse" })),
+			...Array.from({ length: 15 }, (_, index) =>
+				fauxAssistantMessage(
+					[fauxText("Progress, not the final brief."), fauxToolCall("web_search", { query: `source ${index}` }, { id: `search_${index}` })],
+					{ stopReason: "toolUse" },
+				),
+			),
 			fauxAssistantMessage(BRIEF),
 		]);
-		try { await runner.runJob(job.id); }
-		finally { researchModelOverride.current = undefined; }
+		try {
+			await runner.runJob(job.id);
+		} finally {
+			researchModelOverride.current = undefined;
+		}
 		const done = jobStore.getJob(job.id)!;
-		assert.equal(done.status, "done"); assert.equal(done.error, undefined);
+		assert.equal(done.status, "done");
+		assert.equal(done.error, undefined);
 		assert.equal((done.result as ResearchResult).brief, BRIEF);
-		assert.ok((done.result as ResearchResult).sources.some(source => source.url === "https://www.sigmajs.org/docs"));
-		assert.equal(done.usage?.steps, 16); assert.equal(done.usage?.calls?.length, 16);
+		assert.ok((done.result as ResearchResult).sources.some((source) => source.url === "https://www.sigmajs.org/docs"));
+		assert.equal(done.usage?.steps, 16);
+		assert.equal(done.usage?.calls?.length, 16);
 		assert.equal(search.queries.length, 15);
 		assert.equal(delivery.steers.length, 1);
 		assert.ok(delivery.steers[0]!.content.includes(BRIEF));
@@ -720,7 +771,7 @@ describe("research runner (async protocol §3)", () => {
 		const steer = delivery.steers[0]!;
 		assert.ok(steer, "failure still delivers a steer");
 		assert.ok(steer.content.includes("Research failed: model exploded"), "failure brief on the steer text");
-		assert.deepEqual(((steer.details as { result: ResearchResult }).result).sources, []);
+		assert.deepEqual((steer.details as { result: ResearchResult }).result.sources, []);
 	});
 
 	it("runJob resolves the input from the transcript when dispatch-time input is absent (crash recovery)", async () => {
@@ -752,7 +803,6 @@ describe("research runner (async protocol §3)", () => {
 });
 
 // ─── the researcher agent construction (model resolution seam) ──────────────
-
 
 describe("pdf runner (sources v0)", () => {
 	const PDF_FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
@@ -1062,60 +1112,64 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 		assert.equal(jobStore.getJob(jobId)!.status, "done");
 	});
 
-	for (const pause of ["dismissal", "question recovery"] as const) it(`the ${pause} pause holds deliveries until the user's next turn settles`, async () => {
-		const { chatId, jobId, steer } = setup();
-		let fired = 0;
-		setTurnRunner(async () => {
-			fired++;
-			return 200;
+	for (const pause of ["dismissal", "question recovery"] as const)
+		it(`the ${pause} pause holds deliveries until the user's next turn settles`, async () => {
+			const { chatId, jobId, steer } = setup();
+			let fired = 0;
+			setTurnRunner(async () => {
+				fired++;
+				return 200;
+			});
+
+			// Both resolutions clear the dangling call, so only the persisted
+			// manual-only pause holds the wake. Recovery can be interrupted after
+			// write-ahead but before any replacement output is persisted.
+			chatStore.saveMessages(chatId, [
+				{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never,
+				{
+					id: "a1",
+					role: "assistant",
+					content: [{ type: "toolCall", id: "quiz-call", name: "quiz", arguments: { question: "q" } as never }],
+					api: "openai-completions",
+					provider: "openrouter",
+					model: "test",
+					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					stopReason: "toolUse",
+					timestamp: 1,
+				} as never,
+				{
+					id: "r1",
+					role: "toolResult",
+					toolCallId: "quiz-call",
+					toolName: "quiz",
+					content: [{ type: "text", text: pause === "dismissal" ? "skipped" : "Replacement requested" }],
+					details:
+						pause === "dismissal"
+							? { kind: "quiz", questionText: "q", dontKnow: false, answers: [], dismissed: true, answeredAt: "t" }
+							: { questionRecovery: true },
+					isError: pause === "question recovery",
+					timestamp: 1,
+				} as never,
+			]);
+
+			const delivery = deliverJobResult(steer);
+
+			await delay(1200);
+			assert.equal(fired, 0, `no wake while the session sits ${pause}-paused`);
+			assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending", "the delivery holds (queued, not lost)");
+
+			// The user's next message is the wake — its turn settles, and the
+			// settlement re-pump lands the held delivery right after it.
+			const record = chatStore.getChat(chatId)!;
+			const afterUser = [...record.messages, { id: "u2", role: "user", content: "moving on", timestamp: 2 } as never];
+			chatStore.saveMessages(chatId, afterUser);
+			settleSteers(chatId, afterUser);
+
+			await waitFor(() => fired > 0, 8000, "wake after the pause lifts");
+			await delivery;
+			await waitFor(() => jobStore.getJob(jobId)!.status !== "running", 8000, "job flip after the held wake");
+			assert.equal(jobStore.getJob(jobId)!.status, "done");
 		});
-
-		// Both resolutions clear the dangling call, so only the persisted
-		// manual-only pause holds the wake. Recovery can be interrupted after
-		// write-ahead but before any replacement output is persisted.
-		chatStore.saveMessages(chatId, [
-			{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never,
-			{
-				id: "a1",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "quiz-call", name: "quiz", arguments: { question: "q" } as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "toolUse",
-				timestamp: 1,
-			} as never,
-			{
-				id: "r1",
-				role: "toolResult",
-				toolCallId: "quiz-call",
-				toolName: "quiz",
-				content: [{ type: "text", text: pause === "dismissal" ? "skipped" : "Replacement requested" }],
-				details: pause === "dismissal" ? { kind: "quiz", questionText: "q", dontKnow: false, answers: [], dismissed: true, answeredAt: "t" } : { questionRecovery: true },
-				isError: pause === "question recovery",
-				timestamp: 1,
-			} as never,
-		]);
-
-		const delivery = deliverJobResult(steer);
-
-		await delay(1200);
-		assert.equal(fired, 0, `no wake while the session sits ${pause}-paused`);
-		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending", "the delivery holds (queued, not lost)");
-
-		// The user's next message is the wake — its turn settles, and the
-		// settlement re-pump lands the held delivery right after it.
-		const record = chatStore.getChat(chatId)!;
-		const afterUser = [...record.messages, { id: "u2", role: "user", content: "moving on", timestamp: 2 } as never];
-		chatStore.saveMessages(chatId, afterUser);
-		settleSteers(chatId, afterUser);
-
-		await waitFor(() => fired > 0, 8000, "wake after the pause lifts");
-		await delivery;
-		await waitFor(() => jobStore.getJob(jobId)!.status !== "running", 8000, "job flip after the held wake");
-		assert.equal(jobStore.getJob(jobId)!.status, "done");
-	});
 
 	it("retries with backoff on a 409 (a client turn raced in) and delivers on the retry", async () => {
 		const { jobId, steer } = setup();
@@ -1148,184 +1202,186 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 		assert.equal(jobStore.getJob(jobId)!.status, "done", "the job still flips — recovery completes");
 	});
 
-// ─── continuation coalescing (the delivery-starvation fix) ───────────────────
+	// ─── continuation coalescing (the delivery-starvation fix) ───────────────────
 
-describe("Wave C: live steering handoff + settlement reconciliation", () => {
-	/** A minimal stand-in for pi's Agent — the pump touches only steer(). */
-	function fakeAgent(): { handed: SteerMessage[]; agent: unknown } {
-		const handed: SteerMessage[] = [];
-		return { handed, agent: { steer: (m: SteerMessage) => handed.push(m) } };
-	}
+	describe("Wave C: live steering handoff + settlement reconciliation", () => {
+		/** A minimal stand-in for pi's Agent — the pump touches only steer(). */
+		function fakeAgent(): { handed: SteerMessage[]; agent: unknown } {
+			const handed: SteerMessage[] = [];
+			return { handed, agent: { steer: (m: SteerMessage) => handed.push(m) } };
+		}
 
-	it("hands queued markers to the LIVE run (pi steering queue) — no wake fires, the registry waits", async () => {
-		const { chatId, jobId, steer } = setup();
-		const { handed, agent } = fakeAgent();
-		let fired = 0;
-		setTurnRunner(async () => {
-			fired++;
-			return 200;
+		it("hands queued markers to the LIVE run (pi steering queue) — no wake fires, the registry waits", async () => {
+			const { chatId, jobId, steer } = setup();
+			const { handed, agent } = fakeAgent();
+			let fired = 0;
+			setTurnRunner(async () => {
+				fired++;
+				return 200;
+			});
+
+			// A live turn is streaming (turn registry + live agent registered).
+			assert.ok(beginTurn(chatId));
+			registerLiveAgent(chatId, agent as never);
+
+			const delivery = deliverJobResult(steer); // floats — resolves at settlement
+			await waitFor(() => handed.length === 1, 8000, "marker handed to the live agent");
+			await delay(1200);
+			assert.equal(fired, 0, "no wake while the run is live");
+			assert.equal(jobStore.getJob(jobId)!.status, "done", "worker finished before delivery");
+			assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
+
+			// Settlement: the run persisted the injected marker.
+			unregisterLiveAgent(chatId);
+			settleSteers(chatId, [steer as never]);
+			await delivery;
+			assert.equal(jobStore.getJob(jobId)!.status, "done", "delivery resolves at settlement");
+			assert.equal(fired, 0, "never needed a wake");
+			endTurn(chatId);
 		});
 
-		// A live turn is streaming (turn registry + live agent registered).
-		assert.ok(beginTurn(chatId));
-		registerLiveAgent(chatId, agent as never);
+		it("a handed marker the run never injected (stopper exit / missed poll) strands at settlement — the idle wake delivers it", async () => {
+			const { chatId, jobId, steer } = setup();
+			const { handed, agent } = fakeAgent();
+			let fired = 0;
+			setTurnRunner(async () => {
+				fired++;
+				return 200;
+			});
 
-		const delivery = deliverJobResult(steer); // floats — resolves at settlement
-		await waitFor(() => handed.length === 1, 8000, "marker handed to the live agent");
-		await delay(1200);
-		assert.equal(fired, 0, "no wake while the run is live");
-		assert.equal(jobStore.getJob(jobId)!.status, "done", "worker finished before delivery");
-		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
+			assert.ok(beginTurn(chatId));
+			registerLiveAgent(chatId, agent as never);
 
-		// Settlement: the run persisted the injected marker.
-		unregisterLiveAgent(chatId);
-		settleSteers(chatId, [steer as never]);
-		await delivery;
-		assert.equal(jobStore.getJob(jobId)!.status, "done", "delivery resolves at settlement");
-		assert.equal(fired, 0, "never needed a wake");
-		endTurn(chatId);
-	});
+			const delivery = deliverJobResult(steer);
+			await waitFor(() => handed.length === 1, 8000, "handed");
+			// The run settles WITHOUT the marker (question stopper exited before
+			// the follow-up poll) — reconcile against the persisted truth.
+			unregisterLiveAgent(chatId);
+			settleSteers(chatId, []);
+			endTurn(chatId);
 
-	it("a handed marker the run never injected (stopper exit / missed poll) strands at settlement — the idle wake delivers it", async () => {
-		const { chatId, jobId, steer } = setup();
-		const { handed, agent } = fakeAgent();
-		let fired = 0;
-		setTurnRunner(async () => {
-			fired++;
-			return 200;
+			// The marker returned to pending — the pump's idle wake delivers it.
+			await delivery;
+			assert.equal(fired, 1, "the stranded marker rode the idle wake");
+			assert.equal(jobStore.getJob(jobId)!.status, "done");
 		});
 
-		assert.ok(beginTurn(chatId));
-		registerLiveAgent(chatId, agent as never);
+		it("a probe-handoff NEVER rides a live run — it waits the turn out and wakes", async () => {
+			const chat = chatStore.createChat("Test: handoff never live");
+			trackChat(chat.id);
+			chatStore.saveMessages(chat.id, nativeToolMessages("teach me calc", "probe_done", "call-pd", { ok: true }));
+			const handoff = buildProbeHandoffSteer(chat.id);
+			const { handed, agent } = fakeAgent();
+			const fired: SteerMessage[][] = [];
+			setTurnRunner(async (_cid, input) => {
+				fired.push((input as SteerInput).steers as SteerMessage[]);
+				return 200;
+			});
 
-		const delivery = deliverJobResult(steer);
-		await waitFor(() => handed.length === 1, 8000, "handed");
-		// The run settles WITHOUT the marker (question stopper exited before
-		// the follow-up poll) — reconcile against the persisted truth.
-		unregisterLiveAgent(chatId);
-		settleSteers(chatId, []);
-		endTurn(chatId);
+			assert.ok(beginTurn(chat.id));
+			registerLiveAgent(chat.id, agent as never);
 
-		// The marker returned to pending — the pump's idle wake delivers it.
-		await delivery;
-		assert.equal(fired, 1, "the stranded marker rode the idle wake");
-		assert.equal(jobStore.getJob(jobId)!.status, "done");
-	});
+			const delivery = deliverJobResult(handoff);
+			await delay(1200);
+			assert.equal(handed.length, 0, "the handoff was NOT handed to the live agent");
+			assert.equal(fired.length, 0, "no wake while the prober's turn streams");
 
-	it("a probe-handoff NEVER rides a live run — it waits the turn out and wakes", async () => {
-		const chat = chatStore.createChat("Test: handoff never live");
-		trackChat(chat.id);
-		chatStore.saveMessages(chat.id, nativeToolMessages("teach me calc", "probe_done", "call-pd", { ok: true }));
-		const handoff = buildProbeHandoffSteer(chat.id);
-		const { handed, agent } = fakeAgent();
-		const fired: SteerMessage[][] = [];
-		setTurnRunner(async (_cid, input) => {
-			fired.push((input as SteerInput).steers as SteerMessage[]);
-			return 200;
+			// The prober's turn settles — now the handoff wakes the TEACHER.
+			unregisterLiveAgent(chat.id);
+			settleSteers(chat.id, []);
+			endTurn(chat.id);
+			await delivery;
+			assert.equal(fired.length, 1);
+			assert.equal(fired[0]![0]!.id, handoff.id, "the handoff rode the wake");
 		});
 
-		assert.ok(beginTurn(chat.id));
-		registerLiveAgent(chat.id, agent as never);
+		it("registerLiveAgent immediately steers pending markers into the NEW run (the parked-behind-quiz path)", async () => {
+			const { chatId, jobId, steer } = setup();
+			const { handed, agent } = fakeAgent();
+			let fired = 0;
+			setTurnRunner(async () => {
+				fired++;
+				return 200;
+			});
 
-		const delivery = deliverJobResult(handoff);
-		await delay(1200);
-		assert.equal(handed.length, 0, "the handoff was NOT handed to the live agent");
-		assert.equal(fired.length, 0, "no wake while the prober's turn streams");
+			// A dangling question has the pump parked in waitForIdle: the
+			// marker is pending but no live run exists to take it.
+			chatStore.saveMessages(chatId, [
+				...nativeToolMessages("teach me", "probe_done", "call-q", { ok: true }),
+				{
+					id: "a-q",
+					role: "assistant",
+					content: [{ type: "toolCall", id: "quiz-call", name: "quiz", arguments: { question: "q", choices: ["a", "b"] } as never }],
+					api: "openai-completions",
+					provider: "openrouter",
+					model: "test",
+					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					stopReason: "toolUse",
+					timestamp: 1,
+				} as never,
+			]);
+			const delivery = deliverJobResult(steer);
+			await delay(300); // let the pump park behind the dangling question
+			assert.equal(handed.length, 0, "nothing to hand to — no live agent");
 
-		// The prober's turn settles — now the handoff wakes the TEACHER.
-		unregisterLiveAgent(chat.id);
-		settleSteers(chat.id, []);
-		endTurn(chat.id);
-		await delivery;
-		assert.equal(fired.length, 1);
-		assert.equal(fired[0]![0]!.id, handoff.id, "the handoff rode the wake");
-	});
+			// The learner answers: the handler registers the answer run's agent
+			// BEFORE runPiTurn, so the marker is steered into it synchronously —
+			// it rides the run's START steering poll (first LLM call).
+			assert.ok(beginTurn(chatId));
+			registerLiveAgent(chatId, agent as never);
+			assert.equal(handed.length, 1, "registration itself steered the marker in");
+			assert.equal(handed[0]!.id, steer.id);
 
-	it("registerLiveAgent immediately steers pending markers into the NEW run (the parked-behind-quiz path)", async () => {
-		const { chatId, jobId, steer } = setup();
-		const { handed, agent } = fakeAgent();
-		let fired = 0;
-		setTurnRunner(async () => {
-			fired++;
-			return 200;
+			// The answer run persisted the marker — the parked pump's wake
+			// re-check resolves it without ever firing a turn.
+			unregisterLiveAgent(chatId);
+			settleSteers(chatId, [steer as never]);
+			endTurn(chatId);
+			await delivery;
+			assert.equal(fired, 0, "the parked wake never fired — the run delivered");
+			assert.equal(jobStore.getJob(jobId)!.status, "done");
 		});
 
-		// A dangling question has the pump parked in waitForIdle: the
-		// marker is pending but no live run exists to take it.
-		chatStore.saveMessages(chatId, [
-			...nativeToolMessages("teach me", "probe_done", "call-q", { ok: true }),
-			{
-				id: "a-q",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "quiz-call", name: "quiz", arguments: { question: "q", choices: ["a", "b"] } as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "toolUse",
-				timestamp: 1,
-			} as never,
-		]);
-		const delivery = deliverJobResult(steer);
-		await delay(300); // let the pump park behind the dangling question
-		assert.equal(handed.length, 0, "nothing to hand to — no live agent");
-
-		// The learner answers: the handler registers the answer run's agent
-		// BEFORE runPiTurn, so the marker is steered into it synchronously —
-		// it rides the run's START steering poll (first LLM call).
-		assert.ok(beginTurn(chatId));
-		registerLiveAgent(chatId, agent as never);
-		assert.equal(handed.length, 1, "registration itself steered the marker in");
-		assert.equal(handed[0]!.id, steer.id);
-
-		// The answer run persisted the marker — the parked pump's wake
-		// re-check resolves it without ever firing a turn.
-		unregisterLiveAgent(chatId);
-		settleSteers(chatId, [steer as never]);
-		endTurn(chatId);
-		await delivery;
-		assert.equal(fired, 0, "the parked wake never fired — the run delivered");
-		assert.equal(jobStore.getJob(jobId)!.status, "done");
-	});
-
-	it("only a durable marker acknowledges delivery, independently of worker completion", () => {
-		const { chatId, jobId, steer } = setup();
-		assert.equal(jobStore.getJob(jobId)!.status, "done");
-		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
-		chatStore.saveMessages(chatId, [...chatStore.getChat(chatId)!.messages, steer]);
-		noteSteersDurable(chatId, [steer]);
-		noteSteersDurable(chatId, [steer]);
-		assert.equal(jobStore.getJob(jobId)!.delivery?.status, "delivered");
-		assert.equal(jobStore.getJob(jobId)!.activity, "finished");
-	});
-
-	it("the idle wake carries EVERY pending marker in ONE turn", async () => {
-		const { chatId, steer } = setup();
-		const job2 = jobStore.createJob({ kind: "research", chatId, toolCallId: "call-2" });
-		trackJob(job2.id);
-		const result: ResearchResult = { brief: "Second result.", sources: [] };
-		jobStore.updateJob(job2.id, { result });
-		const steer2 = buildSubagentSteer(job2, result);
-
-		const fired: SteerMessage[][] = [];
-		setTurnRunner(async (_cid, input) => {
-			fired.push((input as SteerInput).steers as SteerMessage[]);
-			return 200;
+		it("only a durable marker acknowledges delivery, independently of worker completion", () => {
+			const { chatId, jobId, steer } = setup();
+			assert.equal(jobStore.getJob(jobId)!.status, "done");
+			assert.equal(jobStore.getJob(jobId)!.delivery?.status, "pending");
+			chatStore.saveMessages(chatId, [...chatStore.getChat(chatId)!.messages, steer]);
+			noteSteersDurable(chatId, [steer]);
+			noteSteersDurable(chatId, [steer]);
+			assert.equal(jobStore.getJob(jobId)!.delivery?.status, "delivered");
+			assert.equal(jobStore.getJob(jobId)!.activity, "finished");
 		});
 
-		await Promise.all([deliverJobResult(steer), deliverJobResult(steer2)]);
-		assert.equal(fired.length, 1, "one wake for the whole queue");
-		assert.equal(fired[0]!.length, 2, "both markers ride the same turn");
-		const ids = fired[0]!.map((s) => s.id).sort();
-		assert.deepEqual(ids, [steer.id, steer2.id].sort());
-	});
-});
+		it("the idle wake carries EVERY pending marker in ONE turn", async () => {
+			const { chatId, steer } = setup();
+			const job2 = jobStore.createJob({ kind: "research", chatId, toolCallId: "call-2" });
+			trackJob(job2.id);
+			const result: ResearchResult = { brief: "Second result.", sources: [] };
+			jobStore.updateJob(job2.id, { result });
+			const steer2 = buildSubagentSteer(job2, result);
 
+			const fired: SteerMessage[][] = [];
+			setTurnRunner(async (_cid, input) => {
+				fired.push((input as SteerInput).steers as SteerMessage[]);
+				return 200;
+			});
+
+			await Promise.all([deliverJobResult(steer), deliverJobResult(steer2)]);
+			assert.equal(fired.length, 1, "one wake for the whole queue");
+			assert.equal(fired[0]!.length, 2, "both markers ride the same turn");
+			const ids = fired[0]!.map((s) => s.id).sort();
+			assert.deepEqual(ids, [steer.id, steer2.id].sort());
+		});
+	});
 
 	it("a failed start stays pending without changing the worker outcome", async () => {
 		const { chatId, jobId, steer } = setup();
 		let attempts = 0;
-		setTurnRunner(async () => { attempts++; return 500; });
+		setTurnRunner(async () => {
+			attempts++;
+			return 500;
+		});
 		const delivery = deliverJobResult(steer);
 		await waitFor(() => attempts === 1, 8000, "failed start attempted");
 		await delay(1000);
@@ -1336,7 +1392,10 @@ describe("Wave C: live steering handoff + settlement reconciliation", () => {
 		const handed: SteerMessage[] = [];
 		assert.ok(beginTurn(chatId));
 		registerLiveAgent(chatId, { steer: (m: SteerMessage) => handed.push(m) } as never);
-		assert.deepEqual(handed.map((m) => m.id), [steer.id]);
+		assert.deepEqual(
+			handed.map((m) => m.id),
+			[steer.id],
+		);
 		unregisterLiveAgent(chatId);
 		settleSteers(chatId, [steer]);
 		endTurn(chatId);
@@ -1354,34 +1413,41 @@ describe("persistTurn (native history, Wave B)", () => {
 	it("stamps EMPTY ids (pi minted no id) at the canonical write and preserves existing ones", () => {
 		const chat = chatStore.createChat("Test: persist stamps ids");
 		trackChat(chat.id);
-		const stamped = persistTurn(chatStore, chat.id, 0, [
-			{ id: "", role: "user", content: "wake turn", timestamp: 1 } as never,
-			{
-				id: "msg_kept",
-				role: "assistant",
-				content: [{ type: "text", text: "hi" }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "stop",
-				timestamp: 1,
-			} as never,
-		], false);
+		const stamped = persistTurn(
+			chatStore,
+			chat.id,
+			0,
+			[
+				{ id: "", role: "user", content: "wake turn", timestamp: 1 } as never,
+				{
+					id: "msg_kept",
+					role: "assistant",
+					content: [{ type: "text", text: "hi" }],
+					api: "openai-completions",
+					provider: "openrouter",
+					model: "test",
+					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					stopReason: "stop",
+					timestamp: 1,
+				} as never,
+			],
+			false,
+		);
 		assert.notEqual(stamped[0]!.id, "", "empty id replaced");
 		assert.match(stamped[0]!.id, /^msg_/);
 		assert.equal(stamped[1]!.id, "msg_kept", "server-authored id untouched");
 		const record = chatStore.getChat(chat.id)!;
 		assert.equal(record.messages.length, 2, "both messages persisted");
-		assert.ok(record.messages.every((m) => m.id && m.id.length > 0), "no empty ids survive persist");
+		assert.ok(
+			record.messages.every((m) => m.id && m.id.length > 0),
+			"no empty ids survive persist",
+		);
 	});
 
 	it("baseCount slices the turn's own messages (the agent's state is append-only across turns)", () => {
 		const chat = chatStore.createChat("Test: persist slices the turn tail");
 		trackChat(chat.id);
-		chatStore.saveMessages(chat.id, [
-			{ id: "base_1", role: "user", content: "first", timestamp: 1 } as never,
-		]);
+		chatStore.saveMessages(chat.id, [{ id: "base_1", role: "user", content: "first", timestamp: 1 } as never]);
 		// The agent's state at onFinish: the base record + the turn's OWN new
 		// messages (Wave B: onFinish receives the full native history — the
 		// slice keeps persist append-only).
@@ -1409,41 +1475,47 @@ describe("persistTurn (native history, Wave B)", () => {
 	it("drops clean question placeholders, keeps errored ones (fork 1: the record ends at the unanswered call)", () => {
 		const chat = chatStore.createChat("Test: persist placeholder filtering");
 		trackChat(chat.id);
-		const stamped = persistTurn(chatStore, chat.id, 0, [
-			{
-				id: "",
-				role: "assistant",
-				content: [{ type: "toolCall", id: "q1", name: "quiz", arguments: { question: "q?" } as never }],
-				api: "openai-completions",
-				provider: "openrouter",
-				model: "test",
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "toolUse",
-				timestamp: 1,
-			} as never,
-			// The loop's synthetic "question posed" result — never a fact.
-			{
-				id: "",
-				role: "toolResult",
-				toolCallId: "q1",
-				toolName: "quiz",
-				content: [{ type: "text", text: "question posed" }],
-				details: "question posed",
-				isError: false,
-				timestamp: 1,
-			} as never,
-			// An ERRORED authoring call DOES persist — the model's retry context.
-			{
-				id: "",
-				role: "toolResult",
-				toolCallId: "q1",
-				toolName: "quiz",
-				content: [{ type: "text", text: "bad options" }],
-				details: "bad options",
-				isError: true,
-				timestamp: 1,
-			} as never,
-		], false);
+		const stamped = persistTurn(
+			chatStore,
+			chat.id,
+			0,
+			[
+				{
+					id: "",
+					role: "assistant",
+					content: [{ type: "toolCall", id: "q1", name: "quiz", arguments: { question: "q?" } as never }],
+					api: "openai-completions",
+					provider: "openrouter",
+					model: "test",
+					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					stopReason: "toolUse",
+					timestamp: 1,
+				} as never,
+				// The loop's synthetic "question posed" result — never a fact.
+				{
+					id: "",
+					role: "toolResult",
+					toolCallId: "q1",
+					toolName: "quiz",
+					content: [{ type: "text", text: "question posed" }],
+					details: "question posed",
+					isError: false,
+					timestamp: 1,
+				} as never,
+				// An ERRORED authoring call DOES persist — the model's retry context.
+				{
+					id: "",
+					role: "toolResult",
+					toolCallId: "q1",
+					toolName: "quiz",
+					content: [{ type: "text", text: "bad options" }],
+					details: "bad options",
+					isError: true,
+					timestamp: 1,
+				} as never,
+			],
+			false,
+		);
 		assert.equal(stamped.length, 2, "the clean placeholder is filtered, the errored result stays");
 		const record = chatStore.getChat(chat.id)!;
 		assert.equal(record.messages.length, 2);
@@ -1461,7 +1533,10 @@ describe("prompt composition", () => {
 		// every numeric fragment DOES compose, verbatim, after the base prompt
 		const base = fs.readFileSync("src/agent/system-prompt.md", "utf-8").trim();
 		assert.ok(instructions.startsWith(base), "base prompt first");
-		for (const f of fs.readdirSync("src/agent/prompts").filter((f) => /^\d+-[\w.-]+\.md$/.test(f)).sort()) {
+		for (const f of fs
+			.readdirSync("src/agent/prompts")
+			.filter((f) => /^\d+-[\w.-]+\.md$/.test(f))
+			.sort()) {
 			const body = fs.readFileSync(`src/agent/prompts/${f}`, "utf-8").trim();
 			assert.ok(instructions.includes(body), `fragment ${f} must compose verbatim`);
 		}
@@ -1607,7 +1682,7 @@ describe("abort (src/server/jobs.ts abortJob)", () => {
 		return { chatId: chat.id, jobId: job.id };
 	}
 
-	it("kills the running loop: error \"Aborted by learner\" immediately, loop unwinds silently, teacher gets the abort steer", async () => {
+	it('kills the running loop: error "Aborted by learner" immediately, loop unwinds silently, teacher gets the abort steer', async () => {
 		const { jobId } = newChatWithResearchJob("abort running job", "call-abort1");
 		const fired: SteerMessage[] = [];
 		setTurnRunner(async (_cid, input) => {
@@ -1662,7 +1737,7 @@ describe("abort (src/server/jobs.ts abortJob)", () => {
 			await settled;
 			const job = jobStore.getJob(jobId)!;
 			assert.equal(job.status, "error");
-		assert.equal(job.error, "Aborted by learner");
+			assert.equal(job.error, "Aborted by learner");
 			assert.equal(job.usage!.steps, 1, "usage-so-far persisted by the runner's finally");
 			// model slots wave: the stamp is the ENGINE's actual model,
 			// provider-qualified — the scripted faux engine here.
@@ -1832,10 +1907,7 @@ describe("BYOK job refusal (no factory floor)", () => {
 		assert.match(done.error ?? "", /No model configured/);
 		assert.match(done.error ?? "", /missing: cheap/);
 		assert.equal(delivery.steers.length, 1, "the refusal STEERED — the teacher is not stranded");
-		assert.ok(
-			delivery.steers[0]!.content.includes("Research failed: No model configured"),
-			"the steer carries the kind's failure shape",
-		);
+		assert.ok(delivery.steers[0]!.content.includes("Research failed: No model configured"), "the steer carries the kind's failure shape");
 		const result = done.result as ResearchResult;
 		assert.equal(result.sources.length, 0, "the failure result matches the research convention");
 	});

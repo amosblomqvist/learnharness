@@ -126,12 +126,12 @@ does not destroy Settings.
 
 ## Surface families
 
-| Family | Examples | Behavior |
-| --- | --- | --- |
-| Modal dialogs | Settings, setup, confirmations, provider connections, plugin dialogs, keyboard cheat sheet | Modal focus/accessibility/scroll isolation and domain-specific close guards. |
-| Anchored menus/popups | Model/thinking/provider/font/language menus, context menus, plugin menus, graph/statistics panels | Owner-scoped interaction with each popup's geometry, search/arrows, outside-pointer, scroll-close and focus-return rules. |
-| Content-area views | Chains browser, expanded diagrams/figures, expanded full plan | Main-content bounds with sidebar interaction, not viewport-modal isolation. |
-| Inline/noninteractive UI | Activity disclosures, notifications/update banners, drag previews | No modal interaction layer. |
+| Family                   | Examples                                                                                          | Behavior                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Modal dialogs            | Settings, setup, confirmations, provider connections, plugin dialogs, keyboard cheat sheet        | Modal focus/accessibility/scroll isolation and domain-specific close guards.                                              |
+| Anchored menus/popups    | Model/thinking/provider/font/language menus, context menus, plugin menus, graph/statistics panels | Owner-scoped interaction with each popup's geometry, search/arrows, outside-pointer, scroll-close and focus-return rules. |
+| Content-area views       | Chains browser, expanded diagrams/figures, expanded full plan                                     | Main-content bounds with sidebar interaction, not viewport-modal isolation.                                               |
+| Inline/noninteractive UI | Activity disclosures, notifications/update banners, drag previews                                 | No modal interaction layer.                                                                                               |
 
 ### Plugin menu repeated-anchor toggle
 

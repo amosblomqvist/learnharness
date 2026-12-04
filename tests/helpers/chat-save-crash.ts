@@ -17,9 +17,11 @@ if (mode === "create") {
 	};
 	chatStore.saveMessages(id, [{ role: "user", content: "second", timestamp: 2 }] as never);
 } else {
-	console.log(JSON.stringify({
-		chat: chatStore.getChat(id),
-		listed: chatStore.listChats().map((c) => c.id),
-		files: fs.readdirSync(PATHS.chats),
-	}));
+	console.log(
+		JSON.stringify({
+			chat: chatStore.getChat(id),
+			listed: chatStore.listChats().map((c) => c.id),
+			files: fs.readdirSync(PATHS.chats),
+		}),
+	);
 }

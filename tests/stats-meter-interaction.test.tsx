@@ -5,30 +5,64 @@ import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { StatsBar as StatsBarBase } from "../components/stats-bar.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
-function StatsBar(props: React.ComponentProps<typeof StatsBarBase>) { return <InteractionLayersProvider><StatsBarBase {...props} /></InteractionLayersProvider>; }
+function StatsBar(props: React.ComponentProps<typeof StatsBarBase>) {
+	return (
+		<InteractionLayersProvider>
+			<StatsBarBase {...props} />
+		</InteractionLayersProvider>
+	);
+}
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import type { ModelCatalogResponse, TurnUsage } from "../src/core/index.ts";
 
 (globalThis as Record<string, unknown>).React = React;
 const dom = parseHTML("<html><body></body></html>");
-Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true });
+Object.assign(globalThis, {
+	window: dom.window,
+	document: dom.document,
+	Element: dom.window.Element,
+	HTMLElement: dom.window.HTMLElement,
+	CustomEvent: dom.window.CustomEvent,
+	IS_REACT_ACT_ENVIRONMENT: true,
+});
 
 test("meter keeps its measured numerator across selected-model/catalog changes, and renders post-compaction unknown", async () => {
 	const originalFetch = globalThis.fetch;
 	let selected = "a";
 	const catalog: ModelCatalogResponse = {
-		models: ["a", "b"].map((id, i) => ({ id, provider: "fixture", name: id, input: ["text"], reasoning: false, supportedLevels: ["off"], maxTokens: 1000, contextWindow: 100_000 * (i + 1), cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } })),
-		providers: [], defaults: null, slots: { strong: null, cheap: null, vision: null }, rolePins: {} as ModelCatalogResponse["rolePins"],
+		models: ["a", "b"].map((id, i) => ({
+			id,
+			provider: "fixture",
+			name: id,
+			input: ["text"],
+			reasoning: false,
+			supportedLevels: ["off"],
+			maxTokens: 1000,
+			contextWindow: 100_000 * (i + 1),
+			cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 },
+		})),
+		providers: [],
+		defaults: null,
+		slots: { strong: null, cheap: null, vision: null },
+		rolePins: {} as ModelCatalogResponse["rolePins"],
 	};
 	globalThis.fetch = async (input) => {
 		if (input === "/api/models") return Response.json(catalog);
 		if (input === "/api/settings") return Response.json({ settings: { models: {} } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: { model: { provider: "fixture", id: selected }, thinkingLevel: "off" } });
+		if (input === "/api/chats/fixture")
+			return Response.json({ settings: { model: { provider: "fixture", id: selected }, thinkingLevel: "off" } });
 		throw new Error(`unexpected fixture request ${String(input)}`);
 	};
-	const host = document.createElement("div"); document.body.append(host);
+	const host = document.createElement("div");
+	document.body.append(host);
 	const root = createRoot(host);
-	const turn: TurnUsage = { id: "summary", messageId: "marker", at: "fixture", model: "fixture:a", steps: [{ inputTokens: 4300, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }] };
+	const turn: TurnUsage = {
+		id: "summary",
+		messageId: "marker",
+		at: "fixture",
+		model: "fixture:a",
+		steps: [{ inputTokens: 4300, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }],
+	};
 	const pricing = { cost: 0.003, unpriced: 0, turnCosts: { summary: 0.003 } };
 	try {
 		await act(async () => root.render(<StatsBar chatId="fixture" turns={[turn]} contextTokens={83_000} pricing={pricing} />));
@@ -43,6 +77,8 @@ test("meter keeps its measured numerator across selected-model/catalog changes, 
 		await act(async () => root.render(<StatsBar chatId="fixture" turns={[turn]} contextTokens={72_000} pricing={pricing} />));
 		assert.equal(context(), "72k / 200k");
 	} finally {
-		await act(async () => root.unmount()); host.remove(); globalThis.fetch = originalFetch;
+		await act(async () => root.unmount());
+		host.remove();
+		globalThis.fetch = originalFetch;
 	}
 });

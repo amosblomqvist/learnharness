@@ -3,7 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type AssistantMessage, type JsonObject } from "@earendil-works/pi-ai";
+import {
+	createFauxCore,
+	fauxAssistantMessage,
+	fauxToolCall,
+	type FauxResponseStep,
+	type AssistantMessage,
+	type JsonObject,
+} from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
 import type { PiEngine } from "../src/agent/models.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -22,24 +29,56 @@ const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { SessionModel } = await import("../components/session-core.ts");
-const { pendingQuestionOf, danglingQuestionOf, hasUnresolvedQuestion, malformedQuestionsOf, newUserMessage, newAnswerResult, needsContinuation, nativeInputCause } = await import("../src/core/native-messages.ts");
+const {
+	pendingQuestionOf,
+	danglingQuestionOf,
+	hasUnresolvedQuestion,
+	malformedQuestionsOf,
+	newUserMessage,
+	newAnswerResult,
+	needsContinuation,
+	nativeInputCause,
+} = await import("../src/core/native-messages.ts");
 const { findPendingToolCall } = await import("../src/core/pending.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { parseQuestionInput } = await import("../src/core/tool-parts.ts");
 const { inputAppends, parseChatInput, questionRecoveryAppends, endsInFailedTurn } = await import("../src/core/input-events.ts");
 
-const valid = { type: "check", nodeId: "fixture", question: "Which is even?", options: [{ label: "2", value: "a" }, { label: "3", value: "b" }], correctAnswer: "a", explanation: "2 is divisible by 2." };
+const valid = {
+	type: "check",
+	nodeId: "fixture",
+	question: "Which is even?",
+	options: [
+		{ label: "2", value: "a" },
+		{ label: "3", value: "b" },
+	],
+	correctAnswer: "a",
+	explanation: "2 is divisible by 2.",
+};
 const partial = { type: "check", nodeId: "fixture", question: "What follows from $\\frac" };
-function assistant(input: unknown = partial, stopReason = "toolUse", id = "fixture-assistant", callId = "bad", tool = "quiz"): AssistantMessage & { id: string } {
-	return { ...fauxAssistantMessage([fauxToolCall(tool, input as JsonObject, { id: callId })], { stopReason: stopReason as AssistantMessage["stopReason"] }), id };
+function assistant(
+	input: unknown = partial,
+	stopReason = "toolUse",
+	id = "fixture-assistant",
+	callId = "bad",
+	tool = "quiz",
+): AssistantMessage & { id: string } {
+	return {
+		...fauxAssistantMessage([fauxToolCall(tool, input as JsonObject, { id: callId })], {
+			stopReason: stopReason as AssistantMessage["stopReason"],
+		}),
+		id,
+	};
 }
 function scripted(steps: FauxResponseStep[]) {
 	const histories: unknown[] = [];
 	const faux = createFauxCore({});
-	faux.setResponses(steps.map(step => (context, options, state, model) => {
-		histories.push(structuredClone(context.messages));
-		return typeof step === "function" ? step(context, options, state, model) : step;
-	}));
+	faux.setResponses(
+		steps.map((step) => (context, options, state, model) => {
+			histories.push(structuredClone(context.messages));
+			return typeof step === "function" ? step(context, options, state, model) : step;
+		}),
+	);
 	return { engine: { model: faux.getModel(), streamFn: faux.streamSimple } as PiEngine, histories };
 }
 const replacement = () => fauxAssistantMessage([fauxToolCall("quiz", valid, { id: "replacement" })], { stopReason: "toolUse" });
@@ -51,44 +90,66 @@ function configured(messages: LhMessage[] = []) {
 	return chat.id;
 }
 function request(chatId: string, input: unknown) {
-	return new Request("http://test/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chatId, input }) });
-}
-async function turn(chatId: string, input: unknown, engine: PiEngine) {
-	const response = await handleChatRequest(request(chatId, input), opts => createTeacherAgent(undefined, { ...opts, engine }));
-	if (response.ok) { const handle = runningTurn(chatId); if (handle) await new Response(handle.subscribe()).text(); }
-	return response;
-}
-const recover = (messageId = "fixture-assistant", contentIndex = 0, toolCallId = "bad"): Extract<ChatInput, { type: "retry-question" }> => ({ type: "retry-question", messageId, contentIndex, toolCallId });
-
-for (const stopReason of ["error", "aborted"]) for (const input of [partial, valid]) {
-	test(`${stopReason} generation never owns a question, even with ${input === valid ? "valid-looking" : "partial"} arguments`, async () => {
-		const { engine } = scripted([() => ({ ...assistant(input, stopReason), errorMessage: "Offline interrupted response" })]);
-		const id = configured();
-		assert.equal((await turn(id, { type: "text", text: "offline fixture" }, engine)).status, 200);
-		const messages = chatStore.getChat(id)!.messages;
-		assert.equal(messages.filter(m => m.role === "toolResult").length, 0);
-		assert.equal(pendingQuestionOf(messages), null);
-		assert.equal(findPendingToolCall(projectView(messages), pendingQuestionOf(messages)), null);
-		assert.equal(danglingQuestionOf(messages), null);
-		assert.equal(malformedQuestionsOf(messages).length, 0, "existing failure Retry/new-message path owns recovery");
-		assert.ok(hasUnresolvedQuestion(messages), "unblocking the composer must not authorize a background wake");
-		assert.equal(needsContinuation(messages), false);
-		assert.equal(endsInFailedTurn(messages), stopReason === "error");
-		assert.throws(() => inputAppends({ messages }, { type: "answer", toolCallId: "bad", answer: {} as never }));
+	return new Request("http://test/api/chat", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ chatId, input }),
 	});
 }
+async function turn(chatId: string, input: unknown, engine: PiEngine) {
+	const response = await handleChatRequest(request(chatId, input), (opts) => createTeacherAgent(undefined, { ...opts, engine }));
+	if (response.ok) {
+		const handle = runningTurn(chatId);
+		if (handle) await new Response(handle.subscribe()).text();
+	}
+	return response;
+}
+const recover = (
+	messageId = "fixture-assistant",
+	contentIndex = 0,
+	toolCallId = "bad",
+): Extract<ChatInput, { type: "retry-question" }> => ({ type: "retry-question", messageId, contentIndex, toolCallId });
+
+for (const stopReason of ["error", "aborted"])
+	for (const input of [partial, valid]) {
+		test(`${stopReason} generation never owns a question, even with ${input === valid ? "valid-looking" : "partial"} arguments`, async () => {
+			const { engine } = scripted([() => ({ ...assistant(input, stopReason), errorMessage: "Offline interrupted response" })]);
+			const id = configured();
+			assert.equal((await turn(id, { type: "text", text: "offline fixture" }, engine)).status, 200);
+			const messages = chatStore.getChat(id)!.messages;
+			assert.equal(messages.filter((m) => m.role === "toolResult").length, 0);
+			assert.equal(pendingQuestionOf(messages), null);
+			assert.equal(findPendingToolCall(projectView(messages), pendingQuestionOf(messages)), null);
+			assert.equal(danglingQuestionOf(messages), null);
+			assert.equal(malformedQuestionsOf(messages).length, 0, "existing failure Retry/new-message path owns recovery");
+			assert.ok(hasUnresolvedQuestion(messages), "unblocking the composer must not authorize a background wake");
+			assert.equal(needsContinuation(messages), false);
+			assert.equal(endsInFailedTurn(messages), stopReason === "error");
+			assert.throws(() => inputAppends({ messages }, { type: "answer", toolCallId: "bad", answer: {} as never }));
+		});
+	}
 
 test("actual compatible adapter EOF → loop → settlement retains failure but never mounts a question", async () => {
 	const faux = createFauxCore({});
 	let requests = 0;
 	const model = { ...faux.getModel(), api: "openai-completions" as const, provider: "offline", baseUrl: "https://offline.invalid/v1" };
-	const engine: PiEngine = { model, streamFn: (m, context, options) => streamSimple(m as typeof model, context, {
-		...options, apiKey: "offline-dummy", maxRetries: 0,
-		fetch: async input => {
-			assert.match(String(input), /^https:\/\/offline\.invalid\//); requests++;
-			return new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "bad", type: "function", function: { name: "quiz", arguments: '{"question":"unfinished' } }] }, finish_reason: null }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
-		},
-	}) };
+	const engine: PiEngine = {
+		model,
+		streamFn: (m, context, options) =>
+			streamSimple(m as typeof model, context, {
+				...options,
+				apiKey: "offline-dummy",
+				maxRetries: 0,
+				fetch: async (input) => {
+					assert.match(String(input), /^https:\/\/offline\.invalid\//);
+					requests++;
+					return new Response(
+						`data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "bad", type: "function", function: { name: "quiz", arguments: '{"question":"unfinished' } }] }, finish_reason: null }] })}\n\ndata: [DONE]\n\n`,
+						{ headers: { "content-type": "text/event-stream" } },
+					);
+				},
+			}),
+	};
 	const id = configured();
 	await turn(id, { type: "text", text: "offline fixture" }, engine);
 	const messages = chatStore.getChat(id)!.messages;
@@ -101,9 +162,12 @@ test("actual compatible adapter EOF → loop → settlement retains failure but 
 
 for (const tool of ["quiz", "probe", "ask_user_question", "explain", "recall"]) {
 	test(`${tool}: accepted boundary normalization remains displayable without changing the record`, async () => {
-		const raw = tool === "ask_user_question" ? { question: "Goal?", options: JSON.stringify(valid.options) }
-			: tool === "explain" || tool === "recall" ? { type: '\"check\"', nodeId: "fixture", question: "Explain parity", correctAnswer: "Even numbers are divisible by two." }
-			: { ...valid, options: JSON.stringify(valid.options) };
+		const raw =
+			tool === "ask_user_question"
+				? { question: "Goal?", options: JSON.stringify(valid.options) }
+				: tool === "explain" || tool === "recall"
+					? { type: '\"check\"', nodeId: "fixture", question: "Explain parity", correctAnswer: "Even numbers are divisible by two." }
+					: { ...valid, options: JSON.stringify(valid.options) };
 		assert.ok(parseQuestionInput(tool, raw));
 		if (tool !== "ask_user_question" && tool !== "quiz") return; // production registries covered by existing question-tool tests
 		const before = structuredClone(raw);
@@ -135,7 +199,20 @@ for (const stopReason of ["toolUse", "length"]) {
 test("manual recovery preserves history and successful sibling tools, sends errors instead of learner answers", async () => {
 	const bad = assistant();
 	if (bad.role === "assistant") bad.content.push(fauxToolCall("save_note", {}, { id: "note" }));
-	const before: LhMessage[] = [newUserMessage("fixture"), bad, { id: "note-result", role: "toolResult", toolCallId: "note", toolName: "save_note", content: [{ type: "text", text: "Already saved" }], details: { saved: true }, isError: false, timestamp: 1 }];
+	const before: LhMessage[] = [
+		newUserMessage("fixture"),
+		bad,
+		{
+			id: "note-result",
+			role: "toolResult",
+			toolCallId: "note",
+			toolName: "save_note",
+			content: [{ type: "text", text: "Already saved" }],
+			details: { saved: true },
+			isError: false,
+			timestamp: 1,
+		},
+	];
 	const id = configured(before);
 	const { engine, histories } = scripted([replacement]);
 	assert.equal(pendingQuestionOf(before), null);
@@ -158,7 +235,8 @@ test("manual recovery preserves history and successful sibling tools, sends erro
 
 test("malformed siblings share one recovery turn; valid siblings must be answered first", async () => {
 	const bad = assistant();
-	if (bad.role === "assistant") bad.content.push(fauxToolCall("quiz", valid, { id: "valid-sibling" }), fauxToolCall("quiz", partial, { id: "bad-sibling" }));
+	if (bad.role === "assistant")
+		bad.content.push(fauxToolCall("quiz", valid, { id: "valid-sibling" }), fauxToolCall("quiz", partial, { id: "bad-sibling" }));
 	const before = [newUserMessage("fixture"), bad];
 	const id = configured(before);
 	const { engine, histories } = scripted([replacement]);
@@ -166,12 +244,15 @@ test("malformed siblings share one recovery turn; valid siblings must be answere
 	assert.equal((await turn(id, recover(), engine)).status, 400);
 	assert.equal(histories.length, 0);
 	assert.deepEqual(chatStore.getChat(id)!.messages, before);
-	assert.equal((await turn(id, { type: "answer", toolCallId: "valid-sibling", answer: { kind: "quiz", answers: [], dontKnow: true } }, engine)).status, 200);
+	assert.equal(
+		(await turn(id, { type: "answer", toolCallId: "valid-sibling", answer: { kind: "quiz", answers: [], dontKnow: true } }, engine)).status,
+		200,
+	);
 	assert.equal(histories.length, 0, "answering a valid sibling must not implicitly retry a malformed sibling");
 	assert.equal((await turn(id, recover(), engine)).status, 200);
 	assert.equal(histories.length, 1);
 	const saved = chatStore.getChat(id)!.messages;
-	assert.equal(saved.filter(m => m.role === "toolResult" && m.isError).length, 2);
+	assert.equal(saved.filter((m) => m.role === "toolResult" && m.isError).length, 2);
 	assert.equal(pendingQuestionOf(saved)?.toolCallId, "replacement");
 });
 
@@ -184,10 +265,14 @@ test("interrupted recovery write-ahead stays paused on reopen until explicit inp
 	chatStore.saveMessages(id, checkpoint);
 	const reopened = chatStore.getChat(id)!.messages;
 	let posts = 0;
-	const model = new SessionModel({ chatId: id, initialMessages: reopened, fetch: async () => {
-		posts++;
-		return new Response("Unexpected automatic request", { status: 500 });
-	} });
+	const model = new SessionModel({
+		chatId: id,
+		initialMessages: reopened,
+		fetch: async () => {
+			posts++;
+			return new Response("Unexpected automatic request", { status: 500 });
+		},
+	});
 	await model.continueIfOwed(reopened);
 	assert.equal(posts, 0, "the original click did not authorize a restart on reopen");
 	assert.equal(needsContinuation(reopened), false);
@@ -201,7 +286,13 @@ test("interrupted recovery write-ahead stays paused on reopen until explicit inp
 });
 
 test("ordinary answer and validation/length error result batches still owe continuation", () => {
-	const answer = newAnswerResult("bad", "quiz", { kind: "quiz", questionText: valid.question, dontKnow: true, answers: [], answeredAt: "fixture" });
+	const answer = newAnswerResult("bad", "quiz", {
+		kind: "quiz",
+		questionText: valid.question,
+		dontKnow: true,
+		answers: [],
+		answeredAt: "fixture",
+	});
 	assert.equal(needsContinuation([assistant(valid), answer]), true);
 	for (const stopReason of ["toolUse", "length"]) {
 		const owner = assistant(valid, stopReason);
@@ -231,7 +322,14 @@ test("reload offers recovery without generating; ordinary composer input also wo
 	const before = [newUserMessage("fixture"), assistant()];
 	const id = configured(before);
 	let posts = 0;
-	const model = new SessionModel({ chatId: id, initialMessages: before, fetch: async () => { posts++; throw new Error("Unexpected automatic request"); } });
+	const model = new SessionModel({
+		chatId: id,
+		initialMessages: before,
+		fetch: async () => {
+			posts++;
+			throw new Error("Unexpected automatic request");
+		},
+	});
 	await model.continueIfOwed(before);
 	assert.equal(posts, 0);
 	assert.equal(pendingQuestionOf(model.getState().nativeMessages), null);

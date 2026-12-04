@@ -37,16 +37,25 @@ export function highlightRange(name: "lh-citation" | "lh-citation-comment", rang
 	injectStyles();
 	const HighlightCtor = (globalThis as unknown as { Highlight: new (...ranges: Range[]) => unknown }).Highlight;
 	highlights.set(name, new HighlightCtor(range));
-	return () => { highlights.delete(name); };
+	return () => {
+		highlights.delete(name);
+	};
 }
 
 // ─── Go to source ────────────────────────────────────────────────────────────
 
-
 export type RevealPlan = "navigate" | "highlight" | "message" | "missing";
 
-export function revealPlan({ citationChatId, currentChatId, rangeFound, messageFound }: {
-	citationChatId: string; currentChatId: string; rangeFound: boolean; messageFound: boolean;
+export function revealPlan({
+	citationChatId,
+	currentChatId,
+	rangeFound,
+	messageFound,
+}: {
+	citationChatId: string;
+	currentChatId: string;
+	rangeFound: boolean;
+	messageFound: boolean;
 }): RevealPlan {
 	if (citationChatId !== currentChatId) return "navigate";
 	if (rangeFound) return "highlight";
@@ -62,22 +71,44 @@ let stopPulse: (() => void) | null = null;
 
 /** Exactly two quick pulses, then gone (one short steady hold under reduced motion). */
 export function citationPulseSteps(reducedMotion: boolean): ReadonlyArray<readonly [on: boolean, at: number]> {
-	return reducedMotion ? [[true, 0], [false, 750]] : [[true, 0], [false, 250], [true, 500], [false, 750]];
+	return reducedMotion
+		? [
+				[true, 0],
+				[false, 750],
+			]
+		: [
+				[true, 0],
+				[false, 250],
+				[true, 500],
+				[false, 750],
+			];
 }
 function pulse(range: Range, reducedMotion: boolean): void {
 	stopPulse?.();
 	const steps = citationPulseSteps(reducedMotion);
 	let clear: () => void = () => {};
-	const timers = steps.map(([on, at]) => window.setTimeout(() => {
+	const timers = steps.map(([on, at]) =>
+		window.setTimeout(() => {
+			clear();
+			clear = on ? highlightRange("lh-citation", range) : () => {};
+		}, at),
+	);
+	stopPulse = () => {
+		timers.forEach((timer) => window.clearTimeout(timer));
 		clear();
-		clear = on ? highlightRange("lh-citation", range) : () => {};
-	}, at));
-	stopPulse = () => { timers.forEach((timer) => window.clearTimeout(timer)); clear(); stopPulse = null; };
+		stopPulse = null;
+	};
 }
 
 /** Show a citation's words: highlight the quote, else flash its message,
  *  or open the other chat at that message. */
-export function revealCitationSource({ transcript, scroll, citation, currentChatId, navigate }: {
+export function revealCitationSource({
+	transcript,
+	scroll,
+	citation,
+	currentChatId,
+	navigate,
+}: {
 	transcript: HTMLElement | null;
 	scroll: SessionScrollContext | null;
 	citation: TutorCitation;
@@ -86,7 +117,9 @@ export function revealCitationSource({ transcript, scroll, citation, currentChat
 }): RevealPlan {
 	const range = transcript && citation.chatId === currentChatId ? resolveCitationRange(transcript, citation.messageId, citation) : null;
 	const message = transcript
-		? (transcript.ownerDocument.getElementById(messageAnchorId(citation.messageId)) ?? sourceElements(transcript, citation.messageId)[0] ?? null)
+		? (transcript.ownerDocument.getElementById(messageAnchorId(citation.messageId)) ??
+			sourceElements(transcript, citation.messageId)[0] ??
+			null)
 		: null;
 	const plan = revealPlan({ citationChatId: citation.chatId, currentChatId, rangeFound: range !== null, messageFound: message !== null });
 	if (plan === "navigate") navigate(citationSourceHref(citation));

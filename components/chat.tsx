@@ -5,12 +5,26 @@ import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
-import { submissionImages, type BuiltinSubmissionCapture, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
+import {
+	submissionImages,
+	type BuiltinSubmissionCapture,
+	type PrepareBuiltinSubmission,
+	type PrepareThinkingSubmission,
+	type PreparePluginQuestionSubmission,
+	type PreparePluginProblemSubmission,
+} from "./plugin-submission-adapters";
 import { SubmittedImages } from "./submitted-images";
 import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
-import { activeProblemOccurrenceOf, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
+import {
+	activeProblemOccurrenceOf,
+	buildAnswer,
+	toClientQuestion,
+	type PluginSubmission,
+	type PluginSubmissionTarget,
+	type QuestionData,
+} from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -18,12 +32,7 @@ import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
-import {
-	Conversation,
-	ConversationContent,
-	ConversationEmptyState,
-	ConversationScrollButton,
-} from "@/components/ai-elements/conversation";
+import { Conversation, ConversationContent, ConversationEmptyState, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
@@ -77,7 +86,11 @@ import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
-import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
+import {
+	capturePluginQuestionDismissal,
+	confirmPluginQuestionDismissal,
+	type PluginQuestionDismissalTarget,
+} from "./plugin-question-dismissal";
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
@@ -106,11 +119,7 @@ import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewStat
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
-import {
-	CompactionCutDivider,
-	CompactionMomentDivider,
-	type CompactionDividerData,
-} from "@/components/compaction-divider";
+import { CompactionCutDivider, CompactionMomentDivider, type CompactionDividerData } from "@/components/compaction-divider";
 import { CoverageRing } from "@/components/extraction-coverage";
 import { Button } from "@/components/ui/button";
 import {
@@ -190,8 +199,7 @@ export function parseModelsRefusal(message: string | undefined): ModelSlotName[]
 	if (!message) return null;
 	try {
 		const body = JSON.parse(message) as { code?: unknown; missing?: unknown };
-		if (body.code === "models_not_configured" && Array.isArray(body.missing)
-			&& body.missing.every((s) => typeof s === "string")) {
+		if (body.code === "models_not_configured" && Array.isArray(body.missing) && body.missing.every((s) => typeof s === "string")) {
 			return body.missing as ModelSlotName[];
 		}
 		return null;
@@ -219,10 +227,7 @@ export function parseProviderKeyRefusal(message: string | undefined): boolean {
  * from an earlier, already-durable text send over today's unsent composer.
  * Retire that fallback synchronously, never when the async Retry settles:
  * a later ordinary send may own a new recovery draft by then. */
-export function retryFailedResponse(
-	send: (input: ChatInput) => void,
-	submittedDraft: { current: string | null },
-): void {
+export function retryFailedResponse(send: (input: ChatInput) => void, submittedDraft: { current: string | null }): void {
 	submittedDraft.current = null;
 	void send({ type: "retry" });
 }
@@ -237,10 +242,7 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
  *  scaffolding). */
 function SystemLine({ children, testId }: { children: React.ReactNode; testId?: string }) {
 	return (
-		<div
-			data-testid={testId}
-			className="flex items-center justify-center gap-1.5 py-1 text-xs text-muted-foreground"
-		>
+		<div data-testid={testId} className="flex items-center justify-center gap-1.5 py-1 text-xs text-muted-foreground">
 			{children}
 		</div>
 	);
@@ -311,20 +313,60 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
-		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
+	const {
+		canonicalMessages,
+		reconciliation,
+		reconcile,
+		pluginQuestionAvailability,
+		pluginQuestionDraft,
+		pluginProblemAvailability,
+		pluginProblemDraft,
+		dismissPluginQuestion,
+		readRecord,
+		readStats,
+		messages,
+		nativeMessages,
+		hasConfirmedConversation,
+		contextTokens,
+		send,
+		continueIfOwed,
+		steer,
+		steerQueue,
+		submitAnswer,
+		dismissQuestion,
+		dismissProblem,
+		questionDraft,
+		saveQuestionDraft,
+		status,
+		evaluating,
+		error,
+		stop,
+		clearError,
+		resumeStream,
+		setReattachSettled,
+	} = useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
 	const pathname = usePathname();
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef });
+	const surfaceTarget = usePageSurfaceBoundary({
+		active: pathname === `/chat/${encodeURIComponent(chatId)}`,
+		viewKey: chatId,
+		bodyRef: sessionFindScopeRef,
+	});
 	const { manager: pluginManager } = usePlugins();
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
-	const [submissionRunner] = useState(() => new PluginSubmissionRunner(() => submissionChanged(n => n + 1)));
+	const [submissionRunner] = useState(() => new PluginSubmissionRunner(() => submissionChanged((n) => n + 1)));
 	const [submissionModel] = useState(() => new SubmissionModelEpoch());
 	const submissionMounted = useRef(true);
-	useEffect(() => { submissionMounted.current = true; return () => { submissionMounted.current = false; submissionRunner.dispose(); }; }, [submissionRunner]);
+	useEffect(() => {
+		submissionMounted.current = true;
+		return () => {
+			submissionMounted.current = false;
+			submissionRunner.dispose();
+		};
+	}, [submissionRunner]);
 	useEffect(() => () => submissionRunner.dispose(), [surfaceTarget, submissionRunner]);
 	const refreshPluginActions = useRef<(() => void) | null>(null);
 	// One stable object with `changed` from the start: React's development
@@ -332,28 +374,57 @@ export function Chat({
 	// threw "object is not extensible" and every chat page 500ed under next dev.
 	const [inputViewReader] = useState<SessionInputViewReader>(() => ({
 		current: null,
-		changed: () => { if (submissionMounted.current) refreshPluginActions.current?.(); },
+		changed: () => {
+			if (submissionMounted.current) refreshPluginActions.current?.();
+		},
 	}));
 	const submissionLive = useRef({ nativeMessages, surfaceTarget, ready: true });
 	submissionLive.current = { nativeMessages, surfaceTarget, ready: true };
-	const runSubmission = async (target: PluginSubmissionTarget, capture: () => PluginSubmission | Promise<PluginSubmission>, current: () => boolean, deliver: (prepared: PluginSubmission, attempt: SubmissionAttempt) => Promise<boolean>): Promise<boolean> => {
+	const runSubmission = async (
+		target: PluginSubmissionTarget,
+		capture: () => PluginSubmission | Promise<PluginSubmission>,
+		current: () => boolean,
+		deliver: (prepared: PluginSubmission, attempt: SubmissionAttempt) => Promise<boolean>,
+	): Promise<boolean> => {
 		const modelRevision = submissionModel.capture();
-		const attempt = submissionRunner.begin(target, pluginManager?.captureSubmissionInterceptors() ?? [], () => submissionMounted.current && submissionModel.isCurrent(modelRevision) && submissionLive.current.surfaceTarget === target.surfaceTarget && !!findSurfaceBoundary(target.surfaceTarget) && current());
+		const attempt = submissionRunner.begin(
+			target,
+			pluginManager?.captureSubmissionInterceptors() ?? [],
+			() =>
+				submissionMounted.current &&
+				submissionModel.isCurrent(modelRevision) &&
+				submissionLive.current.surfaceTarget === target.surfaceTarget &&
+				!!findSurfaceBoundary(target.surfaceTarget) &&
+				current(),
+		);
 		if (!attempt) return false;
 		setPreparationError(undefined);
 		try {
-			const input = await attempt.finalize(async () => { await finishDictation(); return capture(); });
+			const input = await attempt.finalize(async () => {
+				await finishDictation();
+				return capture();
+			});
 			const prepared = await attempt.prepare(input, submissionLive.current.nativeMessages);
 			if (!prepared) return false;
 			attempt.check();
 			return await deliver(prepared, attempt);
 		} catch (error) {
-			attempt.cancel(); attempt.refused();
+			attempt.cancel();
+			attempt.refused();
 			if (!(error instanceof DOMException && error.name === "AbortError")) setPreparationError(attempt.preparationFailure(error).message);
 			return false;
 		}
 	};
-	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
+	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined =>
+		surfaceTarget
+			? {
+					type: "text",
+					sessionId: chatId,
+					sessionKind: kind === "practice" ? "practice" : "teaching",
+					surfaceTarget,
+					channels: ["content"],
+				}
+			: undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
@@ -394,9 +465,7 @@ export function Chat({
 				});
 				if (!res.ok) throw new Error(`rename failed: ${res.status}`);
 				setTitleText(t);
-				window.dispatchEvent(
-					new CustomEvent("lh:chat-renamed", { detail: { id: chatId, title: t } }),
-				);
+				window.dispatchEvent(new CustomEvent("lh:chat-renamed", { detail: { id: chatId, title: t } }));
 			} catch (err) {
 				console.error("rename failed:", err); // keep the old title
 			}
@@ -410,8 +479,8 @@ export function Chat({
 		if (renaming) {
 			const el = titleInputRef.current;
 			if (el) {
-					el.focus();
-					el.select();
+				el.focus();
+				el.select();
 			}
 		}
 	}, [renaming]);
@@ -458,7 +527,7 @@ export function Chat({
 			/* transient — the turn settles on its own; the record poll adopts */
 		});
 		// 409 not_running is the benign raced-settle: the stream's finish
-			// already settled the view (or the poll fallback adopts) — nothing owed.
+		// already settled the view (or the poll fallback adopts) — nothing owed.
 	}, [chatId, stop]);
 	// ESC-abort guard (owner, 2026-10-02): the abort chain opens a confirm
 	// popup EVERYWHERE (streams and pending questions alike). Both window
@@ -474,7 +543,10 @@ export function Chat({
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
 	const pluginDismissal = useRef({ canonicalMessages, reconciliation, stop, dismissPluginQuestion });
 	pluginDismissal.current = { canonicalMessages, reconciliation, stop, dismissPluginQuestion };
-	const closeAbortAsk = useCallback(() => { pluginAbortTarget.current = null; setAbortAsk(null); }, []);
+	const closeAbortAsk = useCallback(() => {
+		pluginAbortTarget.current = null;
+		setAbortAsk(null);
+	}, []);
 	useEffect(() => {
 		const onAbort = () => {
 			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
@@ -490,8 +562,10 @@ export function Chat({
 				busy: busyRef.current,
 			});
 			if (target === "side-thread") closeSideThreadRef.current();
-			else if (target === "question") { pluginAbortTarget.current = pluginQuestion; setAbortAsk("question"); }
-			else if (target === "problem") setAbortAsk("problem");
+			else if (target === "question") {
+				pluginAbortTarget.current = pluginQuestion;
+				setAbortAsk("question");
+			} else if (target === "problem") setAbortAsk("problem");
 			else if (target === "turn") setAbortAsk("turn");
 			else if (target === "mermaid") setMermaidFocus(null);
 			else if (target === "plan") setPlanOpen(false);
@@ -525,11 +599,7 @@ export function Chat({
 				clearReadingThinking();
 				void closeSideThreadRef.current(); // its note lands after the skip
 				const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
-				void dismissQuestion(
-					p.toolCallId,
-					reading ? { ...answer, readingThinking: reading } : answer,
-					p.key,
-				);
+				void dismissQuestion(p.toolCallId, reading ? { ...answer, readingThinking: reading } : answer, p.key);
 				if (busyRef.current) abortInFlightTurn();
 				return;
 			}
@@ -561,11 +631,13 @@ export function Chat({
 	}, []);
 
 	const pendingPlugin = pendingPluginQuestionOf(canonicalMessages);
-	const unreadablePlugin = pluginQuestionCallsOf(canonicalMessages).find(call => call.status === "unreadable");
+	const unreadablePlugin = pluginQuestionCallsOf(canonicalMessages).find((call) => call.status === "unreadable");
 	const pluginOwnsDock = !!pendingPlugin || !!unreadablePlugin;
 	const [pluginMicAvailable, setPluginMicAvailable] = useState(false);
 	const pluginProblemIdentity = activeProblemOf(canonicalMessages)?.pluginProblem?.problemId;
-	const pluginCanonicalIdentity = pendingPlugin?.questionId ?? (unreadablePlugin ? pluginQuestionOccurrenceKey(unreadablePlugin.occurrence) : pluginProblemIdentity ?? null);
+	const pluginCanonicalIdentity =
+		pendingPlugin?.questionId ??
+		(unreadablePlugin ? pluginQuestionOccurrenceKey(unreadablePlugin.occurrence) : (pluginProblemIdentity ?? null));
 	useEffect(() => {
 		// Effect reconnection (including StrictMode replay) must renew the
 		// canonical read; a retained identity ref cannot certify a connection.
@@ -640,7 +712,9 @@ export function Chat({
 	// A pending question can never precede its phase's seam in the transcript (the teacher's turn
 	// ends at the question call), so the session's current phase IS the
 	// question's phase.
-	const requiresReveal = pendingPlugin ? pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check" : pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
+	const requiresReveal = pendingPlugin
+		? pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check"
+		: pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
 
 	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
 	 * thinking while reading the teaching prose, mounted while a check waits
@@ -672,11 +746,15 @@ export function Chat({
 		readingThinkingRef.current = "";
 		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
 	}, []);
-	const pendingQuestionId = pendingPlugin ? pluginQuestionOccurrenceKey(pendingPlugin.occurrence) : pending?.key ?? null;
+	const pendingQuestionId = pendingPlugin ? pluginQuestionOccurrenceKey(pendingPlugin.occurrence) : (pending?.key ?? null);
 	useLayoutEffect(() => {
 		// Different calls never share a draft; a failed submission of THIS
 		// call restores the reading channel alongside the form's snapshot.
-		const value = pendingPlugin ? pluginQuestionDraft(pendingPlugin).readingThinking : pendingQuestionId ? questionDraft(pendingQuestionId)?.readingThinking ?? "" : "";
+		const value = pendingPlugin
+			? pluginQuestionDraft(pendingPlugin).readingThinking
+			: pendingQuestionId
+				? (questionDraft(pendingQuestionId)?.readingThinking ?? "")
+				: "";
 		readingThinkingRef.current = value;
 		setReadingThinkingSeed((previous) =>
 			previous.questionId === pendingQuestionId && previous.value === value
@@ -697,11 +775,13 @@ export function Chat({
 	const textRef = useRef("");
 	const composerEditRevision = useRef(0);
 	const applyText = useCallback((v: string) => {
-		textRef.current = v; composerEditRevision.current++;
+		textRef.current = v;
+		composerEditRevision.current++;
 		setComposerDraftRevision((revision) => revision + 1);
 	}, []);
 	const recordComposerText = useCallback((v: string) => {
-		textRef.current = v; composerEditRevision.current++;
+		textRef.current = v;
+		composerEditRevision.current++;
 	}, []);
 	// Saved slot completeness is live, but the session's selected route
 	// comes from its own ordinary model control, never today's Strong pin.
@@ -709,7 +789,13 @@ export function Chat({
 	const catalogRef = useRef(catalog);
 	catalogRef.current = catalog;
 	const [selectedModel, setSelectedModel] = useState<string | undefined>();
-	const recordSelectedModel = useCallback((model: string | undefined) => { submissionModel.observe(model); setSelectedModel(model); }, [submissionModel]);
+	const recordSelectedModel = useCallback(
+		(model: string | undefined) => {
+			submissionModel.observe(model);
+			setSelectedModel(model);
+		},
+		[submissionModel],
+	);
 	const [setupOpen, setSetupOpen] = useState(false);
 	/** The last explicitly-sent draft (composer send): the
 	 *  refusal flow restores it into the composer, where it waits for the
@@ -722,118 +808,326 @@ export function Chat({
 	const openingMountedRef = useRef(false);
 	useEffect(() => {
 		openingMountedRef.current = true;
-		return () => { openingMountedRef.current = false; };
+		return () => {
+			openingMountedRef.current = false;
+		};
 	}, []);
 
 	const builtinTarget = (question: QuestionData): Extract<PluginSubmissionTarget, { type: "answer" }> | undefined => {
 		if (!surfaceTarget || !pending) return;
-		return { type: "answer", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
+		return {
+			type: "answer",
+			sessionId: chatId,
+			sessionKind: kind === "practice" ? "practice" : "teaching",
+			surfaceTarget,
 			channels: ["answer", "thinking", ...(requiresReveal ? ["readingThinking" as const] : [])],
-			question: { ...toClientQuestion(question), occurrence: { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool }, ...(question.questionType ? { questionType: question.questionType } : {}) },
+			question: {
+				...toClientQuestion(question),
+				occurrence: {
+					messageId: pending.messageId,
+					contentIndex: pending.contentIndex,
+					toolCallId: pending.toolCallId,
+					toolName: pending.tool,
+				},
+				...(question.questionType ? { questionType: question.questionType } : {}),
+			},
 		};
 	};
 	const prepareBuiltin: PrepareBuiltinSubmission = ({ question, capture, isCurrent }: BuiltinSubmissionCapture) => {
-		const target = builtinTarget(question), original = pending;
+		const target = builtinTarget(question),
+			original = pending;
 		if (!target || !original || busyRef.current || compacting) return;
-		void runSubmission(target, () => {
-			const raw = capture();
-			saveQuestionDraft(original.key, { readingThinking: readingThinkingRef.current });
-			return { type: "answer", answer: {
-				...(raw.dontKnow !== undefined ? { dontKnow: raw.dontKnow } : {}), ...(raw.values !== undefined ? { values: raw.values } : {}),
-				...(raw.other !== undefined ? { other: raw.other } : {}), ...(raw.text !== undefined ? { text: raw.text } : {}),
-				...(raw.confidence !== undefined ? { confidence: raw.confidence } : {}), images: [],
-			}, thinking: { text: raw.thinking ?? "", images: [] }, readingThinking: { text: requiresReveal ? readingThinkingRef.current : "", images: [] } };
-		}, () => {
-			const now = pendingQuestionOf(submissionLive.current.nativeMessages);
-			return isCurrent() && !busyRef.current && now?.messageId === original.messageId && now.contentIndex === original.contentIndex && now.toolCallId === original.toolCallId && now.tool === original.tool;
-		}, async (prepared, attempt) => {
-			if (prepared.type !== "answer") return false;
-			const raw = validatePluginBuiltinSubmissionAnswer(question, prepared.answer);
-			const answer = buildAnswer(question, { ...raw, ...(prepared.thinking.text ? { thinking: prepared.thinking.text } : {}), ...(requiresReveal && prepared.readingThinking.text ? { readingThinking: prepared.readingThinking.text } : {}) }, original.tool);
-			const images = submissionImages(prepared, target.channels);
-			// Save newer native edits without changing the prepared payload.
-			capture(); saveQuestionDraft(original.key, { readingThinking: readingThinkingRef.current });
-			attempt.deliver();
-			return send({ type: "answer", toolCallId: original.toolCallId, occurrence: target.question.occurrence, answer: { ...answer, ...(images ? { images } : {}) } }, attempt.accepted, original.key, attempt.refused);
-		});
+		void runSubmission(
+			target,
+			() => {
+				const raw = capture();
+				saveQuestionDraft(original.key, { readingThinking: readingThinkingRef.current });
+				return {
+					type: "answer",
+					answer: {
+						...(raw.dontKnow !== undefined ? { dontKnow: raw.dontKnow } : {}),
+						...(raw.values !== undefined ? { values: raw.values } : {}),
+						...(raw.other !== undefined ? { other: raw.other } : {}),
+						...(raw.text !== undefined ? { text: raw.text } : {}),
+						...(raw.confidence !== undefined ? { confidence: raw.confidence } : {}),
+						images: [],
+					},
+					thinking: { text: raw.thinking ?? "", images: [] },
+					readingThinking: { text: requiresReveal ? readingThinkingRef.current : "", images: [] },
+				};
+			},
+			() => {
+				const now = pendingQuestionOf(submissionLive.current.nativeMessages);
+				return (
+					isCurrent() &&
+					!busyRef.current &&
+					now?.messageId === original.messageId &&
+					now.contentIndex === original.contentIndex &&
+					now.toolCallId === original.toolCallId &&
+					now.tool === original.tool
+				);
+			},
+			async (prepared, attempt) => {
+				if (prepared.type !== "answer") return false;
+				const raw = validatePluginBuiltinSubmissionAnswer(question, prepared.answer);
+				const answer = buildAnswer(
+					question,
+					{
+						...raw,
+						...(prepared.thinking.text ? { thinking: prepared.thinking.text } : {}),
+						...(requiresReveal && prepared.readingThinking.text ? { readingThinking: prepared.readingThinking.text } : {}),
+					},
+					original.tool,
+				);
+				const images = submissionImages(prepared, target.channels);
+				// Save newer native edits without changing the prepared payload.
+				capture();
+				saveQuestionDraft(original.key, { readingThinking: readingThinkingRef.current });
+				attempt.deliver();
+				return send(
+					{
+						type: "answer",
+						toolCallId: original.toolCallId,
+						occurrence: target.question.occurrence,
+						answer: { ...answer, ...(images ? { images } : {}) },
+					},
+					attempt.accepted,
+					original.key,
+					attempt.refused,
+				);
+			},
+		);
 	};
 	const thinkingTarget = (): Extract<PluginSubmissionTarget, { type: "thinking" }> | undefined => {
 		const occurrence = activeProblemOccurrenceOf(nativeMessages);
 		if (!surfaceTarget || !activeProblem || activeProblem.pluginProblem || !occurrence) return;
-		return { type: "thinking", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"], problem: { occurrence, statement: (activeProblem.input as { statement: string }).statement } };
+		return {
+			type: "thinking",
+			sessionId: chatId,
+			sessionKind: kind === "practice" ? "practice" : "teaching",
+			surfaceTarget,
+			channels: ["content"],
+			problem: { occurrence, statement: (activeProblem.input as { statement: string }).statement },
+		};
 	};
 	const prepareThinking: PrepareThinkingSubmission = (capture, clear) => {
 		const target = thinkingTarget();
 		if (!target || busyRef.current || compacting) return;
 		let captured = "";
-		void runSubmission(target, () => ({ type: "thinking", content: { text: captured = capture(), images: [] } }), () => !busyRef.current && JSON.stringify(activeProblemOccurrenceOf(submissionLive.current.nativeMessages)) === JSON.stringify(target.problem.occurrence), async (prepared, attempt) => {
-			if (prepared.type !== "thinking") return false;
-			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Thinking text or images are required. Your input has been kept.");
-			attempt.deliver();
-			return send({ type: "thinking", problemCallId: target.problem.occurrence.toolCallId, occurrence: target.problem.occurrence, text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, () => { clear(captured); attempt.accepted(); }, undefined, attempt.refused);
-		});
+		void runSubmission(
+			target,
+			() => ({ type: "thinking", content: { text: (captured = capture()), images: [] } }),
+			() =>
+				!busyRef.current &&
+				JSON.stringify(activeProblemOccurrenceOf(submissionLive.current.nativeMessages)) === JSON.stringify(target.problem.occurrence),
+			async (prepared, attempt) => {
+				if (prepared.type !== "thinking") return false;
+				if (!prepared.content.text.trim() && !prepared.content.images.length)
+					throw new Error("Thinking text or images are required. Your input has been kept.");
+				attempt.deliver();
+				return send(
+					{
+						type: "thinking",
+						problemCallId: target.problem.occurrence.toolCallId,
+						occurrence: target.problem.occurrence,
+						text: prepared.content.text,
+						...(prepared.content.images.length ? { images: prepared.content.images.map((image) => ({ ...image })) } : {}),
+					},
+					() => {
+						clear(captured);
+						attempt.accepted();
+					},
+					undefined,
+					attempt.refused,
+				);
+			},
+		);
 	};
 	const pluginProblemTarget = (): Extract<PluginSubmissionTarget, { type: "plugin-problem-submission" }> | undefined => {
-		const original = activeProblem?.pluginProblem, occurrence = activeProblemOccurrence;
+		const original = activeProblem?.pluginProblem,
+			occurrence = activeProblemOccurrence;
 		if (!surfaceTarget || !original || !occurrence) return;
-		return { type: "plugin-problem-submission", sessionId: chatId, sessionKind: "practice", surfaceTarget,
-			channels: ["submission", "thinking"], problem: { problemId: original.problemId, occurrence, pluginId: original.pluginId, typeId: original.typeId, contractVersion: original.contractVersion, label: original.label, statement: original.input.statement } };
+		return {
+			type: "plugin-problem-submission",
+			sessionId: chatId,
+			sessionKind: "practice",
+			surfaceTarget,
+			channels: ["submission", "thinking"],
+			problem: {
+				problemId: original.problemId,
+				occurrence,
+				pluginId: original.pluginId,
+				typeId: original.typeId,
+				contractVersion: original.contractVersion,
+				label: original.label,
+				statement: original.input.statement,
+			},
+		};
 	};
 	const preparePluginProblem: PreparePluginProblemSubmission = (capture, isCurrent, onAccepted) => {
-		const original = activeProblem?.pluginProblem, occurrence = activeProblemOccurrence, target = pluginProblemTarget();
+		const original = activeProblem?.pluginProblem,
+			occurrence = activeProblemOccurrence,
+			target = pluginProblemTarget();
 		if (!target || !original || !occurrence || busyRef.current || compacting) return Promise.resolve(false);
-		return runSubmission(target, () => {
-			const raw = capture();
-			return { type: "plugin-problem-submission", submission: raw.submission, submissionImages: [], thinking: { text: raw.thinking ?? "", images: [] } };
-		}, () => isCurrent() && !busyRef.current && activeProblemOf(submissionLive.current.nativeMessages)?.pluginProblem?.problemId === original.problemId, async (prepared, attempt) => {
-			if (prepared.type !== "plugin-problem-submission") return false;
-			const images = { ...(prepared.submissionImages.length ? { submission: prepared.submissionImages } : {}), ...(prepared.thinking.images.length ? { thinking: prepared.thinking.images } : {}) };
-			attempt.deliver();
-			return send({ type: "plugin-problem-submission", problemId: original.problemId, occurrence, submission: prepared.submission as Extract<ChatInput, { type: "plugin-problem-submission" }>["submission"],
-				thinking: prepared.thinking.text, ...(Object.keys(images).length ? { images } : {}),
-			}, () => { onAccepted(); attempt.accepted(); }, undefined, attempt.refused);
-		});
+		return runSubmission(
+			target,
+			() => {
+				const raw = capture();
+				return {
+					type: "plugin-problem-submission",
+					submission: raw.submission,
+					submissionImages: [],
+					thinking: { text: raw.thinking ?? "", images: [] },
+				};
+			},
+			() =>
+				isCurrent() &&
+				!busyRef.current &&
+				activeProblemOf(submissionLive.current.nativeMessages)?.pluginProblem?.problemId === original.problemId,
+			async (prepared, attempt) => {
+				if (prepared.type !== "plugin-problem-submission") return false;
+				const images = {
+					...(prepared.submissionImages.length ? { submission: prepared.submissionImages } : {}),
+					...(prepared.thinking.images.length ? { thinking: prepared.thinking.images } : {}),
+				};
+				attempt.deliver();
+				return send(
+					{
+						type: "plugin-problem-submission",
+						problemId: original.problemId,
+						occurrence,
+						submission: prepared.submission as Extract<ChatInput, { type: "plugin-problem-submission" }>["submission"],
+						thinking: prepared.thinking.text,
+						...(Object.keys(images).length ? { images } : {}),
+					},
+					() => {
+						onAccepted();
+						attempt.accepted();
+					},
+					undefined,
+					attempt.refused,
+				);
+			},
+		);
 	};
 	const pluginQuestionTarget = (): Extract<PluginSubmissionTarget, { type: "plugin-question-answer" }> | undefined => {
 		if (!surfaceTarget || !pendingPlugin) return;
 		const original = pendingPlugin;
-		return { type: "plugin-question-answer", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
-			channels: ["answer", ...(original.showThinking ? ["thinking" as const] : []), ...(requiresReveal ? ["readingThinking" as const] : [])],
-			question: { questionId: original.questionId, occurrence: original.occurrence, pluginId: original.pluginId, typeId: original.typeId, contractVersion: original.contractVersion, label: original.label, variant: original.variant, showThinking: original.showThinking },
+		return {
+			type: "plugin-question-answer",
+			sessionId: chatId,
+			sessionKind: kind === "practice" ? "practice" : "teaching",
+			surfaceTarget,
+			channels: [
+				"answer",
+				...(original.showThinking ? ["thinking" as const] : []),
+				...(requiresReveal ? ["readingThinking" as const] : []),
+			],
+			question: {
+				questionId: original.questionId,
+				occurrence: original.occurrence,
+				pluginId: original.pluginId,
+				typeId: original.typeId,
+				contractVersion: original.contractVersion,
+				label: original.label,
+				variant: original.variant,
+				showThinking: original.showThinking,
+			},
 		};
 	};
 	const preparePluginQuestion: PreparePluginQuestionSubmission = (capture, isCurrent) => {
 		const target = pluginQuestionTarget();
 		if (!target || !pendingPlugin || busyRef.current || compacting) return Promise.resolve(false);
 		const original = pendingPlugin;
-		return runSubmission(target, () => {
-			const raw = capture();
-			return { type: "plugin-question-answer", answer: raw.answer, answerImages: [], thinking: { text: raw.thinking ?? "", images: [] }, readingThinking: { text: raw.readingThinking ?? "", images: [] } };
-		}, () => isCurrent() && !busyRef.current && pendingPluginQuestionOf(submissionLive.current.nativeMessages)?.questionId === original.questionId, async (prepared, attempt) => {
-			if (prepared.type !== "plugin-question-answer") return false;
-			const images = submissionImages(prepared, target.channels);
-			attempt.deliver();
-			return send({ type: "plugin-question-answer", questionId: original.questionId, occurrence: original.occurrence, answer: prepared.answer as Extract<ChatInput, { type: "plugin-question-answer" }>["answer"],
-				...(original.showThinking ? { thinking: prepared.thinking.text } : {}), ...(requiresReveal ? { readingThinking: prepared.readingThinking.text } : {}), ...(images ? { images } : {}),
-			}, attempt.accepted, undefined, attempt.refused);
-		});
+		return runSubmission(
+			target,
+			() => {
+				const raw = capture();
+				return {
+					type: "plugin-question-answer",
+					answer: raw.answer,
+					answerImages: [],
+					thinking: { text: raw.thinking ?? "", images: [] },
+					readingThinking: { text: raw.readingThinking ?? "", images: [] },
+				};
+			},
+			() =>
+				isCurrent() &&
+				!busyRef.current &&
+				pendingPluginQuestionOf(submissionLive.current.nativeMessages)?.questionId === original.questionId,
+			async (prepared, attempt) => {
+				if (prepared.type !== "plugin-question-answer") return false;
+				const images = submissionImages(prepared, target.channels);
+				attempt.deliver();
+				return send(
+					{
+						type: "plugin-question-answer",
+						questionId: original.questionId,
+						occurrence: original.occurrence,
+						answer: prepared.answer as Extract<ChatInput, { type: "plugin-question-answer" }>["answer"],
+						...(original.showThinking ? { thinking: prepared.thinking.text } : {}),
+						...(requiresReveal ? { readingThinking: prepared.readingThinking.text } : {}),
+						...(images ? { images } : {}),
+					},
+					attempt.accepted,
+					undefined,
+					attempt.refused,
+				);
+			},
+		);
 	};
 	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean) => {
 		const target = textTarget();
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
-		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
-		if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return Promise.resolve(false); }
-		let captured = "", capturedRevision = 0;
-		return runSubmission(target, () => { capturedRevision = composerEditRevision.current; return { type: "text", content: { text: captured = supplied ?? textRef.current.trim(), images: [] } }; }, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
-			if (prepared.type !== "text") return false;
-			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Message text or images are required. Your input has been kept.");
-			if (beforePost && !beforePost(captured)) { attempt.cancel(); return false; }
-			draftRef.current = captured;
-			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); openingAccepted?.(); attempt.accepted(); };
-			attempt.deliver();
-			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
-			return send({ type: "text", text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, attempt.refused);
-		});
+		if (!busyRef.current && zeroKeys) {
+			setSetupOpen(true);
+			return Promise.resolve(false);
+		}
+		if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) {
+			openModelPicker();
+			return Promise.resolve(false);
+		}
+		let captured = "",
+			capturedRevision = 0;
+		return runSubmission(
+			target,
+			() => {
+				capturedRevision = composerEditRevision.current;
+				return { type: "text", content: { text: (captured = supplied ?? textRef.current.trim()), images: [] } };
+			},
+			() =>
+				submissionLive.current.ready &&
+				!pendingQuestionOf(submissionLive.current.nativeMessages) &&
+				!pendingPluginQuestionOf(submissionLive.current.nativeMessages) &&
+				!activeProblemOf(submissionLive.current.nativeMessages),
+			async (prepared, attempt) => {
+				if (prepared.type !== "text") return false;
+				if (!prepared.content.text.trim() && !prepared.content.images.length)
+					throw new Error("Message text or images are required. Your input has been kept.");
+				if (beforePost && !beforePost(captured)) {
+					attempt.cancel();
+					return false;
+				}
+				draftRef.current = captured;
+				const accepted = () => {
+					if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText("");
+					openingAccepted?.();
+					attempt.accepted();
+				};
+				attempt.deliver();
+				if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
+				return send(
+					{
+						type: "text",
+						text: prepared.content.text,
+						...(prepared.content.images.length ? { images: prepared.content.images.map((image) => ({ ...image })) } : {}),
+					},
+					accepted,
+					undefined,
+					attempt.refused,
+				);
+			},
+		);
 	};
 
 	const deliverOpeningPrompt = (prompt: string, captureNative = false) => {
@@ -848,16 +1142,21 @@ export function Chat({
 		}
 		setOpeningError(false);
 		draftRef.current = prompt; // The existing 503 flow must restore it too.
-		void prepareText(captureNative ? undefined : prompt, () => {
-			clearOpeningPrompt(chatId);
-			openingDraftRef.current = null;
-			if (draftRef.current === submitted) draftRef.current = null;
-		}, captured => {
-			submitted = captured; openingDraftRef.current = captured;
-			const saved = stashOpeningPrompt(chatId, captured, true);
-			if (!saved) setOpeningError(true);
-			return saved;
-		}).then(accepted => {
+		void prepareText(
+			captureNative ? undefined : prompt,
+			() => {
+				clearOpeningPrompt(chatId);
+				openingDraftRef.current = null;
+				if (draftRef.current === submitted) draftRef.current = null;
+			},
+			(captured) => {
+				submitted = captured;
+				openingDraftRef.current = captured;
+				const saved = stashOpeningPrompt(chatId, captured, true);
+				if (!saved) setOpeningError(true);
+				return saved;
+			},
+		).then((accepted) => {
 			if (!accepted && openingMountedRef.current && openingDraftRef.current === prompt && !textRef.current) {
 				applyText(prompt);
 			}
@@ -868,13 +1167,17 @@ export function Chat({
 	useEffect(() => {
 		if (sentInitial.current || !surfaceTarget) return;
 		return scheduleOpeningSubmission(
-			() => !sentInitial.current && submissionMounted.current && submissionLive.current.surfaceTarget === surfaceTarget && !!findSurfaceBoundary(surfaceTarget),
+			() =>
+				!sentInitial.current &&
+				submissionMounted.current &&
+				submissionLive.current.surfaceTarget === surfaceTarget &&
+				!!findSurfaceBoundary(surfaceTarget),
 			() => {
 				sentInitial.current = true;
 				const entry = readOpeningPromptEntry(chatId);
 				const prompt = initialPrompt || entry?.text; // Legacy links still work.
 				if (!initialPromptOwed(initialMessages, prompt)) {
-					if (initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
+					if (initialMessages.some((m) => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
 					return;
 				}
 				openingDraftRef.current = prompt!;
@@ -923,8 +1226,11 @@ export function Chat({
 		// record refetch (the honest truth minus the refused send).
 		let cancelled = false;
 		void (async () => {
-			try { await readRecord({ isCurrent: () => !cancelled }); }
-			catch { /* refusal handling still restores the draft on a failed read */ }
+			try {
+				await readRecord({ isCurrent: () => !cancelled });
+			} catch {
+				/* refusal handling still restores the draft on a failed read */
+			}
 			if (cancelled) return;
 			if (draftRef.current !== null) {
 				if (!textRef.current) applyText(draftRef.current);
@@ -962,10 +1268,13 @@ export function Chat({
 	const recording = useDictation({
 		// Ref-first (see textRef): the join is computed from the mirror so a
 		// send resuming after `await finish()` reads the dictated tail.
-		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
+		append: (t) => {
+			if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t));
+		},
 		disabled: pluginOwnsDock && !pluginMicAvailable,
 	});
-	const dictation: Dictation = { ...recording,
+	const dictation: Dictation = {
+		...recording,
 		phase: recording.destinationId === "main" ? recording.phase : "idle",
 		active: recording.destinationId === "main" && recording.active,
 		error: recording.destinationId === "main" ? recording.error : null,
@@ -997,10 +1306,7 @@ export function Chat({
 		document.addEventListener("focusin", remember);
 		return () => document.removeEventListener("focusin", remember);
 	}, [cycleChatFields]);
-	const citeAction = useMemo(
-		() => createCiteAction({ chatId, composer: citeInput, openEditor: setCitationEdit }),
-		[chatId, citeInput],
-	);
+	const citeAction = useMemo(() => createCiteAction({ chatId, composer: citeInput, openEditor: setCitationEdit }), [chatId, citeInput]);
 	// One durable companion per explanation/check, in teaching AND practice.
 	// Main requests append new raw exchanges from every thread; closing only hides the UI.
 	const workingRef = useRef("");
@@ -1020,39 +1326,75 @@ export function Chat({
 			if (navigation === sideNavigation.current) sideThread.close(id);
 		});
 	}, [recording.finishFor, sideThread.state?.threadId, sideThread.close]);
-	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
-		const navigation = ++sideNavigation.current;
-		const current = sideThread.state;
-		const source = args.sourceMessageId ?? args.passage?.sourceMessageId ?? (args.questionCallId ? nativeMessages.find((message) => message.role === "assistant" &&
-			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
-		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
-			void recording.finishFor(`side:${current.threadId}`).then(() => {
-				if (navigation === sideNavigation.current) sideThread.open(args);
-			});
-		} else sideThread.open(args);
-	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state]);
-	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
-		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
+	const openSideThread = useCallback(
+		(args: SideThreadOpenArgs) => {
+			const navigation = ++sideNavigation.current;
+			const current = sideThread.state;
+			const source =
+				args.sourceMessageId ??
+				args.passage?.sourceMessageId ??
+				(args.questionCallId
+					? nativeMessages.find(
+							(message) =>
+								message.role === "assistant" &&
+								message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId),
+						)?.id
+					: undefined);
+			if (
+				current &&
+				current.segmentId !== sideSegmentId(nativeMessages, source) &&
+				recording.active &&
+				recording.destinationId === `side:${current.threadId}`
+			) {
+				void recording.finishFor(`side:${current.threadId}`).then(() => {
+					if (navigation === sideNavigation.current) sideThread.open(args);
+				});
+			} else sideThread.open(args);
+		},
+		[nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state],
+	);
+	const goToCurrentSideStep =
+		sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
+			? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor })
+			: undefined;
 	const sideDictationFor = (id: string) => {
 		const destinationId = `side:${id}`;
 		const owns = recording.destinationId === destinationId;
-		return { phase: owns ? recording.phase : "idle" as const, active: owns && recording.active,
-			blocked: !owns && recording.active, error: owns ? recording.error : null, levelRef: recording.levelRef,
-			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
-			finish: () => recording.finishFor(destinationId) };
+		return {
+			phase: owns ? recording.phase : ("idle" as const),
+			active: owns && recording.active,
+			blocked: !owns && recording.active,
+			error: owns ? recording.error : null,
+			levelRef: recording.levelRef,
+			toggle: () =>
+				recording.toggleFor({
+					id: destinationId,
+					append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true),
+				}),
+			finish: () => recording.finishFor(destinationId),
+		};
 	};
 	const renderSideEntry = (sourceMessageId?: string) => {
 		if (!sourceMessageId) return null;
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
-		return <div className="mt-1 flex justify-end">
-			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
-				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
-				title={hasHistory ? "Open side conversation" : "Ask a side question"}
-				className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
-				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
-				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
-			</Button>
-		</div>;
+		return (
+			<div className="mt-1 flex justify-end">
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					data-testid="side-conversation-button"
+					data-side-segment-id={sourceMessageId}
+					data-has-history={hasHistory}
+					aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
+					title={hasHistory ? "Open side conversation" : "Ask a side question"}
+					className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
+					onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}
+				>
+					<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
+				</Button>
+			</div>
+		);
 	};
 	const sideThreadOpenRef = useRef(false);
 	sideThreadOpenRef.current = sideThread.state !== null;
@@ -1073,26 +1415,40 @@ export function Chat({
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
-	const citationActions = useMemo<CitationActions>(() => ({
-		editComment: (citation, source) => setCitationEdit({ citation, link: source.link, start: source.start, host: source.host, input: source.host.closest<HTMLElement>("[data-file-path-input]") ?? undefined }),
-		openSource: (citation) => {
-			const context = scrollContextRef.current;
-			revealCitationSource({
-				transcript: transcriptElementRef.current,
-				scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
-				citation,
-				currentChatId: chatId,
-				navigate: (href) => router.push(href),
-			});
-		},
-	}), [chatId, router]);
+	const citationActions = useMemo<CitationActions>(
+		() => ({
+			editComment: (citation, source) =>
+				setCitationEdit({
+					citation,
+					link: source.link,
+					start: source.start,
+					host: source.host,
+					input: source.host.closest<HTMLElement>("[data-file-path-input]") ?? undefined,
+				}),
+			openSource: (citation) => {
+				const context = scrollContextRef.current;
+				revealCitationSource({
+					transcript: transcriptElementRef.current,
+					scroll: context ? { scrollRef: context.scrollRef, stopScroll: context.stopScroll } : null,
+					citation,
+					currentChatId: chatId,
+					navigate: (href) => router.push(href),
+				});
+			},
+		}),
+		[chatId, router],
+	);
 	useEffect(() => {
 		if (dictation.active) {
 			dictationWasActiveRef.current = true;
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
 			// Do not steal focus from a helper or a newer interaction owner.
-			if (!document.activeElement?.closest('[data-testid="side-thread"]') && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
+			if (
+				!document.activeElement?.closest('[data-testid="side-thread"]') &&
+				isInteractionScopeEligible(composerInputRef.current, controller)
+			)
+				composerInputRef.current!.focus();
 		}
 	}, [dictation.active, controller]);
 
@@ -1120,9 +1476,11 @@ export function Chat({
 	// and completed work, without another learner message. Offered from
 	// "error" too: a dropped stream leaves the model there, and send()
 	// recovers from it. Later compaction requires new input instead.
-	const retryable = !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
+	const retryable =
+		!pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
-	const sendAllowed = !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
+	const sendAllowed =
+		!pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
@@ -1140,13 +1498,20 @@ export function Chat({
 		!compacting &&
 		!busy &&
 		nativeMessages.some(
-			(m) => m.role === "assistant" && m.content.some(
-					(b, contentIndex) => b.type === "toolCall" && !!practiceProblemForCall(nativeMessages, { messageId: m.id, contentIndex, toolCallId: b.id, toolName: b.name }),
+			(m) =>
+				m.role === "assistant" &&
+				m.content.some(
+					(b, contentIndex) =>
+						b.type === "toolCall" &&
+						!!practiceProblemForCall(nativeMessages, { messageId: m.id, contentIndex, toolCallId: b.id, toolName: b.name }),
 				),
 		);
 	const sendNext = useCallback(() => {
 		if (!nextReady || submissionRunner.occupied) return;
-		if (pendingTextInput) { void prepareText(); return; }
+		if (pendingTextInput) {
+			void prepareText();
+			return;
+		}
 		void send({ type: "next" });
 	}, [nextReady, send, submissionRunner, pendingTextInput]);
 
@@ -1454,11 +1819,7 @@ export function Chat({
 				jobStatusRef.current.set(j.id, j.status);
 			}
 			firstFetchRef.current = false;
-			if (
-				pendingSyncRef.current &&
-				!localStreamRef.current &&
-				data.turnInFlight !== true
-			) {
+			if (pendingSyncRef.current && !localStreamRef.current && data.turnInFlight !== true) {
 				pendingSyncRef.current = false;
 				void syncFromServer();
 			}
@@ -1572,7 +1933,10 @@ export function Chat({
 
 	const onSend = () => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
-		if (openingDraftRef.current !== null) { deliverOpeningPrompt(textRef.current.trim(), true); return; }
+		if (openingDraftRef.current !== null) {
+			deliverOpeningPrompt(textRef.current.trim(), true);
+			return;
+		}
 		void prepareText();
 	};
 
@@ -1587,25 +1951,65 @@ export function Chat({
 	 * plain send; a raced settle 409s and falls back to exactly that. */
 
 	const readViewInput = (): PluginSessionViewInput => {
-		const expected = pendingPlugin?.occurrence ?? unreadablePlugin?.occurrence
-			?? (pending ? { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool } : undefined) ?? activeProblemOccurrence;
+		const expected =
+			pendingPlugin?.occurrence ??
+			unreadablePlugin?.occurrence ??
+			(pending
+				? { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool }
+				: undefined) ??
+			activeProblemOccurrence;
 		if (!expected && !unreadablePlugin) return textTarget()!;
 		const current = inputViewReader.current?.();
-		const occurrence = current?.type === "answer" || current?.type === "plugin-question-answer" ? current.question.occurrence
-			: current?.type === "thinking" || current?.type === "plugin-problem-submission" ? current.problem.occurrence : current?.type === "unavailable" ? current.occurrence : undefined;
-		if (current && current.type !== "text" && expected && occurrence && pluginQuestionOccurrenceKey(expected) === pluginQuestionOccurrenceKey(occurrence)) return current;
+		const occurrence =
+			current?.type === "answer" || current?.type === "plugin-question-answer"
+				? current.question.occurrence
+				: current?.type === "thinking" || current?.type === "plugin-problem-submission"
+					? current.problem.occurrence
+					: current?.type === "unavailable"
+						? current.occurrence
+						: undefined;
+		if (
+			current &&
+			current.type !== "text" &&
+			expected &&
+			occurrence &&
+			pluginQuestionOccurrenceKey(expected) === pluginQuestionOccurrenceKey(occurrence)
+		)
+			return current;
 		return { type: "unavailable", ...(expected ? { occurrence: expected } : {}), expanded: false, revealed: false };
 	};
-	const actionContext = () => surfaceTarget ? createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget }, () => {
-		if (!submissionMounted.current || submissionLive.current.surfaceTarget !== surfaceTarget) throw new Error("This session view is no longer active.");
-		return {
-			sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", title: titleText,
-			messages: nativeMessages, transcript: messages, status, reconciliation, busy, compacting,
-			phase: kind === "practice" ? "practice" : phases.at(-1) ?? "probe", contextTokens,
-			queuedSteers: visibleQueuedSteers(steerQueue, nativeMessages), composer: { text: textRef.current },
-			input: readViewInput(),
-		};
-	}) : undefined;
+	const actionContext = () =>
+		surfaceTarget
+			? createPluginSessionActionContext(
+					{
+						placement: "top-bar",
+						surface: "session",
+						sessionId: chatId,
+						kind: kind === "practice" ? "practice" : "teaching",
+						surfaceTarget,
+					},
+					() => {
+						if (!submissionMounted.current || submissionLive.current.surfaceTarget !== surfaceTarget)
+							throw new Error("This session view is no longer active.");
+						return {
+							sessionId: chatId,
+							kind: kind === "practice" ? "practice" : "teaching",
+							title: titleText,
+							messages: nativeMessages,
+							transcript: messages,
+							status,
+							reconciliation,
+							busy,
+							compacting,
+							phase: kind === "practice" ? "practice" : (phases.at(-1) ?? "probe"),
+							contextTokens,
+							queuedSteers: visibleQueuedSteers(steerQueue, nativeMessages),
+							composer: { text: textRef.current },
+							input: readViewInput(),
+						};
+					},
+				)
+			: undefined;
 	const captureActionContext = () => {
 		if (!submissionMounted.current || !surfaceTarget || !findSurfaceBoundary(surfaceTarget)) return;
 		const captured = actionContext();
@@ -1620,29 +2024,31 @@ export function Chat({
 			value={{
 				chatId,
 				syncFromServer,
-				sendText: (t: string) => { void prepareText(t); },
+				sendText: (t: string) => {
+					void prepareText(t);
+				},
 				openSetup: () => setSetupOpen(true),
 			}}
 		>
-		<SessionMermaidContext.Provider
-			value={{
-				openMermaid: setMermaidFocus,
-				openFigure: (svg, inverted) => setFigureFocus({ svg, inverted }),
-				openImage: image => setFigureFocus({ image }),
-			}}
-		>
-		<JobsContext.Provider value={jobs}>
-		<CitationActionsContext.Provider value={citationActions}>
-		{/* The session surface: the transcript column (header + scroller) and
+			<SessionMermaidContext.Provider
+				value={{
+					openMermaid: setMermaidFocus,
+					openFigure: (svg, inverted) => setFigureFocus({ svg, inverted }),
+					openImage: (image) => setFigureFocus({ image }),
+				}}
+			>
+				<JobsContext.Provider value={jobs}>
+					<CitationActionsContext.Provider value={citationActions}>
+						{/* The session surface: the transcript column (header + scroller) and
 		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
 		    bottom exactly like the left sidebar, and the header (name + phase
 		    chip) spans from the left sidebar's edge to the panel's edge. The
 		    dock overlays the column bottom (outside the scroller); a spacer in
 		    the transcript reserves its height. data-session-surface scopes the
 		    session's reading rules (no-wrap inline code/math, globals.css). */}
-		<div data-session-surface="" className="flex h-dvh">
-			<div className="flex min-w-0 flex-1 flex-col">
-				{/* The top bar is its own block (owner, top-fade round 4): in flow
+						<div data-session-surface="" className="flex h-dvh">
+							<div className="flex min-w-0 flex-1 flex-col">
+								{/* The top bar is its own block (owner, top-fade round 4): in flow
 				    above the scroller on the plain page background — no gradient. Its
 				    bottom outline (border-b border-border) matches the one that
 				    separates the left sidebar — same width, same color (owner, r5).
@@ -1652,201 +2058,212 @@ export function Chat({
 				    60px is an ALIGNMENT, not just a size: it equals the sidebar's
 				    LH wordmark band, so the header's border-b continues that
 				    band's bottom edge as one line across the app (owner, round 6). */}
-				<TopBar
-					// While renaming the bar is NOT a drag surface: app-region:drag
-					// would eat the mousedown, so click-to-escape (below) could
-					// never fire. Rename mode is interactive mode (owner ask) —
-					// TopBar's one escape hatch.
-					drag={!renaming}
-					onMouseDown={(e) => {
-						// Escape hitbox: any mousedown outside the input itself blurs
-						// it, running the existing onBlur commit path. The input is
-						// shrink-to-fit (field-sizing), so the rest of the bar is
-						// this spacer + inert chips — all click-to-exit (owner ask).
-						if (renaming && e.target !== titleInputRef.current) titleInputRef.current?.blur();
-					}}
-				>
-					{renaming ? (
-						<>
-							<input
-								ref={titleInputRef}
-								value={titleDraft}
-								onChange={(e) => setTitleDraft(e.target.value)}
-								onKeyDown={(e) => {
-									if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-									if (e.key === "Enter") void commitRename(titleDraft);
-									// stopPropagation claims the Esc (keyboard wave A):
-									// closing rename must not also abort a turn.
-									else if (e.key === "Escape") {
-										controller?.claimEscape(e);
-										e.stopPropagation();
-										setRenaming(false);
-									}
-								}}
-								onBlur={() => void commitRename(titleDraft)}
-								spellCheck={false}
-								data-plugin-chrome-title
-								aria-label="Session title"
-								title="Rename this session"
-								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
-							/>
-							{/* flex-1 spacer during rename too, so the chips stay at
+								<TopBar
+									// While renaming the bar is NOT a drag surface: app-region:drag
+									// would eat the mousedown, so click-to-escape (below) could
+									// never fire. Rename mode is interactive mode (owner ask) —
+									// TopBar's one escape hatch.
+									drag={!renaming}
+									onMouseDown={(e) => {
+										// Escape hitbox: any mousedown outside the input itself blurs
+										// it, running the existing onBlur commit path. The input is
+										// shrink-to-fit (field-sizing), so the rest of the bar is
+										// this spacer + inert chips — all click-to-exit (owner ask).
+										if (renaming && e.target !== titleInputRef.current) titleInputRef.current?.blur();
+									}}
+								>
+									{renaming ? (
+										<>
+											<input
+												ref={titleInputRef}
+												value={titleDraft}
+												onChange={(e) => setTitleDraft(e.target.value)}
+												onKeyDown={(e) => {
+													if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
+													if (e.key === "Enter") void commitRename(titleDraft);
+													// stopPropagation claims the Esc (keyboard wave A):
+													// closing rename must not also abort a turn.
+													else if (e.key === "Escape") {
+														controller?.claimEscape(e);
+														e.stopPropagation();
+														setRenaming(false);
+													}
+												}}
+												onBlur={() => void commitRename(titleDraft)}
+												spellCheck={false}
+												data-plugin-chrome-title
+												aria-label="Session title"
+												title="Rename this session"
+												className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
+											/>
+											{/* flex-1 spacer during rename too, so the chips stay at
 							    the right edge; clicks here commit via the header
 							    mousedown handler. */}
-							<div className="min-w-4 flex-1" aria-hidden="true" />
-						</>
-					) : (
-					<>
-						<Hint
-							// F2 renames (registry) — surfaced on the hover.
-							label="Rename session"
-							action="rename-session"
-							side="bottom"
-						>
-<button
-							type="button"
-														onClick={() => {
-								setTitleDraft(titleText);
-								setRenaming(true);
-							}}
-							data-plugin-chrome-title
-							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
-						>
-							{titleText}
-							</button>
-						</Hint>
-							{/* flex-1 spacer: keeps the chips at the right edge AND stays a
+											<div className="min-w-4 flex-1" aria-hidden="true" />
+										</>
+									) : (
+										<>
+											<Hint
+												// F2 renames (registry) — surfaced on the hover.
+												label="Rename session"
+												action="rename-session"
+												side="bottom"
+											>
+												<button
+													type="button"
+													onClick={() => {
+														setTitleDraft(titleText);
+														setRenaming(true);
+													}}
+													data-plugin-chrome-title
+													className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
+												>
+													{titleText}
+												</button>
+											</Hint>
+											{/* flex-1 spacer: keeps the chips at the right edge AND stays a
 							    drag surface (no carve-out) — the freed bar is grippable. */}
-							<div className="min-w-4 flex-1" aria-hidden="true" />
-					</>
-					)}
-					{/* The plan chip (owner, plan-placement round): session-level
+											<div className="min-w-4 flex-1" aria-hidden="true" />
+										</>
+									)}
+									{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
-					{planTree && (
-						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
-							<button
-								type="button"
-								data-testid="plan-chip"
-								aria-expanded={planOpen}
-								onClick={(e) => {
-									blurAfterPointerClick(e);
-									setPlanOpen((open) => !open);
-								}}
-								className={cn(
-									"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
-									planOpen
-										? "border-border bg-accent text-foreground"
-										: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
-								)}
-							>
-								<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-								Plan
-							</button>
-						</Hint>
-					)}
-					{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
+									{planTree && (
+										<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
+											<button
+												type="button"
+												data-testid="plan-chip"
+												aria-expanded={planOpen}
+												onClick={(e) => {
+													blurAfterPointerClick(e);
+													setPlanOpen((open) => !open);
+												}}
+												className={cn(
+													"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
+													planOpen
+														? "border-border bg-accent text-foreground"
+														: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+												)}
+											>
+												<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
+												Plan
+											</button>
+										</Hint>
+									)}
+									{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
 					    numbers. Before the phase label — the chips cluster right. */}
-					{/* Practice (owner, 2026-10-04): the coverage ring hides —
+									{/* Practice (owner, 2026-10-04): the coverage ring hides —
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
-					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{/* Practice sessions: no phase arc — a quiet Practice tag
+									{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+									{/* Practice sessions: no phase arc — a quiet Practice tag
 					    instead of the phase chip. */}
-					{kind === "practice" ? (
-						<span
-							data-testid="phase-chip"
-							data-phase="practice"
-							aria-hidden="true"
-							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
-						>
-							<DumbbellIcon className="size-3" />
-							Practice
-						</span>
-					) : (
-						<PhaseChip phase={phases.at(-1) ?? "probe"} />
-					)}
-					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
-				</TopBar>
+									{kind === "practice" ? (
+										<span
+											data-testid="phase-chip"
+											data-phase="practice"
+											aria-hidden="true"
+											className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
+										>
+											<DumbbellIcon className="size-3" />
+											Practice
+										</span>
+									) : (
+										<PhaseChip phase={phases.at(-1) ?? "probe"} />
+									)}
+									<PluginSessionTopBarActions
+										readContext={actionContext}
+										captureContext={captureActionContext}
+										refreshRef={refreshPluginActions}
+									/>
+								</TopBar>
 
-				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
-				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
-				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
-					<SessionMessageNavigation />
-					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent className="min-h-full gap-0 p-0">
-						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
-							{messages.length === 0 && !busy && (
-								<ConversationEmptyState
-									title="New session"
-									description="The teacher will open by probing what you already know."
-								/>
-							)}
+								<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+								<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
+									<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
+										<SessionMessageNavigation />
+										<TranscriptElementReporter onElement={setTranscriptElement} />
+										<ConversationContent className="min-h-full gap-0 p-0">
+											<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
+												{messages.length === 0 && !busy && (
+													<ConversationEmptyState
+														title="New session"
+														description="The teacher will open by probing what you already know."
+													/>
+												)}
 
-							{messages.map((m, mi) =>
-								m.role === "user" && isSubagentSteer(m) ? (
-									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
-									// artifact card sits in the transcript column directly, full width
-									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
-									// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
-									// can still hold empty ids — the index keeps keys unique for them.
-									<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
-								) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
-								// The probe→teach handoff wake (custom-message scheme): the
-								// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
-								// replaced the "Preparing your plan…" system line; the marker
-								// renders in the right spot by record construction, so the old
-								// fold-based divider — which floated to the transcript top once
-								// Wave D grouping merged the whole probe into one giant
-								// assistant group — is gone). Never a user bubble: the wake is
-								// scaffolding; the model-facing instruction lives in the adapter.
-								<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
-							) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
-								// Marker cards (custom messages, 2026-10-04): user-side
-								// scaffolding — the graph-context pick, the practice
-								// thinking trace — render as cards in the transcript
-								// column directly, NO chat bubble (the subagent-steer
-								// precedent). The user branch below renders text only;
-								// without this hoist a data-only message read as an
-								// EMPTY bubble (owner report, 2026-10-04).
-								<Fragment key={m.id || `m-${mi}`}>
-									{m.parts.map((part, pi) => {
-										switch (part.type) {
-											case "data-graph-context":
-												return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
-											case "data-compaction":
-												return <CompactionMomentDivider key={pi} data={part.data as CompactionDividerData} />;
-											case "data-compaction-cut":
-												return <CompactionCutDivider key={pi} data={part.data as CompactionDividerData} />;
-											case "data-plugin-problem-submission": {
-												const submitted = readPluginProblemSubmission(part.data);
-												return <PluginProblemSubmitted key={pi} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
-											}
-											case "data-practice-thinking":
-												return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
-											case "data-practice-next":
-												// The learner's move-on signal (owner round 16): a compact
-												// centered mono-caps line — chrome, the dismissal register.
-												return (
-													<div
-														key={pi}
-														data-testid="practice-next-line"
-														className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
-													>
-														<ArrowRightIcon className="size-3" />
-														Next problem
-													</div>
-												);
-											default:
-												return null;
-										}
-									})}
-								</Fragment>
-							) : (
-									<Fragment key={m.id || `m-${mi}`}>
-									{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
+												{messages.map((m, mi) =>
+													m.role === "user" && isSubagentSteer(m) ? (
+														// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
+														// artifact card sits in the transcript column directly, full width
+														// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
+														// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
+														// can still hold empty ids — the index keeps keys unique for them.
+														<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
+													) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
+														// The probe→teach handoff wake (custom-message scheme): the
+														// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
+														// replaced the "Preparing your plan…" system line; the marker
+														// renders in the right spot by record construction, so the old
+														// fold-based divider — which floated to the transcript top once
+														// Wave D grouping merged the whole probe into one giant
+														// assistant group — is gone). Never a user bubble: the wake is
+														// scaffolding; the model-facing instruction lives in the adapter.
+														<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
+													) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
+														// Marker cards (custom messages, 2026-10-04): user-side
+														// scaffolding — the graph-context pick, the practice
+														// thinking trace — render as cards in the transcript
+														// column directly, NO chat bubble (the subagent-steer
+														// precedent). The user branch below renders text only;
+														// without this hoist a data-only message read as an
+														// EMPTY bubble (owner report, 2026-10-04).
+														<Fragment key={m.id || `m-${mi}`}>
+															{m.parts.map((part, pi) => {
+																switch (part.type) {
+																	case "data-graph-context":
+																		return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
+																	case "data-compaction":
+																		return <CompactionMomentDivider key={pi} data={part.data as CompactionDividerData} />;
+																	case "data-compaction-cut":
+																		return <CompactionCutDivider key={pi} data={part.data as CompactionDividerData} />;
+																	case "data-plugin-problem-submission": {
+																		const submitted = readPluginProblemSubmission(part.data);
+																		return (
+																			<PluginProblemSubmitted
+																				key={pi}
+																				data={part.data}
+																				snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null}
+																				chatId={chatId}
+																			/>
+																		);
+																	}
+																	case "data-practice-thinking":
+																		return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
+																	case "data-practice-next":
+																		// The learner's move-on signal (owner round 16): a compact
+																		// centered mono-caps line — chrome, the dismissal register.
+																		return (
+																			<div
+																				key={pi}
+																				data-testid="practice-next-line"
+																				className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+																			>
+																				<ArrowRightIcon className="size-3" />
+																				Next problem
+																			</div>
+																		);
+																	default:
+																		return null;
+																}
+															})}
+														</Fragment>
+													) : (
+														<Fragment key={m.id || `m-${mi}`}>
+															{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
 									death): teaching begins where the FIRST nodeId-tagged quiz is
 									posed — the fold (phaseTimeline, the same derivation the phase chip
 									reads) flips to teach exactly AT this assistant group. STEP-LEVEL
@@ -1864,15 +2281,15 @@ export function Chat({
 									PREPENDED, never a replacement branch: the teach group is a real
 									message with content — a replacement ternary swallowed the entire
 									first lesson block (the Lacan session, 2026-09-27). */}
-									{m.role === "assistant" &&
-									mi > 0 &&
-									phases[mi] === "teach" &&
-									phases[mi - 1] !== "teach" &&
-									teachStepIndex(m.parts) === -1 ? (
-										<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
-									) : null}
-									{m.role === "user" ? (
-										/* THE DOCUMENT ROW (owner round, 2026-10-05): no right-aligned
+															{m.role === "assistant" &&
+															mi > 0 &&
+															phases[mi] === "teach" &&
+															phases[mi - 1] !== "teach" &&
+															teachStepIndex(m.parts) === -1 ? (
+																<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
+															) : null}
+															{m.role === "user" ? (
+																/* THE DOCUMENT ROW (owner round, 2026-10-05): no right-aligned
 										    bubble — the transcript reads as a document. User text is a
 										    full-width quote block: muted "You" label, muted rail,
 										    FULL-opacity text (learner words are content, not whisper).
@@ -1881,130 +2298,183 @@ export function Chat({
 										    User text renders plain — the model's LaTeX pipeline is not
 										    applied to learner-authored text ($ stays $, no surprises).
 										    Rendered WITHOUT the Message wrapper — that is the bubble. */
-											<div
-										data-testid="user-message"
-										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
-										/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
+																<div
+																	data-testid="user-message"
+																	data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
+																	/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
 										    no chat side — the user message is a full-width card-color
 										    BAND, the IDENTICAL geometry as the thinking rows: 5px band
 										    padding, the left gap matches it, the rail fills the 3ch
 										    inset (the band is the authorship mark against the agent's
 										    transparent prose). The "You" label stays — one register
 										    with the thinking labels. */
-										className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
-									>
-												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
+																	className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
+																>
+																	{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
 												    sits INSIDE the rail, same mono-xs register and same 1ch
 												    rail as the thinking rows — one quote geometry. */}
-												<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
-												<div className="lh-prose whitespace-pre-wrap text-foreground">
-													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
-												</div>
-												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
-											</div>
-									) : (
-									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
-									<MessageContent className="w-full">
-											{m.parts.map((part, pi) => {
-												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
-												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
-												const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
-												// The step boundary where teaching begins (round 8): when
-												// the teach flip happens in a LATER step, its PhaseDivider
-												// replaces this boundary's plain hairline.
-												const teachBoundary =
-													m.role === "assistant" &&
-													mi > 0 &&
-													phases[mi] === "teach" &&
-													phases[mi - 1] !== "teach" &&
-													teachStepIndex(m.parts) === pi;
-												// A tool call that errored BACK TO THE AGENT (validation
-												// failure, malformed args) is invisible work — the agent
-												// reads the error and retries. Owner ruling 2026-09-26:
-												// surface the retry loop as one quiet line, any tool,
-												// instead of silence (question tools used to render null,
-												// so a flailing quiz loop read as a stall). Aborts are
-												// terminal — nothing retries — so they stay silent.
-												if (
-													part.state === "output-error" &&
-													part.type.startsWith("tool-") &&
-													part.errorText !== "Operation aborted"
-												) {
-													return (
-														<SystemLine key={`retry-${pi}`} testId="tool-retry">
-															Retrying…
-														</SystemLine>
-													);
-												}
-												switch (part.type) {
-													case "text": {
-														const sourceId = textPartMessageId(part.id);
-														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
-														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse>{part.text}</MessageResponse>
-															</div>
-														);
-													}
-													case "reasoning":
-														return (
-															<Reasoning key={pi} isStreaming={status === "streaming" && isLastPart} className="mb-2">
-																<ReasoningTrigger />
-																<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-															</Reasoning>
-														);
-													case "step-start":
-														return <Fragment key={`step-${pi}`}>
-															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
-															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
-														</Fragment>;
-													case "data-plan-block":
-														// The plan in the chat (wave 4): a frozen snapshot
-														// block — rendered as carried, never re-derived.
-														return (
-															<PlanBlock
-																key={pi}
-																data={part.data as PlanBlockData}
-																onOpen={() => setPlanOpen(true)}
-															/>
-														);
-													case "tool-quiz":
-													case "tool-probe":
-													case "tool-ask_user_question":
-													case "tool-explain":
-													case "tool-recall": {
-														const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
-														if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
-															reason={pending ? "Answer or discard the remaining question first." : undefined}
-															onRetry={() => {
-																draftRef.current = null;
-																void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
-															}} />;
-														// Pending/streaming questions live in the dock, not the
-														// transcript; answered ones render as graded records.
-														if (part.state === "output-available") {
-															return (
-																<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
-															);
-														}
-														return null;
-													}
-													default: {
-														// Built-in presentation stays authoritative; plugin renderers
-														// extend only the generic native-tool fallback slot.
-														if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
-														return null;
-													}
-												}
-											})}
-										</MessageContent>
-										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
-									</Message>
-									)}
-								</Fragment>
-							))}
+																	<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+																	<div className="lh-prose whitespace-pre-wrap text-foreground">
+																		<PathText
+																			text={m.parts
+																				.filter((p) => p.type === "text")
+																				.map((p) => p.text)
+																				.join("\n")}
+																		/>
+																	</div>
+																	<SubmittedImages
+																		images={m.parts
+																			.filter((part) => part.type === "image")
+																			.map((part) => ({
+																				type: "image" as const,
+																				data: part.data as string,
+																				mimeType: part.mimeType as string,
+																			}))}
+																	/>
+																</div>
+															) : (
+																<Message
+																	from="assistant"
+																	className="max-w-full"
+																	data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
+																>
+																	<MessageContent className="w-full">
+																		{m.parts.map((part, pi) => {
+																			if (part.pluginProblem)
+																				return (
+																					<ProblemCard
+																						key={pi}
+																						part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }}
+																					/>
+																				);
+																			if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
+																			const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
+																			// The step boundary where teaching begins (round 8): when
+																			// the teach flip happens in a LATER step, its PhaseDivider
+																			// replaces this boundary's plain hairline.
+																			const teachBoundary =
+																				m.role === "assistant" &&
+																				mi > 0 &&
+																				phases[mi] === "teach" &&
+																				phases[mi - 1] !== "teach" &&
+																				teachStepIndex(m.parts) === pi;
+																			// A tool call that errored BACK TO THE AGENT (validation
+																			// failure, malformed args) is invisible work — the agent
+																			// reads the error and retries. Owner ruling 2026-09-26:
+																			// surface the retry loop as one quiet line, any tool,
+																			// instead of silence (question tools used to render null,
+																			// so a flailing quiz loop read as a stall). Aborts are
+																			// terminal — nothing retries — so they stay silent.
+																			if (
+																				part.state === "output-error" &&
+																				part.type.startsWith("tool-") &&
+																				part.errorText !== "Operation aborted"
+																			) {
+																				return (
+																					<SystemLine key={`retry-${pi}`} testId="tool-retry">
+																						Retrying…
+																					</SystemLine>
+																				);
+																			}
+																			switch (part.type) {
+																				case "text": {
+																					const sourceId = textPartMessageId(part.id);
+																					const anchor =
+																						sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
+																					return (
+																						<div
+																							key={part.id || pi}
+																							id={anchor}
+																							data-source-message-id={sourceId ?? undefined}
+																							className="lh-source-passage"
+																						>
+																							<MessageResponse>{part.text}</MessageResponse>
+																						</div>
+																					);
+																				}
+																				case "reasoning":
+																					return (
+																						<Reasoning key={pi} isStreaming={status === "streaming" && isLastPart} className="mb-2">
+																							<ReasoningTrigger />
+																							<ReasoningContent>{part.text ?? ""}</ReasoningContent>
+																						</Reasoning>
+																					);
+																				case "step-start":
+																					return (
+																						<Fragment key={`step-${pi}`}>
+																							{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
+																							{teachBoundary ? (
+																								<PhaseDivider phase="teach" />
+																							) : pi > 0 ? (
+																								<Separator className="my-3" />
+																							) : null}
+																						</Fragment>
+																					);
+																				case "data-plan-block":
+																					// The plan in the chat (wave 4): a frozen snapshot
+																					// block — rendered as carried, never re-derived.
+																					return <PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={() => setPlanOpen(true)} />;
+																				case "tool-quiz":
+																				case "tool-probe":
+																				case "tool-ask_user_question":
+																				case "tool-explain":
+																				case "tool-recall": {
+																					const malformed =
+																						!busy &&
+																						malformedQuestions.find(
+																							(call) =>
+																								call.messageId === part.sourceMessageId &&
+																								call.contentIndex === part.sourceContentIndex &&
+																								call.toolCallId === part.toolCallId,
+																						);
+																					if (malformed)
+																						return (
+																							<MalformedQuestion
+																								key={pi}
+																								disabled={!!pending || compacting}
+																								reason={pending ? "Answer or discard the remaining question first." : undefined}
+																								onRetry={() => {
+																									draftRef.current = null;
+																									void send({
+																										type: "retry-question",
+																										messageId: malformed.messageId,
+																										contentIndex: malformed.contentIndex,
+																										toolCallId: malformed.toolCallId,
+																									});
+																								}}
+																							/>
+																						);
+																					// Pending/streaming questions live in the dock, not the
+																					// transcript; answered ones render as graded records.
+																					if (part.state === "output-available") {
+																						return (
+																							<AnsweredCard
+																								key={pi}
+																								answer={part.output as QuestionAnswerData}
+																								input={part.input}
+																								toolCallId={part.toolCallId}
+																							/>
+																						);
+																					}
+																					return null;
+																				}
+																				default: {
+																					// Built-in presentation stays authoritative; plugin renderers
+																					// extend only the generic native-tool fallback slot.
+																					if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
+																					return null;
+																				}
+																			}
+																		})}
+																	</MessageContent>
+																	{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
+																</Message>
+															)}
+														</Fragment>
+													),
+												)}
 
-							{/* THE placeholder, ACTION-gated (owner, optimistic round
+												{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the
 							    instant of any action that produces tokens — send,
 							    answer, session start, reattach (status flips to
@@ -2022,254 +2492,316 @@ export function Chat({
 							    turnInFlight: the same state
 							    entered by external discovery (wake) / the poll
 							    fallback. Never collapsible itself. */}
-							{/* Compaction (owner round 15): the same register as the
+												{/* Compaction (owner round 15): the same register as the
 						    thinking placeholder — a visible session-wide state while
 						    the summarizer holds the model gate. Mutually exclusive with
 						    the THINKING placeholder by construction (the gate sits
 						    BEFORE beginTurn; the settle kick runs after endTurn). */}
-							{compacting && (
-								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									<BrailleSpinner label="Compacting context" />
-									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
-								</span>
-							)}
-							{(status === "submitted" || turnInFlight) && (
-								<PendingTurnIndicator evaluating={evaluating} />
-							)}
-							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
-							{error && (
-								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-									<span>Something went wrong: {error.message}</span>
-									{retryable && (
-										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
-											Retry
-										</Button>
-									)}
-								</div>
-							)}
-						</div>
+												{compacting && (
+													<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+														<BrailleSpinner label="Compacting context" />
+														<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
+													</span>
+												)}
+												{(status === "submitted" || turnInFlight) && <PendingTurnIndicator evaluating={evaluating} />}
+												{openingError && (
+													<p role="alert" className="text-sm text-destructive">
+														{OPENING_PROMPT_FAILURE}
+													</p>
+												)}
+												{error && (
+													<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+														<span>Something went wrong: {error.message}</span>
+														{retryable && (
+															<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
+																Retry
+															</Button>
+														)}
+													</div>
+												)}
+											</div>
 
-						{/* The dock's reserved tail (DockOverlay reports its height):
+											{/* The dock's reserved tail (DockOverlay reports its height):
 						    keeps at-rest transcript content scrolling fully clear of
 						    the overlay — the flow-space replacement for the old
 						    sticky dock. Zero only pre-measurement (the first layout
 						    effect reports before paint). */}
-						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
-				</ConversationContent>
-				{/* The dock: an overlay sibling of the scroller (the
+											<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
+										</ConversationContent>
+										{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
 				    INSIDE the overlay now (owner refinement round, 2026-09-24):
 				    anchored to the dock block's top edge, so it rides every
 				    height morph (typing, a question growing the band, the
 				    fold) and NEVER overlaps the composer. */}
-				<DockOverlay
-					viewReader={inputViewReader}
-					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
-					pending={pending}
-					onPrepareBuiltin={prepareBuiltin}
-					onBuiltinPendingInput={question => { const target = builtinTarget(question); return !!target && !!pluginManager?.hasPendingSubmissionInput(target); }}
-					onPrepareThinking={prepareThinking}
-					pendingThinkingInput={pendingThinkingInput}
-					onPreparePluginQuestion={preparePluginQuestion}
-					preparing={submissionRunner.occupied}
-					preparationStatus={<>
-						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
-					</>}
-					pluginQuestion={pendingPlugin}
-					pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}
-					pluginAvailable={!!pendingPlugin && pluginQuestionAvailability?.questionId === pendingPlugin.questionId && pluginQuestionAvailability.status === "available"}
-					pluginReady={!busy && !compacting && reconciliation === "ready"}
-					onPluginMicAvailable={setPluginMicAvailable}
-					onPluginSend={send}
-					onPluginDismiss={() => pendingPlugin ? dismissPluginQuestion(pendingPlugin.occurrence, pendingPlugin.questionId) : unreadablePlugin ? dismissPluginQuestion(unreadablePlugin.occurrence, unreadablePlugin.annotation.status === "unreadable" ? unreadablePlugin.annotation.identity?.questionId : undefined) : Promise.resolve()}
-					unreadablePlugin={!!unreadablePlugin}
-					unavailableOccurrence={unreadablePlugin?.occurrence}
-					reconciliation={reconciliation}
-					onRetrySync={() => { void reconcile(); }}
-					initialQuestionDraft={pending ? questionDraft(pending.key)?.form : undefined}
-					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
-					workingRef={workingRef}
-					practice={activeProblem}
-					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
-						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
-						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
-						ready: !busy && !compacting && reconciliation === "ready", reconciliation: activeProblemOf(canonicalMessages)?.pluginProblem?.problemId === activeProblem.pluginProblem.problemId ? reconciliation : "syncing",
-						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel,
-					} : undefined}
-					compactionRunning={compacting}
-					onSubmitThinking={submitThinking}
-					chatId={chatId}
-					onModelChange={recordSelectedModel}
-					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
-					onOpenPlan={() => setPlanOpen(true)}
-					requiresReveal={requiresReveal}
-					readingThinking={readingThinkingSeed.value}
-					readingThinkingRevision={readingThinkingSeed.revision}
-					onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; }}
-					phase={phases.at(-1) ?? "probe"}
-					turns={turns}
-					contextTokens={contextTokens}
-					cliContextWindow={cliContextWindowOf(nativeMessages)}
-					pricing={pricing}
-					onReserve={setDockReserve}
-					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
-					dictationCancel={dictation.cancel}
-					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
-					setupCta={
-						zeroKeys ? (
-							<ZeroKeysPill onOpen={() => setSetupOpen(true)} />
-						) : (
-							!configured && (
-								<div className="pointer-events-auto mb-2 flex justify-center">
-									<button
-										type="button"
-										data-testid="setup-cta"
-										onClick={() => setSetupOpen(true)}
-										className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
-									>
-										Set up your models
-									</button>
-								</div>
-							)
-						)
-					}
-					composer={
-						<ChatSessionComposer
-							// Stop aborts ANY in-flight turn (stream-reattach wave): the
-							// square renders while a reattached/wake turn runs too — the
-							// abort channel kills it server-side; stop() alone would
-							// only detach our view.
-							busy={busy}
-							value={textRef.current}
-							pendingInput={pendingTextInput}
-							revision={composerDraftRevision}
-							onChange={recordComposerText}
-							inputRef={composerInputRef}
-							onSend={onSend}
-							onStop={abortInFlightTurn}
-							sendAllowed={sendAllowed}
-							dictationActive={dictation.active}
-							onEscape={dictation.active ? dictation.cancel : undefined}
-							// The pause affordance (owner round 16): the placeholder
-							// IS the hint — empty state, exactly where Enter-on-empty
-							// applies.
-							nextProblem={nextReady}
-							onNext={sendNext}
-							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
-						/>
-					}
-					onSubmitAnswer={(output) => {
-						if (!pending) return;
-						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
-						// 2026-09-26): one input event, one turn — the hook appends
-						// the optimistic graded result (the AnsweredCard shows at
-						// once) and the server's write-ahead persists it before the
-						// turn; the teacher's reaction streams below it. Dismissals
-						// ride the same callback (QuestionAnswerData.dismissed). The
-						// reading-thinking draft rides along (owner 2026-10-03) — the
-						// check answer is its only carrier.
-						saveQuestionDraft(pending.key, { readingThinking: readingThinkingRef.current });
-						const reading = readingThinkingRef.current.trim() || undefined;
-						// The pending-id effect clears this only when the question
-						// actually leaves. An offline preflight keeps the draft visible.
-						const send = () => submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key);
-						// Never wait for the helper. The server atomically appends new
-						// raw side updates with this main answer.
-						send();
-					}}
-				/>
-				</Conversation>
-				{sideThread.state?.mode === "panel" && (
-					<SideThreadPanel>
-						<SideThreadBody
-							key={sideThread.state.threadId}
-							state={sideThread.state}
-							chatId={chatId}
-							draft={sideThread.draftFor(sideThread.state.threadId)}
-							readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
-							dictation={sideDictationFor(sideThread.state.threadId)}
-							onDraftChange={sideThread.saveDraft.bind(null, sideThread.state.threadId)}
-							onAsk={(text, retry) => sideThread.ask(text, retry, sideThread.state!.threadId)}
-							onStop={sideThread.stop}
-							onExpand={sideThread.expand}
-							onFloat={sideThread.float}
-							onClose={closeSideThread}
-							onCurrentStep={goToCurrentSideStep}
-						/>
-					</SideThreadPanel>
-				)}
+										<DockOverlay
+											viewReader={inputViewReader}
+											viewTargets={
+												surfaceTarget
+													? {
+															text: textTarget()!,
+															answer: builtinTarget,
+															thinking: thinkingTarget(),
+															pluginQuestion: pluginQuestionTarget(),
+															pluginProblem: pluginProblemTarget(),
+														}
+													: undefined
+											}
+											pending={pending}
+											onPrepareBuiltin={prepareBuiltin}
+											onBuiltinPendingInput={(question) => {
+												const target = builtinTarget(question);
+												return !!target && !!pluginManager?.hasPendingSubmissionInput(target);
+											}}
+											onPrepareThinking={prepareThinking}
+											pendingThinkingInput={pendingThinkingInput}
+											onPreparePluginQuestion={preparePluginQuestion}
+											preparing={submissionRunner.occupied}
+											preparationStatus={
+												<>
+													{preparationError && (
+														<p role="alert" className="px-4 py-2 text-sm text-destructive">
+															{preparationError}
+														</p>
+													)}
+												</>
+											}
+											pluginQuestion={pendingPlugin}
+											pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}
+											pluginAvailable={
+												!!pendingPlugin &&
+												pluginQuestionAvailability?.questionId === pendingPlugin.questionId &&
+												pluginQuestionAvailability.status === "available"
+											}
+											pluginReady={!busy && !compacting && reconciliation === "ready"}
+											onPluginMicAvailable={setPluginMicAvailable}
+											onPluginSend={send}
+											onPluginDismiss={() =>
+												pendingPlugin
+													? dismissPluginQuestion(pendingPlugin.occurrence, pendingPlugin.questionId)
+													: unreadablePlugin
+														? dismissPluginQuestion(
+																unreadablePlugin.occurrence,
+																unreadablePlugin.annotation.status === "unreadable"
+																	? unreadablePlugin.annotation.identity?.questionId
+																	: undefined,
+															)
+														: Promise.resolve()
+											}
+											unreadablePlugin={!!unreadablePlugin}
+											unavailableOccurrence={unreadablePlugin?.occurrence}
+											reconciliation={reconciliation}
+											onRetrySync={() => {
+												void reconcile();
+											}}
+											initialQuestionDraft={pending ? questionDraft(pending.key)?.form : undefined}
+											onSaveQuestionDraft={(form) => {
+												if (pending) saveQuestionDraft(pending.key, { form });
+											}}
+											workingRef={workingRef}
+											practice={activeProblem}
+											pluginPractice={
+												activeProblem?.pluginProblem && activeProblemOccurrence
+													? {
+															snapshot: activeProblem.pluginProblem,
+															occurrence: activeProblemOccurrence,
+															chatId,
+															draft: pluginProblemDraft(activeProblem.pluginProblem),
+															available:
+																pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId &&
+																pluginProblemAvailability.status === "available",
+															ready: !busy && !compacting && reconciliation === "ready",
+															reconciliation:
+																activeProblemOf(canonicalMessages)?.pluginProblem?.problemId === activeProblem.pluginProblem.problemId
+																	? reconciliation
+																	: "syncing",
+															prepareSubmission: preparePluginProblem,
+															send,
+															preparing: submissionRunner.occupied,
+															compactionRunning: compacting,
+															onEscape: dictation.cancel,
+														}
+													: undefined
+											}
+											compactionRunning={compacting}
+											onSubmitThinking={submitThinking}
+											chatId={chatId}
+											onModelChange={recordSelectedModel}
+											plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
+											onOpenPlan={() => setPlanOpen(true)}
+											requiresReveal={requiresReveal}
+											readingThinking={readingThinkingSeed.value}
+											readingThinkingRevision={readingThinkingSeed.revision}
+											onReadingThinking={(value) => {
+												applyReadingThinking(value);
+												if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value;
+											}}
+											phase={phases.at(-1) ?? "probe"}
+											turns={turns}
+											contextTokens={contextTokens}
+											cliContextWindow={cliContextWindowOf(nativeMessages)}
+											pricing={pricing}
+											onReserve={setDockReserve}
+											dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
+											dictationCancel={dictation.cancel}
+											queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
+											setupCta={
+												zeroKeys ? (
+													<ZeroKeysPill onOpen={() => setSetupOpen(true)} />
+												) : (
+													!configured && (
+														<div className="pointer-events-auto mb-2 flex justify-center">
+															<button
+																type="button"
+																data-testid="setup-cta"
+																onClick={() => setSetupOpen(true)}
+																className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+															>
+																Set up your models
+															</button>
+														</div>
+													)
+												)
+											}
+											composer={
+												<ChatSessionComposer
+													// Stop aborts ANY in-flight turn (stream-reattach wave): the
+													// square renders while a reattached/wake turn runs too — the
+													// abort channel kills it server-side; stop() alone would
+													// only detach our view.
+													busy={busy}
+													value={textRef.current}
+													pendingInput={pendingTextInput}
+													revision={composerDraftRevision}
+													onChange={recordComposerText}
+													inputRef={composerInputRef}
+													onSend={onSend}
+													onStop={abortInFlightTurn}
+													sendAllowed={sendAllowed}
+													dictationActive={dictation.active}
+													onEscape={dictation.active ? dictation.cancel : undefined}
+													// The pause affordance (owner round 16): the placeholder
+													// IS the hint — empty state, exactly where Enter-on-empty
+													// applies.
+													nextProblem={nextReady}
+													onNext={sendNext}
+													placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+												/>
+											}
+											onSubmitAnswer={(output) => {
+												if (!pending) return;
+												// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
+												// 2026-09-26): one input event, one turn — the hook appends
+												// the optimistic graded result (the AnsweredCard shows at
+												// once) and the server's write-ahead persists it before the
+												// turn; the teacher's reaction streams below it. Dismissals
+												// ride the same callback (QuestionAnswerData.dismissed). The
+												// reading-thinking draft rides along (owner 2026-10-03) — the
+												// check answer is its only carrier.
+												saveQuestionDraft(pending.key, { readingThinking: readingThinkingRef.current });
+												const reading = readingThinkingRef.current.trim() || undefined;
+												// The pending-id effect clears this only when the question
+												// actually leaves. An offline preflight keeps the draft visible.
+												const send = () =>
+													submitAnswer(
+														pending.tool,
+														pending.toolCallId,
+														reading ? { ...output, readingThinking: reading } : output,
+														pending.key,
+													);
+												// Never wait for the helper. The server atomically appends new
+												// raw side updates with this main answer.
+												send();
+											}}
+										/>
+									</Conversation>
+									{sideThread.state?.mode === "panel" && (
+										<SideThreadPanel>
+											<SideThreadBody
+												key={sideThread.state.threadId}
+												state={sideThread.state}
+												chatId={chatId}
+												draft={sideThread.draftFor(sideThread.state.threadId)}
+												readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
+												dictation={sideDictationFor(sideThread.state.threadId)}
+												onDraftChange={sideThread.saveDraft.bind(null, sideThread.state.threadId)}
+												onAsk={(text, retry) => sideThread.ask(text, retry, sideThread.state!.threadId)}
+												onStop={sideThread.stop}
+												onExpand={sideThread.expand}
+												onFloat={sideThread.float}
+												onClose={closeSideThread}
+												onCurrentStep={goToCurrentSideStep}
+											/>
+										</SideThreadPanel>
+									)}
 
-				{sideThread.state?.mode === "popover" && (
-					<SideThreadPopover
-						state={sideThread.state}
-						chatId={chatId}
-						draft={sideThread.draftFor(sideThread.state.threadId)}
-						readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
-						dictation={sideDictationFor(sideThread.state.threadId)}
-						onDraftChange={sideThread.saveDraft.bind(null, sideThread.state.threadId)}
-						composer={() => composerInputRef.current}
-						onAsk={(text, retry) => sideThread.ask(text, retry, sideThread.state!.threadId)}
-						onStop={sideThread.stop}
-						onExpand={sideThread.expand}
-						onFloat={sideThread.float}
-						onClose={closeSideThread}
-						onCurrentStep={goToCurrentSideStep}
-					/>
-				)}
+									{sideThread.state?.mode === "popover" && (
+										<SideThreadPopover
+											state={sideThread.state}
+											chatId={chatId}
+											draft={sideThread.draftFor(sideThread.state.threadId)}
+											readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
+											dictation={sideDictationFor(sideThread.state.threadId)}
+											onDraftChange={sideThread.saveDraft.bind(null, sideThread.state.threadId)}
+											composer={() => composerInputRef.current}
+											onAsk={(text, retry) => sideThread.ask(text, retry, sideThread.state!.threadId)}
+											onStop={sideThread.stop}
+											onExpand={sideThread.expand}
+											onFloat={sideThread.float}
+											onClose={closeSideThread}
+											onCurrentStep={goToCurrentSideStep}
+										/>
+									)}
 
-				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
+									{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
 				    so they own the area below the drag bar, right of the sidebar, and
 				    the top bar stays sharp + draggable while a focus is open. */}
-				<SurfaceRegion target={surfaceTarget}>
-				{mermaidFocus !== null && (
-					<MermaidOverlay chart={mermaidFocus} onClose={() => setMermaidFocus(null)} />
-				)}
-				{figureFocus !== null && (
-					<MermaidOverlay
-						{...figureFocus}
-						onClose={() => setFigureFocus(null)}
-					/>
-				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
-				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
-				{citationEdit && (
-					<CitationCommentPopover
-						key={`${citationEdit.start}:${citationEdit.link}`}
-						target={citationEdit}
-						transcript={transcriptElement}
-						composer={() => citationEdit.input?.isConnected ? citationEdit.input : citeInput()}
-						onClose={() => setCitationEdit(null)}
-						onSend={() => {
-							const input = citationEdit.input?.isConnected ? citationEdit.input : citeInput();
-							if (input === composerInputRef.current) onSend();
-							else if (input) requestAnimationFrame(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-						}}
-					/>
-				)}
-				</SurfaceRegion>
-				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
-				</div>
-			</div>
-		</div>
-		</CitationActionsContext.Provider>
-		</JobsContext.Provider>
-		</SessionMermaidContext.Provider>
-		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
+									<SurfaceRegion target={surfaceTarget}>
+										{mermaidFocus !== null && <MermaidOverlay chart={mermaidFocus} onClose={() => setMermaidFocus(null)} />}
+										{figureFocus !== null && <MermaidOverlay {...figureFocus} onClose={() => setFigureFocus(null)} />}
+										{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+										<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
+										{citationEdit && (
+											<CitationCommentPopover
+												key={`${citationEdit.start}:${citationEdit.link}`}
+												target={citationEdit}
+												transcript={transcriptElement}
+												composer={() => (citationEdit.input?.isConnected ? citationEdit.input : citeInput())}
+												onClose={() => setCitationEdit(null)}
+												onSend={() => {
+													const input = citationEdit.input?.isConnected ? citationEdit.input : citeInput();
+													if (input === composerInputRef.current) onSend();
+													else if (input)
+														requestAnimationFrame(() =>
+															input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+														);
+												}}
+											/>
+										)}
+									</SurfaceRegion>
+									<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
+								</div>
+							</div>
+						</div>
+					</CitationActionsContext.Provider>
+				</JobsContext.Provider>
+			</SessionMermaidContext.Provider>
+			{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
 		    persistent CTA, the refused-send interception, and the job cards'
 		    deep-link. Save keeps the draft in the composer — it never sends
 		    (owner ruling 2026-10-09); Esc also keeps it (the dialog is
 		    closable by design — the gate is the server, not this modal). */}
-		<SetupDialog
-			open={setupOpen}
-			onClose={() => setSetupOpen(false)}
-			onDone={() => {
-				setSetupOpen(false);
-				// Save only saves (owner ruling 2026-10-09): the draft went
-				// home into the composer at refusal time and STAYS there —
-				// the learner sends it themselves.
-			}}
-		/>
+			<SetupDialog
+				open={setupOpen}
+				onClose={() => setSetupOpen(false)}
+				onDone={() => {
+					setSetupOpen(false);
+					// Save only saves (owner ruling 2026-10-09): the draft went
+					// home into the composer at refusal time and STAYS there —
+					// the learner sends it themselves.
+				}}
+			/>
 		</ChatActionsContext.Provider>
 	);
 }
@@ -2314,7 +2846,7 @@ export function Chat({
  *  then setup (self-closing — the gate only must not fire), then the
  *  2026-10-02 abort chain proper (question before turn). */
 export type EscAbortTarget = "side-thread" | "mermaid" | "plan" | "setup" | "question" | "problem" | "turn" | null;
-	/**
+/**
  * Does the opening topic still owe its first send? The topic is the
  * server's ?prompt= or the sessionStorage stash. The gate is "no real
  * conversation yet" (no user/assistant message) — NOT emptiness: a
@@ -2392,27 +2924,51 @@ export function shouldStampGeometryMute(nextH: number, prevH: number, pending: b
 function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLElement | null) => void }) {
 	const { scrollRef } = useStickToBottomContext();
 	useEffect(() => {
-		if (scrollRef.current) { onElement(scrollRef.current); return () => onElement(null); }
+		if (scrollRef.current) {
+			onElement(scrollRef.current);
+			return () => onElement(null);
+		}
 		const id = window.setInterval(() => {
 			if (!scrollRef.current) return;
 			window.clearInterval(id);
 			onElement(scrollRef.current);
 		}, 50);
-		return () => { window.clearInterval(id); onElement(null); };
+		return () => {
+			window.clearInterval(id);
+			onElement(null);
+		};
 	}, [scrollRef, onElement]);
 	return null;
 }
 
 /** Host-only composition/test seam; never part of the plugin SDK. */
 export function DockOverlay({
-	viewReader, viewTargets, unavailableOccurrence,
+	viewReader,
+	viewTargets,
+	unavailableOccurrence,
 	pending,
-	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
-	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
+	onPrepareBuiltin,
+	onBuiltinPendingInput,
+	onPrepareThinking,
+	pendingThinkingInput,
+	onPreparePluginQuestion,
+	preparing,
+	preparationStatus,
+	pluginQuestion,
+	pluginDraft,
+	pluginAvailable,
+	pluginReady,
+	onPluginMicAvailable,
+	onPluginSend,
+	onPluginDismiss,
+	unreadablePlugin,
+	reconciliation,
+	onRetrySync,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
 	workingRef,
-	practice, pluginPractice,
+	practice,
+	pluginPractice,
 	compactionRunning,
 	onSubmitThinking,
 	requiresReveal,
@@ -2528,7 +3084,11 @@ export function DockOverlay({
 	const [revealed, setRevealed] = useState(false);
 	const revealPending = requiresReveal && !revealed;
 
-	const pendingId = pluginQuestion ? pluginQuestionOccurrenceKey(pluginQuestion.occurrence) : unreadablePlugin ? "unreadable-plugin-question" : pending?.key ?? null;
+	const pendingId = pluginQuestion
+		? pluginQuestionOccurrenceKey(pluginQuestion.occurrence)
+		: unreadablePlugin
+			? "unreadable-plugin-question"
+			: (pending?.key ?? null);
 	const readingInputRef = useRef<HTMLDivElement>(null);
 	const ownsDock = !!pending || !!pluginQuestion || unreadablePlugin || !!practice;
 	const initialPendingRef = useRef(pendingId);
@@ -2537,9 +3097,18 @@ export function DockOverlay({
 	// threw under next dev). `changed` forwards to the latest parent reader.
 	const parentViewReader = useRef(viewReader);
 	parentViewReader.current = viewReader;
-	const [nativeViewReader] = useState<ViewReaderRef<NativeQuestionViewState>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
-	const [practiceViewReader] = useState<ViewReaderRef<string>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
-	const [customViewReader] = useState<ViewReaderRef<{ available: boolean }>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
+	const [nativeViewReader] = useState<ViewReaderRef<NativeQuestionViewState>>(() => ({
+		current: null,
+		changed: () => parentViewReader.current?.changed?.(),
+	}));
+	const [practiceViewReader] = useState<ViewReaderRef<string>>(() => ({
+		current: null,
+		changed: () => parentViewReader.current?.changed?.(),
+	}));
+	const [customViewReader] = useState<ViewReaderRef<{ available: boolean }>>(() => ({
+		current: null,
+		changed: () => parentViewReader.current?.changed?.(),
+	}));
 
 	// Teach-question ARRIVAL state, applied during render — BEFORE the
 	// first paint (owner, scroll-honesty round 2026-09-25). Until now the
@@ -2600,34 +3169,73 @@ export function DockOverlay({
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
-	const mode = pluginQuestion ? `plugin-question:${pendingId}` : unreadablePlugin ? "unreadable-plugin-question" : pending
-		? `question:${pending.key}`
-		: practice
-			? `practice:${pluginPractice?.snapshot.problemId ?? practice.toolCallId}`
-			: "chat";
+	const mode = pluginQuestion
+		? `plugin-question:${pendingId}`
+		: unreadablePlugin
+			? "unreadable-plugin-question"
+			: pending
+				? `question:${pending.key}`
+				: practice
+					? `practice:${pluginPractice?.snapshot.problemId ?? practice.toolCallId}`
+					: "chat";
 
 	useLayoutEffect(() => {
 		if (!viewReader || !viewTargets) return;
 		const read = (): PluginSessionViewInput => {
-			if (pluginQuestion && pluginDraft && viewTargets.pluginQuestion) return { ...viewTargets.pluginQuestion, input: pluginQuestion.input, expanded, revealed: !revealPending,
-				available: customViewReader.current?.().available ?? false, draft: pluginDraft };
-			if (unreadablePlugin) return { type: "unavailable", ...(unavailableOccurrence ? { occurrence: unavailableOccurrence } : {}), expanded, revealed: !revealPending };
+			if (pluginQuestion && pluginDraft && viewTargets.pluginQuestion)
+				return {
+					...viewTargets.pluginQuestion,
+					input: pluginQuestion.input,
+					expanded,
+					revealed: !revealPending,
+					available: customViewReader.current?.().available ?? false,
+					draft: pluginDraft,
+				};
+			if (unreadablePlugin)
+				return {
+					type: "unavailable",
+					...(unavailableOccurrence ? { occurrence: unavailableOccurrence } : {}),
+					expanded,
+					revealed: !revealPending,
+				};
 			if (pending) {
 				const state = nativeViewReader.current?.();
 				const target = state && state.question.id === pending.toolCallId ? viewTargets.answer(state.question) : undefined;
-				return target && state ? { ...target, expanded, revealed: !revealPending, available: true, draft: { ...state.draft, readingThinking } }
-					: { type: "unavailable", occurrence: { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool }, expanded, revealed: !revealPending };
+				return target && state
+					? { ...target, expanded, revealed: !revealPending, available: true, draft: { ...state.draft, readingThinking } }
+					: {
+							type: "unavailable",
+							occurrence: {
+								messageId: pending.messageId,
+								contentIndex: pending.contentIndex,
+								toolCallId: pending.toolCallId,
+								toolName: pending.tool,
+							},
+							expanded,
+							revealed: !revealPending,
+						};
 			}
-			if (pluginPractice && viewTargets.pluginProblem) return { ...viewTargets.pluginProblem, input: pluginPractice.snapshot.input, expanded,
-				available: customViewReader.current?.().available ?? false, draft: pluginPractice.draft };
-			if (practice && viewTargets.thinking) return { ...viewTargets.thinking, expanded, draft: { thinking: practiceViewReader.current?.() ?? "" } };
+			if (pluginPractice && viewTargets.pluginProblem)
+				return {
+					...viewTargets.pluginProblem,
+					input: pluginPractice.snapshot.input,
+					expanded,
+					available: customViewReader.current?.().available ?? false,
+					draft: pluginPractice.draft,
+				};
+			if (practice && viewTargets.thinking)
+				return { ...viewTargets.thinking, expanded, draft: { thinking: practiceViewReader.current?.() ?? "" } };
 			return viewTargets.text;
 		};
 		viewReader.current = read;
-		return () => { if (viewReader.current === read) viewReader.current = null; };
+		return () => {
+			if (viewReader.current === read) viewReader.current = null;
+		};
 	});
 	const unavailableViewKey = unavailableOccurrence ? pluginQuestionOccurrenceKey(unavailableOccurrence) : "";
-	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, mode, expanded, revealPending, readingThinking, unavailableViewKey]);
+	useLayoutEffect(() => {
+		viewReader?.changed?.();
+	}, [viewReader, mode, expanded, revealPending, readingThinking, unavailableViewKey]);
 
 	// The plan marginalia's flank width (owner, plan-placement round): from
 	// the DOCK container's right edge to the block's right edge — the bare
@@ -2685,15 +3293,17 @@ export function DockOverlay({
 	const geometry = questionCardGeometry(rem);
 	const DOCK_W = geometry.container;
 	const layoutRequest = useMemo(
-		() => (adaptive && blockW > 0
-			? { available: Math.max(containerMax - geometry.chrome, 0), base: geometry.base, floor: geometry.floor, key: fontKey }
-			: null),
+		() =>
+			adaptive && blockW > 0
+				? { available: Math.max(containerMax - geometry.chrome, 0), base: geometry.base, floor: geometry.floor, key: fontKey }
+				: null,
 		[adaptive, blockW, containerMax, fontKey, geometry.chrome, geometry.base, geometry.floor],
 	);
 	const [questionLayout, setQuestionLayout] = useState<QuestionLayout | null>(null);
-	const adaptedW = adaptive && expanded && !revealPending && questionLayout && questionLayout.width + geometry.chrome > DOCK_W
-		? questionLayout.width + geometry.chrome
-		: null;
+	const adaptedW =
+		adaptive && expanded && !revealPending && questionLayout && questionLayout.width + geometry.chrome > DOCK_W
+			? questionLayout.width + geometry.chrome
+			: null;
 	const dockW = Math.min(adaptedW ?? DOCK_W, blockW || Infinity);
 	const flankW = Math.round(blockW / 2 - dockW / 2 - 2 * MARGIN_GAP);
 	const dockRef = useRef<HTMLDivElement>(null);
@@ -2705,15 +3315,18 @@ export function DockOverlay({
 	// practice problem owns the dock: shrinking flow space could pin a nearby
 	// learner back to the bottom. Composer mode may give space back.
 	const reserveRef = useRef(0);
-	const offer = useCallback((blockH: number) => {
-		const next = blockH + GRADIENT_H;
-		if (next <= reserveRef.current + 0.5 && pendingRef.current) return;
-		// Stamp growth at the source, including child-only field resizes, so
-		// stick-to-bottom's catch-up is not mistaken for the learner leaving.
-		if (shouldStampGeometryMute(next, reserveRef.current, pendingRef.current)) geometryAtRef.current = Date.now();
-		reserveRef.current = next;
-		onReserve(next);
-	}, [onReserve]);
+	const offer = useCallback(
+		(blockH: number) => {
+			const next = blockH + GRADIENT_H;
+			if (next <= reserveRef.current + 0.5 && pendingRef.current) return;
+			// Stamp growth at the source, including child-only field resizes, so
+			// stick-to-bottom's catch-up is not mistaken for the learner leaving.
+			if (shouldStampGeometryMute(next, reserveRef.current, pendingRef.current)) geometryAtRef.current = Date.now();
+			reserveRef.current = next;
+			onReserve(next);
+		},
+		[onReserve],
+	);
 
 	// The overlay must not paint over the scroller's scrollbar (owner, scroll
 	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:
@@ -2731,14 +3344,26 @@ export function DockOverlay({
 	useIsoLayoutEffect(() => () => heightMorphRef.current?.dispose(), []);
 	// Mid-width-morph block heights are not settled; the morph's finish
 	// offers the natural height instead (measureBlock below).
-	const offerSettled = useCallback((blockH: number) => {
-		if (!widthMorphRef.current?.animating()) offer(blockH);
-	}, [offer]);
+	const offerSettled = useCallback(
+		(blockH: number) => {
+			if (!widthMorphRef.current?.animating()) offer(blockH);
+		},
+		[offer],
+	);
 	useDockHeight({
-		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
+		scrollRef,
+		blockRef,
+		viewportRef,
+		bodyRef,
+		shellRef,
+		contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
-		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: setSbInset, onHeight: offerSettled,
+		expanded,
+		enabled: ownsDock,
+		mode: `${mode}:${questionLayout?.kind ?? "default"}`,
+		onScrollbarInset: setSbInset,
+		onHeight: offerSettled,
 		onLayout: retargetOpening,
 	});
 
@@ -2822,15 +3447,23 @@ export function DockOverlay({
 	useEffect(() => {
 		if ((!pending && !pluginQuestion && !unreadablePlugin) || expanded) return;
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key !== "Enter" || e.altKey || e.defaultPrevented || pluginQuestionKeySuppressed(e) || composingQuestionKey(e) || !isInteractionScopeEligible(blockRef.current, controller)) return;
+			if (
+				e.key !== "Enter" ||
+				e.altKey ||
+				e.defaultPrevented ||
+				pluginQuestionKeySuppressed(e) ||
+				composingQuestionKey(e) ||
+				!isInteractionScopeEligible(blockRef.current, controller)
+			)
+				return;
 			if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
 			const t = e.target as HTMLElement | null;
 			if (
 				t &&
 				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
-				t.tagName === "TEXTAREA" ||
-				t.isContentEditable ||
-				t.closest("button"))
+					t.tagName === "TEXTAREA" ||
+					t.isContentEditable ||
+					t.closest("button"))
 			)
 				return;
 			e.preventDefault();
@@ -2897,7 +3530,10 @@ export function DockOverlay({
 		if (prevExpandedForFadeRef.current === expanded) return;
 		prevExpandedForFadeRef.current = expanded;
 		contentRef.current?.animate(
-			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
+			[
+				{ opacity: 0, transform: "translateY(6px)" },
+				{ opacity: 1, transform: "translateY(0)" },
+			],
 			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
 		);
 	}, [expanded]);
@@ -2926,101 +3562,152 @@ export function DockOverlay({
 			<div ref={blockRef} className="relative bg-background pb-5">
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
-					<div ref={bodyRef}>
-					{setupCta}
-					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
-					{/* The queued-steer indicator (owner spec 2026-10-03): quiet
+						<div ref={bodyRef}>
+							{setupCta}
+							{reconciliation === "failed" && (
+								<div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">
+									Could not sync the saved session.{" "}
+									<Button type="button" variant="ghost" onClick={onRetrySync}>
+										Retry syncing
+									</Button>
+								</div>
+							)}
+							{/* The queued-steer indicator (owner spec 2026-10-03): quiet
 					    one-liners above the shell - right-aligned to where its corner
 					    rounding starts, truncated, no background, no container. A
 					    line dies when its card lands (visibleQueuedSteers). */}
-					<QueuedSteersBody steers={queuedSteers} />
-					{/* The reading-thinking field (owner 2026-10-03): mounted while a
+							<QueuedSteersBody steers={queuedSteers} />
+							{/* The reading-thinking field (owner 2026-10-03): mounted while a
 					    teach-phase check waits — the same cue that collapses it. It
 					    claims dictated speech until the learner reveals the check
 					    (the dock reclaims then). Rides the check answer on submit. */}
-					{(pending || pluginQuestion) && requiresReveal && (
-						<ReadingThinkingField
-							inputRef={readingInputRef}
-							value={readingThinking}
-							revision={readingThinkingRevision}
-							onChange={onReadingThinking}
-							onEscape={dictationCancel}
-							onOpen={
-								!expanded
-									? () => {
-											void finishDictation().then(() => {
-												expandAndRevealRef.current();
-											});
-										}
-									: undefined
-							}
-							claim={revealPending}
-						/>
-					)}
-					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
-						{preparationStatus}
-						{/* Include descendant margins (notably practice thinking's
-						    bottom margin) in the natural content measurement. */}
-						<div
-							ref={contentRef}
-							key={mode}
-							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
-						>
-							{pluginQuestion && pluginDraft ? (
-								<PluginQuestionDock viewReader={customViewReader} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
-							) : unreadablePlugin ? (
-								<div className="px-4 py-3">
-									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
-									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss); }}>Dismiss question</Button></>}
-								</div>
-							) : pending ? (
-								<QuestionDock
-									viewReader={nativeViewReader}
-									toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
-									toolCallId={pending.toolCallId}
-									input={pending.input as never}
-									expanded={expanded}
-									reveal={revealPending}
-									phase={phase}
-									onExpand={expandAndReveal}
-									onSubmit={onSubmitAnswer}
-									onPrepareSubmission={onPrepareBuiltin}
-									hasPendingInput={onBuiltinPendingInput}
-									preparing={preparing}
-									initialDraft={initialQuestionDraft}
-									onSaveDraft={onSaveQuestionDraft}
-									workingRef={workingRef}
+							{(pending || pluginQuestion) && requiresReveal && (
+								<ReadingThinkingField
+									inputRef={readingInputRef}
+									value={readingThinking}
+									revision={readingThinkingRevision}
+									onChange={onReadingThinking}
 									onEscape={dictationCancel}
-									dictationClaim={!revealPending}
-									compactionRunning={compactionRunning}
-									layoutRequest={layoutRequest}
-									onLayout={setQuestionLayout}
+									onOpen={
+										!expanded
+											? () => {
+													void finishDictation().then(() => {
+														expandAndRevealRef.current();
+													});
+												}
+											: undefined
+									}
+									claim={revealPending}
 								/>
-							) : pluginPractice ? (
-								<PluginProblemDock {...pluginPractice} viewReader={customViewReader} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
-							) : practice ? (
-								<PracticeDock
-									viewReader={practiceViewReader}
-									problemCallId={practice.toolCallId}
-									input={practice.input as { statement: string }}
-									expanded={expanded}
-									onExpand={() => {
-										setExpanded(true);
-										void suppressFoldDuringReveal();
-									}}
-									onSubmit={onSubmitThinking}
-									onPrepareSubmission={onPrepareThinking}
-									hasPendingInput={pendingThinkingInput}
-									preparing={preparing}
-									onEscape={dictationCancel}
-									compactionRunning={compactionRunning}
-								/>
-							) : (
-								composer
 							)}
+							<div
+								ref={shellRef}
+								data-attachment-composer=""
+								className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg"
+							>
+								{preparationStatus}
+								{/* Include descendant margins (notably practice thinking's
+						    bottom margin) in the natural content measurement. */}
+								<div ref={contentRef} key={mode} className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}>
+									{pluginQuestion && pluginDraft ? (
+										<PluginQuestionDock
+											viewReader={customViewReader}
+											snapshot={pluginQuestion}
+											chatId={chatId}
+											draft={pluginDraft}
+											expanded={expanded}
+											reveal={revealPending}
+											onExpand={expandAndReveal}
+											ready={pluginReady}
+											available={pluginAvailable}
+											reconciliation={reconciliation}
+											readingRef={readingInputRef}
+											onMicAvailable={onPluginMicAvailable}
+											send={onPluginSend}
+											dismiss={onPluginDismiss}
+											prepareSubmission={onPreparePluginQuestion}
+										/>
+									) : unreadablePlugin ? (
+										<div className="px-4 py-3">
+											{reconciliation === "syncing" && (
+												<p role="status" className="text-sm text-muted-foreground">
+													Preparing question…
+												</p>
+											)}
+											{reconciliation === "ready" && (
+												<>
+													<p role="status" className="text-sm text-muted-foreground">
+														Question unavailable
+													</p>
+													<Button
+														type="button"
+														variant="ghost"
+														disabled={!pluginReady}
+														onClick={() => {
+															void finishDictation().then(onPluginDismiss);
+														}}
+													>
+														Dismiss question
+													</Button>
+												</>
+											)}
+										</div>
+									) : pending ? (
+										<QuestionDock
+											viewReader={nativeViewReader}
+											toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
+											toolCallId={pending.toolCallId}
+											input={pending.input as never}
+											expanded={expanded}
+											reveal={revealPending}
+											phase={phase}
+											onExpand={expandAndReveal}
+											onSubmit={onSubmitAnswer}
+											onPrepareSubmission={onPrepareBuiltin}
+											hasPendingInput={onBuiltinPendingInput}
+											preparing={preparing}
+											initialDraft={initialQuestionDraft}
+											onSaveDraft={onSaveQuestionDraft}
+											workingRef={workingRef}
+											onEscape={dictationCancel}
+											dictationClaim={!revealPending}
+											compactionRunning={compactionRunning}
+											layoutRequest={layoutRequest}
+											onLayout={setQuestionLayout}
+										/>
+									) : pluginPractice ? (
+										<PluginProblemDock
+											{...pluginPractice}
+											viewReader={customViewReader}
+											expanded={expanded}
+											onExpand={() => {
+												setExpanded(true);
+												void suppressFoldDuringReveal();
+											}}
+										/>
+									) : practice ? (
+										<PracticeDock
+											viewReader={practiceViewReader}
+											problemCallId={practice.toolCallId}
+											input={practice.input as { statement: string }}
+											expanded={expanded}
+											onExpand={() => {
+												setExpanded(true);
+												void suppressFoldDuringReveal();
+											}}
+											onSubmit={onSubmitThinking}
+											onPrepareSubmission={onPrepareThinking}
+											hasPendingInput={pendingThinkingInput}
+											preparing={preparing}
+											onEscape={dictationCancel}
+											compactionRunning={compactionRunning}
+										/>
+									) : (
+										composer
+									)}
+								</div>
+							</div>
 						</div>
-					</div>
-					</div>
 					</div>
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
@@ -3059,20 +3746,18 @@ export function DockOverlay({
 				    back in. */}
 				{(pending || pluginQuestion) && plan && (
 					<Hint label="Open the full plan" side="bottom">
-<button
-						type="button"
-						data-testid="plan-marginalia"
-						onClick={onOpenPlan}
-						style={{ left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
-						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
-							expanded && flankW >= MARGIN_MIN_W
-								? "pointer-events-auto opacity-100 blur-0"
-								: "pointer-events-none opacity-0 blur-md"
-						}`}
-					>
-						{plan}
-					</button>
-</Hint>
+						<button
+							type="button"
+							data-testid="plan-marginalia"
+							onClick={onOpenPlan}
+							style={{ left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
+							className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
+								expanded && flankW >= MARGIN_MIN_W ? "pointer-events-auto opacity-100 blur-0" : "pointer-events-none opacity-0 blur-md"
+							}`}
+						>
+							{plan}
+						</button>
+					</Hint>
 				)}
 			</div>
 		</div>

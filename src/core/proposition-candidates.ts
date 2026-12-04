@@ -37,16 +37,22 @@ export const CANDIDATE_PAGE_SIZE = 5;
 // Keep negation and domain vocabulary. These are only common English function
 // words; Unicode words (including mathematical symbols expressed as letters)
 // remain searchable, with no English-only stemming or substring/glob syntax.
-const STOP_WORDS = new Set((
-	"a an the and or of to in on at by for from with as is are was were be been being " +
-	"it its this that these those which who whose their them they we our you your " +
-	"can could may might must will would should has have had does do did " +
-	"such than then when where each every any all also into through"
-).split(" "));
+const STOP_WORDS = new Set(
+	(
+		"a an the and or of to in on at by for from with as is are was were be been being " +
+		"it its this that these those which who whose their them they we our you your " +
+		"can could may might must will would should has have had does do did " +
+		"such than then when where each every any all also into through"
+	).split(" "),
+);
 
 function words(text: string): string[] {
-	return (text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-		.filter((word) => !STOP_WORDS.has(word));
+	return (
+		text
+			.normalize("NFKC")
+			.toLowerCase()
+			.match(/[\p{L}\p{N}]+/gu) ?? []
+	).filter((word) => !STOP_WORDS.has(word));
 }
 
 interface TextIndex {
@@ -77,8 +83,7 @@ export function createPropositionCandidateSearch(nodes: readonly GraphNode[]) {
 		node,
 		texts: [
 			indexText(`${node.name} ${node.statement}`),
-			...[...new Set(node.aliases)].filter((alias) => alias !== node.statement)
-				.map((alias) => indexText(`${node.name} ${alias}`, alias)),
+			...[...new Set(node.aliases)].filter((alias) => alias !== node.statement).map((alias) => indexText(`${node.name} ${alias}`, alias)),
 		],
 	}));
 	const frequency = new Map<string, number>();
@@ -108,7 +113,7 @@ export function createPropositionCandidateSearch(nodes: readonly GraphNode[]) {
 					if (tf === 0) continue;
 					const df = frequency.get(term)!;
 					const idf = Math.log(1 + (indexed.length - df + 0.5) / (df + 0.5));
-					score += idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * text.length / averageLength));
+					score += (idf * (tf * 2.2)) / (tf + 1.2 * (0.25 + (0.75 * text.length) / averageLength));
 				}
 				if (score > bestScore) {
 					bestScore = score;
@@ -140,7 +145,8 @@ export function propositionCandidateBatch(
 	for (const request of requests) {
 		if (!byId.has(request.id)) throw new Error(`Unknown proposition id "${request.id}". Use an id from the proposed findings.`);
 		if (seen.has(request.id)) throw new Error(`Repeated proposition id "${request.id}". Combine its hints in one request.`);
-		if (!Number.isSafeInteger(request.offset ?? 0) || (request.offset ?? 0) < 0) throw new Error("offset must be a nonnegative safe integer.");
+		if (!Number.isSafeInteger(request.offset ?? 0) || (request.offset ?? 0) < 0)
+			throw new Error("offset must be a nonnegative safe integer.");
 		seen.add(request.id);
 	}
 	const candidates = new Map<string, CandidateBatch["candidates"][number]>();
@@ -152,7 +158,10 @@ export function propositionCandidateBatch(
 			let candidate = candidates.get(node.id);
 			if (!candidate) {
 				candidate = {
-					id: node.id, name: node.name, statement: node.statement, matchedAliases: [],
+					id: node.id,
+					name: node.name,
+					statement: node.statement,
+					matchedAliases: [],
 					sessions: [...new Set(node.provenance.map((point) => point.chatId))],
 				};
 				candidates.set(node.id, candidate);
@@ -161,8 +170,12 @@ export function propositionCandidateBatch(
 		}
 		const hasMore = offset + page.length < hits.length;
 		return {
-			propositionId: request.id, candidateIds: page.map((hit) => hit.node.id), offset,
-			totalCandidates: hits.length, hasMore, nextOffset: hasMore ? offset + page.length : null,
+			propositionId: request.id,
+			candidateIds: page.map((hit) => hit.node.id),
+			offset,
+			totalCandidates: hits.length,
+			hasMore,
+			nextOffset: hasMore ? offset + page.length : null,
 		};
 	});
 	return { matches, candidates: [...candidates.values()] };

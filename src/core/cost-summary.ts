@@ -134,9 +134,10 @@ export function graphCostSummary(input: CostSummaryInput, price: CallPricer): Gr
 		const extDollars = stageDollars(stages.extractor.model, stages.extractor.steps, price);
 		if (isSubscriptionModel(stages.extractor.model)) {
 			extraction.subscriptionRuns = (extraction.subscriptionRuns ?? 0) + 1;
-			extraction.subscriptionProviders = [...new Set([...(extraction.subscriptionProviders ?? []), ...subscriptionLabels([stages.extractor.model])])];
-		}
-		else if (extDollars === null) extraction.unpricedRuns++;
+			extraction.subscriptionProviders = [
+				...new Set([...(extraction.subscriptionProviders ?? []), ...subscriptionLabels([stages.extractor.model])]),
+			];
+		} else if (extDollars === null) extraction.unpricedRuns++;
 		else extraction.dollars += extDollars;
 
 		audit.runs++;
@@ -145,19 +146,18 @@ export function graphCostSummary(input: CostSummaryInput, price: CallPricer): Gr
 		if (isSubscriptionModel(stages.auditor.model)) {
 			audit.subscriptionRuns = (audit.subscriptionRuns ?? 0) + 1;
 			audit.subscriptionProviders = [...new Set([...(audit.subscriptionProviders ?? []), ...subscriptionLabels([stages.auditor.model])])];
-		}
-		else if (audDollars === null) audit.unpricedRuns++;
+		} else if (audDollars === null) audit.unpricedRuns++;
 		else audit.dollars += audDollars;
 
 		// Run-level: null only when EVERY stage is unpriced.
 		const allStages: Array<number | null> = [extDollars, audDollars];
-		const runDollars = allStages.every((d) => d === null)
-			? null
-			: allStages.reduce<number>((a, d) => a + (d ?? 0), 0);
+		const runDollars = allStages.every((d) => d === null) ? null : allStages.reduce<number>((a, d) => a + (d ?? 0), 0);
 		const subscriptionRuns = [stages.extractor, stages.auditor].filter((stage) => isSubscriptionModel(stage.model)).length;
 		const allSteps = [...stages.extractor.steps, ...stages.auditor.steps];
 		runs.push({
-			...(subscriptionRuns ? { subscriptionRuns, subscriptionProviders: subscriptionLabels([stages.extractor.model, stages.auditor.model]) } : {}),
+			...(subscriptionRuns
+				? { subscriptionRuns, subscriptionProviders: subscriptionLabels([stages.extractor.model, stages.auditor.model]) }
+				: {}),
 			startedAt: run.startedAt,
 			at: run.at,
 			durationMs: run.durationMs,
@@ -183,7 +183,12 @@ export function graphCostSummary(input: CostSummaryInput, price: CallPricer): Gr
 	const unpricedRuns = runs.filter((r) => r.dollars === null && (r.subscriptionRuns ?? 0) < 2).length;
 	const subscriptionRuns = (extraction.subscriptionRuns ?? 0) + (audit.subscriptionRuns ?? 0);
 	return {
-		...(subscriptionRuns ? { subscriptionRuns, subscriptionProviders: [...new Set([...(extraction.subscriptionProviders ?? []), ...(audit.subscriptionProviders ?? [])])] } : {}),
+		...(subscriptionRuns
+			? {
+					subscriptionRuns,
+					subscriptionProviders: [...new Set([...(extraction.subscriptionProviders ?? []), ...(audit.subscriptionProviders ?? [])])],
+				}
+			: {}),
 		totalDollars: extraction.dollars + audit.dollars,
 		unpricedRuns,
 		stages: { extraction, audit },

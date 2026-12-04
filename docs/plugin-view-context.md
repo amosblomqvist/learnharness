@@ -13,25 +13,25 @@ see [action shortcuts](plugin-authoring.md#action-shortcuts) for opt-in and scop
 
 ```ts
 ctx.registerAction({
-  id: "inspect-session",
-  name: "Inspect session",
-  run(context) {
-    if (context.surface !== "session") return;
-    const view = context.view;
-    console.log(view.title, view.messages.length, view.composer.text);
-    if (view.input.type === "answer") {
-      // The actual native display order, not a consumer-authored shuffle/parser.
-      const options = view.input.question.options;
-      const selectedValues = view.input.draft.values;
-      console.log(view.input.revealed, options, selectedValues);
-    }
-  },
+	id: "inspect-session",
+	name: "Inspect session",
+	run(context) {
+		if (context.surface !== "session") return;
+		const view = context.view;
+		console.log(view.title, view.messages.length, view.composer.text);
+		if (view.input.type === "answer") {
+			// The actual native display order, not a consumer-authored shuffle/parser.
+			const options = view.input.question.options;
+			const selectedValues = view.input.draft.values;
+			console.log(view.input.revealed, options, selectedValues);
+		}
+	},
 });
 ctx.placeAction({
-  id: "inspect-session",
-  actionId: "inspect-session",
-  location: "top-bar",
-  sessions: ["teaching", "practice"],
+	id: "inspect-session",
+	actionId: "inspect-session",
+	location: "top-bar",
+	sessions: ["teaching", "practice"],
 });
 ```
 
@@ -45,19 +45,19 @@ for arbitrary plugin DOM or a new plugin-view context-provider protocol.
 
 `PluginSessionViewContext` contains:
 
-| Field | Meaning |
-| --- | --- |
-| `sessionId`, `kind`, `title` | The underlying session's identity, teaching/practice kind, and current committed title. |
-| `messages` | Complete detached current browser-native history, with the same visibility as submission-context messages, including potentially streamed or optimistic content. |
-| `transcript` | The existing host-projected transcript (`LhViewMessage` data), including its grouping and parts. Not a DOM serialization, screenshot, or independently parsed transcript. |
-| `status` | Existing `ready`, `submitted`, `streaming`, or `error` session status. |
-| `reconciliation` | Existing `ready`, `syncing`, or `failed` canonical-sync status. |
-| `busy`, `compacting` | Current host turn/reconciliation and compaction state. |
-| `phase` | The displayed `probe`, `plan`, `teach`, or `practice` phase. |
-| `contextTokens` | Existing completed-conversation context-usage estimate, or `null`. |
-| `queuedSteers` | Currently visible queued learner steers, with `id` and `text`. |
-| `composer.text` | Exact unsent composer text, retained even while a question/problem owns the dock. |
-| `input` | The host-selected current input, its applicable presentation state, and unsent learner values. |
+| Field                        | Meaning                                                                                                                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessionId`, `kind`, `title` | The underlying session's identity, teaching/practice kind, and current committed title.                                                                                   |
+| `messages`                   | Complete detached current browser-native history, with the same visibility as submission-context messages, including potentially streamed or optimistic content.          |
+| `transcript`                 | The existing host-projected transcript (`LhViewMessage` data), including its grouping and parts. Not a DOM serialization, screenshot, or independently parsed transcript. |
+| `status`                     | Existing `ready`, `submitted`, `streaming`, or `error` session status.                                                                                                    |
+| `reconciliation`             | Existing `ready`, `syncing`, or `failed` canonical-sync status.                                                                                                           |
+| `busy`, `compacting`         | Current host turn/reconciliation and compaction state.                                                                                                                    |
+| `phase`                      | The displayed `probe`, `plan`, `teach`, or `practice` phase.                                                                                                              |
+| `contextTokens`              | Existing completed-conversation context-usage estimate, or `null`.                                                                                                        |
+| `queuedSteers`               | Currently visible queued learner steers, with `id` and `text`.                                                                                                            |
+| `composer.text`              | Exact unsent composer text, retained even while a question/problem owns the dock.                                                                                         |
+| `input`                      | The host-selected current input, its applicable presentation state, and unsent learner values.                                                                            |
 
 History is **not** restricted to learner-facing question fields. It may contain tool
 arguments, commitments, reasoning, custom payloads, and other already-exposed native

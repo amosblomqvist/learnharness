@@ -111,9 +111,12 @@ async function main() {
 	if (ISOLATED_MODE) {
 		// Reject absolute import escapes as well as incidental upward resolution.
 		const guard = path.join(home, "payload-import-guard.mjs");
-		fs.writeFileSync(guard, `import {registerHooks} from 'node:module'; import {realpathSync} from 'node:fs'; import path from 'node:path'; import {fileURLToPath} from 'node:url';
+		fs.writeFileSync(
+			guard,
+			`import {registerHooks} from 'node:module'; import {realpathSync} from 'node:fs'; import path from 'node:path'; import {fileURLToPath} from 'node:url';
 const roots = ${JSON.stringify([standalone, path.join(home, "data", "plugins")])}.map(p=>realpathSync(p));
-registerHooks({resolve(specifier,context,next){ const result=next(specifier,context); if(result.url.startsWith('file:')) { const file=realpathSync(fileURLToPath(result.url)); if(!roots.some(root=>file===root || file.startsWith(root+path.sep))) throw new Error('Import escaped standalone/plugin payload: '+file); } return result; }});`);
+registerHooks({resolve(specifier,context,next){ const result=next(specifier,context); if(result.url.startsWith('file:')) { const file=realpathSync(fileURLToPath(result.url)); if(!roots.some(root=>file===root || file.startsWith(root+path.sep))) throw new Error('Import escaped standalone/plugin payload: '+file); } return result; }});`,
+		);
 		imports.push("--import", guard);
 	}
 
@@ -217,12 +220,16 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 		dumpTail();
 		throw failed;
 	}
-	console.log(`[smoke-server] smoke passed — the packaged server boots and serves${ISOLATED_MODE ? " outside the source checkout" : ""}${BROWSER_MODE ? ", including live plugin UI" : ""}.`);
+	console.log(
+		`[smoke-server] smoke passed — the packaged server boots and serves${ISOLATED_MODE ? " outside the source checkout" : ""}${BROWSER_MODE ? ", including live plugin UI" : ""}.`,
+	);
 }
 
-main().catch((err) => {
-	console.error(`[smoke-server] FAIL: ${err.message}`);
-	process.exitCode = 1;
-}).finally(() => {
-	if (isolatedRoot) fs.rmSync(isolatedRoot, { recursive: true, force: true });
-});
+main()
+	.catch((err) => {
+		console.error(`[smoke-server] FAIL: ${err.message}`);
+		process.exitCode = 1;
+	})
+	.finally(() => {
+		if (isolatedRoot) fs.rmSync(isolatedRoot, { recursive: true, force: true });
+	});

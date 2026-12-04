@@ -23,11 +23,7 @@ export function QueuedSteersBody({ steers }: { steers: QueuedSteerLine[] }) {
 	return (
 		<div className="flex flex-col items-end gap-0.5 pb-1 pr-4" data-testid="queued-steers">
 			{steers.map((s) => (
-				<span
-					key={s.id}
-					title={s.text}
-					className="block max-w-[240px] truncate font-ui text-[11px] text-muted-foreground/60"
-				>
+				<span key={s.id} title={s.text} className="block max-w-[240px] truncate font-ui text-[11px] text-muted-foreground/60">
 					{s.text}
 				</span>
 			))}

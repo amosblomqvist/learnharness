@@ -5,6 +5,6 @@
  * baseline only through `baseline-source: first`; reset, each one drops to
  * its bottom edge and floats above the text. Copy `baseline-source` last. */
 export function cloneStyleProperties(names: ArrayLike<string>): string[] {
-  const all = Array.from(names);
-  return all.includes("baseline-source") ? [...all.filter(name => name !== "baseline-source"), "baseline-source"] : all;
+	const all = Array.from(names);
+	return all.includes("baseline-source") ? [...all.filter((name) => name !== "baseline-source"), "baseline-source"] : all;
 }

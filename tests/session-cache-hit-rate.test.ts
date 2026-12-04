@@ -4,11 +4,19 @@ import { sessionCacheHitRate } from "../src/core/prices.ts";
 import type { CallUsage, TurnUsage } from "../src/core/contracts.ts";
 
 const step = (over: Partial<CallUsage> = {}): CallUsage => ({
-	inputTokens: 100, outputTokens: 50, cacheReadTokens: 0,
-	cacheWriteTokens: 0, reasoningTokens: 20, ...over,
+	inputTokens: 100,
+	outputTokens: 50,
+	cacheReadTokens: 0,
+	cacheWriteTokens: 0,
+	reasoningTokens: 20,
+	...over,
 });
 const turn = (steps: CallUsage[], model = "fixture:model"): TurnUsage => ({
-	id: "turn", messageId: "message", at: "2026-10-30T00:00:00Z", model, steps,
+	id: "turn",
+	messageId: "message",
+	at: "2026-10-30T00:00:00Z",
+	model,
+	steps,
 });
 
 test("session cache hit rate weights every call by input tokens, not call percentages", () => {
@@ -22,8 +30,18 @@ test("session cache hit rate weights every call by input tokens, not call percen
 });
 
 test("cache writes count once; output, reasoning and the one-hour subset do not inflate the denominator", () => {
-	const turns = [turn([step({ inputTokens: 100, cacheReadTokens: 600,
-		cacheWriteTokens: 300, cacheWrite1hTokens: 200, outputTokens: 50_000, reasoningTokens: 40_000 })])];
+	const turns = [
+		turn([
+			step({
+				inputTokens: 100,
+				cacheReadTokens: 600,
+				cacheWriteTokens: 300,
+				cacheWrite1hTokens: 200,
+				outputTokens: 50_000,
+				reasoningTokens: 40_000,
+			}),
+		]),
+	];
 	assert.equal(sessionCacheHitRate({ turns }), 0.6);
 	assert.equal(sessionCacheHitRate({ turns: [turn([step({ inputTokens: 0, cacheReadTokens: 100 })])] }), 1);
 });
@@ -34,15 +52,23 @@ test("no recorded cache reads means hidden, not a fabricated zero-percent rate",
 	assert.equal(sessionCacheHitRate({ turns: [turn([])] }), null);
 	for (const usage of [
 		step({ cacheReadTokens: undefined, cacheWriteTokens: undefined }),
-		step(), step({ cacheWriteTokens: 100 }), step({ inputTokens: 0 }),
-	]) assert.equal(sessionCacheHitRate({ turns: [turn([usage])] }), null);
+		step(),
+		step({ cacheWriteTokens: 100 }),
+		step({ inputTokens: 0 }),
+	])
+		assert.equal(sessionCacheHitRate({ turns: [turn([usage])] }), null);
 });
 
 test("missing historical cache buckets contribute no recorded reuse, without requiring pricing or a catalog model", () => {
-	assert.equal(sessionCacheHitRate({ turns: [
-		turn([step({ inputTokens: 100, cacheReadTokens: undefined, cacheWriteTokens: undefined })]),
-		turn([step({ inputTokens: 0, cacheReadTokens: 100, cacheWriteTokens: undefined })], "claude-code:opus"),
-	] }), 0.5);
+	assert.equal(
+		sessionCacheHitRate({
+			turns: [
+				turn([step({ inputTokens: 100, cacheReadTokens: undefined, cacheWriteTokens: undefined })]),
+				turn([step({ inputTokens: 0, cacheReadTokens: 100, cacheWriteTokens: undefined })], "claude-code:opus"),
+			],
+		}),
+		0.5,
+	);
 });
 
 test("missing required input, invalid counts and overflow never produce a displayed rate", () => {

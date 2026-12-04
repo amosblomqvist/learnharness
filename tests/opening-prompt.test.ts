@@ -12,9 +12,13 @@ function install(value: unknown) {
 beforeEach(() => {
 	data = new Map();
 	storage = {
-		getItem: key => data.get(key) ?? null,
-		setItem: (key, value) => { data.set(key, value); },
-		removeItem: key => { data.delete(key); },
+		getItem: (key) => data.get(key) ?? null,
+		setItem: (key, value) => {
+			data.set(key, value);
+		},
+		removeItem: (key) => {
+			data.delete(key);
+		},
 	};
 	install(storage);
 });
@@ -22,7 +26,9 @@ afterEach(() => {
 	if (original) Object.defineProperty(globalThis, "sessionStorage", original);
 	else Reflect.deleteProperty(globalThis, "sessionStorage");
 });
-const fail = () => { throw new Error("synthetic storage failure"); };
+const fail = () => {
+	throw new Error("synthetic storage failure");
+};
 
 describe("opening message storage", () => {
 	it("keeps full text off the URL and records attempted delivery before send", () => {
@@ -107,7 +113,11 @@ describe("new-session create and handover", () => {
 		await starter.start({ title: "original" }, fetchLike, "model-a");
 		await starter.start({ title: "edited" }, fetchLike, "model-a");
 		await starter.start({ title: "edited", kind: "practice" }, fetchLike, "model-a");
-		const picked = { title: "edited", kind: "practice" as const, graphContext: { propositions: [{ id: "p1", name: "P", statement: "S" }] } };
+		const picked = {
+			title: "edited",
+			kind: "practice" as const,
+			graphContext: { propositions: [{ id: "p1", name: "P", statement: "S" }] },
+		};
 		await starter.start(picked, fetchLike, "model-a");
 		await starter.start(picked, fetchLike, "model-b");
 		assert.equal(bodies.length, 5);

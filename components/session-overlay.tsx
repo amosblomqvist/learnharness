@@ -143,8 +143,13 @@ export function MermaidOverlay({
 	const error = image || rawSvg !== undefined ? null : (diagram?.error ?? null);
 
 	const layer = useInteractionLayer({
-		kind: "view", enabled: true, rootRef,
-		onClose: () => { onClose(); return "closed"; },
+		kind: "view",
+		enabled: true,
+		rootRef,
+		onClose: () => {
+			onClose();
+			return "closed";
+		},
 	});
 
 	// ── pan/zoom viewport (same wiring as the plan popup) ──
@@ -158,7 +163,7 @@ export function MermaidOverlay({
 		return () => ro.disconnect();
 	}, []);
 
-	const box = useMemo(() => image ? { w: image.width, h: image.height } : svg ? chartSize(svg) : { w: 0, h: 0 }, [svg, image]);
+	const box = useMemo(() => (image ? { w: image.width, h: image.height } : svg ? chartSize(svg) : { w: 0, h: 0 }), [svg, image]);
 	const mediaName = image ? "Image" : "Diagram";
 	const fitLabel = image ? "Fit image to view" : "Fit diagram to view";
 	const fitZoom = useMemo(() => fitZoomFor(box, size), [box, size]);
@@ -187,9 +192,7 @@ export function MermaidOverlay({
 			const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 			const factor = Math.exp(-dy * 0.0015);
 			const rect = el.getBoundingClientRect();
-			setView((v) =>
-				zoomedGraphView(v, factor, fitZoom, { x: e.clientX - rect.left, y: e.clientY - rect.top }, box, size),
-			);
+			setView((v) => zoomedGraphView(v, factor, fitZoom, { x: e.clientX - rect.left, y: e.clientY - rect.top }, box, size));
 			userAdjustedRef.current = true;
 		};
 		el.addEventListener("wheel", onWheel, { passive: false });
@@ -210,9 +213,7 @@ export function MermaidOverlay({
 		const d = dragRef.current;
 		if (!d) return;
 		d.moved = true;
-		setView((v) =>
-			v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) },
-		);
+		setView((v) => (v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) }));
 	};
 	const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		const d = dragRef.current;
@@ -235,135 +236,124 @@ export function MermaidOverlay({
 
 	return (
 		<InteractionLayerOwner.Provider value={layer.id}>
-		<div
-			ref={rootRef}
-			data-testid="mermaid-overlay"
-			// SESSION-SCOPED (not fixed): mounts absolute inside the chat
-			// page's session-area div — below the drag bar, right of the
-			// sidebar. 80% + blur: the transcript ghosts through (owner
-			// decision, 2026-09-19).
-			className="pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
-			// Ranked inside the session's bounded view stack, below app modals.
-			style={{ zIndex: 100 + layer.order }}
-			role="region"
-			aria-label={`${mediaName} focus`}
-		>
-			<div className="mb-2 flex items-center gap-2">
-				<span className="text-sm font-medium">{mediaName}</span>
-				<span className="text-xs text-muted-foreground">from this lesson</span>
-				<Hint label="Close" binding="escape" side="left">
-<button
-					type="button"
-					onClick={onClose}
-					aria-label="Close"
-					data-testid="mermaid-overlay-close"
-					className="ml-auto rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<XIcon className="size-4" />
-				</button>
-</Hint>
-			</div>
 			<div
-				ref={viewportRef}
-				className={cn(
-					"relative min-h-0 flex-1 touch-none overflow-hidden rounded-xl border select-none",
-					atFloor ? "cursor-default" : "cursor-grab",
-				)}
-				onPointerDown={startDrag}
-				onPointerMove={moveDrag}
-				onPointerUp={endDrag}
-				onPointerCancel={endDrag}
+				ref={rootRef}
+				data-testid="mermaid-overlay"
+				// SESSION-SCOPED (not fixed): mounts absolute inside the chat
+				// page's session-area div — below the drag bar, right of the
+				// sidebar. 80% + blur: the transcript ghosts through (owner
+				// decision, 2026-09-19).
+				className="pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
+				// Ranked inside the session's bounded view stack, below app modals.
+				style={{ zIndex: 100 + layer.order }}
+				role="region"
+				aria-label={`${mediaName} focus`}
 			>
-				{error ? (
-					<div className="flex h-full items-center justify-center p-4">
-						<MermaidError chart={chart ?? ""} error={error} retry={() => setAttempt((a) => a + 1)} />
-					</div>
-				) : (svg || image) ? (
-					<>
-						<div
-							className="absolute top-0 left-0 origin-top-left"
-							style={{
-								width: `${box.w}px`,
-								transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
-								// Hidden until the first fit has APPLIED: the fit runs in an
-							// effect (after paint), and the chart would otherwise flash
-							// at the initial top-left zoom:1 state for a frame (the
-							// owner saw exactly that; transition-gating alone doesn't
-							// hide it — VISIBILITY must be gated on settled too).
-								opacity: settled ? 1 : 0,
-								transition:
-									panning || !settled
-										? "none"
-										: "transform 180ms ease-out, opacity 160ms ease-out",
-							}}
+				<div className="mb-2 flex items-center gap-2">
+					<span className="text-sm font-medium">{mediaName}</span>
+					<span className="text-xs text-muted-foreground">from this lesson</span>
+					<Hint label="Close" binding="escape" side="left">
+						<button
+							type="button"
+							onClick={onClose}
+							aria-label="Close"
+							data-testid="mermaid-overlay-close"
+							className="ml-auto rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
-							{/* Figures share the card's image boundary and white backing.
+							<XIcon className="size-4" />
+						</button>
+					</Hint>
+				</div>
+				<div
+					ref={viewportRef}
+					className={cn(
+						"relative min-h-0 flex-1 touch-none overflow-hidden rounded-xl border select-none",
+						atFloor ? "cursor-default" : "cursor-grab",
+					)}
+					onPointerDown={startDrag}
+					onPointerMove={moveDrag}
+					onPointerUp={endDrag}
+					onPointerCancel={endDrag}
+				>
+					{error ? (
+						<div className="flex h-full items-center justify-center p-4">
+							<MermaidError chart={chart ?? ""} error={error} retry={() => setAttempt((a) => a + 1)} />
+						</div>
+					) : svg || image ? (
+						<>
+							<div
+								className="absolute top-0 left-0 origin-top-left"
+								style={{
+									width: `${box.w}px`,
+									transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+									// Hidden until the first fit has APPLIED: the fit runs in an
+									// effect (after paint), and the chart would otherwise flash
+									// at the initial top-left zoom:1 state for a frame (the
+									// owner saw exactly that; transition-gating alone doesn't
+									// hide it — VISIBILITY must be gated on settled too).
+									opacity: settled ? 1 : 0,
+									transition: panning || !settled ? "none" : "transform 180ms ease-out, opacity 160ms ease-out",
+								}}
+							>
+								{/* Figures share the card's image boundary and white backing.
 							    Mermaid keeps its inline renderer; globals.css removes
 							    its max-width cap so it fills the natural-size box. */}
-							{image ? (
-								// Reuse the figure viewport without re-encoding or inverting raster bytes.
-								// eslint-disable-next-line @next/next/no-img-element
-								<img src={image.src} alt="Submitted image" draggable={false} className="block h-auto w-full" />
-							) : rawSvg !== undefined ? (
-								<div
-									data-lh-overlay-chart
-									className="bg-white"
-									style={inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}
-								>
-									<SvgImage svg={svg ?? ""} className="block h-auto w-full" />
-								</div>
-							) : (
-								<div
-									data-lh-overlay-chart
-									className="[&_svg]:h-auto [&_svg]:w-full"
-									dangerouslySetInnerHTML={{ __html: svg ?? "" }}
-								/>
-							)}
-						</div>
-						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">
-							<span className="text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
-							<div className="flex gap-1">
-								<Hint label="Zoom out" side="bottom">
-<button
-									type="button"
-									aria-label="Zoom out"
-									onClick={() => stepZoom(1 / 1.25)}
-									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
-								>
-									<MinusIcon className="size-3.5" />
-								</button>
-</Hint>
-								<Hint label={fitLabel} side="bottom">
-<button
-									type="button"
-									aria-label={fitLabel}
-									onClick={fitView}
-									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
-								>
-									<MaximizeIcon className="size-3.5" />
-								</button>
-</Hint>
-								<Hint label="Zoom in" side="bottom">
-<button
-									type="button"
-									aria-label="Zoom in"
-									onClick={() => stepZoom(1.25)}
-									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
-								>
-									<PlusIcon className="size-3.5" />
-								</button>
-</Hint>
+								{image ? (
+									// Reuse the figure viewport without re-encoding or inverting raster bytes.
+									// eslint-disable-next-line @next/next/no-img-element
+									<img src={image.src} alt="Submitted image" draggable={false} className="block h-auto w-full" />
+								) : rawSvg !== undefined ? (
+									<div data-lh-overlay-chart className="bg-white" style={inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}>
+										<SvgImage svg={svg ?? ""} className="block h-auto w-full" />
+									</div>
+								) : (
+									<div data-lh-overlay-chart className="[&_svg]:h-auto [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: svg ?? "" }} />
+								)}
 							</div>
+							<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">
+								<span className="text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+								<div className="flex gap-1">
+									<Hint label="Zoom out" side="bottom">
+										<button
+											type="button"
+											aria-label="Zoom out"
+											onClick={() => stepZoom(1 / 1.25)}
+											className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+										>
+											<MinusIcon className="size-3.5" />
+										</button>
+									</Hint>
+									<Hint label={fitLabel} side="bottom">
+										<button
+											type="button"
+											aria-label={fitLabel}
+											onClick={fitView}
+											className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+										>
+											<MaximizeIcon className="size-3.5" />
+										</button>
+									</Hint>
+									<Hint label="Zoom in" side="bottom">
+										<button
+											type="button"
+											aria-label="Zoom in"
+											onClick={() => stepZoom(1.25)}
+											className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+										>
+											<PlusIcon className="size-3.5" />
+										</button>
+									</Hint>
+								</div>
+							</div>
+						</>
+					) : (
+						<div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+							<span className="inline-block size-4 animate-spin rounded-full border border-current border-b-2" />
+							Rendering diagram…
 						</div>
-					</>
-				) : (
-					<div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-						<span className="inline-block size-4 animate-spin rounded-full border border-current border-b-2" />
-						Rendering diagram…
-					</div>
-				)}
+					)}
+				</div>
 			</div>
-		</div>
 		</InteractionLayerOwner.Provider>
 	);
 }

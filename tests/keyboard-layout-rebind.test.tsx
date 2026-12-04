@@ -11,11 +11,17 @@ import { actionForBinding, eventBinding, formatBinding, loadOverrides } from "..
 
 const { window, document } = parseHTML("<html><body></body></html>");
 const storage = new Map<string, string>();
-Object.assign(window, { localStorage: {
-	getItem: (key: string) => storage.get(key) ?? null,
-	setItem: (key: string, value: string) => { storage.set(key, value); },
-	removeItem: (key: string) => { storage.delete(key); },
-} });
+Object.assign(window, {
+	localStorage: {
+		getItem: (key: string) => storage.get(key) ?? null,
+		setItem: (key: string, value: string) => {
+			storage.set(key, value);
+		},
+		removeItem: (key: string) => {
+			storage.delete(key);
+		},
+	},
+});
 Object.assign(globalThis, { window, document });
 const roots: { root: Root; host: HTMLElement }[] = [];
 
@@ -25,21 +31,31 @@ async function mount() {
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(host);
 	roots.push({ root, host });
-	await act(async () => { root.render(<KeyboardSection />); });
+	await act(async () => {
+		root.render(<KeyboardSection />);
+	});
 	return host;
 }
 
 async function click(host: HTMLElement, id: string) {
 	const button = host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 	assert.ok(button);
-	await act(async () => { button.click(); });
+	await act(async () => {
+		button.click();
+	});
 }
 
 async function press(init: { key: string; code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }) {
 	const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), {
-		ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...init,
+		ctrlKey: false,
+		metaKey: false,
+		altKey: false,
+		shiftKey: false,
+		...init,
 	});
-	await act(async () => { window.dispatchEvent(event); });
+	await act(async () => {
+		window.dispatchEvent(event);
+	});
 	return event;
 }
 
@@ -49,7 +65,9 @@ function binding(init: Parameters<typeof press>[0]) {
 
 afterEach(async () => {
 	for (const { root, host } of roots.splice(0)) {
-		await act(async () => { root.unmount(); });
+		await act(async () => {
+			root.unmount();
+		});
 		host.remove();
 	}
 	storage.clear();

@@ -22,9 +22,15 @@ function titleFixture(platform = "darwin", env: Record<string, string> = backend
 	let nativeReads = 0;
 	const process = { platform, env } as { platform: string; env: Record<string, string>; title: unknown };
 	Object.defineProperty(process, "title", {
-		configurable: true, enumerable: true,
-		get() { nativeReads++; return "initial native title"; },
-		set(value) { nativeWrites.push(value); },
+		configurable: true,
+		enumerable: true,
+		get() {
+			nativeReads++;
+			return "initial native title";
+		},
+		set(value) {
+			nativeWrites.push(value);
+		},
 	});
 	const original = Object.getOwnPropertyDescriptor(process, "title");
 	runInNewContext(guardSource, { process });
@@ -56,10 +62,21 @@ describe("macOS backend process.title guard", () => {
 			assert.equal(fixture.process.title, String(value));
 		}
 		let coercions = 0;
-		fixture.process.title = { toString() { coercions++; return "custom title"; } };
+		fixture.process.title = {
+			toString() {
+				coercions++;
+				return "custom title";
+			},
+		};
 		assert.equal(fixture.process.title, "custom title");
 		assert.equal(coercions, 1);
-		assert.throws(() => { fixture.process.title = { toString() { throw new Error("conversion failed"); } }; }, /conversion failed/);
+		assert.throws(() => {
+			fixture.process.title = {
+				toString() {
+					throw new Error("conversion failed");
+				},
+			};
+		}, /conversion failed/);
 		assert.equal(fixture.process.title, "custom title");
 		assert.deepEqual(fixture.nativeWrites, []);
 	});
@@ -94,15 +111,27 @@ async function serverLaunch(platform: string) {
 	let launch!: { binary: string; args: string[]; options: { cwd: string; env: Record<string, string>; stdio: string[] } };
 	const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
 	const context = {
-		require: (id: string) => id === "electron" ? {
-			app: { setName() {}, requestSingleInstanceLock: () => false, quit() {}, getPath: () => "/fixture/user-data" },
-		} : id === "node:child_process" ? {
-			spawn(binary: string, args: string[], options: typeof launch.options) {
-				launch = JSON.parse(JSON.stringify({ binary, args, options }));
-				return child;
-			},
-		} : mainRequire(id),
-		process: { platform, argv: [], env: { FIXTURE: "kept" }, on() {}, execPath: "/fixture/LearnHarness", resourcesPath: "/fixture/resources with spaces" },
+		require: (id: string) =>
+			id === "electron"
+				? {
+						app: { setName() {}, requestSingleInstanceLock: () => false, quit() {}, getPath: () => "/fixture/user-data" },
+					}
+				: id === "node:child_process"
+					? {
+							spawn(binary: string, args: string[], options: typeof launch.options) {
+								launch = JSON.parse(JSON.stringify({ binary, args, options }));
+								return child;
+							},
+						}
+					: mainRequire(id),
+		process: {
+			platform,
+			argv: [],
+			env: { FIXTURE: "kept" },
+			on() {},
+			execPath: "/fixture/LearnHarness",
+			resourcesPath: "/fixture/resources with spaces",
+		},
 		__dirname: path.dirname(mainFile),
 	};
 	runInNewContext(mainSource, context, { filename: mainFile });
@@ -116,9 +145,10 @@ describe("backend-only preload wiring and packaging", () => {
 			const launch = await serverLaunch(platform);
 			const entry = path.join("/fixture/resources with spaces", "server", "standalone", "server.js");
 			assert.equal(launch.binary, "/fixture/LearnHarness");
-			assert.deepEqual(launch.args, platform === "darwin"
-				? ["--require", path.join("/fixture/resources with spaces", "server-title-guard.cjs"), entry]
-				: [entry]);
+			assert.deepEqual(
+				launch.args,
+				platform === "darwin" ? ["--require", path.join("/fixture/resources with spaces", "server-title-guard.cjs"), entry] : [entry],
+			);
 			assert.equal(launch.options.cwd, path.dirname(entry));
 			assert.equal(launch.options.env.NODE_OPTIONS, undefined, "do not add NODE_OPTIONS to the child environment");
 			assert.equal(launch.options.env.ELECTRON_RUN_AS_NODE, "1");
@@ -140,10 +170,15 @@ describe("backend-only preload wiring and packaging", () => {
 		try {
 			for (const platform of ["mac", "win", "linux"]) {
 				const matchers = getFileMatchers(config, "extraResources", destination, {
-					defaultSrc: root, customBuildOptions: config[platform], macroExpander: (value: string) => value,
+					defaultSrc: root,
+					customBuildOptions: config[platform],
+					macroExpander: (value: string) => value,
 					globalOutDir: path.join(root, "dist"),
 				});
-				assert.ok(matchers.some((matcher: { to: string }) => matcher.to === path.join(destination, "server")), "shared standalone payload remains included");
+				assert.ok(
+					matchers.some((matcher: { to: string }) => matcher.to === path.join(destination, "server")),
+					"shared standalone payload remains included",
+				);
 				const guards = matchers.filter((matcher: { to: string }) => matcher.to === path.join(destination, "server-title-guard.cjs"));
 				assert.equal(guards.length, platform === "mac" ? 1 : 0);
 				if (platform === "mac") {

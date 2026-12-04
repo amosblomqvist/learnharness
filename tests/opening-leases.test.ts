@@ -20,9 +20,16 @@ describe("exclusive generic opening leases", () => {
 		const { store } = fixture();
 		const request = new AbortController();
 		let revokes = 0;
-		const first = store.reserveOpening("exclusive", { onRevoke() { revokes++; request.abort(); } })!;
+		const first = store.reserveOpening("exclusive", {
+			onRevoke() {
+				revokes++;
+				request.abort();
+			},
+		})!;
 		let finishRead!: () => void;
-		const lateRead = new Promise<void>(resolve => { finishRead = resolve; }).then(() => first.activate());
+		const lateRead = new Promise<void>((resolve) => {
+			finishRead = resolve;
+		}).then(() => first.activate());
 		const second = store.reserveOpening("exclusive", { onRevoke() {} })!;
 		assert.equal(request.signal.aborted, true);
 		assert.equal(revokes, 1);
@@ -39,9 +46,18 @@ describe("exclusive generic opening leases", () => {
 		const { store, document, register } = fixture();
 		let closes = 0;
 		let oldRevokes = 0;
-		const old = store.reserveOpening("exclusive", { opener: document.getElementById("a"), onRevoke() { oldRevokes++; } })!;
+		const old = store.reserveOpening("exclusive", {
+			opener: document.getElementById("a"),
+			onRevoke() {
+				oldRevokes++;
+			},
+		})!;
 		assert.equal(old.activate(), true);
-		const active = register("same-id", old, reason => { assert.equal(reason, "dismiss"); closes++; return "closed"; });
+		const active = register("same-id", old, (reason) => {
+			assert.equal(reason, "dismiss");
+			closes++;
+			return "closed";
+		});
 		const replacement = store.reserveOpening("exclusive", { opener: document.getElementById("b"), onRevoke() {} })!;
 		assert.equal(closes, 1);
 		assert.equal(oldRevokes, 1);
@@ -70,7 +86,9 @@ describe("exclusive generic opening leases", () => {
 		opener.setAttribute("aria-hidden", "true");
 		const b = store.reserveOpening("exclusive", { opener, onRevoke() {} })!;
 		const readiness: boolean[] = [];
-		const unsubscribe = store.subscribe(() => { readiness.push(b.ready()); });
+		const unsubscribe = store.subscribe(() => {
+			readiness.push(b.ready());
+		});
 		old.unregister();
 		const generation = store.getGeneration();
 		assert.deepEqual(readiness, [false], "registration cleanup runs before aria-hidden cleanup");
@@ -87,7 +105,11 @@ describe("exclusive generic opening leases", () => {
 		a.activate();
 		const old = register("old", a);
 		let revokes = 0;
-		const b = store.reserveOpening("exclusive", { onRevoke() { revokes++; } })!;
+		const b = store.reserveOpening("exclusive", {
+			onRevoke() {
+				revokes++;
+			},
+		})!;
 		old.unregister();
 		register("settings");
 		const generation = store.getGeneration();
@@ -103,7 +125,10 @@ describe("exclusive generic opening leases", () => {
 		let closes = 0;
 		const a1 = store.reserveOpening("exclusive", { onRevoke() {} })!;
 		a1.activate();
-		const first = register("shared", a1, () => { closes++; return "closed"; });
+		const first = register("shared", a1, () => {
+			closes++;
+			return "closed";
+		});
 		const bRequest = new AbortController();
 		const b = store.reserveOpening("exclusive", { onRevoke: () => bRequest.abort() })!;
 		const a2 = store.reserveOpening("exclusive", { onRevoke() {} })!;
@@ -119,14 +144,19 @@ describe("exclusive generic opening leases", () => {
 		assert.doesNotThrow(() => register("shared", b));
 		assert.equal(store.getLayer("shared")?.rootRef.current === second.root, true);
 		first.unregister();
-		a1.release(); b.release();
+		a1.release();
+		b.release();
 		assert.equal(a2.owns(), true);
 	});
 
 	it("claimed-but-not-mounted leases are revoked atomically before competing React registrations", () => {
 		const { store, register } = fixture();
 		let revokes = 0;
-		const a = store.reserveOpening("exclusive", { onRevoke() { revokes++; } })!;
+		const a = store.reserveOpening("exclusive", {
+			onRevoke() {
+				revokes++;
+			},
+		})!;
 		assert.equal(a.activate(), true);
 		const b = store.reserveOpening("exclusive", { onRevoke() {} })!;
 		assert.equal(b.activate(), true);
@@ -142,7 +172,11 @@ describe("exclusive generic opening leases", () => {
 			const { store, register } = fixture();
 			const existing = register("existing");
 			let revokes = 0;
-			const pending = store.reserveOpening("exclusive", { onRevoke() { revokes++; } })!;
+			const pending = store.reserveOpening("exclusive", {
+				onRevoke() {
+					revokes++;
+				},
+			})!;
 			if (change === "register") register("settings");
 			if (change === "unregister") existing.unregister();
 			if (change === "retarget") store.invalidateOpening();
@@ -161,7 +195,11 @@ describe("exclusive generic opening leases", () => {
 		const old = register("old", a);
 		const independent = register("global-settings", undefined, () => "closed", "old");
 		let revokes = 0;
-		const next = store.reserveOpening("exclusive", { onRevoke() { revokes++; } })!;
+		const next = store.reserveOpening("exclusive", {
+			onRevoke() {
+				revokes++;
+			},
+		})!;
 		independent.unregister();
 		assert.equal(next.owns(), false, "ownerId is not a lifetime/retirement exemption");
 		old.unregister();
@@ -174,11 +212,25 @@ describe("exclusive generic opening leases", () => {
 			const { store, register } = fixture();
 			let closes = 0;
 			let revokes = 0;
-			const old = store.reserveOpening("exclusive", { onRevoke() { revokes++; } })!;
+			const old = store.reserveOpening("exclusive", {
+				onRevoke() {
+					revokes++;
+				},
+			})!;
 			old.activate();
-			const layer = register("old", old, () => { closes++; return outcome; });
+			const layer = register("old", old, () => {
+				closes++;
+				return outcome;
+			});
 			let attemptedRevokes = 0;
-			assert.equal(store.reserveOpening("exclusive", { onRevoke() { attemptedRevokes++; } }), null);
+			assert.equal(
+				store.reserveOpening("exclusive", {
+					onRevoke() {
+						attemptedRevokes++;
+					},
+				}),
+				null,
+			);
 			assert.equal(old.owns(), true);
 			assert.equal(closes, 1);
 			assert.equal(revokes, 0);
@@ -191,11 +243,24 @@ describe("exclusive generic opening leases", () => {
 	it("mounted ownership survives child UI and retarget, while all pending slots are invalidated", () => {
 		const { store, register } = fixture();
 		let activeRevokes = 0;
-		const active = store.reserveOpening("active", { onRevoke() { activeRevokes++; } })!;
-		active.activate(); register("active-modal", active);
+		const active = store.reserveOpening("active", {
+			onRevoke() {
+				activeRevokes++;
+			},
+		})!;
+		active.activate();
+		register("active-modal", active);
 		let pendingRevokes = 0;
-		const pending1 = store.reserveOpening("pending-1", { onRevoke() { pendingRevokes++; } })!;
-		const pending2 = store.reserveOpening("pending-2", { onRevoke() { pendingRevokes++; } })!;
+		const pending1 = store.reserveOpening("pending-1", {
+			onRevoke() {
+				pendingRevokes++;
+			},
+		})!;
+		const pending2 = store.reserveOpening("pending-2", {
+			onRevoke() {
+				pendingRevokes++;
+			},
+		})!;
 		pending2.activate();
 		store.invalidateOpening();
 		assert.equal(pending1.owns(), false);
@@ -219,7 +284,11 @@ describe("exclusive generic opening leases", () => {
 				return "closed";
 			});
 			let revokes = 0;
-			const b = store.reserveOpening("exclusive", { onRevoke() { revokes++; } });
+			const b = store.reserveOpening("exclusive", {
+				onRevoke() {
+					revokes++;
+				},
+			});
 			assert.equal(b !== null, !unrelated);
 			assert.equal(revokes, 0, "a null proposal has no returned lease/work to revoke before reserve returns");
 			if (b) assert.equal(b.activate(), true);
@@ -231,7 +300,10 @@ describe("exclusive generic opening leases", () => {
 		let closes = 0;
 		const a = store.reserveOpening("exclusive", { onRevoke() {} })!;
 		a.activate();
-		const old = register("old", a, () => { closes++; return "closed"; });
+		const old = register("old", a, () => {
+			closes++;
+			return "closed";
+		});
 		a.release();
 		const b = store.reserveOpening("exclusive", { onRevoke() {} })!;
 		assert.equal(closes, 0, "released/closing old content is not asked to close again");
@@ -247,7 +319,9 @@ describe("exclusive generic opening leases", () => {
 		const { store, document } = fixture();
 		const opener = document.getElementById("a")!;
 		let focuses = 0;
-		opener.focus = () => { focuses++; };
+		opener.focus = () => {
+			focuses++;
+		};
 		const a = store.reserveOpening("exclusive", { opener, onRevoke() {} })!;
 		a.activate();
 		a.release();
@@ -256,7 +330,11 @@ describe("exclusive generic opening leases", () => {
 		assert.equal(store.restoreFocus(opener, generation, focusRevision, a), true, "ordinary release retains return authority");
 		const b = store.reserveOpening("exclusive", { onRevoke() {} })!;
 		b.release();
-		assert.equal(store.restoreFocus(opener, generation, focusRevision, a), false, "cancelled newer intent does not revive old focus authority");
+		assert.equal(
+			store.restoreFocus(opener, generation, focusRevision, a),
+			false,
+			"cancelled newer intent does not revive old focus authority",
+		);
 		assert.equal(focuses, 1);
 	});
 });

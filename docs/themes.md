@@ -52,20 +52,20 @@ All twelve colors are required, as `#rgb` or `#rrggbb` hex. `mode` is `"dark"` o
 `"light"`. A file with a missing or invalid key is refused, and the error names
 the key.
 
-| Key | Where it shows |
-|---|---|
-| `background` | Page background |
-| `surface` | Cards, popovers, inputs; hover states derive from it |
-| `border` | Borders and input outlines |
-| `text` | Body text |
-| `textMuted` | Secondary text and hints |
-| `accent` | Focus rings, toggles, the selected theme card |
-| `bold` | **Bold** text in lessons |
-| `italic` | *Italic* text in lessons |
-| `code` | Inline `code` in lessons |
-| `error` | Errors, wrong answers, destructive actions |
-| `success` | Correct answers, connected states |
-| `warning` | Warnings and partial states |
+| Key          | Where it shows                                       |
+| ------------ | ---------------------------------------------------- |
+| `background` | Page background                                      |
+| `surface`    | Cards, popovers, inputs; hover states derive from it |
+| `border`     | Borders and input outlines                           |
+| `text`       | Body text                                            |
+| `textMuted`  | Secondary text and hints                             |
+| `accent`     | Focus rings, toggles, the selected theme card        |
+| `bold`       | **Bold** text in lessons                             |
+| `italic`     | _Italic_ text in lessons                             |
+| `code`       | Inline `code` in lessons                             |
+| `error`      | Errors, wrong answers, destructive actions           |
+| `success`    | Correct answers, connected states                    |
+| `warning`    | Warnings and partial states                          |
 
 ## Where custom themes live
 

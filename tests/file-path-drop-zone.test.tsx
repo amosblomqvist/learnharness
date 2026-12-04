@@ -10,11 +10,18 @@ import { readPathInput, restorePathSelection } from "../components/path-input-do
 import { quoteFilePath } from "../src/core/file-paths.ts";
 
 let cleanup: (() => Promise<void>) | undefined;
-afterEach(async () => { await cleanup?.(); cleanup = undefined; });
+afterEach(async () => {
+	await cleanup?.();
+	cleanup = undefined;
+});
 
 /** No native DataTransfer/Selection in linkedom. These shims exercise React's
  * real bubbling handlers and the editor's logical caret contract, not OS drag. */
-async function fixture({ desktop = true, claimed = true, onContentRoot }: {
+async function fixture({
+	desktop = true,
+	claimed = true,
+	onContentRoot,
+}: {
 	desktop?: boolean;
 	claimed?: boolean;
 	onContentRoot?: (element: HTMLElement | null) => void;
@@ -23,13 +30,18 @@ async function fixture({ desktop = true, claimed = true, onContentRoot }: {
 	let active: Element = doc.body;
 	Object.defineProperty(doc, "activeElement", { get: () => active });
 	const selection = {
-		anchorNode: null as Node | null, anchorOffset: 0, focusNode: null as Node | null, focusOffset: 0,
+		anchorNode: null as Node | null,
+		anchorOffset: 0,
+		focusNode: null as Node | null,
+		focusOffset: 0,
 		setBaseAndExtent(anchorNode: Node, anchorOffset: number, focusNode: Node, focusOffset: number) {
 			Object.assign(this, { anchorNode, anchorOffset, focusNode, focusOffset });
 		},
 	};
 	Object.assign(doc, { getSelection: () => selection, oninput: null });
-	win.HTMLElement.prototype.focus = function () { active = this; };
+	win.HTMLElement.prototype.focus = function () {
+		active = this;
+	};
 	const resolved: File[] = [];
 	const backingPaths = new Map<File, string | Error>();
 	const appends: string[] = [];
@@ -38,17 +50,31 @@ async function fixture({ desktop = true, claimed = true, onContentRoot }: {
 	let submits = 0;
 	let keys = 0;
 	let value = "readthis";
-	const bridge = desktop ? { getPathForFile(file: File) {
-		resolved.push(file);
-		const result = backingPaths.get(file);
-		if (result instanceof Error) throw result;
-		return result ?? "";
-	} } : undefined;
+	const bridge = desktop
+		? {
+				getPathForFile(file: File) {
+					resolved.push(file);
+					const result = backingPaths.get(file);
+					if (result instanceof Error) throw result;
+					return result ?? "";
+				},
+			}
+		: undefined;
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [name, next] of Object.entries({
-		React, window: win, document: doc, Node: win.Node, HTMLElement: win.HTMLElement, Element: win.Element,
-		Event: win.Event, CustomEvent: win.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true,
-		fetch: () => { uploads++; throw new Error("No network expected for file drops"); },
+		React,
+		window: win,
+		document: doc,
+		Node: win.Node,
+		HTMLElement: win.HTMLElement,
+		Element: win.Element,
+		Event: win.Event,
+		CustomEvent: win.CustomEvent,
+		IS_REACT_ACT_ENVIRONMENT: true,
+		fetch: () => {
+			uploads++;
+			throw new Error("No network expected for file drops");
+		},
 	})) {
 		previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 		Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: next });
@@ -59,21 +85,46 @@ async function fixture({ desktop = true, claimed = true, onContentRoot }: {
 	const root = createRoot(doc.getElementById("root")!);
 	function Harness() {
 		useDictationTarget((text) => appends.push(text), claimed);
-		return <>
-			<aside data-testid="sidebar">Sidebar</aside>
-			<FilePathDropZone onContentRoot={onContentRoot}>
-				<form onSubmit={(event) => { event.preventDefault(); submits++; }}>
-					<PathInput data-testid="editor" value={value} onValueChange={(next) => { value = next; draw(); }} onKeyDown={() => { keys++; }} />
-					<button type="button" data-testid="elsewhere">Elsewhere</button>
-					<div data-testid="content">Content away from the input</div>
-				</form>
-			</FilePathDropZone>
-		</>;
+		return (
+			<>
+				<aside data-testid="sidebar">Sidebar</aside>
+				<FilePathDropZone onContentRoot={onContentRoot}>
+					<form
+						onSubmit={(event) => {
+							event.preventDefault();
+							submits++;
+						}}
+					>
+						<PathInput
+							data-testid="editor"
+							value={value}
+							onValueChange={(next) => {
+								value = next;
+								draw();
+							}}
+							onKeyDown={() => {
+								keys++;
+							}}
+						/>
+						<button type="button" data-testid="elsewhere">
+							Elsewhere
+						</button>
+						<div data-testid="content">Content away from the input</div>
+					</form>
+				</FilePathDropZone>
+			</>
+		);
 	}
-	function draw() { root.render(<Harness />); }
-	await act(async () => { draw(); });
+	function draw() {
+		root.render(<Harness />);
+	}
+	await act(async () => {
+		draw();
+	});
 	cleanup = async () => {
-		await act(async () => { root.unmount(); });
+		await act(async () => {
+			root.unmount();
+		});
 		if (oldBridge) Object.defineProperty(win, "lh", oldBridge);
 		else delete (win as unknown as Record<string, unknown>).lh;
 		for (const [name, descriptor] of previous) {
@@ -85,7 +136,12 @@ async function fixture({ desktop = true, claimed = true, onContentRoot }: {
 	function file(name: string, path?: string | Error) {
 		const result = new File(["synthetic bytes must never be read"], name, { type: "application/pdf" });
 		for (const method of ["text", "arrayBuffer", "stream"] as const) {
-			Object.defineProperty(result, method, { value: () => { byteReads++; throw new Error("No file content reads"); } });
+			Object.defineProperty(result, method, {
+				value: () => {
+					byteReads++;
+					throw new Error("No file content reads");
+				},
+			});
 		}
 		if (path !== undefined) backingPaths.set(result, path);
 		return result;
@@ -94,25 +150,47 @@ async function fixture({ desktop = true, claimed = true, onContentRoot }: {
 		return {
 			types,
 			files: Object.assign([...files], { item: (index: number) => files[index] ?? null }),
-			items: files.map((file, index) => ({ kind: "file", type: file.type, getAsFile: () => file, webkitGetAsEntry: () => ({ isDirectory: directories.includes(index), isFile: !directories.includes(index) }) })),
+			items: files.map((file, index) => ({
+				kind: "file",
+				type: file.type,
+				getAsFile: () => file,
+				webkitGetAsEntry: () => ({ isDirectory: directories.includes(index), isFile: !directories.includes(index) }),
+			})),
 			dropEffect: "none",
 		};
 	}
 	async function event(type: string, dataTransfer = transfer([]), target: Element = doc.querySelector('[data-testid="content"]')!) {
 		const event = Object.assign(new win.Event(type, { bubbles: true, cancelable: true }), { dataTransfer });
-		await act(async () => { target.dispatchEvent(event); });
+		await act(async () => {
+			target.dispatchEvent(event);
+		});
 		return event;
 	}
 	return {
-		doc, editor, appends, resolved, file, transfer, event,
-		get value() { return value; },
-		get status() { return doc.querySelector('[role="status"]')?.textContent ?? ""; },
+		doc,
+		editor,
+		appends,
+		resolved,
+		file,
+		transfer,
+		event,
+		get value() {
+			return value;
+		},
+		get status() {
+			return doc.querySelector('[role="status"]')?.textContent ?? "";
+		},
 		focusEditor(offset: number) {
 			editor.focus();
 			restorePathSelection(editor, { anchor: offset, focus: offset });
 			doc.dispatchEvent(new win.Event("selectionchange"));
 		},
-		assertPathOnly() { assert.equal(byteReads, 0); assert.equal(uploads, 0); assert.equal(submits, 0); assert.equal(keys, 0); },
+		assertPathOnly() {
+			assert.equal(byteReads, 0);
+			assert.equal(uploads, 0);
+			assert.equal(submits, 0);
+			assert.equal(keys, 0);
+		},
 	};
 }
 
@@ -176,9 +254,14 @@ test("browser drop prevents navigation, explains desktop-only local paths and ne
 test("mixed files and directories retain one original path each in drop order; invalid paths are skipped", async () => {
 	const f = await fixture();
 	const files = [
-		f.file("virtual.pdf"), f.file("bad.pdf", "relative.pdf"), f.file("broken.pdf", new Error("not backed")),
-		f.file("folder", "/directory"), f.file("valid.pdf", "/existing/valid.pdf"),
-		f.file("multiline.pdf", "/a\nb.pdf"), f.file("NUL.pdf", "/a\0b.pdf"), f.file("url.pdf", "file:///a.pdf"),
+		f.file("virtual.pdf"),
+		f.file("bad.pdf", "relative.pdf"),
+		f.file("broken.pdf", new Error("not backed")),
+		f.file("folder", "/directory"),
+		f.file("valid.pdf", "/existing/valid.pdf"),
+		f.file("multiline.pdf", "/a\nb.pdf"),
+		f.file("NUL.pdf", "/a\0b.pdf"),
+		f.file("url.pdf", "file:///a.pdf"),
 	];
 	await f.event("drop", f.transfer(files, [3]));
 	assert.deepEqual(f.appends, ["`/directory/` `/existing/valid.pdf`"]);
@@ -192,7 +275,13 @@ test("an empty folder attaches once with durable directory syntax, without enume
 	f.focusEditor(4);
 	const folder = f.file("empty folder", "/course/empty folder");
 	const transfer = f.transfer([folder], [0]);
-	transfer.items[0]!.webkitGetAsEntry = () => ({ isDirectory: true, isFile: false, createReader() { throw new Error("Must not traverse entries"); } });
+	transfer.items[0]!.webkitGetAsEntry = () => ({
+		isDirectory: true,
+		isFile: false,
+		createReader() {
+			throw new Error("Must not traverse entries");
+		},
+	});
 	await f.event("drop", transfer);
 	assert.equal(f.value, "read `/course/empty folder/` this");
 	assert.deepEqual(f.resolved, [folder]);
@@ -204,7 +293,9 @@ test("only known directories gain markers: extensionless files and unavailable m
 	const f = await fixture();
 	const files = [f.file("README", "/course/README"), f.file("folder.pdf", "/course/folder.pdf"), f.file("unknown", "/course/unknown")];
 	const transfer = f.transfer(files, [1]);
-	transfer.items[2]!.webkitGetAsEntry = () => { throw new Error("No metadata"); };
+	transfer.items[2]!.webkitGetAsEntry = () => {
+		throw new Error("No metadata");
+	};
 	await f.event("drop", transfer);
 	assert.deepEqual(f.appends, ["`/course/README` `/course/folder.pdf/` `/course/unknown`"]);
 	f.assertPathOnly();
@@ -247,14 +338,20 @@ test("nested enter/leave depth keeps the drop overlay until the zone is left; no
 	assert.equal(f.doc.querySelector('[data-testid="file-path-drop-indicator"]'), null);
 	await f.event("drop", transfer);
 	assert.notEqual(f.status, "");
-	await act(async () => { f.doc.querySelector<HTMLElement>('[aria-label="Dismiss attachment notice"]')!.click(); });
+	await act(async () => {
+		f.doc.querySelector<HTMLElement>('[aria-label="Dismiss attachment notice"]')!.click();
+	});
 	assert.equal(f.status, "");
 	f.assertPathOnly();
 });
 
 test("the host content root reports the real main column and clears on unmount", async () => {
 	const seen: (HTMLElement | null)[] = [];
-	const f = await fixture({ onContentRoot: (element) => { seen.push(element); } });
+	const f = await fixture({
+		onContentRoot: (element) => {
+			seen.push(element);
+		},
+	});
 	const main = f.doc.querySelector<HTMLElement>("main")!;
 	assert.equal(seen.length, 1);
 	assert.equal(seen[0], main);
@@ -267,6 +364,6 @@ test("the host content root reports the real main column and clears on unmount",
 test("production AppShell places the sidebar outside its content-only drop zone", () => {
 	const source = readFileSync(new URL("../components/sidebar.tsx", import.meta.url), "utf8");
 	const shell = source.slice(source.indexOf("export function AppShell("));
-	assert.match(shell, /<SessionsSidebar\s*\/>\s*<FilePathDropZone\b[^>]*>\{children\}<\/FilePathDropZone>/);
+	assert.match(shell, /<SessionsSidebar\s*\/>\s*<FilePathDropZone\b[^>]*>\s*\{children\}\s*<\/FilePathDropZone>/);
 	assert.doesNotMatch(shell, /<FilePathDropZone\b[^>]*>[\s\S]*<SessionsSidebar/);
 });

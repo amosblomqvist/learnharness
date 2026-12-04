@@ -35,7 +35,12 @@ test("checks ~/.claude/local, npm global bin, /opt/homebrew/bin, /usr/local/bin 
 });
 
 test("checks Nix profile dirs after the other known dirs, in per-user, ~/.nix-profile, system order", () => {
-	const all = ["/usr/local/bin/claude", "/etc/profiles/per-user/u/bin/claude", `${HOME}/.nix-profile/bin/claude`, "/run/current-system/sw/bin/claude"];
+	const all = [
+		"/usr/local/bin/claude",
+		"/etc/profiles/per-user/u/bin/claude",
+		`${HOME}/.nix-profile/bin/claude`,
+		"/run/current-system/sw/bin/claude",
+	];
 	for (let i = 0; i < all.length; i++) {
 		assert.equal(resolveWith(all.slice(i), { PATH: "", USER: "u" }), all[i]);
 	}
@@ -56,10 +61,7 @@ test("windows finds native claude.exe and does not advertise unsupported .cmd-on
 	assert.equal(resolveWith(["C:\\bin\\claude.cmd"], env, "win32", winHome), null);
 	assert.equal(resolveWith(["C:\\bin\\claude.exe"], env, "win32", winHome), "C:\\bin\\claude.exe");
 	assert.equal(resolveWith([`${winHome}\\.local\\bin\\claude.exe`], env, "win32", winHome), `${winHome}\\.local\\bin\\claude.exe`);
-	assert.equal(
-		resolveWith([`${winHome}\\AppData\\Roaming\\npm\\claude.cmd`], env, "win32", winHome),
-		null,
-	);
+	assert.equal(resolveWith([`${winHome}\\AppData\\Roaming\\npm\\claude.cmd`], env, "win32", winHome), null);
 	assert.equal(resolveWith(["C:\\bin\\claude"], env, "win32", winHome), null);
 });
 
@@ -75,7 +77,10 @@ test("windows finds the native claude.exe inside a global npm install, behind it
 	assert.equal(resolveWith([packaged, custom], { ...env, npm_config_prefix: "D:\\npm" }, "win32", winHome), custom);
 	// A claude.exe directly on PATH or in an existing known dir still wins.
 	assert.equal(resolveWith([packaged, "C:\\bin\\claude.exe"], env, "win32", winHome), "C:\\bin\\claude.exe");
-	assert.equal(resolveWith([packaged, `${winHome}\\.local\\bin\\claude.exe`], env, "win32", winHome), `${winHome}\\.local\\bin\\claude.exe`);
+	assert.equal(
+		resolveWith([packaged, `${winHome}\\.local\\bin\\claude.exe`], env, "win32", winHome),
+		`${winHome}\\.local\\bin\\claude.exe`,
+	);
 	assert.equal(resolveWith([packaged, `${npmPrefix}\\claude.exe`], env, "win32", winHome), `${npmPrefix}\\claude.exe`);
 });
 
@@ -87,9 +92,16 @@ test("windows prefers claude.exe anywhere over claude.cmd, which Node cannot spa
 });
 
 test("relative Windows PATH entries are fixed to an absolute discovery identity", () => {
-	assert.equal(resolveClaudeBinary({ env: { PATH: ".\\bin" }, platform: "win32", homeDir: "C:\\Users\\u", cwd: "C:\\server",
-		isExecutable: (candidate) => candidate === "C:\\server\\bin\\claude.exe",
-	}), "C:\\server\\bin\\claude.exe");
+	assert.equal(
+		resolveClaudeBinary({
+			env: { PATH: ".\\bin" },
+			platform: "win32",
+			homeDir: "C:\\Users\\u",
+			cwd: "C:\\server",
+			isExecutable: (candidate) => candidate === "C:\\server\\bin\\claude.exe",
+		}),
+		"C:\\server\\bin\\claude.exe",
+	);
 });
 
 test("returns null when every location misses", () => {

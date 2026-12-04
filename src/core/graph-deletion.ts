@@ -54,12 +54,7 @@
  * together close every corrupt/resurrect path.
  */
 
-import type {
-	CoverageEntry,
-	GraphChain,
-	GraphNode,
-	SessionCheckpoint,
-} from "./contracts.ts";
+import type { CoverageEntry, GraphChain, GraphNode, SessionCheckpoint } from "./contracts.ts";
 import type { GraphStore } from "./ports.ts";
 
 /** The two deletion modes (owner-locked 2026-09-22). Machine-checkable on
@@ -147,8 +142,7 @@ export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlyS
 	//    so endpoint-only liveness cannot occur in a consistent ledger —
 	//    and counting it would keep nodes alive whose lines we would then
 	//    drop, dangling the chain.)
-	const survives = (points: ReadonlyArray<{ chatId: string }>): boolean =>
-		points.some((pt) => !sourceIds.has(pt.chatId));
+	const survives = (points: ReadonlyArray<{ chatId: string }>): boolean => points.some((pt) => !sourceIds.has(pt.chatId));
 	const touchedNodes = new Set(nodeLines.filter((line) => line.provenance.some((pt) => sourceIds.has(pt.chatId))).map((line) => line.id));
 	const live = new Set<string>();
 	for (const line of nodeLines) {
@@ -223,17 +217,11 @@ export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlyS
 	//    implication node carries the chain's arg_ id — stale resting spots
 	//    would pin nothing; pruning keeps the ledger honest and the
 	//    revision moving for exactly the right reason).
-	const deadChainIds = new Set(
-		chainLines
-			.filter((line) => !outChains.includes(line))
-			.map((line) => line.id),
-	);
+	const deadChainIds = new Set(chainLines.filter((line) => !outChains.includes(line)).map((line) => line.id));
 	const positions = graphStore.readPositions();
 	const knownNodeIds = new Set(nodeLines.map((line) => line.id));
 	const prunedPositions = Object.fromEntries(
-		Object.entries(positions).filter(
-			([id]) => (live.has(id) || !knownNodeIds.has(id)) && !deadChainIds.has(id),
-		),
+		Object.entries(positions).filter(([id]) => (live.has(id) || !knownNodeIds.has(id)) && !deadChainIds.has(id)),
 	);
 	if (Object.keys(prunedPositions).length !== Object.keys(positions).length) {
 		graphStore.writePositions(prunedPositions);
@@ -315,9 +303,7 @@ export function deleteNodeTraces(graphStore: GraphStore, nodeId: string): NodeDe
 	const nodeLines = nodeLinesOf(graphStore, nodeId);
 	if (nodeLines.length === 0) return null;
 
-	const outChains = chainLines.filter(
-		(line) => line.conclusion !== nodeId && !line.premises.includes(nodeId),
-	);
+	const outChains = chainLines.filter((line) => line.conclusion !== nodeId && !line.premises.includes(nodeId));
 
 	// Only the touched ledgers: the node's own lines always die (its file
 	// must move), everything else rewrites only when rows actually drop.
@@ -330,9 +316,7 @@ export function deleteNodeTraces(graphStore: GraphStore, nodeId: string): NodeDe
 	// The resting positions die with the node and every dead chain.
 	const deadChainIds = new Set(chainLines.filter((line) => !outChains.includes(line)).map((line) => line.id));
 	const positions = graphStore.readPositions();
-	const prunedPositions = Object.fromEntries(
-		Object.entries(positions).filter(([id]) => id !== nodeId && !deadChainIds.has(id)),
-	);
+	const prunedPositions = Object.fromEntries(Object.entries(positions).filter(([id]) => id !== nodeId && !deadChainIds.has(id)));
 	if (Object.keys(prunedPositions).length !== Object.keys(positions).length) {
 		graphStore.writePositions(prunedPositions);
 	}

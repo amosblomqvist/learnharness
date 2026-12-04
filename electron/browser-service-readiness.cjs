@@ -7,12 +7,7 @@ const http = require("node:http");
  * @param {{signal?: AbortSignal, timeoutMs?: number, requestTimeoutMs?: number, retryMs?: number}} [options]
  * @returns {Promise<string>}
  */
-function waitForBrowserService(port, {
-	signal,
-	timeoutMs = 5000,
-	requestTimeoutMs = 500,
-	retryMs = 50,
-} = {}) {
+function waitForBrowserService(port, { signal, timeoutMs = 5000, requestTimeoutMs = 500, retryMs = 50 } = {}) {
 	if (!Number.isInteger(port) || port < 1 || port > 65535) {
 		return Promise.reject(new Error("browser-service: invalid loopback port"));
 	}
@@ -34,10 +29,11 @@ function waitForBrowserService(port, {
 			else resolve(endpoint);
 		};
 		const abort = () => finish(signal.reason instanceof Error ? signal.reason : new Error("browser-service readiness aborted"));
-		const deadline = setTimeout(() => finish(new Error(
-			`browser-service: http://127.0.0.1:${port}/json/version not ready within ${timeoutMs}ms`,
-			{ cause: lastError },
-		)), timeoutMs);
+		const deadline = setTimeout(
+			() =>
+				finish(new Error(`browser-service: http://127.0.0.1:${port}/json/version not ready within ${timeoutMs}ms`, { cause: lastError })),
+			timeoutMs,
+		);
 		const attempt = () => {
 			if (settled) return;
 			let done = false;
@@ -53,34 +49,49 @@ function waitForBrowserService(port, {
 				lastError = error;
 				retryTimer = setTimeout(attempt, retryMs);
 			};
-			const request = http.get({
-				hostname: "127.0.0.1", port, path: "/json/version", agent: false,
-			}, (res) => {
-				response = res;
-				res.on("error", (error) => complete(error));
-				if (res.statusCode !== 200) return complete(new Error(`CDP HTTP status ${res.statusCode}`));
-				const chunks = [];
-				let bytes = 0;
-				res.on("data", (chunk) => {
-					if (done || settled) return;
-					bytes += chunk.length;
-					if (bytes > 16 * 1024) return complete(new Error("CDP response exceeds 16 KiB"));
-					chunks.push(chunk);
-				});
-				res.on("end", () => {
-					try {
-						const info = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-						const endpoint = new URL(info.webSocketDebuggerUrl);
-						if (endpoint.protocol !== "ws:" || endpoint.hostname !== "127.0.0.1" || endpoint.port !== String(port) ||
-							endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
-							endpoint.href !== `ws://127.0.0.1:${port}${endpoint.pathname}` ||
-							!/^\/devtools\/browser\/[A-Za-z0-9-]+$/.test(endpoint.pathname)) {
-							throw new Error("CDP response has an invalid browser WebSocket endpoint");
+			const request = http.get(
+				{
+					hostname: "127.0.0.1",
+					port,
+					path: "/json/version",
+					agent: false,
+				},
+				(res) => {
+					response = res;
+					res.on("error", (error) => complete(error));
+					if (res.statusCode !== 200) return complete(new Error(`CDP HTTP status ${res.statusCode}`));
+					const chunks = [];
+					let bytes = 0;
+					res.on("data", (chunk) => {
+						if (done || settled) return;
+						bytes += chunk.length;
+						if (bytes > 16 * 1024) return complete(new Error("CDP response exceeds 16 KiB"));
+						chunks.push(chunk);
+					});
+					res.on("end", () => {
+						try {
+							const info = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+							const endpoint = new URL(info.webSocketDebuggerUrl);
+							if (
+								endpoint.protocol !== "ws:" ||
+								endpoint.hostname !== "127.0.0.1" ||
+								endpoint.port !== String(port) ||
+								endpoint.username ||
+								endpoint.password ||
+								endpoint.search ||
+								endpoint.hash ||
+								endpoint.href !== `ws://127.0.0.1:${port}${endpoint.pathname}` ||
+								!/^\/devtools\/browser\/[A-Za-z0-9-]+$/.test(endpoint.pathname)
+							) {
+								throw new Error("CDP response has an invalid browser WebSocket endpoint");
+							}
+							complete(null, endpoint.href);
+						} catch (error) {
+							complete(error);
 						}
-						complete(null, endpoint.href);
-					} catch (error) { complete(error); }
-				});
-			});
+					});
+				},
+			);
 			activeRequest = request;
 			request.on("error", (error) => complete(error));
 			attemptTimer = setTimeout(() => complete(new Error("CDP HTTP request timed out")), requestTimeoutMs);

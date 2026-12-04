@@ -29,7 +29,14 @@ function assistantMessage(id: string, content: Array<{ type: "thinking"; thinkin
 		api: "claude-code-cli",
 		provider: "claude-code",
 		model: "opus",
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
 		stopReason: "stop",
 		timestamp: 2,
 		content,
@@ -106,9 +113,7 @@ test("projectView keeps empty thinking part and empty-arrived fallback while mes
 		streamingIds: new Set(["a_streaming", "a_arrived_empty"]),
 	};
 
-	const streamingEmptyThinking = assistantMessage("a_streaming", [
-		{ type: "thinking", thinking: "" },
-	]);
+	const streamingEmptyThinking = assistantMessage("a_streaming", [{ type: "thinking", thinking: "" }]);
 	const viewWithBlock = projectView([USER_MESSAGE, streamingEmptyThinking], live);
 	assert.equal(viewWithBlock.length, 2);
 	const reasoning = viewWithBlock[1]!.parts.filter((part) => part.type === "reasoning");
@@ -125,29 +130,35 @@ test("projectView keeps empty thinking part and empty-arrived fallback while mes
 
 test("parseCliLine preserves non-empty initial thinking and text on content_block_start", () => {
 	assert.deepEqual(
-		parseCliLine(streamEvent({
-			type: "content_block_start",
-			index: 0,
-			content_block: { type: "thinking", thinking: "Initial thought" },
-		})),
+		parseCliLine(
+			streamEvent({
+				type: "content_block_start",
+				index: 0,
+				content_block: { type: "thinking", thinking: "Initial thought" },
+			}),
+		),
 		{ type: "blockStart", index: 0, block: { type: "thinking", thinking: "Initial thought" } },
 	);
 
 	assert.deepEqual(
-		parseCliLine(streamEvent({
-			type: "content_block_start",
-			index: 1,
-			content_block: { type: "text", text: "Hello " },
-		})),
+		parseCliLine(
+			streamEvent({
+				type: "content_block_start",
+				index: 1,
+				content_block: { type: "text", text: "Hello " },
+			}),
+		),
 		{ type: "blockStart", index: 1, block: { type: "text", text: "Hello " } },
 	);
 
 	assert.deepEqual(
-		parseCliLine(streamEvent({
-			type: "content_block_start",
-			index: 2,
-			content_block: { type: "thinking", thinking: "" },
-		})),
+		parseCliLine(
+			streamEvent({
+				type: "content_block_start",
+				index: 2,
+				content_block: { type: "thinking", thinking: "" },
+			}),
+		),
 		{ type: "blockStart", index: 2, block: { type: "thinking" } },
 	);
 });
@@ -206,9 +217,10 @@ test("start-only thinking and text survive without subsequent content deltas", a
 		streamEvent({ type: "message_stop" }),
 	]);
 
-	assert.deepEqual(events.map((event) => event.type), [
-		"start", "thinking_start", "thinking_delta", "thinking_end", "text_start", "text_delta", "text_end", "done",
-	]);
+	assert.deepEqual(
+		events.map((event) => event.type),
+		["start", "thinking_start", "thinking_delta", "thinking_end", "text_start", "text_delta", "text_end", "done"],
+	);
 	const done = events.at(-1);
 	assert.ok(done?.type === "done");
 	assert.deepEqual(done.message.content, [

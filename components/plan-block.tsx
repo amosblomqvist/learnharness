@@ -79,11 +79,18 @@ interface PlanProbe {
  * It shares the reading-font cascade and display:none ancestors. */
 export function PlanLayoutProbe({ probe }: { probe: PlanProbe }) {
 	return (
-		<svg aria-hidden="true" visibility="hidden" data-plan-probe="" width={1} height={1}
+		<svg
+			aria-hidden="true"
+			visibility="hidden"
+			data-plan-probe=""
+			width={1}
+			height={1}
 			className="pointer-events-none absolute top-0 left-0 overflow-hidden"
 			style={{ fontFamily: "var(--font-prose)" }}
 		>
-			<text ref={probe.sentinel} className={PROBE_TYPE}>{SENTINEL_TEXT}</text>
+			<text ref={probe.sentinel} className={PROBE_TYPE}>
+				{SENTINEL_TEXT}
+			</text>
 			<text ref={probe.measurer} className={PROBE_TYPE} />
 			<foreignObject width={1} height={1} overflow="visible">
 				<div
@@ -191,14 +198,17 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 	// Canonical reads can recreate the same plan, and status changes do not
 	// move its boxes. Key the chart and real-font probe on ordered geometry
 	// inputs, not the identities of the record's arrays or view objects.
-	const geometryKey = plan?.nodes.length ? JSON.stringify([
-		plan.nodes.map(({ id, title }) => ({ id, title })),
-		plan.edges.map(({ from, to }) => ({ from, to })),
-	]) : "";
-	const [nodes, edges] = useMemo((): readonly [readonly LayoutNode[], ReadonlyArray<{ from: string; to: string }>] => (
-		geometryKey ? JSON.parse(geometryKey) : [NO_NODES, NO_EDGES]
-	), [geometryKey]);
-	const { appearance: { fontFamily } } = useAppearance();
+	const geometryKey = plan?.nodes.length
+		? JSON.stringify([plan.nodes.map(({ id, title }) => ({ id, title })), plan.edges.map(({ from, to }) => ({ from, to }))])
+		: "";
+	const [nodes, edges] = useMemo(
+		(): readonly [readonly LayoutNode[], ReadonlyArray<{ from: string; to: string }>] =>
+			geometryKey ? JSON.parse(geometryKey) : [NO_NODES, NO_EDGES],
+		[geometryKey],
+	);
+	const {
+		appearance: { fontFamily },
+	} = useAppearance();
 	const sentinel = useRef<SVGTextElement>(null);
 	const measurer = useRef<SVGTextElement>(null);
 	const breaker = useRef<HTMLDivElement>(null);
@@ -221,7 +231,9 @@ export function usePlanLayout(plan: { nodes: readonly LayoutNode[]; edges: Reado
 		const fonts = document.fonts;
 		fonts?.addEventListener("loadingdone", remeasure);
 		let active = true;
-		void fonts?.ready.then(() => { if (active) remeasure(); });
+		void fonts?.ready.then(() => {
+			if (active) remeasure();
+		});
 		let observer: ResizeObserver | undefined;
 		if (typeof ResizeObserver !== "undefined") {
 			let seen = watch.getBBox();
@@ -264,7 +276,8 @@ export const GLOW_REACH = GLOW_MARGIN + 3 * GLOW_BLUR;
  *  collapsed: viewBox 0 0 50.2 104, tip at (50.2, 52), notch mouth at
  *  x 27.2 with a 9.6-tall opening — at full height 104 the tail opening
  *  is ≈10, per the owner's spec. Solid strong-ink fill, no padding. */
-export const ARROW_HEAD = "M48,55.2C49.4,54.6 50.2,53.4 50.2,52C50.2,50.6 49.4,49.4 48,48.8C38.2,45.6 29.2,38.8 21,28.4C15.2,21.4 11.4,13.2 9.6,3.8C9,1.2 7.4,0 4.8,0C1.6,0 0,1.6 0,5L0.2,5.6C3.6,23 12.6,36.8 27.2,47.2L27.2,56.8C12.6,67.2 3.6,81 0.2,98.4L0,99C0,102.4 1.6,104 4.8,104C7.4,104 9,102.8 9.6,100.2C11.4,90.8 15.2,82.6 21,75.6C29.2,65.2 38.2,58.4 48,55.2Z";
+export const ARROW_HEAD =
+	"M48,55.2C49.4,54.6 50.2,53.4 50.2,52C50.2,50.6 49.4,49.4 48,48.8C38.2,45.6 29.2,38.8 21,28.4C15.2,21.4 11.4,13.2 9.6,3.8C9,1.2 7.4,0 4.8,0C1.6,0 0,1.6 0,5L0.2,5.6C3.6,23 12.6,36.8 27.2,47.2L27.2,56.8C12.6,67.2 3.6,81 0.2,98.4L0,99C0,102.4 1.6,104 4.8,104C7.4,104 9,102.8 9.6,100.2C11.4,90.8 15.2,82.6 21,75.6C29.2,65.2 38.2,58.4 48,55.2Z";
 
 // ─── Status styling (the retired panel's color language, unchanged) ──────────
 
@@ -431,9 +444,7 @@ export function PlanDiagram({
 				// arrows stay gray even when they point into covered territory
 				// (supersedes round 6's target-only rule); the in-chat block
 				// stays all-white.
-				const dim =
-					!monochrome &&
-					(statusOf(e.from) === "upcoming" || statusOf(e.to) === "upcoming");
+				const dim = !monochrome && (statusOf(e.from) === "upcoming" || statusOf(e.to) === "upcoming");
 				return (
 					<path
 						key={`${e.from}->${e.to}`}
@@ -463,12 +474,7 @@ export function PlanDiagram({
 						data-status={status}
 					>
 						{/* Rectangular — no corner rounding (owner). */}
-						<rect
-							width={w}
-							height={h}
-							className={monochrome ? MONO_BOX : BOX[status]}
-							strokeWidth={STROKE_W}
-						/>
+						<rect width={w} height={h} className={monochrome ? MONO_BOX : BOX[status]} strokeWidth={STROKE_W} />
 						{glow && (
 							// The current node's highlight: faint yellow, blurred so it
 							// bleeds over the edges — static, no pulse (owner, round 6).
@@ -520,29 +526,29 @@ export function PlanBlock({ data, onOpen }: { data: PlanBlockData; onOpen: () =>
 	const { appearance } = useAppearance();
 	return (
 		<Hint label="Open the full plan" side="bottom">
-<button
-			type="button"
-			data-testid="plan-block-full"
-			aria-label="Open the full plan"
-			onClick={onOpen}
-			className="block w-full text-left"
-		>
-			{/* pad keeps centered strokes + the glow halo inside the frame; the
+			<button
+				type="button"
+				data-testid="plan-block-full"
+				aria-label="Open the full plan"
+				onClick={onOpen}
+				className="block w-full text-left"
+			>
+				{/* pad keeps centered strokes + the glow halo inside the frame; the
 		    cap keeps node text at or below chat prose size while still filling
 		    the column when it can (owner, plan-graph refinement round 1). */}
-		<PlanDiagram
-			layout={plan.layout}
-			nodes={data.nodes}
-			edges={data.edges}
-			statusOf={statusOf}
-			markerId={markerId}
-			pad={GRAPH_PAD}
-			textCap={appearance.proseFontSize}
-			monochrome
-		/>
-		<PlanLayoutProbe probe={plan.probe} />
-		</button>
-</Hint>
+				<PlanDiagram
+					layout={plan.layout}
+					nodes={data.nodes}
+					edges={data.edges}
+					statusOf={statusOf}
+					markerId={markerId}
+					pad={GRAPH_PAD}
+					textCap={appearance.proseFontSize}
+					monochrome
+				/>
+				<PlanLayoutProbe probe={plan.probe} />
+			</button>
+		</Hint>
 	);
 }
 
@@ -599,8 +605,13 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 
 	const rootRef = useRef<HTMLDivElement>(null);
 	const layer = useInteractionLayer({
-		kind: "view", enabled: true, rootRef,
-		onClose: () => { onClose(); return "closed"; },
+		kind: "view",
+		enabled: true,
+		rootRef,
+		onClose: () => {
+			onClose();
+			return "closed";
+		},
 	});
 
 	// ── pan/zoom viewport (harvested semantics: fit floor = the default) ──
@@ -657,9 +668,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 			const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 			const factor = Math.exp(-dy * 0.0015);
 			const rect = el.getBoundingClientRect();
-			setView((v) =>
-				zoomedGraphView(v, factor, fitZoom, { x: e.clientX - rect.left, y: e.clientY - rect.top }, box, size),
-			);
+			setView((v) => zoomedGraphView(v, factor, fitZoom, { x: e.clientX - rect.left, y: e.clientY - rect.top }, box, size));
 			userAdjustedRef.current = true;
 		};
 		el.addEventListener("wheel", onWheel, { passive: false });
@@ -684,9 +693,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 		const d = dragRef.current;
 		if (!d) return;
 		d.moved = true;
-		setView((v) =>
-			v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) },
-		);
+		setView((v) => (v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) }));
 	};
 	const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		const d = dragRef.current;
@@ -711,121 +718,116 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 
 	return (
 		<InteractionLayerOwner.Provider value={layer.id}>
-		<div
-			ref={rootRef}
-			data-testid="plan-popup"
-			// SESSION-SCOPED (absolute, not fixed): the chat page mounts this
-			// INSIDE the session-area div — below the drag bar, right of the
-			// sidebar. 80% + blur: the transcript ghosts through.
-			className="pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
-			// Ranked inside the session's bounded view stack, below app modals.
-			style={{ zIndex: 100 + layer.order }}
-			role="region"
-			aria-label="The full plan"
-			onClick={(e) => {
-				if (e.target === e.currentTarget) onClose();
-			}}
-		>
-			<div className="mb-2 flex items-center gap-2">
-				<span className="text-sm font-medium">The plan</span>
-				<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
-				<Hint label="Close" binding="escape" side="left">
-<button
-					type="button"
-					onClick={onClose}
-					aria-label="Close"
-					data-testid="plan-popup-close"
-					className="ml-auto rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<XIcon className="size-4" />
-				</button>
-</Hint>
-			</div>
 			<div
-				ref={viewportRef}
-				className={cn(
-					"relative min-h-0 flex-1 touch-none overflow-hidden rounded-xl border select-none",
-					atFloor ? "cursor-default" : "cursor-grab",
-				)}
-				onPointerDown={startDrag}
-				onPointerMove={moveDrag}
-				onPointerUp={endDrag}
-				onPointerCancel={endDrag}
+				ref={rootRef}
+				data-testid="plan-popup"
+				// SESSION-SCOPED (absolute, not fixed): the chat page mounts this
+				// INSIDE the session-area div — below the drag bar, right of the
+				// sidebar. 80% + blur: the transcript ghosts through.
+				className="pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
+				// Ranked inside the session's bounded view stack, below app modals.
+				style={{ zIndex: 100 + layer.order }}
+				role="region"
+				aria-label="The full plan"
+				onClick={(e) => {
+					if (e.target === e.currentTarget) onClose();
+				}}
 			>
-				{tree ? (
-					<>
-						<div
-							className="absolute top-0 left-0 origin-top-left"
-							style={{
-								transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
-								// Hidden until the first fit has APPLIED — the fit runs in an
-								// effect (after paint), so an opacity-gated chart can never flash
-								// at the initial top-left zoom:1 state (same fix as the mermaid
-								// overlay; transition-gating alone didn't hide the fly-in the
-								// owner kept seeing in rounds 4–7).
-								opacity: settled ? 1 : 0,
-								transition:
-									panning || !settled
-										? "none"
-										: "transform 180ms ease-out, opacity 160ms ease-out",
-							}}
+				<div className="mb-2 flex items-center gap-2">
+					<span className="text-sm font-medium">The plan</span>
+					<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
+					<Hint label="Close" binding="escape" side="left">
+						<button
+							type="button"
+							onClick={onClose}
+							aria-label="Close"
+							data-testid="plan-popup-close"
+							className="ml-auto rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
-							<PlanDiagram
-								layout={plan.layout}
-								nodes={tree.nodes}
-								edges={tree.edges}
-								statusOf={statusOf}
-								glowId={statuses?.current ?? null}
-								markerId={markerId}
-								pad={POPUP_PAD}
-								naturalSize
-							/>
-						</div>
-						<PlanLayoutProbe probe={plan.probe} />
-						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">
-							<span className="text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
-							<div className="flex gap-1">
-								<Hint label="Zoom out" side="bottom">
-<button
-									type="button"
-									aria-label="Zoom out"
-									onClick={() => stepZoom(1 / 1.25)}
-									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
-								>
-									<MinusIcon className="size-3.5" />
-								</button>
-</Hint>
-								<Hint label="Fit plan to screen" side="bottom">
-<button
-									type="button"
-									aria-label="Fit plan to screen"
-									onClick={fitView}
-									data-testid="plan-popup-fit"
-									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
-								>
-									<MaximizeIcon className="size-3.5" />
-								</button>
-</Hint>
-								<Hint label="Zoom in" side="bottom">
-<button
-									type="button"
-									aria-label="Zoom in"
-									onClick={() => stepZoom(1.25)}
-									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
-								>
-									<PlusIcon className="size-3.5" />
-								</button>
-</Hint>
+							<XIcon className="size-4" />
+						</button>
+					</Hint>
+				</div>
+				<div
+					ref={viewportRef}
+					className={cn(
+						"relative min-h-0 flex-1 touch-none overflow-hidden rounded-xl border select-none",
+						atFloor ? "cursor-default" : "cursor-grab",
+					)}
+					onPointerDown={startDrag}
+					onPointerMove={moveDrag}
+					onPointerUp={endDrag}
+					onPointerCancel={endDrag}
+				>
+					{tree ? (
+						<>
+							<div
+								className="absolute top-0 left-0 origin-top-left"
+								style={{
+									transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+									// Hidden until the first fit has APPLIED — the fit runs in an
+									// effect (after paint), so an opacity-gated chart can never flash
+									// at the initial top-left zoom:1 state (same fix as the mermaid
+									// overlay; transition-gating alone didn't hide the fly-in the
+									// owner kept seeing in rounds 4–7).
+									opacity: settled ? 1 : 0,
+									transition: panning || !settled ? "none" : "transform 180ms ease-out, opacity 160ms ease-out",
+								}}
+							>
+								<PlanDiagram
+									layout={plan.layout}
+									nodes={tree.nodes}
+									edges={tree.edges}
+									statusOf={statusOf}
+									glowId={statuses?.current ?? null}
+									markerId={markerId}
+									pad={POPUP_PAD}
+									naturalSize
+								/>
 							</div>
-						</div>
-					</>
-				) : (
-					<div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-						No plan in this session yet.
-					</div>
-				)}
+							<PlanLayoutProbe probe={plan.probe} />
+							<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">
+								<span className="text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+								<div className="flex gap-1">
+									<Hint label="Zoom out" side="bottom">
+										<button
+											type="button"
+											aria-label="Zoom out"
+											onClick={() => stepZoom(1 / 1.25)}
+											className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+										>
+											<MinusIcon className="size-3.5" />
+										</button>
+									</Hint>
+									<Hint label="Fit plan to screen" side="bottom">
+										<button
+											type="button"
+											aria-label="Fit plan to screen"
+											onClick={fitView}
+											data-testid="plan-popup-fit"
+											className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+										>
+											<MaximizeIcon className="size-3.5" />
+										</button>
+									</Hint>
+									<Hint label="Zoom in" side="bottom">
+										<button
+											type="button"
+											aria-label="Zoom in"
+											onClick={() => stepZoom(1.25)}
+											className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+										>
+											<PlusIcon className="size-3.5" />
+										</button>
+									</Hint>
+								</div>
+							</div>
+						</>
+					) : (
+						<div className="flex h-full items-center justify-center text-sm text-muted-foreground">No plan in this session yet.</div>
+					)}
+				</div>
 			</div>
-		</div>
 		</InteractionLayerOwner.Provider>
 	);
 }

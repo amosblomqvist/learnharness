@@ -110,20 +110,20 @@ handlers or focus overrides are installed.
 
 ## Gallery map
 
-| Gallery family | Public API and examples |
-| --- | --- |
-| Pickers | `mountModelPicker`, `mountThinkingPicker`, `mountKnowledgePicker`; real host catalogs/data, local controlled selection |
-| Composer | `mountComposer`; draft callbacks, local Send/Stop/busy/completion |
-| Dictation | `mountDictation`; explicit toggle, finish, cancel, transcript readout |
-| Standard composer | `mountStandardComposer`; independent state, linked local model/thinking, real optional dictation |
-| Buttons | `mountButton`; all 6 non-custom variants, all 8 sizes, icon titles, disabled and manually completable async callback; `mountBadge` with neutral and three custom colors |
-| Settings rows | `mountSettingsRows`; toggle, text, dropdown, number, slider, descriptions, validation and disabled example |
-| Markdown | `mountMarkdown`; prose/list, TypeScript code, table, inline/display math, Mermaid |
-| Directory / tree | `mountTree`; occurrence-local selection, host navigation, rich draft lifetime, metadata and caller-owned horizontal scrolling |
-| Worker results | `mountWorkerResult`; succeeded/failed/cancelled/interrupted × collapsed/card/plain, static examples with zero workers |
-| Menus | `openMenu`; enabled/disabled items, local selection, preferred up/down side |
-| Dialogs | `openDialog`; ordinary, long-scroll and nested, accessible names, floating X, retained local text and modal-origin knowledge selection |
-| Surfaces | `openSurface`; direct gallery and explicit native top-bar target, nested retained parent, background choices, pane-origin knowledge selection and menu/dialog layering |
+| Gallery family    | Public API and examples                                                                                                                                                 |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pickers           | `mountModelPicker`, `mountThinkingPicker`, `mountKnowledgePicker`; real host catalogs/data, local controlled selection                                                  |
+| Composer          | `mountComposer`; draft callbacks, local Send/Stop/busy/completion                                                                                                       |
+| Dictation         | `mountDictation`; explicit toggle, finish, cancel, transcript readout                                                                                                   |
+| Standard composer | `mountStandardComposer`; independent state, linked local model/thinking, real optional dictation                                                                        |
+| Buttons           | `mountButton`; all 6 non-custom variants, all 8 sizes, icon titles, disabled and manually completable async callback; `mountBadge` with neutral and three custom colors |
+| Settings rows     | `mountSettingsRows`; toggle, text, dropdown, number, slider, descriptions, validation and disabled example                                                              |
+| Markdown          | `mountMarkdown`; prose/list, TypeScript code, table, inline/display math, Mermaid                                                                                       |
+| Directory / tree  | `mountTree`; occurrence-local selection, host navigation, rich draft lifetime, metadata and caller-owned horizontal scrolling                                           |
+| Worker results    | `mountWorkerResult`; succeeded/failed/cancelled/interrupted × collapsed/card/plain, static examples with zero workers                                                   |
+| Menus             | `openMenu`; enabled/disabled items, local selection, preferred up/down side                                                                                             |
+| Dialogs           | `openDialog`; ordinary, long-scroll and nested, accessible names, floating X, retained local text and modal-origin knowledge selection                                  |
+| Surfaces          | `openSurface`; direct gallery and explicit native top-bar target, nested retained parent, background choices, pane-origin knowledge selection and menu/dialog layering  |
 
 ## Tests and boundaries
 

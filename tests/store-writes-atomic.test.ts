@@ -39,105 +39,243 @@ const snapshot = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, 
 function assertAllOrNothing(t: TestContext, file: string, seed: () => void, save: () => void): void {
 	seed();
 	const before = snapshot(file);
-	t.mock.method(fs, "renameSync", () => { throw Object.assign(new Error("fixture I/O failure"), { code: "EIO" }); });
+	t.mock.method(fs, "renameSync", () => {
+		throw Object.assign(new Error("fixture I/O failure"), { code: "EIO" });
+	});
 	assert.throws(save, { code: "EIO" });
 	t.mock.restoreAll();
 	assert.equal(snapshot(file), before, "the old file is untouched");
-	assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => f.includes(".tmp-")), [], "no temp file left");
+	assert.deepEqual(
+		fs.readdirSync(path.dirname(file)).filter((f) => f.includes(".tmp-")),
+		[],
+		"no temp file left",
+	);
 }
 
 describe("failed saves leave the old file whole", () => {
 	it("chat", (t) => {
 		const { id } = chatStore.createChat("atomic");
-		assertAllOrNothing(t, path.join(config.PATHS.chats, `${id}.json`),
+		assertAllOrNothing(
+			t,
+			path.join(config.PATHS.chats, `${id}.json`),
 			() => chatStore.saveMessages(id, [{ role: "user", content: "old", timestamp: 1 }] as never),
-			() => chatStore.saveMessages(id, [{ role: "user", content: "new", timestamp: 2 }] as never));
+			() => chatStore.saveMessages(id, [{ role: "user", content: "new", timestamp: 2 }] as never),
+		);
 	});
 
 	it("job", (t) => {
-		assertAllOrNothing(t, path.join(config.PATHS.data, "jobs", "unborn.json"), () => {},
-			() => jobStore.createJob({ kind: "research", chatId: "chat_atomic", toolCallId: "tc_unborn" }));
+		assertAllOrNothing(
+			t,
+			path.join(config.PATHS.data, "jobs", "unborn.json"),
+			() => {},
+			() => jobStore.createJob({ kind: "research", chatId: "chat_atomic", toolCallId: "tc_unborn" }),
+		);
 		const job = jobStore.createJob({ kind: "research", chatId: "chat_atomic", toolCallId: "tc_atomic" });
-		assertAllOrNothing(t, path.join(config.PATHS.data, "jobs", `${job.id}.json`), () => {}, () => jobStore.updateJob(job.id, { status: "done" }));
+		assertAllOrNothing(
+			t,
+			path.join(config.PATHS.data, "jobs", `${job.id}.json`),
+			() => {},
+			() => jobStore.updateJob(job.id, { status: "done" }),
+		);
 	});
 
 	it("settings", (t) => {
-		assertAllOrNothing(t, config.SETTINGS_FILE,
+		assertAllOrNothing(
+			t,
+			config.SETTINGS_FILE,
 			() => writeSettings({ version: 1, appearance: { theme: "catppuccin-latte" } }),
-			() => writeSettings({ version: 1, appearance: { theme: "default" } }));
+			() => writeSettings({ version: 1, appearance: { theme: "default" } }),
+		);
 	});
 
 	it("custom theme", (t) => {
-		assertAllOrNothing(t, path.join(config.THEMES_DIR, "atomic-theme.json"),
+		assertAllOrNothing(
+			t,
+			path.join(config.THEMES_DIR, "atomic-theme.json"),
 			() => themeStore.writeTheme("atomic-theme", { ...DEFAULT_THEME, name: "Old" }),
-			() => themeStore.writeTheme("atomic-theme", { ...DEFAULT_THEME, name: "New" }));
+			() => themeStore.writeTheme("atomic-theme", { ...DEFAULT_THEME, name: "New" }),
+		);
 	});
 
 	it("notes sources: import and delete", (t) => {
 		const source = (id: string) => ({ id, filePath: `/notes/${id}.md`, importedAt: "2026-10-31T00:00:00.000Z" });
-		assertAllOrNothing(t, config.SOURCES_FILE, () => graphStore.upsertSource(source("src_a")), () => graphStore.upsertSource(source("src_b")));
-		assertAllOrNothing(t, config.SOURCES_FILE, () => {}, () => graphStore.deleteSources(new Set(["src_a"])));
+		assertAllOrNothing(
+			t,
+			config.SOURCES_FILE,
+			() => graphStore.upsertSource(source("src_a")),
+			() => graphStore.upsertSource(source("src_b")),
+		);
+		assertAllOrNothing(
+			t,
+			config.SOURCES_FILE,
+			() => {},
+			() => graphStore.deleteSources(new Set(["src_a"])),
+		);
 	});
 
 	it("graph render settings", (t) => {
-		assertAllOrNothing(t, config.RENDER_SETTINGS_FILE, () => writeRenderSettings({}), () => writeRenderSettings({ linkDistance: 80 }));
+		assertAllOrNothing(
+			t,
+			config.RENDER_SETTINGS_FILE,
+			() => writeRenderSettings({}),
+			() => writeRenderSettings({ linkDistance: 80 }),
+		);
 	});
 
 	it("graph format stamp", (t) => {
 		fs.rmSync(config.GRAPH_FORMAT_FILE, { force: true });
-		assertAllOrNothing(t, config.GRAPH_FORMAT_FILE, () => {}, () => ensureGraphFormat());
+		assertAllOrNothing(
+			t,
+			config.GRAPH_FORMAT_FILE,
+			() => {},
+			() => ensureGraphFormat(),
+		);
 	});
 
 	it("graph positions and ledgers", (t) => {
-		assertAllOrNothing(t, config.POSITIONS_FILE, () => graphStore.writePositions({ a: { x: 1, y: 1 } }), () => graphStore.writePositions({ a: { x: 2, y: 2 } }));
-		assertAllOrNothing(t, config.LEDGER_FILES.chains, () => graphStore.rewriteLedgers({ chains: [] }), () => graphStore.rewriteLedgers({ chains: [] }));
+		assertAllOrNothing(
+			t,
+			config.POSITIONS_FILE,
+			() => graphStore.writePositions({ a: { x: 1, y: 1 } }),
+			() => graphStore.writePositions({ a: { x: 2, y: 2 } }),
+		);
+		assertAllOrNothing(
+			t,
+			config.LEDGER_FILES.chains,
+			() => graphStore.rewriteLedgers({ chains: [] }),
+			() => graphStore.rewriteLedgers({ chains: [] }),
+		);
 	});
 
 	it("source organization", (t) => {
-		assertAllOrNothing(t, config.SOURCE_ORGANIZATION_FILE,
+		assertAllOrNothing(
+			t,
+			config.SOURCE_ORGANIZATION_FILE,
 			() => sourceOrganizationStore.write({ version: 1, folders: [], placements: {} }),
-			() => sourceOrganizationStore.write({ version: 1, folders: [{ id: "fld_a", name: "A", parentId: null, createdAt: "2026-10-31T00:00:00.000Z" }], placements: {} }));
+			() =>
+				sourceOrganizationStore.write({
+					version: 1,
+					folders: [{ id: "fld_a", name: "A", parentId: null, createdAt: "2026-10-31T00:00:00.000Z" }],
+					placements: {},
+				}),
+		);
 	});
 
 	it("prompt edit", (t) => {
-		assertAllOrNothing(t, path.join(config.PROMPTS_OVERRIDE_DIR, "system-prompt.md"),
+		assertAllOrNothing(
+			t,
+			path.join(config.PROMPTS_OVERRIDE_DIR, "system-prompt.md"),
 			() => promptOverrides.writeOverride("system-prompt.md", "old prompt"),
-			() => promptOverrides.writeOverride("system-prompt.md", "new prompt"));
+			() => promptOverrides.writeOverride("system-prompt.md", "new prompt"),
+		);
 	});
 
 	it("auth keys", (t) => {
-		assertAllOrNothing(t, config.AUTH_FILE, () => authStore.setAuthVar("KEEP", "old"), () => authStore.setAuthVar("KEEP", "new"));
+		assertAllOrNothing(
+			t,
+			config.AUTH_FILE,
+			() => authStore.setAuthVar("KEEP", "old"),
+			() => authStore.setAuthVar("KEEP", "new"),
+		);
 	});
 });
 
 describe("Windows sharing violations: per-writer compatibility policy (modeled)", () => {
 	const cases: { name: string; fallback: boolean; prepare: () => { file?: string; save: () => unknown } }[] = [
-		{ name: "chat", fallback: true, prepare: () => {
-			const { id } = chatStore.createChat("compatibility");
-			return { file: path.join(config.PATHS.chats, `${id}.json`), save: () => chatStore.renameChat(id, "saved") };
-		} },
-		{ name: "job create", fallback: true, prepare: () => ({ save: () => jobStore.createJob({ kind: "research", chatId: "chat_policy", toolCallId: "tc_new" }) }) },
-		{ name: "job update", fallback: true, prepare: () => {
-			const { id } = jobStore.createJob({ kind: "research", chatId: "chat_policy", toolCallId: "tc_update" });
-			return { file: path.join(config.PATHS.data, "jobs", `${id}.json`), save: () => jobStore.updateJob(id, { status: "done" }) };
-		} },
-		{ name: "settings", fallback: true, prepare: () => ({ file: config.SETTINGS_FILE, save: () => writeSettings({ version: 1, appearance: { theme: "catppuccin-latte" } }) }) },
-		{ name: "custom theme", fallback: false, prepare: () => {
-			themeStore.writeTheme("held-theme", DEFAULT_THEME);
-			return { file: path.join(config.THEMES_DIR, "held-theme.json"), save: () => themeStore.writeTheme("held-theme", { ...DEFAULT_THEME, name: "New" }) };
-		} },
-		{ name: "source update", fallback: true, prepare: () => ({ file: config.SOURCES_FILE, save: () => graphStore.upsertSource({ id: "src_policy", filePath: "/synthetic.md", importedAt: "2026-11-01T00:00:00Z" }) }) },
-		{ name: "render settings", fallback: true, prepare: () => ({ file: config.RENDER_SETTINGS_FILE, save: () => writeRenderSettings({ linkDistance: 90 }) }) },
-		{ name: "graph format", fallback: true, prepare: () => {
-			fs.unlinkSync(config.GRAPH_FORMAT_FILE);
-			return { file: config.GRAPH_FORMAT_FILE, save: ensureGraphFormat };
-		} },
-		{ name: "prompt override", fallback: true, prepare: () => ({ file: path.join(config.PROMPTS_OVERRIDE_DIR, "system-prompt.md"), save: () => promptOverrides.writeOverride("system-prompt.md", "compatible prompt") }) },
-		{ name: "auth", fallback: false, prepare: () => ({ file: config.AUTH_FILE, save: () => authStore.setAuthVar("KEEP", "must not land") }) },
-		{ name: "source deletion", fallback: false, prepare: () => ({ file: config.SOURCES_FILE, save: () => graphStore.deleteSources(new Set(["src_policy"])) }) },
-		{ name: "ledger rewrite", fallback: false, prepare: () => ({ file: config.LEDGER_FILES.chains, save: () => graphStore.rewriteLedgers({ chains: [] }) }) },
-		{ name: "positions", fallback: false, prepare: () => ({ file: config.POSITIONS_FILE, save: () => graphStore.writePositions({ policy: { x: 3, y: 4 } }) }) },
-		{ name: "source organization", fallback: false, prepare: () => ({ file: config.SOURCE_ORGANIZATION_FILE, save: () => sourceOrganizationStore.write({ version: 1, folders: [], placements: {} }) }) },
+		{
+			name: "chat",
+			fallback: true,
+			prepare: () => {
+				const { id } = chatStore.createChat("compatibility");
+				return { file: path.join(config.PATHS.chats, `${id}.json`), save: () => chatStore.renameChat(id, "saved") };
+			},
+		},
+		{
+			name: "job create",
+			fallback: true,
+			prepare: () => ({ save: () => jobStore.createJob({ kind: "research", chatId: "chat_policy", toolCallId: "tc_new" }) }),
+		},
+		{
+			name: "job update",
+			fallback: true,
+			prepare: () => {
+				const { id } = jobStore.createJob({ kind: "research", chatId: "chat_policy", toolCallId: "tc_update" });
+				return { file: path.join(config.PATHS.data, "jobs", `${id}.json`), save: () => jobStore.updateJob(id, { status: "done" }) };
+			},
+		},
+		{
+			name: "settings",
+			fallback: true,
+			prepare: () => ({ file: config.SETTINGS_FILE, save: () => writeSettings({ version: 1, appearance: { theme: "catppuccin-latte" } }) }),
+		},
+		{
+			name: "custom theme",
+			fallback: false,
+			prepare: () => {
+				themeStore.writeTheme("held-theme", DEFAULT_THEME);
+				return {
+					file: path.join(config.THEMES_DIR, "held-theme.json"),
+					save: () => themeStore.writeTheme("held-theme", { ...DEFAULT_THEME, name: "New" }),
+				};
+			},
+		},
+		{
+			name: "source update",
+			fallback: true,
+			prepare: () => ({
+				file: config.SOURCES_FILE,
+				save: () => graphStore.upsertSource({ id: "src_policy", filePath: "/synthetic.md", importedAt: "2026-11-01T00:00:00Z" }),
+			}),
+		},
+		{
+			name: "render settings",
+			fallback: true,
+			prepare: () => ({ file: config.RENDER_SETTINGS_FILE, save: () => writeRenderSettings({ linkDistance: 90 }) }),
+		},
+		{
+			name: "graph format",
+			fallback: true,
+			prepare: () => {
+				fs.unlinkSync(config.GRAPH_FORMAT_FILE);
+				return { file: config.GRAPH_FORMAT_FILE, save: ensureGraphFormat };
+			},
+		},
+		{
+			name: "prompt override",
+			fallback: true,
+			prepare: () => ({
+				file: path.join(config.PROMPTS_OVERRIDE_DIR, "system-prompt.md"),
+				save: () => promptOverrides.writeOverride("system-prompt.md", "compatible prompt"),
+			}),
+		},
+		{
+			name: "auth",
+			fallback: false,
+			prepare: () => ({ file: config.AUTH_FILE, save: () => authStore.setAuthVar("KEEP", "must not land") }),
+		},
+		{
+			name: "source deletion",
+			fallback: false,
+			prepare: () => ({ file: config.SOURCES_FILE, save: () => graphStore.deleteSources(new Set(["src_policy"])) }),
+		},
+		{
+			name: "ledger rewrite",
+			fallback: false,
+			prepare: () => ({ file: config.LEDGER_FILES.chains, save: () => graphStore.rewriteLedgers({ chains: [] }) }),
+		},
+		{
+			name: "positions",
+			fallback: false,
+			prepare: () => ({ file: config.POSITIONS_FILE, save: () => graphStore.writePositions({ policy: { x: 3, y: 4 } }) }),
+		},
+		{
+			name: "source organization",
+			fallback: false,
+			prepare: () => ({
+				file: config.SOURCE_ORGANIZATION_FILE,
+				save: () => sourceOrganizationStore.write({ version: 1, folders: [], placements: {} }),
+			}),
+		},
 	];
 	for (const { name, fallback, prepare } of cases) {
 		it(`${name}: ${fallback ? "retains" : "does not acquire"} in-place fallback`, (t) => {
@@ -163,7 +301,10 @@ describe("Windows sharing violations: per-writer compatibility policy (modeled)"
 				assert.equal(warn.mock.callCount(), 0);
 			}
 			assert.ok(rename.mock.callCount() > 1, "the sharing violation was retried");
-			assert.deepEqual(fs.readdirSync(path.dirname(attempted!)).filter((name) => name.includes(".tmp-")), []);
+			assert.deepEqual(
+				fs.readdirSync(path.dirname(attempted!)).filter((name) => name.includes(".tmp-")),
+				[],
+			);
 		});
 	}
 });

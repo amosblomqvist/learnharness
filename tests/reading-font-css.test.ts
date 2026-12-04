@@ -25,7 +25,7 @@ before(async () => {
 
 function rules(selector: string): string[] {
 	const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return [...css.matchAll(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]+)\\}`, "g"))].map(match => match[1]!);
+	return [...css.matchAll(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]+)\\}`, "g"))].map((match) => match[1]!);
 }
 
 it("reading utilities consume the live appearance variable, not a baked Source Sans 3 stack", () => {
@@ -33,8 +33,11 @@ it("reading utilities consume the live appearance variable, not a baked Source S
 		assert.equal(rules(selector).length, 1, selector);
 		assert.match(rules(selector)[0]!, /font-family:\s*var\(--font-prose\);/);
 	}
-	assert.match(css, /--font-prose:\s*var\(--font-sans3\), ui-sans-serif, system-ui, sans-serif;/,
-		"reset/unset retains the bundled default and its fallback stack");
+	assert.match(
+		css,
+		/--font-prose:\s*var\(--font-sans3\), ui-sans-serif, system-ui, sans-serif;/,
+		"reset/unset retains the bundled default and its fallback stack",
+	);
 });
 
 it("no compiled font-family declaration bypasses the reading setting via the loading-face variable", () => {

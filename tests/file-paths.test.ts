@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { directoryReferencePath, filePathLabel, isDirectoryReference, parseFilePaths, quoteFilePath } from "../src/core/file-paths.ts";
 
 function paths(text: string) {
-	return parseFilePaths(text).flatMap((part) => part.kind === "path" ? [part.path] : []);
+	return parseFilePaths(text).flatMap((part) => (part.kind === "path" ? [part.path] : []));
 }
 
 function assertLossless(text: string) {
@@ -31,10 +31,20 @@ describe("plain-text file path tokens", () => {
 
 	it("accepts rooted POSIX, drive, UNC and home paths without filesystem access", () => {
 		for (const path of [
-			"/tmp/notes.pdf", "/", "/does not exist/α ∂ 🧠.pdf", "//volume/file",
-			"C:\\Users\\Learner\\My notes.pdf", "d:/notes/測度.md", "C:\\",
-			"\\\\server\\share\\nested folder\\notes.pdf", "\\\\server\\share", "\\\\server/share/file.txt",
-			"~/Documents/notes.pdf", "~/", "/tmp/a\\b.txt", "/tmp/<>&\"'[]()#?!;:$*=|.txt",
+			"/tmp/notes.pdf",
+			"/",
+			"/does not exist/α ∂ 🧠.pdf",
+			"//volume/file",
+			"C:\\Users\\Learner\\My notes.pdf",
+			"d:/notes/測度.md",
+			"C:\\",
+			"\\\\server\\share\\nested folder\\notes.pdf",
+			"\\\\server\\share",
+			"\\\\server/share/file.txt",
+			"~/Documents/notes.pdf",
+			"~/",
+			"/tmp/a\\b.txt",
+			"/tmp/<>&\"'[]()#?!;:$*=|.txt",
 		]) {
 			const quoted = quoteFilePath(path);
 			assert.deepEqual(paths(quoted), [path]);
@@ -50,10 +60,23 @@ describe("plain-text file path tokens", () => {
 
 	it("does not reinterpret ordinary prose, relative paths, URLs or code", () => {
 		for (const text of [
-			"Read /tmp/file.pdf and ~/notes", "`hello world`", "`a + b`", "`notes.pdf`", "`./notes.pdf`",
-			"`../notes.pdf`", "`C:notes.pdf`", "`~someone/notes.pdf`", "`file:///tmp/notes.pdf`",
-			"`https://example.test/a.pdf`", "`\\notes.pdf`", "`\\\\server`", "`const p = '/a';`",
-			"` /leading space`", "``code `/a` here``", "```\n/a\n```", "```\n`/a`\n```",
+			"Read /tmp/file.pdf and ~/notes",
+			"`hello world`",
+			"`a + b`",
+			"`notes.pdf`",
+			"`./notes.pdf`",
+			"`../notes.pdf`",
+			"`C:notes.pdf`",
+			"`~someone/notes.pdf`",
+			"`file:///tmp/notes.pdf`",
+			"`https://example.test/a.pdf`",
+			"`\\notes.pdf`",
+			"`\\\\server`",
+			"`const p = '/a';`",
+			"` /leading space`",
+			"``code `/a` here``",
+			"```\n/a\n```",
+			"```\n`/a`\n```",
 		]) {
 			assert.deepEqual(paths(text), [], text);
 			assertLossless(text);
@@ -90,7 +113,8 @@ describe("plain-text file path tokens", () => {
 		const controls = [
 			...Array.from({ length: 32 }, (_, i) => String.fromCharCode(i)),
 			...Array.from({ length: 33 }, (_, i) => String.fromCharCode(127 + i)),
-			"\u2028", "\u2029",
+			"\u2028",
+			"\u2029",
 		];
 		for (const control of controls) {
 			const path = `/tmp/a${control}b.pdf`;
@@ -117,11 +141,18 @@ describe("plain-text file path tokens", () => {
 describe("known-directory path references", () => {
 	it("appends only a platform-appropriate separator and leaves existing roots/separators alone", () => {
 		for (const [original, expected] of [
-			["/course/notes", "/course/notes/"], ["/course/folder.pdf", "/course/folder.pdf/"],
-			["/course/has`tick", "/course/has`tick/"], ["/POSIX-name\\", "/POSIX-name\\/"],
-			["~/notes", "~/notes/"], ["/", "/"], ["~/", "~/"],
-			["C:\\notes", "C:\\notes\\"], ["C:\\", "C:\\"], ["C:/", "C:/"],
-			["\\\\server\\share", "\\\\server\\share\\"], ["\\\\server\\share\\", "\\\\server\\share\\"],
+			["/course/notes", "/course/notes/"],
+			["/course/folder.pdf", "/course/folder.pdf/"],
+			["/course/has`tick", "/course/has`tick/"],
+			["/POSIX-name\\", "/POSIX-name\\/"],
+			["~/notes", "~/notes/"],
+			["/", "/"],
+			["~/", "~/"],
+			["C:\\notes", "C:\\notes\\"],
+			["C:\\", "C:\\"],
+			["C:/", "C:/"],
+			["\\\\server\\share", "\\\\server\\share\\"],
+			["\\\\server\\share\\", "\\\\server\\share\\"],
 		]) {
 			const marked = directoryReferencePath(original!);
 			assert.equal(marked, expected);
@@ -144,11 +175,18 @@ describe("known-directory path references", () => {
 describe("filePathLabel", () => {
 	it("extracts basenames for each platform without normalizing the path", () => {
 		for (const [path, label] of [
-			["/tmp/a.pdf", "a.pdf"], ["~/測度 theory.md", "測度 theory.md"],
-			["C:\\Users\\a.pdf", "a.pdf"], ["C:/Users/a.pdf", "a.pdf"],
-			["\\\\server\\share\\a.pdf", "a.pdf"], ["/tmp/a\\b.txt", "a\\b.txt"],
-			["/tmp/folder/", "folder"], ["/", "/"], ["~/", "~/"], ["C:\\", "C:\\"],
+			["/tmp/a.pdf", "a.pdf"],
+			["~/測度 theory.md", "測度 theory.md"],
+			["C:\\Users\\a.pdf", "a.pdf"],
+			["C:/Users/a.pdf", "a.pdf"],
+			["\\\\server\\share\\a.pdf", "a.pdf"],
+			["/tmp/a\\b.txt", "a\\b.txt"],
+			["/tmp/folder/", "folder"],
+			["/", "/"],
+			["~/", "~/"],
+			["C:\\", "C:\\"],
 			["/tmp/a`b", "a`b"],
-		]) assert.equal(filePathLabel(path!), label);
+		])
+			assert.equal(filePathLabel(path!), label);
 	});
 });

@@ -8,12 +8,13 @@ export interface FileAccessSettings {
 /** Portable syntax for the editor/parser. The server additionally checks
  * whether a path is absolute on ITS filesystem before enforcing it. */
 export function isFileAccessFolder(folder: string): boolean {
-	return !folder.includes("\0") && (folder === "~" || folder.startsWith("~/") || folder.startsWith("/") || /^[A-Za-z]:[\\/]/.test(folder) || folder.startsWith("\\\\"));
+	return (
+		!folder.includes("\0") &&
+		(folder === "~" || folder.startsWith("~/") || folder.startsWith("/") || /^[A-Za-z]:[\\/]/.test(folder) || folder.startsWith("\\\\"))
+	);
 }
 
-export type FileAccessSettingsResult =
-	| { ok: true; settings: FileAccessSettings }
-	| { ok: false; error: string };
+export type FileAccessSettingsResult = { ok: true; settings: FileAccessSettings } | { ok: false; error: string };
 
 /** Security-sensitive preferences use the SAME strict read/write parser:
  * malformed policy must not disappear into a default-unrestricted value. */

@@ -18,8 +18,17 @@ export function usePopoverDismiss(
 ) {
 	const controller = useInteractionLayers();
 	const panel = options?.layerRootRef ?? rootRef;
-	const layer = useInteractionLayer({ kind: "popup", enabled: open, rootRef: panel, anchorRef: rootRef, ownerId: options?.ownerId,
-		onClose: (reason) => { close(reason); return "closed"; } });
+	const layer = useInteractionLayer({
+		kind: "popup",
+		enabled: open,
+		rootRef: panel,
+		anchorRef: rootRef,
+		ownerId: options?.ownerId,
+		onClose: (reason) => {
+			close(reason);
+			return "closed";
+		},
+	});
 	useEffect(() => {
 		if (!open) return;
 		const onPointerDown = (e: PointerEvent) => {

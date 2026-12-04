@@ -7,14 +7,25 @@ import { after, beforeEach, it } from "node:test";
 import { BUILTIN_THEMES, DEFAULT_THEME, effectiveColors, resolveTheme, sanitizeThemeFile, THEME_COLOR_KEYS } from "../src/core/themes.ts";
 
 const require = createRequire(import.meta.url);
-const { PRESET_APPEARANCE, COLOR_KEYS, normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors } = require("../electron/appearance-chrome.cjs");
+const {
+	PRESET_APPEARANCE,
+	COLOR_KEYS,
+	normalizeAppearance,
+	themeSourceFor,
+	serverDataDir,
+	readAppearance,
+	chromeColors,
+} = require("../electron/appearance-chrome.cjs");
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "lh-appearance-chrome-"));
 after(() => fs.rmSync(data, { recursive: true, force: true }));
-beforeEach(() => { fs.rmSync(data, { recursive: true, force: true }); fs.mkdirSync(path.join(data, "themes"), { recursive: true }); });
+beforeEach(() => {
+	fs.rmSync(data, { recursive: true, force: true });
+	fs.mkdirSync(path.join(data, "themes"), { recursive: true });
+});
 const record = (appearance: unknown) => fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ version: 1, appearance }));
 
 it("native boot projection stays identical to every core preset and its color vocabulary", () => {
-	assert.deepEqual(Object.keys(PRESET_APPEARANCE).sort(), BUILTIN_THEMES.map(t => t.id).sort());
+	assert.deepEqual(Object.keys(PRESET_APPEARANCE).sort(), BUILTIN_THEMES.map((t) => t.id).sort());
 	assert.deepEqual([...COLOR_KEYS].sort(), [...THEME_COLOR_KEYS].sort());
 	for (const theme of BUILTIN_THEMES) {
 		assert.deepEqual(PRESET_APPEARANCE[theme.id], { mode: theme.mode, background: theme.colors.background });
@@ -26,8 +37,14 @@ it("native boot projection stays identical to every core preset and its color vo
 });
 
 it("selected custom files resolve before a renderer; missing or malformed files match core fallback", () => {
-	const custom = { ...BUILTIN_THEMES.find(t => t.id === "rose-pine-dawn")!, name: "Custom Paper" };
-	for (const raw of [custom, { ...custom, colors: { ...custom.colors, error: "bad" } }, { ...custom, mode: "system" }, { ...custom, name: "!!!" }, null]) {
+	const custom = { ...BUILTIN_THEMES.find((t) => t.id === "rose-pine-dawn")!, name: "Custom Paper" };
+	for (const raw of [
+		custom,
+		{ ...custom, colors: { ...custom.colors, error: "bad" } },
+		{ ...custom, mode: "system" },
+		{ ...custom, name: "!!!" },
+		null,
+	]) {
 		fs.writeFileSync(path.join(data, "themes", "custom-paper.json"), JSON.stringify(raw));
 		record({ theme: "custom-paper" });
 		const parsed = sanitizeThemeFile(raw);

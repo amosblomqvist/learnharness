@@ -100,9 +100,7 @@ function main() {
 		positions = incrementalLayout(batchNodes, activeEdges, positions, {
 			// The same partition the real settle would see for this batch:
 			// the birth-session clusters, filtered to delivered nodes.
-			clusters: birthClusters
-				.map((c) => ({ members: c.members.filter((id) => delivered.has(id)) }))
-				.filter((c) => c.members.length > 0),
+			clusters: birthClusters.map((c) => ({ members: c.members.filter((id) => delivered.has(id)) })).filter((c) => c.members.length > 0),
 			...(depthMode === "off"
 				? {}
 				: {
@@ -127,9 +125,7 @@ function main() {
 			}
 		}
 		const label = source.filePath.split("/").pop() ?? source.id;
-		console.log(
-			`[replay] +${String(batch.length).padStart(3)} nodes  ${String(activeEdges.length).padStart(4)} edges active  (${label})`,
-		);
+		console.log(`[replay] +${String(batch.length).padStart(3)} nodes  ${String(activeEdges.length).padStart(4)} edges active  (${label})`);
 	}
 
 	graphStore.writePositions(Object.fromEntries(positions));

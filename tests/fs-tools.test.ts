@@ -107,9 +107,7 @@ describe("resolveSourcePath (fs-shared)", () => {
 	it("backslash is a home separator only on Windows", () => {
 		const home = realpathSync.native(os.homedir());
 		const input = "~\\notes\\calculus.md";
-		const expected = process.platform === "win32"
-			? path.join(home, "notes", "calculus.md")
-			: path.join(home, input);
+		const expected = process.platform === "win32" ? path.join(home, "notes", "calculus.md") : path.join(home, input);
 		assert.equal(resolveSourcePath(input), expected);
 	});
 
@@ -140,8 +138,10 @@ describe("learner tools share leading-tilde resolution", () => {
 			assert.equal(resolveSourcePath("~other/notes.md"), path.join(realHome, "~other", "notes.md"));
 			assert.equal(resolveSourcePath("notes/~draft.md"), path.join(realHome, "notes", "~draft.md"));
 			const backslash = "~\\notes\\calculus.md";
-			assert.equal(resolveSourcePath(backslash), process.platform === "win32"
-				? path.join(realHome, "notes", "calculus.md") : path.join(realHome, backslash));
+			assert.equal(
+				resolveSourcePath(backslash),
+				process.platform === "win32" ? path.join(realHome, "notes", "calculus.md") : path.join(realHome, backslash),
+			);
 			assert.match(await runText(readTool, { path: "~/notes/calculus.md" }), /The derivative measures force/);
 			const seen: string[] = [];
 			await walkFiles(alias, (file) => {
@@ -294,10 +294,7 @@ describe("ls (pi port)", () => {
 
 	it("missing path and non-directory throw (the model sees the error)", async () => {
 		await assert.rejects(async () => lsTool.execute!("c", { path: "/nonexistent/xyz" }), /Path not found/);
-		await assert.rejects(
-			async () => lsTool.execute!("c", { path: path.join(FIXTURE, "binary.bin") }),
-			/Not a directory/,
-		);
+		await assert.rejects(async () => lsTool.execute!("c", { path: path.join(FIXTURE, "binary.bin") }), /Not a directory/);
 	});
 });
 

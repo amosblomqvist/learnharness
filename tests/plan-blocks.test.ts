@@ -41,7 +41,10 @@ const TREE2: PlanTree = {
 		{ id: "y", title: "Y" },
 		{ id: "z", title: "Z" },
 	],
-	edges: [{ from: "x", to: "y" }, { from: "y", to: "z" }],
+	edges: [
+		{ from: "x", to: "y" },
+		{ from: "y", to: "z" },
+	],
 	version: 2,
 };
 
@@ -90,9 +93,7 @@ function projectAfter(record: LhMessage[], turn: LhMessage[], tree: PlanTree | n
 
 function blocksOf(messages: ReturnType<typeof projectNative>): PlanBlockData[] {
 	return messages.flatMap((m) =>
-		(m.parts as { type: string; data?: PlanBlockData }[])
-			.filter((p) => p.type === "data-plan-block")
-			.map((p) => p.data!),
+		(m.parts as { type: string; data?: PlanBlockData }[]).filter((p) => p.type === "data-plan-block").map((p) => p.data!),
 	);
 }
 
@@ -121,10 +122,7 @@ test("a FAILED plan_init gains nothing", () => {
 });
 
 test("idempotent — a call whose block the record already carries is never re-emitted", () => {
-	const turn = [
-		assistantWithCall("m1", "plan_init", { tree: TREE }),
-		resultOf("m1", "plan_init", { ok: true, tree: TREE }),
-	];
+	const turn = [assistantWithCall("m1", "plan_init", { tree: TREE }), resultOf("m1", "plan_init", { ok: true, tree: TREE })];
 	const first = projectAfter([], turn, TREE);
 	assert.equal(blocksOf(first).length, 1);
 	// Persist replay: the same turn's messages land again over a record
@@ -135,15 +133,9 @@ test("idempotent — a call whose block the record already carries is never re-e
 });
 
 test("a plan REWRITE (a later turn's successful plan_init) gets its own full block; the old stays frozen", () => {
-	const first = [
-		assistantWithCall("m1", "plan_init", { tree: TREE }),
-		resultOf("m1", "plan_init", { ok: true, tree: TREE }),
-	];
+	const first = [assistantWithCall("m1", "plan_init", { tree: TREE }), resultOf("m1", "plan_init", { ok: true, tree: TREE })];
 	const record = [...first, ...planBlocksFor([], first, TREE, first)];
-	const second = [
-		assistantWithCall("m2", "plan_init", { tree: TREE2 }),
-		resultOf("m2", "plan_init", { ok: true, tree: TREE2 }),
-	];
+	const second = [assistantWithCall("m2", "plan_init", { tree: TREE2 }), resultOf("m2", "plan_init", { ok: true, tree: TREE2 })];
 	const out = projectAfter(record, second, TREE2);
 	const blocks = blocksOf(out);
 	assert.equal(blocks.length, 2, "one full block per authoring turn");
@@ -189,25 +181,16 @@ test("with multiple plan_inits in one turn (a same-turn rewrite), ONE block foll
 	const blocks = parts.filter((p) => (p as { type: string }).type === "data-plan-block");
 	assert.equal(blocks.length, 1, "one block per turn even on a same-turn rewrite");
 	const types = parts.map((p) => (p as { type: string }).type);
-	assert.ok(
-		types.indexOf("data-plan-block") > types.indexOf("tool-plan_init"),
-		"the block follows the last successful init",
-	);
+	assert.ok(types.indexOf("data-plan-block") > types.indexOf("tool-plan_init"), "the block follows the last successful init");
 });
 
 test("quizzes alone emit nothing (no neighborhood blocks anymore)", () => {
-	const turn = [
-		assistantWithCall("m1", "quiz", { nodeId: "b", question: "q?" }),
-		resultOf("m1", "quiz", { correct: true }),
-	];
+	const turn = [assistantWithCall("m1", "quiz", { nodeId: "b", question: "q?" }), resultOf("m1", "quiz", { correct: true })];
 	assert.equal(blocksOf(projectAfter([], turn, TREE)).length, 0);
 });
 
 test("no tree / empty tree / no messages are no-ops", () => {
-	const turn = [
-		assistantWithCall("m1", "plan_init", { tree: TREE }),
-		resultOf("m1", "plan_init", { ok: true, tree: TREE }),
-	];
+	const turn = [assistantWithCall("m1", "plan_init", { tree: TREE }), resultOf("m1", "plan_init", { ok: true, tree: TREE })];
 	assert.equal(planBlocksFor([], turn, null, []).length, 0, "no tree → nothing");
 	const emptyTree: PlanTree = { nodes: [], edges: [], version: 0 };
 	assert.equal(planBlocksFor([], turn, emptyTree, []).length, 0, "empty tree → nothing");
@@ -216,14 +199,8 @@ test("no tree / empty tree / no messages are no-ops", () => {
 
 test("mid-lesson rewrite snapshot derives statuses from the whole transcript", () => {
 	// A tagged quiz call on node b happened before the rewrite: b is current.
-	const before = [
-		assistantWithCall("m0", "quiz", { nodeId: "b", question: "q?" }),
-		resultOf("m0", "quiz", { correct: true }),
-	];
-	const rewrite = [
-		assistantWithCall("m1", "plan_init", { tree: TREE }),
-		resultOf("m1", "plan_init", { ok: true, tree: TREE }),
-	];
+	const before = [assistantWithCall("m0", "quiz", { nodeId: "b", question: "q?" }), resultOf("m0", "quiz", { correct: true })];
+	const rewrite = [assistantWithCall("m1", "plan_init", { tree: TREE }), resultOf("m1", "plan_init", { ok: true, tree: TREE })];
 	const out = projectAfter(before, rewrite, TREE);
 	const data = blocksOf(out)[0]!;
 	assert.equal(data.current, "b");

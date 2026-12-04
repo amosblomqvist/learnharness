@@ -12,11 +12,16 @@ import { buildSubagentSteer, projectView } from "../src/core/index.ts";
 for (const status of ["succeeded", "failed", "cancelled", "interrupted"] as const) {
 	for (const presentation of ["collapsed", "card", "plain"] as const) {
 		it(`${presentation} ${status} result shows only its native outcome icon and worker label, with accessible status`, () => {
-			const html = renderToStaticMarkup(<PluginWorkerResultSurface label="Example worker" status={status} presentation={presentation} text="Readable result" />);
+			const html = renderToStaticMarkup(
+				<PluginWorkerResultSurface label="Example worker" status={status} presentation={presentation} text="Readable result" />,
+			);
 			const { document } = parseHTML(html);
 			const header = document.querySelector('[data-testid="plugin-worker-header"]')!;
 			assert.ok(header);
-			assert.ok(header.classList.contains("relative"), "worker headers contain their absolutely positioned accessibility status inside the caller's scroller");
+			assert.ok(
+				header.classList.contains("relative"),
+				"worker headers contain their absolutely positioned accessibility status inside the caller's scroller",
+			);
 			assert.equal(header.getAttribute("title"), null, "outcomes use the application Hint, not a browser-only tooltip");
 			assert.equal(header.getAttribute("data-slot"), "tooltip-trigger");
 			assert.equal(header.getAttribute("tabindex"), null, "Hint does not add a focus stop");
@@ -24,7 +29,7 @@ for (const status of ["succeeded", "failed", "cancelled", "interrupted"] as cons
 			assert.equal(header.querySelector(".sr-only")?.textContent, ` ${status}`);
 			assert.equal(header.textContent, `Example worker ${status}`);
 			const visibleHeader = header.cloneNode(true) as HTMLElement;
-			visibleHeader.querySelectorAll(".sr-only").forEach(node => node.remove());
+			visibleHeader.querySelectorAll(".sr-only").forEach((node) => node.remove());
 			assert.equal(visibleHeader.textContent, "Example worker", "no generic prefix or written status in the visible heading");
 			assert.doesNotMatch(header.textContent!, /Background result|view result|hide result/);
 			const icon = header.querySelector("svg")!;
@@ -67,16 +72,29 @@ it("shared native brief disclosure retains its default check and view/hide wordi
 it("native Research and PDF completion callers keep their captions and brief disclosures unchanged", () => {
 	const cases = [
 		{
-			marker: buildSubagentSteer({ id: "research-fixture", kind: "research", toolCallId: "research-call" }, {
-				brief: "Synthetic research brief.", sources: [{ title: "Fixture", url: "https://example.invalid/source" }],
-			}),
-			testId: "research-complete-badge", caption: "Researchcomplete· 1 sourcesview briefhide brief",
+			marker: buildSubagentSteer(
+				{ id: "research-fixture", kind: "research", toolCallId: "research-call" },
+				{
+					brief: "Synthetic research brief.",
+					sources: [{ title: "Fixture", url: "https://example.invalid/source" }],
+				},
+			),
+			testId: "research-complete-badge",
+			caption: "Researchcomplete· 1 sourcesview briefhide brief",
 		},
 		{
-			marker: buildSubagentSteer({ id: "pdf-fixture", kind: "pdf", toolCallId: "pdf-call" }, {
-				path: "/fixture/example.pdf", question: "Fixture question", brief: "Synthetic PDF brief.", pagesRead: [1], pagesConsulted: [1],
-			}),
-			testId: "pdf-complete-badge", caption: "PDFreading complete· read 1 pageview briefhide brief",
+			marker: buildSubagentSteer(
+				{ id: "pdf-fixture", kind: "pdf", toolCallId: "pdf-call" },
+				{
+					path: "/fixture/example.pdf",
+					question: "Fixture question",
+					brief: "Synthetic PDF brief.",
+					pagesRead: [1],
+					pagesConsulted: [1],
+				},
+			),
+			testId: "pdf-complete-badge",
+			caption: "PDFreading complete· read 1 pageview briefhide brief",
 		},
 	];
 	for (const { marker, testId, caption } of cases) {

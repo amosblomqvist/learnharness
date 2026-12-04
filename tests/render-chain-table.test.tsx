@@ -100,11 +100,18 @@ describe("shared tree presentation", () => {
 	it("collapses an absent selection gutter and offsets guides consistently at every depth", () => {
 		for (const depth of [0, 1, 2, 4]) {
 			for (const selectionColumn of [false, true]) {
-				const html = renderToStaticMarkup(<TreeRow depth={depth} selectionColumn={selectionColumn}
-					disclosure={<TreeDisclosure open={false} aria-label="Expand occurrence" />}>
-					<strong>Custom <em>primary content</em></strong>
-					<TreeGuide depth={depth} selectionColumn={selectionColumn} />
-				</TreeRow>);
+				const html = renderToStaticMarkup(
+					<TreeRow
+						depth={depth}
+						selectionColumn={selectionColumn}
+						disclosure={<TreeDisclosure open={false} aria-label="Expand occurrence" />}
+					>
+						<strong>
+							Custom <em>primary content</em>
+						</strong>
+						<TreeGuide depth={depth} selectionColumn={selectionColumn} />
+					</TreeRow>,
+				);
 				assert.equal(html.includes('aria-hidden="true" class="size-3.5 shrink-0"'), selectionColumn);
 				assert.match(html, new RegExp(`style="left:${(selectionColumn ? 37 : 19) + depth * 36}px"`));
 				assert.match(html, /<strong>Custom <em>primary content<\/em><\/strong>/);
@@ -120,20 +127,33 @@ describe("shared tree presentation", () => {
 				for (const selectionColumn of [false, true]) {
 					for (const suppliedSelection of [false, true]) {
 						for (const disclosure of [false, true]) {
-							const { document } = parseHTML(renderToStaticMarkup(<>
-								<TreeHeader data-testid="width-header">
-									<TreeCell grow>Header</TreeCell>
-									<TreeCell data-column="percent" style={{ width: "25%" }} />
-									<TreeCell data-column="zero" style={{ width: 0 }} />
-								</TreeHeader>
-								<TreeRow data-testid="width-row" depth={depth} variant={variant} selectionColumn={selectionColumn}
-									selection={suppliedSelection ? <TreeCheckbox checked readOnly aria-label="Select" /> : undefined}
-									disclosure={disclosure ? <TreeDisclosure open={false} aria-label="Expand" /> : undefined}
-									trailing={<>
-										<TreeCell data-column="percent" style={{ width: "25%" }} />
-										<TreeCell data-column="zero" style={{ width: 0 }} />
-									</>}>Primary</TreeRow>
-							</>));
+							const { document } = parseHTML(
+								renderToStaticMarkup(
+									<>
+										<TreeHeader data-testid="width-header">
+											<TreeCell grow>Header</TreeCell>
+											<TreeCell data-column="percent" style={{ width: "25%" }} />
+											<TreeCell data-column="zero" style={{ width: 0 }} />
+										</TreeHeader>
+										<TreeRow
+											data-testid="width-row"
+											depth={depth}
+											variant={variant}
+											selectionColumn={selectionColumn}
+											selection={suppliedSelection ? <TreeCheckbox checked readOnly aria-label="Select" /> : undefined}
+											disclosure={disclosure ? <TreeDisclosure open={false} aria-label="Expand" /> : undefined}
+											trailing={
+												<>
+													<TreeCell data-column="percent" style={{ width: "25%" }} />
+													<TreeCell data-column="zero" style={{ width: 0 }} />
+												</>
+											}
+										>
+											Primary
+										</TreeRow>
+									</>,
+								),
+							);
 							const row = document.querySelector<HTMLElement>('[data-testid="width-row"]')!;
 							const header = document.querySelector<HTMLElement>('[data-testid="width-header"]')!;
 							// Identical horizontal padding at every depth keeps CSS percentage
@@ -142,8 +162,10 @@ describe("shared tree presentation", () => {
 							assert.ok(row.classList.contains("px-3") && header.classList.contains("px-3"));
 							assert.ok(!row.style.paddingLeft && !row.style.paddingRight);
 							for (const column of ["percent", "zero"]) {
-								assert.equal(row.querySelector<HTMLElement>(`[data-column="${column}"]`)!.style.width,
-									header.querySelector<HTMLElement>(`[data-column="${column}"]`)!.style.width);
+								assert.equal(
+									row.querySelector<HTMLElement>(`[data-column="${column}"]`)!.style.width,
+									header.querySelector<HTMLElement>(`[data-column="${column}"]`)!.style.width,
+								);
 							}
 							const children = Array.from(row.children);
 							if (depth > 0) {
@@ -161,7 +183,10 @@ describe("shared tree presentation", () => {
 							}
 							if (disclosure) assert.equal(children.shift()!.getAttribute("aria-label"), "Expand");
 							assert.equal(children.shift()!.textContent, "Primary");
-							assert.deepEqual(children.map(child => child.getAttribute("data-column")), ["percent", "zero"]);
+							assert.deepEqual(
+								children.map((child) => child.getAttribute("data-column")),
+								["percent", "zero"],
+							);
 						}
 					}
 				}
@@ -192,10 +217,21 @@ describe("shared tree presentation", () => {
 	});
 
 	it("preserves optional aligned cells, including empty reserved columns", () => {
-		const html = renderToStaticMarkup(<TreeRow selectionColumn={false} trailing={<>
-			<TreeCell widthClassName="w-14" align="right">42</TreeCell>
-			<TreeCell widthClassName="w-20" />
-		</>}>Primary</TreeRow>);
+		const html = renderToStaticMarkup(
+			<TreeRow
+				selectionColumn={false}
+				trailing={
+					<>
+						<TreeCell widthClassName="w-14" align="right">
+							42
+						</TreeCell>
+						<TreeCell widthClassName="w-20" />
+					</>
+				}
+			>
+				Primary
+			</TreeRow>,
+		);
 		assert.match(html, /class="w-14 shrink-0 text-right">42<\/span>/);
 		assert.match(html, /class="w-20 shrink-0"><\/span>/);
 		assert.doesNotMatch(html, /type="checkbox"|aria-expanded=/);
@@ -275,7 +311,11 @@ describe("ChainTableBody — THE shared TopBar + the lines law (owner, round 2)"
 		// the BRACKET LAW (owner round 6): each thread runs from its parent
 		// row's checkbox bottom edge (a visible gap below the arrow's stroke)
 		// to the LAST child row's checkbox bottom edge — live-measured anchors
-		assert.match(open, /data-testid="cluster-thread-chat1"[^>]*bottom-\[8px\][^>]*top-\[23px\][^>]*style="left:37px"/, "cluster thread bracketed by checkbox bottoms");
+		assert.match(
+			open,
+			/data-testid="cluster-thread-chat1"[^>]*bottom-\[8px\][^>]*top-\[23px\][^>]*style="left:37px"/,
+			"cluster thread bracketed by checkbox bottoms",
+		);
 		assert.ok(open.includes("top-[22px]") && open.includes("bottom-[8px]"), "chain thread bracketed by checkbox bottoms");
 	});
 });
@@ -319,14 +359,24 @@ describe("ChainTableBody — chain rows (chips + connectors)", () => {
 	});
 
 	it("renders Markdown, code and math only in expanded proposition statements", () => {
-		const statement = "**Statement** " + String.raw`$\nu$` + " with `literal`.\n\n$$\n" +
-			String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}` + '\n$$\n\n```js\nconst text = "\\n";\n```\n\n' +
+		const statement =
+			"**Statement** " +
+			String.raw`$\nu$` +
+			" with `literal`.\n\n$$\n" +
+			String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}` +
+			'\n$$\n\n```js\nconst text = "\\n";\n```\n\n' +
 			"| Value | Meaning |\n| --- | --- |\n| x | Variable |\n\n![untrusted](https://example.invalid/image.png)";
-		const nodes = NODES.map(n => n.id === "a" ? { ...n, name: "**Name** $x$", statement } : n);
+		const nodes = NODES.map((n) => (n.id === "a" ? { ...n, name: "**Name** $x$", statement } : n));
 		const before = structuredClone(nodes);
 		const sourceName = "**Source** $x$ `raw`";
-		const { document } = parseHTML(render({ nodes, sessions: { ...BASE.sessions, chat1: sourceName },
-			expandedClusters: new Set(["chat1"]), expandedChains: new Set(["c1"]) }));
+		const { document } = parseHTML(
+			render({
+				nodes,
+				sessions: { ...BASE.sessions, chat1: sourceName },
+				expandedClusters: new Set(["chat1"]),
+				expandedChains: new Set(["c1"]),
+			}),
+		);
 		const row = document.querySelector('[data-testid="prop-row-a"]')!;
 		assert.equal(row.querySelector("strong")?.textContent, "Statement");
 		assert.equal(row.querySelectorAll(".katex").length, 2);
@@ -340,13 +390,22 @@ describe("ChainTableBody — chain rows (chips + connectors)", () => {
 		assert.equal(row.querySelector("img"), null);
 		assert.ok(row.innerHTML.includes("[Image blocked: untrusted]"));
 		const prose = row.querySelector(".lh-prose")!;
-		for (const token of ["[--font-prose:var(--font-ui)]", "[--lh-prose-size:var(--text-xs)]",
-			"[--lh-prose-leading:1.625]", "text-muted-foreground", "[&_[data-streamdown=inline-code]]:[font-size:inherit]",
-			"[&_[data-streamdown=inline-code]]:[color:inherit]"]) assert.ok(prose.classList.contains(token));
+		for (const token of [
+			"[--font-prose:var(--font-ui)]",
+			"[--lh-prose-size:var(--text-xs)]",
+			"[--lh-prose-leading:1.625]",
+			"text-muted-foreground",
+			"[&_[data-streamdown=inline-code]]:[font-size:inherit]",
+			"[&_[data-streamdown=inline-code]]:[color:inherit]",
+		])
+			assert.ok(prose.classList.contains(token));
 		const chip = document.querySelector('[data-testid="prop-chip-a"]')!;
 		assert.equal(chip.textContent, "**Name** $x$");
 		assert.equal(chip.children.length, 0, "proposition-name chips remain literal");
-		assert.ok([...document.querySelectorAll("span")].some(span => span.textContent === sourceName && span.children.length === 0), "source names remain literal");
+		assert.ok(
+			[...document.querySelectorAll("span")].some((span) => span.textContent === sourceName && span.children.length === 0),
+			"source names remain literal",
+		);
 		assert.deepEqual(nodes, before, "rendering never rewrites stored fields");
 	});
 
@@ -381,8 +440,8 @@ describe("ChainTableBody — the sortable table headers", () => {
 		assert.ok(html.includes('aria-sort="ascending"'), "default name A→Z");
 		// the small chevron (size-3 lucide) marks the ACTIVE header only —
 		// no giant text triangles (owner, round 2)
-		assert.ok(html.includes('lucide-chevron-up size-3'), "small up chevron on active name");
-		assert.ok(html.includes('lucide-chevron-down') === false, "no down chevron while ascending");
+		assert.ok(html.includes("lucide-chevron-up size-3"), "small up chevron on active name");
+		assert.ok(html.includes("lucide-chevron-down") === false, "no down chevron while ascending");
 	});
 
 	it("descending state shows on the active header only", () => {
@@ -390,7 +449,7 @@ describe("ChainTableBody — the sortable table headers", () => {
 		assert.ok(html.includes('data-testid="sort-created"'));
 		assert.ok(html.includes('aria-sort="descending"'));
 		assert.ok(html.includes('aria-sort="none"'), "the inactive column");
-		assert.ok(html.includes('lucide-chevron-down size-3'), "small down chevron");
+		assert.ok(html.includes("lucide-chevron-down size-3"), "small down chevron");
 	});
 
 	it("Props sort orders cluster rows AND chains within (largest-first by default)", () => {
@@ -432,11 +491,15 @@ describe("ChainTableBody — the floating selection bar (never shifts layout)", 
 	});
 
 	it("Delete and practice Done have matching top/bottom/right pill insets and fully rounded contours", () => {
-		for (const [selectMode, action] of [[false, "chain-delete"], [true, "chain-practice-done"]] as const) {
+		for (const [selectMode, action] of [
+			[false, "chain-delete"],
+			[true, "chain-practice-done"],
+		] as const) {
 			const html = render({ selectMode, selectedSources: new Set(["chat1"]), selection: new Set(["a"]) });
 			const bar = html.match(/<div[^>]*data-testid="chain-selection-bar"[^>]*>/)?.[0] ?? "";
 			const button = html.match(new RegExp(`<button[^>]*data-testid="${action}"[^>]*>`))?.[0] ?? "";
-			assert.match(bar, /rounded-full/); assert.match(button, /rounded-full/);
+			assert.match(bar, /rounded-full/);
+			assert.match(button, /rounded-full/);
 			assert.match(bar, /py-2 pl-4 pr-2/, "keep text inset, match right inset to the vertical inset");
 			assert.equal(bar.includes(" px-4 "), false);
 		}
@@ -483,15 +546,17 @@ describe("ChainTableBody — the fuzzy search (grouped + auto-expand)", () => {
 describe("ChainTableOverlay — the lifted practice pick (owner vision, 2026-10-04)", () => {
 	function overlay(extra: Record<string, unknown> = {}) {
 		return renderToStaticMarkup(
-			React.createElement(ServerEventsProvider, { children: React.createElement(ChainTableOverlay, {
-				open: true,
-				nodes: NODES,
-				chains: CHAINS,
-				sessions: { chat1: "Ethics lesson", chat2: "Follow-up", notes1: "Notes" },
-				fileSources: {},
-				onClose: () => {},
-				...extra,
-			} as never) }),
+			React.createElement(ServerEventsProvider, {
+				children: React.createElement(ChainTableOverlay, {
+					open: true,
+					nodes: NODES,
+					chains: CHAINS,
+					sessions: { chat1: "Ethics lesson", chat2: "Follow-up", notes1: "Notes" },
+					fileSources: {},
+					onClose: () => {},
+					...extra,
+				} as never),
+			}),
 		);
 	}
 

@@ -38,7 +38,10 @@ test("plan node ids that collide with Object.prototype keys lay out", () => {
 });
 
 test("ordinary ids keep their geometry", () => {
-	const nodes = [{ id: "a", title: "A" }, { id: "b", title: "B" }];
+	const nodes = [
+		{ id: "a", title: "A" },
+		{ id: "b", title: "B" },
+	];
 	const layout = blockLayout(nodes, [{ from: "a", to: "b" }], chartMeasure);
 	assert.ok(layout.y.get("b")! > layout.y.get("a")!);
 });

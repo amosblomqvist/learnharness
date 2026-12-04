@@ -117,10 +117,7 @@ export interface EffectiveSettings {
  *  chat thinking level rides the strong slot's model). null = no model
  *  anywhere — the turn gate refuses with the 503 models_not_configured
  *  envelope. */
-export function resolveConversationSpec(
-	chat: ChatSettings | undefined,
-	strong: EffectiveSlot | null,
-): EffectiveModelSpec | null {
+export function resolveConversationSpec(chat: ChatSettings | undefined, strong: EffectiveSlot | null): EffectiveModelSpec | null {
 	const model = chat?.model ?? (strong ? { provider: strong.provider, id: strong.id } : undefined);
 	if (!model) return null;
 	return {
@@ -159,7 +156,9 @@ export function resolveRoleSpec(role: ModelRole, record: UserSettings | null): E
 export function resolveSlot(slot: ModelSlot | undefined): EffectiveSlot | null {
 	if (!slot?.model) return null;
 	return {
-		provider: slot.model.provider, id: slot.model.id, thinkingLevel: slot.thinkingLevel,
+		provider: slot.model.provider,
+		id: slot.model.id,
+		thinkingLevel: slot.thinkingLevel,
 		...(slot.cacheRetention !== undefined ? { cacheRetention: slot.cacheRetention } : {}),
 	};
 }
@@ -293,11 +292,6 @@ export function renderingEnabled(graph: { rendering: boolean }): boolean {
  * effective gate composes the graph master switch AND the toggle.
  * Teacher's tool factories consume this at registration time.
  */
-export function graphToolsEnabled(effective: {
-	graph: { enabled: boolean };
-	agent: { graphTools: { enabled?: boolean } };
-}): boolean {
+export function graphToolsEnabled(effective: { graph: { enabled: boolean }; agent: { graphTools: { enabled?: boolean } } }): boolean {
 	return effective.graph.enabled && (effective.agent.graphTools.enabled ?? true);
 }
-
-

@@ -31,22 +31,45 @@ const { normalizeContext } = await import("@earendil-works/pi-ai");
 after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
 const model: Model<"openai-completions"> = {
-	api: "openai-completions", provider: "fixture", id: "fixture", name: "Fixture",
-	baseUrl: "http://invalid.fixture", reasoning: false, input: ["text"], contextWindow: 4096, maxTokens: 100,
+	api: "openai-completions",
+	provider: "fixture",
+	id: "fixture",
+	name: "Fixture",
+	baseUrl: "http://invalid.fixture",
+	reasoning: false,
+	input: ["text"],
+	contextWindow: 4096,
+	maxTokens: 100,
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 function message(): AssistantMessage {
 	return {
-		role: "assistant", api: model.api, provider: model.provider, model: model.id,
-		content: [], stopReason: "stop", timestamp: 0,
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		role: "assistant",
+		api: model.api,
+		provider: model.provider,
+		model: model.id,
+		content: [],
+		stopReason: "stop",
+		timestamp: 0,
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
 	};
 }
 async function put(body: unknown) {
-	return PUT(new Request("http://localhost/api/settings/agent", {
-		method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-	}), { params: Promise.resolve({ section: "agent" }) });
+	return PUT(
+		new Request("http://localhost/api/settings/agent", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		}),
+		{ params: Promise.resolve({ section: "agent" }) },
+	);
 }
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -70,7 +93,10 @@ test("durable agent PUT refreshes live admission; increases drain, decreases wai
 
 	// An I/O failure must not refresh admission before the setting is durable.
 	let limitReads = 0;
-	configureWorkerRequestAdmission(() => { limitReads++; return effectiveSettings().agent.workerRequestConcurrency; });
+	configureWorkerRequestAdmission(() => {
+		limitReads++;
+		return effectiveSettings().agent.workerRequestConcurrency;
+	});
 	const readsBeforeFailure = limitReads;
 	const originalRename = fs.renameSync;
 	fs.renameSync = (from, to) => {

@@ -3,18 +3,32 @@ import { test } from "node:test";
 import { answeredOptionLetters } from "../src/core/answer-presentation.ts";
 import { newAnswerResult } from "../src/core/native-messages.ts";
 import {
-	buildAnswer, compactAnswerForModel, dismissedAnswer, displayedOptionLetter, normalizeOptions,
-	questionDisplayOptions, resolveCorrect, seededRandom, shuffleOptions, type QuestionData,
+	buildAnswer,
+	compactAnswerForModel,
+	dismissedAnswer,
+	displayedOptionLetter,
+	normalizeOptions,
+	questionDisplayOptions,
+	resolveCorrect,
+	seededRandom,
+	shuffleOptions,
+	type QuestionData,
 } from "../src/core/question-core.ts";
 
 const authored = [
-	{ label: "Mercury", value: "m" }, { label: "Venus", value: "v" }, { label: "Earth", value: "e" },
+	{ label: "Mercury", value: "m" },
+	{ label: "Venus", value: "v" },
+	{ label: "Earth", value: "e" },
 ];
 
 function question(kind: "quiz" | "ask", id: string): QuestionData {
 	const displayed = questionDisplayOptions(authored, kind, false, id);
 	return {
-		id, kind, question: "Which planet?", mode: "single-select", ...displayed,
+		id,
+		kind,
+		question: "Which planet?",
+		mode: "single-select",
+		...displayed,
 		correctIndices: kind === "quiz" ? resolveCorrect("v", displayed.options).indices : undefined,
 		createdAt: "2026-01-01",
 	};
@@ -33,7 +47,10 @@ test("letters map back to authored positions without changing the seeded permuta
 	assert.deepEqual(result.details, answer);
 	const json = JSON.parse(result.content[0]!.type === "text" ? result.content[0]!.text : "");
 	assert.deepEqual(json, {
-		kind: "quiz", optionOrder: q.optionOrder, correct: true, thinking: "I ruled out A.",
+		kind: "quiz",
+		optionOrder: q.optionOrder,
+		correct: true,
+		thinking: "I ruled out A.",
 		answers: [{ index: q.correctIndices![0], label: "Venus", letter: String.fromCharCode(64 + q.correctIndices![0]!) }],
 	});
 	assert.deepEqual(compactAnswerForModel(buildAnswer(q, { dontKnow: true })), { kind: "quiz", dontKnow: true, optionOrder: q.optionOrder });
@@ -44,7 +61,10 @@ test("ask preserves author order and Other still supplies the map without a sele
 	assert.deepEqual(q.options, normalizeOptions(authored));
 	assert.deepEqual(q.optionOrder, { A: 1, B: 2, C: 3 });
 	assert.deepEqual(compactAnswerForModel(buildAnswer(q, { other: "Mars", thinking: "Not B" })), {
-		kind: "ask", optionOrder: { A: 1, B: 2, C: 3 }, other: "Mars", thinking: "Not B",
+		kind: "ask",
+		optionOrder: { A: 1, B: 2, C: 3 },
+		other: "Mars",
+		thinking: "Not B",
 	});
 });
 
@@ -53,7 +73,14 @@ test("older answers infer letters from saved rows, not from author order or a ne
 	const old = buildAnswer({ ...q, optionOrder: undefined }, { values: ["v"] });
 	const original = { question: q.question, options: authored, correctAnswer: "v", explanation: "Venus." };
 	const snapshot = JSON.stringify(old);
-	assert.deepEqual([...answeredOptionLetters(old, original)], [[1, "A"], [2, "B"], [3, "C"]]);
+	assert.deepEqual(
+		[...answeredOptionLetters(old, original)],
+		[
+			[1, "A"],
+			[2, "B"],
+			[3, "C"],
+		],
+	);
 	assert.equal(q.options[1]?.label, "Earth", "the second saved row differs from the second authored row");
 	assert.equal(JSON.stringify(old), snapshot, "no stored change");
 	assert.deepEqual(compactAnswerForModel(old), { kind: "quiz", answers: [{ index: 3, label: "Venus" }], correct: true });

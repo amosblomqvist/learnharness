@@ -19,7 +19,8 @@ const previous = Object.fromEntries(["HOME", "USERPROFILE", "LH_AUTH_FILE", "LH_
 Object.assign(process.env, { HOME: home, USERPROFILE: home, LH_AUTH_FILE: auth, LH_DATA_DIR: data });
 after(async () => {
 	for (const [key, value] of Object.entries(previous)) {
-		if (value === undefined) delete process.env[key]; else process.env[key] = value;
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
 	}
 	await fs.rm(root, { recursive: true, force: true });
 });
@@ -82,15 +83,20 @@ const denied = /Access denied: .* is a protected location/;
 
 describe("source access: configured credentials only", () => {
 	const protectedFiles = [
-		auth, targetKey, path.join(home, "notes", "key-alias"),
-		authTemp, `${auth}.tmp-${uuid}`, path.join(home, "notes", "key-temp-alias"),
-		...(["chatgpt", "github-copilot", "xai"].flatMap((name) => [
+		auth,
+		targetKey,
+		path.join(home, "notes", "key-alias"),
+		authTemp,
+		`${auth}.tmp-${uuid}`,
+		path.join(home, "notes", "key-temp-alias"),
+		...["chatgpt", "github-copilot", "xai"].flatMap((name) => [
 			path.join(root, "private", `${name}-credentials.json`),
 			path.join(root, "keyfiles", `${name}-credentials.json`),
 			path.join(root, "private", `${name}-credentials.json.${uuid}.tmp`),
 			path.join(root, "keyfiles", `${name}-credentials.json.${uuid}.tmp`),
-		])),
-		path.join(root, "private", ".auth.json.tmp-123"), path.join(root, "keyfiles", ".auth.json.tmp-123"),
+		]),
+		path.join(root, "private", ".auth.json.tmp-123"),
+		path.join(root, "keyfiles", ".auth.json.tmp-123"),
 	];
 	for (const file of protectedFiles) {
 		it(`refuses read and direct grep of ${path.relative(root, file)}`, async () => {
@@ -101,7 +107,17 @@ describe("source access: configured credentials only", () => {
 
 	it("still reads app learning records, ordinary files and non-managed lookalikes", async () => {
 		assert.match(await text(readTool, { path: path.join(data, "chats", "session.json") }), /synthetic learning conversation/);
-		for (const file of ["home/notes/topic.md", "home/..notes/also.md", "home/.claudette/ok.md", "unrelated/.ssh/notes.md", "keyfiles/custom-keys.json.backup-not-managed", `keyfiles/other.json.tmp-${uuid}`, "keyfiles/custom-keys.json.tmp-not-a-uuid", `unrelated/custom-keys.json.tmp-${uuid}`, "private/logs/main.log"]) {
+		for (const file of [
+			"home/notes/topic.md",
+			"home/..notes/also.md",
+			"home/.claudette/ok.md",
+			"unrelated/.ssh/notes.md",
+			"keyfiles/custom-keys.json.backup-not-managed",
+			`keyfiles/other.json.tmp-${uuid}`,
+			"keyfiles/custom-keys.json.tmp-not-a-uuid",
+			`unrelated/custom-keys.json.tmp-${uuid}`,
+			"private/logs/main.log",
+		]) {
 			assert.match(await text(readTool, { path: path.join(root, file) }), /ordinary/);
 		}
 		assert.match(await text(lsTool, { path: path.dirname(auth) }), /chatgpt-credentials\.json/);
@@ -120,10 +136,12 @@ describe("source access: configured credentials only", () => {
 		const configured = path.join(root, "synthetic", "keys.[custom]+.json");
 		assert.equal(isSensitivePath(`${configured}.tmp-${uuid}`, home, configured), true);
 		for (const file of [
-			`${configured}.tmp-${uuid}.backup`, `${configured}.tmp-not-a-uuid`,
+			`${configured}.tmp-${uuid}.backup`,
+			`${configured}.tmp-not-a-uuid`,
 			path.join(path.dirname(configured), `keys.custom.json.tmp-${uuid}`),
 			path.join(root, "synthetic-sibling", `${path.basename(configured)}.tmp-${uuid}`),
-		]) assert.equal(isSensitivePath(file, home, configured), false, file);
+		])
+			assert.equal(isSensitivePath(file, home, configured), false, file);
 	});
 
 	it("does not confuse an allowed credential-directory sibling with the credential directory", () => {
@@ -140,8 +158,14 @@ describe("source access: canonical roots and all tool paths", () => {
 			assert.doesNotMatch(found, /id_ed25519|session\.jsonl/);
 			assert.equal(await text(grepTool, { path: alias, pattern: "LH_SYNTHETIC_SECRET_MARKER" }), "No matches found");
 			const files: string[] = [];
-			await walkFiles(alias, (file) => { files.push(file); return false; });
-			assert.ok(files.every((file) => file.startsWith(home + path.sep)), "walk uses checked canonical paths");
+			await walkFiles(alias, (file) => {
+				files.push(file);
+				return false;
+			});
+			assert.ok(
+				files.every((file) => file.startsWith(home + path.sep)),
+				"walk uses checked canonical paths",
+			);
 			assert.ok(!files.some((file) => /^(?:\.ssh|\.claude)(?:\/|$)/.test(path.relative(home, file).split(path.sep).join("/"))));
 		});
 	}
@@ -151,7 +175,10 @@ describe("source access: canonical roots and all tool paths", () => {
 			await assert.rejects(lsTool.execute!("s", { path: folder }), denied);
 			await assert.rejects(findTool.execute!("s", { path: folder, pattern: "*" }), denied);
 			await assert.rejects(grepTool.execute!("s", { path: folder, pattern: "x" }), denied);
-			await assert.rejects(walkFiles(folder, () => assert.fail("must not visit")), denied);
+			await assert.rejects(
+				walkFiles(folder, () => assert.fail("must not visit")),
+				denied,
+			);
 		}
 		await assert.rejects(readTool.execute!("s", { path: path.join(root, "transcripts", "projects", "session.jsonl") }), denied);
 	});
@@ -164,7 +191,9 @@ describe("source access: canonical roots and all tool paths", () => {
 			assert.equal(resolveSourcePath("~/notes/topic.md"), path.join(home, "notes", "topic.md"));
 			assert.match(await text(readTool, { path: "notes/topic.md" }), /ordinary study notes/);
 			assert.equal(await text(grepTool, { pattern: "LH_SYNTHETIC_SECRET_MARKER" }), "No matches found");
-		} finally { process.env.HOME = process.env.USERPROFILE = home; }
+		} finally {
+			process.env.HOME = process.env.USERPROFILE = home;
+		}
 	});
 
 	it("a broken protected root does not disable ordinary reads, while source loops are never opened unchecked", async () => {
@@ -202,7 +231,13 @@ describe("source access: canonical roots and all tool paths", () => {
 	}
 
 	it("applies unchanged to prober, teacher and practice registrations and model-bound reads", async () => {
-		const ctx = { chatId: "synthetic", chatStore: { getChat: () => null } as unknown as ChatStore, jobStore: {} as JobStore, spawn: () => {}, deliver: () => {} };
+		const ctx = {
+			chatId: "synthetic",
+			chatStore: { getChat: () => null } as unknown as ChatStore,
+			jobStore: {} as JobStore,
+			spawn: () => {},
+			deliver: () => {},
+		};
 		for (const tools of [createProberTools(ctx), createTeacherTools(ctx), practiceTools(ctx)]) {
 			await assert.rejects(tools.read!.execute!("s", { path: auth }), denied);
 			await assert.rejects(tools.ls!.execute!("s", { path: "~/.ssh" }), denied);
@@ -226,7 +261,13 @@ describe("source access: canonical roots and all tool paths", () => {
 	it("PDF denial is a structured upfront failure before parsing, rendering or model calls", async () => {
 		const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
 		let modelCalls = 0;
-		const engine = { model: faux.getModel(), streamFn: (() => { modelCalls++; throw new Error("must not call model"); }) as typeof faux.streamSimple };
+		const engine = {
+			model: faux.getModel(),
+			streamFn: (() => {
+				modelCalls++;
+				throw new Error("must not call model");
+			}) as typeof faux.streamSimple,
+		};
 		for (const file of [auth, path.join(home, ".ssh", "id_ed25519"), path.join(root, "transcripts", "projects", "session.jsonl")]) {
 			const result = await runPdfReaderAgent({ path: file, question: "synthetic" }, { engine });
 			assert.match(result.brief, /^PDF failed: Access denied:/);
@@ -255,7 +296,10 @@ describe("source access: case-sensitive home-location variants", () => {
 			assert.ok(roots.includes(path.join(home, relative)), relative);
 		}
 		assert.ok(!roots.includes(path.join(home, ".claudette")));
-		assert.ok([...reads.values()].every((count) => count === 1), "parent listings are cached per policy snapshot");
+		assert.ok(
+			[...reads.values()].every((count) => count === 1),
+			"parent listings are cached per policy snapshot",
+		);
 	});
 
 	it("modeled case-sensitive lookup denies canonical targets of case-variant single/multi-segment roots", async (t) => {
@@ -287,7 +331,10 @@ describe("source access: case-sensitive home-location variants", () => {
 				await assert.rejects(lsTool.execute!("case-root", { path: folder }), denied);
 				await assert.rejects(findTool.execute!("case-root", { path: folder, pattern: "*" }), denied);
 				await assert.rejects(grepTool.execute!("case-root", { path: folder, pattern: "CASE_VARIANT_SECRET" }), denied);
-				await assert.rejects(walkFiles(folder, () => assert.fail("protected target must not be visited")), denied);
+				await assert.rejects(
+					walkFiles(folder, () => assert.fail("protected target must not be visited")),
+					denied,
+				);
 				const pdf = await runPdfReaderAgent({ path: path.join(folder, "key"), question: "synthetic" });
 				assert.match(pdf.brief, /^PDF failed: Access denied:/);
 			}
@@ -309,11 +356,13 @@ describe("source access: credential case aliases on the fixture filesystem", () 
 		try {
 			const [named, alias] = await Promise.all([fs.stat(path.join(root, "keyfiles")), fs.stat(path.join(root, "KEYFILES"))]);
 			return named.dev === alias.dev && named.ino === alias.ino;
-		} catch { return false; }
+		} catch {
+			return false;
+		}
 	}
 
 	it("refuses differently cased credential filenames, directories, real targets and temporary files", async (t) => {
-		if (!await caseAliasesAvailable()) return t.skip("fixture filesystem is case-sensitive");
+		if (!(await caseAliasesAvailable())) return t.skip("fixture filesystem is case-sensitive");
 		const aliases = [
 			path.join(root, "keyfiles", "CHATGPT-CREDENTIALS.JSON"),
 			path.join(root, "KEYFILES", "github-copilot-credentials.json"),
@@ -326,7 +375,11 @@ describe("source access: credential case aliases on the fixture filesystem", () 
 		for (const alias of aliases) {
 			if (process.platform === "darwin") {
 				const original = path.join(root, path.relative(root, alias).toLowerCase());
-				assert.equal(realpathSync.native(alias), realpathSync.native(original), "native realpath canonicalizes these synthetic case aliases on this Mac");
+				assert.equal(
+					realpathSync.native(alias),
+					realpathSync.native(original),
+					"native realpath canonicalizes these synthetic case aliases on this Mac",
+				);
 			}
 			await assert.rejects(readTool.execute!("case-alias", { path: alias }), denied);
 			await assert.rejects(grepTool.execute!("case-alias", { path: alias, pattern: "LH_SYNTHETIC_SECRET_MARKER" }), denied);
@@ -340,7 +393,7 @@ describe("source access: credential case aliases on the fixture filesystem", () 
 	});
 
 	it("protects a non-symlink configured AUTH_FILE regardless of filename or parent-directory case", async (t) => {
-		if (!await caseAliasesAvailable()) return t.skip("fixture filesystem is case-sensitive");
+		if (!(await caseAliasesAvailable())) return t.skip("fixture filesystem is case-sensitive");
 		await fs.unlink(auth);
 		await fs.writeFile(auth, "LH_SYNTHETIC_SECRET_MARKER\n");
 		try {
@@ -359,7 +412,39 @@ describe("source access: credential case aliases on the fixture filesystem", () 
 
 describe("source access: path spelling", () => {
 	it("covers all donor home locations, case-insensitively and with segment boundaries", () => {
-		const locations = [".claude", ".codex", ".cursor", ".gemini", ".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "Library/Keychains", "Library/Cookies", "Library/Safari", "Library/Application Support/Google/Chrome", "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge", "Library/Application Support/Firefox", ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", "AppData/Local/Google/Chrome", "AppData/Local/BraveSoftware", "AppData/Local/Microsoft/Edge", "AppData/Roaming/Mozilla"];
+		const locations = [
+			".claude",
+			".codex",
+			".cursor",
+			".gemini",
+			".ssh",
+			".gnupg",
+			".aws",
+			".azure",
+			".config/gcloud",
+			".kube",
+			".docker",
+			".netrc",
+			".npmrc",
+			".pypirc",
+			".git-credentials",
+			"Library/Keychains",
+			"Library/Cookies",
+			"Library/Safari",
+			"Library/Application Support/Google/Chrome",
+			"Library/Application Support/BraveSoftware",
+			"Library/Application Support/Microsoft Edge",
+			"Library/Application Support/Firefox",
+			".mozilla",
+			".config/google-chrome",
+			".config/chromium",
+			".config/BraveSoftware",
+			".config/microsoft-edge",
+			"AppData/Local/Google/Chrome",
+			"AppData/Local/BraveSoftware",
+			"AppData/Local/Microsoft/Edge",
+			"AppData/Roaming/Mozilla",
+		];
 		for (const location of locations) {
 			assert.equal(isSensitivePath(path.join(home, location)), true, location);
 			assert.equal(isSensitivePath(path.join(home, location.toUpperCase(), "child")), true, location);

@@ -27,10 +27,7 @@ const REFUSAL = JSON.stringify(modelsNotConfigured(["strong"]));
 describe("parseModelsRefusal — the send refusal detector", () => {
 	it("reads the missing tiers from the envelope text", () => {
 		assert.deepEqual(parseModelsRefusal(REFUSAL), ["strong"]);
-		assert.deepEqual(parseModelsRefusal(JSON.stringify(modelsNotConfigured(["strong", "vision"]))), [
-			"strong",
-			"vision",
-		]);
+		assert.deepEqual(parseModelsRefusal(JSON.stringify(modelsNotConfigured(["strong", "vision"]))), ["strong", "vision"]);
 	});
 
 	it("anything else is a real error — null, the honest banner stays", () => {
@@ -53,7 +50,8 @@ describe("Retry owns no composer recovery draft", () => {
 			let composer = "Unsent text B";
 			const body = JSON.stringify(envelope);
 			const model = new SessionModel({
-				chatId: "fixture", initialMessages: durable,
+				chatId: "fixture",
+				initialMessages: durable,
 				fetch: async (_url, init) => {
 					assert.equal(submittedDraft.current, null, "retire A before Retry can reach a refusal");
 					assert.deepEqual(JSON.parse(String(init?.body)).input, { type: "retry" });
@@ -61,7 +59,7 @@ describe("Retry owns no composer recovery draft", () => {
 				},
 			});
 			let request!: ReturnType<SessionModel["send"]>;
-			retryFailedResponse((input) => request = model.send(input), submittedDraft);
+			retryFailedResponse((input) => (request = model.send(input)), submittedDraft);
 			await request;
 			assert.equal(model.getState().error?.message, body, "503 stays raw for existing setup/picker routing");
 			assert.ok(parseModelsRefusal(body) || parseProviderKeyRefusal(body));
@@ -76,7 +74,9 @@ describe("Retry owns no composer recovery draft", () => {
 	it("does not clear a later ordinary send's recovery draft when Retry settles", async () => {
 		const submittedDraft: { current: string | null } = { current: "Accepted text A" };
 		let finish!: () => void;
-		const pending = new Promise<void>((resolve) => { finish = resolve; });
+		const pending = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
 		retryFailedResponse(async () => pending, submittedDraft);
 		assert.equal(submittedDraft.current, null);
 		submittedDraft.current = "Later ordinary text C";
@@ -90,7 +90,8 @@ describe("Retry owns no composer recovery draft", () => {
 		const submittedDraft: { current: string | null } = { current: "Ordinary text C" };
 		const body = JSON.stringify(providerKeyMissing("openrouter", ["strong"]));
 		const model = new SessionModel({
-			chatId: "fixture", initialMessages: [],
+			chatId: "fixture",
+			initialMessages: [],
 			fetch: async () => new Response(body, { status: 503 }),
 		});
 		await model.send({ type: "text", text: submittedDraft.current! });
@@ -203,7 +204,17 @@ describe("prefillFromSlots — the SetupDialog prefill (BYOK wave)", () => {
 
 describe("prefillLevelFromPin — the setup dialog's level prefill (chunk 2)", () => {
 	const entry = (levels: string[]) =>
-		({ id: "m", name: "M", provider: "p", reasoning: true, input: ["text"], supportedLevels: levels, cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 1000 }) as never;
+		({
+			id: "m",
+			name: "M",
+			provider: "p",
+			reasoning: true,
+			input: ["text"],
+			supportedLevels: levels,
+			cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 1000,
+			maxTokens: 1000,
+		}) as never;
 
 	it("a stored level the pinned model still supports prefills as-is", () => {
 		assert.equal(prefillLevelFromPin(entry(["low", "high"]), { thinkingLevel: "high" }), "high");

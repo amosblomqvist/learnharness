@@ -124,40 +124,52 @@ let treeHandle;
 
 // Stable function identity; the draft survives descendant unmount/remount.
 function noteContent(slot, mountSignal) {
-  if (mountSignal.aborted) return;
-  const field = document.createElement("input");
-  field.setAttribute("aria-label", "Note draft");
-  field.value = draft;
-  const saveDraft = () => { draft = field.value; };
-  field.addEventListener("input", saveDraft);
-  slot.append(field);
-  return () => {
-    field.removeEventListener("input", saveDraft);
-    field.remove();
-  };
+	if (mountSignal.aborted) return;
+	const field = document.createElement("input");
+	field.setAttribute("aria-label", "Note draft");
+	field.value = draft;
+	const saveDraft = () => {
+		draft = field.value;
+	};
+	field.addEventListener("input", saveDraft);
+	slot.append(field);
+	return () => {
+		field.removeEventListener("input", saveDraft);
+		field.remove();
+	};
 }
 
 function rows() {
-  return [{
-    key: "folder-occurrence", content: "Notes", cells: { kind: "Folder" },
-    disclosure: {
-      label: "Expand Notes", expanded,
-      onChange(value) {
-        expanded = value;
-        treeHandle.update({ rows: rows() });
-      }
-    },
-    children: [{
-      key: "note-occurrence", content: noteContent, cells: { kind: "File" },
-      selection: {
-        label: "Select note", checked,
-        onChange(value) {
-          checked = value;
-          treeHandle.update({ rows: rows() });
-        }
-      }
-    }]
-  }];
+	return [
+		{
+			key: "folder-occurrence",
+			content: "Notes",
+			cells: { kind: "Folder" },
+			disclosure: {
+				label: "Expand Notes",
+				expanded,
+				onChange(value) {
+					expanded = value;
+					treeHandle.update({ rows: rows() });
+				},
+			},
+			children: [
+				{
+					key: "note-occurrence",
+					content: noteContent,
+					cells: { kind: "File" },
+					selection: {
+						label: "Select note",
+						checked,
+						onChange(value) {
+							checked = value;
+							treeHandle.update({ rows: rows() });
+						},
+					},
+				},
+			],
+		},
+	];
 }
 
 const scroller = document.createElement("div");
@@ -167,14 +179,19 @@ inner.style.minWidth = "32rem"; // Illustrative caller choice, not a host minimu
 scroller.append(inner);
 container.append(scroller);
 
-treeHandle = ctx.ui.mountTree(inner, {
-  label: "Plugin notes", header: "Name",
-  columns: [{ key: "kind", header: "Kind", width: 72, align: "right" }],
-  rows: rows()
-}, { signal });
+treeHandle = ctx.ui.mountTree(
+	inner,
+	{
+		label: "Plugin notes",
+		header: "Name",
+		columns: [{ key: "kind", header: "Kind", width: 72, align: "right" }],
+		rows: rows(),
+	},
+	{ signal },
+);
 return () => {
-  treeHandle.dispose();
-  scroller.remove();
+	treeHandle.dispose();
+	scroller.remove();
 };
 ```
 

@@ -23,7 +23,20 @@ describe("titleFromPrompt (smart truncation)", () => {
 
 	it("over the cap: the cut snaps to the last word boundary under it", () => {
 		// > 72 chars total so truncation actually fires.
-		const words = ["teach", "me", "the", "relational", "model", "and", "its", "information", "principle", "underlying", "everything", "please"];
+		const words = [
+			"teach",
+			"me",
+			"the",
+			"relational",
+			"model",
+			"and",
+			"its",
+			"information",
+			"principle",
+			"underlying",
+			"everything",
+			"please",
+		];
 		const joined = words.join(" "); // 10 words, > 72 chars
 		const out = titleFromPrompt(joined);
 		assert.ok(out.endsWith("…"), "marks the truncation");

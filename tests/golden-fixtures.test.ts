@@ -172,7 +172,7 @@ test("graph: the real ledgers parse through their shape guards", () => {
 test("graph: getGraph + deriveView build the snapshot end-to-end", () => {
 	const derived = getGraph(graphStore);
 	assert.ok(derived.nodes.length >= 250, "merged nodes");
-assert.ok(derived.chains.length >= 150, "chains survive derivation");
+	assert.ok(derived.chains.length >= 150, "chains survive derivation");
 	const view = deriveView(derived);
 	assert.ok(view.nodes.length >= 250, "the view carries every proposition");
 	// chains are the stored truth; the view renders each as an implication

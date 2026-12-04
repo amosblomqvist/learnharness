@@ -2,7 +2,14 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { parseHTML } from "linkedom";
-import { DEFAULT_THEME, FACTORY_SETTINGS, resolveSettings, sanitizeUserSettings, type AppearanceSettings, type QuestionAnswerData } from "../src/core/index.ts";
+import {
+	DEFAULT_THEME,
+	FACTORY_SETTINGS,
+	resolveSettings,
+	sanitizeUserSettings,
+	type AppearanceSettings,
+	type QuestionAnswerData,
+} from "../src/core/index.ts";
 import { parseAppearanceSettingsBody } from "../src/server/settings-body.ts";
 import { AppearanceProvider, resolveAppearance } from "../components/settings/appearance.tsx";
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
@@ -62,12 +69,18 @@ it("Start expanded: three switches that write the appearance section and apply l
 	const globals = globalThis as Record<string, unknown>;
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
-		window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+		window: dom.window,
+		document: dom.document,
+		HTMLElement: dom.window.HTMLElement,
+		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (init?.method === "PUT") {
 				const next = JSON.parse(String(init.body)) as AppearanceSettings;
 				writes.push(next);
-				if (writes.length === 1) await new Promise<void>(resolve => { acknowledge = resolve; });
+				if (writes.length === 1)
+					await new Promise<void>((resolve) => {
+						acknowledge = resolve;
+					});
 				return Response.json({ settings: { version: 1, appearance: next } });
 			}
 			if (url === "/api/settings") return Response.json({ settings: { version: 1, appearance: { proseFontSize: 20 } } });
@@ -80,21 +93,36 @@ it("Start expanded: three switches that write the appearance section and apply l
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(document.getElementById("root")!);
 	const answer = {
-		kind: "quiz", questionText: "Which planet is closest to the Sun?",
-		options: [{ index: 0, label: "Mercury" }], answers: [{ index: 0, label: "Mercury", value: "Mercury" }],
-		correct: true, explanation: "Innermost orbit.", dontKnow: false, answeredAt: "2026-11-16T00:00:00.000Z",
+		kind: "quiz",
+		questionText: "Which planet is closest to the Sun?",
+		options: [{ index: 0, label: "Mercury" }],
+		answers: [{ index: 0, label: "Mercury", value: "Mercury" }],
+		correct: true,
+		explanation: "Innermost orbit.",
+		dontKnow: false,
+		answeredAt: "2026-11-16T00:00:00.000Z",
 	} as QuestionAnswerData;
 	const toggle = (label: string) => document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
-	const rowLabels = () => [...document.querySelectorAll('[data-testid^="row-expand-"]')].map(row => row.querySelector("span span")?.textContent);
+	const rowLabels = () =>
+		[...document.querySelectorAll('[data-testid^="row-expand-"]')].map((row) => row.querySelector("span span")?.textContent);
 	try {
-		await act(async () => root.render(
-			<InteractionLayersProvider><AppearanceProvider initialAppearance={{ proseFontSize: 20 }} initialTheme={DEFAULT_THEME}>
-				<SettingsDialogBody initialSection="appearance" onClose={() => {}} /><ThinkingBlock testId="thinking" text="my thought" /><AnsweredCard answer={answer} />
-			</AppearanceProvider></InteractionLayersProvider>,
-		));
+		await act(async () =>
+			root.render(
+				<InteractionLayersProvider>
+					<AppearanceProvider initialAppearance={{ proseFontSize: 20 }} initialTheme={DEFAULT_THEME}>
+						<SettingsDialogBody initialSection="appearance" onClose={() => {}} />
+						<ThinkingBlock testId="thinking" text="my thought" />
+						<AnsweredCard answer={answer} />
+					</AppearanceProvider>
+				</InteractionLayersProvider>,
+			),
+		);
 		assert.ok(document.body.textContent?.includes("Start expanded"));
 		assert.deepEqual(rowLabels(), ["Your thinking", "Why explanations", "Agent thinking"]);
-		assert.deepEqual(["Your thinking", "Why explanations", "Agent thinking"].map(label => toggle(label).getAttribute("aria-checked")), ["true", "false", "false"]);
+		assert.deepEqual(
+			["Your thinking", "Why explanations", "Agent thinking"].map((label) => toggle(label).getAttribute("aria-checked")),
+			["true", "false", "false"],
+		);
 		assert.ok(!document.body.textContent?.includes("Innermost orbit."));
 
 		await act(async () => toggle("Why explanations").click());
@@ -105,7 +133,11 @@ it("Start expanded: three switches that write the appearance section and apply l
 		assert.equal(writes.length, 2);
 		assert.equal(toggle("Why explanations").getAttribute("aria-checked"), "true");
 		assert.deepEqual(writes.at(-1), { proseFontSize: 20, expandByDefault: { why: true, userThinking: false } });
-		assert.equal(document.querySelector('[data-testid="thinking-trigger"]')?.getAttribute("aria-expanded"), "false", "the mounted row collapses live");
+		assert.equal(
+			document.querySelector('[data-testid="thinking-trigger"]')?.getAttribute("aria-expanded"),
+			"false",
+			"the mounted row collapses live",
+		);
 		assert.ok(document.body.textContent?.includes("Innermost orbit."), "the other kind is untouched");
 	} finally {
 		await act(async () => root.unmount());

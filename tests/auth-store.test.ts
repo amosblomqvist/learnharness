@@ -98,8 +98,9 @@ describe("AuthStore adapter", () => {
 		const original = JSON.stringify({ KEEP: "original" });
 		fs.writeFileSync(referent, original);
 		fs.unlinkSync(AUTH_FILE);
-		try { fs.symlinkSync(referent, AUTH_FILE); }
-		catch {
+		try {
+			fs.symlinkSync(referent, AUTH_FILE);
+		} catch {
 			fs.writeFileSync(AUTH_FILE, original, { mode: 0o600 });
 			t.skip("symlinks need extra rights on this machine");
 			return;
@@ -154,22 +155,38 @@ describe("AuthStore adapter", () => {
 	it("unreadable named path is not mistaken for an absent file", (t) => {
 		fs.rmSync(AUTH_FILE, { force: true });
 		const missing = path.join(TMP, "missing.json");
-		try { fs.symlinkSync(missing, AUTH_FILE); }
-		catch { t.skip("symlinks need extra rights on this machine"); return; }
+		try {
+			fs.symlinkSync(missing, AUTH_FILE);
+		} catch {
+			t.skip("symlinks need extra rights on this machine");
+			return;
+		}
 		try {
 			assert.throws(() => authStore.setAuthVar("A", "one"), /storage unavailable/);
 			assert.throws(() => authStore.deleteAuthVar("A"), /storage unavailable/);
 			assert.equal(fs.readlinkSync(AUTH_FILE), missing);
 			assert.equal(fs.existsSync(missing), false);
-		} finally { fs.unlinkSync(AUTH_FILE); }
+		} finally {
+			fs.unlinkSync(AUTH_FILE);
+		}
 	});
 
 	it("valid file: set and delete keep every other JSON value and the custom credential pair", () => {
-		const binding = { version: 1, id: "a".repeat(32), authMode: "apiKey", baseUrl: "http://fixture.invalid/v1", fileKeyBaseUrl: "http://fixture.invalid/v1" };
+		const binding = {
+			version: 1,
+			id: "a".repeat(32),
+			authMode: "apiKey",
+			baseUrl: "http://fixture.invalid/v1",
+			fileKeyBaseUrl: "http://fixture.invalid/v1",
+		};
 		const keep = {
-			C: "3", FUTURE_OBJECT: { nested: [false, null, 42, { label: "fixture" }] },
-			FUTURE_NULL: null, FUTURE_BOOL: true, FUTURE_NUMBER: 7,
-			[CUSTOM_AUTH_BINDING]: JSON.stringify(binding), [CUSTOM_PROVIDER.envVar]: "synthetic-custom-key",
+			C: "3",
+			FUTURE_OBJECT: { nested: [false, null, 42, { label: "fixture" }] },
+			FUTURE_NULL: null,
+			FUTURE_BOOL: true,
+			FUTURE_NUMBER: 7,
+			[CUSTOM_AUTH_BINDING]: JSON.stringify(binding),
+			[CUSTOM_PROVIDER.envVar]: "synthetic-custom-key",
 		};
 		fs.writeFileSync(AUTH_FILE, JSON.stringify({ A: "1", B: "2", ...keep }));
 		authStore.setAuthVar("A", "one");

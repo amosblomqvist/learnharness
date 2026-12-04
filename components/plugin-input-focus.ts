@@ -2,11 +2,12 @@
 
 import { isInteractionElementVisible, type InteractionLayersController } from "./interaction-layers";
 
-const FOREGROUND_ROOTS = '[data-lh-menu], [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [data-testid="cheat-sheet"], [data-testid="chain-table-overlay"], [data-testid="mermaid-overlay"], [data-testid="plan-popup"]';
+const FOREGROUND_ROOTS =
+	'[data-lh-menu], [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [data-testid="cheat-sheet"], [data-testid="chain-table-overlay"], [data-testid="mermaid-overlay"], [data-testid="plan-popup"]';
 
 /** Legacy standalone fixtures have no provider. Never create a second store. */
 export function hasLegacyInteractionForeground(doc: Document, scope?: HTMLElement | null): boolean {
-	return Array.from(doc.querySelectorAll<HTMLElement>(FOREGROUND_ROOTS)).some(element => {
+	return Array.from(doc.querySelectorAll<HTMLElement>(FOREGROUND_ROOTS)).some((element) => {
 		if (element.contains(scope ?? null) || element.getAttribute("data-state") === "closed") return false;
 		if (!isInteractionElementVisible(element)) return false;
 		const style = doc.defaultView?.getComputedStyle?.(element) ?? element.style;
@@ -62,9 +63,8 @@ export function dispatchFocusedPluginShortcut(action: string, controller?: Inter
 	const focused = document.activeElement;
 	if (!focused) return false;
 	const popupOriginAction = action === "open-model-picker" || action === "cycle-thinking";
-	const eligible = (root: HTMLElement) => popupOriginAction
-		? isInputShortcutScopeEligible(root, controller)
-		: isInteractionScopeEligible(root, controller);
+	const eligible = (root: HTMLElement) =>
+		popupOriginAction ? isInputShortcutScopeEligible(root, controller) : isInteractionScopeEligible(root, controller);
 	// Walk outward so a standalone control nested in a preset owns its
 	// own matching action, while the preset can supply the other actions.
 	for (let node: Element | null = focused; node; node = node.parentElement) {
@@ -78,11 +78,14 @@ export function dispatchFocusedPluginShortcut(action: string, controller?: Inter
 	// Portaled popup focus is outside the widget DOM. Resolve only its own
 	// origin profile, never a mounted core/background control.
 	if (popupOriginAction && controller) {
-		const origins = [...claims.keys()].filter(root => controller.isPopupOrigin(root));
-		origins.sort((a, b) => a.contains(b) ? 1 : b.contains(a) ? -1 : 0);
+		const origins = [...claims.keys()].filter((root) => controller.isPopupOrigin(root));
+		origins.sort((a, b) => (a.contains(b) ? 1 : b.contains(a) ? -1 : 0));
 		for (const root of origins) {
 			const handler = claims.get(root)?.[key];
-			if (handler) { handler(); return true; }
+			if (handler) {
+				handler();
+				return true;
+			}
 		}
 	}
 	return false;

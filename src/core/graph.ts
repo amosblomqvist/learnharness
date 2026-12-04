@@ -50,8 +50,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import type { CoverageEntry,
-} from "./contracts/graph.ts";
+import type { CoverageEntry } from "./contracts/graph.ts";
 import type {
 	AuditVerdicts,
 	ExtractedChain,
@@ -122,8 +121,7 @@ function pointOf(chatId: string, messageId?: string): ProvenancePoint[] {
 	return [{ chatId, messageId: messageId ?? "" }];
 }
 
-const samePoint = (a: ProvenancePoint, b: ProvenancePoint): boolean =>
-	a.chatId === b.chatId && a.messageId === b.messageId;
+const samePoint = (a: ProvenancePoint, b: ProvenancePoint): boolean => a.chatId === b.chatId && a.messageId === b.messageId;
 
 // ─── the merger (extraction pipeline stage 3 — deterministic) ────────────────
 
@@ -235,15 +233,12 @@ export function mergeFindings(
 		// propositions) OR passes through verbatim when it names an
 		// existing node (THE GRAPH SO FAR references, ids verbatim).
 		// Anything else is unresolvable — skip.
-		const resolve = (endpoint: string): string | undefined =>
-			mapping.get(endpoint) ?? (existingIds.has(endpoint) ? endpoint : undefined);
+		const resolve = (endpoint: string): string | undefined => mapping.get(endpoint) ?? (existingIds.has(endpoint) ? endpoint : undefined);
 		const conclusion = resolve(chain.conclusion);
 		if (conclusion === undefined) return; // unresolvable endpoint — skip
 		// Duplicate local ids resolving to one node (two phrasings of one
 		// premise) collapse; a premise equal to the conclusion is dropped.
-		const premises = [...new Set(chain.premises.map(resolve))].filter(
-			(p): p is string => p !== undefined && p !== conclusion,
-		);
+		const premises = [...new Set(chain.premises.map(resolve))].filter((p): p is string => p !== undefined && p !== conclusion);
 		if (premises.length === 0) return; // a chain IS an argument — bare propositions ride the node ledger alone
 		const key = chainKey(premises, conclusion);
 		if (assertedByChat.has(key)) return; // this chat already asserted this argument
@@ -340,10 +335,7 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 	};
 
 	// Per conclusion: greedy in (premiseCount, createdAt, key).
-	const byConclusion = new Map<
-		string,
-		Array<{ key: string; premises: string[]; createdAt: string }>
-	>();
+	const byConclusion = new Map<string, Array<{ key: string; premises: string[]; createdAt: string }>>();
 	for (const [key, bucket] of groups) {
 		const head = bucket[0]!; // the representative — its premises stand
 		const entry = { key, premises: head.premises, createdAt: head.createdAt };
@@ -354,25 +346,22 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 	const droppedKeys = new Set<string>();
 	for (const candidates of byConclusion.values()) {
 		candidates.sort(
-				(a, b) =>
-					a.premises.length - b.premises.length ||
-					a.createdAt.localeCompare(b.createdAt) ||
-					a.key.localeCompare(b.key),
+			(a, b) => a.premises.length - b.premises.length || a.createdAt.localeCompare(b.createdAt) || a.key.localeCompare(b.key),
 		);
 		const kept: typeof candidates = [];
 		for (const candidate of candidates) {
 			const candidateSet = new Set(candidate.premises);
 			const redundant = kept.some((k) => {
-					// Rule 1 — prefer-fewest-premises: strict subset (equal keys are
-					// grouped, so a kept ⊆ candidate with fewer premises is strict).
-					if (k.premises.every((p) => candidateSet.has(p))) return true;
-					// Rule 2 — ancestry-cover: every candidate premise is a kept
-					// premise, or reachable behind one.
-					const covered = new Set(k.premises);
-					for (const p of k.premises) {
-						for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
-					}
-					return candidate.premises.every((p) => covered.has(p));
+				// Rule 1 — prefer-fewest-premises: strict subset (equal keys are
+				// grouped, so a kept ⊆ candidate with fewer premises is strict).
+				if (k.premises.every((p) => candidateSet.has(p))) return true;
+				// Rule 2 — ancestry-cover: every candidate premise is a kept
+				// premise, or reachable behind one.
+				const covered = new Set(k.premises);
+				for (const p of k.premises) {
+					for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
+				}
+				return candidate.premises.every((p) => covered.has(p));
 			});
 			if (redundant) droppedKeys.add(candidate.key);
 			else kept.push(candidate);
@@ -574,7 +563,7 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 			const file = fileSources[community.id];
 			return {
 				id: community.id,
-				label: sessions[community.id] ?? (file === undefined ? null : sourceNames[community.id] ?? sourceFileLabel(file)),
+				label: sessions[community.id] ?? (file === undefined ? null : (sourceNames[community.id] ?? sourceFileLabel(file))),
 				members: community.members,
 			};
 		});
@@ -645,7 +634,8 @@ export function graphSessionIndex(deps: GraphDeps): GraphSessionEntry[] {
 	const sources = new Map(deps.graphStore.readSources().map((s) => [s.id, s]));
 	const entries: GraphSessionEntry[] = [];
 	for (const [id, propositions] of counts) {
-		const chat = chats.get(id);		if (chat) {
+		const chat = chats.get(id);
+		if (chat) {
 			entries.push({
 				id,
 				name: chat.title,
@@ -687,12 +677,8 @@ export interface GraphSessionProposition {
  *  articulated. Members sorted by node id — deterministic. */
 export function graphSessionPropositions(deps: GraphDeps, sessionId: string): GraphSessionProposition[] {
 	const born = getGraph(deps.graphStore).nodes.filter((node) => birthSessionOf(node) === sessionId);
-	return born
-		.map((node) => ({ nodeId: node.id, name: node.name }))
-		.sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
+	return born.map((node) => ({ nodeId: node.id, name: node.name })).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
 }
 
 // Re-export: the contract owns the shape; legacy importers still reach it.
 export type { EmissionStats };
-
-

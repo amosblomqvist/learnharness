@@ -21,7 +21,10 @@ describe("proposition candidate retrieval", () => {
 			node("specific", "Metric", "Distances obey the triangle inequality."),
 			node("generic", "Triangle", "A triangle has three corners."),
 		]);
-		assert.deepEqual(search(proposition("p", "inequality * triangle [metric]")).map((hit) => hit.node.id), ["specific", "generic"]);
+		assert.deepEqual(
+			search(proposition("p", "inequality * triangle [metric]")).map((hit) => hit.node.id),
+			["specific", "generic"],
+		);
 	});
 
 	it("matches full words rather than noisy substrings", () => {
@@ -29,7 +32,10 @@ describe("proposition candidate retrieval", () => {
 			node("yes", "Form", "A form consumes vectors."),
 			node("no", "Information", "Transformation preserves information."),
 		]);
-		assert.deepEqual(search(proposition("p", "form")).map((hit) => hit.node.id), ["yes"]);
+		assert.deepEqual(
+			search(proposition("p", "form")).map((hit) => hit.node.id),
+			["yes"],
+		);
 	});
 
 	it("normalizes Unicode and case while retaining non-Latin words", () => {
@@ -47,9 +53,7 @@ describe("proposition candidate retrieval", () => {
 	});
 
 	it("hints add vocabulary without replacing the proposition", () => {
-		const search = createPropositionCandidateSearch([
-			node("base", "Amber", "Canoe"), node("hint", "Violet", "Kayak"),
-		]);
+		const search = createPropositionCandidateSearch([node("base", "Amber", "Canoe"), node("hint", "Violet", "Kayak")]);
 		assert.deepEqual(new Set(search(proposition("p", "amber"), ["violet"]).map((hit) => hit.node.id)), new Set(["base", "hint"]));
 	});
 
@@ -61,8 +65,15 @@ describe("proposition candidate retrieval", () => {
 
 	it("deduplicates candidate bodies within a batch while preserving per-finding references", () => {
 		const nodes = [node("n", "Legacy", "Original wording.", ["Amber canoe", "Violet kayak"])];
-		const out = propositionCandidateBatch(createPropositionCandidateSearch(nodes), [proposition("p1", "amber canoe"), proposition("p2", "violet kayak")], [{ id: "p1" }, { id: "p2" }]);
-		assert.deepEqual(out.matches.map((match) => match.candidateIds), [["n"], ["n"]]);
+		const out = propositionCandidateBatch(
+			createPropositionCandidateSearch(nodes),
+			[proposition("p1", "amber canoe"), proposition("p2", "violet kayak")],
+			[{ id: "p1" }, { id: "p2" }],
+		);
+		assert.deepEqual(
+			out.matches.map((match) => match.candidateIds),
+			[["n"], ["n"]],
+		);
 		assert.equal(out.candidates.length, 1);
 		assert.deepEqual(out.candidates[0]!.matchedAliases, ["Amber canoe", "Violet kayak"]);
 	});
@@ -73,7 +84,14 @@ describe("proposition candidate retrieval", () => {
 		const proposed = [proposition("p", "amber")];
 		const first = propositionCandidateBatch(search, proposed, [{ id: "p" }]);
 		assert.equal(CANDIDATE_PAGE_SIZE, 5);
-		assert.deepEqual(first.matches[0], { propositionId: "p", candidateIds: ["n00", "n01", "n02", "n03", "n04"], offset: 0, totalCandidates: 12, hasMore: true, nextOffset: 5 });
+		assert.deepEqual(first.matches[0], {
+			propositionId: "p",
+			candidateIds: ["n00", "n01", "n02", "n03", "n04"],
+			offset: 0,
+			totalCandidates: 12,
+			hasMore: true,
+			nextOffset: 5,
+		});
 		const second = propositionCandidateBatch(search, proposed, [{ id: "p", offset: first.matches[0]!.nextOffset! }]);
 		assert.deepEqual(second.matches[0]!.candidateIds, ["n05", "n06", "n07", "n08", "n09"]);
 		const third = propositionCandidateBatch(search, proposed, [{ id: "p", offset: second.matches[0]!.nextOffset! }]);
@@ -85,7 +103,10 @@ describe("proposition candidate retrieval", () => {
 	it("repeating a request never silently suppresses previously shown candidates", () => {
 		const search = createPropositionCandidateSearch([node("n", "Amber", "Canoe")]);
 		const proposed = [proposition("p", "amber")];
-		assert.deepEqual(propositionCandidateBatch(search, proposed, [{ id: "p" }]), propositionCandidateBatch(search, proposed, [{ id: "p" }]));
+		assert.deepEqual(
+			propositionCandidateBatch(search, proposed, [{ id: "p" }]),
+			propositionCandidateBatch(search, proposed, [{ id: "p" }]),
+		);
 	});
 
 	it("distinguishes no lexical matches from an exhausted page", () => {
@@ -104,13 +125,14 @@ describe("proposition candidate retrieval", () => {
 	});
 
 	it("conflicting duplicate ids in FINDINGS search the FIRST occurrence, as the merger does", () => {
-		const search = createPropositionCandidateSearch([
-			node("canoe", "Amber", "Canoe"), node("kayak", "Violet", "Kayak"),
-		]);
+		const search = createPropositionCandidateSearch([node("canoe", "Amber", "Canoe"), node("kayak", "Violet", "Kayak")]);
 		const proposed = [proposition("p1", "Amber canoe"), proposition("p1", "Violet kayak")];
 		const out = propositionCandidateBatch(search, proposed, [{ id: "p1" }]);
 		assert.deepEqual(out.matches[0]!.candidateIds, ["canoe"]);
-		assert.deepEqual(out.candidates.map((candidate) => candidate.id), ["canoe"]);
+		assert.deepEqual(
+			out.candidates.map((candidate) => candidate.id),
+			["canoe"],
+		);
 	});
 
 	it("rejects unknown ids, repeated ids, and unsafe offsets before returning a batch", () => {

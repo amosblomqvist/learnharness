@@ -39,7 +39,8 @@ export const AUTH_KEYS: readonly AuthKeyInfo[] = [
 	{
 		id: "TAVILY_API_KEY",
 		label: "Tavily",
-		description: "Web-search engine for the researcher sub-agent (AI-native search API). Setting the key activates it — no engine toggle needed.",
+		description:
+			"Web-search engine for the researcher sub-agent (AI-native search API). Setting the key activates it — no engine toggle needed.",
 		docsUrl: "https://app.tavily.com/",
 	},
 	{
@@ -128,9 +129,24 @@ export const AUTH_PROVIDER_KEYS: readonly AuthProviderInfo[] = [
 	{ id: "opencode-go", envVar: "OPENCODE_API_KEY", label: "OpenCode Go" },
 	{ id: "openrouter", envVar: "OPENROUTER_API_KEY", label: "OpenRouter" },
 	{ id: "qwen-token-plan", envVar: "QWEN_TOKEN_PLAN_TEAM_API_KEY", legacyEnvVar: "QWEN_TOKEN_PLAN_API_KEY", label: "Qwen Token Plan Team" },
-	{ id: "qwen-token-plan-cn", envVar: "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", legacyEnvVar: "QWEN_TOKEN_PLAN_CN_API_KEY", label: "Qwen Token Plan Team CN" },
-	{ id: "qwen-token-plan-individual", envVar: "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", legacyEnvVar: "QWEN_TOKEN_PLAN_API_KEY", label: "Qwen Token Plan Individual" },
-	{ id: "qwen-token-plan-individual-cn", envVar: "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY", legacyEnvVar: "QWEN_TOKEN_PLAN_CN_API_KEY", label: "Qwen Token Plan Individual CN" },
+	{
+		id: "qwen-token-plan-cn",
+		envVar: "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+		legacyEnvVar: "QWEN_TOKEN_PLAN_CN_API_KEY",
+		label: "Qwen Token Plan Team CN",
+	},
+	{
+		id: "qwen-token-plan-individual",
+		envVar: "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY",
+		legacyEnvVar: "QWEN_TOKEN_PLAN_API_KEY",
+		label: "Qwen Token Plan Individual",
+	},
+	{
+		id: "qwen-token-plan-individual-cn",
+		envVar: "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+		legacyEnvVar: "QWEN_TOKEN_PLAN_CN_API_KEY",
+		label: "Qwen Token Plan Individual CN",
+	},
 	{ id: "radius", envVar: "RADIUS_API_KEY", label: "Radius" },
 	{ id: "together", envVar: "TOGETHER_API_KEY", label: "Together" },
 	{ id: "typesafe", envVar: "TYPESAFE_API_KEY", label: "TypeSafe" },
@@ -160,8 +176,9 @@ export const CUSTOM_PROVIDER = {
 /** Every distinct env var a model-provider key rides in (the write side's
  *  writability check — see isProviderEnvVar below; also drives which
  *  PRESENT provider vars surface as status rows). */
-export const AUTH_PROVIDER_ENV_VARS: ReadonlySet<string> = new Set(AUTH_PROVIDER_KEYS.flatMap(({ envVar, legacyEnvVar }) =>
-	legacyEnvVar ? [envVar, legacyEnvVar] : [envVar]));
+export const AUTH_PROVIDER_ENV_VARS: ReadonlySet<string> = new Set(
+	AUTH_PROVIDER_KEYS.flatMap(({ envVar, legacyEnvVar }) => (legacyEnvVar ? [envVar, legacyEnvVar] : [envVar])),
+);
 
 /** Is this env-var name the key of SOME pi-ai model provider? */
 export function isProviderEnvVar(envVar: string): boolean {
@@ -191,9 +208,7 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 			: { ok: false as const, error: `${id} must be at least ${min} characters with no whitespace` };
 	switch (id) {
 		case "TAVILY_API_KEY":
-			return value.startsWith("tvly-")
-				? nonEmpty(20)
-				: { ok: false, error: `${id} must start with "tvly-" (Tavily's key format)` };
+			return value.startsWith("tvly-") ? nonEmpty(20) : { ok: false, error: `${id} must start with "tvly-" (Tavily's key format)` };
 		case "BRAVE_API_KEY":
 			// No public format — a length floor + paste hygiene only.
 			return nonEmpty(20);
@@ -202,9 +217,7 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 			// No documented key prefix: use the provider-key paste guard.
 			return nonEmpty(12);
 		case "FIRECRAWL_API_KEY":
-			return value.startsWith("fc-")
-				? nonEmpty(20)
-				: { ok: false, error: `${id} must start with "fc-" (Firecrawl's key format)` };
+			return value.startsWith("fc-") ? nonEmpty(20) : { ok: false, error: `${id} must start with "fc-" (Firecrawl's key format)` };
 		case "DEEPGRAM_API_KEY":
 			// No public format — the length floor only catches truncated pastes.
 			return nonEmpty(20);

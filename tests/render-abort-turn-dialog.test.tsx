@@ -11,9 +11,7 @@ import { AbortTurnBody } from "@/components/abort-turn-dialog";
 
 describe("AbortTurnBody", () => {
 	it("turn mode: names the turn, the partial-stays promise, Abort", () => {
-		const html = renderToStaticMarkup(
-			<AbortTurnBody mode="turn" onClose={() => {}} onConfirm={() => {}} />,
-		);
+		const html = renderToStaticMarkup(<AbortTurnBody mode="turn" onClose={() => {}} onConfirm={() => {}} />);
 		assert.ok(html.includes('data-testid="abort-turn-dialog"'));
 		assert.match(html, /Abort this turn\?/);
 		assert.match(html, /The partial answer stays in the transcript\./);
@@ -22,9 +20,7 @@ describe("AbortTurnBody", () => {
 	});
 
 	it("question mode: names the dismissal, the skip, Dismiss", () => {
-		const html = renderToStaticMarkup(
-			<AbortTurnBody mode="question" onClose={() => {}} onConfirm={() => {}} />,
-		);
+		const html = renderToStaticMarkup(<AbortTurnBody mode="question" onClose={() => {}} onConfirm={() => {}} />);
 		assert.match(html, /Dismiss this question\?/);
 		assert.match(html, /Skipped — the teacher moves on without it\./);
 		assert.match(html, /Dismiss/);
@@ -33,9 +29,7 @@ describe("AbortTurnBody", () => {
 	});
 
 	it("the confirm action is the destructive pair, never the cancel", () => {
-		const html = renderToStaticMarkup(
-			<AbortTurnBody mode="turn" onClose={() => {}} onConfirm={() => {}} />,
-		);
+		const html = renderToStaticMarkup(<AbortTurnBody mode="turn" onClose={() => {}} onConfirm={() => {}} />);
 		const confirmAt = html.indexOf('data-testid="abort-turn-confirm"');
 		const cancelAt = html.indexOf('data-testid="abort-turn-cancel"');
 		assert.ok(confirmAt > -1 && cancelAt > -1);

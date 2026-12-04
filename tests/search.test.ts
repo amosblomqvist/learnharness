@@ -11,7 +11,14 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, ollamaProvider } from "../src/server/search.ts";
+import {
+	resolveSearchEngineFor,
+	tavilyProvider,
+	braveProvider,
+	exaProvider,
+	firecrawlProvider,
+	ollamaProvider,
+} from "../src/server/search.ts";
 import { SEARCH_ENGINES, isSearchEngineId, type SearchEngineId } from "../src/core/search.ts";
 
 describe("resolveSearchEngineFor (the auto-detect decision)", () => {
@@ -117,32 +124,36 @@ function stubFetch(canned: unknown, expect: (url: string, init: RequestInit) => 
 
 describe("tavilyProvider (wire shape per docs.tavily.com, verified 2026-09-20)", () => {
 	it("POSTs api.tavily.com/search with Bearer auth + the query body", async () => {
-		const provider = tavilyProvider("tvly-throwaway-key-00001", stubFetch(
-			{
-				results: [
-					{ title: "Example", url: "https://example.com/a", content: "line1\nline2" },
-					{ title: "No URL", content: "dropped" },
-				],
-			},
-			(url, init) => {
-				assert.equal(url, "https://api.tavily.com/search");
-				assert.equal(init.method, "POST");
-				const headers = init.headers as Record<string, string>;
-				assert.equal(headers.authorization, "Bearer tvly-throwaway-key-00001");
-				const body = JSON.parse(init.body as string);
-				assert.equal(body.query, "test query");
-				assert.equal(body.max_results, 5);
-				// The legacy api_key-in-body form is retired — auth is the header.
-				assert.equal(body.api_key, undefined);
-			},
-		));
+		const provider = tavilyProvider(
+			"tvly-throwaway-key-00001",
+			stubFetch(
+				{
+					results: [
+						{ title: "Example", url: "https://example.com/a", content: "line1\nline2" },
+						{ title: "No URL", content: "dropped" },
+					],
+				},
+				(url, init) => {
+					assert.equal(url, "https://api.tavily.com/search");
+					assert.equal(init.method, "POST");
+					const headers = init.headers as Record<string, string>;
+					assert.equal(headers.authorization, "Bearer tvly-throwaway-key-00001");
+					const body = JSON.parse(init.body as string);
+					assert.equal(body.query, "test query");
+					assert.equal(body.max_results, 5);
+					// The legacy api_key-in-body form is retired — auth is the header.
+					assert.equal(body.api_key, undefined);
+				},
+			),
+		);
 		const hits = await provider.search("test query", 5);
 		assert.deepEqual(hits, [{ title: "Example", url: "https://example.com/a", snippet: "line1 line2" }]);
 	});
 
 	it("maps the {detail:{error}} error body into the message", async () => {
-		const provider = tavilyProvider("tvly-throwaway-key-00001", async () =>
-			new Response(JSON.stringify({ detail: { error: "Unauthorized: missing or invalid API key." } }), { status: 401 }),
+		const provider = tavilyProvider(
+			"tvly-throwaway-key-00001",
+			async () => new Response(JSON.stringify({ detail: { error: "Unauthorized: missing or invalid API key." } }), { status: 401 }),
 		);
 		await assert.rejects(provider.search("q", 5), /Tavily search API 401: Unauthorized/);
 	});
@@ -150,48 +161,64 @@ describe("tavilyProvider (wire shape per docs.tavily.com, verified 2026-09-20)",
 
 describe("braveProvider (wire shape per Brave's dashboard docs, verified 2026-09-20)", () => {
 	it("GETs res/v1/web/search with the X-Subscription-Token header", async () => {
-		const provider = braveProvider("brave-throwaway-key-00001", stubFetch(
-			{
-				web: {
-					results: [
-						{ title: "Example", url: "https://example.com/b", description: "a description" },
-						{ description: "dropped — no url" },
-					],
+		const provider = braveProvider(
+			"brave-throwaway-key-00001",
+			stubFetch(
+				{
+					web: {
+						results: [
+							{ title: "Example", url: "https://example.com/b", description: "a description" },
+							{ description: "dropped — no url" },
+						],
+					},
 				},
-			},
-			(url, init) => {
-				assert.ok(url.startsWith("https://api.search.brave.com/res/v1/web/search?"), url);
-				assert.ok(url.includes("q=test+query"), url); // URLSearchParams: spaces as +
-				assert.ok(url.includes("count=5"));
-				const headers = init.headers as Record<string, string>;
-				assert.equal(headers["x-subscription-token"], "brave-throwaway-key-00001");
-			},
-		));
+				(url, init) => {
+					assert.ok(url.startsWith("https://api.search.brave.com/res/v1/web/search?"), url);
+					assert.ok(url.includes("q=test+query"), url); // URLSearchParams: spaces as +
+					assert.ok(url.includes("count=5"));
+					const headers = init.headers as Record<string, string>;
+					assert.equal(headers["x-subscription-token"], "brave-throwaway-key-00001");
+				},
+			),
+		);
 		const hits = await provider.search("test query", 5);
 		assert.deepEqual(hits, [{ title: "Example", url: "https://example.com/b", snippet: "a description" }]);
 	});
 
 	it("surfaces the HTTP status on failure", async () => {
-		const provider = braveProvider("brave-throwaway-key-00001", async () =>
-			new Response("rate limited", { status: 429 }),
-		);
+		const provider = braveProvider("brave-throwaway-key-00001", async () => new Response("rate limited", { status: 429 }));
 		await assert.rejects(provider.search("q", 5), /Brave search API 429/);
 	});
 });
 
 describe("exaProvider", () => {
 	it("sends the documented request and maps bounded highlights to search hits", async () => {
-		const provider = exaProvider("exa-secret-test-key", stubFetch({ results: [
-			{ title: "Example", url: "https://example.com/a", highlights: ["first\nline", "second"] },
-			{ url: "https://example.com/b", highlights: [], text: "x".repeat(600) },
-			{ title: "Missing URL" }, { url: "javascript:alert(1)" }, null,
-		] }, (url, init) => {
-			assert.equal(url, "https://api.exa.ai/search");
-			assert.equal(init.method, "POST");
-			assert.equal((init.headers as Record<string, string>)["x-api-key"], "exa-secret-test-key");
-			assert.deepEqual(JSON.parse(init.body as string), { query: "test query", type: "auto", numResults: 5, contents: { highlights: true } });
-			assert.ok(init.signal);
-		}));
+		const provider = exaProvider(
+			"exa-secret-test-key",
+			stubFetch(
+				{
+					results: [
+						{ title: "Example", url: "https://example.com/a", highlights: ["first\nline", "second"] },
+						{ url: "https://example.com/b", highlights: [], text: "x".repeat(600) },
+						{ title: "Missing URL" },
+						{ url: "javascript:alert(1)" },
+						null,
+					],
+				},
+				(url, init) => {
+					assert.equal(url, "https://api.exa.ai/search");
+					assert.equal(init.method, "POST");
+					assert.equal((init.headers as Record<string, string>)["x-api-key"], "exa-secret-test-key");
+					assert.deepEqual(JSON.parse(init.body as string), {
+						query: "test query",
+						type: "auto",
+						numResults: 5,
+						contents: { highlights: true },
+					});
+					assert.ok(init.signal);
+				},
+			),
+		);
 		assert.deepEqual(await provider.search("test query", 5), [
 			{ title: "Example", url: "https://example.com/a", snippet: "first line second" },
 			{ title: "https://example.com/b", url: "https://example.com/b", snippet: "x".repeat(500) },
@@ -200,7 +227,10 @@ describe("exaProvider", () => {
 
 	it("clamps counts to Exa's range", async () => {
 		const counts: number[] = [];
-		const provider = exaProvider("key", stubFetch({ results: [] }, (_url, init) => counts.push(JSON.parse(init.body as string).numResults)));
+		const provider = exaProvider(
+			"key",
+			stubFetch({ results: [] }, (_url, init) => counts.push(JSON.parse(init.body as string).numResults)),
+		);
 		await provider.search("q", 0);
 		await provider.search("q", 200);
 		assert.deepEqual(counts, [1, 100]);
@@ -217,29 +247,32 @@ describe("exaProvider", () => {
 
 describe("firecrawlProvider (wire shape per docs.firecrawl.dev, verified 2026-10-29)", () => {
 	it("POSTs api.firecrawl.dev/v2/search with Bearer auth + query/limit, no scrape", async () => {
-		const provider = firecrawlProvider("fc-throwaway-key-000001", stubFetch(
-			{
-				success: true,
-				data: {
-					web: [
-						{ title: "Example", url: "https://example.com/c", description: "line1\nline2", position: 1 },
-						{ url: "https://example.com/untitled", description: "no title" },
-						{ title: "No URL", description: "dropped" },
-					],
+		const provider = firecrawlProvider(
+			"fc-throwaway-key-000001",
+			stubFetch(
+				{
+					success: true,
+					data: {
+						web: [
+							{ title: "Example", url: "https://example.com/c", description: "line1\nline2", position: 1 },
+							{ url: "https://example.com/untitled", description: "no title" },
+							{ title: "No URL", description: "dropped" },
+						],
+					},
 				},
-			},
-			(url, init) => {
-				assert.equal(url, "https://api.firecrawl.dev/v2/search");
-				assert.equal(init.method, "POST");
-				const headers = init.headers as Record<string, string>;
-				assert.equal(headers.authorization, "Bearer fc-throwaway-key-000001");
-				const body = JSON.parse(init.body as string);
-				assert.equal(body.query, "test query");
-				assert.equal(body.limit, 5);
-				// A bare search — scraping each hit would cost extra credits.
-				assert.equal(body.scrapeOptions, undefined);
-			},
-		));
+				(url, init) => {
+					assert.equal(url, "https://api.firecrawl.dev/v2/search");
+					assert.equal(init.method, "POST");
+					const headers = init.headers as Record<string, string>;
+					assert.equal(headers.authorization, "Bearer fc-throwaway-key-000001");
+					const body = JSON.parse(init.body as string);
+					assert.equal(body.query, "test query");
+					assert.equal(body.limit, 5);
+					// A bare search — scraping each hit would cost extra credits.
+					assert.equal(body.scrapeOptions, undefined);
+				},
+			),
+		);
 		const hits = await provider.search("test query", 5);
 		assert.deepEqual(hits, [
 			{ title: "Example", url: "https://example.com/c", snippet: "line1 line2" },
@@ -248,16 +281,15 @@ describe("firecrawlProvider (wire shape per docs.firecrawl.dev, verified 2026-10
 	});
 
 	it("reports HTTP status without exposing the provider error body", async () => {
-		const provider = firecrawlProvider("fc-throwaway-key-000001", async () =>
-			new Response(JSON.stringify({ success: false, error: "Unauthorized: Invalid token" }), { status: 401 }),
+		const provider = firecrawlProvider(
+			"fc-throwaway-key-000001",
+			async () => new Response(JSON.stringify({ success: false, error: "Unauthorized: Invalid token" }), { status: 401 }),
 		);
 		await assert.rejects(provider.search("q", 5), /Firecrawl search API 401$/);
 	});
 
 	it("reports HTTP status without exposing a non-JSON error body", async () => {
-		const provider = firecrawlProvider("fc-throwaway-key-000001", async () =>
-			new Response("Payment Required", { status: 402 }),
-		);
+		const provider = firecrawlProvider("fc-throwaway-key-000001", async () => new Response("Payment Required", { status: 402 }));
 		await assert.rejects(provider.search("q", 5), /Firecrawl search API 402$/);
 	});
 });
@@ -266,17 +298,27 @@ describe("firecrawlProvider (wire shape per docs.firecrawl.dev, verified 2026-10
 // No fetchPage, local model server, or model pricing is part of this adapter.
 describe("ollamaProvider (hosted search only)", () => {
 	it("POSTs ollama.com/api/web_search with Bearer auth and bounded snippets", async () => {
-		const provider = ollamaProvider("ollama-fake-key-123456", stubFetch({ results: [
-			{ title: "Ollama", url: "https://ollama.com", content: "line1\nline2" },
-			{ url: "https://example.org", content: "x".repeat(600) },
-			{ content: "no URL" }, { url: "javascript:alert(1)" }, null,
-		] }, (url, init) => {
-			assert.equal(url, "https://ollama.com/api/web_search");
-			assert.equal(init.method, "POST");
-			assert.equal((init.headers as Record<string, string>).authorization, "Bearer ollama-fake-key-123456");
-			assert.deepEqual(JSON.parse(init.body as string), { query: "test query", max_results: 5 });
-			assert.ok(init.signal);
-		}));
+		const provider = ollamaProvider(
+			"ollama-fake-key-123456",
+			stubFetch(
+				{
+					results: [
+						{ title: "Ollama", url: "https://ollama.com", content: "line1\nline2" },
+						{ url: "https://example.org", content: "x".repeat(600) },
+						{ content: "no URL" },
+						{ url: "javascript:alert(1)" },
+						null,
+					],
+				},
+				(url, init) => {
+					assert.equal(url, "https://ollama.com/api/web_search");
+					assert.equal(init.method, "POST");
+					assert.equal((init.headers as Record<string, string>).authorization, "Bearer ollama-fake-key-123456");
+					assert.deepEqual(JSON.parse(init.body as string), { query: "test query", max_results: 5 });
+					assert.ok(init.signal);
+				},
+			),
+		);
 		assert.deepEqual(await provider.search("test query", 5), [
 			{ title: "Ollama", url: "https://ollama.com", snippet: "line1 line2" },
 			{ title: "https://example.org", url: "https://example.org", snippet: "x".repeat(500) },
@@ -287,7 +329,10 @@ describe("ollamaProvider (hosted search only)", () => {
 
 describe("five-engine catalog and resolution", () => {
 	it("pins the approved Automatic order independently of table-driven tests", () => {
-		assert.deepEqual(SEARCH_ENGINES.map(({ id }) => id), ["tavily", "brave", "exa", "firecrawl", "ollama"]);
+		assert.deepEqual(
+			SEARCH_ENGINES.map(({ id }) => id),
+			["tavily", "brave", "exa", "firecrawl", "ollama"],
+		);
 		assert.equal(isSearchEngineId("chatgpt"), false);
 		assert.equal(isSearchEngineId("deepseek"), false);
 		for (const value of [null, {}, 1, "", "toString"]) assert.equal(isSearchEngineId(value), false);
@@ -325,11 +370,20 @@ const NEW_ADAPTERS = [
 for (const { label, create, body, field, max } of NEW_ADAPTERS) {
 	describe(`${label}: search adapter failure/shape contract`, () => {
 		it("returns an empty result array for a successful empty search", async () => {
-			assert.deepEqual(await create("fake-key", stubFetch(body, () => {})).search("q", 5), []);
+			assert.deepEqual(
+				await create(
+					"fake-key",
+					stubFetch(body, () => {}),
+				).search("q", 5),
+				[],
+			);
 		});
 		it("sends integer counts within the provider range", async () => {
 			const counts: number[] = [];
-			const provider = create("fake-key", stubFetch(body, (_url, init) => counts.push(JSON.parse(init.body as string)[field])));
+			const provider = create(
+				"fake-key",
+				stubFetch(body, (_url, init) => counts.push(JSON.parse(init.body as string)[field])),
+			);
 			for (const count of [1, 5, 10, 200, 0, 2.8]) await provider.search("q", count);
 			assert.deepEqual(counts, [1, 5, 10, max, 1, 2]);
 		});
@@ -356,11 +410,25 @@ for (const { label, create, body, field, max } of NEW_ADAPTERS) {
 }
 
 it("Firecrawl drops invalid result rows and normalizes only search descriptions", async () => {
-	const provider = firecrawlProvider("fc-fake-key-123456789", stubFetch({ success: true, data: { web: [
-		null, 1, { url: "file:///tmp/private" }, { url: "not a URL" },
-		{ title: 42, url: "https://example.org", description: "x".repeat(700), markdown: "not returned" },
-		{ url: "https://example.com", description: 123 },
-	] } }, () => {}));
+	const provider = firecrawlProvider(
+		"fc-fake-key-123456789",
+		stubFetch(
+			{
+				success: true,
+				data: {
+					web: [
+						null,
+						1,
+						{ url: "file:///tmp/private" },
+						{ url: "not a URL" },
+						{ title: 42, url: "https://example.org", description: "x".repeat(700), markdown: "not returned" },
+						{ url: "https://example.com", description: 123 },
+					],
+				},
+			},
+			() => {},
+		),
+	);
 	assert.deepEqual(await provider.search("q", 5), [
 		{ title: "https://example.org", url: "https://example.org", snippet: "x".repeat(500) },
 		{ title: "https://example.com", url: "https://example.com", snippet: "" },

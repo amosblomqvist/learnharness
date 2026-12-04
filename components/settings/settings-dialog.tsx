@@ -33,7 +33,17 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, type LucideIcon } from "lucide-react";
+import {
+	BotIcon,
+	KeyIcon,
+	KeyboardIcon,
+	PaletteIcon,
+	PlugIcon,
+	PuzzleIcon,
+	SettingsIcon,
+	WaypointsIcon,
+	type LucideIcon,
+} from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import {
@@ -97,7 +107,9 @@ const newWriteOrder = (): SettingsWriteOrder => ({ issued: 0, acknowledged: 0, p
 // Settings runs on supported browsers that predate Promise.withResolvers.
 function settingsCompletion() {
 	let resolve!: () => void;
-	const promise = new Promise<void>(done => { resolve = done; });
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
 	return { promise, resolve };
 }
 const WriteOrderContext = createContext<RefObject<SettingsWriteOrder> | null>(null);
@@ -105,11 +117,7 @@ const WriteOrderContext = createContext<RefObject<SettingsWriteOrder> | null>(nu
 /** AppShell-level mount: the sidebar row and the mod+, chord call this.
  *  `open(section)` lands the dialog on a specific section (the first-run
  *  setup flow deep-links to Keys when no provider key exists yet). */
-export function SettingsDialogProvider({
-	children,
-}: {
-	children: React.ReactNode;
-}) {
+export function SettingsDialogProvider({ children }: { children: React.ReactNode }) {
 	const interactions = useInteractionLayers();
 	const layerId = useId();
 	const writeOrder = useRef(newWriteOrder());
@@ -117,17 +125,23 @@ export function SettingsDialogProvider({
 	const [landOn, setLandOn] = useState<SectionId>("keys");
 	const [landOnRow, setLandOnRow] = useState<string | null>(null);
 	const [navigationRequest, setNavigationRequest] = useState(0);
-	const open = useCallback((section?: string, row?: string) => {
-		// Returning to this singleton is a bounded request, not a forced pop.
-		// Controlled layers may accept closure before React commits it.
-		if (interactions.getLayer(layerId) && interactions.popTo(layerId) !== "closed") return;
-		interactions.invalidateOpening();
-		setNavigationRequest(request => request + 1);
-		setLandOn(section ? section as SectionId : "keys");
-		setLandOnRow(row ?? null);
-		setShow(true);
-	}, [interactions, layerId]);
-	const close = useCallback((): CloseOutcome => { setShow(false); return "closed"; }, []);
+	const open = useCallback(
+		(section?: string, row?: string) => {
+			// Returning to this singleton is a bounded request, not a forced pop.
+			// Controlled layers may accept closure before React commits it.
+			if (interactions.getLayer(layerId) && interactions.popTo(layerId) !== "closed") return;
+			interactions.invalidateOpening();
+			setNavigationRequest((request) => request + 1);
+			setLandOn(section ? (section as SectionId) : "keys");
+			setLandOnRow(row ?? null);
+			setShow(true);
+		},
+		[interactions, layerId],
+	);
+	const close = useCallback((): CloseOutcome => {
+		setShow(false);
+		return "closed";
+	}, []);
 	useEffect(() => window.lh?.onOpenSettings?.((section) => open(section)), [open]);
 	useEffect(() => {
 		const onPluginSettings = (event: Event) => {
@@ -138,12 +152,24 @@ export function SettingsDialogProvider({
 		return () => window.removeEventListener("lh:open-plugin-settings", onPluginSettings);
 	}, [open]);
 	return (
-		<ChatGPTUIProvider><NativeSubscriptionUIProvider><WriteOrderContext.Provider value={writeOrder}><DialogContext.Provider value={{ open }}>
-			{children}
-			{show && (
-				<SettingsDialog onClose={close} initialSection={landOn} initialRow={landOnRow} navigationRequest={navigationRequest} layerId={layerId} />
-			)}
-		</DialogContext.Provider></WriteOrderContext.Provider></NativeSubscriptionUIProvider></ChatGPTUIProvider>
+		<ChatGPTUIProvider>
+			<NativeSubscriptionUIProvider>
+				<WriteOrderContext.Provider value={writeOrder}>
+					<DialogContext.Provider value={{ open }}>
+						{children}
+						{show && (
+							<SettingsDialog
+								onClose={close}
+								initialSection={landOn}
+								initialRow={landOnRow}
+								navigationRequest={navigationRequest}
+								layerId={layerId}
+							/>
+						)}
+					</DialogContext.Provider>
+				</WriteOrderContext.Provider>
+			</NativeSubscriptionUIProvider>
+		</ChatGPTUIProvider>
 	);
 }
 
@@ -167,14 +193,30 @@ function SettingsDialog({
 }) {
 	// Keep the original visual frame and plain dim backdrop. The shared
 	// untransformed boundary also contains this modal's portaled menus.
-	return <SettingsDialogBody onClose={onClose} initialSection={initialSection}
-		initialRow={initialRow} navigationRequest={navigationRequest}
-		renderFrame={frame => <HostDialog open layerId={layerId} ownerId={null}
-			onClose={onClose} frame={frame} aria-label="Settings"
-			backdropProps={{
-				className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80",
-				"data-testid": "settings-backdrop",
-			}}>{frame.props.children}</HostDialog>} />;
+	return (
+		<SettingsDialogBody
+			onClose={onClose}
+			initialSection={initialSection}
+			initialRow={initialRow}
+			navigationRequest={navigationRequest}
+			renderFrame={(frame) => (
+				<HostDialog
+					open
+					layerId={layerId}
+					ownerId={null}
+					onClose={onClose}
+					frame={frame}
+					aria-label="Settings"
+					backdropProps={{
+						className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80",
+						"data-testid": "settings-backdrop",
+					}}
+				>
+					{frame.props.children}
+				</HostDialog>
+			)}
+		/>
+	);
 }
 
 /** The dialog without the portal/backdrop — the SSR-testable frame
@@ -201,9 +243,7 @@ export function SettingsDialogBody({
 	const standaloneWriteOrder = useRef(newWriteOrder());
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
 	const { snapshot } = usePlugins();
-	const [record, setRecord] = useState<UserSettings | null | undefined>(
-		undefined,
-	);
+	const [record, setRecord] = useState<UserSettings | null | undefined>(undefined);
 	const [error, setError] = useState<string | null>(null);
 	const [fileAccessError, setFileAccessError] = useState<string | null>(null);
 	// MenuShell open-count — drives the content column's scroll lock.
@@ -248,13 +288,14 @@ export function SettingsDialogBody({
 		setActive(initialSection);
 	}, [initialSection, navigationRequest]);
 
-	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled);
+	const enabledPlugins = snapshot.plugins.filter((plugin) => plugin.info.enabled);
 	const activePluginId = active.startsWith("plugin:") ? active.slice("plugin:".length) : null;
-	const activePlugin = enabledPlugins.find(plugin => plugin.info.id === activePluginId);
+	const activePlugin = enabledPlugins.find((plugin) => plugin.info.id === activePluginId);
 	// Keep a deep link pending while discovery loads. Once discovery settles,
 	// disabled/uninstalled destinations return to management, never stale DOM.
 	const missingPlugin = activePluginId !== null && !activePlugin && !snapshot.loading;
-	const management = snapshot.plugins.find(plugin => plugin.info.id === activePluginId)?.info.origin === "core" ? "core-plugins" : "plugins";
+	const management =
+		snapshot.plugins.find((plugin) => plugin.info.id === activePluginId)?.info.origin === "core" ? "core-plugins" : "plugins";
 	useEffect(() => {
 		if (missingPlugin) setActive(management);
 	}, [missingPlugin, management]);
@@ -263,7 +304,7 @@ export function SettingsDialogBody({
 		...SECTIONS,
 		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon },
 		{ id: "plugins", label: "Community plugins", icon: PuzzleIcon },
-		...enabledPlugins.map(plugin => ({ id: `plugin:${plugin.info.id}` as const, label: plugin.info.manifest?.name ?? plugin.info.id })),
+		...enabledPlugins.map((plugin) => ({ id: `plugin:${plugin.info.id}` as const, label: plugin.info.manifest?.name ?? plugin.info.id })),
 	];
 
 	// A save may finish after its original dialog closes. Publish its
@@ -275,7 +316,9 @@ export function SettingsDialogBody({
 			setFileAccessError(fileAccessError);
 		};
 		authority.listeners.add(apply);
-		return () => { authority.listeners.delete(apply); };
+		return () => {
+			authority.listeners.delete(apply);
+		};
 	}, [writeOrder]);
 
 	// Fetch once per dialog mount. 200 {settings: null} is FIRST BOOT.
@@ -291,18 +334,18 @@ export function SettingsDialogBody({
 				authority.record = loaded;
 				authority.fileAccessError = fileAccessError;
 			}
-			setRecord(unchanged ? loaded : authority.record ?? loaded);
-			setFileAccessError(unchanged ? fileAccessError : authority.fileAccessError ?? null);
+			setRecord(unchanged ? loaded : (authority.record ?? loaded));
+			setFileAccessError(unchanged ? fileAccessError : (authority.fileAccessError ?? null));
 		};
 		fetch("/api/settings")
-			.then((r) =>
-				r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`)),
-			)
+			.then((r) => (r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`))))
 			.then((body: { settings: UserSettings | null; fileAccessError?: string }) =>
 				applyLoaded(body.settings ?? { version: CURRENT_SETTINGS_VERSION }, body.fileAccessError ?? null),
 			)
 			.catch(() => applyLoaded(null));
-		return () => { alive = false; };
+		return () => {
+			alive = false;
+		};
 	}, [writeOrder]);
 
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
@@ -336,8 +379,15 @@ export function SettingsDialogBody({
 				// request body, including when normalization leaves the old value.
 				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; fileAccessError?: string } | null;
 				const stored = reply?.settings;
-				if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.version !== 1 ||
-					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
+				if (
+					!stored ||
+					typeof stored !== "object" ||
+					Array.isArray(stored) ||
+					stored.version !== 1 ||
+					!stored[section] ||
+					typeof stored[section] !== "object" ||
+					Array.isArray(stored[section])
+				) {
 					if (ticket === writeOrder.current.issued) setError(`${section}: Could not confirm saved settings. Your input has been kept.`);
 					return false;
 				}
@@ -370,7 +420,7 @@ export function SettingsDialogBody({
 		const settled = settingsCompletion();
 		authority.promptDeletion = settled.promise;
 		try {
-			if (!await remove()) return "delete-failed" as const;
+			if (!(await remove())) return "delete-failed" as const;
 			const stored = authority.record;
 			if (stored?.agent?.prompts?.[path] !== undefined) {
 				const patched = { ...stored, agent: composePromptSwitch(stored.agent, path, false) };
@@ -411,29 +461,23 @@ export function SettingsDialogBody({
 			<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
 				<h2 className="font-title text-2xl tracking-tight">Settings</h2>
 				<Hint
-						// Esc closes through the shared interaction owner.
-						label="Close"
-						binding="escape"
-						side="left"
-					>
-						<button
-					type="button"
-					aria-label="Close settings"
-					data-testid="settings-close"
-					className="ml-auto size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					onClick={onClose}
+					// Esc closes through the shared interaction owner.
+					label="Close"
+					binding="escape"
+					side="left"
 				>
-					<svg
-						viewBox="0 0 16 16"
-						className="mx-auto size-3.5"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.5"
+					<button
+						type="button"
+						aria-label="Close settings"
+						data-testid="settings-close"
+						className="ml-auto size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						onClick={onClose}
 					>
-						<path d="M4 4l8 8M12 4l-8 8" />
-					</svg>
-				</button>
-					</Hint>
+						<svg viewBox="0 0 16 16" className="mx-auto size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+							<path d="M4 4l8 8M12 4l-8 8" />
+						</svg>
+					</button>
+				</Hint>
 			</header>
 
 			<div className="flex min-h-0 flex-1">
@@ -452,9 +496,7 @@ export function SettingsDialogBody({
 								data-testid={`settings-nav-${s.id}`}
 								aria-current={selected === s.id}
 								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-colors ${
-									selected === s.id
-										? "bg-accent text-foreground"
-										: "text-muted-foreground hover:bg-accent hover:text-foreground"
+									selected === s.id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
 								}`}
 								onClick={() => setActive(s.id)}
 							>
@@ -472,43 +514,34 @@ export function SettingsDialogBody({
 				    open/close, the count keeps overlap honest). The lock
 				    intercepts wheel/touch instead of hiding the scrollbar —
 				    nothing may shift when the lock engages. */}
-				<div
-					ref={contentRef}
-					className="min-w-0 flex-1 overflow-y-auto"
-					data-testid="settings-content"
-				>
+				<div ref={contentRef} className="min-w-0 flex-1 overflow-y-auto" data-testid="settings-content">
 					{error && !activePluginId && selected !== "plugins" && selected !== "core-plugins" && (
-						<p
-							role="alert"
-							className="m-4 rounded-sm border border-error/40 px-3 py-2 text-xs text-error"
-							data-testid="settings-error"
-						>
+						<p role="alert" className="m-4 rounded-sm border border-error/40 px-3 py-2 text-xs text-error" data-testid="settings-error">
 							{error}
 						</p>
 					)}
-					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
-						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
-							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
-								: record === undefined ? (
-						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							Loading settings…
+					{selected === "plugins" || selected === "core-plugins" ? (
+						<PluginsSection
+							origin={selected === "core-plugins" ? "core" : "community"}
+							onOpenSettings={(pluginId) => setActive(`plugin:${pluginId}`)}
+						/>
+					) : activePlugin ? (
+						<PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
+					) : activePluginId !== null ? (
+						<p role="status" className="px-6 py-5 text-xs text-muted-foreground">
+							Loading plugins…
 						</p>
+					) : record === undefined ? (
+						<p className="px-6 py-5 text-xs text-muted-foreground/70">Loading settings…</p>
 					) : record === null ? (
-						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							Settings could not be loaded — refresh to retry.
-						</p>
+						<p className="px-6 py-5 text-xs text-muted-foreground/70">Settings could not be loaded — refresh to retry.</p>
 					) : (
 						<div>
 							{active === "general" && (
-								<SettingsSection
-									title="General"
-									testid="section-general"
-								>
+								<SettingsSection title="General" testid="section-general">
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
-										onAutoUpdateChange={(on) =>
-											void write("general", { ...record.general, autoUpdate: on })
-										}
+										onAutoUpdateChange={(on) => void write("general", { ...record.general, autoUpdate: on })}
 									/>
 								</SettingsSection>
 							)}
@@ -518,62 +551,36 @@ export function SettingsDialogBody({
 								</SettingsSection>
 							)}
 							{active === "agent" && (
-								<SettingsSection
-									title="Agent"
-									testid="section-agent"
-								>
+								<SettingsSection title="Agent" testid="section-agent">
 									<AgentSection
 										agent={record.agent}
 										fileAccessError={fileAccessError}
 										models={record.models}
 										graph={record.graph}
 										compaction={record.compaction}
-										onModelsChange={(next: ModelsSettings) =>
-											void write("models", next)
-										}
-										onSectionChange={(next, confirms) =>
-											write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))
-										}
+										onModelsChange={(next: ModelsSettings) => void write("models", next)}
+										onSectionChange={(next, confirms) => write("agent", next, confirms && ((stored) => confirms(stored.agent ?? {})))}
 										onDeletePromptOverride={deletePromptOverride}
-										onCompactionChange={(next: CompactionSettings) =>
-											write("compaction", next)
-										}
+										onCompactionChange={(next: CompactionSettings) => write("compaction", next)}
 									/>
 								</SettingsSection>
 							)}
 							{active === "appearance" && (
-								<SettingsSection
-									title="Appearance"
-									testid="section-appearance"
-								>
+								<SettingsSection title="Appearance" testid="section-appearance">
 									<AppearanceSection
 										appearance={record.appearance}
-										onSectionChange={(next: AppearanceSettings) =>
-											write("appearance", next)
-										}
+										onSectionChange={(next: AppearanceSettings) => write("appearance", next)}
 									/>
 									<StartExpandedSwitches onToggle={toggleDisclosure} />
 								</SettingsSection>
 							)}
 							{active === "graph" && (
-								<SettingsSection
-									title="Graph"
-									testid="section-graph"
-								>
-									<GraphSection
-										graph={record.graph}
-										onSectionChange={(next: GraphSettings) =>
-											write("graph", next)
-										}
-									/>
+								<SettingsSection title="Graph" testid="section-graph">
+									<GraphSection graph={record.graph} onSectionChange={(next: GraphSettings) => write("graph", next)} />
 								</SettingsSection>
 							)}
 							{active === "keyboard" && (
-								<SettingsSection
-									title="Keyboard"
-									hint="Stored on this device"
-									testid="section-keyboard"
-								>
+								<SettingsSection title="Keyboard" hint="Stored on this device" testid="section-keyboard">
 									<KeyboardSection />
 								</SettingsSection>
 							)}

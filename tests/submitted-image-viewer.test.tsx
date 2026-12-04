@@ -13,7 +13,11 @@ const image = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGg
 const source = `data:${image.mimeType};base64,${image.data}`;
 
 test("raster images reuse the figure viewport without SVG markup, white backing or inversion", () => {
-	const html = renderToStaticMarkup(<InteractionLayersProvider><MermaidOverlay image={{ src: source, width: 2000, height: 1375 }} onClose={() => {}} /></InteractionLayersProvider>);
+	const html = renderToStaticMarkup(
+		<InteractionLayersProvider>
+			<MermaidOverlay image={{ src: source, width: 2000, height: 1375 }} onClose={() => {}} />
+		</InteractionLayersProvider>,
+	);
 	const { document } = parseHTML(html);
 	const overlay = document.querySelector('[data-testid="mermaid-overlay"]')!;
 	assert.equal(overlay.getAttribute("aria-label"), "Image focus");
@@ -29,26 +33,46 @@ test("raster images reuse the figure viewport without SVG markup, white backing 
 test("clicking a thumbnail opens the same accepted bytes in the shared viewer and X closes it", async () => {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	const previous = new Map<string, PropertyDescriptor | undefined>();
-	for (const [key, value] of Object.entries({ window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
+	for (const [key, value] of Object.entries({
+		window: dom.window,
+		document: dom.document,
+		Element: dom.window.Element,
+		HTMLElement: dom.window.HTMLElement,
+		IS_REACT_ACT_ENVIRONMENT: true,
+	})) {
 		previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
 		Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 	}
 	const root = createRoot(document.getElementById("root")!);
 	function Harness() {
 		const [focus, setFocus] = useState<SessionImage | null>(null);
-		return <SessionMermaidContext.Provider value={{ openMermaid() {}, openFigure() {}, openImage: setFocus }}>
-			<SubmittedImages images={[image]} />
-			{focus && <MermaidOverlay image={focus} onClose={() => setFocus(null)} />}
-		</SessionMermaidContext.Provider>;
+		return (
+			<SessionMermaidContext.Provider value={{ openMermaid() {}, openFigure() {}, openImage: setFocus }}>
+				<SubmittedImages images={[image]} />
+				{focus && <MermaidOverlay image={focus} onClose={() => setFocus(null)} />}
+			</SessionMermaidContext.Provider>
+		);
 	}
 	try {
-		await act(async () => root.render(<InteractionLayersProvider><Harness /></InteractionLayersProvider>));
+		await act(async () =>
+			root.render(
+				<InteractionLayersProvider>
+					<Harness />
+				</InteractionLayersProvider>,
+			),
+		);
 		const thumbnail = document.querySelector('[data-testid="submitted-images"] img')!;
 		Object.defineProperties(thumbnail, { naturalWidth: { value: 2000 }, naturalHeight: { value: 1375 } });
-		await act(async () => { document.querySelector('[aria-label="Open submitted image fullscreen"]')!.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+		await act(async () => {
+			document
+				.querySelector('[aria-label="Open submitted image fullscreen"]')!
+				.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+		});
 		const expanded = document.querySelector('[data-testid="mermaid-overlay"] img')!;
 		assert.equal(expanded.getAttribute("src"), thumbnail.getAttribute("src"));
-		await act(async () => { document.querySelector('[data-testid="mermaid-overlay-close"]')!.dispatchEvent(new dom.window.Event("click", { bubbles: true })); });
+		await act(async () => {
+			document.querySelector('[data-testid="mermaid-overlay-close"]')!.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+		});
 		assert.equal(document.querySelector('[data-testid="mermaid-overlay"]'), null);
 		assert.equal(document.querySelector('[data-testid="submitted-images"] img'), thumbnail);
 	} finally {

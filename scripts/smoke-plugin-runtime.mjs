@@ -5,23 +5,38 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 export const PLUGIN_KNOWLEDGE_FIXTURE = Object.freeze({
-	sourceId: "src_plugin_knowledge_smoke", chainId: "arg_plugin_knowledge_smoke",
-	premiseId: "n_plugin_knowledge_premise", conclusionId: "n_plugin_knowledge_conclusion",
+	sourceId: "src_plugin_knowledge_smoke",
+	chainId: "arg_plugin_knowledge_smoke",
+	premiseId: "n_plugin_knowledge_premise",
+	conclusionId: "n_plugin_knowledge_conclusion",
 	sourceLabel: "Plugin knowledge proof",
 });
 
 export const PLUGIN_PICKER_SETTINGS_FIXTURE = Object.freeze({ id: "native-smoke-picker-settings", name: "Picker settings proof" });
 export const PLUGIN_QUESTION_FIXTURE = Object.freeze({
-	chatId: "chat_plugin_question_smoke", title: "Plugin question proof", model: "question-fixture", nodeId: "smoke-question-node",
-	predictTool: "native_smoke_predict", checkTool: "native_smoke_check", referenceMarker: "PRIVATE_QUESTION_REFERENCE_7f13",
-	predictPrompt: "QUESTION_SMOKE_PREDICT", checkPrompt: "QUESTION_SMOKE_CHECK", review: "Offline teacher review received the exact learner answer and separate host thinking. No grading hook ran.",
+	chatId: "chat_plugin_question_smoke",
+	title: "Plugin question proof",
+	model: "question-fixture",
+	nodeId: "smoke-question-node",
+	predictTool: "native_smoke_predict",
+	checkTool: "native_smoke_check",
+	referenceMarker: "PRIVATE_QUESTION_REFERENCE_7f13",
+	predictPrompt: "QUESTION_SMOKE_PREDICT",
+	checkPrompt: "QUESTION_SMOKE_CHECK",
+	review: "Offline teacher review received the exact learner answer and separate host thinking. No grading hook ran.",
 });
 
 export const PLUGIN_SESSION_FIXTURE = Object.freeze({
-	chatId: "chat_plugin_session_smoke", practiceId: "chat_plugin_session_practice_smoke",
-	title: "Session extension proof", practiceTitle: "Session image thinking proof", model: "session-fixture",
-	questionPrompt: "SESSION_SMOKE_CHECK", practicePrompt: "SESSION_SMOKE_PROBLEM", tool: "native_smoke_session_check", typeId: "smoke-session-check",
-	codeSuffix: "\n```javascript\nconst verbatim = \"<canvas> & image\";\n```\n",
+	chatId: "chat_plugin_session_smoke",
+	practiceId: "chat_plugin_session_practice_smoke",
+	title: "Session extension proof",
+	practiceTitle: "Session image thinking proof",
+	model: "session-fixture",
+	questionPrompt: "SESSION_SMOKE_CHECK",
+	practicePrompt: "SESSION_SMOKE_PROBLEM",
+	tool: "native_smoke_session_check",
+	typeId: "smoke-session-check",
+	codeSuffix: '\n```javascript\nconst verbatim = "<canvas> & image";\n```\n',
 	pathText: "./fixture-attached.png",
 });
 
@@ -29,10 +44,21 @@ export function createPluginSmokeFixture(home) {
 	const pluginRoot = path.join(home, "data", "plugins", "native-smoke");
 	const directory = path.join(pluginRoot, "dist");
 	fs.mkdirSync(path.join(directory, "assets"), { recursive: true });
-	fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify({
-		apiVersion: 1, id: "native-smoke", name: "Runtime proof", version: "1.0.0", minAppVersion: "0.3.7", main: "main.js", backend: "backend.cjs",
-	}));
-	fs.writeFileSync(path.join(directory, "backend.cjs"), `
+	fs.writeFileSync(
+		path.join(directory, "manifest.json"),
+		JSON.stringify({
+			apiVersion: 1,
+			id: "native-smoke",
+			name: "Runtime proof",
+			version: "1.0.0",
+			minAppVersion: "0.3.7",
+			main: "main.js",
+			backend: "backend.cjs",
+		}),
+	);
+	fs.writeFileSync(
+		path.join(directory, "backend.cjs"),
+		`
 const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
@@ -235,7 +261,8 @@ exports.activate = async (ctx) => {
   }] });
   ctx.handle("proof", (input) => ({ answer: input, node: process.versions.node, data: ctx.dataDirectory, learning: ctx.learning.directory }));
 };
-`);
+`,
+	);
 	const helper = `
 export const message = "External module loaded";
 export function mountPickerProof(ctx, container, signal, scope, mountCount) {
@@ -283,8 +310,13 @@ export function mountPickerProof(ctx, container, signal, scope, mountCount) {
 	].join("\n\n");
 	const updatedDiagram = "# Updated diagram proof\n\n```mermaid\nflowchart LR\n  updatedA[Updated start] --> updatedB[Updated finish]\n```";
 	const invalidDiagram = "# Invalid diagram proof\n\n```mermaid\nflowchart LR\n  Static[unterminated\n```";
-	fs.writeFileSync(path.join(directory, "assets", "markdown-proof.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24" viewBox="0 0 48 24"><rect width="48" height="24" fill="#64748b"/><circle cx="12" cy="12" r="7" fill="#f8fafc"/></svg>\n');
-	fs.writeFileSync(path.join(directory, "assets", "markdown-proof.js"), `
+	fs.writeFileSync(
+		path.join(directory, "assets", "markdown-proof.svg"),
+		'<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24" viewBox="0 0 48 24"><rect width="48" height="24" fill="#64748b"/><circle cx="12" cy="12" r="7" fill="#f8fafc"/></svg>\n',
+	);
+	fs.writeFileSync(
+		path.join(directory, "assets", "markdown-proof.js"),
+		`
 const formattedSource = ${JSON.stringify(formattedMarkdown)};
 const updatedDiagram = ${JSON.stringify(updatedDiagram)};
 const invalidDiagram = ${JSON.stringify(invalidDiagram)};
@@ -334,8 +366,11 @@ export function mountMarkdownProof(ctx, container, signal, scope, mountCount, cu
   mount();
   return () => { clearTimeout(raceTimer); raceObserver?.disconnect(); signal.removeEventListener("abort", parentAbort); handle.dispose(); widgetScope.abort(); root.remove(); };
 }
-`);
-	fs.writeFileSync(path.join(directory, "assets", "question-proof.js"), `
+`,
+	);
+	fs.writeFileSync(
+		path.join(directory, "assets", "question-proof.js"),
+		`
 // External public-API renderer. No app imports, editor library, or grading hooks.
 export function registerQuestionProof(ctx) {
   let mounts = 0;
@@ -380,8 +415,11 @@ export function registerQuestionProof(ctx) {
     }
   });
 }
-`);
-	fs.writeFileSync(path.join(directory, "assets", "session-proof.js"), `
+`,
+	);
+	fs.writeFileSync(
+		path.join(directory, "assets", "session-proof.js"),
+		`
 // Independent external fixture: PUBLIC ctx only. Attributes below belong only
 // to DOM created here; native host DOM is never patched or used as authority.
 const fixture = ${JSON.stringify(PLUGIN_SESSION_FIXTURE)};
@@ -465,8 +503,11 @@ export function registerSessionProof(ctx) {
     await report({ event: "stale-target", error });
   } };
 }
-`);
-	fs.writeFileSync(path.join(directory, "main.js"), `
+`,
+	);
+	fs.writeFileSync(
+		path.join(directory, "main.js"),
+		`
 import { message, mountPickerProof } from "./assets/helper.js";
 import { mountMarkdownProof } from "./assets/markdown-proof.js";
 import { registerQuestionProof } from "./assets/question-proof.js";
@@ -532,24 +573,35 @@ export function activate(ctx) {
     return () => { cleanupMarkdown(); container.replaceChildren(); };
   }});
 }
-`);
+`,
+	);
 	// Separate frontend-only custom Settings page: preserve native-smoke's
 	// existing schema registration/update-handle proof, without host injection.
 	const settingsFixture = PLUGIN_PICKER_SETTINGS_FIXTURE;
 	const settingsDirectory = path.join(home, "data", "plugins", settingsFixture.id, "dist");
 	fs.mkdirSync(path.join(settingsDirectory, "assets"), { recursive: true });
-	fs.writeFileSync(path.join(settingsDirectory, "manifest.json"), JSON.stringify({
-		apiVersion: 1, id: settingsFixture.id, name: settingsFixture.name,
-		version: "1.0.0", minAppVersion: "0.3.7", main: "main.js",
-	}));
+	fs.writeFileSync(
+		path.join(settingsDirectory, "manifest.json"),
+		JSON.stringify({
+			apiVersion: 1,
+			id: settingsFixture.id,
+			name: settingsFixture.name,
+			version: "1.0.0",
+			minAppVersion: "0.3.7",
+			main: "main.js",
+		}),
+	);
 	fs.writeFileSync(path.join(settingsDirectory, "assets", "helper.js"), helper);
-	fs.writeFileSync(path.join(settingsDirectory, "main.js"), `
+	fs.writeFileSync(
+		path.join(settingsDirectory, "main.js"),
+		`
 import { mountPickerProof } from "./assets/helper.js";
 export function activate(ctx) {
   let mounts = 0;
   ctx.registerSettings((container, signal) => mountPickerProof(ctx, container, signal, "settings", ++mounts));
 }
-`);
+`,
+	);
 	fs.mkdirSync(path.join(pluginRoot, "data"), { recursive: true });
 	fs.writeFileSync(path.join(pluginRoot, "data", "private.json"), '{"private":true}\n');
 	// Seed native history. Admission opens only held LOOPBACK protocol requests;
@@ -558,63 +610,186 @@ export function activate(ctx) {
 	// Browser proof exercises the SAME shared Markdown/tool surfaces as lessons.
 	const chats = path.join(home, "data", "chats");
 	fs.mkdirSync(chats, { recursive: true });
-	fs.writeFileSync(path.join(chats, "chat_plugin_smoke.json"), JSON.stringify({
-		version: 1, id: "chat_plugin_smoke", title: "Plugin transcript proof",
-		createdAt: new Date(0).toISOString(), updatedAt: new Date().toISOString(),
-		messages: [
-			{ id: "user_smoke", role: "user", content: "Show the stored plugin rendering fixture.", timestamp: 1 },
-			{ id: "assistant_smoke", role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture",
-				content: [
-					{ type: "text", text: "```smoke-note proof=1\nFence source.\n```" },
-					{ type: "toolCall", id: "call_smoke", name: "native_smoke_echo", arguments: { value: "Stored input" } },
-				], stopReason: "toolUse", timestamp: 2,
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+	fs.writeFileSync(
+		path.join(chats, "chat_plugin_smoke.json"),
+		JSON.stringify(
+			{
+				version: 1,
+				id: "chat_plugin_smoke",
+				title: "Plugin transcript proof",
+				createdAt: new Date(0).toISOString(),
+				updatedAt: new Date().toISOString(),
+				messages: [
+					{ id: "user_smoke", role: "user", content: "Show the stored plugin rendering fixture.", timestamp: 1 },
+					{
+						id: "assistant_smoke",
+						role: "assistant",
+						api: "openai-completions",
+						provider: "fixture",
+						model: "fixture",
+						content: [
+							{ type: "text", text: "```smoke-note proof=1\nFence source.\n```" },
+							{ type: "toolCall", id: "call_smoke", name: "native_smoke_echo", arguments: { value: "Stored input" } },
+						],
+						stopReason: "toolUse",
+						timestamp: 2,
+						usage: {
+							input: 0,
+							output: 0,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 0,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+					},
+					{
+						id: "result_smoke",
+						role: "toolResult",
+						toolCallId: "call_smoke",
+						toolName: "native_smoke_echo",
+						content: [{ type: "text", text: "Stored native result" }],
+						details: { value: "Tool detail" },
+						isError: false,
+						timestamp: 3,
+					},
+					{
+						id: "steer_job_plugin_smoke",
+						role: "custom",
+						customType: "subagent-steer",
+						display: true,
+						content: "A stored fixture worker finished; no real model was called.",
+						timestamp: 4,
+						details: {
+							jobId: "job_plugin_smoke",
+							kind: "plugin",
+							toolCallId: "call_smoke",
+							result: {
+								pluginId: "native-smoke",
+								toolName: "native_smoke_echo",
+								input: { value: "Stored input" },
+								outcome: { id: "task_smoke", status: "succeeded", result: { value: "Worker detail" } },
+								text: "Stored worker result",
+								data: { value: "Worker detail" },
+							},
+						},
+					},
+				],
 			},
-			{ id: "result_smoke", role: "toolResult", toolCallId: "call_smoke", toolName: "native_smoke_echo",
-				content: [{ type: "text", text: "Stored native result" }], details: { value: "Tool detail" }, isError: false, timestamp: 3 },
-			{ id: "steer_job_plugin_smoke", role: "custom", customType: "subagent-steer", display: true,
-				content: "A stored fixture worker finished; no real model was called.", timestamp: 4,
-				details: { jobId: "job_plugin_smoke", kind: "plugin", toolCallId: "call_smoke", result: {
-					pluginId: "native-smoke", toolName: "native_smoke_echo", input: { value: "Stored input" },
-					outcome: { id: "task_smoke", status: "succeeded", result: { value: "Worker detail" } },
-					text: "Stored worker result", data: { value: "Worker detail" },
-				} },
-			},
-		],
-	}, null, 2));
+			null,
+			2,
+		),
+	);
 	// Only prerequisite teaching truth is seeded. Plugin question authority and
 	// answers MUST be minted by real native turns against the loopback provider.
 	const questionFixture = PLUGIN_QUESTION_FIXTURE;
 	const tree = { nodes: [{ id: questionFixture.nodeId, title: "Offline text node" }], edges: [], version: 1 };
-	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-	const assistant = (id, content) => ({ id, role: "assistant", api: "openai-completions", provider: "custom", model: questionFixture.model, content, stopReason: "toolUse", timestamp: 2, usage });
-	const result = (id, toolCallId, toolName, details) => ({ id, role: "toolResult", toolCallId, toolName, content: [{ type: "text", text: "Offline prerequisite completed." }], details, isError: false, timestamp: 3 });
-	fs.writeFileSync(path.join(chats, questionFixture.chatId + ".json"), JSON.stringify({
-		version: 1, id: questionFixture.chatId, title: questionFixture.title, tree,
-		createdAt: new Date(0).toISOString(), updatedAt: new Date().toISOString(),
-		settings: { model: { provider: "custom", id: questionFixture.model } },
-		messages: [
-			{ id: "question_seed_user", role: "user", content: "Offline native question proof.", timestamp: 1 },
-			assistant("question_seed_probe", [{ type: "toolCall", id: "question_seed_probe_call", name: "probe_done", arguments: { assessment: { strands: [{ strand: "Text", assessment: "Ready for teaching." }] } } }]),
-			result("question_seed_probe_result", "question_seed_probe_call", "probe_done", { ok: true }),
-			assistant("question_seed_plan", [{ type: "toolCall", id: "question_seed_plan_call", name: "plan_init", arguments: { mermaid: "graph TD\n  " + questionFixture.nodeId + "[Offline text node]" } }]),
-			result("question_seed_plan_result", "question_seed_plan_call", "plan_init", { ok: true, tree }),
-			{ ...assistant("question_seed_notes", [{ type: "text", text: Array.from({ length: 80 }, (_, index) => "Offline lesson paragraph " + index + ": preserve whitespace and keep thinking separate.").join("\n\n") }]), stopReason: "stop" },
-		],
-	}, null, 2));
+	const usage = {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
+	const assistant = (id, content) => ({
+		id,
+		role: "assistant",
+		api: "openai-completions",
+		provider: "custom",
+		model: questionFixture.model,
+		content,
+		stopReason: "toolUse",
+		timestamp: 2,
+		usage,
+	});
+	const result = (id, toolCallId, toolName, details) => ({
+		id,
+		role: "toolResult",
+		toolCallId,
+		toolName,
+		content: [{ type: "text", text: "Offline prerequisite completed." }],
+		details,
+		isError: false,
+		timestamp: 3,
+	});
+	fs.writeFileSync(
+		path.join(chats, questionFixture.chatId + ".json"),
+		JSON.stringify(
+			{
+				version: 1,
+				id: questionFixture.chatId,
+				title: questionFixture.title,
+				tree,
+				createdAt: new Date(0).toISOString(),
+				updatedAt: new Date().toISOString(),
+				settings: { model: { provider: "custom", id: questionFixture.model } },
+				messages: [
+					{ id: "question_seed_user", role: "user", content: "Offline native question proof.", timestamp: 1 },
+					assistant("question_seed_probe", [
+						{
+							type: "toolCall",
+							id: "question_seed_probe_call",
+							name: "probe_done",
+							arguments: { assessment: { strands: [{ strand: "Text", assessment: "Ready for teaching." }] } },
+						},
+					]),
+					result("question_seed_probe_result", "question_seed_probe_call", "probe_done", { ok: true }),
+					assistant("question_seed_plan", [
+						{
+							type: "toolCall",
+							id: "question_seed_plan_call",
+							name: "plan_init",
+							arguments: { mermaid: "graph TD\n  " + questionFixture.nodeId + "[Offline text node]" },
+						},
+					]),
+					result("question_seed_plan_result", "question_seed_plan_call", "plan_init", { ok: true, tree }),
+					{
+						...assistant("question_seed_notes", [
+							{
+								type: "text",
+								text: Array.from(
+									{ length: 80 },
+									(_, index) => "Offline lesson paragraph " + index + ": preserve whitespace and keep thinking separate.",
+								).join("\n\n"),
+							},
+						]),
+						stopReason: "stop",
+					},
+				],
+			},
+			null,
+			2,
+		),
+	);
 	// Duplicate only the established ordinary prerequisite teaching history.
 	// New pending questions/results are exclusively authored by native turns.
 	const session = PLUGIN_SESSION_FIXTURE;
 	const bootstrap = JSON.parse(fs.readFileSync(path.join(chats, questionFixture.chatId + ".json"), "utf8"));
-	fs.writeFileSync(path.join(chats, session.chatId + ".json"), JSON.stringify({ ...bootstrap,
-		id: session.chatId, title: session.title, settings: { model: { provider: "custom", id: session.model } },
-	}, null, 2));
-	fs.writeFileSync(path.join(chats, session.practiceId + ".json"), JSON.stringify({
-		version: 1, id: session.practiceId, kind: "practice", title: session.practiceTitle,
-		createdAt: new Date(0).toISOString(), updatedAt: new Date().toISOString(),
-		settings: { model: { provider: "custom", id: session.model } }, messages: [],
-	}, null, 2));
+	fs.writeFileSync(
+		path.join(chats, session.chatId + ".json"),
+		JSON.stringify(
+			{ ...bootstrap, id: session.chatId, title: session.title, settings: { model: { provider: "custom", id: session.model } } },
+			null,
+			2,
+		),
+	);
+	fs.writeFileSync(
+		path.join(chats, session.practiceId + ".json"),
+		JSON.stringify(
+			{
+				version: 1,
+				id: session.practiceId,
+				kind: "practice",
+				title: session.practiceTitle,
+				createdAt: new Date(0).toISOString(),
+				updatedAt: new Date().toISOString(),
+				settings: { model: { provider: "custom", id: session.model } },
+				messages: [],
+			},
+			null,
+			2,
+		),
+	);
 	// Inert graph truth is seeded by the HOST fixture before boot, never by
 	// plugin code. The caller must set LH_DATA_DIR to this disposable home/data
 	// (as smoke-server.mjs does). Exclusive writes refuse existing graph data.
@@ -625,11 +800,26 @@ export function activate(ctx) {
 	const provenance = [{ chatId: fixture.sourceId, messageId: "" }];
 	const nodes = [
 		{ id: fixture.premiseId, name: "Fixture premise", statement: "This is an inert picker premise.", aliases: [], createdAt, provenance },
-		{ id: fixture.conclusionId, name: "Fixture conclusion", statement: "This is an inert picker conclusion.", aliases: [], createdAt, provenance },
+		{
+			id: fixture.conclusionId,
+			name: "Fixture conclusion",
+			statement: "This is an inert picker conclusion.",
+			aliases: [],
+			createdAt,
+			provenance,
+		},
 	];
-	fs.writeFileSync(path.join(graph, "nodes.jsonl"), nodes.map(node => JSON.stringify(node)).join("\n") + "\n", { flag: "wx" });
-	fs.writeFileSync(path.join(graph, "chains.jsonl"), JSON.stringify({ id: fixture.chainId, premises: [fixture.premiseId], conclusion: fixture.conclusionId, createdAt, provenance }) + "\n", { flag: "wx" });
-	fs.writeFileSync(path.join(graph, "sources.json"), JSON.stringify({ [fixture.sourceId]: { id: fixture.sourceId, filePath: fixture.sourceLabel + ".md", importedAt: createdAt } }) + "\n", { flag: "wx" });
+	fs.writeFileSync(path.join(graph, "nodes.jsonl"), nodes.map((node) => JSON.stringify(node)).join("\n") + "\n", { flag: "wx" });
+	fs.writeFileSync(
+		path.join(graph, "chains.jsonl"),
+		JSON.stringify({ id: fixture.chainId, premises: [fixture.premiseId], conclusion: fixture.conclusionId, createdAt, provenance }) + "\n",
+		{ flag: "wx" },
+	);
+	fs.writeFileSync(
+		path.join(graph, "sources.json"),
+		JSON.stringify({ [fixture.sourceId]: { id: fixture.sourceId, filePath: fixture.sourceLabel + ".md", importedAt: createdAt } }) + "\n",
+		{ flag: "wx" },
+	);
 	return pluginRoot;
 }
 
@@ -638,38 +828,59 @@ export async function verifyPluginServer(url, home, headers = {}) {
 	const activated = path.join(directory, "data", "activated.txt");
 	const disabled = path.join(directory, "data", "disabled.txt");
 	const jsonRequest = async (route, method, body, expected = 200) => {
-		const response = await fetch(url + route, { method, headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+		const response = await fetch(url + route, {
+			method,
+			headers: { ...headers, "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
 		const payload = await response.json();
 		if (response.status !== expected) throw new Error(`${method} ${route}: ${response.status}: ${JSON.stringify(payload)}`);
 		return payload;
 	};
 	const listing = await (await fetch(url + "/api/plugins", { headers })).json();
 	const plugin = listing.plugins?.find((item) => item.id === "native-smoke");
-	if (listing.communityEnabled !== false || !plugin || plugin.enabled || plugin.status !== "disabled") throw new Error("External plugins must be discovered disabled without executing code");
+	if (listing.communityEnabled !== false || !plugin || plugin.enabled || plugin.status !== "disabled")
+		throw new Error("External plugins must be discovered disabled without executing code");
 	if (fs.existsSync(activated)) throw new Error("Disabled plugin backend was evaluated");
 	await jsonRequest("/api/plugins", "PUT", { enabled: true });
 	await jsonRequest("/api/plugins/native-smoke", "PUT", { enabled: true });
 	const proof = await jsonRequest("/api/plugins/native-smoke/call", "POST", { operation: "proof", input: "packaged-runtime" });
-	if (proof.result?.answer !== "packaged-runtime" || !proof.result.node || proof.result.data !== path.join(directory, "data") || proof.result.learning !== path.join(home, "data")) throw new Error("Native backend/context/bridge proof failed");
+	if (
+		proof.result?.answer !== "packaged-runtime" ||
+		!proof.result.node ||
+		proof.result.data !== path.join(directory, "data") ||
+		proof.result.learning !== path.join(home, "data")
+	)
+		throw new Error("Native backend/context/bridge proof failed");
 	if (!fs.existsSync(activated)) throw new Error("Native backend did not activate");
 	const admission = await jsonRequest("/api/plugins/native-smoke/call", "POST", { operation: "admission-status" });
-	if (admission.result?.tasks?.length !== 0 || admission.result?.counts?.requests !== 0 || admission.result?.counts?.active !== 0) throw new Error("Plugin activation must not automatically start worker/model requests");
+	if (admission.result?.tasks?.length !== 0 || admission.result?.counts?.requests !== 0 || admission.result?.counts?.active !== 0)
+		throw new Error("Plugin activation must not automatically start worker/model requests");
 	const questions = await jsonRequest("/api/plugins/native-smoke/call", "POST", { operation: "question-status" });
-	if (questions.result?.counts?.requests !== 0 || questions.result?.requests?.length !== 0) throw new Error("Question registration must not start a native turn");
+	if (questions.result?.counts?.requests !== 0 || questions.result?.requests?.length !== 0)
+		throw new Error("Question registration must not start a native turn");
 	const mock = new URL(admission.result.mockBase);
-	if (mock.protocol !== "http:" || mock.hostname !== "127.0.0.1" || mock.pathname !== "/v1" || !mock.port) throw new Error("Fixture mock must bind an ephemeral loopback endpoint");
+	if (mock.protocol !== "http:" || mock.hostname !== "127.0.0.1" || mock.pathname !== "/v1" || !mock.port)
+		throw new Error("Fixture mock must bind an ephemeral loopback endpoint");
 	for (const asset of ["main.js", "assets/helper.js", "assets/markdown-proof.js", "assets/question-proof.js", "assets/session-proof.js"]) {
 		const response = await fetch(`${url}/api/plugins/native-smoke/assets/${asset}`, { headers });
-		if (response.status !== 200 || !response.headers.get("content-type")?.includes("javascript")) throw new Error(`Frontend module unavailable: ${asset}`);
+		if (response.status !== 200 || !response.headers.get("content-type")?.includes("javascript"))
+			throw new Error(`Frontend module unavailable: ${asset}`);
 	}
 	const image = await fetch(`${url}/api/plugins/native-smoke/assets/assets/markdown-proof.svg`, { headers });
-	if (image.status !== 200 || !image.headers.get("content-type")?.includes("image/svg+xml") || !(await image.text()).includes('width="48" height="24"')) throw new Error("Local static Markdown image fixture unavailable");
+	if (
+		image.status !== 200 ||
+		!image.headers.get("content-type")?.includes("image/svg+xml") ||
+		!(await image.text()).includes('width="48" height="24"')
+	)
+		throw new Error("Local static Markdown image fixture unavailable");
 	for (const asset of ["backend.cjs", "manifest.json", "data/private.json"]) {
 		const response = await fetch(`${url}/api/plugins/native-smoke/assets/${asset}`, { headers });
 		if (response.ok) throw new Error(`Private package file exposed as asset: ${asset}`);
 	}
 	await jsonRequest("/api/plugins/native-smoke", "PUT", { enabled: false });
-	if (!fs.existsSync(disabled) || !fs.existsSync(path.join(directory, "data", "private.json"))) throw new Error("Disable failed cleanup or deleted plugin data");
+	if (!fs.existsSync(disabled) || !fs.existsSync(path.join(directory, "data", "private.json")))
+		throw new Error("Disable failed cleanup or deleted plugin data");
 	// Do not configure this activation's URL: browser enable creates a fresh
 	// ephemeral listener. Disable must await closure of the retained handle.
 	let mockStillListening = false;
@@ -677,10 +888,18 @@ export async function verifyPluginServer(url, home, headers = {}) {
 		const response = await fetch(mock + "/models", { signal: AbortSignal.timeout(2_000) });
 		await response.text();
 		mockStillListening = true;
-	} catch { /* Connection refusal/abort is expected after cooperative cleanup. */ }
+	} catch {
+		/* Connection refusal/abort is expected after cooperative cleanup. */
+	}
 	if (mockStillListening) throw new Error("Disabled plugin leaked its loopback mock listener");
-	const stopped = await fetch(url + "/api/plugins/native-smoke/call", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ operation: "proof" }) });
+	const stopped = await fetch(url + "/api/plugins/native-smoke/call", {
+		method: "POST",
+		headers: { ...headers, "content-type": "application/json" },
+		body: JSON.stringify({ operation: "proof" }),
+	});
 	if (stopped.ok) throw new Error("Disabled plugin accepted operations");
 	await jsonRequest("/api/plugins", "PUT", { enabled: false });
-	console.log("[smoke-server] external plugin: disabled discovery → native backend/bridge/assets + idle loopback fixture → cooperative disable closes mock; data preserved");
+	console.log(
+		"[smoke-server] external plugin: disabled discovery → native backend/bridge/assets + idle loopback fixture → cooperative disable closes mock; data preserved",
+	);
 }

@@ -12,7 +12,8 @@ const { dismissalStore, selectMessage, startMessages } = require("../electron/st
 const first = { id: "a", title: "First", publishedAt: "2026-11-01T00:00:00Z", bodyMarkdown: "**First**" };
 const newest = { ...first, id: "b", title: "Newest", publishedAt: "2026-11-02T00:00:00Z" };
 const feed = (...messages: unknown[]) => ({ schemaVersion: 1, messages });
-const fakeWindow = () => Object.assign(new EventEmitter(), { webContents: new EventEmitter(), isFocused: (): boolean => true, isDestroyed: () => false });
+const fakeWindow = () =>
+	Object.assign(new EventEmitter(), { webContents: new EventEmitter(), isFocused: (): boolean => true, isDestroyed: () => false });
 const emptyStore = () => ({ read: async () => new Set(), write: async () => assert.fail("unexpected dismissal write") });
 
 it("considers only the newest message by timestamp then ID, independent of array order", () => {
@@ -36,12 +37,13 @@ it("validates the whole v1 feed including byte lengths, IDs and actual UTC dates
 		{ ...newest, id: "x\n" },
 		{ ...newest, id: "a" },
 		null,
-	]) assert.equal(selectMessage(feed(first, invalid), new Set()), null);
+	])
+		assert.equal(selectMessage(feed(first, invalid), new Set()), null);
 	assert.equal(selectMessage({ ...feed(newest), schemaVersion: 2 }, new Set()), null);
 	assert.ok(selectMessage(feed({ ...newest, title: "é".repeat(128), bodyMarkdown: "😀".repeat(8192), id: "x".repeat(96) }), new Set()));
 });
 
-it("fetches once without credentials and offers only the latest message across launches", async t => {
+it("fetches once without credentials and offers only the latest message across launches", async (t) => {
 	const profile = await mkdtemp(join(tmpdir(), "lh-startup-message-"));
 	t.after(() => rm(profile, { recursive: true, force: true }));
 	let requests = 0;
@@ -79,10 +81,17 @@ it("fetches once without credentials and offers only the latest message across l
 
 it("returns silently for HTTP, JSON, UTF-8, and streamed oversize failures", async () => {
 	let cancelled = false;
-	const oversized = new Response(new ReadableStream({
-		pull(controller) { controller.enqueue(new Uint8Array(1024 * 1024)); },
-		cancel() { cancelled = true; },
-	}), { headers: { "Content-Length": "100", "Content-Encoding": "gzip" } });
+	const oversized = new Response(
+		new ReadableStream({
+			pull(controller) {
+				controller.enqueue(new Uint8Array(1024 * 1024));
+			},
+			cancel() {
+				cancelled = true;
+			},
+		}),
+		{ headers: { "Content-Length": "100", "Content-Encoding": "gzip" } },
+	);
 	for (const response of [new Response("", { status: 404 }), new Response("{"), new Response(Uint8Array.of(0xff)), oversized]) {
 		const win = fakeWindow();
 		const service = startMessages(win, emptyStore(), { fetchImpl: async () => response });
@@ -114,7 +123,13 @@ it("skips and aborts when the first window is no longer quiet or the deadline el
 		let aborted = false;
 		const service = startMessages(win, emptyStore(), {
 			windowMs: 15,
-			fetchImpl: (_url: string, { signal }: { signal: AbortSignal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => { aborted = true; reject(signal.reason); })),
+			fetchImpl: (_url: string, { signal }: { signal: AbortSignal }) =>
+				new Promise((_resolve, reject) =>
+					signal.addEventListener("abort", () => {
+						aborted = true;
+						reject(signal.reason);
+					}),
+				),
 		});
 		win.emit("ready-to-show");
 		const result = service.take();
@@ -141,15 +156,18 @@ it("waits for paint and first focus within the startup window without focusing t
 	win.isFocused = () => false;
 	const service = startMessages(win, emptyStore(), { fetchImpl: async () => Response.json(feed(newest)) });
 	let settled = false;
-	const result = service.take().then((offer: unknown) => { settled = true; return offer; });
-	await new Promise<void>(resolve => setImmediate(resolve));
+	const result = service.take().then((offer: unknown) => {
+		settled = true;
+		return offer;
+	});
+	await new Promise<void>((resolve) => setImmediate(resolve));
 	assert.equal(settled, false);
 	win.emit("ready-to-show");
-	await new Promise<void>(resolve => setImmediate(resolve));
+	await new Promise<void>((resolve) => setImmediate(resolve));
 	assert.equal(settled, false);
 	win.isFocused = () => true;
 	win.emit("focus");
-	assert.deepEqual((await result as { message: unknown }).message, newest);
+	assert.deepEqual(((await result) as { message: unknown }).message, newest);
 });
 
 it("has exactly one publication-only, tag-only website notifier", () => {
@@ -164,7 +182,10 @@ it("has exactly one publication-only, tag-only website notifier", () => {
 	assert.match(job.if, /github\.repository == 'amosblomqvist\/learnharness'/);
 	assert.match(job.if, /!github\.event\.release\.draft && !github\.event\.release\.prerelease/);
 	assert.equal(job.steps.length, 1);
-	assert.deepEqual(job.steps[0].env, { WEBSITE_DISPATCH_TOKEN: "${{ secrets.WEBSITE_DISPATCH_TOKEN }}", RELEASE_TAG: "${{ github.event.release.tag_name }}" });
+	assert.deepEqual(job.steps[0].env, {
+		WEBSITE_DISPATCH_TOKEN: "${{ secrets.WEBSITE_DISPATCH_TOKEN }}",
+		RELEASE_TAG: "${{ github.event.release.tag_name }}",
+	});
 	assert.match(job.steps[0].run, /event_type:"desktop-release-published",client_payload:\{tag:\$tag\}/);
 	assert.equal([...job.steps[0].run.matchAll(/--request POST\b/g)].length, 1);
 	assert.match(job.steps[0].run, /https:\/\/api\.github\.com\/repos\/amosblomqvist\/learnharness-web\/dispatches/);

@@ -1,10 +1,29 @@
 import type {
-	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
-	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
-	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
+	PluginAction,
+	PluginCleanup,
+	PluginFrontendContext,
+	PluginFrontendModule,
+	PluginInfo,
+	PluginNotification,
+	PluginView,
+	ServerEvent,
+	PluginCodeBlockRenderer,
+	PluginToolRenderer,
+	PluginActionContext,
+	PluginActionPlacement,
+	PluginSettingsRegistration,
+	PluginPageActionContext,
+	PluginActionShortcut,
+	CommunityOffer,
 } from "@/src/core";
 
-import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
+import {
+	preparePluginShortcut,
+	copyPluginSubmissionTarget,
+	preparePluginSubmissionInterceptor,
+	type PluginSubmissionInterceptor,
+	type PluginSubmissionTarget,
+} from "../src/core/index.ts";
 import { orderSubmissionInterceptors, type SubmissionInterceptorRegistration } from "./plugin-submission-runner.ts";
 
 export type PluginMount = (container: HTMLElement, signal: AbortSignal) => ReturnType<PluginView["mount"]>;
@@ -81,7 +100,11 @@ export interface PluginHost {
 	pathname(): string;
 	navigate(path: string): void;
 	openSettings?(pluginId: string): void;
-	createUi?(options: { signal: AbortSignal; pluginId?: string; onError: (error: unknown) => void }): import("@/src/core/plugin-ui").PluginUi;
+	createUi?(options: {
+		signal: AbortSignal;
+		pluginId?: string;
+		onError: (error: unknown) => void;
+	}): import("@/src/core/plugin-ui").PluginUi;
 	style?(url: string, onError: () => void): PluginCleanup;
 }
 
@@ -91,31 +114,48 @@ export function pluginViewPath(pluginId: string, viewId: string): string {
 export function pluginAssetUrl(info: PluginInfo, path: string): string {
 	return `/api/plugins/${encodeURIComponent(info.id)}/assets/${encodeURIComponent(path)}?revision=${encodeURIComponent(info.revision)}`;
 }
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function validateSettingsSchema(value: unknown): asserts value is import("@/src/core/plugin-ui").PluginSettingsSchema {
-	const invalid = (detail: string): never => { throw new Error(`Plugin settings mount must be a function or a valid row schema: ${detail}`); };
-	if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray((value as { rows?: unknown }).rows)) invalid("rows must be an array");
+	const invalid = (detail: string): never => {
+		throw new Error(`Plugin settings mount must be a function or a valid row schema: ${detail}`);
+	};
+	if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray((value as { rows?: unknown }).rows))
+		invalid("rows must be an array");
 	const keys = new Set<string>();
 	for (const row of (value as { rows: Record<string, unknown>[] }).rows) {
-		if (!row || typeof row !== "object" || typeof row.key !== "string" || !row.key.trim() || keys.has(row.key)) invalid("row keys must be nonempty and unique");
+		if (!row || typeof row !== "object" || typeof row.key !== "string" || !row.key.trim() || keys.has(row.key))
+			invalid("row keys must be nonempty and unique");
 		keys.add(row.key as string);
-		if (typeof row.label !== "string" || !row.label.trim() || typeof row.onChange !== "function") invalid("rows need a label and onChange callback");
+		if (typeof row.label !== "string" || !row.label.trim() || typeof row.onChange !== "function")
+			invalid("rows need a label and onChange callback");
 		if (row.validate !== undefined && typeof row.validate !== "function") invalid("validate must be a function");
 		if (row.disabled !== undefined && typeof row.disabled !== "boolean") invalid("disabled must be boolean");
 		switch (row.type) {
-			case "toggle": if (typeof row.value !== "boolean") invalid("toggle value must be boolean"); break;
-			case "text": if (typeof row.value !== "string") invalid("text value must be a string"); break;
-			case "dropdown":
-				if (typeof row.value !== "string" || !Array.isArray(row.options) || row.options.some(option => !option || typeof option.value !== "string" || typeof option.label !== "string")) invalid("dropdown needs a string value and options");
+			case "toggle":
+				if (typeof row.value !== "boolean") invalid("toggle value must be boolean");
 				break;
-			case "number": case "slider":
+			case "text":
+				if (typeof row.value !== "string") invalid("text value must be a string");
+				break;
+			case "dropdown":
+				if (
+					typeof row.value !== "string" ||
+					!Array.isArray(row.options) ||
+					row.options.some((option) => !option || typeof option.value !== "string" || typeof option.label !== "string")
+				)
+					invalid("dropdown needs a string value and options");
+				break;
+			case "number":
+			case "slider":
 				if (typeof row.value !== "number" || !Number.isFinite(row.value)) invalid("numeric value must be finite");
-				for (const key of ["min", "max", "step"] as const) if (row[key] !== undefined && (typeof row[key] !== "number" || !Number.isFinite(row[key]))) invalid(`${key} must be finite`);
+				for (const key of ["min", "max", "step"] as const)
+					if (row[key] !== undefined && (typeof row[key] !== "number" || !Number.isFinite(row[key]))) invalid(`${key} must be finite`);
 				if (typeof row.min === "number" && typeof row.max === "number" && row.min > row.max) invalid("minimum exceeds maximum");
 				if (typeof row.step === "number" && row.step <= 0) invalid("step must be positive");
 				break;
-			default: invalid("unknown row control type");
+			default:
+				invalid("unknown row control type");
 		}
 	}
 }
@@ -138,29 +178,48 @@ export class PluginFrontendManager {
 	private disposed = false;
 	private started = false;
 	private shortcutPages = new Map<string, { read: () => PluginPageActionContext | undefined }>();
-	private snapshot: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: true, refreshing: false };
+	private snapshot: PluginSnapshot = {
+		plugins: [],
+		codeBlocks: [],
+		toolRenderers: [],
+		directory: "",
+		conflicts: [],
+		loading: true,
+		refreshing: false,
+	};
 	constructor(private host: PluginHost) {}
 	getSnapshot = () => this.snapshot;
 	subscribe = (listener: () => void) => {
 		this.listeners.add(listener);
-		return () => { this.listeners.delete(listener); };
+		return () => {
+			this.listeners.delete(listener);
+		};
 	};
 	private publish(patch: Partial<PluginSnapshot> = {}) {
 		if (this.disposed) return;
-		this.snapshot = { ...this.snapshot, ...patch,
-			codeBlocks: Object.freeze([...this.lives.values()].flatMap(life => [...life.codeBlocks.values()])),
-			toolRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.toolRenderers.values()])),
-			questionRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.questionRenderers.values()])),
-			problemRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.problemRenderers.values()])),
-			plugins: this.infos.map(info => {
-			const life = this.lives.get(info.id);
-			return {
-				info, phase: life?.phase ?? (info.enabled ? (info.status === "error" ? "error" : "active") : "disabled"),
-				error: life?.error ?? this.cleanupErrors.get(info.id) ?? info.error, views: [...(life?.views.values() ?? [])],
-				actions: [...(life?.actions.values() ?? [])], shortcuts: [...(life?.shortcuts ?? [])].map(([actionId, shortcut]) => ({ actionId, shortcut })), placements: [...(life?.placements.values() ?? [])],
-				actionBusy: [...(life?.actionBusy ?? [])], settings: life?.settings, busy: this.pending.has(info.id),
-			};
-		}) };
+		this.snapshot = {
+			...this.snapshot,
+			...patch,
+			codeBlocks: Object.freeze([...this.lives.values()].flatMap((life) => [...life.codeBlocks.values()])),
+			toolRenderers: Object.freeze([...this.lives.values()].flatMap((life) => [...life.toolRenderers.values()])),
+			questionRenderers: Object.freeze([...this.lives.values()].flatMap((life) => [...life.questionRenderers.values()])),
+			problemRenderers: Object.freeze([...this.lives.values()].flatMap((life) => [...life.problemRenderers.values()])),
+			plugins: this.infos.map((info) => {
+				const life = this.lives.get(info.id);
+				return {
+					info,
+					phase: life?.phase ?? (info.enabled ? (info.status === "error" ? "error" : "active") : "disabled"),
+					error: life?.error ?? this.cleanupErrors.get(info.id) ?? info.error,
+					views: [...(life?.views.values() ?? [])],
+					actions: [...(life?.actions.values() ?? [])],
+					shortcuts: [...(life?.shortcuts ?? [])].map(([actionId, shortcut]) => ({ actionId, shortcut })),
+					placements: [...(life?.placements.values() ?? [])],
+					actionBusy: [...(life?.actionBusy ?? [])],
+					settings: life?.settings,
+					busy: this.pending.has(info.id),
+				};
+			}),
+		};
 		for (const listener of [...this.listeners]) listener();
 	}
 	start() {
@@ -182,15 +241,21 @@ export class PluginFrontendManager {
 			// but an old orphan must not overwrite a newer active generation.
 			const current = this.lives.get(life.id);
 			if (this.disposed || (current && current !== life && current.phase !== "loading")) return;
-			this.cleanupErrors.set(life.id, message(error)); this.publish();
+			this.cleanupErrors.set(life.id, message(error));
+			this.publish();
 		};
-		try { this.track(life, Promise.resolve(cleanup()).catch(failed)); }
-		catch (error) { failed(error); }
+		try {
+			this.track(life, Promise.resolve(cleanup()).catch(failed));
+		} catch (error) {
+			failed(error);
+		}
 	}
 	private track(life: Lifecycle, task: Promise<void>) {
-		const settled = task.catch(error => this.report(life, error));
+		const settled = task.catch((error) => this.report(life, error));
 		life.tasks.add(settled);
-		void settled.then(() => { life.tasks.delete(settled); });
+		void settled.then(() => {
+			life.tasks.delete(settled);
+		});
 	}
 	private addCleanup(life: Lifecycle, cleanup: PluginCleanup): () => void {
 		if (!this.current(life)) {
@@ -208,9 +273,19 @@ export class PluginFrontendManager {
 		if (this.lives.get(life.id) === life) this.lives.delete(life.id);
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
-		life.views.clear(); life.actions.clear(); life.placements.clear(); life.actionBusy.clear(); life.settings = undefined;
-		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
-		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
+		life.views.clear();
+		life.actions.clear();
+		life.placements.clear();
+		life.actionBusy.clear();
+		life.settings = undefined;
+		life.codeBlocks.clear();
+		life.toolRenderers.clear();
+		life.questionRenderers.clear();
+		life.problemRenderers.clear();
+		life.submissionInterceptors.clear();
+		life.notifications.clear();
+		life.events.clear();
+		life.resyncs.clear();
 		const cleanups = [...life.cleanups].reverse();
 		life.cleanups.clear();
 		for (const cleanup of cleanups) this.disposeCallback(life, cleanup);
@@ -237,14 +312,21 @@ export class PluginFrontendManager {
 	private fenceCommunity() {
 		this.communityOffEpoch++;
 		this.requestGeneration++;
-		this.reconcile(this.infos.map(info => info.origin === "community" ? { ...info, enabled: false, status: "disabled" } : info));
+		this.reconcile(this.infos.map((info) => (info.origin === "community" ? { ...info, enabled: false, status: "disabled" } : info)));
 		this.publish({ communityEnabled: false });
 	}
 	async reload(clearError = true) {
 		if (this.disposed) return;
 		const generation = ++this.requestGeneration;
 		try {
-			const body = await this.json("/api/plugins") as { plugins: PluginInfo[]; directory: string; conflicts?: { id: string; error: string }[]; communityEnabled?: boolean; communityModeError?: string; catalogUninstallableIds?: string[] };
+			const body = (await this.json("/api/plugins")) as {
+				plugins: PluginInfo[];
+				directory: string;
+				conflicts?: { id: string; error: string }[];
+				communityEnabled?: boolean;
+				communityModeError?: string;
+				catalogUninstallableIds?: string[];
+			};
 			if (this.disposed || generation !== this.requestGeneration) return;
 			// Off is not ordinary reconciliation: it wins even while a local
 			// mutation owns an optimistic row. Never adopt stale enabled rows.
@@ -253,8 +335,20 @@ export class PluginFrontendManager {
 				if (body.communityEnabled === false) this.publish({ communityModeError: body.communityModeError });
 				return;
 			}
-			this.reconcile(body.communityEnabled === false ? body.plugins.map(info => info.origin === "community" ? { ...info, enabled: false } : info) : body.plugins);
-			this.publish({ directory: body.directory, conflicts: body.conflicts ?? [], communityEnabled: body.communityEnabled === true, communityModeError: body.communityModeError, catalogUninstallableIds: body.catalogUninstallableIds ?? [], loading: false, ...(clearError ? { error: undefined } : {}) });
+			this.reconcile(
+				body.communityEnabled === false
+					? body.plugins.map((info) => (info.origin === "community" ? { ...info, enabled: false } : info))
+					: body.plugins,
+			);
+			this.publish({
+				directory: body.directory,
+				conflicts: body.conflicts ?? [],
+				communityEnabled: body.communityEnabled === true,
+				communityModeError: body.communityModeError,
+				catalogUninstallableIds: body.catalogUninstallableIds ?? [],
+				loading: false,
+				...(clearError ? { error: undefined } : {}),
+			});
 		} catch (error) {
 			if (generation === this.requestGeneration) this.publish({ loading: false, error: message(error) });
 		}
@@ -264,16 +358,32 @@ export class PluginFrontendManager {
 		if (this.disposed) return;
 		this.infos = infos;
 		for (const life of [...this.lives.values()]) {
-			const info = infos.find(item => item.id === life.id);
+			const info = infos.find((item) => item.id === life.id);
 			if (!info?.enabled || info.status !== "active" || !info.manifest?.main || info.revision !== life.revision) this.stop(life);
 		}
 		for (const info of infos) {
 			if (!info.enabled || info.status !== "active" || !info.manifest?.main || this.lives.has(info.id)) continue;
 			const life: Lifecycle = {
-				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
-				activation: Promise.resolve(), tasks: new Set(),
-				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
-				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
+				id: info.id,
+				revision: info.revision,
+				controller: new AbortController(),
+				cleanups: new Set(),
+				activation: Promise.resolve(),
+				tasks: new Set(),
+				views: new Map(),
+				actions: new Map(),
+				shortcuts: new Map(),
+				placements: new Map(),
+				actionBusy: new Set(),
+				codeBlocks: new Map(),
+				toolRenderers: new Map(),
+				questionRenderers: new Map(),
+				problemRenderers: new Map(),
+				submissionInterceptors: new Map(),
+				notifications: new Set(),
+				events: new Set(),
+				resyncs: new Set(),
+				phase: "loading",
 			};
 			this.cleanupErrors.delete(info.id);
 			this.lives.set(info.id, life);
@@ -301,16 +411,23 @@ export class PluginFrontendManager {
 			if (callback === "run") {
 				const action = item as PluginAction;
 				if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin action icon must be SVG markup");
-				if (action.disabled !== undefined && typeof action.disabled !== "boolean" && typeof action.disabled !== "function") throw new Error("Plugin action disabled must be boolean or a predicate");
+				if (action.disabled !== undefined && typeof action.disabled !== "boolean" && typeof action.disabled !== "function")
+					throw new Error("Plugin action disabled must be boolean or a predicate");
 			}
 			if (map.has(item.id)) throw new Error(`Duplicate plugin registration: ${item.id}`);
-			if (callback === "run" && (item as PluginAction).shortcut !== undefined) life.shortcuts.set(item.id, preparePluginShortcut((item as PluginAction).shortcut));
-			map.set(item.id, item); this.publish();
+			if (callback === "run" && (item as PluginAction).shortcut !== undefined)
+				life.shortcuts.set(item.id, preparePluginShortcut((item as PluginAction).shortcut));
+			map.set(item.id, item);
+			this.publish();
 			let registered = true;
 			return () => {
 				if (!registered) return;
 				registered = false;
-				if (map.get(item.id) === item) { map.delete(item.id); if (callback === "run") life.shortcuts.delete(item.id); this.publish(); }
+				if (map.get(item.id) === item) {
+					map.delete(item.id);
+					if (callback === "run") life.shortcuts.delete(item.id);
+					this.publish();
+				}
 			};
 		};
 		const rejectRenderer = (text: string): never => {
@@ -319,10 +436,13 @@ export class PluginFrontendManager {
 			throw error;
 		};
 		const registerRenderer = <T extends PluginCodeBlockRenderer | PluginToolRenderer>(
-			map: Map<string, PluginRendererRegistration<T>>, renderer: T, kind: "language" | "toolName",
+			map: Map<string, PluginRendererRegistration<T>>,
+			renderer: T,
+			kind: "language" | "toolName",
 		) => {
 			if (!this.current(life)) return () => {};
-			const key = renderer && (kind === "language" ? (renderer as PluginCodeBlockRenderer).language : (renderer as PluginToolRenderer).toolName);
+			const key =
+				renderer && (kind === "language" ? (renderer as PluginCodeBlockRenderer).language : (renderer as PluginToolRenderer).toolName);
 			if (typeof key !== "string" || !key.trim()) rejectRenderer(`Plugin renderer ${kind} must be a nonempty string`);
 			if (typeof renderer.mount !== "function") rejectRenderer("Plugin renderer mount must be a function");
 			const reserved = kind === "language" ? this.host.reservedCodeBlockLanguages : this.host.reservedToolNames;
@@ -331,12 +451,18 @@ export class PluginFrontendManager {
 			if (existing) rejectRenderer(`Duplicate plugin renderer ${kind}: ${key}`);
 			// Snapshot the key/callback without losing class-method receivers.
 			const presentation = kind === "toolName" ? (renderer as PluginToolRenderer).backgroundPresentation : undefined;
-			if (presentation !== undefined && !["collapsed", "card", "plain"].includes(presentation)) rejectRenderer("Invalid plugin worker result presentation");
-			const ownedRenderer = Object.freeze({ [kind]: key, mount: renderer.mount.bind(renderer), ...(presentation ? { backgroundPresentation: presentation } : {}) }) as unknown as T;
+			if (presentation !== undefined && !["collapsed", "card", "plain"].includes(presentation))
+				rejectRenderer("Invalid plugin worker result presentation");
+			const ownedRenderer = Object.freeze({
+				[kind]: key,
+				mount: renderer.mount.bind(renderer),
+				...(presentation ? { backgroundPresentation: presentation } : {}),
+			}) as unknown as T;
 			const registration: PluginRendererRegistration<T> = Object.freeze({ pluginId: life.id, renderer: ownedRenderer });
 			const mounts = new Set<() => void>();
 			this.rendererMounts.set(registration, mounts);
-			map.set(key, registration); this.publish();
+			map.set(key, registration);
+			this.publish();
 			let registered = true;
 			return () => {
 				if (!registered) return;
@@ -349,19 +475,25 @@ export class PluginFrontendManager {
 		const listen = <T>(set: Set<T>, listener: T) => {
 			if (!this.current(life)) return () => {};
 			set.add(listener);
-			return () => { set.delete(listener); };
+			return () => {
+				set.delete(listener);
+			};
 		};
 		const registerSettings = ((settings: PluginSettingsRegistration) => {
 			if (!this.current(life)) return typeof settings === "function" ? () => {} : { update() {}, dispose() {} };
 			if (typeof settings !== "function") validateSettingsSchema(settings);
 			if (life.settings) throw new Error("Plugin settings are already registered");
 			let owned = settings;
-			life.settings = owned; this.publish();
+			life.settings = owned;
+			this.publish();
 			let registered = true;
 			const dispose = () => {
 				if (!registered) return;
 				registered = false;
-				if (life.settings === owned) { life.settings = undefined; this.publish(); }
+				if (life.settings === owned) {
+					life.settings = undefined;
+					this.publish();
+				}
 			};
 			if (typeof settings === "function") return dispose;
 			return {
@@ -369,7 +501,9 @@ export class PluginFrontendManager {
 					if (!registered || !this.current(life) || life.settings !== owned) return;
 					const schema = { ...owned, ...next };
 					validateSettingsSchema(schema);
-					owned = schema; life.settings = schema; this.publish();
+					owned = schema;
+					life.settings = schema;
+					this.publish();
 				},
 				dispose,
 			};
@@ -377,86 +511,178 @@ export class PluginFrontendManager {
 		const thisManager = this;
 		let ui: import("@/src/core/plugin-ui").PluginUi | undefined;
 		const context: PluginFrontendContext = {
-			manifest, signal: life.controller.signal,
-			cleanup: cleanup => { this.addCleanup(life, cleanup); },
-			registerView: view => register(life.views, view, "mount"),
-			registerAction: action => register(life.actions, action, "run"),
-			placeAction: placement => {
+			manifest,
+			signal: life.controller.signal,
+			cleanup: (cleanup) => {
+				this.addCleanup(life, cleanup);
+			},
+			registerView: (view) => register(life.views, view, "mount"),
+			registerAction: (action) => register(life.actions, action, "run"),
+			placeAction: (placement) => {
 				if (!this.current(life)) return () => {};
-				if (!placement || typeof placement.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(placement.id)) throw new Error("Plugin placement id must be a route-safe string");
+				if (!placement || typeof placement.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(placement.id))
+					throw new Error("Plugin placement id must be a route-safe string");
 				if (!life.actions.has(placement.actionId)) throw new Error("Plugin placement must reference a registered action");
 				if (!["top-bar", "sidebar", "graph"].includes(placement.location)) throw new Error("Unknown plugin action placement");
 				if (placement.location === "top-bar") {
-					if (placement.sessions !== undefined && (!Array.isArray(placement.sessions) || placement.sessions.some(kind => kind !== "teaching" && kind !== "practice"))) throw new Error("Invalid plugin top-bar session targets");
-					if (placement.views !== undefined && (!Array.isArray(placement.views) || placement.views.some(id => typeof id !== "string" || !id))) throw new Error("Invalid plugin top-bar view targets");
-					if (!placement.sessions?.length && !placement.views?.length) throw new Error("Plugin top-bar placement requires explicit session or view targets");
+					if (
+						placement.sessions !== undefined &&
+						(!Array.isArray(placement.sessions) || placement.sessions.some((kind) => kind !== "teaching" && kind !== "practice"))
+					)
+						throw new Error("Invalid plugin top-bar session targets");
+					if (
+						placement.views !== undefined &&
+						(!Array.isArray(placement.views) || placement.views.some((id) => typeof id !== "string" || !id))
+					)
+						throw new Error("Invalid plugin top-bar view targets");
+					if (!placement.sessions?.length && !placement.views?.length)
+						throw new Error("Plugin top-bar placement requires explicit session or view targets");
 				}
 				if (life.placements.has(placement.id)) throw new Error(`Duplicate plugin placement: ${placement.id}`);
-				const owned = Object.freeze({ ...placement, ...(placement.location === "top-bar" ? {
-					...(placement.sessions ? { sessions: [...placement.sessions] } : {}), ...(placement.views ? { views: [...placement.views] } : {}),
-				} : {}) });
-				life.placements.set(owned.id, owned); this.publish();
-				return () => { if (life.placements.get(owned.id) === owned) { life.placements.delete(owned.id); this.publish(); } };
+				const owned = Object.freeze({
+					...placement,
+					...(placement.location === "top-bar"
+						? {
+								...(placement.sessions ? { sessions: [...placement.sessions] } : {}),
+								...(placement.views ? { views: [...placement.views] } : {}),
+							}
+						: {}),
+				});
+				life.placements.set(owned.id, owned);
+				this.publish();
+				return () => {
+					if (life.placements.get(owned.id) === owned) {
+						life.placements.delete(owned.id);
+						this.publish();
+					}
+				};
 			},
-			refreshActions: () => { if (this.current(life)) this.publish(); },
-			refreshSubmissions: () => { if (this.current(life)) this.publish(); },
+			refreshActions: () => {
+				if (this.current(life)) this.publish();
+			},
+			refreshSubmissions: () => {
+				if (this.current(life)) this.publish();
+			},
 			registerSubmissionInterceptor: (definition: PluginSubmissionInterceptor) => {
 				if (!this.current(life)) return () => {};
 				const validated = preparePluginSubmissionInterceptor(definition);
-				const interceptor = Object.freeze({ ...validated, intercept: definition.intercept.bind(definition), ...(definition.hasPendingInput ? { hasPendingInput: definition.hasPendingInput.bind(definition) } : {}) });
+				const interceptor = Object.freeze({
+					...validated,
+					intercept: definition.intercept.bind(definition),
+					...(definition.hasPendingInput ? { hasPendingInput: definition.hasPendingInput.bind(definition) } : {}),
+				});
 				if (life.submissionInterceptors.has(interceptor.id)) throw new Error(`Duplicate submission interceptor: ${interceptor.id}`);
 				const controller = new AbortController();
 				const abort = () => controller.abort();
 				life.controller.signal.addEventListener("abort", abort, { once: true });
-				const registration: SubmissionInterceptorRegistration = Object.freeze({ pluginId: life.id, pluginName: manifest.name, interceptor, signal: controller.signal,
+				const registration: SubmissionInterceptorRegistration = Object.freeze({
+					pluginId: life.id,
+					pluginName: manifest.name,
+					interceptor,
+					signal: controller.signal,
 					isCurrent: () => this.current(life) && life.submissionInterceptors.get(interceptor.id) === registration,
 					report: (error: unknown) => this.report(life, error),
 				});
-				life.submissionInterceptors.set(interceptor.id, registration); this.publish();
+				life.submissionInterceptors.set(interceptor.id, registration);
+				this.publish();
 				return () => {
 					if (life.submissionInterceptors.get(interceptor.id) !== registration) return;
-					life.submissionInterceptors.delete(interceptor.id); controller.abort();
-					life.controller.signal.removeEventListener("abort", abort); this.publish();
+					life.submissionInterceptors.delete(interceptor.id);
+					controller.abort();
+					life.controller.signal.removeEventListener("abort", abort);
+					this.publish();
 				};
 			},
 			get ui() {
 				if (!ui) {
 					if (!thisManager.host.createUi) throw new Error("Plugin UI host is unavailable");
-					ui = thisManager.host.createUi({ signal: life.controller.signal, pluginId: life.id, onError: error => thisManager.report(life, error) });
+					ui = thisManager.host.createUi({
+						signal: life.controller.signal,
+						pluginId: life.id,
+						onError: (error) => thisManager.report(life, error),
+					});
 				}
 				return ui;
 			},
-			registerCodeBlock: renderer => registerRenderer(life.codeBlocks, renderer, "language"),
-			registerToolRenderer: renderer => registerRenderer(life.toolRenderers, renderer, "toolName"),
-			registerQuestionRenderer: renderer => {
+			registerCodeBlock: (renderer) => registerRenderer(life.codeBlocks, renderer, "language"),
+			registerToolRenderer: (renderer) => registerRenderer(life.toolRenderers, renderer, "toolName"),
+			registerQuestionRenderer: (renderer) => {
 				if (!this.current(life)) return () => {};
-				if (!renderer || typeof renderer.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(renderer.id)) rejectRenderer("Invalid question renderer id");
-				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer("Invalid question renderer contract versions");
-				if (typeof renderer.mountAnswerEditor !== "function" || (renderer.mountQuestion !== undefined && typeof renderer.mountQuestion !== "function") || (renderer.mountAnswered !== undefined && typeof renderer.mountAnswered !== "function")) rejectRenderer("Invalid question renderer mount");
+				if (!renderer || typeof renderer.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(renderer.id))
+					rejectRenderer("Invalid question renderer id");
+				if (
+					!Array.isArray(renderer.supportedContractVersions) ||
+					!renderer.supportedContractVersions.length ||
+					renderer.supportedContractVersions.some((v) => !Number.isSafeInteger(v) || v < 1) ||
+					new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length
+				)
+					rejectRenderer("Invalid question renderer contract versions");
+				if (
+					typeof renderer.mountAnswerEditor !== "function" ||
+					(renderer.mountQuestion !== undefined && typeof renderer.mountQuestion !== "function") ||
+					(renderer.mountAnswered !== undefined && typeof renderer.mountAnswered !== "function")
+				)
+					rejectRenderer("Invalid question renderer mount");
 				if (life.questionRenderers.has(renderer.id)) rejectRenderer(`Duplicate question renderer: ${renderer.id}`);
-				const owned = Object.freeze({ id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountAnswerEditor: renderer.mountAnswerEditor.bind(renderer), ...(renderer.mountQuestion ? { mountQuestion: renderer.mountQuestion.bind(renderer) } : {}), ...(renderer.mountAnswered ? { mountAnswered: renderer.mountAnswered.bind(renderer) } : {}) });
+				const owned = Object.freeze({
+					id: renderer.id,
+					supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[],
+					mountAnswerEditor: renderer.mountAnswerEditor.bind(renderer),
+					...(renderer.mountQuestion ? { mountQuestion: renderer.mountQuestion.bind(renderer) } : {}),
+					...(renderer.mountAnswered ? { mountAnswered: renderer.mountAnswered.bind(renderer) } : {}),
+				});
 				const registration = Object.freeze({ pluginId: life.id, renderer: owned });
-				life.questionRenderers.set(owned.id, registration); this.publish();
-				return () => { if (life.questionRenderers.get(owned.id) === registration) { life.questionRenderers.delete(owned.id); this.publish(); } };
+				life.questionRenderers.set(owned.id, registration);
+				this.publish();
+				return () => {
+					if (life.questionRenderers.get(owned.id) === registration) {
+						life.questionRenderers.delete(owned.id);
+						this.publish();
+					}
+				};
 			},
-			registerProblemRenderer: renderer => {
+			registerProblemRenderer: (renderer) => {
 				if (!this.current(life)) return () => {};
-				if (!renderer || typeof renderer.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(renderer.id)) rejectRenderer("Invalid problem renderer id");
-				if (!Array.isArray(renderer.supportedContractVersions) || !renderer.supportedContractVersions.length || renderer.supportedContractVersions.some(v => !Number.isSafeInteger(v) || v < 1) || new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length) rejectRenderer("Invalid problem renderer contract versions");
-				if (typeof renderer.mountSubmissionEditor !== "function" || (renderer.mountSubmitted !== undefined && typeof renderer.mountSubmitted !== "function")) rejectRenderer("Invalid problem renderer mount");
+				if (!renderer || typeof renderer.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(renderer.id))
+					rejectRenderer("Invalid problem renderer id");
+				if (
+					!Array.isArray(renderer.supportedContractVersions) ||
+					!renderer.supportedContractVersions.length ||
+					renderer.supportedContractVersions.some((v) => !Number.isSafeInteger(v) || v < 1) ||
+					new Set(renderer.supportedContractVersions).size !== renderer.supportedContractVersions.length
+				)
+					rejectRenderer("Invalid problem renderer contract versions");
+				if (
+					typeof renderer.mountSubmissionEditor !== "function" ||
+					(renderer.mountSubmitted !== undefined && typeof renderer.mountSubmitted !== "function")
+				)
+					rejectRenderer("Invalid problem renderer mount");
 				if (life.problemRenderers.has(renderer.id)) rejectRenderer(`Duplicate problem renderer: ${renderer.id}`);
-				const owned = Object.freeze({ id: renderer.id, supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[], mountSubmissionEditor: renderer.mountSubmissionEditor.bind(renderer), ...(renderer.mountSubmitted ? { mountSubmitted: renderer.mountSubmitted.bind(renderer) } : {}) });
+				const owned = Object.freeze({
+					id: renderer.id,
+					supportedContractVersions: Object.freeze([...renderer.supportedContractVersions]) as unknown as number[],
+					mountSubmissionEditor: renderer.mountSubmissionEditor.bind(renderer),
+					...(renderer.mountSubmitted ? { mountSubmitted: renderer.mountSubmitted.bind(renderer) } : {}),
+				});
 				const registration = Object.freeze({ pluginId: life.id, renderer: owned });
-				life.problemRenderers.set(owned.id, registration); this.publish();
-				return () => { if (life.problemRenderers.get(owned.id) === registration) { life.problemRenderers.delete(owned.id); this.publish(); } };
+				life.problemRenderers.set(owned.id, registration);
+				this.publish();
+				return () => {
+					if (life.problemRenderers.get(owned.id) === registration) {
+						life.problemRenderers.delete(owned.id);
+						this.publish();
+					}
+				};
 			},
 			registerSettings,
 			call: async <T>(operation: string, input?: unknown) => {
 				if (!this.current(life)) throw new Error("Plugin is no longer active");
-				const body = await this.json(`/api/plugins/${encodeURIComponent(info.id)}/call`, {
-					method: "POST", headers: { "content-type": "application/json" },
-					body: JSON.stringify({ operation, ...(input === undefined ? {} : { input }) }), signal: life.controller.signal,
-				}) as { result: T };
+				const body = (await this.json(`/api/plugins/${encodeURIComponent(info.id)}/call`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ operation, ...(input === undefined ? {} : { input }) }),
+					signal: life.controller.signal,
+				})) as { result: T };
 				if (!this.current(life)) throw new Error("Plugin is no longer active");
 				return body.result;
 			},
@@ -469,30 +695,49 @@ export class PluginFrontendManager {
 					};
 					requireCurrent();
 					if (!(file instanceof File)) throw new TypeError("Document conversion requires a File");
-					const form = new FormData(); form.append("file", file);
+					const form = new FormData();
+					form.append("file", file);
 					try {
-						const result = await this.json(`/api/plugins/${encodeURIComponent(info.id)}/documents/markdown`, {
-							method: "POST", body: form, signal,
-						}) as Awaited<ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>>;
+						const result = (await this.json(`/api/plugins/${encodeURIComponent(info.id)}/documents/markdown`, {
+							method: "POST",
+							body: form,
+							signal,
+						})) as Awaited<ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>>;
 						requireCurrent();
 						return result;
-					} catch (error) { requireCurrent(); throw error; }
+					} catch (error) {
+						requireCurrent();
+						throw error;
+					}
 				},
 			},
-			onNotification: listener => listen(life.notifications, listener),
-			onAppEvent: listener => listen(life.events, listener),
-			onResync: listener => listen(life.resyncs, listener),
+			onNotification: (listener) => listen(life.notifications, listener),
+			onAppEvent: (listener) => listen(life.events, listener),
+			onResync: (listener) => listen(life.resyncs, listener),
 			app: {
 				pathname: () => this.host.pathname(),
-				openHome: () => { if (this.current(life)) this.host.navigate("/"); },
-				openSession: id => { if (this.current(life)) this.host.navigate(`/chat/${encodeURIComponent(id)}`); },
-				openView: id => { if (this.current(life)) this.host.navigate(pluginViewPath(info.id, id)); },
-				openSettings: () => { if (this.current(life)) this.host.openSettings?.(info.id); },
+				openHome: () => {
+					if (this.current(life)) this.host.navigate("/");
+				},
+				openSession: (id) => {
+					if (this.current(life)) this.host.navigate(`/chat/${encodeURIComponent(id)}`);
+				},
+				openView: (id) => {
+					if (this.current(life)) this.host.navigate(pluginViewPath(info.id, id));
+				},
+				openSettings: () => {
+					if (this.current(life)) this.host.openSettings?.(info.id);
+				},
 			},
 		};
 		try {
 			if (manifest.styles && this.host.style) {
-				this.addCleanup(life, this.host.style(pluginAssetUrl(info, manifest.styles), () => this.report(life, new Error("Plugin stylesheet could not be loaded"))));
+				this.addCleanup(
+					life,
+					this.host.style(pluginAssetUrl(info, manifest.styles), () =>
+						this.report(life, new Error("Plugin stylesheet could not be loaded")),
+					),
+				);
 			}
 			const frontend = await this.host.importModule(pluginAssetUrl(info, manifest.main!));
 			if (!this.current(life)) return;
@@ -500,46 +745,62 @@ export class PluginFrontendManager {
 			const cleanup = await frontend.activate(context);
 			if (typeof cleanup === "function") this.addCleanup(life, cleanup);
 			if (!this.current(life)) return;
-			life.phase = "active"; this.publish();
+			life.phase = "active";
+			this.publish();
 		} catch (error) {
 			if (!this.current(life)) return;
 			// A failed activation is not retried on every SSE/refetch. Keep an
 			// inert error generation until explicitly disabled or revised.
 			this.stop(life);
-			life.phase = "error"; life.error = message(error);
-			this.lives.set(life.id, life); this.publish();
+			life.phase = "error";
+			life.error = message(error);
+			this.lives.set(life.id, life);
+			this.publish();
 		}
 	}
 	async setEnabled(id: string, enabled: boolean) {
 		if (this.disposed || this.pending.has(id)) return;
-		this.pending.add(id); this.mutations++; this.requestGeneration++;
-		if (!enabled) this.reconcile(this.infos.map(info => info.id === id ? { ...info, enabled: false, status: "disabled" } : info));
+		this.pending.add(id);
+		this.mutations++;
+		this.requestGeneration++;
+		if (!enabled) this.reconcile(this.infos.map((info) => (info.id === id ? { ...info, enabled: false, status: "disabled" } : info)));
 		this.publish({ error: undefined });
 		try {
 			await this.json(`/api/plugins/${encodeURIComponent(id)}`, {
-				method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ enabled }),
 			});
-		} catch (error) { this.publish({ error: message(error) }); }
-		finally {
-			this.requestGeneration++; this.pending.delete(id); this.mutations--;
-			this.publish(); await this.reload(false);
+		} catch (error) {
+			this.publish({ error: message(error) });
+		} finally {
+			this.requestGeneration++;
+			this.pending.delete(id);
+			this.mutations--;
+			this.publish();
+			await this.reload(false);
 		}
 	}
 	async setCommunityEnabled(enabled: boolean) {
 		if (this.disposed || this.snapshot.communityChanging || (enabled && this.mutations)) return;
-		this.mutations++; this.requestGeneration++;
+		this.mutations++;
+		this.requestGeneration++;
 		if (!enabled) this.fenceCommunity();
 		const offEpoch = this.communityOffEpoch;
 		this.publish({ communityChanging: true, error: undefined });
 		try {
-			const body = await this.json("/api/plugins", {
-				method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
-			}) as { communityEnabled: boolean };
+			const body = (await this.json("/api/plugins", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ enabled }),
+			})) as { communityEnabled: boolean };
 			if (body.communityEnabled === false) this.fenceCommunity();
 			else if (offEpoch === this.communityOffEpoch) this.publish({ communityEnabled: true });
-		} catch (error) { this.publish({ error: message(error) }); }
-		finally {
-			this.requestGeneration++; this.mutations--;
+		} catch (error) {
+			this.publish({ error: message(error) });
+		} finally {
+			this.requestGeneration++;
+			this.mutations--;
 			// Off must be actionable as soon as opt-in is acknowledged, not
 			// after a truth reload or completion of any plugin activation.
 			this.publish({ communityChanging: false });
@@ -547,18 +808,34 @@ export class PluginFrontendManager {
 		}
 	}
 	async installFromCatalog({ listing, release, action }: CommunityOffer) {
-		if (this.disposed || !this.snapshot.communityEnabled || this.snapshot.communityChanging || !release || !action || this.snapshot.catalogOperation?.phase === "pending") return;
+		if (
+			this.disposed ||
+			!this.snapshot.communityEnabled ||
+			this.snapshot.communityChanging ||
+			!release ||
+			!action ||
+			this.snapshot.catalogOperation?.phase === "pending"
+		)
+			return;
 		const { id, name } = listing;
 		// Owned by this window, not by Browse. Dismissing the dialog neither
 		// cancels the request nor claims to undo a completed publication.
 		this.publish({ catalogOperation: { id, phase: "pending", message: `${action === "Update" ? "Updating" : "Installing"} ${name}…` } });
 		try {
-			const { restartRequired } = await this.json(`/api/plugin-catalog/${encodeURIComponent(id)}`, {
-				method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, sha256: release.sha256 }),
-			}) as { restartRequired: boolean };
-			this.publish({ catalogOperation: { id, phase: "success", message: restartRequired
-				? `${name} was updated and is off. Restart LearnHarness before enabling it.`
-				: `${name} was installed and is off. Enable it from Installed if you trust it.` } });
+			const { restartRequired } = (await this.json(`/api/plugin-catalog/${encodeURIComponent(id)}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action, sha256: release.sha256 }),
+			})) as { restartRequired: boolean };
+			this.publish({
+				catalogOperation: {
+					id,
+					phase: "success",
+					message: restartRequired
+						? `${name} was updated and is off. Restart LearnHarness before enabling it.`
+						: `${name} was installed and is off. Enable it from Installed if you trust it.`,
+				},
+			});
 			await this.reload(false);
 		} catch (error) {
 			this.publish({ catalogOperation: { id, phase: "error", message: `Could not ${action.toLowerCase()} ${name}: ${message(error)}` } });
@@ -566,12 +843,23 @@ export class PluginFrontendManager {
 	}
 	async uninstallFromCatalog(info: PluginInfo) {
 		const { id, repository, revision } = info;
-		if (this.disposed || !this.snapshot.communityEnabled || this.snapshot.communityChanging || !repository || !this.snapshot.catalogUninstallableIds?.includes(id) || this.snapshot.catalogOperation?.phase === "pending" || this.pending.has(id)) return;
+		if (
+			this.disposed ||
+			!this.snapshot.communityEnabled ||
+			this.snapshot.communityChanging ||
+			!repository ||
+			!this.snapshot.catalogUninstallableIds?.includes(id) ||
+			this.snapshot.catalogOperation?.phase === "pending" ||
+			this.pending.has(id)
+		)
+			return;
 		const name = info.manifest?.name ?? id;
 		this.publish({ catalogOperation: { id, phase: "pending", message: `Uninstalling ${name}…` } });
 		try {
 			await this.json(`/api/plugin-catalog/${encodeURIComponent(id)}`, {
-				method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ repository, revision }),
+				method: "DELETE",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ repository, revision }),
 			});
 			this.publish({ catalogOperation: { id, phase: "success", message: `${name} was uninstalled. Its saved data was kept.` } });
 			await this.reload(false);
@@ -581,19 +869,32 @@ export class PluginFrontendManager {
 	}
 	async refresh() {
 		if (this.disposed || this.snapshot.refreshing || this.mutations) return;
-		this.mutations++; this.requestGeneration++;
+		this.mutations++;
+		this.requestGeneration++;
 		this.publish({ refreshing: true, error: undefined });
-		try { await this.json("/api/plugins", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "refresh" }) }); }
-		catch (error) { this.publish({ error: message(error) }); }
-		finally {
-			this.requestGeneration++; this.mutations--; this.publish({ refreshing: false }); await this.reload(false);
+		try {
+			await this.json("/api/plugins", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "refresh" }),
+			});
+		} catch (error) {
+			this.publish({ error: message(error) });
+		} finally {
+			this.requestGeneration++;
+			this.mutations--;
+			this.publish({ refreshing: false });
+			await this.reload(false);
 		}
 	}
 	private deliver<T>(life: Lifecycle, listeners: Set<(event: T) => void>, event: T) {
 		for (const listener of [...listeners]) {
 			if (!this.current(life)) break;
-			try { void Promise.resolve(listener(event)).catch(error => this.report(life, error)); }
-			catch (error) { this.report(life, error); }
+			try {
+				void Promise.resolve(listener(event)).catch((error) => this.report(life, error));
+			} catch (error) {
+				this.report(life, error);
+			}
 		}
 	}
 	notify(event: PluginNotification) {
@@ -615,8 +916,11 @@ export class PluginFrontendManager {
 		for (const life of this.lives.values()) {
 			for (const listener of [...life.resyncs]) {
 				if (!this.current(life)) break;
-				try { void Promise.resolve(listener()).catch(error => this.report(life, error)); }
-				catch (error) { this.report(life, error); }
+				try {
+					void Promise.resolve(listener()).catch((error) => this.report(life, error));
+				} catch (error) {
+					this.report(life, error);
+				}
 			}
 		}
 	}
@@ -624,11 +928,14 @@ export class PluginFrontendManager {
 	registerShortcutPage(pathname: string, read: () => PluginPageActionContext | undefined) {
 		const entry = { read };
 		this.shortcutPages.set(pathname, entry);
-		return () => { if (this.shortcutPages.get(pathname) === entry) this.shortcutPages.delete(pathname); };
+		return () => {
+			if (this.shortcutPages.get(pathname) === entry) this.shortcutPages.delete(pathname);
+		};
 	}
 	shortcutPageContext(): PluginPageActionContext | undefined {
 		if (this.disposed) return;
-		const pathname = this.host.pathname(), page = this.shortcutPages.get(pathname);
+		const pathname = this.host.pathname(),
+			page = this.shortcutPages.get(pathname);
 		if (page) return page.read();
 		// A session/plugin page must supply its actual context, never a guessed one.
 		if (/^\/(chat|plugins)\//.test(pathname) && pathname !== "/chat/new") return;
@@ -641,7 +948,11 @@ export class PluginFrontendManager {
 	tryRunAction(id: string, action: PluginAction, context: () => PluginActionContext | undefined): boolean {
 		return this.startAction(id, action, context) !== undefined;
 	}
-	private startAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined)): Promise<void> | undefined {
+	private startAction(
+		id: string,
+		action: PluginAction,
+		context: PluginActionContext | (() => PluginActionContext | undefined),
+	): Promise<void> | undefined {
 		const life = this.lives.get(id);
 		if (!life || !this.current(life) || life.actions.get(action.id) !== action || life.actionBusy.has(action.id)) return;
 		try {
@@ -649,26 +960,42 @@ export class PluginFrontendManager {
 			if (!captured || (typeof action.disabled === "function" ? action.disabled(captured) : action.disabled)) return;
 			life.actionBusy.add(action.id);
 			return (async () => {
-				try { this.publish(); await action.run(captured); }
-				catch (error) { this.report(life, error); }
-				finally { if (life.actionBusy.delete(action.id) && this.current(life)) this.publish(); }
+				try {
+					this.publish();
+					await action.run(captured);
+				} catch (error) {
+					this.report(life, error);
+				} finally {
+					if (life.actionBusy.delete(action.id) && this.current(life)) this.publish();
+				}
 			})();
-		} catch (error) { this.report(life, error); }
+		} catch (error) {
+			this.report(life, error);
+		}
 	}
 	captureSubmissionInterceptors(): readonly SubmissionInterceptorRegistration[] {
-		return Object.freeze([...this.lives.values()].filter(life => this.current(life)).flatMap(life => [...life.submissionInterceptors.values()]).sort(orderSubmissionInterceptors));
+		return Object.freeze(
+			[...this.lives.values()]
+				.filter((life) => this.current(life))
+				.flatMap((life) => [...life.submissionInterceptors.values()])
+				.sort(orderSubmissionInterceptors),
+		);
 	}
 	hasPendingSubmissionInput(target: PluginSubmissionTarget): boolean {
 		let pending = false;
 		const frozen = copyPluginSubmissionTarget(target);
 		for (const owner of this.captureSubmissionInterceptors()) {
-			try { if (owner.interceptor.hasPendingInput?.(frozen) === true) pending = true; this.submissionPredicateErrors.delete(owner); }
-			catch (error) {
+			try {
+				if (owner.interceptor.hasPendingInput?.(frozen) === true) pending = true;
+				this.submissionPredicateErrors.delete(owner);
+			} catch (error) {
 				// Readiness is queried during render. Report after render, and do
 				// not make one consistently failing predicate a render loop.
 				if (this.submissionPredicateErrors.get(owner) !== message(error)) {
 					this.submissionPredicateErrors.set(owner, message(error));
-					queueMicrotask(() => { if (owner.isCurrent()) owner.report(error); });
+					queueMicrotask(() => {
+						if (owner.isCurrent()) owner.report(error);
+					});
 				}
 			}
 		}
@@ -688,16 +1015,30 @@ export class PluginFrontendManager {
 	}
 	/** Bind a renderer mount to the registration as well as its activation.
 	 * Unregistering aborts these mounts immediately, not just after React renders. */
-	mountRenderer(registration: CodeBlockRegistration | ToolRendererRegistration, mount: PluginMount, container: HTMLElement, onError: (error: string) => void): () => void {
-		const isRegistered = () => "language" in registration.renderer
-			? this.getCodeBlock(registration.renderer.language) === registration
-			: this.getToolRenderer(registration.renderer.toolName) === registration;
+	mountRenderer(
+		registration: CodeBlockRegistration | ToolRendererRegistration,
+		mount: PluginMount,
+		container: HTMLElement,
+		onError: (error: string) => void,
+	): () => void {
+		const isRegistered = () =>
+			"language" in registration.renderer
+				? this.getCodeBlock(registration.renderer.language) === registration
+				: this.getToolRenderer(registration.renderer.toolName) === registration;
 		if (!isRegistered()) return () => {};
 		const mounts = this.rendererMounts.get(registration)!;
-		const off = this.mount(registration.pluginId, (child, signal) => {
-			if (isRegistered()) return mount(child, signal);
-		}, container, onError);
-		const release = () => { mounts.delete(release); off(); };
+		const off = this.mount(
+			registration.pluginId,
+			(child, signal) => {
+				if (isRegistered()) return mount(child, signal);
+			},
+			container,
+			onError,
+		);
+		const release = () => {
+			mounts.delete(release);
+			off();
+		};
 		mounts.add(release);
 		return release;
 	}
@@ -713,28 +1054,42 @@ export class PluginFrontendManager {
 		child.className = "min-h-0 min-w-0 flex-1";
 		container.appendChild(child);
 		const off = this.addCleanup(life, () => {
-			alive = false; controller.abort(); child.remove();
-			if (returned) { const cleanup = returned; returned = undefined; this.disposeCallback(life, cleanup); }
+			alive = false;
+			controller.abort();
+			child.remove();
+			if (returned) {
+				const cleanup = returned;
+				returned = undefined;
+				this.disposeCallback(life, cleanup);
+			}
 		});
 		// Deferring to a microtask makes StrictMode's probe an inert mount.
-		this.track(life, Promise.resolve().then(async () => {
-			if (!alive || !this.current(life)) return;
-			try {
-				const cleanup = await mount(child, controller.signal);
-				if (typeof cleanup === "function") {
-					if (!alive || !this.current(life)) this.disposeCallback(life, cleanup);
-					else returned = cleanup;
+		this.track(
+			life,
+			Promise.resolve().then(async () => {
+				if (!alive || !this.current(life)) return;
+				try {
+					const cleanup = await mount(child, controller.signal);
+					if (typeof cleanup === "function") {
+						if (!alive || !this.current(life)) this.disposeCallback(life, cleanup);
+						else returned = cleanup;
+					}
+				} catch (error) {
+					if (alive && this.current(life)) {
+						onError(message(error));
+						this.report(life, error);
+						off();
+					}
 				}
-			} catch (error) {
-				if (alive && this.current(life)) { onError(message(error)); this.report(life, error); off(); }
-			}
-		}));
+			}),
+		);
 		return off;
 	}
 	/** Invalidation is immediate; callers may also await cooperative teardown. */
 	dispose(): Promise<void> {
 		if (!this.disposed) {
-			this.disposed = true; this.requestGeneration++;
+			this.disposed = true;
+			this.requestGeneration++;
 			this.shortcutPages.clear();
 			for (const life of [...this.lives.values()]) this.stop(life);
 			this.listeners.clear();

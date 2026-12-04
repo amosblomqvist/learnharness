@@ -8,9 +8,22 @@ import { graphCostSummary } from "../src/core/cost-summary.ts";
 import { callCost } from "../src/server/pricing.ts";
 import type { CallUsage, ExtractionRunUsage } from "../src/core/contracts.ts";
 
-const usage = (over: Partial<CallUsage> = {}): CallUsage => ({ inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 20_000, reasoningTokens: 0, ...over });
-const run = (steps: CallUsage[], model = "anthropic:claude-haiku-4-5", at = 1): ExtractionRunUsage => ({ startedAt: at, at: "fixture", durationMs: 1, stages: { extractor: { model, steps }, auditor: { model, steps } } });
-const summary = (runs: ExtractionRunUsage[]) => graphCostSummary({ chats: [{ title: "fixture", extractions: runs }], sources: [] }, callCost);
+const usage = (over: Partial<CallUsage> = {}): CallUsage => ({
+	inputTokens: 1000,
+	outputTokens: 100,
+	cacheReadTokens: 0,
+	cacheWriteTokens: 20_000,
+	reasoningTokens: 0,
+	...over,
+});
+const run = (steps: CallUsage[], model = "anthropic:claude-haiku-4-5", at = 1): ExtractionRunUsage => ({
+	startedAt: at,
+	at: "fixture",
+	durationMs: 1,
+	stages: { extractor: { model, steps }, auditor: { model, steps } },
+});
+const summary = (runs: ExtractionRunUsage[]) =>
+	graphCostSummary({ chats: [{ title: "fixture", extractions: runs }], sources: [] }, callCost);
 const headline = (runs: ExtractionRunUsage[]) => renderToStaticMarkup(<GraphCostControl costs={summary(runs)} />);
 
 test("wholly unpriced historical graph costs render unknown, not known-zero dollars", () => {
@@ -42,13 +55,19 @@ test("graph stage and recent-run aggregates preserve known one-hour cache writes
 	const costs = summary([run([usage({ cacheWrite1hTokens: 20_000 })]), run([usage({ cacheWrite1hTokens: 5000 })], undefined, 2)]);
 	assert.equal(costs.stages.extraction.tokens.cacheWrite1hTokens, 25_000);
 	assert.equal(costs.stages.audit.tokens.cacheWrite1hTokens, 25_000);
-	assert.deepEqual(costs.runs.map((r) => r.tokens.cacheWrite1hTokens), [10_000, 40_000]);
+	assert.deepEqual(
+		costs.runs.map((r) => r.tokens.cacheWrite1hTokens),
+		[10_000, 40_000],
+	);
 });
 
 test("unknown historical long-cache splits stay unknown regardless of merge order", () => {
 	const known = run([usage({ cacheWrite1hTokens: 20_000 })]);
 	const historical = run([usage()], undefined, 2);
-	for (const runs of [[known, historical], [historical, known]]) {
+	for (const runs of [
+		[known, historical],
+		[historical, known],
+	]) {
 		const costs = summary(runs);
 		assert.equal(costs.stages.extraction.tokens.cacheWrite1hTokens, undefined);
 		assert.equal(costs.stages.audit.tokens.cacheWrite1hTokens, undefined);
@@ -56,5 +75,9 @@ test("unknown historical long-cache splits stay unknown regardless of merge orde
 	const mixedWithinRun = summary([run([usage({ cacheWrite1hTokens: 20_000 }), usage()])]);
 	assert.equal(mixedWithinRun.stages.extraction.tokens.cacheWrite1hTokens, undefined);
 	const absentNoWrites = run([usage({ cacheWriteTokens: 0 })], undefined, 2);
-	assert.equal(summary([absentNoWrites, known]).stages.extraction.tokens.cacheWrite1hTokens, 20_000, "absence without writes must not poison known write detail");
+	assert.equal(
+		summary([absentNoWrites, known]).stages.extraction.tokens.cacheWrite1hTokens,
+		20_000,
+		"absence without writes must not poison known write detail",
+	);
 });

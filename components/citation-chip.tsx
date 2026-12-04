@@ -31,10 +31,17 @@ export interface CitationChipProps {
 export function CitationQuoteCard({ citation, onOpenSource }: { citation: TutorCitation; onOpenSource: () => void }) {
 	return (
 		<div className="flex flex-col gap-2">
-			<blockquote className="max-h-64 overflow-y-auto whitespace-pre-wrap border-l-2 border-muted-foreground/30 pl-2 text-sm">{citation.text}</blockquote>
+			<blockquote className="max-h-64 overflow-y-auto whitespace-pre-wrap border-l-2 border-muted-foreground/30 pl-2 text-sm">
+				{citation.text}
+			</blockquote>
 			{citation.comment ? <p className="whitespace-pre-wrap text-sm">{citation.comment}</p> : null}
-			<button type="button" className="inline-flex items-center gap-1 self-start text-xs font-medium text-muted-foreground hover:text-foreground" onClick={onOpenSource}>
-				<ArrowUpRight aria-hidden="true" className="size-3.5" />Go to source
+			<button
+				type="button"
+				className="inline-flex items-center gap-1 self-start text-xs font-medium text-muted-foreground hover:text-foreground"
+				onClick={onOpenSource}
+			>
+				<ArrowUpRight aria-hidden="true" className="size-3.5" />
+				Go to source
 			</button>
 		</div>
 	);
@@ -49,7 +56,8 @@ export function CitationChip({ citation, variant, contentEditable, source }: Cit
 	const cardRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (!cardOpen) return;
-		const inside = (node: EventTarget | null) => node instanceof Node && (!!labelRef.current?.contains(node) || !!cardRef.current?.contains(node));
+		const inside = (node: EventTarget | null) =>
+			node instanceof Node && (!!labelRef.current?.contains(node) || !!cardRef.current?.contains(node));
 		const onPointerDown = (event: PointerEvent) => {
 			if (isInteractionScopeEligible(cardRef.current, controller) && !inside(event.target)) setCardOpen(false);
 		};
@@ -73,7 +81,10 @@ export function CitationChip({ citation, variant, contentEditable, source }: Cit
 				title={citation.text}
 				className="inline-flex min-w-0 items-center gap-1 text-left"
 				onPointerDown={(event) => event.preventDefault()}
-				onClick={(event) => { if (variant === "composer") openSource(event.currentTarget); else setCardOpen((open) => !open); }}
+				onClick={(event) => {
+					if (variant === "composer") openSource(event.currentTarget);
+					else setCardOpen((open) => !open);
+				}}
 			>
 				<Quote aria-hidden="true" className="size-3.5 shrink-0" />
 				<span className="min-w-0 truncate">{label}</span>
@@ -84,15 +95,33 @@ export function CitationChip({ citation, variant, contentEditable, source }: Cit
 					aria-label={citation.comment ? "Edit citation comment" : "Add comment to citation"}
 					className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
 					onPointerDown={(event) => event.preventDefault()}
-					onClick={() => { if (source) actions?.editComment?.(citation, source); }}
+					onClick={() => {
+						if (source) actions?.editComment?.(citation, source);
+					}}
 				>
 					<Pencil aria-hidden="true" className="size-3" />
 				</button>
 			) : null}
 			{cardOpen ? (
-				<MenuShell anchorRef={labelRef} onClose={() => { setCardOpen(false); return "closed"; }} testid="citation-quote-card" preferredSide="up" align="left" menuClass="w-80 rounded-xl border bg-popover p-3 text-sm shadow-xl">
+				<MenuShell
+					anchorRef={labelRef}
+					onClose={() => {
+						setCardOpen(false);
+						return "closed";
+					}}
+					testid="citation-quote-card"
+					preferredSide="up"
+					align="left"
+					menuClass="w-80 rounded-xl border bg-popover p-3 text-sm shadow-xl"
+				>
 					<div ref={cardRef}>
-						<CitationQuoteCard citation={citation} onOpenSource={() => { setCardOpen(false); if (labelRef.current) openSource(labelRef.current); }} />
+						<CitationQuoteCard
+							citation={citation}
+							onOpenSource={() => {
+								setCardOpen(false);
+								if (labelRef.current) openSource(labelRef.current);
+							}}
+						/>
 					</div>
 				</MenuShell>
 			) : null}

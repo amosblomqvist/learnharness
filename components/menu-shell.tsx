@@ -3,7 +3,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { INTERACTION_LAYER_Z_BASE } from "./host-dialog";
-import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, type CloseOutcome, type CloseReason } from "./interaction-layers";
+import {
+	InteractionLayerOwner,
+	useInteractionLayer,
+	useInteractionLayers,
+	type CloseOutcome,
+	type CloseReason,
+} from "./interaction-layers";
 
 /**
  * THE shared menu shell (menu standardization, fix wave chunk B): one
@@ -91,10 +97,8 @@ export function computeMenuPlacement(
 	}
 	const avail = side === "down" ? availDown : availUp;
 	const maxHeight = Math.max(MIN_USABLE, Math.min(CAP_VH * viewport.height, avail));
-	const horizontal: Record<string, number> =
-		align === "right" ? { right: viewport.width - rect.right } : { left: rect.left };
-	const vertical: Record<string, number> =
-		side === "down" ? { top: rect.bottom + GAP } : { bottom: viewport.height - rect.top + GAP };
+	const horizontal: Record<string, number> = align === "right" ? { right: viewport.width - rect.right } : { left: rect.left };
+	const vertical: Record<string, number> = side === "down" ? { top: rect.bottom + GAP } : { bottom: viewport.height - rect.top + GAP };
 	return { side, style: { ...horizontal, ...vertical }, maxHeight };
 }
 
@@ -103,7 +107,11 @@ type AnchorRect = { top: number; bottom: number; left: number; right: number };
 /** The rect a menu places against: a virtual anchor (a text range) wins
  *  when it yields one, else the element seam. */
 export function menuAnchorRect(
-	{ getAnchorRect, anchorRef, anchorTestid }: { getAnchorRect?: () => AnchorRect | null; anchorRef?: RefObject<HTMLElement | null>; anchorTestid?: string },
+	{
+		getAnchorRect,
+		anchorRef,
+		anchorTestid,
+	}: { getAnchorRect?: () => AnchorRect | null; anchorRef?: RefObject<HTMLElement | null>; anchorTestid?: string },
 	doc: Pick<Document, "querySelector">,
 ): AnchorRect | null {
 	const virtual = getAnchorRect?.();
@@ -154,9 +162,18 @@ export function MenuShell({
 		return null;
 	};
 	const resolvedAnchorRef = useRef<HTMLElement | null>(null);
-	useLayoutEffect(() => { resolvedAnchorRef.current = anchor() as HTMLElement | null; });
+	useLayoutEffect(() => {
+		resolvedAnchorRef.current = anchor() as HTMLElement | null;
+	});
 	const originOwner = controller.ownerOf(anchor());
-	const layer = useInteractionLayer({ kind: "popup", enabled: true, rootRef: menuRef, anchorRef: anchorRef ?? resolvedAnchorRef, ownerId: ownerId ?? originOwner?.id, onClose });
+	const layer = useInteractionLayer({
+		kind: "popup",
+		enabled: true,
+		rootRef: menuRef,
+		anchorRef: anchorRef ?? resolvedAnchorRef,
+		ownerId: ownerId ?? originOwner?.id,
+		onClose,
+	});
 	const portal = controller.getPortalContainer(anchor(), ownerId ?? originOwner?.id);
 
 	// Announce open↔close for lockable surfaces (see MENU_OPEN_EVENT).
@@ -195,9 +212,7 @@ export function MenuShell({
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 		const { key } = e;
 		if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
-		const buttons = Array.from(
-			menuRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [],
-		);
+		const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? []);
 		if (buttons.length === 0) return;
 		e.preventDefault();
 		if (key === "Home") {
@@ -258,35 +273,45 @@ export function MenuShell({
 	if (!portal) return null;
 	if (placed === null) {
 		return createPortal(
-			<InteractionLayerOwner.Provider value={layer.id}><div
-				ref={menuRef}
-				data-testid={testid}
-				data-lh-menu=""
-				style={{ position: "fixed", left: 0, top: 0, visibility: "hidden" }}
-				className={menuClass}
-			>
-				{children}
-			</div></InteractionLayerOwner.Provider>,
+			<InteractionLayerOwner.Provider value={layer.id}>
+				<div
+					ref={menuRef}
+					data-testid={testid}
+					data-lh-menu=""
+					style={{ position: "fixed", left: 0, top: 0, visibility: "hidden" }}
+					className={menuClass}
+				>
+					{children}
+				</div>
+			</InteractionLayerOwner.Provider>,
 			portal,
 		);
 	}
 	return createPortal(
-		<InteractionLayerOwner.Provider value={layer.id}><div
-			ref={menuRef}
-			data-testid={testid}
-			data-lh-menu=""
-			tabIndex={-1}
-			onKeyDown={onBodyKeyDown}
-			style={{ position: "fixed", zIndex: INTERACTION_LAYER_Z_BASE + layer.order, ...placed.style, maxHeight: placed.maxHeight, overflowY: "auto" }}
-			// The body is the arrow machine's focus home (input-less menus
-			// land focus here on open) — the focus STAYS, but the browser's
-			// default blue ring around it must not draw (owner, polish
-			// round). Arrow cycling moves DOM focus to the buttons, which
-			// carry their own hover/highlight; the ring is pure noise.
-			className={`${menuClass} outline-none`}
-		>
-			{children}
-		</div></InteractionLayerOwner.Provider>,
+		<InteractionLayerOwner.Provider value={layer.id}>
+			<div
+				ref={menuRef}
+				data-testid={testid}
+				data-lh-menu=""
+				tabIndex={-1}
+				onKeyDown={onBodyKeyDown}
+				style={{
+					position: "fixed",
+					zIndex: INTERACTION_LAYER_Z_BASE + layer.order,
+					...placed.style,
+					maxHeight: placed.maxHeight,
+					overflowY: "auto",
+				}}
+				// The body is the arrow machine's focus home (input-less menus
+				// land focus here on open) — the focus STAYS, but the browser's
+				// default blue ring around it must not draw (owner, polish
+				// round). Arrow cycling moves DOM focus to the buttons, which
+				// carry their own hover/highlight; the ring is pure noise.
+				className={`${menuClass} outline-none`}
+			>
+				{children}
+			</div>
+		</InteractionLayerOwner.Provider>,
 		portal,
 	);
 }

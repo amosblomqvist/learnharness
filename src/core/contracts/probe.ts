@@ -47,8 +47,7 @@ export const probeDoneInputSchema = Type.Object({
 			strands: Type.Array(
 				Type.Object({
 					strand: Type.String({
-						description:
-							"The dependency strand (e.g. 'the derivative as a limit') — a name the plan can hang a node on.",
+						description: "The dependency strand (e.g. 'the derivative as a limit') — a name the plan can hang a node on.",
 					}),
 					assessment: Type.String({
 						description:

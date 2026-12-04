@@ -117,10 +117,7 @@ describe("activeProblemOf (the conclude-before-next-problem gate's fold)", () =>
 	});
 
 	it("thinking submissions keep it active (nudges never conclude)", () => {
-		const messages = [
-			...problemPose(),
-			newThinkingMessage("call_p1", "stuck at the second step"),
-		];
+		const messages = [...problemPose(), newThinkingMessage("call_p1", "stuck at the second step")];
 		assert.equal(activeProblemOf(messages)?.toolCallId, "call_p1");
 	});
 
@@ -164,11 +161,7 @@ describe("activeProblemOf (the conclude-before-next-problem gate's fold)", () =>
 	});
 
 	it("a NEWER problem after a conclude is the active one", () => {
-		const messages = [
-			...problemPose("call_p1"),
-			...concludeCall("solved"),
-			...problemPose("call_p2", "second"),
-		];
+		const messages = [...problemPose("call_p1"), ...concludeCall("solved"), ...problemPose("call_p2", "second")];
 		assert.equal(activeProblemOf(messages)?.toolCallId, "call_p2");
 	});
 });
@@ -270,7 +263,11 @@ describe("the dismissal's conclude synthesis rides the next input", () => {
 		const record = { messages: [...problemPose(), newProblemDismissedMarker("call_p1")] };
 		const appends = inputAppends(record, { type: "text", text: "that one was over my head" });
 		assert.equal(appends.length, 3);
-		const [call, ack, user] = appends as [AssistantMessage & { id: string }, ToolResultMessage & { id: string }, { role: string; content: string }];
+		const [call, ack, user] = appends as [
+			AssistantMessage & { id: string },
+			ToolResultMessage & { id: string },
+			{ role: string; content: string },
+		];
 		assert.equal(call.content[0]!.type, "toolCall");
 		assert.equal((call.content[0] as { name: string }).name, PRACTICE_CONCLUDE_TOOL);
 		assert.deepEqual((call.content[0] as { arguments: unknown }).arguments, { outcome: "dismissed" });
@@ -304,7 +301,10 @@ describe("the dismiss-problem input (ask-style discard)", () => {
 	it("400s when nothing active or a stale id", () => {
 		assert.throws(() => dismissAppends({ messages: [] }, { type: "dismiss-problem", problemCallId: "x" }), /no active problem/);
 		const concluded = [...problemPose(), ...concludeCall("solved")];
-		assert.throws(() => dismissAppends({ messages: concluded }, { type: "dismiss-problem", problemCallId: "call_p1" }), /no active problem/);
+		assert.throws(
+			() => dismissAppends({ messages: concluded }, { type: "dismiss-problem", problemCallId: "call_p1" }),
+			/no active problem/,
+		);
 	});
 });
 
@@ -371,7 +371,6 @@ describe("needsContinuation (a persisted pose ack owes nothing)", () => {
 	});
 });
 
-
 // ── the reveal join (owner round, 2026-10-05) ───────────────────────────────
 
 describe("modelSolutionForConclude (the conclusion's hero is the pose's commitment)", () => {
@@ -406,11 +405,15 @@ describe("modelSolutionForConclude (the conclusion's hero is the pose's commitme
 		assert.equal(conclude!.reveal, "Show that…", "the view-seam join carries the committed solution");
 		// THE FULL POSE FOLD (owner round 17): the whole problem-call input
 		// rides the conclude part — the observability drawer's data.
-		assert.deepEqual(conclude!.problemInput, {
-			statement: "Show that…",
-			mode: "recall",
-			modelSolution: "Show that…",
-		}, "mode + statement + the commitment; no targets posed here");
+		assert.deepEqual(
+			conclude!.problemInput,
+			{
+				statement: "Show that…",
+				mode: "recall",
+				modelSolution: "Show that…",
+			},
+			"mode + statement + the commitment; no targets posed here",
+		);
 	});
 });
 

@@ -8,23 +8,49 @@ import type { AssistantMessage, JsonObject, TranscriptContext } from "@earendil-
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { createPluginAgentService, type PluginAgentServiceDeps } from "../src/agent/plugin-agents.ts";
 import { createPluginAgentRecordStore } from "../src/store/plugin-agent-records.ts";
-import type { PluginAgentDefinition, PluginAgentRecord, PluginAgentService, PluginAgentSnapshot, PluginCallPurpose } from "../src/core/plugin-agents.ts";
+import type {
+	PluginAgentDefinition,
+	PluginAgentRecord,
+	PluginAgentService,
+	PluginAgentSnapshot,
+	PluginCallPurpose,
+} from "../src/core/plugin-agents.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 
-const usage = { input: 2, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 3, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+const usage = {
+	input: 2,
+	output: 1,
+	cacheRead: 0,
+	cacheWrite: 0,
+	totalTokens: 3,
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
 const spec = { provider: "fixture", id: "fixture-model" };
-const output = (content: AssistantMessage["content"] = [{ type: "text", text: "Done" }], stopReason: AssistantMessage["stopReason"] = "stop"): AssistantMessage => ({
-	role: "assistant", api: "fixture" as never, provider: "fixture", model: "fixture-model", content, usage,
-	stopReason, timestamp: 42,
+const output = (
+	content: AssistantMessage["content"] = [{ type: "text", text: "Done" }],
+	stopReason: AssistantMessage["stopReason"] = "stop",
+): AssistantMessage => ({
+	role: "assistant",
+	api: "fixture" as never,
+	provider: "fixture",
+	model: "fixture-model",
+	content,
+	usage,
+	stopReason,
+	timestamp: 42,
 });
 const call = (id: string, name: string, args: JsonObject = {}) => ({ type: "toolCall" as const, id, name, arguments: args });
 const result = { content: [{ type: "text" as const, text: "server result" }], details: { completed: true } };
 function deferred<T = void>() {
 	let resolve!: (value: T | PromiseLike<T>) => void;
-	const promise = new Promise<T>((r) => { resolve = r; });
+	const promise = new Promise<T>((r) => {
+		resolve = r;
+	});
 	return { promise, resolve };
 }
-type Script = AssistantMessage | ((context: TranscriptContext, stream: AssistantMessageEventStream) => AssistantMessage | Promise<AssistantMessage>);
+type Script =
+	| AssistantMessage
+	| ((context: TranscriptContext, stream: AssistantMessageEventStream) => AssistantMessage | Promise<AssistantMessage>);
 function scripted(scripts: Script[]) {
 	const contexts: TranscriptContext[] = [];
 	const engine: PiEngine = {
@@ -38,7 +64,10 @@ function scripted(scripts: Script[]) {
 				const m = typeof script === "function" ? await script(context, stream) : script;
 				stream.push({ type: "start", partial: m });
 				if (m.stopReason === "error" || m.stopReason === "aborted") stream.push({ type: "error", reason: m.stopReason, error: m });
-				else { assert.notEqual(m.stopReason, "pending"); stream.push({ type: "done", reason: m.stopReason as "stop" | "length" | "toolUse" | "deferred", message: m }); }
+				else {
+					assert.notEqual(m.stopReason, "pending");
+					stream.push({ type: "done", reason: m.stopReason as "stop" | "length" | "toolUse" | "deferred", message: m });
+				}
 				stream.end();
 			});
 			return stream;
@@ -51,20 +80,36 @@ function fixture(t: TestContext, scripts: Script[], extra: Partial<PluginAgentSe
 	const store = createPluginAgentRecordStore(join(directory, "agents"));
 	const fake = scripted(scripts);
 	const purposes: PluginCallPurpose[] = [];
-	const deps: PluginAgentServiceDeps = { store, engineFor: (_model, purpose) => { purposes.push(purpose); return fake.engine; }, ...extra };
+	const deps: PluginAgentServiceDeps = {
+		store,
+		engineFor: (_model, purpose) => {
+			purposes.push(purpose);
+			return fake.engine;
+		},
+		...extra,
+	};
 	const service = createPluginAgentService(deps);
-	t.after(async () => { await service.dispose().catch(() => {}); rmSync(directory, { recursive: true, force: true }); });
+	t.after(async () => {
+		await service.dispose().catch(() => {});
+		rmSync(directory, { recursive: true, force: true });
+	});
 	const definition: PluginAgentDefinition = { id: "helper", instructions: "Fixture instructions", model: spec };
 	return { directory, store, service, deps, definition, purposes, ...fake };
 }
 function waitFor(service: PluginAgentService, id: string, predicate: (s: PluginAgentSnapshot) => boolean): Promise<PluginAgentSnapshot> {
 	return new Promise((resolve, reject) => {
 		let detach: (() => void) | undefined;
-		const timeout = setTimeout(() => { detach?.(); reject(new Error(`Timed out: ${JSON.stringify(service.get(id))}`)); }, 3000);
+		const timeout = setTimeout(() => {
+			detach?.();
+			reject(new Error(`Timed out: ${JSON.stringify(service.get(id))}`));
+		}, 3000);
 		detach = service.subscribe(id, (s) => {
 			if (!predicate(s)) return;
 			clearTimeout(timeout);
-			queueMicrotask(() => { detach?.(); resolve(s); });
+			queueMicrotask(() => {
+				detach?.();
+				resolve(s);
+			});
 		});
 	});
 }
@@ -73,9 +118,25 @@ const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 test("send launches server-owned work promptly, preserves native content, deduplicates and detaches views", async (t) => {
 	const gate = deferred();
-	const native = output([{ type: "thinking", thinking: "private", thinkingSignature: "provider-signature" }, { type: "text", text: "Done", textSignature: "native-text" }]);
+	const native = output([
+		{ type: "thinking", thinking: "private", thinkingSignature: "provider-signature" },
+		{ type: "text", text: "Done", textSignature: "native-text" },
+	]);
 	let billed = 0;
-	const f = fixture(t, [async () => { await gate.promise; return native; }], { onUsage: (_model, u) => { billed += u.totalTokens; } });
+	const f = fixture(
+		t,
+		[
+			async () => {
+				await gate.promise;
+				return native;
+			},
+		],
+		{
+			onUsage: (_model, u) => {
+				billed += u.totalTokens;
+			},
+		},
+	);
 	f.service.register(f.definition);
 	const { id } = f.service.create("helper");
 	await assert.rejects(f.service.run(id, { requestId: "empty" }), /send.*explicitPrompt/);
@@ -85,7 +146,10 @@ test("send launches server-owned work promptly, preserves native content, dedupl
 	assert.equal((await f.service.send(id, "retry", { requestId: "one" })).messages.length, 1);
 	await assert.rejects(f.service.send(id, "concurrent", { requestId: "two" }), /busy/);
 	let views = 0;
-	const detach = f.service.subscribe(id, (s) => { views++; s.messages.length = 0; });
+	const detach = f.service.subscribe(id, (s) => {
+		views++;
+		s.messages.length = 0;
+	});
 	detach();
 	gate.resolve();
 	const final = await settled(f.service, id);
@@ -102,15 +166,29 @@ test("send launches server-owned work promptly, preserves native content, dedupl
 test("mixed/multiple input calls persist no placeholders and wait for every validated answer", async (t) => {
 	let calls = 0;
 	const f = fixture(t, [output([call("ask_a", "ask"), call("side", "side"), call("ask_b", "ask")], "toolUse"), output()]);
-	f.service.register({ ...f.definition, tools: [
-		{ name: "ask", kind: "input", description: "Ask", parameters: Type.Object({}), resultSchema: Type.Object({ answer: Type.String() }) },
-		{ name: "side", description: "Side effect", parameters: Type.Object({}), execute: async () => { calls++; return result; } },
-	] });
+	f.service.register({
+		...f.definition,
+		tools: [
+			{ name: "ask", kind: "input", description: "Ask", parameters: Type.Object({}), resultSchema: Type.Object({ answer: Type.String() }) },
+			{
+				name: "side",
+				description: "Side effect",
+				parameters: Type.Object({}),
+				execute: async () => {
+					calls++;
+					return result;
+				},
+			},
+		],
+	});
 	const { id } = f.service.create("helper");
 	await f.service.send(id, "Start", { requestId: "start" });
 	const waiting = await settled(f.service, id);
 	assert.equal(waiting.status, "waiting");
-	assert.deepEqual(waiting.pending.map((p) => p.toolCallId), ["ask_a", "ask_b"]);
+	assert.deepEqual(
+		waiting.pending.map((p) => p.toolCallId),
+		["ask_a", "ask_b"],
+	);
 	assert.equal(waiting.messages.filter((m) => m.role === "toolResult").length, 1);
 	assert.equal(calls, 1);
 	assert.equal(f.contexts.length, 1);
@@ -127,7 +205,10 @@ test("mixed/multiple input calls persist no placeholders and wait for every vali
 	assert.equal(final.status, "idle");
 	assert.equal(f.contexts.length, 2);
 	const tools = f.contexts[1]!.messages.filter((m) => m.role === "toolResult");
-	assert.deepEqual(tools.map((m) => m.toolCallId), ["ask_a", "side", "ask_b"]);
+	assert.deepEqual(
+		tools.map((m) => m.toolCallId),
+		["ask_a", "side", "ask_b"],
+	);
 	assert.match(JSON.stringify(tools), /answer/);
 	assert.deepEqual(final.pending, []);
 });
@@ -135,10 +216,20 @@ test("mixed/multiple input calls persist no placeholders and wait for every vali
 test("input authoring errors never become pending and provider errors persist verbatim", async (t) => {
 	const failure = { ...output([], "error"), errorMessage: "fixture provider denied request" };
 	const f = fixture(t, [output([call("invalid", "ask", { number: "wrong" }), call("throws", "broken")], "toolUse"), failure]);
-	f.service.register({ ...f.definition, tools: [
-		{ name: "ask", kind: "input", description: "Ask", parameters: Type.Object({ number: Type.Number() }) },
-		{ name: "broken", description: "Failure", parameters: Type.Object({}), execute: async () => { throw new Error("fixture tool failed"); } },
-	] });
+	f.service.register({
+		...f.definition,
+		tools: [
+			{ name: "ask", kind: "input", description: "Ask", parameters: Type.Object({ number: Type.Number() }) },
+			{
+				name: "broken",
+				description: "Failure",
+				parameters: Type.Object({}),
+				execute: async () => {
+					throw new Error("fixture tool failed");
+				},
+			},
+		],
+	});
 	const { id } = f.service.create("helper");
 	await f.service.send(id, "Go", { requestId: "start" });
 	const final = await settled(f.service, id);
@@ -153,10 +244,22 @@ test("input authoring errors never become pending and provider errors persist ve
 test("successful endRun stops mixed ordinary batches, failed endRun does not", async (t) => {
 	for (const failed of [false, true]) {
 		const f = fixture(t, [output([call("end", "end"), call("ordinary", "ordinary")], "toolUse"), output()]);
-		f.service.register({ ...f.definition, tools: [
-			{ name: "end", description: "End", endRun: true, parameters: Type.Object({}), execute: async () => { if (failed) throw new Error("failed"); return result; } },
-			{ name: "ordinary", description: "Ordinary", parameters: Type.Object({}), execute: async () => result },
-		] });
+		f.service.register({
+			...f.definition,
+			tools: [
+				{
+					name: "end",
+					description: "End",
+					endRun: true,
+					parameters: Type.Object({}),
+					execute: async () => {
+						if (failed) throw new Error("failed");
+						return result;
+					},
+				},
+				{ name: "ordinary", description: "Ordinary", parameters: Type.Object({}), execute: async () => result },
+			],
+		});
 		const { id } = f.service.create("helper");
 		await f.service.send(id, "Go", { requestId: "start" });
 		assert.equal((await settled(f.service, id)).status, "idle");
@@ -166,7 +269,11 @@ test("successful endRun stops mixed ordinary batches, failed endRun does not", a
 
 test("maxTurns bounds ordinary tool continuation without replacing the native loop", async (t) => {
 	const f = fixture(t, [output([call("one", "ordinary")], "toolUse")]);
-	f.service.register({ ...f.definition, maxTurns: 1, tools: [{ name: "ordinary", description: "Ordinary", parameters: Type.Object({}), execute: async () => result }] });
+	f.service.register({
+		...f.definition,
+		maxTurns: 1,
+		tools: [{ name: "ordinary", description: "Ordinary", parameters: Type.Object({}), execute: async () => result }],
+	});
 	const { id } = f.service.create("helper");
 	await f.service.send(id, "Go", { requestId: "start" });
 	assert.equal((await settled(f.service, id)).status, "idle");
@@ -178,18 +285,35 @@ test("calls are persisted before side effects and completed siblings checkpoint 
 	const entered = deferred();
 	let executions = 0;
 	const f = fixture(t, [output([call("quick", "quick"), call("slow", "slow")], "toolUse")]);
-	f.service.register({ ...f.definition, tools: [
-		{ name: "quick", description: "Quick", parameters: Type.Object({}), execute: async () => {
-			executions++;
-			const record = f.store.list()[0]!;
-			assert.equal(record.status, "running");
-			assert.equal(record.messages.at(-1)?.role, "assistant");
-			return result;
-		} },
-		{ name: "slow", description: "Slow", parameters: Type.Object({}), execute: async (_id, _args, signal) => {
-			executions++; entered.resolve(); await gate.promise; assert(signal?.aborted); return result;
-		} },
-	] });
+	f.service.register({
+		...f.definition,
+		tools: [
+			{
+				name: "quick",
+				description: "Quick",
+				parameters: Type.Object({}),
+				execute: async () => {
+					executions++;
+					const record = f.store.list()[0]!;
+					assert.equal(record.status, "running");
+					assert.equal(record.messages.at(-1)?.role, "assistant");
+					return result;
+				},
+			},
+			{
+				name: "slow",
+				description: "Slow",
+				parameters: Type.Object({}),
+				execute: async (_id, _args, signal) => {
+					executions++;
+					entered.resolve();
+					await gate.promise;
+					assert(signal?.aborted);
+					return result;
+				},
+			},
+		],
+	});
 	const { id } = f.service.create("helper");
 	await f.service.send(id, "Go", { requestId: "start" });
 	await entered.promise;
@@ -197,7 +321,9 @@ test("calls are persisted before side effects and completed siblings checkpoint 
 	await f.service.dispose();
 	const before = f.store.get(id)!;
 	assert.equal(before.status, "interrupted");
-	gate.resolve(); await tick(); await tick();
+	gate.resolve();
+	await tick();
+	await tick();
 	assert.deepEqual(f.store.get(id), before, "no late writes from a cancelled tool");
 	const next = scripted([output()]);
 	const restarted = createPluginAgentService({ store: f.store, engineFor: () => next.engine });
@@ -209,12 +335,18 @@ test("calls are persisted before side effects and completed siblings checkpoint 
 	await settled(restarted, id);
 	assert.equal(executions, 2);
 	assert(!JSON.stringify(next.contexts[0]).includes('"toolCall"'), "incomplete old batch omitted only from model context");
-	assert(restarted.get(id).messages.some((m) => m.role === "assistant" && m.content.some((c) => c.type === "toolCall")), "native history retained");
+	assert(
+		restarted.get(id).messages.some((m) => m.role === "assistant" && m.content.some((c) => c.type === "toolCall")),
+		"native history retained",
+	);
 });
 
 test("restart interrupts RUNNING records without rerunning tools; waiting inputs and missing definitions retain history", async (t) => {
 	const f = fixture(t, [output([call("ask", "ask")], "toolUse")]);
-	const d = { ...f.definition, tools: [{ name: "ask", kind: "input" as const, description: "Ask", parameters: Type.Object({}), resultSchema: Type.String() }] };
+	const d = {
+		...f.definition,
+		tools: [{ name: "ask", kind: "input" as const, description: "Ask", parameters: Type.Object({}), resultSchema: Type.String() }],
+	};
 	f.service.register(d);
 	const { id } = f.service.create("helper");
 	await f.service.send(id, "Go", { requestId: "start" });
@@ -240,7 +372,16 @@ test("restart interrupts RUNNING records without rerunning tools; waiting inputs
 test("persistence failure rejects acceptance and prevents inference and false accepted identities", async (t) => {
 	const f = fixture(t, []);
 	let fail = false;
-	const service = createPluginAgentService({ ...f.deps, store: { ...f.store, save(record) { if (fail) throw new Error("fixture disk full"); f.store.save(record); } } });
+	const service = createPluginAgentService({
+		...f.deps,
+		store: {
+			...f.store,
+			save(record) {
+				if (fail) throw new Error("fixture disk full");
+				f.store.save(record);
+			},
+		},
+	});
 	t.after(() => service.dispose().catch(() => {}));
 	service.register(f.definition);
 	const { id } = service.create("helper");
@@ -256,12 +397,31 @@ test("persistence failure rejects acceptance and prevents inference and false ac
 test("assistant persistence barrier fails closed before side effects", async (t) => {
 	const f = fixture(t, [output([call("side", "side")], "toolUse")]);
 	let sideEffects = 0;
-	const service = createPluginAgentService({ ...f.deps, store: { ...f.store, save(record) {
-		if (record.messages.some((m) => m.role === "assistant")) throw new Error("fixture checkpoint failure");
-		f.store.save(record);
-	} } });
+	const service = createPluginAgentService({
+		...f.deps,
+		store: {
+			...f.store,
+			save(record) {
+				if (record.messages.some((m) => m.role === "assistant")) throw new Error("fixture checkpoint failure");
+				f.store.save(record);
+			},
+		},
+	});
 	t.after(() => service.dispose().catch(() => {}));
-	service.register({ ...f.definition, tools: [{ name: "side", description: "Side", parameters: Type.Object({}), execute: async () => { sideEffects++; return result; } }] });
+	service.register({
+		...f.definition,
+		tools: [
+			{
+				name: "side",
+				description: "Side",
+				parameters: Type.Object({}),
+				execute: async () => {
+					sideEffects++;
+					return result;
+				},
+			},
+		],
+	});
 	const { id } = service.create("helper");
 	await service.send(id, "Go", { requestId: "start" });
 	const final = await settled(service, id);
@@ -274,12 +434,31 @@ test("assistant persistence barrier fails closed before side effects", async (t)
 test("tool completion checkpoint failure prevents another provider request", async (t) => {
 	const f = fixture(t, [output([call("side", "side")], "toolUse")]);
 	let sideEffects = 0;
-	const service = createPluginAgentService({ ...f.deps, store: { ...f.store, save(record) {
-		if (record.messages.some((m) => m.role === "toolResult")) throw new Error("fixture result write failed");
-		f.store.save(record);
-	} } });
+	const service = createPluginAgentService({
+		...f.deps,
+		store: {
+			...f.store,
+			save(record) {
+				if (record.messages.some((m) => m.role === "toolResult")) throw new Error("fixture result write failed");
+				f.store.save(record);
+			},
+		},
+	});
 	t.after(() => service.dispose().catch(() => {}));
-	service.register({ ...f.definition, tools: [{ name: "side", description: "Side", parameters: Type.Object({}), execute: async () => { sideEffects++; return result; } }] });
+	service.register({
+		...f.definition,
+		tools: [
+			{
+				name: "side",
+				description: "Side",
+				parameters: Type.Object({}),
+				execute: async () => {
+					sideEffects++;
+					return result;
+				},
+			},
+		],
+	});
 	const { id } = service.create("helper");
 	await service.send(id, "Go", { requestId: "start" });
 	assert.equal((await settled(service, id)).status, "error");
@@ -301,7 +480,9 @@ test("unregister, activation cancellation, and delayed engine disposal cannot la
 		else await f.service.dispose();
 		const before = f.store.get(id);
 		assert.equal(before?.status, "interrupted");
-		gate.resolve(f.engine); await tick(); await tick();
+		gate.resolve(f.engine);
+		await tick();
+		await tick();
 		assert.deepEqual(f.store.get(id), before);
 		assert.equal(f.contexts.length, 0);
 		if (mode !== "unregister") assert.throws(() => f.service.create("helper"), /unavailable/);
@@ -312,7 +493,12 @@ test("run retries existing persisted user input, but never invents a task", asyn
 	const f = fixture(t, []);
 	f.service.register(f.definition);
 	const created = f.service.create("helper");
-	f.store.save({ ...created, status: "running", messages: [{ role: "user", content: "Persisted task before crash", timestamp: 1 }], acceptedInputs: ["old"] });
+	f.store.save({
+		...created,
+		status: "running",
+		messages: [{ role: "user", content: "Persisted task before crash", timestamp: 1 }],
+		acceptedInputs: ["old"],
+	});
 	await f.service.dispose();
 	const next = scripted([output()]);
 	const service = createPluginAgentService({ store: f.store, engineFor: () => next.engine });
@@ -329,29 +515,38 @@ test("run retries existing persisted user input, but never invents a task", asyn
 test("stream observation stores one current partial, coalesces updates, and reattaches snapshot-first", async (t) => {
 	const gate = deferred();
 	const streamed = deferred();
-	const f = fixture(t, [async (_context, stream) => {
-		const partial = output([{ type: "text", text: "" }]);
-		stream.push({ type: "start", partial });
-		for (let i = 0; i < 2000; i++) {
-			const next = { ...partial, content: [{ type: "text" as const, text: "x".repeat(i + 1) }] };
-			stream.push({ type: "text_delta", contentIndex: 0, delta: "x", partial: next });
-		}
-		streamed.resolve(); await gate.promise;
-		return output([{ type: "text", text: "x".repeat(2000) }]);
-	}]);
+	const f = fixture(t, [
+		async (_context, stream) => {
+			const partial = output([{ type: "text", text: "" }]);
+			stream.push({ type: "start", partial });
+			for (let i = 0; i < 2000; i++) {
+				const next = { ...partial, content: [{ type: "text" as const, text: "x".repeat(i + 1) }] };
+				stream.push({ type: "text_delta", contentIndex: 0, delta: "x", partial: next });
+			}
+			streamed.resolve();
+			await gate.promise;
+			return output([{ type: "text", text: "x".repeat(2000) }]);
+		},
+	]);
 	f.service.register(f.definition);
 	const { id } = f.service.create("helper");
 	let observations = 0;
-	const detach = f.service.subscribe(id, () => { observations++; });
+	const detach = f.service.subscribe(id, () => {
+		observations++;
+	});
 	await f.service.send(id, "Go", { requestId: "start" });
 	await streamed.promise;
 	await tick();
 	assert.equal((f.service.get(id).partial?.content[0] as { text: string }).text.length, 2000);
 	let reattached: PluginAgentSnapshot | undefined;
-	const detachAgain = f.service.subscribe(id, (s) => { reattached = s; });
+	const detachAgain = f.service.subscribe(id, (s) => {
+		reattached = s;
+	});
 	assert.equal((reattached?.partial?.content[0] as { text: string }).text.length, 2000);
 	assert(observations < 10, `not a chunk log: ${observations}`);
-	detach(); detachAgain(); gate.resolve();
+	detach();
+	detachAgain();
+	gate.resolve();
 	const final = await settled(f.service, id);
 	assert.equal(final.partial, undefined);
 	assert.equal(final.messages.length, 2);
@@ -361,9 +556,34 @@ test("registration rejects executable input tools and input endRun rather than s
 	const f = fixture(t, []);
 	let executions = 0;
 	const input = { name: "ask", kind: "input", description: "Declarative input", parameters: Type.Object({}) };
-	assert.throws(() => f.service.register({ ...f.definition, tools: [{ ...input, execute: async () => { executions++; return result; } }] } as unknown as PluginAgentDefinition), /Input tools are declarative; execute is not allowed/);
-	assert.throws(() => f.service.register({ ...f.definition, tools: [{ ...input, endRun: false }] } as unknown as PluginAgentDefinition), /Input tools always pause; endRun is not allowed/);
-	assert.throws(() => f.service.register({ ...f.definition, tools: [{ name: "server", description: "Requires execute", parameters: Type.Object({}) }] } as unknown as PluginAgentDefinition), /Missing execute for server tool/);
+	assert.throws(
+		() =>
+			f.service.register({
+				...f.definition,
+				tools: [
+					{
+						...input,
+						execute: async () => {
+							executions++;
+							return result;
+						},
+					},
+				],
+			} as unknown as PluginAgentDefinition),
+		/Input tools are declarative; execute is not allowed/,
+	);
+	assert.throws(
+		() => f.service.register({ ...f.definition, tools: [{ ...input, endRun: false }] } as unknown as PluginAgentDefinition),
+		/Input tools always pause; endRun is not allowed/,
+	);
+	assert.throws(
+		() =>
+			f.service.register({
+				...f.definition,
+				tools: [{ name: "server", description: "Requires execute", parameters: Type.Object({}) }],
+			} as unknown as PluginAgentDefinition),
+		/Missing execute for server tool/,
+	);
 	assert.equal(executions, 0);
 	assert.equal(f.contexts.length, 0);
 	assert.deepEqual(f.store.list(), []);

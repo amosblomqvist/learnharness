@@ -20,7 +20,10 @@ describe("Nova-3 dictation language contract", () => {
 			assert.equal(isDictationLanguage(code), false, String(code));
 		}
 		const labels = DICTATION_LANGUAGES.slice(1).map((item) => item.label);
-		assert.deepEqual(labels, [...labels].sort((a, b) => a.localeCompare(b, "en")));
+		assert.deepEqual(
+			labels,
+			[...labels].sort((a, b) => a.localeCompare(b, "en")),
+		);
 	});
 
 	it("only language varies in the streaming URL; all tuned parameters survive", () => {
@@ -28,8 +31,14 @@ describe("Nova-3 dictation language contract", () => {
 			const url = new URL(deepgramListenUrl(language));
 			assert.equal(url.origin + url.pathname, "wss://api.deepgram.com/v1/listen");
 			assert.deepEqual(Object.fromEntries(url.searchParams), {
-				model: "nova-3", encoding: "linear16", sample_rate: "16000", channels: "1",
-				smart_format: "true", punctuate: "true", endpointing: "300", language,
+				model: "nova-3",
+				encoding: "linear16",
+				sample_rate: "16000",
+				channels: "1",
+				smart_format: "true",
+				punctuate: "true",
+				endpointing: "300",
+				language,
 			});
 		}
 	});
@@ -60,23 +69,36 @@ describe("Nova-3 dictation language contract", () => {
 
 const testData = mkdtempSync(path.join(tmpdir(), "lh-dictation-settings-"));
 process.env.LH_DATA_DIR = testData;
-after(() => { rmSync(testData, { recursive: true, force: true }); });
+after(() => {
+	rmSync(testData, { recursive: true, force: true });
+});
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 
 it("the section route persists language independently and rejects unsupported values without writing", async () => {
 	const { PUT } = await import("../app/api/settings/[section]/route.ts");
 	writeSettings({ version: 1, general: { autoUpdate: false } });
-	const put = (language: string) => PUT(new Request("http://localhost/api/settings/dictation", {
-		method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ language }),
-	}), { params: Promise.resolve({ section: "dictation" }) });
+	const put = (language: string) =>
+		PUT(
+			new Request("http://localhost/api/settings/dictation", {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ language }),
+			}),
+			{ params: Promise.resolve({ section: "dictation" }) },
+		);
 	assert.equal((await put("pl")).status, 200);
 	const saved = { version: 1, dictation: { language: "pl" }, general: { autoUpdate: false } };
 	assert.deepEqual(readSettings(), saved);
 	assert.equal((await put("unsupported")).status, 400);
 	assert.deepEqual(readSettings(), saved);
-	const general = await PUT(new Request("http://localhost/api/settings/general", {
-		method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ autoUpdate: true }),
-	}), { params: Promise.resolve({ section: "general" }) });
+	const general = await PUT(
+		new Request("http://localhost/api/settings/general", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ autoUpdate: true }),
+		}),
+		{ params: Promise.resolve({ section: "general" }) },
+	);
 	assert.equal(general.status, 200);
 	assert.deepEqual(readSettings(), { ...saved, general: { autoUpdate: true } }, "auto-update cannot erase dictation language");
 });

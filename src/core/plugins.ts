@@ -89,9 +89,18 @@ export interface PluginLearningData {
 	readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
 }
 /** Host owns credentials and transport; plugins configure generation only. */
-export type PluginInferenceOptions = Pick<SimpleStreamOptions,
-	| "temperature" | "maxTokens" | "cacheRetention" | "reasoning" | "thinkingBudgets" | "toolChoice"
-	| "timeoutMs" | "maxRetries" | "maxRetryDelayMs" | "metadata"
+export type PluginInferenceOptions = Pick<
+	SimpleStreamOptions,
+	| "temperature"
+	| "maxTokens"
+	| "cacheRetention"
+	| "reasoning"
+	| "thinkingBudgets"
+	| "toolChoice"
+	| "timeoutMs"
+	| "maxRetries"
+	| "maxRetryDelayMs"
+	| "metadata"
 >;
 export interface PluginInferenceRequest {
 	model: PluginModelSpec;
@@ -211,9 +220,14 @@ export interface PluginView {
 export type * from "./plugin-view-context.ts";
 export type { PluginActionShortcut, PluginShortcutViewScope } from "./plugin-shortcuts.ts";
 export type PluginPageActionContext =
-	| { surface: "session"; sessionId: string; kind: "teaching" | "practice"; surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
-		/** Detached whole-session view, captured once before action invocation. */
-		readonly view: import("./plugin-view-context.ts").PluginSessionViewContext }
+	| {
+			surface: "session";
+			sessionId: string;
+			kind: "teaching" | "practice";
+			surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+			/** Detached whole-session view, captured once before action invocation. */
+			readonly view: import("./plugin-view-context.ts").PluginSessionViewContext;
+	  }
 	| { surface: "plugin-view"; pluginId: string; viewId: string }
 	| { surface: "app"; pathname: string };
 export type PluginActionContext =
@@ -310,10 +324,14 @@ export interface PluginFrontendContext {
 	/** Register controlled settings rows; returns a shallow-update/dispose handle.
 	 * Invalid schemas or duplicate settings registrations throw. The plugin owns
 	 * persistence and must publish accepted values after saves. */
-	registerSettings(schema: import("./plugin-ui.ts").PluginSettingsSchema): import("./plugin-ui.ts").PluginWidgetHandle<import("./plugin-ui.ts").PluginSettingsSchema>;
+	registerSettings(
+		schema: import("./plugin-ui.ts").PluginSettingsSchema,
+	): import("./plugin-ui.ts").PluginWidgetHandle<import("./plugin-ui.ts").PluginSettingsSchema>;
 	/** Register either a lazy custom mount (unregister function) or controlled schema
 	 * (widget handle); neither form loads or saves plugin settings automatically. */
-	registerSettings(settings: PluginSettingsRegistration): (() => void) | import("./plugin-ui.ts").PluginWidgetHandle<import("./plugin-ui.ts").PluginSettingsSchema>;
+	registerSettings(
+		settings: PluginSettingsRegistration,
+	): (() => void) | import("./plugin-ui.ts").PluginWidgetHandle<import("./plugin-ui.ts").PluginSettingsSchema>;
 	/** Controlled host widgets/overlays; accessing an unavailable UI host throws. */
 	readonly ui: import("./plugin-ui.ts").PluginUi;
 	/** Register a fence-language renderer; reserved/duplicate claims throw. Returns
@@ -387,11 +405,13 @@ export function parsePluginManifest(value: unknown, folder: string, appVersion: 
 		if (typeof m[key] !== "string" || !m[key].trim()) throw new Error(`Manifest ${key} is required`);
 	}
 	const version = (s: unknown): number[] => {
-		if (typeof s !== "string" || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(s)) throw new Error("Versions must have three numeric components (x.y.z)");
+		if (typeof s !== "string" || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(s))
+			throw new Error("Versions must have three numeric components (x.y.z)");
 		return s.split(".").map(Number);
 	};
 	version(m.version);
-	const required = version(m.minAppVersion), actual = version(appVersion);
+	const required = version(m.minAppVersion),
+		actual = version(appVersion);
 	for (let i = 0; i < 3; i++) {
 		if (actual[i]! > required[i]!) break;
 		if (actual[i]! < required[i]!) throw new Error(`Requires LearnHarness ${m.minAppVersion} or newer`);
@@ -399,12 +419,26 @@ export function parsePluginManifest(value: unknown, folder: string, appVersion: 
 	for (const key of ["description", "author"] as const) {
 		if (m[key] !== undefined && typeof m[key] !== "string") throw new Error(`Manifest ${key} must be a string`);
 	}
-	for (const [key, ext] of [["main", ".js"], ["backend", ".cjs"], ["styles", ".css"]] as const) {
-		if (m[key] !== undefined && (typeof m[key] !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(m[key]) || !m[key].endsWith(ext))) throw new Error(`Manifest ${key} must name a root ${ext} file`);
+	for (const [key, ext] of [
+		["main", ".js"],
+		["backend", ".cjs"],
+		["styles", ".css"],
+	] as const) {
+		if (m[key] !== undefined && (typeof m[key] !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(m[key]) || !m[key].endsWith(ext)))
+			throw new Error(`Manifest ${key} must name a root ${ext} file`);
 	}
 	if (!m.main && !m.backend) throw new Error("A plugin needs a main or backend entry");
 	if (m.styles && !m.main) throw new Error("styles requires a frontend main entry");
-	return { apiVersion: 1, id: folder, name: m.name as string, version: m.version as string, minAppVersion: m.minAppVersion as string,
-		...(m.description !== undefined ? { description: m.description as string } : {}), ...(m.author !== undefined ? { author: m.author as string } : {}),
-		...(m.main ? { main: m.main as string } : {}), ...(m.backend ? { backend: m.backend as string } : {}), ...(m.styles ? { styles: m.styles as string } : {}) };
+	return {
+		apiVersion: 1,
+		id: folder,
+		name: m.name as string,
+		version: m.version as string,
+		minAppVersion: m.minAppVersion as string,
+		...(m.description !== undefined ? { description: m.description as string } : {}),
+		...(m.author !== undefined ? { author: m.author as string } : {}),
+		...(m.main ? { main: m.main as string } : {}),
+		...(m.backend ? { backend: m.backend as string } : {}),
+		...(m.styles ? { styles: m.styles as string } : {}),
+	};
 }

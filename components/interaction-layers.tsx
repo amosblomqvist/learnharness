@@ -1,8 +1,15 @@
 "use client";
 
 import {
-	createContext, useContext, useId, useLayoutEffect, useRef, useState,
-	useSyncExternalStore, type ReactNode, type RefObject,
+	createContext,
+	useContext,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+	type ReactNode,
+	type RefObject,
 } from "react";
 
 import { capturePluginQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
@@ -57,9 +64,13 @@ interface OpeningLeaseState {
 	element?: HTMLElement | null;
 	reconnect?: { intent: number; reservation: number; focus: number };
 }
-interface EscapeSnapshot { owner: InteractionLayer | null; claimed: boolean; dispatched: boolean }
+interface EscapeSnapshot {
+	owner: InteractionLayer | null;
+	claimed: boolean;
+	dispatched: boolean;
+}
 type KeyEvent = KeyboardEvent | { nativeEvent: KeyboardEvent };
-const nativeEvent = (event: KeyEvent): KeyboardEvent => "nativeEvent" in event ? event.nativeEvent : event;
+const nativeEvent = (event: KeyEvent): KeyboardEvent => ("nativeEvent" in event ? event.nativeEvent : event);
 
 /** DOM-only eligibility. No browser access during module initialization/SSR. */
 export function isInteractionElementVisible(element: HTMLElement | null): element is HTMLElement {
@@ -87,8 +98,13 @@ export function createInteractionLayers() {
 	const slotRequests = new Map<string, number>();
 	const slotFocusAuthority = new Map<string, number>();
 	let reservationSequence = 0;
-	const emit = () => { for (const listener of listeners) listener(); };
-	const publish = () => { layers = [...layers]; emit(); };
+	const emit = () => {
+		for (const listener of listeners) listener();
+	};
+	const publish = () => {
+		layers = [...layers];
+		emit();
+	};
 	let postCleanupQueued = false;
 	const notifyAfterRetirementCleanup = () => {
 		if (postCleanupQueued) return;
@@ -98,27 +114,33 @@ export function createInteractionLayers() {
 			// Registration cleanup precedes the modal's aria/inert cleanup.
 			// Reconcile once after the whole synchronous React commit, without
 			// advancing or exempting any generation. Never poll/queue navigation.
-			if ([...slots.values()].some(state => (state.phase === "pending" || state.phase === "claimed") && ownsLease(state))) publish();
+			if ([...slots.values()].some((state) => (state.phase === "pending" || state.phase === "claimed") && ownsLease(state))) publish();
 		});
 	};
 	const retainRetirement = (state: OpeningLeaseState) => state.retiring.size > 0 || !!(state.layer && layers.includes(state.layer));
 	const revoke = (state: OpeningLeaseState, notify: boolean) => {
 		state.phase = "revoked";
-		state.effectOwner = undefined; state.reconnect = undefined;
+		state.effectOwner = undefined;
+		state.reconnect = undefined;
 		// Keep only an exact retiring-registration tombstone. A rapid next
 		// reservation must still wait when controlled close has not committed.
 		if (slots.get(state.slot) === state && !retainRetirement(state)) slots.delete(state.slot);
 		// A rejected synchronous proposal was never returned to its caller:
 		// it has no work to cancel, and calling it before reserve returns can
 		// access an uninitialized caller lease binding.
-		if (notify && state.exposed && !state.notified) { state.notified = true; state.onRevoke(); }
+		if (notify && state.exposed && !state.notified) {
+			state.notified = true;
+			state.onRevoke();
+		}
 	};
-	const ownsLease = (state: OpeningLeaseState) => slots.get(state.slot) === state && state.phase !== "revoked" &&
-		(state.phase === "mounted" || state.generation === generation);
+	const ownsLease = (state: OpeningLeaseState) =>
+		slots.get(state.slot) === state && state.phase !== "revoked" && (state.phase === "mounted" || state.generation === generation);
 	const changed = (kind: "register" | "unregister", changedLayer: InteractionLayer, effectOwner?: object) => {
 		// z-index accepts integers only. Re-rank declaratively after ordering
 		// changes instead of inventing fractional/per-surface foreground values.
-		layers.forEach((layer, index) => { layer.order = index + 1; });
+		layers.forEach((layer, index) => {
+			layer.order = index + 1;
+		});
 		generation++;
 		for (const state of new Set([...slots.values(), ...proposals])) {
 			if (kind === "unregister" && state.retiring.delete(changedLayer)) {
@@ -131,7 +153,8 @@ export function createInteractionLayers() {
 				if (effectOwner && state.effectOwner === effectOwner && state.phase === "mounted" && slots.get(state.slot) === state) {
 					// A hook's visual effect may disconnect while its caller still owns
 					// the logical opening. Only that exact hook can attach it again.
-					state.phase = "detached"; state.generation = generation;
+					state.phase = "detached";
+					state.generation = generation;
 					state.reconnect = { intent: intentSequence, reservation: reservationSequence, focus: focusRevision };
 				} else revoke(state, false);
 			} else if (state.phase === "pending" || state.phase === "claimed" || state.phase === "detached") {
@@ -140,8 +163,8 @@ export function createInteractionLayers() {
 		}
 		emit();
 	};
-	const get = (id: LayerId) => layers.find(layer => layer.id === id);
-	const activeModal = () => [...layers].reverse().find(layer => layer.kind === "modal") ?? null;
+	const get = (id: LayerId) => layers.find((layer) => layer.id === id);
+	const activeModal = () => [...layers].reverse().find((layer) => layer.kind === "modal") ?? null;
 	const belongsTo = (id: LayerId, ancestorId: LayerId): boolean => {
 		const seen = new Set<LayerId>();
 		let layer = get(id);
@@ -157,10 +180,10 @@ export function createInteractionLayers() {
 		const modal = activeModal();
 		return !modal || belongsTo(id, modal.id);
 	};
-	const top = () => [...layers].reverse().find(layer => eligible(layer.id)) ?? null;
+	const top = () => [...layers].reverse().find((layer) => eligible(layer.id)) ?? null;
 	const ownerOf = (element: Element | null): InteractionLayer | null => {
 		for (let node = element; node; node = node.parentElement) {
-			const layer = [...layers].reverse().find(candidate => candidate.rootRef.current === node);
+			const layer = [...layers].reverse().find((candidate) => candidate.rootRef.current === node);
 			if (layer) return layer;
 		}
 		return null;
@@ -186,7 +209,9 @@ export function createInteractionLayers() {
 		try {
 			const outcome = layer.onClose(reason);
 			return outcome ?? (!get(id) ? "closed" : "handled-without-close");
-		} finally { closing.delete(id); }
+		} finally {
+			closing.delete(id);
+		}
 	};
 	const snapshotEscape = (event: KeyEvent): EscapeSnapshot => {
 		const key = nativeEvent(event);
@@ -198,12 +223,19 @@ export function createInteractionLayers() {
 		return snapshot;
 	};
 	const store = {
-		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+		subscribe(listener: () => void) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
 		getSnapshot: () => layers,
 		getServerSnapshot: () => EMPTY_LAYERS,
 		getGeneration: () => generation,
 		getFocusRevision: () => focusRevision,
-		observeFocus() { focusRevision++; },
+		observeFocus() {
+			focusRevision++;
+		},
 		getLayer: get,
 		getTopLayer: top,
 		getActiveModal: activeModal,
@@ -228,39 +260,61 @@ export function createInteractionLayers() {
 		register(input: Omit<InteractionLayer, "order">, effectOwner?: object) {
 			const opening = input.openingLease && leaseStates.get(input.openingLease);
 			const reconnecting = !!(opening?.phase === "detached" && effectOwner && opening.effectOwner === effectOwner);
-			if (opening && reconnecting && (opening.layer?.id !== input.id || opening.layer.kind !== input.kind ||
-				opening.layer.ownerId !== input.ownerId || opening.layer.rootRef !== input.rootRef ||
-				opening.element !== input.rootRef.current || !input.rootRef.current?.isConnected ||
-				opening.reconnect?.intent !== intentSequence || opening.reconnect.reservation !== reservationSequence ||
-				opening.reconnect.focus !== focusRevision)) {
-				revoke(opening, true); publish(); return () => {};
+			if (
+				opening &&
+				reconnecting &&
+				(opening.layer?.id !== input.id ||
+					opening.layer.kind !== input.kind ||
+					opening.layer.ownerId !== input.ownerId ||
+					opening.layer.rootRef !== input.rootRef ||
+					opening.element !== input.rootRef.current ||
+					!input.rootRef.current?.isConnected ||
+					opening.reconnect?.intent !== intentSequence ||
+					opening.reconnect.reservation !== reservationSequence ||
+					opening.reconnect.focus !== focusRevision)
+			) {
+				revoke(opening, true);
+				publish();
+				return () => {};
 			}
 			// A superseded React render must not register at all, even when its
 			// replacement uses the same ID in the same controlled-state batch.
-			if (input.openingLease && (!opening || !ownsLease(opening) || (opening.phase !== "claimed" && !reconnecting) ||
-				opening.retiring.size > 0 || (!reconnecting && opening.opener && !elementEligible(opening.opener)))) return () => {};
+			if (
+				input.openingLease &&
+				(!opening ||
+					!ownsLease(opening) ||
+					(opening.phase !== "claimed" && !reconnecting) ||
+					opening.retiring.size > 0 ||
+					(!reconnecting && opening.opener && !elementEligible(opening.opener)))
+			)
+				return () => {};
 			// Async admission can expire between claiming the lease and React's
 			// commit. Reject before publishing a layer that can acquire focus.
 			if (opening && !reconnecting && opening.allowInitialMount?.() === false) {
-				revoke(opening, true); publish(); return () => {};
+				revoke(opening, true);
+				publish();
+				return () => {};
 			}
 			if (get(input.id)) throw new Error(`Interaction layer already registered: ${input.id}`);
 			const layer = { ...input, order: layers.length + 1 };
 			layers = [...layers, layer];
 			// React mounts child layout effects first. An owner registered in the
 			// same commit belongs below its already-registered owned children.
-			const childIndex = layers.findIndex(candidate => candidate !== layer && belongsTo(candidate.id, layer.id));
+			const childIndex = layers.findIndex((candidate) => candidate !== layer && belongsTo(candidate.id, layer.id));
 			if (childIndex >= 0) {
 				layers = [...layers.slice(0, childIndex), layer, ...layers.slice(childIndex, -1)];
 			}
 			if (opening) {
-				opening.layer = layer; opening.phase = "mounted";
-				opening.effectOwner = effectOwner; opening.element = input.rootRef.current; opening.reconnect = undefined;
+				opening.layer = layer;
+				opening.phase = "mounted";
+				opening.effectOwner = effectOwner;
+				opening.element = input.rootRef.current;
+				opening.reconnect = undefined;
 			}
 			changed("register", layer);
 			return () => {
 				if (get(input.id) !== layer) return;
-				layers = layers.filter(candidate => candidate !== layer);
+				layers = layers.filter((candidate) => candidate !== layer);
 				changed("unregister", layer, effectOwner);
 			};
 		},
@@ -274,7 +328,7 @@ export function createInteractionLayers() {
 		},
 		requestClose,
 		popTo(id: LayerId): CloseOutcome {
-			const targetIndex = layers.findIndex(layer => layer.id === id);
+			const targetIndex = layers.findIndex((layer) => layer.id === id);
 			if (targetIndex < 0) return "blocked";
 			// A single bounded traversal, even when controlled React state commits later.
 			const above = layers.slice(targetIndex + 1).reverse();
@@ -286,37 +340,58 @@ export function createInteractionLayers() {
 		},
 		beginOpening(opener?: HTMLElement | null): OpeningIntent {
 			const current = typeof document === "undefined" ? null : document.activeElement;
-			const invokingElement = opener === undefined && current?.nodeType === 1 ? current as HTMLElement : opener;
+			const invokingElement = opener === undefined && current?.nodeType === 1 ? (current as HTMLElement) : opener;
 			return { generation, sequence: ++intentSequence, opener: invokingElement ?? null };
 		},
 		isOpeningCurrent(intent: OpeningIntent) {
-			return intent.generation === generation && intent.sequence === intentSequence &&
-				(!intent.opener || elementEligible(intent.opener));
+			return intent.generation === generation && intent.sequence === intentSequence && (!intent.opener || elementEligible(intent.opener));
 		},
-		reserveOpening(slot: string, options: { opener?: HTMLElement | null; allowInitialMount?: () => boolean; onRevoke: () => void }): OpeningLease | null {
+		reserveOpening(
+			slot: string,
+			options: { opener?: HTMLElement | null; allowInitialMount?: () => boolean; onRevoke: () => void },
+		): OpeningLease | null {
 			const previous = slots.get(slot);
 			const current = typeof document === "undefined" ? null : document.activeElement;
-			const opener = options.opener === undefined && current?.nodeType === 1 ? current as HTMLElement : options.opener ?? null;
+			const opener = options.opener === undefined && current?.nodeType === 1 ? (current as HTMLElement) : (options.opener ?? null);
 			const sequence = ++reservationSequence;
 			slotRequests.set(slot, sequence);
 			const retiring = new Set(previous?.retiring);
 			const previousLayer = previous?.layer && layers.includes(previous.layer) ? previous.layer : undefined;
 			if (previousLayer) retiring.add(previousLayer);
 			let state: OpeningLeaseState;
-			const ready = () => ownsLease(state) && (state.phase === "mounted" ||
-				(state.retiring.size === 0 && (!state.opener || elementEligible(state.opener))));
+			const ready = () =>
+				ownsLease(state) && (state.phase === "mounted" || (state.retiring.size === 0 && (!state.opener || elementEligible(state.opener))));
 			const lease: OpeningLease = {
 				owns: () => ownsLease(state),
 				ready,
 				activate() {
 					if (!ready()) return false;
-					if (state.phase === "pending") { state.phase = "claimed"; publish(); }
+					if (state.phase === "pending") {
+						state.phase = "claimed";
+						publish();
+					}
 					return ownsLease(state);
 				},
-				release() { if (state.phase !== "revoked") { revoke(state, false); publish(); } },
+				release() {
+					if (state.phase !== "revoked") {
+						revoke(state, false);
+						publish();
+					}
+				},
 			};
-			state = { lease, slot, sequence, opener, allowInitialMount: options.allowInitialMount, onRevoke: options.onRevoke, notified: false, exposed: false,
-				phase: "pending", generation, retiring };
+			state = {
+				lease,
+				slot,
+				sequence,
+				opener,
+				allowInitialMount: options.allowInitialMount,
+				onRevoke: options.onRevoke,
+				notified: false,
+				exposed: false,
+				phase: "pending",
+				generation,
+				retiring,
+			};
 			leaseStates.set(lease, state);
 			// Observe synchronous close callbacks too: only the exact old
 			// registration's removal is expected during this proposal.
@@ -324,9 +399,15 @@ export function createInteractionLayers() {
 			try {
 				if (previousLayer && previous?.phase !== "revoked") {
 					const outcome = requestClose(previousLayer.id, "dismiss");
-					if (outcome !== "closed") { revoke(state, false); return null; }
+					if (outcome !== "closed") {
+						revoke(state, false);
+						return null;
+					}
 				}
-				if (state.phase === "revoked" || slotRequests.get(slot) !== sequence) { revoke(state, false); return null; }
+				if (state.phase === "revoked" || slotRequests.get(slot) !== sequence) {
+					revoke(state, false);
+					return null;
+				}
 				slots.set(slot, state);
 				slotFocusAuthority.set(slot, sequence);
 				if (previous) revoke(previous, true);
@@ -334,7 +415,9 @@ export function createInteractionLayers() {
 				if (!ownsLease(state)) return null;
 				state.exposed = true;
 				return lease;
-			} finally { proposals.delete(state); }
+			} finally {
+				proposals.delete(state);
+			}
 		},
 		invalidateOpening() {
 			intentSequence++;
@@ -361,7 +444,9 @@ export function createInteractionLayers() {
 			capturePluginQuestionKey(event);
 			if (event.key === "Tab") event.preventDefault();
 		},
-		getEventOwner(event: KeyEvent): InteractionLayer | null { return snapshotEscape(event).owner; },
+		getEventOwner(event: KeyEvent): InteractionLayer | null {
+			return snapshotEscape(event).owner;
+		},
 		isEscapeOwned(event: KeyEvent): boolean {
 			const snapshot = snapshotEscape(event);
 			return !!snapshot.owner || snapshot.claimed;
@@ -384,7 +469,13 @@ export function createInteractionLayers() {
 			return requestClose(snapshot.owner.id, "escape");
 		},
 		/** Return only while this exact closing generation still owns focus. */
-		restoreFocus(opener: HTMLElement | null, expectedGeneration: number, expectedFocusRevision = focusRevision, openingLease?: OpeningLease, fallback?: HTMLElement) {
+		restoreFocus(
+			opener: HTMLElement | null,
+			expectedGeneration: number,
+			expectedFocusRevision = focusRevision,
+			openingLease?: OpeningLease,
+			fallback?: HTMLElement,
+		) {
 			if (generation !== expectedGeneration || focusRevision !== expectedFocusRevision) return false;
 			if (openingLease) {
 				const opening = leaseStates.get(openingLease);
@@ -394,8 +485,14 @@ export function createInteractionLayers() {
 				// which happened to be active when the new portal finally mounted.
 				opener = opening.opener;
 			}
-			if (elementEligible(opener)) { opener!.focus({ preventScroll: true }); return true; }
-			if (fallback && elementEligible(fallback)) { fallback.focus({ preventScroll: true }); return true; }
+			if (elementEligible(opener)) {
+				opener!.focus({ preventScroll: true });
+				return true;
+			}
+			if (fallback && elementEligible(fallback)) {
+				fallback.focus({ preventScroll: true });
+				return true;
+			}
 			const active = activeModal();
 			active?.focusInitial?.();
 			return !!active;
@@ -412,7 +509,9 @@ export function InteractionLayersProvider({ children }: { children: ReactNode })
 	const [controller] = useState(createInteractionLayers);
 	useLayoutEffect(() => {
 		const capture = (event: KeyboardEvent) => controller.captureKeyDown(event);
-		const bubble = (event: KeyboardEvent) => { if (event.key === "Escape") controller.dispatchEscape(event); };
+		const bubble = (event: KeyboardEvent) => {
+			if (event.key === "Escape") controller.dispatchEscape(event);
+		};
 		const focus = () => controller.observeFocus();
 		// Capture observes original ownership. Native Tab prevention never stops propagation.
 		window.addEventListener("keydown", capture, true);
@@ -456,7 +555,9 @@ export function useInteractionLayer(options: UseInteractionLayerOptions) {
 	const id = options.id ?? generatedId;
 	const effectOwner = useRef({});
 	const latest = useRef(options);
-	useLayoutEffect(() => { latest.current = options; });
+	useLayoutEffect(() => {
+		latest.current = options;
+	});
 	const { enabled, kind, rootRef } = options;
 	const explicitOwner = options.ownerId;
 	const openingLease = options.openingLease;
@@ -464,18 +565,24 @@ export function useInteractionLayer(options: UseInteractionLayerOptions) {
 		if (!enabled) return;
 		const anchorOwner = controller.ownerOf(latest.current.anchorRef?.current ?? null);
 		const domOwner = controller.ownerOf(rootRef.current?.parentElement ?? null);
-		const ownerId = explicitOwner === undefined ? anchorOwner?.id ?? domOwner?.id ?? inheritedOwner : explicitOwner;
-		return controller.register({
-			id, kind, rootRef, ownerId,
-			onClose: reason => latest.current.onClose?.(reason),
-			portalRef: latest.current.portalRef,
-			anchorRef: latest.current.anchorRef,
-			focusInitial: () => latest.current.focusInitial?.(),
-			openingLease,
-		}, effectOwner.current);
+		const ownerId = explicitOwner === undefined ? (anchorOwner?.id ?? domOwner?.id ?? inheritedOwner) : explicitOwner;
+		return controller.register(
+			{
+				id,
+				kind,
+				rootRef,
+				ownerId,
+				onClose: (reason) => latest.current.onClose?.(reason),
+				portalRef: latest.current.portalRef,
+				anchorRef: latest.current.anchorRef,
+				focusInitial: () => latest.current.focusInitial?.(),
+				openingLease,
+			},
+			effectOwner.current,
+		);
 	}, [controller, id, enabled, kind, rootRef, explicitOwner, inheritedOwner, openingLease]);
 	const layers = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
-	const layer = layers.find(candidate => candidate.id === id && candidate.rootRef === rootRef && candidate.openingLease === openingLease);
+	const layer = layers.find((candidate) => candidate.id === id && candidate.rootRef === rootRef && candidate.openingLease === openingLease);
 	return {
 		id,
 		active: !!layer && controller.isLayerEligible(id),

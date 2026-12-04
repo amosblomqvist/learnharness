@@ -29,16 +29,25 @@ import type {
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import {
+	BACKGROUND_MODEL_ROLES,
+	CACHE_RETENTIONS,
+	COMPACTION_THRESHOLD_FLOOR,
+	CUSTOM_MODEL_PIN_FLOOR,
+	DISCLOSURE_KINDS,
+	EXTRACTION_CHUNK_TOKENS_FLOOR,
+	isTranscriptMaxWidth,
+	MODEL_SLOTS,
+	TRANSCRIPT_WIDTH_MAX_REM,
+	TRANSCRIPT_WIDTH_MIN_REM,
+} from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage } from "../core/dictation.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
-export type SettingsBodyResult<T> =
-	| { ok: true; settings: T }
-	| { ok: false; error: string };
+export type SettingsBodyResult<T> = { ok: true; settings: T } | { ok: false; error: string };
 
 export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSettings> {
 	if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -50,12 +59,7 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 	};
 	const settings: ChatSettings = {};
 	if (raw.model !== undefined) {
-		if (
-			typeof raw.model !== "object" ||
-			raw.model === null ||
-			typeof raw.model.provider !== "string" ||
-			typeof raw.model.id !== "string"
-		) {
+		if (typeof raw.model !== "object" || raw.model === null || typeof raw.model.provider !== "string" || typeof raw.model.id !== "string") {
 			return { ok: false, error: "model must be {provider, id}" };
 		}
 		settings.model = { provider: raw.model.provider, id: raw.model.id };
@@ -157,7 +161,11 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: AgentSettings = {};
 	if (raw.workerRequestConcurrency !== undefined) {
-		if (typeof raw.workerRequestConcurrency !== "number" || !Number.isSafeInteger(raw.workerRequestConcurrency) || raw.workerRequestConcurrency <= 0) {
+		if (
+			typeof raw.workerRequestConcurrency !== "number" ||
+			!Number.isSafeInteger(raw.workerRequestConcurrency) ||
+			raw.workerRequestConcurrency <= 0
+		) {
 			return { ok: false, error: "workerRequestConcurrency must be a positive, safely representable whole number" };
 		}
 		settings.workerRequestConcurrency = raw.workerRequestConcurrency;
@@ -277,12 +285,7 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 		settings.fontFamily = raw.fontFamily as string | null;
 	}
 	if (raw.proseFontSize !== undefined) {
-		if (
-			typeof raw.proseFontSize !== "number" ||
-			!Number.isInteger(raw.proseFontSize) ||
-			raw.proseFontSize < 12 ||
-			raw.proseFontSize > 24
-		) {
+		if (typeof raw.proseFontSize !== "number" || !Number.isInteger(raw.proseFontSize) || raw.proseFontSize < 12 || raw.proseFontSize > 24) {
 			return { ok: false, error: "proseFontSize must be an integer between 12 and 24" };
 		}
 		settings.proseFontSize = raw.proseFontSize;
@@ -325,12 +328,7 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 		if (!md) return { ok: false, error: "mdRendering must be an object" };
 		const rendering: NonNullable<AppearanceSettings["mdRendering"]> = {};
 		if (md.headingWeight !== undefined) {
-			if (
-				typeof md.headingWeight !== "number" ||
-				!Number.isInteger(md.headingWeight) ||
-				md.headingWeight < 100 ||
-				md.headingWeight > 900
-			) {
+			if (typeof md.headingWeight !== "number" || !Number.isInteger(md.headingWeight) || md.headingWeight < 100 || md.headingWeight > 900) {
 				return { ok: false, error: "mdRendering.headingWeight must be an integer between 100 and 900" };
 			}
 			rendering.headingWeight = md.headingWeight;
@@ -489,9 +487,7 @@ export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<Di
  *  token count must be a whole number at or above the floor (the read side
  *  clamps, this rejects — the compaction discipline). `reasoning` is the
  *  tri-state capability pin, not a backend execution toggle. */
-export function parseCustomModelOverridesBody(
-	body: unknown,
-): SettingsBodyResult<Record<string, CustomModelOverride>> {
+export function parseCustomModelOverridesBody(body: unknown): SettingsBodyResult<Record<string, CustomModelOverride>> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const map = asRecord(raw.overrides);

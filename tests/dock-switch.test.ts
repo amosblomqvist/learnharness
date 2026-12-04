@@ -9,14 +9,27 @@ const dom = parseHTML("<!doctype html><html><body></body></html>");
 const win = dom.window as unknown as Window & typeof globalThis;
 let frames: (() => void)[] = [];
 Object.assign(win, {
-	requestAnimationFrame: (cb: () => void) => { frames.push(cb); return frames.length; },
+	requestAnimationFrame: (cb: () => void) => {
+		frames.push(cb);
+		return frames.length;
+	},
 	cancelAnimationFrame: () => {},
 	innerHeight: 600,
 	innerWidth: 800,
-	getComputedStyle: (el: Element) => ({ overflowY: el.hasAttribute("data-dock-scroll-area") || el.hasAttribute("data-dock-viewport") ? "auto" : "visible" }),
+	getComputedStyle: (el: Element) => ({
+		overflowY: el.hasAttribute("data-dock-scroll-area") || el.hasAttribute("data-dock-viewport") ? "auto" : "visible",
+	}),
 });
 Object.assign(globalThis, { window: win, document: dom.document, HTMLElement: win.HTMLElement });
-const { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, scrollNearest, trackReadingPosition, visibleFocused } = await import("../components/dock-switch.ts");
+const {
+	captureReadingPosition,
+	holdAcrossSwitch,
+	restoreReadingPosition,
+	revealFocused,
+	scrollNearest,
+	trackReadingPosition,
+	visibleFocused,
+} = await import("../components/dock-switch.ts");
 
 type Box = { top: number; height: number; scrollHeight?: number };
 const boxes = new WeakMap<Element, Box>();
@@ -40,7 +53,10 @@ for (const [prop, get] of [
 ] as const) {
 	Object.defineProperty(win.HTMLElement.prototype, prop, {
 		configurable: true,
-		get(this: HTMLElement) { const b = boxes.get(this); return b ? get(b) : 0; },
+		get(this: HTMLElement) {
+			const b = boxes.get(this);
+			return b ? get(b) : 0;
+		},
 	});
 }
 
@@ -59,7 +75,10 @@ function dock(editorTop: number) {
 	const root = el("div", { top: 0, height: 400 });
 	const area = el("div", { top: 0, height: 300, scrollHeight: 1000 }, { "data-dock-scroll-area": "" });
 	const editor = el("div", { top: editorTop, height: 20 }, { role: "textbox", tabindex: "0" });
-	area.append(editor); root.append(area); viewport.append(root); dom.document.body.append(viewport);
+	area.append(editor);
+	root.append(area);
+	viewport.append(root);
+	dom.document.body.append(viewport);
 	return { viewport, root, area, editor };
 }
 
@@ -79,11 +98,13 @@ test("scrollNearest: the least scroll that shows the element, with a margin; not
 test("revealFocused: only the focused control inside the card; never scrolls past the dock's viewport", () => {
 	const { viewport, root, area, editor } = dock(772);
 	const outside = el("div", { top: 0, height: 100, scrollHeight: 5000 }, { "data-dock-scroll-area": "" });
-	outside.append(viewport); dom.document.body.append(outside);
+	outside.append(viewport);
+	dom.document.body.append(outside);
 	revealFocused(root);
 	assert.equal(area.scrollTop, 0, "nothing focused inside: nothing moves");
 	editor.focus();
-	if (dom.document.activeElement !== editor) Object.defineProperty(dom.document, "activeElement", { configurable: true, get: () => editor });
+	if (dom.document.activeElement !== editor)
+		Object.defineProperty(dom.document, "activeElement", { configurable: true, get: () => editor });
 	revealFocused(root);
 	assert.equal(area.scrollTop, 500);
 	assert.equal(outside.scrollTop, 0, "an ancestor above the dock's viewport is never scrolled");
@@ -118,7 +139,10 @@ test("moving from options in stacked layout keeps the end of the question beside
 	area.replaceChildren(question, options);
 	area.scrollTop = 520;
 	const anchors = captureReadingPosition(question, options, true);
-	assert.deepEqual(anchors.map((a) => a.target), [question, row]);
+	assert.deepEqual(
+		anchors.map((a) => a.target),
+		[question, row],
+	);
 
 	const right = el("div", { top: 0, height: 300, scrollHeight: 450 }, { "data-dock-scroll-area": "" });
 	root.append(right);
@@ -133,15 +157,23 @@ test("moving from options in stacked layout keeps the end of the question beside
 test("read-position tracking ignores scroll events caused by resizing the old scroller", () => {
 	const { area, editor } = dock(0);
 	const callbacks: (() => void)[] = [];
-	Object.assign(globalThis, { ResizeObserver: class {
-		constructor(callback: () => void) { callbacks.push(callback); }
-		observe() {}
-		disconnect() {}
-	} });
+	Object.assign(globalThis, {
+		ResizeObserver: class {
+			constructor(callback: () => void) {
+				callbacks.push(callback);
+			}
+			observe() {}
+			disconnect() {}
+		},
+	});
 	let width = 600;
 	Object.defineProperty(editor, "clientWidth", { get: () => width });
 	let saved = 0;
-	const stop = trackReadingPosition(editor, () => null, () => saved++);
+	const stop = trackReadingPosition(
+		editor,
+		() => null,
+		() => saved++,
+	);
 	const scroll = () => area.dispatchEvent(new win.Event("scroll", { bubbles: true }));
 	scroll();
 	assert.equal(saved, 1);
@@ -164,10 +196,13 @@ test("holdAcrossSwitch: applies at once and every frame until the scrollers sett
 	holdAcrossSwitch(root, () => applied++, { stableFrames: 2 });
 	assert.equal(applied, 1, "once immediately");
 	// The caps are still landing: the scroller's height changes per frame.
-	boxes.get(area)!.height = 280; frames.shift()!();
-	boxes.get(area)!.height = 260; frames.shift()!();
+	boxes.get(area)!.height = 280;
+	frames.shift()!();
+	boxes.get(area)!.height = 260;
+	frames.shift()!();
 	assert.equal(applied, 3);
-	frames.shift()!(); frames.shift()!(); // two stable frames
+	frames.shift()!();
+	frames.shift()!(); // two stable frames
 	assert.equal(applied, 5);
 	assert.equal(frames.length, 0, "settled: stops");
 

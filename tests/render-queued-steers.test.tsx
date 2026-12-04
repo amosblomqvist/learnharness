@@ -42,10 +42,11 @@ describe("visibleQueuedSteers (the fold: a line dies when its card lands)", () =
 		];
 		const before = visibleQueuedSteers(queue, [{ id: "msg_1" } as never]);
 		assert.equal(before.length, 2, "nothing landed yet — both lines show");
-		const after = visibleQueuedSteers(queue, [
-			{ id: "msg_1" } as never,
-			{ id: "steer_a", role: "user", content: "a" } as never,
-		]);
-		assert.deepEqual(after.map((s) => s.id), ["steer_b"], "the drained steer's line dropped");
+		const after = visibleQueuedSteers(queue, [{ id: "msg_1" } as never, { id: "steer_a", role: "user", content: "a" } as never]);
+		assert.deepEqual(
+			after.map((s) => s.id),
+			["steer_b"],
+			"the drained steer's line dropped",
+		);
 	});
 });

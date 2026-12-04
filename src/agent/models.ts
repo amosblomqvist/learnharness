@@ -114,9 +114,13 @@ export function piModels() {
 			// Keep the native Bedrock implementation reachable by standalone tracing.
 			// Pi's default Node-only loader hides this import from bundlers. Only
 			// replace its lazy forwarding; preserve the native factory's auth/catalog.
-			collection.setProvider(withCatalogOverlay(provider.id === "amazon-bedrock"
-				? { ...provider, ...lazyApi(() => import("@earendil-works/pi-ai/api/bedrock-converse-stream")) }
-				: provider));
+			collection.setProvider(
+				withCatalogOverlay(
+					provider.id === "amazon-bedrock"
+						? { ...provider, ...lazyApi(() => import("@earendil-works/pi-ai/api/bedrock-converse-stream")) }
+						: provider,
+				),
+			);
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
 	}
@@ -180,10 +184,7 @@ export function ensureGeminiFunctionCallSignatures(payload: unknown): unknown {
 	return contentsChanged ? { ...payload, contents: nextContents } : payload;
 }
 
-function withGoogleSignatureGuard(
-	model: Model<Api>,
-	requestOptions: SimpleStreamOptions,
-): SimpleStreamOptions {
+function withGoogleSignatureGuard(model: Model<Api>, requestOptions: SimpleStreamOptions): SimpleStreamOptions {
 	if (model.api !== "google-generative-ai" && model.api !== "google-vertex") {
 		return requestOptions;
 	}
@@ -215,10 +216,20 @@ function withGoogleSignatureGuard(
  *  key is resolved by pi-ai itself from the environment per request (the
  *  keys seam reflects file-saved keys into env), so the engine never
  *  hardcodes OpenRouter's. */
-export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined): PiEngine {
+export function piEngineForSpec(
+	spec: ResolvedModelSpec,
+	background: boolean | (() => boolean) = true,
+	lifecycle?: ChatGPTDispatchLifecycle,
+	cacheRetention?: () => CacheRetention | undefined,
+): PiEngine {
 	const models: Models = piModels();
 	const nativeId = nativeSubscriptionId(spec.provider);
-	const registeredModel = spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
+	const registeredModel =
+		spec.provider === "chatgpt"
+			? chatGPTModel(spec.id)
+			: nativeId
+				? nativeSubscriptionModel(spec.provider, spec.id)
+				: models.getModel(spec.provider, spec.id);
 	const custom = providerSource?.isCustom(spec.provider) ?? false;
 	// Custom endpoint owners authorize image attempts independently of sparse
 	// discovery metadata. Never promote the registered/catalog capabilities.
@@ -231,9 +242,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 	// supports); SET level → pi's native nearest-clamp (model swaps keep
 	// the user's intent and adapt honestly).
 	const thinkingPreference = spec.thinkingLevel;
-	const level = thinkingPreference
-		? clampThinkingLevel(model, thinkingPreference)
-		: defaultThinkingLevel(model);
+	const level = thinkingPreference ? clampThinkingLevel(model, thinkingPreference) : defaultThinkingLevel(model);
 	// A lesson's agent loop can stay alive through many tool calls. Remember
 	// only that this is a custom route, never its configuration for that run.
 	return {
@@ -258,24 +267,30 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				// Pi retains the setup of an operation already in flight.
 				const current = piModels();
 				const currentModel = current.getModel(spec.provider, spec.id);
-				if (!currentModel) return lazyStream(requestModel, async () => { throw new Error("The selected custom model is unavailable."); });
-				const currentLevel = thinkingPreference
-					? clampThinkingLevel(currentModel, thinkingPreference)
-					: defaultThinkingLevel(currentModel);
+				if (!currentModel)
+					return lazyStream(requestModel, async () => {
+						throw new Error("The selected custom model is unavailable.");
+					});
+				const currentLevel = thinkingPreference ? clampThinkingLevel(currentModel, thinkingPreference) : defaultThinkingLevel(currentModel);
 				const customModel = permitImages(currentModel);
-				return current.streamSimple(
-					customModel,
-					context,
-					{ ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel },
-				);
+				return current.streamSimple(customModel, context, {
+					...requestOptions,
+					reasoning: currentLevel === "off" ? undefined : currentLevel,
+				});
 			}
 			const purpose = typeof background === "function" ? background : () => background;
-			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
+			const stream =
+				spec.provider === "chatgpt"
+					? chatGPTStream(purpose, lifecycle)
+					: nativeId
+						? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle)
+						: models.streamSimple.bind(models);
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
 			// message-thread fingerprint does not include that rotating credential.
-			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
-				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
-				: requestModel;
+			const wireModel =
+				requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
+					? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
+					: requestModel;
 			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
 		},
 	};
@@ -288,7 +303,5 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
  *  chat-handler and ALWAYS injects engines; reaching this means a
  *  wiring bug, so it fails loudly instead of guessing a model. */
 export function piEngineFor(role: ModelRole): PiEngine {
-	throw new Error(
-		`no configured model for role "${role}" — set your model slots (settings → models)`,
-	);
+	throw new Error(`no configured model for role "${role}" — set your model slots (settings → models)`);
 }

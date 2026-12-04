@@ -7,14 +7,14 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 
 ## Choose a starting point
 
-| Start here | Role | What to learn |
-| --- | --- | --- |
-| [Hello plugin](../examples/plugins/hello-plugin/README.md) | Minimal starter; no build | Frontend activation, a view, explicit action placements, a host button/dialog and per-mount cleanup |
-| [UI Showcase](../plugins/ui-showcase/README.md) | Runnable Community developer gallery | All 15 public UI methods, controlled values, family-local Reset and overlay ownership |
-| [Flashcards](../plugins/flashcards/README.md) | Core source reference | A complete feature: knowledge/document input, durable worker outcomes, plugin-owned storage, tree, review surfaces and settings |
-| [Coding questions](../plugins/coding-questions/README.md) | Core source reference | Teaching questions and repeated practice submissions, controlled editors, processing observations and saved-result rendering |
-| [Drawing Pad](../plugins/drawing-pad/README.md) | Core source reference | Session-context actions, shortcuts, surfaces, learner-submission image attachment and acknowledgment-aware draft consumption |
-| [Rich code blocks](../plugins/rich-code-blocks/README.md) | Core source reference | Conditional fence renderers, additive instructions, settings synchronization, local assets and bounded rendering |
+| Start here                                                 | Role                                 | What to learn                                                                                                                   |
+| ---------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| [Hello plugin](../examples/plugins/hello-plugin/README.md) | Minimal starter; no build            | Frontend activation, a view, explicit action placements, a host button/dialog and per-mount cleanup                             |
+| [UI Showcase](../plugins/ui-showcase/README.md)            | Runnable Community developer gallery | All 15 public UI methods, controlled values, family-local Reset and overlay ownership                                           |
+| [Flashcards](../plugins/flashcards/README.md)              | Core source reference                | A complete feature: knowledge/document input, durable worker outcomes, plugin-owned storage, tree, review surfaces and settings |
+| [Coding questions](../plugins/coding-questions/README.md)  | Core source reference                | Teaching questions and repeated practice submissions, controlled editors, processing observations and saved-result rendering    |
+| [Drawing Pad](../plugins/drawing-pad/README.md)            | Core source reference                | Session-context actions, shortcuts, surfaces, learner-submission image attachment and acknowledgment-aware draft consumption    |
+| [Rich code blocks](../plugins/rich-code-blocks/README.md)  | Core source reference                | Conditional fence renderers, additive instructions, settings synchronization, local assets and bounded rendering                |
 
 Hello is the smallest place to begin. The official source projects are the primary
 substantial examples; read a route below for the extension point you need rather than
@@ -232,12 +232,12 @@ feature safeguards, not a sandbox for arbitrary plugin JavaScript.
 The [README gallery map](../plugins/ui-showcase/README.md#gallery-map) groups all methods
 into 12 families. Start in [`src/gallery.ts`](../plugins/ui-showcase/src/gallery.ts):
 
-| Area | Methods |
-| --- | --- |
-| Pickers | `mountModelPicker`, `mountThinkingPicker`, `mountKnowledgePicker` |
-| Writing | `mountComposer`, `mountDictation`, `mountStandardComposer` |
+| Area             | Methods                                                                                             |
+| ---------------- | --------------------------------------------------------------------------------------------------- |
+| Pickers          | `mountModelPicker`, `mountThinkingPicker`, `mountKnowledgePicker`                                   |
+| Writing          | `mountComposer`, `mountDictation`, `mountStandardComposer`                                          |
 | Controls/content | `mountButton`, `mountBadge`, `mountSettingsRows`, `mountMarkdown`, `mountTree`, `mountWorkerResult` |
-| Overlays | `openMenu`, `openDialog`, `openSurface` |
+| Overlays         | `openMenu`, `openDialog`, `openSurface`                                                             |
 
 Then read [`src/main.ts`](../plugins/ui-showcase/src/main.ts) for capability checks and
 placements, [`src/tree.ts`](../plugins/ui-showcase/src/tree.ts) for occurrence-local
@@ -280,13 +280,13 @@ behavior.
 
 ## What the checks do—and do not—supply
 
-| Project | Plugin-only checks after prerequisite setup | Extra environment / boundary |
-| --- | --- | --- |
-| Flashcards | `npm run build`; `npm test` with its additional DOM-test prerequisite | `linkedom` is used by tests but not declared locally; the checkout supplies it. Native harness needs `puppeteer-core`, Chrome, Electron Node and a matching standalone host/digest. |
+| Project          | Plugin-only checks after prerequisite setup                                          | Extra environment / boundary                                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flashcards       | `npm run build`; `npm test` with its additional DOM-test prerequisite                | `linkedom` is used by tests but not declared locally; the checkout supplies it. Native harness needs `puppeteer-core`, Chrome, Electron Node and a matching standalone host/digest.                           |
 | Coding questions | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Unit tests launch real local Node processes. Browser host/Markdown are mocked. Native teaching harness needs a matching standalone host, Chrome and checkout macOS Electron; it is not a practice-turn check. |
-| Drawing Pad | `npm run typecheck`, `npm test`, `npm run build` | `test:browser` imports private checkout host components/assets and dependencies; the exported kit alone cannot run it. No `test:native` script. |
-| Rich code blocks | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Browser fixture uses built bundles and real rendering libraries with a mocked host. No `test:native` script. |
-| UI Showcase | `npm run typecheck`, `npm test`, `npm run build` | Native harness needs a matching standalone host/digest, readiness flag, Chrome and Electron Node; unit UI recorders do not establish real native layout/focus. |
+| Drawing Pad      | `npm run typecheck`, `npm test`, `npm run build`                                     | `test:browser` imports private checkout host components/assets and dependencies; the exported kit alone cannot run it. No `test:native` script.                                                               |
+| Rich code blocks | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Browser fixture uses built bundles and real rendering libraries with a mocked host. No `test:native` script.                                                                                                  |
+| UI Showcase      | `npm run typecheck`, `npm test`, `npm run build`                                     | Native harness needs a matching standalone host/digest, readiness flag, Chrome and Electron Node; unit UI recorders do not establish real native layout/focus.                                                |
 
 The source export preserves tests for study; it does **not** promise all tests are
 standalone. Read the project's README and harness for environment variables and

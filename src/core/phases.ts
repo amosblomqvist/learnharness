@@ -57,10 +57,7 @@ export function phaseAt3(messages: readonly PhaseMessage[], upToIndex?: number):
 }
 
 /** One message's advance of the phase (pure fold step). */
-function advance(
-	phase: Phase3,
-	parts: PhaseMessage["parts"] | undefined,
-): Phase3 {
+function advance(phase: Phase3, parts: PhaseMessage["parts"] | undefined): Phase3 {
 	if (!parts) return phase;
 	for (const part of parts) {
 		// STRICTLY SEQUENTIAL: probe → plan only via a concluded probe_done,
@@ -68,16 +65,16 @@ function advance(
 		// not its answer — an errored-and-retried call still proves teaching
 		// began, and the retry lands in the same group anyway).
 		if (
-			phase === "probe" && part.type === "tool-probe_done" && part.state === "output-available" &&
+			phase === "probe" &&
+			part.type === "tool-probe_done" &&
+			part.state === "output-available" &&
 			(part.output as { ok?: unknown } | null | undefined)?.ok !== false
 		) {
 			phase = "plan";
 		}
 		// plan → teach via the first nodeId-tagged quizzing CALL — quiz OR
 		// explain, whichever mechanic the settings armed (both carry nodeId).
-		if (
-			phase === "plan" && isTeachQuestionPart(part)
-		) {
+		if (phase === "plan" && isTeachQuestionPart(part)) {
 			phase = "teach";
 		}
 	}
@@ -97,9 +94,7 @@ function advance(
  * part whose generation contains the call — the divider renders there,
  * between the plan presentation and the teaching block.
  */
-export function teachStepIndex(
-	parts: PhaseMessage["parts"],
-): number {
+export function teachStepIndex(parts: PhaseMessage["parts"]): number {
 	let stepStarts = 0; // how many step-start parts seen so far
 	let latest = -1; // index of the latest step-start
 	for (let i = 0; i < parts.length; i++) {
@@ -160,14 +155,13 @@ export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): 
 				for (const [contentIndex, block] of content.entries()) {
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 					if (annotation.status !== "absent") {
-						if (annotation.status === "posed" && annotation.snapshot.variant === "teach" && taggedNodeId(annotation.snapshot.input)) { phase = "teach"; break; }
+						if (annotation.status === "posed" && annotation.snapshot.variant === "teach" && taggedNodeId(annotation.snapshot.input)) {
+							phase = "teach";
+							break;
+						}
 						continue;
 					}
-					if (
-						block.type === "toolCall" &&
-						(block.name === "quiz" || block.name === "explain") &&
-						taggedNodeId(block.arguments)
-					) {
+					if (block.type === "toolCall" && (block.name === "quiz" || block.name === "explain") && taggedNodeId(block.arguments)) {
 						phase = "teach";
 						break;
 					}

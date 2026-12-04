@@ -41,15 +41,16 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 			| undefined;
 		// Recovery/delivery failures share this marker family, but are not
 		// learner aborts and do not invent an outcome for an unreadable task.
-		if (typeof aborted?.data?.failure === "string") return (
-			<div data-testid="job-delivery-failure" role="alert" className="space-y-1 rounded-xl border bg-card p-4 text-sm">
-				<p className="font-medium">Background job recovery/delivery failed</p>
-				<p className="whitespace-pre-wrap break-words text-muted-foreground">{aborted.data.failure}</p>
-			</div>
-		);
+		if (typeof aborted?.data?.failure === "string")
+			return (
+				<div data-testid="job-delivery-failure" role="alert" className="space-y-1 rounded-xl border bg-card p-4 text-sm">
+					<p className="font-medium">Background job recovery/delivery failed</p>
+					<p className="whitespace-pre-wrap break-words text-muted-foreground">{aborted.data.failure}</p>
+				</div>
+			);
 		if (aborted?.data) return <AbortedBadge kind={aborted.data.kind ?? "job"} />;
 		return (
-				<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
 				A sub-agent finished, but its result could not be displayed.
 			</div>
 		);
@@ -100,15 +101,20 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
 	// the ?? is runtime tolerance for pre-split persisted steers.
 	const readPages = result.pagesRead ?? result.pagesConsulted;
 	return (
-		<WorkerResultDetails testId="pdf-complete-badge" heading={<>
-				<span className="font-medium uppercase tracking-wide">PDF</span>
-				<span>reading complete</span>
-				{readPages.length > 0 && (
-					<span>
-						· read {readPages.length} page{readPages.length === 1 ? "" : "s"}
-					</span>
-				)}
-			</>}>
+		<WorkerResultDetails
+			testId="pdf-complete-badge"
+			heading={
+				<>
+					<span className="font-medium uppercase tracking-wide">PDF</span>
+					<span>reading complete</span>
+					{readPages.length > 0 && (
+						<span>
+							· read {readPages.length} page{readPages.length === 1 ? "" : "s"}
+						</span>
+					)}
+				</>
+			}
+		>
 			<PdfBriefCard output={result} />
 		</WorkerResultDetails>
 	);
@@ -121,11 +127,16 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
  * the artifact part in the record is the single source of truth. */
 function ResearchCompleteBadge({ result }: { result: ResearchResult }) {
 	return (
-		<WorkerResultDetails testId="research-complete-badge" heading={<>
-				<span className="font-medium uppercase tracking-wide">Research</span>
-				<span>complete</span>
-				{result.sources.length > 0 && <span>· {result.sources.length} sources</span>}
-			</>}>
+		<WorkerResultDetails
+			testId="research-complete-badge"
+			heading={
+				<>
+					<span className="font-medium uppercase tracking-wide">Research</span>
+					<span>complete</span>
+					{result.sources.length > 0 && <span>· {result.sources.length} sources</span>}
+				</>
+			}
+		>
 			<ResearchBriefCard output={result} />
 		</WorkerResultDetails>
 	);

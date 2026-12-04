@@ -20,11 +20,7 @@ import type { GraphChain, GraphNode } from "../src/core/contracts/graph.ts";
 // ─── fixtures ────────────────────────────────────────────────────────────────
 
 const pt = (chatId: string, messageId = "m1") => ({ chatId, messageId });
-const node = (
-	id: string,
-	name: string,
-	provenance: Array<{ chatId: string; messageId: string }>,
-): GraphNode => ({
+const node = (id: string, name: string, provenance: Array<{ chatId: string; messageId: string }>): GraphNode => ({
 	id,
 	name,
 	statement: `statement of ${name}`, // must NEVER leak into tool output
@@ -53,10 +49,8 @@ function fakeStores(
 		appendNamingRun: () => {},
 	} as unknown as GraphStore;
 	const chatStore: ChatStore = {
-		listChats: () =>
-			(over.chats ?? []).map((c) => ({ ...c, messageCount: 0 }) as unknown as ChatSummary),
-		getChat: (id: string) =>
-			((over.chats ?? []).find((c) => c.id === id) as unknown as ChatSummary) ?? undefined,
+		listChats: () => (over.chats ?? []).map((c) => ({ ...c, messageCount: 0 }) as unknown as ChatSummary),
+		getChat: (id: string) => ((over.chats ?? []).find((c) => c.id === id) as unknown as ChatSummary) ?? undefined,
 	} as unknown as ChatStore;
 	return { chatStore, graphStore };
 }
@@ -111,11 +105,7 @@ describe("prober graph tools — registration", () => {
 describe("list_sessions", () => {
 	it("names, kinds, counts, dates, ids — in the prober's voice, no statements", async () => {
 		const { chatStore, graphStore } = fakeStores(
-			[
-				node("n1", "Water cycle", [pt("c1")]),
-				node("n2", "Evaporation", [pt("c1")]),
-				node("n3", "Nietzsche", [pt("c-file")]),
-			],
+			[node("n1", "Water cycle", [pt("c1")]), node("n2", "Evaporation", [pt("c1")]), node("n3", "Nietzsche", [pt("c-file")])],
 			{
 				chats: [
 					{
@@ -131,7 +121,10 @@ describe("list_sessions", () => {
 		const out = (await tools.list_sessions!.execute!("tc", {})).details as string;
 		assert.match(out, /2 session\(s\) in the knowledge graph, most recent first:/);
 		// The chat: name, kind, born count, dates, id — the full resume.
-		assert.match(out, /First lesson \(chat, 2 propositions, born 2026-09-20T10:00:00.000Z, last active 2026-09-21T10:00:00.000Z\) — id: c1/);
+		assert.match(
+			out,
+			/First lesson \(chat, 2 propositions, born 2026-09-20T10:00:00.000Z, last active 2026-09-21T10:00:00.000Z\) — id: c1/,
+		);
 		// The unrecorded birth session falls back honestly: the id, no fake date.
 		assert.match(out, /c-file \(file, 1 proposition, born unknown date\) — id: c-file/);
 		// The owner ruling: the map's prose never reaches the prober.
@@ -148,10 +141,7 @@ describe("list_sessions", () => {
 
 describe("list_propositions", () => {
 	it("names only — what the session covered (2026-09-27: no levels, no dating)", async () => {
-		const { chatStore, graphStore } = fakeStores([
-			node("n1", "Water cycle", [pt("c1")]),
-			node("n2", "Evaporation", [pt("c1")]),
-		]);
+		const { chatStore, graphStore } = fakeStores([node("n1", "Water cycle", [pt("c1")]), node("n2", "Evaporation", [pt("c1")])]);
 		const tools = createProberTools({ ...baseCtx, chatStore, graphStore });
 		const out = (await tools.list_propositions!.execute!("tc", { session: "c1" })).details as string;
 		assert.match(out, /2 proposition\(s\) covered in this session:/);
@@ -184,7 +174,11 @@ describe("list_propositions", () => {
 describe("auditor graph tools", () => {
 	const nodes = [
 		{ ...node("n1", "Will to power", [pt("c1")]), statement: "The will to power is Nietzsche's central drive.", aliases: ["power drive"] },
-		{ ...node("n2", "Eternal recurrence", [pt("c1")]), statement: "Eternal recurrence is the thought experiment of living again.", aliases: [] },
+		{
+			...node("n2", "Eternal recurrence", [pt("c1")]),
+			statement: "Eternal recurrence is the thought experiment of living again.",
+			aliases: [],
+		},
 	];
 	const { chatStore, graphStore } = fakeStores(nodes);
 
@@ -197,19 +191,32 @@ describe("auditor graph tools", () => {
 		const result = await tools.find_candidates!.execute!("tc", { propositions: [{ id: "p1" }, { id: "p2" }] });
 		const out = result.details as AuditorCandidateBatch;
 		assert.deepEqual(out, initialCandidates, "the initial page is prepared without any model call");
-		assert.deepEqual(Object.keys(out.matches[0]!), ["propositionId", "candidateIds", "nextCursor"], "no lexical totals, offsets or hasMore become a coverage challenge");
-		assert.deepEqual(out.matches.map((match) => match.candidateIds), [["n1"], ["n1"]]);
+		assert.deepEqual(
+			Object.keys(out.matches[0]!),
+			["propositionId", "candidateIds", "nextCursor"],
+			"no lexical totals, offsets or hasMore become a coverage challenge",
+		);
+		assert.deepEqual(
+			out.matches.map((match) => match.candidateIds),
+			[["n1"], ["n1"]],
+		);
 		assert.equal(out.candidates.length, 1);
 		assert.equal(out.candidates[0]!.statement, nodes[0]!.statement);
 		assert.deepEqual(out.candidates[0]!.sessions, ["c1"]);
 		assert.ok(out.candidates[0]!.matchedAliases.includes("power drive"));
-		assert.deepEqual(result.content, [{ type: "text", text: JSON.stringify(out) }], "the model receives the structured result, not just record metadata");
+		assert.deepEqual(
+			result.content,
+			[{ type: "text", text: JSON.stringify(out) }],
+			"the model receives the structured result, not just record metadata",
+		);
 		const repeat = await tools.find_candidates!.execute!("tc2", { propositions: [{ id: "p1" }, { id: "p2" }] });
 		assert.deepEqual(repeat.details, out, "there is no hidden cross-call suppression");
 	});
 
 	it("a candidate tool instance never reuses another audit's graph or findings", async () => {
-		const first = prepareAuditorReview({ chatStore, graphStore }, [{ id: "p1", name: "Recurrence", statement: "living again", aliases: [] }]).tools;
+		const first = prepareAuditorReview({ chatStore, graphStore }, [
+			{ id: "p1", name: "Recurrence", statement: "living again", aliases: [] },
+		]).tools;
 		const second = prepareAuditorReview(fakeStores([]), [{ id: "p2", name: "Recurrence", statement: "living again", aliases: [] }]).tools;
 		const one = (await first.find_candidates!.execute!("tc", { propositions: [{ id: "p1" }] })).details as AuditorCandidateBatch;
 		const two = (await second.find_candidates!.execute!("tc", { propositions: [{ id: "p2" }] })).details as AuditorCandidateBatch;
@@ -219,8 +226,10 @@ describe("auditor graph tools", () => {
 	});
 
 	it("continuations retain their exact query; fresh hints always start at the first page", async () => {
-		const graph = [...Array.from({ length: 7 }, (_, i) => ({ ...node(`n${i}`, "Amber", [pt("c1")]), statement: "Amber canoe", aliases: [] })),
-			{ ...node("violet", "Other", [pt("c1")]), statement: "Violet kayak", aliases: [] }];
+		const graph = [
+			...Array.from({ length: 7 }, (_, i) => ({ ...node(`n${i}`, "Amber", [pt("c1")]), statement: "Amber canoe", aliases: [] })),
+			{ ...node("violet", "Other", [pt("c1")]), statement: "Violet kayak", aliases: [] },
+		];
 		const findings = [{ id: "p", name: "Amber", statement: "Amber canoe", aliases: [] }];
 		const review = prepareAuditorReview(fakeStores(graph), findings);
 		const cursor = review.initialCandidates.matches[0]!.nextCursor!;
@@ -244,7 +253,12 @@ describe("auditor graph tools", () => {
 			{ id: "p1", name: "Amber", statement: "Amber canoe", aliases: [] },
 			{ id: "p2", name: "Amber", statement: "Amber canoe", aliases: [] },
 		]);
-		await assert.rejects(review.tools.find_candidates!.execute!("wrong-id", { propositions: [{ id: "p2", cursor: review.initialCandidates.matches[0]!.nextCursor }] }), /Unknown cursor/);
+		await assert.rejects(
+			review.tools.find_candidates!.execute!("wrong-id", {
+				propositions: [{ id: "p2", cursor: review.initialCandidates.matches[0]!.nextCursor }],
+			}),
+			/Unknown cursor/,
+		);
 	});
 
 	it("initial preparation deduplicates finding ids with the merger's first-occurrence meaning", () => {

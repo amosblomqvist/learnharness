@@ -32,13 +32,7 @@
  * fine-grained log sliders (user: "very fine tunable... good as they are").
  */
 
-import {
-	CHARGE_STRENGTH,
-	CLUSTER_PULL_STRENGTH,
-	INCREMENTAL_GRAVITY,
-	LINK_DISTANCE,
-	type DepthAnchorMode,
-} from "./layout.ts";
+import { CHARGE_STRENGTH, CLUSTER_PULL_STRENGTH, INCREMENTAL_GRAVITY, LINK_DISTANCE, type DepthAnchorMode } from "./layout.ts";
 
 export interface GraphRenderSettings {
 	/** Semantic stamp for the size-unit pivot (2026-09-15): "world" =
@@ -68,7 +62,6 @@ export interface GraphRenderSettings {
 	physics: PhysicsTuning;
 }
 
-
 const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
 
 /**
@@ -92,16 +85,13 @@ export function sanitizeRenderSettings(raw: unknown): GraphRenderSettings {
 		sizeUnits: "world",
 		nodeSize: legacySizes ? DEFAULT_RENDER_SETTINGS.nodeSize : ladd(r.nodeSize, NODE_SIZE_LADDER, DEFAULT_RENDER_SETTINGS.nodeSize),
 		edgeWidth: ladd(r.edgeWidth, EDGE_WIDTH_LADDER, DEFAULT_RENDER_SETTINGS.edgeWidth),
-		arrowLength: legacySizes ? DEFAULT_RENDER_SETTINGS.arrowLength : ladd(r.arrowLength, ARROW_LENGTH_LADDER, DEFAULT_RENDER_SETTINGS.arrowLength),
+		arrowLength: legacySizes
+			? DEFAULT_RENDER_SETTINGS.arrowLength
+			: ladd(r.arrowLength, ARROW_LENGTH_LADDER, DEFAULT_RENDER_SETTINGS.arrowLength),
 		labelZoom: ladd(r.labelZoom, LABEL_ZOOM_LADDER, DEFAULT_RENDER_SETTINGS.labelZoom),
 		labelSize: legacySizes ? DEFAULT_RENDER_SETTINGS.labelSize : ladd(r.labelSize, LABEL_SIZE_LADDER, DEFAULT_RENDER_SETTINGS.labelSize),
-		clusterLabels:
-			typeof r.clusterLabels === "boolean" ? r.clusterLabels : DEFAULT_RENDER_SETTINGS.clusterLabels,
-		clusterLabelSize: ladd(
-			r.clusterLabelSize,
-			CLUSTER_LABEL_SIZE_LADDER,
-			DEFAULT_RENDER_SETTINGS.clusterLabelSize,
-		),
+		clusterLabels: typeof r.clusterLabels === "boolean" ? r.clusterLabels : DEFAULT_RENDER_SETTINGS.clusterLabels,
+		clusterLabelSize: ladd(r.clusterLabelSize, CLUSTER_LABEL_SIZE_LADDER, DEFAULT_RENDER_SETTINGS.clusterLabelSize),
 		// Nested sections (2026-09-13): old files lack them → defaults.
 		// Legacy files also reset regions.dilation (its units changed with
 		// the pivot); the rest of the section's semantics are untouched.
@@ -173,8 +163,7 @@ function snapToOption(value: number, options: readonly number[]): number {
  *  option (a fixed set — dropdown, not a free number). */
 export function sanitizeRegionTuning(input: Partial<RegionTuning> | null | undefined): RegionTuning {
 	const d = DEFAULT_REGION_TUNING;
-	const num = (v: unknown, fallback: number): number =>
-		typeof v === "number" && Number.isFinite(v) ? v : fallback;
+	const num = (v: unknown, fallback: number): number => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
 	const bitmap = num(input?.bitmap, d.bitmap);
 	const ladd = (v: unknown, ladder: readonly number[], dflt: number) =>
 		typeof v === "number" && Number.isFinite(v) ? snapToLadder(v, ladder) : dflt;
@@ -234,8 +223,7 @@ export const DEFAULT_PHYSICS_TUNING: PhysicsTuning = {
 /** Clamp anything into a usable tuning (sliders/JSON can be empty/NaN). */
 export function sanitizePhysicsTuning(input: Partial<PhysicsTuning> | null | undefined): PhysicsTuning {
 	const d = DEFAULT_PHYSICS_TUNING;
-	const num = (v: unknown, fallback: number): number =>
-		typeof v === "number" && Number.isFinite(v) ? v : fallback;
+	const num = (v: unknown, fallback: number): number => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
 	return {
 		chargeStrength: Math.min(Math.max(num(input?.chargeStrength, d.chargeStrength), CHARGE_RANGE.min), CHARGE_RANGE.max),
 		linkStrength: Math.min(Math.max(num(input?.linkStrength, d.linkStrength), LINK_STRENGTH_RANGE.min), LINK_STRENGTH_RANGE.max),
@@ -246,7 +234,10 @@ export function sanitizePhysicsTuning(input: Partial<PhysicsTuning> | null | und
 		depthMode: input?.depthMode === "vertical" || input?.depthMode === "radial" ? input.depthMode : "off",
 		depthStrength: Math.min(Math.max(num(input?.depthStrength, d.depthStrength), DEPTH_STRENGTH_RANGE.min), DEPTH_STRENGTH_RANGE.max),
 		depthSpacing: Math.min(Math.max(num(input?.depthSpacing, d.depthSpacing), DEPTH_SPACING_RANGE.min), DEPTH_SPACING_RANGE.max),
-		depthBaseRadius: Math.min(Math.max(num(input?.depthBaseRadius, d.depthBaseRadius), DEPTH_BASE_RADIUS_RANGE.min), DEPTH_BASE_RADIUS_RANGE.max),
+		depthBaseRadius: Math.min(
+			Math.max(num(input?.depthBaseRadius, d.depthBaseRadius), DEPTH_BASE_RADIUS_RANGE.min),
+			DEPTH_BASE_RADIUS_RANGE.max,
+		),
 	};
 }
 
@@ -337,7 +328,7 @@ export function snapToLadder(value: number, ladder: readonly number[]): number {
 export function ladderIndex(value: number, ladder: readonly number[]): number {
 	let best = 0;
 	for (let i = 1; i < ladder.length; i++)
-		if (Math.abs(ladder[i] as number - value) < Math.abs(ladder[best] as number - value)) best = i;
+		if (Math.abs((ladder[i] as number) - value) < Math.abs((ladder[best] as number) - value)) best = i;
 	return best;
 }
 

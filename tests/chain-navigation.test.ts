@@ -3,10 +3,15 @@ import { it } from "node:test";
 import { navigateChainRows, type ChainNavigationRow } from "../components/chain-navigation.ts";
 import { navigateTreeRows, type TreeNavigationRow } from "../components/tree-navigation.ts";
 const rows: ChainNavigationRow[] = [
-	{ key: "folder", depth: 0, expanded: true }, { key: "nested", depth: 1, expanded: true },
-	{ key: "book", depth: 2, expanded: true }, { key: "chain", depth: 3, expanded: true },
-	{ key: "p1", depth: 4 }, { key: "p2", depth: 4 }, { key: "chain2", depth: 3, expanded: false },
-	{ key: "book2", depth: 2, expanded: false }, { key: "rootBook", depth: 0, expanded: false },
+	{ key: "folder", depth: 0, expanded: true },
+	{ key: "nested", depth: 1, expanded: true },
+	{ key: "book", depth: 2, expanded: true },
+	{ key: "chain", depth: 3, expanded: true },
+	{ key: "p1", depth: 4 },
+	{ key: "p2", depth: 4 },
+	{ key: "chain2", depth: 3, expanded: false },
+	{ key: "book2", depth: 2, expanded: false },
+	{ key: "rootBook", depth: 0, expanded: false },
 ];
 it("native exports alias the same pure tree kernel with compatible row types", () => {
 	const genericRows: TreeNavigationRow[] = rows;
@@ -20,14 +25,27 @@ it("empty and stale/initial focus safely begin at the first current top-level ro
 });
 it("Up/Down stay among siblings, skipping expanded descendants and never crossing a parent", () => {
 	for (const [active, key, expected] of [
-		["folder", "ArrowDown", "rootBook"], ["rootBook", "ArrowUp", "folder"],
-		["book", "ArrowDown", "book2"], ["book2", "ArrowUp", "book"],
-		["chain", "ArrowDown", "chain2"], ["chain2", "ArrowUp", "chain"],
-		["p1", "ArrowDown", "p2"], ["p2", "ArrowUp", "p1"],
-	]) assert.deepEqual(navigateChainRows(rows, active!, key!), { key: expected });
+		["folder", "ArrowDown", "rootBook"],
+		["rootBook", "ArrowUp", "folder"],
+		["book", "ArrowDown", "book2"],
+		["book2", "ArrowUp", "book"],
+		["chain", "ArrowDown", "chain2"],
+		["chain2", "ArrowUp", "chain"],
+		["p1", "ArrowDown", "p2"],
+		["p2", "ArrowUp", "p1"],
+	])
+		assert.deepEqual(navigateChainRows(rows, active!, key!), { key: expected });
 });
 it("sibling boundaries stop rather than wrapping or exiting the layer", () => {
-	for (const [active, key] of [["folder", "ArrowUp"], ["rootBook", "ArrowDown"], ["nested", "ArrowDown"], ["book", "ArrowUp"], ["book2", "ArrowDown"], ["p1", "ArrowUp"], ["p2", "ArrowDown"]]) {
+	for (const [active, key] of [
+		["folder", "ArrowUp"],
+		["rootBook", "ArrowDown"],
+		["nested", "ArrowDown"],
+		["book", "ArrowUp"],
+		["book2", "ArrowDown"],
+		["p1", "ArrowUp"],
+		["p2", "ArrowDown"],
+	]) {
 		assert.deepEqual(navigateChainRows(rows, active!, key!), { key: active });
 	}
 });
@@ -38,7 +56,13 @@ it("Right enters the first child, expands collapsed rows, and does nothing to le
 	assert.deepEqual(navigateChainRows(rows, "p1", "ArrowRight"), { key: "p1" });
 });
 it("Left returns to and collapses the parent; at the root it collapses the current row", () => {
-	for (const [active, parent] of [["p2", "chain"], ["chain2", "book"], ["book2", "nested"], ["nested", "folder"], ["folder", "folder"]]) {
+	for (const [active, parent] of [
+		["p2", "chain"],
+		["chain2", "book"],
+		["book2", "nested"],
+		["nested", "folder"],
+		["folder", "folder"],
+	]) {
 		assert.deepEqual(navigateChainRows(rows, active!, "ArrowLeft"), { key: parent, toggle: parent });
 	}
 	assert.deepEqual(navigateChainRows(rows, "rootBook", "ArrowLeft"), { key: "rootBook" });

@@ -20,11 +20,7 @@ export const SEND_TO_USER_DELIVERY_RULE =
 	"Question-only turns do not require an extra message. " +
 	"A question whose response contains narration but no delivered prose may be rejected so you can deliver the missing explanation and retry.";
 
-export function narrationGuardApplies(
-	kind: string,
-	model: { provider: string; id: string },
-	toolsOverridden: boolean,
-): boolean {
+export function narrationGuardApplies(kind: string, model: { provider: string; id: string }, toolsOverridden: boolean): boolean {
 	return kind === "teacher" && sendToUserApplies(kind, model, toolsOverridden);
 }
 
@@ -61,7 +57,9 @@ export function makeNarrationGuard(): ToolCallHooks {
 			const wasDelivered = delivered.has(assistantMessage);
 			const reason = questionFollowsRejectedOutput(assistantMessage, toolCall.name, wasDelivered)
 				? BARE_SEND_TO_USER_BLOCK_REASON
-				: questionLacksDeliveredProse(assistantMessage, toolCall.name, wasDelivered) ? NARRATION_BLOCK_REASON : undefined;
+				: questionLacksDeliveredProse(assistantMessage, toolCall.name, wasDelivered)
+					? NARRATION_BLOCK_REASON
+					: undefined;
 			if (!reason) return undefined;
 			blocked++;
 			return { block: true, reason };

@@ -29,7 +29,8 @@ for (const [network, prefix] of [
 	["203.0.113.0", 24], // documentation
 	["224.0.0.0", 4], // multicast
 	["240.0.0.0", 4], // reserved, broadcast
-] as const) NON_PUBLIC.addSubnet(network, prefix, "ipv4");
+] as const)
+	NON_PUBLIC.addSubnet(network, prefix, "ipv4");
 for (const [network, prefix] of [
 	["::", 128], // unspecified
 	["::1", 128], // loopback
@@ -41,7 +42,8 @@ for (const [network, prefix] of [
 	["fc00::", 7], // unique local
 	["fe80::", 10], // link-local
 	["ff00::", 8], // multicast
-] as const) NON_PUBLIC.addSubnet(network, prefix, "ipv6");
+] as const)
+	NON_PUBLIC.addSubnet(network, prefix, "ipv6");
 
 /** True when an IP address is on the public internet. IPv4-mapped IPv6
  *  (::ffff:a.b.c.d) is judged as the IPv4 address it carries. */

@@ -27,7 +27,9 @@ import { writeFileAtomicSync } from "./atomic-write.ts";
  * HTTP adapter may report that no changes were saved without disclosing
  * file contents, locations or filesystem errors. */
 export class AuthStorageError extends Error {
-	constructor(readonly code?: string) { super("Authorization storage unavailable"); }
+	constructor(readonly code?: string) {
+		super("Authorization storage unavailable");
+	}
 }
 
 /** ENOENT can also mean a dangling symlink in the file or its ancestors.
@@ -36,8 +38,9 @@ export class AuthStorageError extends Error {
 function authFileIsAbsent(): boolean {
 	let candidate = AUTH_FILE;
 	for (;;) {
-		try { fs.lstatSync(/* turbopackIgnore: true */ candidate); }
-		catch (error) {
+		try {
+			fs.lstatSync(/* turbopackIgnore: true */ candidate);
+		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
 			const parent = path.dirname(candidate);
 			if (parent === candidate) return false;
@@ -49,7 +52,9 @@ function authFileIsAbsent(): boolean {
 			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
 			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
 			return true;
-		} catch { return false; }
+		} catch {
+			return false;
+		}
 	}
 }
 
@@ -65,16 +70,18 @@ function readStoredMap(): Record<string, unknown> {
 		throw new AuthStorageError();
 	}
 	let raw: unknown;
-	try { raw = JSON.parse(text); } catch { throw new AuthStorageError(); }
+	try {
+		raw = JSON.parse(text);
+	} catch {
+		throw new AuthStorageError();
+	}
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new AuthStorageError();
 	return raw as Record<string, unknown>;
 }
 
 /** The ordinary string projection: non-string values drop. */
 function stringVars(raw: Record<string, unknown>): Record<string, string> {
-	return Object.fromEntries(
-		Object.entries(raw).filter(([, v]) => typeof v === "string") as [string, string][],
-	);
+	return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "string") as [string, string][]);
 }
 
 /** The flat string→string map, or {} for absent/corrupt/non-object. */
@@ -121,8 +128,10 @@ export const authStore: AuthStore = {
 /** Custom reads/writes additionally validate the reserved credential pair. */
 function readCustomMap(): Record<string, unknown> {
 	const map = readStoredMap();
-	if (Object.hasOwn(map, CUSTOM_AUTH_BINDING) && !parseCustomAuthBinding(map[CUSTOM_AUTH_BINDING])) throw new Error("Invalid custom authorization record");
-	if (Object.hasOwn(map, CUSTOM_PROVIDER.envVar) && typeof map[CUSTOM_PROVIDER.envVar] !== "string") throw new Error("Invalid custom credential record");
+	if (Object.hasOwn(map, CUSTOM_AUTH_BINDING) && !parseCustomAuthBinding(map[CUSTOM_AUTH_BINDING]))
+		throw new Error("Invalid custom authorization record");
+	if (Object.hasOwn(map, CUSTOM_PROVIDER.envVar) && typeof map[CUSTOM_PROVIDER.envVar] !== "string")
+		throw new Error("Invalid custom credential record");
 	return map;
 }
 function assertOrdinaryVar(name: string): void {
@@ -140,6 +149,12 @@ export function writeCustomAuth(binding: CustomAuthBinding | undefined, fileKey:
 	if (fileKey === undefined) delete map[CUSTOM_PROVIDER.envVar];
 	else Object.defineProperty(map, CUSTOM_PROVIDER.envVar, { value: fileKey, enumerable: true, configurable: true, writable: true });
 	if (binding === undefined) delete map[CUSTOM_AUTH_BINDING];
-	else Object.defineProperty(map, CUSTOM_AUTH_BINDING, { value: JSON.stringify(binding), enumerable: true, configurable: true, writable: true });
+	else
+		Object.defineProperty(map, CUSTOM_AUTH_BINDING, {
+			value: JSON.stringify(binding),
+			enumerable: true,
+			configurable: true,
+			writable: true,
+		});
 	writeMap(map);
 }

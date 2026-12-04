@@ -31,8 +31,13 @@ async function file(name: string, bytes: Uint8Array) {
 	await fs.writeFile(p, bytes);
 	return p;
 }
-function newChat() { const chat = chatStore.createChat("Synthetic snapshot regression"); chats.push(chat.id); return chat; }
-const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><image href="learner-image" width="40" height="30"/><circle cx="5" cy="5" r="2"/></svg>';
+function newChat() {
+	const chat = chatStore.createChat("Synthetic snapshot regression");
+	chats.push(chat.id);
+	return chat;
+}
+const svg =
+	'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><image href="learner-image" width="40" height="30"/><circle cx="5" cy="5" r="2"/></svg>';
 
 describe("session-local learner image snapshots", () => {
 	it("shares processed bytes across repeated displays and different paths, preserving captions", async () => {
@@ -68,13 +73,21 @@ describe("session-local learner image snapshots", () => {
 		assert.equal(Object.keys(record.imageSnapshots!).length, 2);
 		assert.equal(record.imageSnapshots![a.snapshotId]!.width, 40);
 		assert.equal(record.imageSnapshots![b.snapshotId]!.width, 41);
-		const response = await GET(new Request("http://localhost/snapshot"), { params: Promise.resolve({ id: chat.id, snapshotId: a.snapshotId }) });
+		const response = await GET(new Request("http://localhost/snapshot"), {
+			params: Promise.resolve({ id: chat.id, snapshotId: a.snapshotId }),
+		});
 		assert.equal(response.status, 200);
 		assert.equal(response.headers.get("cache-control"), "private, no-store");
 		assert.deepEqual(await response.json(), record.imageSnapshots![a.snapshotId]);
 		const other = newChat();
-		assert.equal((await GET(new Request("http://localhost/snapshot"), { params: Promise.resolve({ id: other.id, snapshotId: a.snapshotId }) })).status, 404);
-		assert.equal((await GET(new Request("http://localhost/snapshot"), { params: Promise.resolve({ id: chat.id, snapshotId: "../file" }) })).status, 404);
+		assert.equal(
+			(await GET(new Request("http://localhost/snapshot"), { params: Promise.resolve({ id: other.id, snapshotId: a.snapshotId }) })).status,
+			404,
+		);
+		assert.equal(
+			(await GET(new Request("http://localhost/snapshot"), { params: Promise.resolve({ id: chat.id, snapshotId: "../file" }) })).status,
+			404,
+		);
 	});
 
 	it("stores annotation marks without duplicating the base and exports self-contained SVGs", async () => {
@@ -97,7 +110,9 @@ describe("session-local learner image snapshots", () => {
 		const jpeg = canvas.toBuffer("image/jpeg");
 		const marker = Buffer.from("Exif\0\0synthetic-gps-private-metadata", "binary");
 		const segment = Buffer.alloc(marker.length + 4);
-		segment.set([0xff, 0xe1]); segment.writeUInt16BE(marker.length + 2, 2); segment.set(marker, 4);
+		segment.set([0xff, 0xe1]);
+		segment.writeUInt16BE(marker.length + 2, 2);
+		segment.set(marker, 4);
 		const plain = await loadLearnerImage(await file("plain.jpg", jpeg));
 		const tagged = await loadLearnerImage(await file("tagged.jpg", Buffer.concat([jpeg.subarray(0, 2), segment, jpeg.subarray(2)])));
 		assert.equal(tagged.snapshotId, plain.snapshotId);
@@ -113,7 +128,8 @@ describe("learner image source safety", () => {
 		const header = picture().subarray(0, 32);
 		header.writeUInt32BE(8193, 16);
 		await assert.rejects(loadLearnerImage(await file("huge-header.png", header)), /8192 pixels/);
-		header.writeUInt32BE(5000, 16); header.writeUInt32BE(4000, 20);
+		header.writeUInt32BE(5000, 16);
+		header.writeUInt32BE(4000, 20);
 		assert.throws(() => checkImageDimensions(header, "image/png"), /16 megapixels/);
 		assert.throws(() => checkImageDimensions(Buffer.alloc(5), "image/png"), /Incomplete/);
 	});
@@ -124,9 +140,15 @@ describe("learner image source safety", () => {
 		assert.equal(tiny.width, 1);
 		assert.equal(tiny.height, 1);
 		const bmp = Buffer.alloc(62);
-		bmp.write("BM"); bmp.writeUInt32LE(62, 2); bmp.writeUInt32LE(54, 10);
-		bmp.writeUInt32LE(40, 14); bmp.writeInt32LE(2, 18); bmp.writeInt32LE(1, 22);
-		bmp.writeUInt16LE(1, 26); bmp.writeUInt16LE(24, 28); bmp.writeUInt32LE(8, 34);
+		bmp.write("BM");
+		bmp.writeUInt32LE(62, 2);
+		bmp.writeUInt32LE(54, 10);
+		bmp.writeUInt32LE(40, 14);
+		bmp.writeInt32LE(2, 18);
+		bmp.writeInt32LE(1, 22);
+		bmp.writeUInt16LE(1, 26);
+		bmp.writeUInt16LE(24, 28);
+		bmp.writeUInt32LE(8, 34);
 		const converted = await loadLearnerImage(await file("tiny.bmp", bmp));
 		assert.equal(converted.width, 2);
 		assert.equal(converted.height, 1);
@@ -135,15 +157,21 @@ describe("learner image source safety", () => {
 
 	it("checks compressed WebP frame geometry even when a smaller VP8X canvas was declared", () => {
 		const webp = Buffer.alloc(12 + 18 + 14);
-		webp.write("RIFF"); webp.writeUInt32LE(webp.length - 8, 4); webp.write("WEBP", 8);
-		webp.write("VP8X", 12); webp.writeUInt32LE(10, 16);
-		webp.write("VP8L", 30); webp.writeUInt32LE(5, 34); webp[38] = 0x2f;
+		webp.write("RIFF");
+		webp.writeUInt32LE(webp.length - 8, 4);
+		webp.write("WEBP", 8);
+		webp.write("VP8X", 12);
+		webp.writeUInt32LE(10, 16);
+		webp.write("VP8L", 30);
+		webp.writeUInt32LE(5, 34);
+		webp[38] = 0x2f;
 		webp.writeUInt32LE(16382, 39); // 16383px wide, despite the 1x1 canvas
 		assert.throws(() => checkImageDimensions(webp, "image/webp"), /8192 pixels/);
 	});
 
 	it("honors cancellation before opening any image", async () => {
-		const controller = new AbortController(); controller.abort();
+		const controller = new AbortController();
+		controller.abort();
 		await assert.rejects(loadLearnerImage(path.join(scratch, "missing.png"), controller.signal), { name: "AbortError" });
 	});
 
@@ -152,8 +180,11 @@ describe("learner image source safety", () => {
 		const controller = new AbortController();
 		const pending = loadLearnerImage(p, controller.signal);
 		const timer = setTimeout(() => controller.abort(), 10);
-		try { await assert.rejects(pending, { name: "AbortError" }); }
-		finally { clearTimeout(timer); }
+		try {
+			await assert.rejects(pending, { name: "AbortError" });
+		} finally {
+			clearTimeout(timer);
+		}
 	});
 
 	it("uses the shared sensitive-path guard for displays and annotation dispatch", async () => {
@@ -164,17 +195,30 @@ describe("learner image source safety", () => {
 		const old = process.env.HOME;
 		try {
 			process.env.HOME = home;
-			const tool = createShowImageTool({ chatId: "never-written", chatStore: { saveImageSnapshot: () => assert.fail("must not save denied image") } });
+			const tool = createShowImageTool({
+				chatId: "never-written",
+				chatStore: { saveImageSnapshot: () => assert.fail("must not save denied image") },
+			});
 			await assert.rejects(tool.execute("denied", { path: "alias/private.png" }), /Access denied/);
-			const tools = jobTools({ chatId: "x", jobStore: { findJobByToolCallId: () => undefined } as unknown as JobStore, spawn: () => assert.fail("must not spawn") });
+			const tools = jobTools({
+				chatId: "x",
+				jobStore: { findJobByToolCallId: () => undefined } as unknown as JobStore,
+				spawn: () => assert.fail("must not spawn"),
+			});
 			await assert.rejects(tools.visual!.execute("denied", { brief: "mark it", image: "alias/private.png" }), /Access denied/);
-		} finally { if (old === undefined) delete process.env.HOME; else process.env.HOME = old; }
+		} finally {
+			if (old === undefined) delete process.env.HOME;
+			else process.env.HOME = old;
+		}
 	});
 
 	it("keeps visual dispatch idempotent if the source disappears after the first call", async () => {
 		let job: JobRecord | undefined;
 		let spawned = 0;
-		const store = { findJobByToolCallId: () => job, createJob: (input: object) => job = { ...input, id: "job_same" } as JobRecord } as unknown as JobStore;
+		const store = {
+			findJobByToolCallId: () => job,
+			createJob: (input: object) => (job = { ...input, id: "job_same" } as JobRecord),
+		} as unknown as JobStore;
 		const tools = jobTools({ chatId: "x", jobStore: store, spawn: () => spawned++ });
 		const p = await file("idempotent.png", picture());
 		const a = await tools.visual!.execute("same", { brief: "mark it", image: p });
@@ -187,10 +231,14 @@ describe("learner image source safety", () => {
 describe("annotation placement protocol", () => {
 	it("counts actual image elements, not comments, CDATA, text, or lookalike attributes", () => {
 		assert.equal(annotationPlacementProblem(svg, 40, 30), null);
-		for (const impostor of ['<!-- <image href="learner-image"/> -->', '<text><![CDATA[<image href="learner-image"/>]]></text>', '<g data-href="learner-image"/>']) {
+		for (const impostor of [
+			'<!-- <image href="learner-image"/> -->',
+			'<text><![CDATA[<image href="learner-image"/>]]></text>',
+			'<g data-href="learner-image"/>',
+		]) {
 			assert.match(annotationPlacementProblem(`<svg>${impostor}</svg>`, 40, 30)!, /exactly once/);
 		}
-		assert.match(annotationPlacementProblem(svg.replace('</svg>', '<image href="learner-image"/></svg>'), 40, 30)!, /found 2/);
+		assert.match(annotationPlacementProblem(svg.replace("</svg>", '<image href="learner-image"/></svg>'), 40, 30)!, /found 2/);
 		assert.match(annotationPlacementProblem(svg.replace('width="40" height="30"/>', 'width="20" height="30"/>'), 40, 30)!, /natural/);
 		assert.match(annotationPlacementProblem(svg.replace('href="learner-image"', 'href="learner&#45;image"'), 40, 30)!, /literal/);
 		const spoofed = svg.replace('href="learner-image"', `href="learner&#45;image" data-note=' href="learner-image"'`);
@@ -198,10 +246,19 @@ describe("annotation placement protocol", () => {
 	});
 
 	it("refuses executable markup and additional file/URL references", () => {
-		for (const markup of ['<script>alert(1)</script>', '<foreignObject/>', '<use href="file:///private.png"/>', '<path style="fill:url(https://example.invalid/image)"/>', '<g onclick="alert(1)"/>', '<set attributeName="href" to="file:///private.png"/>', '<g xml:base="file:///private/"/>', '<path style="fill:u\\\\72l(file:///private.png)"/>']) {
-			assert.ok(annotationPlacementProblem(svg.replace('</svg>', `${markup}</svg>`), 40, 30));
+		for (const markup of [
+			"<script>alert(1)</script>",
+			"<foreignObject/>",
+			'<use href="file:///private.png"/>',
+			'<path style="fill:url(https://example.invalid/image)"/>',
+			'<g onclick="alert(1)"/>',
+			'<set attributeName="href" to="file:///private.png"/>',
+			'<g xml:base="file:///private/"/>',
+			'<path style="fill:u\\\\72l(file:///private.png)"/>',
+		]) {
+			assert.ok(annotationPlacementProblem(svg.replace("</svg>", `${markup}</svg>`), 40, 30));
 		}
-		assert.ok(annotationPlacementProblem('<!DOCTYPE svg><svg/>', 40, 30));
+		assert.ok(annotationPlacementProblem("<!DOCTYPE svg><svg/>", 40, 30));
 		assert.ok(annotationPlacementProblem('<?xml-stylesheet type="text/xsl" href="https://example.invalid/style.xsl"?>' + svg, 40, 30));
 	});
 
@@ -214,17 +271,20 @@ describe("annotation placement protocol", () => {
 			'<use l:href="https://example.invalid"/>',
 			'<g xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></g>',
 			'<g xmlns:xlink="https://example.invalid/namespace"/>',
-		]) assert.ok(annotationPlacementProblem(svg.replace('</svg>', `${markup}</svg>`), 40, 30), markup);
-		assert.ok(annotationPlacementProblem(svg.replace('<svg', '<svg xmlns:s="http://www.w3.org/2000/svg"'), 40, 30));
+		])
+			assert.ok(annotationPlacementProblem(svg.replace("</svg>", `${markup}</svg>`), 40, 30), markup);
+		assert.ok(annotationPlacementProblem(svg.replace("<svg", '<svg xmlns:s="http://www.w3.org/2000/svg"'), 40, 30));
 		assert.ok(annotationPlacementProblem(svg.replace('href="learner-image"', 'xlink:href="learner-image"'), 40, 30));
-		const standardXlink = svg.replace('<svg', '<svg xmlns:xlink="http://www.w3.org/1999/xlink"').replace('href="learner-image"', 'xlink:href="learner-image"');
+		const standardXlink = svg
+			.replace("<svg", '<svg xmlns:xlink="http://www.w3.org/1999/xlink"')
+			.replace('href="learner-image"', 'xlink:href="learner-image"');
 		assert.equal(annotationPlacementProblem(standardXlink, 40, 30), null);
 	});
 
 	it("embedding preserves comments and replaces only the actual picture", () => {
-		const withComment = svg.replace('<image', '<!-- <image href="learner-image"/> --><image');
+		const withComment = svg.replace("<image", '<!-- <image href="learner-image"/> --><image');
 		const result = embedLearnerImage(withComment, { mimeType: "image/png", data: "AAAA", width: 40, height: 30 });
 		assert.ok(result.includes('<!-- <image href="learner-image"/> -->'));
-		assert.equal(result.split('data:image/png;base64,AAAA').length, 2);
+		assert.equal(result.split("data:image/png;base64,AAAA").length, 2);
 	});
 });

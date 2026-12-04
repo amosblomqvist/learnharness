@@ -81,9 +81,17 @@ describe("computeMenuPlacement — cap + position", () => {
 	});
 });
 describe("menuAnchorRect — the anchor seam", () => {
-	const doc = { querySelector: () => ({ getBoundingClientRect: () => ({ top: 1, bottom: 2, left: 3, right: 4 }) }) } as unknown as Pick<Document, "querySelector">;
+	const doc = { querySelector: () => ({ getBoundingClientRect: () => ({ top: 1, bottom: 2, left: 3, right: 4 }) }) } as unknown as Pick<
+		Document,
+		"querySelector"
+	>;
 	it("prefers a virtual anchor rect when it yields one", () => {
-		assert.deepEqual(menuAnchorRect({ getAnchorRect: () => ({ top: 10, bottom: 20, left: 30, right: 40 }), anchorTestid: "x" }, doc), { top: 10, bottom: 20, left: 30, right: 40 });
+		assert.deepEqual(menuAnchorRect({ getAnchorRect: () => ({ top: 10, bottom: 20, left: 30, right: 40 }), anchorTestid: "x" }, doc), {
+			top: 10,
+			bottom: 20,
+			left: 30,
+			right: 40,
+		});
 	});
 	it("falls back to the element seam when the virtual anchor is gone", () => {
 		assert.deepEqual(menuAnchorRect({ getAnchorRect: () => null, anchorTestid: "x" }, doc), { top: 1, bottom: 2, left: 3, right: 4 });

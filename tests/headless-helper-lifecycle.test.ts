@@ -9,7 +9,9 @@ import { realHeadless } from "../src/agent/subagents/headless.ts";
 
 function deferred() {
 	let resolve!: () => void;
-	const promise = new Promise<void>(done => { resolve = done; });
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
 	return { promise, resolve };
 }
 
@@ -17,25 +19,42 @@ function deferred() {
  * browser, DNS lookup or socket is actually opened by this fixture. */
 function lifecycleFixture() {
 	const killed: number[] = [];
-	const spawned = deferred(), heldLoad = deferred(), releaseLoad = deferred();
-	let pauseHandshake = false, connections = 0;
+	const spawned = deferred(),
+		heldLoad = deferred(),
+		releaseLoad = deferred();
+	let pauseHandshake = false,
+		connections = 0;
 	const helpers: ReturnType<typeof makeHelper>[] = [];
 	function makeHelper(id: number) {
-		let liveDocument = false, guarded = false;
+		let liveDocument = false,
+			guarded = false;
 		const owner = { alive: true, failRetirement: false, holdNextLoad: false };
 		const proc = Object.assign(new EventEmitter(), {
 			exitCode: null as number | null,
-			stdout: new EventEmitter(), stderr: new EventEmitter(),
-			kill: () => { killed.push(id); owner.alive = false; proc.exitCode = 0; return true; },
+			stdout: new EventEmitter(),
+			stderr: new EventEmitter(),
+			kill: () => {
+				killed.push(id);
+				owner.alive = false;
+				proc.exitCode = 0;
+				return true;
+			},
 		});
 		const page = Object.assign(new EventEmitter(), {
-			target: () => ({ type: () => "page" }), url: () => "about:blank",
-			setRequestInterception: async (enabled: boolean) => { guarded = enabled; },
+			target: () => ({ type: () => "page" }),
+			url: () => "about:blank",
+			setRequestInterception: async (enabled: boolean) => {
+				guarded = enabled;
+			},
 			setContent: async () => {
 				assert.equal(owner.alive, true);
 				assert.equal(guarded, true);
 				liveDocument = true;
-				if (owner.holdNextLoad) { owner.holdNextLoad = false; heldLoad.resolve(); await releaseLoad.promise; }
+				if (owner.holdNextLoad) {
+					owner.holdNextLoad = false;
+					heldLoad.resolve();
+					await releaseLoad.promise;
+				}
 			},
 			goto: async () => {
 				if (!owner.alive) throw new Error(`dead helper ${id}: goto`);
@@ -43,10 +62,12 @@ function lifecycleFixture() {
 				liveDocument = false;
 			},
 		});
-		const browser = { pages: async () => {
-			if (!owner.alive) throw new Error(`dead helper ${id}: pages`);
-			return [page];
-		} } as unknown as Browser;
+		const browser = {
+			pages: async () => {
+				if (!owner.alive) throw new Error(`dead helper ${id}: pages`);
+				return [page];
+			},
+		} as unknown as Browser;
 		const handshake = () => proc.stdout.emit("data", Buffer.from(`BROWSER_SERVICE_CDP ${46000 + id}\n`));
 		return { id, owner, proc, page, browser, handshake, guarded: () => guarded };
 	}
@@ -68,14 +89,28 @@ function lifecycleFixture() {
 		return helpers[id - 1]!.browser;
 	});
 	return {
-		helpers, killed, spawned, heldLoad, releaseLoad, connections: () => connections,
-		pauseHandshake() { pauseHandshake = true; },
-		releaseHandshakes() { pauseHandshake = false; for (const helper of helpers) helper.handshake(); },
+		helpers,
+		killed,
+		spawned,
+		heldLoad,
+		releaseLoad,
+		connections: () => connections,
+		pauseHandshake() {
+			pauseHandshake = true;
+		},
+		releaseHandshakes() {
+			pauseHandshake = false;
+			for (const helper of helpers) helper.handshake();
+		},
 		dispose() {
 			// Mark mocks dead before restoring spawn: the next test must not reuse
 			// this fixture's module-global helper, or start a real process.
-			for (const helper of helpers) { helper.owner.alive = false; helper.proc.exitCode = 0; }
-			mock.restoreAll(); syncBuiltinESMExports();
+			for (const helper of helpers) {
+				helper.owner.alive = false;
+				helper.proc.exitCode = 0;
+			}
+			mock.restoreAll();
+			syncBuiltinESMExports();
 		},
 	};
 }
@@ -109,7 +144,9 @@ it("a queued production demo acquires a fresh helper after the active helper can
 		assert.equal(fixture.helpers[1]!.owner.alive, true);
 		assert.equal(fixture.helpers[1]!.guarded(), false);
 		assert.equal(fixture.helpers[1]!.page.listenerCount("request"), 0);
-	} finally { fixture.dispose(); }
+	} finally {
+		fixture.dispose();
+	}
 });
 
 it("concurrent cold-start production demos cannot replace the helper whose retirement fails", { timeout: 5_000 }, async () => {
@@ -138,5 +175,7 @@ it("concurrent cold-start production demos cannot replace the helper whose retir
 		assert.equal(fixture.helpers[1]!.owner.alive, true);
 		assert.equal(fixture.helpers[1]!.guarded(), false);
 		assert.equal(fixture.helpers[1]!.page.listenerCount("request"), 0);
-	} finally { fixture.dispose(); }
+	} finally {
+		fixture.dispose();
+	}
 });

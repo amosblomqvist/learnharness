@@ -15,7 +15,8 @@ process.env.LH_IGNORE_ENV_KEYS = "1";
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const originalSend = Object.getOwnPropertyDescriptor(process, "send");
 const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
-const marker = process.env.LH_DESKTOP_SERVER, secret = process.env.LH_DESKTOP_API_SECRET;
+const marker = process.env.LH_DESKTOP_SERVER,
+	secret = process.env.LH_DESKTOP_API_SECRET;
 process.env.LH_DESKTOP_SERVER = "1";
 process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
 Object.defineProperty(process, "connected", { configurable: true, value: true });
@@ -31,46 +32,96 @@ const copilot = { provider: "github-copilot-subscription", id: native.id };
 const replacement = { provider: "openrouter", id: "z-ai/glm-5.3-flash" };
 const slots: ModelSlotName[] = ["strong", "cheap", "vision"];
 const initial: ModelsSettings = Object.fromEntries(slots.map((slot) => [slot, { model: copilot, thinkingLevel: "high" }]));
-let connected = false, revision = 0, leases = 0;
+let connected = false,
+	revision = 0,
+	leases = 0;
 function snapshot(): NativeSubscriptionSnapshot {
 	return {
-		statuses: [{ providerId: "github-copilot", available: true, connected, pending: false, allowBackgroundUse: true, connectionId: connected ? "fixture-connection" : null, epoch: revision, authorityRevision: revision, revision }],
+		statuses: [
+			{
+				providerId: "github-copilot",
+				available: true,
+				connected,
+				pending: false,
+				allowBackgroundUse: true,
+				connectionId: connected ? "fixture-connection" : null,
+				epoch: revision,
+				authorityRevision: revision,
+				revision,
+			},
+		],
 		models: { "github-copilot": connected ? [native] : [] },
 	};
 }
-Object.defineProperty(process, "send", { configurable: true, value: (message: { id: string; op: string }, callback?: () => void) => {
-	if (message.op !== "snapshot") { leases++; throw new Error("No credential lease expected"); }
-	queueMicrotask(() => (process.emit as (event: string, value: unknown) => boolean)("message", { channel: "lh:subscriptions", id: message.id, op: message.op, ok: true, value: snapshot() }));
-	callback?.(); return true;
-} });
-async function connection(value: boolean) { connected = value; revision++; await refreshSubscriptionModels(); }
+Object.defineProperty(process, "send", {
+	configurable: true,
+	value: (message: { id: string; op: string }, callback?: () => void) => {
+		if (message.op !== "snapshot") {
+			leases++;
+			throw new Error("No credential lease expected");
+		}
+		queueMicrotask(() =>
+			(process.emit as (event: string, value: unknown) => boolean)("message", {
+				channel: "lh:subscriptions",
+				id: message.id,
+				op: message.op,
+				ok: true,
+				value: snapshot(),
+			}),
+		);
+		callback?.();
+		return true;
+	},
+});
+async function connection(value: boolean) {
+	connected = value;
+	revision++;
+	await refreshSubscriptionModels();
+}
 async function put(body: unknown) {
-	return PUT(new Request("http://localhost/api/settings/models", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ section: "models" }) });
+	return PUT(
+		new Request("http://localhost/api/settings/models", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		}),
+		{ params: Promise.resolve({ section: "models" }) },
+	);
 }
 beforeEach(async () => {
 	await connection(false);
 	writeSettingsRecord({ version: 1, models: initial, general: { autoUpdate: false }, graph: { rendering: false } });
 });
 after(() => {
-	if (originalSend) Object.defineProperty(process, "send", originalSend); else delete process.send;
-	if (originalConnected) Object.defineProperty(process, "connected", originalConnected); else delete (process as { connected?: boolean }).connected;
-	for (const [key, value] of [["LH_DESKTOP_SERVER", marker], ["LH_DESKTOP_API_SECRET", secret]]) {
-		if (value === undefined) delete process.env[key!]; else process.env[key!] = value;
+	if (originalSend) Object.defineProperty(process, "send", originalSend);
+	else delete process.send;
+	if (originalConnected) Object.defineProperty(process, "connected", originalConnected);
+	else delete (process as { connected?: boolean }).connected;
+	for (const [key, value] of [
+		["LH_DESKTOP_SERVER", marker],
+		["LH_DESKTOP_API_SECRET", secret],
+	]) {
+		if (value === undefined) delete process.env[key!];
+		else process.env[key!] = value;
 	}
 	fs.rmSync(directory, { recursive: true, force: true });
 });
 
-for (const slot of slots) test(`${slot} can be replaced while the other disconnected slots remain saved`, async () => {
-	const response = await put({ ...initial, [slot]: { model: replacement, thinkingLevel: "xhigh" } });
-	assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
-	const stored = readSettingsRecord()!;
-	assert.deepEqual(stored.models?.[slot], { model: replacement, thinkingLevel: "max" });
-	for (const other of slots.filter((name) => name !== slot)) assert.deepEqual(stored.models?.[other], initial[other]);
-	assert.deepEqual(stored.general, { autoUpdate: false });
-	assert.deepEqual(stored.graph, { rendering: false });
-	assert.deepEqual((await response.json()).settings, stored);
-	assert(!modelCatalog().models.some((model) => model.provider === copilot.provider), "saving stale pins must not make them available choices");
-});
+for (const slot of slots)
+	test(`${slot} can be replaced while the other disconnected slots remain saved`, async () => {
+		const response = await put({ ...initial, [slot]: { model: replacement, thinkingLevel: "xhigh" } });
+		assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+		const stored = readSettingsRecord()!;
+		assert.deepEqual(stored.models?.[slot], { model: replacement, thinkingLevel: "max" });
+		for (const other of slots.filter((name) => name !== slot)) assert.deepEqual(stored.models?.[other], initial[other]);
+		assert.deepEqual(stored.general, { autoUpdate: false });
+		assert.deepEqual(stored.graph, { rendering: false });
+		assert.deepEqual((await response.json()).settings, stored);
+		assert(
+			!modelCatalog().models.some((model) => model.provider === copilot.provider),
+			"saving stale pins must not make them available choices",
+		);
+	});
 
 test("all three slots can be repaired successively without reconnecting", async () => {
 	for (const slot of slots) {
@@ -106,7 +157,11 @@ test("introduced or replaced unknown models still reject, without writing any se
 		assert.deepEqual(readSettingsRecord(), before);
 	}
 	writeSettingsRecord({ version: 1, models: { strong: initial.strong } });
-	assert.equal((await put({ strong: initial.strong, cheap: initial.strong })).status, 400, "a pin saved in one slot cannot authorize another slot");
+	assert.equal(
+		(await put({ strong: initial.strong, cheap: initial.strong })).status,
+		400,
+		"a pin saved in one slot cannot authorize another slot",
+	);
 	assert.equal((await put(initial)).status, 400, "missing slots cannot introduce disconnected models");
 });
 
@@ -134,7 +189,8 @@ test("unchanged model identity does not bypass body shape validation", async () 
 		{ ...initial, strong: { model: copilot, thinkingLevel: 7 } },
 		{ ...initial, strong: { thinkingLevel: "high" } },
 		{ ...initial, strong: { model: { provider: copilot.provider } } },
-	]) assert.equal((await put(body)).status, 400);
+	])
+		assert.equal((await put(body)).status, 400);
 	assert.deepEqual(readSettingsRecord()!.models, initial);
 });
 
@@ -154,12 +210,20 @@ test("retained selections remain unavailable at runtime, with no API-key fallbac
 	const key = process.env.COPILOT_GITHUB_TOKEN;
 	process.env.COPILOT_GITHUB_TOKEN = "fixture-must-not-be-used";
 	try {
-		const result = await engine.streamFn(engine.model, normalizeContext({ messages: [] }), { fetch: async () => { requests++; throw new Error("Must not dispatch"); } }).result();
+		const result = await engine
+			.streamFn(engine.model, normalizeContext({ messages: [] }), {
+				fetch: async () => {
+					requests++;
+					throw new Error("Must not dispatch");
+				},
+			})
+			.result();
 		assert.equal(result.stopReason, "error");
 		assert.match(result.errorMessage ?? "", /No API-key fallback was used/);
 		assert.equal(requests, 0);
 		assert.equal(leases, before);
 	} finally {
-		if (key === undefined) delete process.env.COPILOT_GITHUB_TOKEN; else process.env.COPILOT_GITHUB_TOKEN = key;
+		if (key === undefined) delete process.env.COPILOT_GITHUB_TOKEN;
+		else process.env.COPILOT_GITHUB_TOKEN = key;
 	}
 });

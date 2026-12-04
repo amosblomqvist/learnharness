@@ -2,14 +2,7 @@
 
 import { useId, useMemo } from "react";
 import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
-import {
-	PlanDiagram,
-	PlanLayoutProbe,
-	GRAPH_PAD,
-	latestTree,
-	usePlanLayout,
-	type PopupMessage,
-} from "@/components/plan-block";
+import { PlanDiagram, PlanLayoutProbe, GRAPH_PAD, latestTree, usePlanLayout, type PopupMessage } from "@/components/plan-block";
 import { useAppearance } from "@/components/settings/appearance";
 
 /**

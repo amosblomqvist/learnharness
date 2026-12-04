@@ -63,7 +63,16 @@ export * from "./prices.ts";
 export * from "./context-usage.ts";
 export type { ChatGPTStatus, ChatGPTControlBridge } from "./contracts/chatgpt.ts";
 export { NATIVE_SUBSCRIPTIONS } from "./contracts/subscriptions.ts";
-export type { NativeSubscriptionProviderId, NativeSubscriptionLogicalId, NativeSubscriptionStatus, NativeSubscriptionSnapshot, NativeSubscriptionScope, NativeSubscriptionControlBridge, SubscriptionInteraction, SubscriptionPrompt } from "./contracts/subscriptions.ts";
+export type {
+	NativeSubscriptionProviderId,
+	NativeSubscriptionLogicalId,
+	NativeSubscriptionStatus,
+	NativeSubscriptionSnapshot,
+	NativeSubscriptionScope,
+	NativeSubscriptionControlBridge,
+	SubscriptionInteraction,
+	SubscriptionPrompt,
+} from "./contracts/subscriptions.ts";
 export * from "./cost-summary.ts";
 export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
 export * from "./fuzzy.ts";
@@ -103,7 +112,14 @@ export * from "./session-markdown.ts";
 // thread lookup and the side model's lesson document. Pure, browser-safe.
 export * from "./side-chat.ts";
 export * from "./plugins.ts";
-export { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, communityListingReport, communitySource, type CommunityOffer, type CommunityReadme } from "./community-catalog.ts";
+export {
+	COMMUNITY_CREDIT_URL,
+	COMMUNITY_SECURITY_URL,
+	communityListingReport,
+	communitySource,
+	type CommunityOffer,
+	type CommunityReadme,
+} from "./community-catalog.ts";
 export * from "./plugin-questions.ts";
 export * from "./plugin-problems.ts";
 export * from "./plugin-view-context.ts";

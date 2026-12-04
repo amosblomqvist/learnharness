@@ -81,7 +81,9 @@ async function runScenario(
 		systemPrompt: "You are a tutor.",
 		messages: [{ role: "user", content: "hi", timestamp: 0 }],
 	});
-	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(model, context, { sessionId: "refusal-test-chat", ...options }));
+	const events = await collectEvents(
+		createClaudeCodeStreamFunction(runClaude)(model, context, { sessionId: "refusal-test-chat", ...options }),
+	);
 	return { events, calls };
 }
 
@@ -102,7 +104,10 @@ async function waitForRemoval(path: string): Promise<void> {
 
 async function assertCleanedUp(call: RunCall): Promise<void> {
 	if (call.child.exitCode === null && call.child.signalCode === null) {
-		await assert.doesNotReject(once(call.child, "exit", { signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS) }), "claude CLI process was not killed");
+		await assert.doesNotReject(
+			once(call.child, "exit", { signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS) }),
+			"claude CLI process was not killed",
+		);
 	}
 	await waitForRemoval(call.cwd);
 	await waitForRemoval(dirname(getFlagValue(call.args, "--system-prompt-file")));
@@ -110,11 +115,16 @@ async function assertCleanedUp(call: RunCall): Promise<void> {
 
 test("parseCliLine extracts trimmed stopDetails from message_delta delta.stop_details", () => {
 	assert.deepEqual(
-		parseCliLine(streamEvent({
-			type: "message_delta",
-			delta: { stop_reason: "refusal", stop_details: { type: "refusal", category: "  cyber  ", explanation: " Cannot assist with exploits. \n" } },
-			usage: { output_tokens: 4 },
-		})),
+		parseCliLine(
+			streamEvent({
+				type: "message_delta",
+				delta: {
+					stop_reason: "refusal",
+					stop_details: { type: "refusal", category: "  cyber  ", explanation: " Cannot assist with exploits. \n" },
+				},
+				usage: { output_tokens: 4 },
+			}),
+		),
 		{
 			type: "messageDelta",
 			stopReason: "refusal",
@@ -124,11 +134,13 @@ test("parseCliLine extracts trimmed stopDetails from message_delta delta.stop_de
 	);
 
 	assert.deepEqual(
-		parseCliLine(streamEvent({
-			type: "message_delta",
-			delta: { stop_reason: "refusal", stop_details: { category: "   ", explanation: "  Policy block  " } },
-			usage: {},
-		})),
+		parseCliLine(
+			streamEvent({
+				type: "message_delta",
+				delta: { stop_reason: "refusal", stop_details: { category: "   ", explanation: "  Policy block  " } },
+				usage: {},
+			}),
+		),
 		{
 			type: "messageDelta",
 			stopReason: "refusal",
@@ -138,11 +150,13 @@ test("parseCliLine extracts trimmed stopDetails from message_delta delta.stop_de
 	);
 
 	assert.deepEqual(
-		parseCliLine(streamEvent({
-			type: "message_delta",
-			delta: { stop_reason: "refusal", stop_details: { category: "  ", explanation: null } },
-			usage: {},
-		})),
+		parseCliLine(
+			streamEvent({
+				type: "message_delta",
+				delta: { stop_reason: "refusal", stop_details: { category: "  ", explanation: null } },
+				usage: {},
+			}),
+		),
 		{
 			type: "messageDelta",
 			stopReason: "refusal",
@@ -153,14 +167,16 @@ test("parseCliLine extracts trimmed stopDetails from message_delta delta.stop_de
 
 test("parseCliLine handles assistant refusal lines without line.error while preserving assistantError", () => {
 	assert.deepEqual(
-		parseCliLine(JSON.stringify({
-			type: "assistant",
-			message: {
-				stop_reason: "refusal",
-				stop_details: { type: "refusal", category: " bio ", explanation: " Restricted topic " },
-				content: [],
-			},
-		})),
+		parseCliLine(
+			JSON.stringify({
+				type: "assistant",
+				message: {
+					stop_reason: "refusal",
+					stop_details: { type: "refusal", category: " bio ", explanation: " Restricted topic " },
+					content: [],
+				},
+			}),
+		),
 		{
 			type: "assistantRefusal",
 			stopDetails: { category: "bio", explanation: "Restricted topic" },
@@ -168,28 +184,32 @@ test("parseCliLine handles assistant refusal lines without line.error while pres
 	);
 
 	assert.deepEqual(
-		parseCliLine(JSON.stringify({
-			type: "assistant",
-			error: null,
-			message: {
-				stop_reason: "refusal",
-				stop_details: null,
-				content: [],
-			},
-		})),
+		parseCliLine(
+			JSON.stringify({
+				type: "assistant",
+				error: null,
+				message: {
+					stop_reason: "refusal",
+					stop_details: null,
+					content: [],
+				},
+			}),
+		),
 		{ type: "assistantRefusal" },
 	);
 
 	assert.deepEqual(
-		parseCliLine(JSON.stringify({
-			type: "assistant",
-			error: "rate_limit",
-			message: {
-				stop_reason: "refusal",
-				stop_details: { category: "cyber", explanation: "Ignored when error string is present" },
-				content: [{ type: "text", text: "Rate limited" }],
-			},
-		})),
+		parseCliLine(
+			JSON.stringify({
+				type: "assistant",
+				error: "rate_limit",
+				message: {
+					stop_reason: "refusal",
+					stop_details: { category: "cyber", explanation: "Ignored when error string is present" },
+					content: [{ type: "text", text: "Rate limited" }],
+				},
+			}),
+		),
 		{ type: "assistantError", error: "rate_limit", text: "Rate limited" },
 	);
 });
@@ -282,12 +302,19 @@ test("assistant refusal before the final stream delta retains refusal details an
 		streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Partial answer" } }),
 		JSON.stringify({ type: "assistant", message: { stop_reason: "refusal", stop_details: { category: "policy" }, content: [] } }),
 		streamEvent({ type: "content_block_stop", index: 0 }),
-		streamEvent({ type: "message_delta", delta: { stop_reason: "refusal", stop_details: { explanation: "Request declined." } }, usage: { output_tokens: 9 } }),
+		streamEvent({
+			type: "message_delta",
+			delta: { stop_reason: "refusal", stop_details: { explanation: "Request declined." } },
+			usage: { output_tokens: 9 },
+		}),
 		streamEvent({ type: "message_stop" }),
 		HOLD,
 	]);
 
-	assert.deepEqual(events.map(event => event.type), ["start", "text_start", "text_delta", "text_end", "error"]);
+	assert.deepEqual(
+		events.map((event) => event.type),
+		["start", "text_start", "text_delta", "text_end", "error"],
+	);
 	assert.equal(getErrorMessage(events), "The model refused to complete the request (policy): Request declined.");
 	const last = events.at(-1);
 	assert.ok(last?.type === "error");

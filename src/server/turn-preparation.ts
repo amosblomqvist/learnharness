@@ -77,8 +77,11 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 					const source = reader;
 					reader = undefined;
 					if (source) {
-						try { await source.cancel(reason); }
-						finally { source.releaseLock(); }
+						try {
+							await source.cancel(reason);
+						} finally {
+							source.releaseLock();
+						}
 					}
 				},
 			});

@@ -27,11 +27,25 @@ const { resolveSourcePath } = await import("../src/agent/tools/fs-shared.ts");
 const { GET } = await import("../app/api/settings/route.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const stored = async (value: unknown) => fs.writeFile(SETTINGS_FILE, JSON.stringify(value));
-const put = (section: string, value: unknown) => PUT(new Request(`http://localhost/api/settings/${section}`, { method: "PUT", body: JSON.stringify(value), headers: { "Content-Type": "application/json" } }), { params: Promise.resolve({ section }) });
-beforeEach(async () => { await fs.rm(SETTINGS_FILE, { recursive: true, force: true }); setFileAccessPolicy(fileAccessPolicy); });
+const put = (section: string, value: unknown) =>
+	PUT(
+		new Request(`http://localhost/api/settings/${section}`, {
+			method: "PUT",
+			body: JSON.stringify(value),
+			headers: { "Content-Type": "application/json" },
+		}),
+		{ params: Promise.resolve({ section }) },
+	);
+beforeEach(async () => {
+	await fs.rm(SETTINGS_FILE, { recursive: true, force: true });
+	setFileAccessPolicy(fileAccessPolicy);
+});
 after(async () => {
 	setFileAccessPolicy(() => ({ restricted: false, folders: [] }));
-	for (const [key, value] of Object.entries(prior)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+	for (const [key, value] of Object.entries(prior)) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
 	await fs.rm(root, { recursive: true, force: true });
 });
 const blocked = /File-access configuration.*blocked/;
@@ -42,8 +56,11 @@ describe("strict persisted file-access policy", () => {
 		assert.equal(fileAccessConfigurationError(), null);
 		assert.equal(resolveSourcePath(path.join(b, "notes.md")), path.join(b, "notes.md"));
 		await fs.rmdir(data);
-		try { assert.equal(readFileAccessSettings().ok, true); }
-		finally { await fs.mkdir(data); }
+		try {
+			assert.equal(readFileAccessSettings().ok, true);
+		} finally {
+			await fs.mkdir(data);
+		}
 	});
 	it("valid existing preferences with no policy default OFF; a legacy list alone does not turn it ON", async () => {
 		await stored({ version: 1, agent: { tools: { pdf: false } } });
@@ -63,7 +80,16 @@ describe("strict persisted file-access policy", () => {
 		assert.equal(resolveSourcePath("Study/notes.md"), path.join(a, "notes.md"));
 	});
 	it("malformed records and policies fail CLOSED with a safe actionable diagnostic", async () => {
-		for (const value of [null, [], 5, { agent: null }, { agent: [] }, { agent: { fileAccess: null } }, { agent: { fileAccess: { restricted: "yes", folders: [a] } } }, { agent: { fileAccess: { folders: [a, "relative"] } } }]) {
+		for (const value of [
+			null,
+			[],
+			5,
+			{ agent: null },
+			{ agent: [] },
+			{ agent: { fileAccess: null } },
+			{ agent: { fileAccess: { restricted: "yes", folders: [a] } } },
+			{ agent: { fileAccess: { folders: [a, "relative"] } } },
+		]) {
 			await stored(value);
 			assert.equal(readFileAccessSettings().ok, false);
 			assert.throws(() => resolveSourcePath(path.join(a, "notes.md")), blocked);
@@ -95,8 +121,12 @@ describe("strict persisted file-access policy", () => {
 		await fs.unlink(SETTINGS_FILE);
 		await fs.rmdir(data);
 		await fs.symlink(path.join(root, "missing-data"), data, process.platform === "win32" ? "junction" : "dir");
-		try { assert.equal(readFileAccessSettings().ok, false); }
-		finally { await fs.unlink(data); await fs.mkdir(data); }
+		try {
+			assert.equal(readFileAccessSettings().ok, false);
+		} finally {
+			await fs.unlink(data);
+			await fs.mkdir(data);
+		}
 	});
 });
 
@@ -114,7 +144,12 @@ describe("settings HTTP and safe repair", () => {
 	it("invalid writes return 400 without altering a valid restricted record", async () => {
 		await stored({ version: 1, agent: { fileAccess: { restricted: true, folders: [a] } } });
 		const before = await fs.readFile(SETTINGS_FILE, "utf8");
-		for (const fileAccess of [{ restricted: "true", folders: [b] }, { restricted: true, folders: ["relative"] }, { restricted: false, folders: [a, 2] }, []]) {
+		for (const fileAccess of [
+			{ restricted: "true", folders: [b] },
+			{ restricted: true, folders: ["relative"] },
+			{ restricted: false, folders: [a, 2] },
+			[],
+		]) {
 			assert.equal((await put("agent", { fileAccess })).status, 400);
 			assert.equal(await fs.readFile(SETTINGS_FILE, "utf8"), before);
 		}

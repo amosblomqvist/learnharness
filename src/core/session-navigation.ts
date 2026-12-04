@@ -10,9 +10,7 @@ export function messageAnchorId(messageId: string): string {
 export function messageIdFromHash(hash: string): string | null {
 	try {
 		const anchor = decodeURIComponent(hash.replace(/^#/, ""));
-		return anchor.startsWith("message-") && anchor.length > "message-".length
-			? anchor.slice("message-".length)
-			: null;
+		return anchor.startsWith("message-") && anchor.length > "message-".length ? anchor.slice("message-".length) : null;
 	} catch {
 		return null;
 	}

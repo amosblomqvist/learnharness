@@ -171,7 +171,6 @@ describe("isImpNodeId (the pure-geometry law, rendering arc 2026-09-30)", () => 
 	});
 });
 
-
 describe("pickNearest (distance-check picking)", () => {
 	const nodes = [
 		{ id: "a", x: 10, y: 10 },
@@ -231,10 +230,14 @@ describe("sanitizeRegionTuning (dev number inputs)", () => {
 describe("boxBlurRound (premultiplied region blur)", () => {
 	test("spreads a single opaque px into its neighborhood and conserves sum", () => {
 		// 5x5 RGBA, one white opaque pixel at (2,2)
-		const w = 5, h = 5;
+		const w = 5,
+			h = 5;
 		const a = new Float32Array(w * h * 4);
 		const center = (2 * w + 2) * 4;
-		a[center] = 255; a[center + 1] = 255; a[center + 2] = 255; a[center + 3] = 255;
+		a[center] = 255;
+		a[center + 1] = 255;
+		a[center + 2] = 255;
+		a[center + 3] = 255;
 		const tmp = new Float32Array(a.length);
 		const b = new Float32Array(a.length);
 		boxBlurRound(a, tmp, b, w, h, 1);
@@ -244,7 +247,7 @@ describe("boxBlurRound (premultiplied region blur)", () => {
 		assert.ok(Math.abs(sumA - 255) < 1e-3, `alpha sum ${sumA}`);
 		// The center dimmed, the 8 neighbors picked some up.
 		assert.ok(b[center + 3]! < 255 && b[center + 3]! > 0);
-		const up = ((1 * w) + 2) * 4 + 3;
+		const up = (1 * w + 2) * 4 + 3;
 		assert.ok(b[up]! > 0, "neighbor got alpha");
 		// Far corner (4,4) untouched.
 		assert.equal(b[(4 * 5 + 4) * 4 + 3], 0);
@@ -285,8 +288,6 @@ describe("sanitizePhysicsTuning (physics controls)", () => {
 	});
 });
 
-
-
 describe("wrapRegionLabel (wave 7: session names / file paths)", () => {
 	// A fake measure: chars are 5px wide, spaces 4px — enough to drive
 	// wrap decisions deterministically.
@@ -300,12 +301,7 @@ describe("wrapRegionLabel (wave 7: session names / file paths)", () => {
 	it("wraps words, no cap hit", () => {
 		// W=20 at 5px/char = 3 chars a line: every word lands alone, four
 		// lines, cap 4 never reached, no ellipsis.
-		assert.deepEqual(wrapRegionLabel("aaa bbb ccc ddd", W, 4, measure), [
-			"aaa",
-			"bbb",
-			"ccc",
-			"ddd",
-		]);
+		assert.deepEqual(wrapRegionLabel("aaa bbb ccc ddd", W, 4, measure), ["aaa", "bbb", "ccc", "ddd"]);
 	});
 
 	it("caps at maxLines with an ellipsis on the last line", () => {
@@ -353,7 +349,6 @@ describe("wrapRegionLabel (wave 7: session names / file paths)", () => {
 	});
 });
 
-
 describe("applyClusterLabels (the label-only rename channel)", () => {
 	const measure = (s: string) => s.length * 5;
 	const W = 220;
@@ -377,10 +372,7 @@ describe("applyClusterLabels (the label-only rename channel)", () => {
 		// 5px/char and W=220: a 45-char title just overflows one line
 		// ("...for the" is 40 chars, appending " graph" reads 46).
 		const longTitle = "A much longer new session title for the graph";
-		const changed = applyClusterLabels(
-			f.clusters, f.regionMeta, new Map([["chat_a", longTitle]]),
-			W, MAXL, measure,
-		);
+		const changed = applyClusterLabels(f.clusters, f.regionMeta, new Map([["chat_a", longTitle]]), W, MAXL, measure);
 		assert.equal(changed, true);
 		assert.equal(f.clusters[0]!.label, longTitle);
 		assert.deepEqual(f.regionMeta[0]!.lines, ["A much longer new session title for the", "graph"]);
@@ -392,10 +384,7 @@ describe("applyClusterLabels (the label-only rename channel)", () => {
 
 	it("hull silence: a null-label cluster never gains a label", () => {
 		const f = fixture();
-		const changed = applyClusterLabels(
-			f.clusters, f.regionMeta, new Map([["chat_b", "Resurrected?"]]),
-			W, MAXL, measure,
-		);
+		const changed = applyClusterLabels(f.clusters, f.regionMeta, new Map([["chat_b", "Resurrected?"]]), W, MAXL, measure);
 		assert.equal(changed, false);
 		assert.equal(f.clusters[1]!.label, null);
 		assert.equal(f.regionMeta[1]!.lines, null);
@@ -403,19 +392,13 @@ describe("applyClusterLabels (the label-only rename channel)", () => {
 
 	it("a label already matching is a no-op (no redraw)", () => {
 		const f = fixture();
-		const changed = applyClusterLabels(
-			f.clusters, f.regionMeta, new Map([["seedplan", "Orbital mechanics"]]),
-			W, MAXL, measure,
-		);
+		const changed = applyClusterLabels(f.clusters, f.regionMeta, new Map([["seedplan", "Orbital mechanics"]]), W, MAXL, measure);
 		assert.equal(changed, false);
 	});
 
 	it("an explicit null clears a labeled cluster's lines", () => {
 		const f = fixture();
-		const changed = applyClusterLabels(
-			f.clusters, f.regionMeta, new Map([["chat_a", null]]),
-			W, MAXL, measure,
-		);
+		const changed = applyClusterLabels(f.clusters, f.regionMeta, new Map([["chat_a", null]]), W, MAXL, measure);
 		assert.equal(changed, true);
 		assert.equal(f.clusters[0]!.label, null);
 		assert.equal(f.regionMeta[0]!.lines, null);
@@ -423,10 +406,7 @@ describe("applyClusterLabels (the label-only rename channel)", () => {
 
 	it("unknown ids in the map change nothing", () => {
 		const f = fixture();
-		const changed = applyClusterLabels(
-			f.clusters, f.regionMeta, new Map([["chat_ghost", "Nope"]]),
-			W, MAXL, measure,
-		);
+		const changed = applyClusterLabels(f.clusters, f.regionMeta, new Map([["chat_ghost", "Nope"]]), W, MAXL, measure);
 		assert.equal(changed, false);
 	});
 });

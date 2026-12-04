@@ -190,12 +190,7 @@ const REGION_LABEL_LINE_HEIGHT = 1.3;
  *  node-label discipline), capped at maxLines. Overflow folds into the
  *  last line, ellipsized to fit. measure is the canvas measureText (or a
  *  fake in tests) — pure otherwise. */
-export function wrapRegionLabel(
-	text: string,
-	maxWidth: number,
-	maxLines: number,
-	measure: (s: string) => number,
-): string[] {
+export function wrapRegionLabel(text: string, maxWidth: number, maxLines: number, measure: (s: string) => number): string[] {
 	if (maxLines < 1) return [text];
 	if (measure(text) <= maxWidth) return [text];
 	const lines: string[] = [];
@@ -288,9 +283,7 @@ export function applyClusterLabels(
 		if (rm.label == null) continue;
 		const label = labels.get(rm.id) ?? null;
 		rm.label = label;
-		rm.lines = label
-			? wrapRegionLabel(label, maxWidth, maxLines, measure)
-			: null;
+		rm.lines = label ? wrapRegionLabel(label, maxWidth, maxLines, measure) : null;
 	}
 	return true;
 }
@@ -335,20 +328,11 @@ const COMMIT_DEBOUNCE_MS = 250; // settle → ledger PUT delay (new drags cancel
  *  offset polygons re-rasterized at DPR 2 (the old GPU coil-whine). */
 const REGION_EVERY = 3; // live-sim frames: rebuild every Nth, blit the rest
 
-
-
 /** One horizontal+vertical box-blur round over PREMULTIPLIED RGBA
  *  (Float32, stride 4, length w*h*4). Premultiplying first is what keeps
  *  the blur halo-free: blurring non-premultiplied RGB over varying alpha
  *  bleeds solid color into transparent space. Pure: DOM-free, tested. */
-export function boxBlurRound(
-	src: Float32Array,
-	tmp: Float32Array,
-	dst: Float32Array,
-	w: number,
-	h: number,
-	radius: number,
-): void {
+export function boxBlurRound(src: Float32Array, tmp: Float32Array, dst: Float32Array, w: number, h: number, radius: number): void {
 	if (radius <= 0) {
 		dst.set(src);
 		return;
@@ -357,7 +341,10 @@ export function boxBlurRound(
 	// Horizontal: src → tmp (clamped window, running sum).
 	for (let y = 0; y < h; y++) {
 		const row = y * w * 4;
-		let sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
+		let sum0 = 0,
+			sum1 = 0,
+			sum2 = 0,
+			sum3 = 0;
 		for (let x = -radius; x <= radius; x++) {
 			const i = row + Math.min(Math.max(x, 0), w - 1) * 4;
 			sum0 += src[i]!;
@@ -382,7 +369,10 @@ export function boxBlurRound(
 	// Vertical: tmp → dst.
 	for (let x = 0; x < w; x++) {
 		const col = x * 4;
-		let sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
+		let sum0 = 0,
+			sum1 = 0,
+			sum2 = 0,
+			sum3 = 0;
 		for (let y = -radius; y <= radius; y++) {
 			const i = col + Math.min(Math.max(y, 0), h - 1) * w * 4;
 			sum0 += tmp[i]!;
@@ -434,11 +424,7 @@ export function zoomRatioOf(kFit: number, k: number): number {
  * (see there). Cluster labels use `1 - this` over the same span — the
  * two cross-fade and never coexist at full opacity.
  */
-export function labelAlpha(
-	ratio: number,
-	labelZoom: number,
-	span = labelZoom * LABELS_FADE_RATIO,
-): number {
+export function labelAlpha(ratio: number, labelZoom: number, span = labelZoom * LABELS_FADE_RATIO): number {
 	return clamp01(1 - (ratio - labelZoom) / span);
 }
 
@@ -469,13 +455,7 @@ export interface ArrowGeom {
 	right: Pt;
 }
 
-export function arrowGeometry(
-	a: Pt,
-	b: Pt,
-	fromRadius: number,
-	toRadius: number,
-	headLength: number,
-): ArrowGeom | null {
+export function arrowGeometry(a: Pt, b: Pt, fromRadius: number, toRadius: number, headLength: number): ArrowGeom | null {
 	const dx = b.x - a.x;
 	const dy = b.y - a.y;
 	const len = Math.hypot(dx, dy);
@@ -494,15 +474,9 @@ export function arrowGeometry(
 	};
 }
 
-
 /** Nearest node within maxDist of a screen point (linear scan — µs at
  *  our scale; a spatial grid only earns its keep past ~10k nodes). */
-export function pickNearest<T extends { id: string; x: number; y: number }>(
-	nodes: T[],
-	px: number,
-	py: number,
-	maxDist: number,
-): T | null {
+export function pickNearest<T extends { id: string; x: number; y: number }>(nodes: T[], px: number, py: number, maxDist: number): T | null {
 	let best: T | null = null;
 	let bestD = maxDist * maxDist; // compare squared distances
 	for (const n of nodes) {
@@ -564,14 +538,7 @@ interface WorldSizes {
  *  identical geometry at rest and on hover, so hover only changes the
  *  color, nothing jumps. Lines are wrapped once per geometry build, never
  *  per frame. */
-function drawNameLines(
-	context: CanvasRenderingContext2D,
-	x: number,
-	y: number,
-	lines: string[],
-	world: WorldSizes,
-	color: string,
-): void {
+function drawNameLines(context: CanvasRenderingContext2D, x: number, y: number, lines: string[], world: WorldSizes, color: string): void {
 	context.fillStyle = color;
 	context.textAlign = "center";
 	context.textBaseline = "top";
@@ -726,15 +693,16 @@ export class GraphCanvasRenderer {
 		// the ResizeObserver nor setData re-fits over it.
 		if (
 			initialCamera &&
-			typeof initialCamera.k === "number" && Number.isFinite(initialCamera.k) && initialCamera.k > 0 &&
-			typeof initialCamera.x === "number" && Number.isFinite(initialCamera.x) &&
-			typeof initialCamera.y === "number" && Number.isFinite(initialCamera.y)
+			typeof initialCamera.k === "number" &&
+			Number.isFinite(initialCamera.k) &&
+			initialCamera.k > 0 &&
+			typeof initialCamera.x === "number" &&
+			Number.isFinite(initialCamera.x) &&
+			typeof initialCamera.y === "number" &&
+			Number.isFinite(initialCamera.y)
 		) {
 			this.hasFit = true;
-			select(canvas).call(
-				this.zoomBehavior.transform,
-				zoomIdentity.translate(initialCamera.x, initialCamera.y).scale(initialCamera.k),
-			);
+			select(canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(initialCamera.x, initialCamera.y).scale(initialCamera.k));
 		}
 
 		this.resizeObserver = new ResizeObserver(() => {
@@ -900,10 +868,7 @@ export class GraphCanvasRenderer {
 		const t = fitTransform(this.worldBBox, w, h, 40);
 		this.kFit = t.k;
 		this.hasFit = true;
-		select(this.canvas).call(
-			this.zoomBehavior.transform,
-			zoomIdentity.translate(t.x, t.y).scale(t.k),
-		);
+		select(this.canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(t.x, t.y).scale(t.k));
 	}
 
 	/** Refresh the label-gate's "1×" reference from the current bbox +
@@ -955,9 +920,7 @@ export class GraphCanvasRenderer {
 		if (this.dragId) {
 			const n = this.simById.get(this.dragId);
 			if (n) {
-				const moved =
-					this.dragOrigin !== null &&
-					Math.hypot(pos.x - this.dragOrigin.x, pos.y - this.dragOrigin.y) > CLICK_SLOP;
+				const moved = this.dragOrigin !== null && Math.hypot(pos.x - this.dragOrigin.x, pos.y - this.dragOrigin.y) > CLICK_SLOP;
 				if (moved) {
 					// First real movement: reheat and glue the node to the cursor.
 					if (this.commitTimer) {
@@ -1213,10 +1176,7 @@ export class GraphCanvasRenderer {
 		if (done) this.zoomTarget = null;
 		// Applied through d3-zoom so constraints + the zoom event (markDirty,
 		// onCameraMove) fire exactly as with any other camera change.
-		select(this.canvas).call(
-			this.zoomBehavior.transform,
-			zoomIdentity.translate(x, y).scale(k),
-		);
+		select(this.canvas).call(this.zoomBehavior.transform, zoomIdentity.translate(x, y).scale(k));
 		return !done;
 	}
 
@@ -1343,8 +1303,7 @@ export class GraphCanvasRenderer {
 			chargeStrength: t.chargeStrength,
 			linkStrength: t.linkStrength,
 			linkDistance: t.linkDistance,
-			clusterPull:
-				data.clusters.length > 0 ? { clusters: data.clusters, strength: t.clusterPull } : undefined,
+			clusterPull: data.clusters.length > 0 ? { clusters: data.clusters, strength: t.clusterPull } : undefined,
 			depthAnchor:
 				t.depthMode === "off"
 					? undefined
@@ -1389,7 +1348,10 @@ export class GraphCanvasRenderer {
 
 		// World rect over VISIBLE cluster members (regions cover members
 		// and their intra-cluster edges — nothing else).
-		let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+		let minX = Infinity,
+			minY = Infinity,
+			maxX = -Infinity,
+			maxY = -Infinity;
 		for (const c of data.clusters) {
 			for (const id of c.members) {
 				if (!isVisible(id)) continue;
@@ -1640,10 +1602,7 @@ export class GraphCanvasRenderer {
 		this.frameCount++;
 		// Regions: rebuild on stale geometry at rest; during the live sim,
 		// every REGION_EVERY-th frame (others blit the last bitmap).
-		if (
-			this.regionBuiltVersion !== this.geoVersion &&
-			(!this.simActive || this.frameCount % REGION_EVERY === 0)
-		) {
+		if (this.regionBuiltVersion !== this.geoVersion && (!this.simActive || this.frameCount % REGION_EVERY === 0)) {
 			this.buildRegions();
 			this.regionBuiltVersion = this.geoVersion;
 		}
@@ -1707,9 +1666,10 @@ export class GraphCanvasRenderer {
 		// else. Shows even when labels are zoomed out (hover is its own
 		// affordance, not a label).
 		if (this.hoverNode && this.hoverFade > 0.02) {
-			const n = this.visible && !this.visible.has(this.hoverNode.id)
-				? null // filtered out by search — no glow on hidden nodes
-				: this.hoverNode;
+			const n =
+				this.visible && !this.visible.has(this.hoverNode.id)
+					? null // filtered out by search — no glow on hidden nodes
+					: this.hoverNode;
 			if (n) {
 				const glow = ctx.createRadialGradient(n.x, n.y, nodeR, n.x, n.y, glowOuter);
 				glow.addColorStop(0, rgbaFromHex(data.colors.node, GLOW_ALPHA * this.hoverFade));

@@ -4,7 +4,13 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { getGraph, graphSessionIndex, graphSessionPropositions } from "../../core/graph.ts";
 import type { ChatStore, GraphStore } from "../../core/ports.ts";
-import { createPropositionCandidateSearch, propositionCandidateBatch, type CandidateBatch, type CandidateProposition, type CandidateRequest } from "../../core/proposition-candidates.ts";
+import {
+	createPropositionCandidateSearch,
+	propositionCandidateBatch,
+	type CandidateBatch,
+	type CandidateProposition,
+	type CandidateRequest,
+} from "../../core/proposition-candidates.ts";
 
 /**
  * THE PROBER'S GRAPH TOOLS (wave 7, owner-locked 2026-09-23): context
@@ -54,9 +60,10 @@ export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentToo
 			execute: serverExecute("list_sessions", listSessionsInput, async (): Promise<string> => {
 				const sessions = graphSessionIndex(deps);
 				if (sessions.length === 0) return "The knowledge graph is empty — no session has contributed propositions yet.";
-				const lines = sessions.map((s, i) =>
-					`${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}, ` +
-					`born ${s.createdAt ?? "unknown date"}${s.updatedAt ? `, last active ${s.updatedAt}` : ""}) — id: ${s.id}`,
+				const lines = sessions.map(
+					(s, i) =>
+						`${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}, ` +
+						`born ${s.createdAt ?? "unknown date"}${s.updatedAt ? `, last active ${s.updatedAt}` : ""}) — id: ${s.id}`,
 				);
 				return `${sessions.length} session(s) in the knowledge graph, most recent first:\n${lines.join("\n")}`;
 			}),
@@ -115,29 +122,54 @@ interface CandidateLookup {
  * audit's immutable queries. A new search cannot accidentally inherit an old
  * offset. Tokens are opaque, per-audit and stable when a request is repeated;
  * none of this suppresses previously returned records. */
-export function prepareAuditorReview(ctx: GraphToolContext, propositions: readonly CandidateProposition[] = []): {
+export function prepareAuditorReview(
+	ctx: GraphToolContext,
+	propositions: readonly CandidateProposition[] = [],
+): {
 	initialCandidates: AuditorCandidateBatch;
 	tools: Record<string, AgentTool<any>>;
 } {
 	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };
-	const findInput = Type.Object({
-		propositions: Type.Array(Type.Object({
-			id: Type.String({ minLength: 1, description: "An id from the proposed findings. Its name, statement and aliases are searched automatically." }),
-			hints: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
-				description: "Optional alternative words or phrases to add to the search. Plain text, not glob patterns.",
-			})),
-			cursor: Type.Optional(Type.String({ minLength: 1, description: "Continue a previous query with its nextCursor. Do not supply hints with a cursor; its query is already fixed. Omit cursor to start a new search at its first page." })),
-		}, { additionalProperties: false }), { minItems: 1, description: "Look up only findings needing a specific additional search. Include each id once." }),
-	}, { additionalProperties: false });
+	const findInput = Type.Object(
+		{
+			propositions: Type.Array(
+				Type.Object(
+					{
+						id: Type.String({
+							minLength: 1,
+							description: "An id from the proposed findings. Its name, statement and aliases are searched automatically.",
+						}),
+						hints: Type.Optional(
+							Type.Array(Type.String({ minLength: 1 }), {
+								description: "Optional alternative words or phrases to add to the search. Plain text, not glob patterns.",
+							}),
+						),
+						cursor: Type.Optional(
+							Type.String({
+								minLength: 1,
+								description:
+									"Continue a previous query with its nextCursor. Do not supply hints with a cursor; its query is already fixed. Omit cursor to start a new search at its first page.",
+							}),
+						),
+					},
+					{ additionalProperties: false },
+				),
+				{ minItems: 1, description: "Look up only findings needing a specific additional search. Include each id once." },
+			),
+		},
+		{ additionalProperties: false },
+	);
 	let search: ReturnType<typeof createPropositionCandidateSearch> | undefined;
 	const continuations = new Map<string, CandidateRequest>();
 	const tokens = new Map<string, string>();
 	function lookup(requests: readonly CandidateLookup[]): AuditorCandidateBatch {
 		const queries = requests.map((request): CandidateRequest => {
 			if (request.cursor === undefined) return { id: request.id, hints: request.hints ? [...request.hints] : undefined };
-			if (request.hints !== undefined) throw new Error("A continuation already fixes its query. Omit hints, or omit cursor to start a new search.");
+			if (request.hints !== undefined)
+				throw new Error("A continuation already fixes its query. Omit hints, or omit cursor to start a new search.");
 			const query = continuations.get(request.cursor);
-			if (!query || query.id !== request.id) throw new Error("Unknown cursor for this finding and audit. Start a fresh lookup without cursor.");
+			if (!query || query.id !== request.id)
+				throw new Error("Unknown cursor for this finding and audit. Start a fresh lookup without cursor.");
 			return query;
 		});
 		search ??= createPropositionCandidateSearch(getGraph(deps.graphStore).nodes);
@@ -182,7 +214,9 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 			execute: serverExecute("list_sessions", Type.Object({}), async (): Promise<string> => {
 				const sessions = graphSessionIndex(deps);
 				if (sessions.length === 0) return "The knowledge graph is empty — no session has contributed propositions yet.";
-				const lines = sessions.map((s, i) => `${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}) — id: ${s.id}`);
+				const lines = sessions.map(
+					(s, i) => `${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}) — id: ${s.id}`,
+				);
 				return `${sessions.length} session(s):\n${lines.join("\n")}`;
 			}),
 		},

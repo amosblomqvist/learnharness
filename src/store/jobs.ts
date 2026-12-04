@@ -38,7 +38,11 @@ function writeJob(record: JobRecord): void {
 	});
 	if (strict && process.platform !== "win32") {
 		const directory = fs.openSync(JOBS_DIR, "r");
-		try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
+		try {
+			fs.fsyncSync(directory);
+		} finally {
+			fs.closeSync(directory);
+		}
 	}
 }
 

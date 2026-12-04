@@ -9,27 +9,46 @@ import type { ModelCatalogResponse, TurnUsage } from "../src/core/index.ts";
 
 (globalThis as Record<string, unknown>).React = React;
 const dom = parseHTML("<html><body></body></html>");
-Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element,
-	HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true });
+Object.assign(globalThis, {
+	window: dom.window,
+	document: dom.document,
+	Element: dom.window.Element,
+	HTMLElement: dom.window.HTMLElement,
+	CustomEvent: dom.window.CustomEvent,
+	IS_REACT_ACT_ENVIRONMENT: true,
+});
 
 test("cache hit rate appears only inside expanded session stats, follows the session log, and needs no pricing", async () => {
 	const originalFetch = globalThis.fetch;
-	const catalog: ModelCatalogResponse = { models: [], providers: [], defaults: null,
-		slots: { strong: null, cheap: null, vision: null }, rolePins: {} as ModelCatalogResponse["rolePins"] };
+	const catalog: ModelCatalogResponse = {
+		models: [],
+		providers: [],
+		defaults: null,
+		slots: { strong: null, cheap: null, vision: null },
+		rolePins: {} as ModelCatalogResponse["rolePins"],
+	};
 	globalThis.fetch = async (input) => {
 		if (input === "/api/models") return Response.json(catalog);
 		if (input === "/api/settings") return Response.json({ settings: { models: {} } });
 		if (input === "/api/chats/fixture") return Response.json({ settings: {} });
 		throw new Error(`unexpected fixture request ${String(input)}`);
 	};
-	const host = document.createElement("div"); document.body.append(host);
+	const host = document.createElement("div");
+	document.body.append(host);
 	const root = createRoot(host);
 	const turn = (read: number | undefined, write: number | undefined = 0): TurnUsage => ({
-		id: "turn", messageId: "message", at: "2026-10-30T00:00:00Z", model: "unknown:unpriced",
-		steps: [{ inputTokens: 100, outputTokens: 100_000, cacheReadTokens: read,
-			cacheWriteTokens: write, reasoningTokens: 90_000 }],
+		id: "turn",
+		messageId: "message",
+		at: "2026-10-30T00:00:00Z",
+		model: "unknown:unpriced",
+		steps: [{ inputTokens: 100, outputTokens: 100_000, cacheReadTokens: read, cacheWriteTokens: write, reasoningTokens: 90_000 }],
 	});
-	const render = (turns: TurnUsage[]) => root.render(<InteractionLayersProvider><StatsBar chatId="fixture" turns={turns} contextTokens={42_000} /></InteractionLayersProvider>);
+	const render = (turns: TurnUsage[]) =>
+		root.render(
+			<InteractionLayersProvider>
+				<StatsBar chatId="fixture" turns={turns} contextTokens={42_000} />
+			</InteractionLayersProvider>,
+		);
 	const cacheRow = () => host.querySelector('[data-testid="stats-cache-hit-rate"]');
 	const summary = () => host.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!;
 	try {
@@ -62,6 +81,8 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 		assert.equal(cacheRow(), null);
 		assert.equal(summary().textContent, collapsedSummary);
 	} finally {
-		await act(async () => root.unmount()); host.remove(); globalThis.fetch = originalFetch;
+		await act(async () => root.unmount());
+		host.remove();
+		globalThis.fetch = originalFetch;
 	}
 });

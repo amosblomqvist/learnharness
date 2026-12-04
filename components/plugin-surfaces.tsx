@@ -6,7 +6,11 @@ import { useInteractionLayers } from "./interaction-layers";
 import { findSurfaceBoundary, registerSurfaceBoundary } from "./plugin-surface-targets";
 
 /** A re-entered (even hide-retained) view always receives a fresh target. */
-export function usePageSurfaceBoundary({ active, viewKey, bodyRef }: {
+export function usePageSurfaceBoundary({
+	active,
+	viewKey,
+	bodyRef,
+}: {
 	active: boolean;
 	viewKey: string;
 	bodyRef: RefObject<HTMLElement | null>;
@@ -51,13 +55,19 @@ export function SurfaceRegion({ target, children }: { target: PluginSurfaceTarge
 		const restore = (element: HTMLElement) => {
 			const original = retained.get(element);
 			if (!original) return;
-			for (const [name, value] of [["inert", original.inert], ["aria-hidden", original.hidden]] as const) {
-				if (value === null) element.removeAttribute(name); else element.setAttribute(name, value);
+			for (const [name, value] of [
+				["inert", original.inert],
+				["aria-hidden", original.hidden],
+			] as const) {
+				if (value === null) element.removeAttribute(name);
+				else element.setAttribute(name, value);
 			}
 			retained.delete(element);
 		};
 		const reconcile = () => {
-			const views = controller.getSnapshot().filter(layer => layer.kind === "view" && !!layer.rootRef.current && stack.contains(layer.rootRef.current));
+			const views = controller
+				.getSnapshot()
+				.filter((layer) => layer.kind === "view" && !!layer.rootRef.current && stack.contains(layer.rootRef.current));
 			const foreground = views.at(-1)?.rootRef.current;
 			const covered = new Set<HTMLElement>();
 			if (foreground) {
@@ -66,7 +76,8 @@ export function SurfaceRegion({ target, children }: { target: PluginSurfaceTarge
 			}
 			for (const element of retained.keys()) if (!covered.has(element)) restore(element);
 			for (const element of covered) {
-				if (!retained.has(element)) retained.set(element, { inert: element.getAttribute("inert"), hidden: element.getAttribute("aria-hidden") });
+				if (!retained.has(element))
+					retained.set(element, { inert: element.getAttribute("inert"), hidden: element.getAttribute("aria-hidden") });
 				element.setAttribute("inert", "");
 				element.setAttribute("aria-hidden", "true");
 			}
@@ -89,8 +100,10 @@ export function SurfaceRegion({ target, children }: { target: PluginSurfaceTarge
 			for (const element of retained.keys()) restore(element);
 		};
 	}, [target, stack, controller]);
-	return <div ref={setStack} data-session-surface-region="" className="pointer-events-none absolute inset-0">
-		{children}
-		<div data-session-surface-mounts="" style={{ display: "contents" }} />
-	</div>;
+	return (
+		<div ref={setStack} data-session-surface-region="" className="pointer-events-none absolute inset-0">
+			{children}
+			<div data-session-surface-mounts="" style={{ display: "contents" }} />
+		</div>
+	);
 }

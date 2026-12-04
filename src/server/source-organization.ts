@@ -4,33 +4,50 @@ import type { ChatStore, GraphStore, SourceOrganizationStore } from "../core/por
 import { getGraph } from "../core/graph.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
 import {
-	applyOrganizationAction, parseOrganizationAction, placeImportedSource, placementOf,
-	type SourceDirectory, type SourceEntry,
+	applyOrganizationAction,
+	parseOrganizationAction,
+	placeImportedSource,
+	placementOf,
+	type SourceDirectory,
+	type SourceEntry,
 } from "../core/source-organization.ts";
 
 export class SourceOrganizationInputError extends Error {}
 
-export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: GraphStore; sourceOrganizationStore: SourceOrganizationStore }) {
+export function createSourceDirectory(deps: {
+	chatStore: ChatStore;
+	graphStore: GraphStore;
+	sourceOrganizationStore: SourceOrganizationStore;
+}) {
 	const freshFolder = () => ({ id: `folder_${randomUUID()}`, createdAt: new Date().toISOString() });
 	function read(): SourceDirectory {
 		const organization = deps.sourceOrganizationStore.read();
 		const entries = new Map<string, SourceEntry>();
-		for (const c of deps.chatStore.listChats()) entries.set(c.id, { id: c.id, kind: "chat", chatKind: c.kind, label: c.title, createdAt: c.createdAt });
-		for (const s of deps.graphStore.readSources()) entries.set(s.id, {
-			id: s.id, kind: "notes", label: placementOf(organization, s.id)?.name ?? sourceFileLabel(s.filePath),
-			filePath: s.filePath, createdAt: s.importedAt,
-		});
+		for (const c of deps.chatStore.listChats())
+			entries.set(c.id, { id: c.id, kind: "chat", chatKind: c.kind, label: c.title, createdAt: c.createdAt });
+		for (const s of deps.graphStore.readSources())
+			entries.set(s.id, {
+				id: s.id,
+				kind: "notes",
+				label: placementOf(organization, s.id)?.name ?? sourceFileLabel(s.filePath),
+				filePath: s.filePath,
+				createdAt: s.importedAt,
+			});
 		// Preserve graph groups whose naming record is gone; do not resurrect a chat.
-		for (const node of getGraph(deps.graphStore).nodes) for (const p of node.provenance) {
-			if (!entries.has(p.chatId)) entries.set(p.chatId, { id: p.chatId, kind: "missing", label: null, createdAt: null });
-		}
+		for (const node of getGraph(deps.graphStore).nodes)
+			for (const p of node.provenance) {
+				if (!entries.has(p.chatId)) entries.set(p.chatId, { id: p.chatId, kind: "missing", label: null, createdAt: null });
+			}
 		return { organization, sources: [...entries.values()] };
 	}
 	function change(raw: unknown): SourceDirectory & { createdFolderId?: string } {
 		let action;
 		let createdFolderId: string | undefined;
-		try { action = parseOrganizationAction(raw); }
-		catch (error) { throw new SourceOrganizationInputError((error as Error).message); }
+		try {
+			action = parseOrganizationAction(raw);
+		} catch (error) {
+			throw new SourceOrganizationInputError((error as Error).message);
+		}
 		const directory = read();
 		if (action.action === "rename-source") {
 			const entry = directory.sources.find((s) => s.id === action.id);
@@ -44,8 +61,11 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 		} else {
 			let next;
 			const fresh = freshFolder();
-			try { next = applyOrganizationAction(directory.organization, action, new Set(directory.sources.map((s) => s.id)), fresh); }
-			catch (error) { throw new SourceOrganizationInputError((error as Error).message); }
+			try {
+				next = applyOrganizationAction(directory.organization, action, new Set(directory.sources.map((s) => s.id)), fresh);
+			} catch (error) {
+				throw new SourceOrganizationInputError((error as Error).message);
+			}
 			deps.sourceOrganizationStore.write(next);
 			if (action.action === "create-folder") createdFolderId = fresh.id;
 		}
@@ -93,7 +113,10 @@ export async function readOrganizationAction(request: Request): Promise<unknown>
 		}
 		const bytes = new Uint8Array(total);
 		let offset = 0;
-		for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+		for (const chunk of chunks) {
+			bytes.set(chunk, offset);
+			offset += chunk.byteLength;
+		}
 		return JSON.parse(new TextDecoder().decode(bytes));
 	} catch (error) {
 		if (error instanceof SourceOrganizationInputError) throw error;

@@ -18,7 +18,13 @@ const node = (id: string): GraphNode => ({
 	createdAt: "2026-09-13T00:00:00.000Z",
 	provenance: [],
 });
-const chain = (id: string, premises: string[], conclusion: string): GraphChain => ({ id, premises, conclusion, provenance: [], createdAt: "2026-09-13T00:00:00.000Z" });
+const chain = (id: string, premises: string[], conclusion: string): GraphChain => ({
+	id,
+	premises,
+	conclusion,
+	provenance: [],
+	createdAt: "2026-09-13T00:00:00.000Z",
+});
 /** incrementalLayout's link shape — the DERIVED untyped arrow. */
 const edge = (from: string, to: string): { from: string; to: string } => ({ from, to });
 
@@ -44,8 +50,7 @@ describe("incrementalLayout", () => {
 		const nodes = ["a", "b", "c", "d", "e"].map(node);
 		const edges = [edge("a", "b"), edge("b", "c"), edge("c", "d"), edge("d", "e"), edge("a", "e")];
 		const rest = incrementalLayout(nodes, edges, new Map());
-		const span =
-			Math.max(...[...rest.values()].map((p) => p.x)) - Math.min(...[...rest.values()].map((p) => p.x));
+		const span = Math.max(...[...rest.values()].map((p) => p.x)) - Math.min(...[...rest.values()].map((p) => p.x));
 		const again = incrementalLayout(nodes, edges, rest);
 		let maxShift = 0;
 		for (const [id, p] of rest) {
@@ -62,15 +67,10 @@ describe("incrementalLayout", () => {
 		const anchor = previous.get("b")!;
 		const dist = Math.hypot;
 		const nearby = ["d", "e"].map(node);
-		const next = incrementalLayout(
-			[...core, ...nearby],
-			[...coreEdges, edge("b", "d"), edge("d", "e")],
-			previous,
-		);
+		const next = incrementalLayout([...core, ...nearby], [...coreEdges, edge("b", "d"), edge("d", "e")], previous);
 		// The anchor keeps its neighborhood (bounded drift), and the new
 		// nodes landed near it rather than being flung elsewhere.
-		const coreSpanBefore =
-			Math.max(...[...previous.values()].map((p) => p.x)) - Math.min(...[...previous.values()].map((p) => p.x));
+		const coreSpanBefore = Math.max(...[...previous.values()].map((p) => p.x)) - Math.min(...[...previous.values()].map((p) => p.x));
 		assert.ok(
 			dist(next.get("b")!.x - anchor.x, next.get("b")!.y - anchor.y) < coreSpanBefore,
 			"anchored node b stays near its previous position",
@@ -84,20 +84,11 @@ describe("incrementalLayout", () => {
 
 	it("rim: an orphan ends up outside the anchored core", () => {
 		const core = ["a", "b", "c", "d", "e"].map(node);
-		const coreEdges = [
-			edge("a", "b"),
-			edge("b", "c"),
-			edge("c", "d"),
-			edge("d", "e"),
-			edge("a", "e"),
-			edge("b", "d"),
-		];
+		const coreEdges = [edge("a", "b"), edge("b", "c"), edge("c", "d"), edge("d", "e"), edge("a", "e"), edge("b", "d")];
 		const previous = incrementalLayout(core, coreEdges, new Map());
 		const next = incrementalLayout([...core, node("orphan")], coreEdges, previous);
 		const c = mean(previous, ["a", "b", "c", "d", "e"]);
-		const coreMax = Math.max(
-			...[...next.entries()].filter(([id]) => id !== "orphan").map(([, p]) => Math.hypot(p.x - c.x, p.y - c.y)),
-		);
+		const coreMax = Math.max(...[...next.entries()].filter(([id]) => id !== "orphan").map(([, p]) => Math.hypot(p.x - c.x, p.y - c.y)));
 		const orphanR = Math.hypot(next.get("orphan")!.x - c.x, next.get("orphan")!.y - c.y);
 		assert.ok(orphanR > coreMax, `orphan at r=${orphanR.toFixed(1)} should sit outside core max r=${coreMax.toFixed(1)}`);
 	});
@@ -110,14 +101,18 @@ describe("settleGraphLayout", () => {
 		const store = {
 			readNodes: () => lines.map((l) => ({ ...l })),
 			readChains: () => [chain("arg_ab", ["a"], "b"), chain("arg_bcd", ["b", "c"], "d")],
-			readPositions: () => ({} as Record<string, Position>),
+			readPositions: () => ({}) as Record<string, Position>,
 			writePositions: (p: Record<string, Position>) => void written.push(p),
 		};
 		settleGraphLayout(store);
 		assert.equal(written.length, 1);
 		// arg_ab is single-premise → collapsed to a direct arrow, NO imp
 		// node; arg_bcd is multi-premise → its imp node joins the layout.
-		assert.deepEqual(Object.keys(written[0]!).sort(), ["a", "arg_bcd", "b", "c", "d"], "positions for the unique nodes and ONLY the multi-premise chain's imp node");
+		assert.deepEqual(
+			Object.keys(written[0]!).sort(),
+			["a", "arg_bcd", "b", "c", "d"],
+			"positions for the unique nodes and ONLY the multi-premise chain's imp node",
+		);
 	});
 
 	it("does nothing on an empty graph", () => {
@@ -125,7 +120,7 @@ describe("settleGraphLayout", () => {
 		settleGraphLayout({
 			readNodes: () => [],
 			readChains: () => [],
-			readPositions: () => ({} as Record<string, Position>),
+			readPositions: () => ({}) as Record<string, Position>,
 			writePositions: (p) => void written.push(p),
 		});
 		assert.equal(written.length, 0);
@@ -133,7 +128,10 @@ describe("settleGraphLayout", () => {
 });
 describe("imp-link half distance (rendering arc, owner 2026-09-30)", () => {
 	const settle = (from: string, to: string, linkDistance: number) => {
-		const nodes = [{ id: from, x: 0, y: 0 }, { id: to, x: 500, y: 0 }];
+		const nodes = [
+			{ id: from, x: 0, y: 0 },
+			{ id: to, x: 500, y: 0 },
+		];
 		const sim = createGraphSimulation(nodes, [{ from, to }], {
 			linkDistance,
 			chargeStrength: 0, // springs only — the rest length IS the equilibrium
@@ -160,8 +158,7 @@ describe("imp-link half distance (rendering arc, owner 2026-09-30)", () => {
 describe("clusterPull (the centroid force)", () => {
 	it("compacts each cluster toward its OWN centroid; strength 0 = off", () => {
 		// Two loose chains, far apart, edges only WITHIN each chain.
-		const mk = (p: string, baseX: number) =>
-			Array.from({ length: 8 }, (_, i) => ({ id: `${p}${i}`, x: baseX + i * 40, y: i * 15 }));
+		const mk = (p: string, baseX: number) => Array.from({ length: 8 }, (_, i) => ({ id: `${p}${i}`, x: baseX + i * 40, y: i * 15 }));
 		const a = mk("a", -400);
 		const b = mk("b", 400);
 		const nodes = [...a, ...b];
@@ -226,15 +223,11 @@ describe("depths over the LOGICAL graph (physics arc, owner 2026-09-30)", () => 
 
 	it("VERTICAL mode: the central pole is horizontal-ONLY for everyone — orphans included (owner, 2026-09-30)", () => {
 		const mk = (id: string, x: number, y: number) => ({ id, x, y });
-		const sim = createGraphSimulation(
-			[mk("a", 0, 0), mk("b", 40, 0), mk("lonely", 500, 400)],
-			[{ from: "a", to: "b" }],
-			{
-				depthAnchor: { mode: "vertical", strength: 1, spacing: 60 },
-				gravity: { x: 0, y: 0, strength: 0.1 },
-				chargeStrength: 0,
-			},
-		);
+		const sim = createGraphSimulation([mk("a", 0, 0), mk("b", 40, 0), mk("lonely", 500, 400)], [{ from: "a", to: "b" }], {
+			depthAnchor: { mode: "vertical", strength: 1, spacing: 60 },
+			gravity: { x: 0, y: 0, strength: 0.1 },
+			chargeStrength: 0,
+		});
 		for (let i = 0; i < 400; i++) sim.tick();
 		const pos = new Map((sim.nodes() as unknown as { id: string; x: number; y: number }[]).map((n) => [n.id, n]));
 		// The orphan converges on x (the pole is still a pole)...
@@ -397,10 +390,7 @@ describe("depthAnchor force", () => {
 		const baseY = byId.get("base")!.y!;
 		const derivedY = byId.get("derived")!.y!;
 		assert.ok(baseY > derivedY, `base (${baseY.toFixed(0)}) should sit BELOW derived (${derivedY.toFixed(0)})`);
-		assert.ok(
-			baseY - derivedY > 60,
-			`level separation should be substantial (got ${(baseY - derivedY).toFixed(0)})`,
-		);
+		assert.ok(baseY - derivedY > 60, `level separation should be substantial (got ${(baseY - derivedY).toFixed(0)})`);
 	});
 
 	it("radial: inference depth becomes radius", () => {
@@ -425,7 +415,10 @@ describe("depthAnchor force", () => {
 		// Node "old" was previously placed at y=300 (off-level). With
 		// vertical anchoring a re-settle must move it to the baseline
 		// while preserving (roughly) its x arrangement.
-		const previous = new Map([["old", { x: 250, y: 300 }], ["peer", { x: 260, y: 290 }]]);
+		const previous = new Map([
+			["old", { x: 250, y: 300 }],
+			["peer", { x: 260, y: 290 }],
+		]);
 		const next = incrementalLayout(
 			[{ id: "old" }, { id: "peer" }, { id: "child" }],
 			[
@@ -465,7 +458,7 @@ describe("depthAnchor force", () => {
 		assert.ok(Math.abs(byId.get("base")!.y!) < 40, "structured base sits on the baseline");
 		assert.ok(byId.get("derived")!.y! < -60, "derived rises a level");
 		const loner = byId.get("loner")!;
-		assert.ok(Math.abs(loner.y! - (-80)) < 5, `the orphan's y is untouched (y=${loner.y!.toFixed(0)})`);
+		assert.ok(Math.abs(loner.y! - -80) < 5, `the orphan's y is untouched (y=${loner.y!.toFixed(0)})`);
 		assert.ok(Math.abs(loner.x!) < 60, `the orphan still converges on the pole horizontally (x=${loner.x!.toFixed(0)})`);
 	});
 

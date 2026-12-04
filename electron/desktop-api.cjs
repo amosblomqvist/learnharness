@@ -10,7 +10,13 @@ function desktopAPIHeaders(details, origin, secret, windows) {
 	if (!secret) return headers;
 	try {
 		const target = new URL(details.url);
-		if (target.origin !== origin || target.username || target.password || !(target.pathname === "/api" || target.pathname.startsWith("/api/"))) return headers;
+		if (
+			target.origin !== origin ||
+			target.username ||
+			target.password ||
+			!(target.pathname === "/api" || target.pathname.startsWith("/api/"))
+		)
+			return headers;
 		const win = windows.find((candidate) => !candidate.isDestroyed() && candidate.webContents.id === details.webContentsId);
 		if (!win || win.webContents.isDestroyed()) return headers;
 		const contents = win.webContents;
@@ -19,7 +25,9 @@ function desktopAPIHeaders(details, origin, secret, windows) {
 		if (new URL(contents.mainFrame.url).origin !== origin) return headers;
 		if (details.initiatorOrigin !== undefined && details.initiatorOrigin !== origin) return headers;
 		headers[HEADER] = secret;
-	} catch { /* Missing/destroyed/navigated frames fail closed. */ }
+	} catch {
+		/* Missing/destroyed/navigated frames fail closed. */
+	}
 	return headers;
 }
 module.exports = { desktopAPIHeaders, HEADER };

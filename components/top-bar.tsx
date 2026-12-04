@@ -73,7 +73,8 @@ export function TopBar({
 		window.addEventListener("scroll", measure, true);
 		const offZoom = window.lh?.onZoom?.(measure);
 		return () => {
-			observer?.disconnect(); offZoom?.();
+			observer?.disconnect();
+			offZoom?.();
 			window.removeEventListener("resize", measure);
 			window.removeEventListener("scroll", measure, true);
 		};

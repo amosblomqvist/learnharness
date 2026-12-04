@@ -18,16 +18,31 @@ const dom = parseHTML("<html><body></body></html>");
 let measurements = 0;
 let near: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
 Object.assign(globalThis, {
-	window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+	window: dom.window,
+	document: dom.document,
+	HTMLElement: dom.window.HTMLElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	getComputedStyle: (el: Element) => {
 		// Count measuring (inside the probe), not finding the scroller.
 		if (el.closest?.("[data-question-layout-probe]")) measurements++;
-		return { paddingLeft: "16px", paddingRight: "16px", borderLeftWidth: "0px", borderRightWidth: "0px", overflowX: "visible", overflowY: "visible", width: (el as HTMLElement).style?.width ?? "" };
+		return {
+			paddingLeft: "16px",
+			paddingRight: "16px",
+			borderLeftWidth: "0px",
+			borderRightWidth: "0px",
+			overflowX: "visible",
+			overflowY: "visible",
+			width: (el as HTMLElement).style?.width ?? "",
+		};
 	},
-	ResizeObserver: class { observe() {} disconnect() {} },
+	ResizeObserver: class {
+		observe() {}
+		disconnect() {}
+	},
 	IntersectionObserver: class {
-		constructor(cb: (entries: { isIntersecting: boolean }[]) => void) { near.push(cb); }
+		constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+			near.push(cb);
+		}
 		observe() {}
 		disconnect() {}
 	},
@@ -36,11 +51,15 @@ Object.assign(globalThis, {
 });
 Object.defineProperty(dom.window.HTMLElement.prototype, "getBoundingClientRect", {
 	configurable: true,
-	value(this: HTMLElement) { return { width: Number.parseFloat(this.style.width) || 0, height: 100 }; },
+	value(this: HTMLElement) {
+		return { width: Number.parseFloat(this.style.width) || 0, height: 100 };
+	},
 });
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", {
 	configurable: true,
-	get(this: HTMLElement) { return this.getAttribute("data-testid") === "answered-card" ? 1200 : Number.parseFloat(this.style.width) || 0; },
+	get(this: HTMLElement) {
+		return this.getAttribute("data-testid") === "answered-card" ? 1200 : Number.parseFloat(this.style.width) || 0;
+	},
 });
 
 const quizInput = {
@@ -52,29 +71,42 @@ const quizInput = {
 const quizQD = (): QuestionData => {
 	const options = normalizeOptions(quizInput.options);
 	return {
-		id: "q1", kind: "quiz", mode: "single-select", question: quizInput.question, options,
-		correctIndices: resolveCorrect(quizInput.correctAnswer, options).indices, explanation: quizInput.explanation,
+		id: "q1",
+		kind: "quiz",
+		mode: "single-select",
+		question: quizInput.question,
+		options,
+		correctIndices: resolveCorrect(quizInput.correctAnswer, options).indices,
+		explanation: quizInput.explanation,
 		createdAt: new Date().toISOString(),
 	};
 };
 
 async function mount(adaptiveQuestions: boolean, toolCallId = "q1") {
-	const host = document.createElement("div"); document.body.append(host);
+	const host = document.createElement("div");
+	document.body.append(host);
 	const root = createRoot(host);
 	const answer = buildAnswer(quizQD(), { values: ["Zero"], confidence: 70, thinking: "Gravity keeps acting." });
-	await act(async () => root.render(
-		<AppearanceProvider initialAppearance={{ adaptiveQuestions }} initialTheme={DEFAULT_THEME}>
-			<AnsweredCard answer={answer} input={quizInput} toolCallId={toolCallId} />
-		</AppearanceProvider>,
-	));
+	await act(async () =>
+		root.render(
+			<AppearanceProvider initialAppearance={{ adaptiveQuestions }} initialTheme={DEFAULT_THEME}>
+				<AnsweredCard answer={answer} input={quizInput} toolCallId={toolCallId} />
+			</AppearanceProvider>,
+		),
+	);
 	return { host, root };
 }
 async function comeNear() {
-	await act(async () => { for (const cb of near) cb([{ isIntersecting: true }]); near = []; await new Promise((r) => setTimeout(r, 5)); });
+	await act(async () => {
+		for (const cb of near) cb([{ isIntersecting: true }]);
+		near = [];
+		await new Promise((r) => setTimeout(r, 5));
+	});
 }
 
 test("answered card: stacked until it nears the screen, then the question card's columns at full width", async () => {
-	measurements = 0; near = [];
+	measurements = 0;
+	near = [];
 	const { host, root } = await mount(true);
 	try {
 		const card = host.querySelector<HTMLElement>('[data-testid="answered-card"]')!;
@@ -90,26 +122,37 @@ test("answered card: stacked until it nears the screen, then the question card's
 		const [question, answers] = [...grid.children] as HTMLElement[];
 		assert.ok(question!.textContent!.includes("thrown straight up"));
 		assert.ok(answers!.querySelector('[data-testid="answered-confidence"]'), "confidence sits under the options");
-		assert.deepEqual([...answers!.querySelectorAll("[data-option-letter]")].map((el) => el.textContent), ["A", "B", "C"], "old answer renders letters without a saved map");
+		assert.deepEqual(
+			[...answers!.querySelectorAll("[data-option-letter]")].map((el) => el.textContent),
+			["A", "B", "C"],
+			"old answer renders letters without a saved map",
+		);
 		assert.match(answers!.className, /justify-center/);
 		assert.equal(grid.contains(card.querySelector('[data-testid="your-thinking"]')), false, "thinking stays full width below");
 		assert.equal(document.querySelector("[data-question-layout-probe]"), null, "probe removed");
-	} finally { await act(async () => root.unmount()); host.remove(); }
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+	}
 });
 
 test("answered card: a remount reuses its solved layout; adaptation off keeps today's card", async () => {
-	measurements = 0; near = [];
+	measurements = 0;
+	near = [];
 	const first = await mount(true, "q2");
 	await comeNear();
-	await act(async () => first.root.unmount()); first.host.remove();
+	await act(async () => first.root.unmount());
+	first.host.remove();
 	const before = measurements;
 	const again = await mount(true, "q2");
 	await comeNear();
 	assert.equal(again.host.querySelector('[data-testid="answered-card"]')!.getAttribute("data-question-layout"), "columns");
 	assert.equal(measurements, before, "no second measurement");
-	await act(async () => again.root.unmount()); again.host.remove();
+	await act(async () => again.root.unmount());
+	again.host.remove();
 
-	measurements = 0; near = [];
+	measurements = 0;
+	near = [];
 	const off = await mount(false, "q3");
 	try {
 		await comeNear();
@@ -117,14 +160,25 @@ test("answered card: a remount reuses its solved layout; adaptation off keeps to
 		assert.equal(card.getAttribute("data-question-layout"), "stacked");
 		assert.equal(card.querySelector(":scope > .grid"), null);
 		assert.equal(measurements, 0);
-	} finally { await act(async () => off.root.unmount()); off.host.remove(); }
+	} finally {
+		await act(async () => off.root.unmount());
+		off.host.remove();
+	}
 });
 
 test("the question card stand-in mirrors the pending card: options, I don't know, confidence", () => {
-	const live = (html: string) => { const el = document.createElement("div"); el.innerHTML = html; return el; };
+	const live = (html: string) => {
+		const el = document.createElement("div");
+		el.innerHTML = html;
+		return el;
+	};
 	const quiz = questionCardStandIn(document as unknown as Document, {
-		label: "Prediction", kind: "quiz", multiSelect: false,
-		question: live("<p>Q</p>"), context: null, options: [live("<p>A</p>"), live("<p>B</p>")],
+		label: "Prediction",
+		kind: "quiz",
+		multiSelect: false,
+		question: live("<p>Q</p>"),
+		context: null,
+		options: [live("<p>A</p>"), live("<p>B</p>")],
 	});
 	assert.equal(quiz.question.textContent, "PredictionQ");
 	const rows = quiz.options.firstElementChild!.children;
@@ -137,8 +191,12 @@ test("the question card stand-in mirrors the pending card: options, I don't know
 	assert.ok(quiz.confidence?.textContent?.includes("Confidence"));
 
 	const ask = questionCardStandIn(document as unknown as Document, {
-		label: "Question", kind: "ask", multiSelect: true,
-		question: live("<p>Q</p>"), context: live("<p>ctx</p>"), options: [live("<p>A</p>")],
+		label: "Question",
+		kind: "ask",
+		multiSelect: true,
+		question: live("<p>Q</p>"),
+		context: live("<p>ctx</p>"),
+		options: [live("<p>A</p>")],
 	});
 	assert.equal(ask.question.textContent, "Question · select all that applyQctx");
 	assert.equal(ask.options.firstElementChild!.children.length, 2, "option + the empty Other field");

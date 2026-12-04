@@ -24,11 +24,7 @@ const SELECTED_FRAME = "shadow-[0_0_0_2px_var(--card),0_0_0_3px_var(--lh-accent)
 
 function Dot({ color, edge }: { color: string; edge?: string }) {
 	return (
-		<span
-			aria-hidden
-			className="size-3 rounded-full"
-			style={{ background: color, ...(edge ? { border: `1px solid ${edge}` } : {}) }}
-		/>
+		<span aria-hidden className="size-3 rounded-full" style={{ background: color, ...(edge ? { border: `1px solid ${edge}` } : {}) }} />
 	);
 }
 
@@ -42,7 +38,10 @@ function Preview({ theme }: { theme: Theme }) {
 			style={{ background: c.background, borderColor: c.border }}
 		>
 			<span className="font-prose text-xl font-semibold" style={{ color: c.text }}>
-				Aa <i className="font-normal" style={{ color: c.accent }}>ai</i>
+				Aa{" "}
+				<i className="font-normal" style={{ color: c.accent }}>
+					ai
+				</i>
 			</span>
 			<span className="flex gap-1.5">
 				<Dot color={c.surface} edge={c.border} />
@@ -192,7 +191,9 @@ export function ThemeCards({
 					<UploadIcon className="size-4" />
 					<span>Import JSON</span>
 					{importError ? (
-						<span data-testid="theme-import-error" className="text-error">{importError}</span>
+						<span data-testid="theme-import-error" className="text-error">
+							{importError}
+						</span>
 					) : (
 						<span className="text-muted-foreground/70">name · mode · colors</span>
 					)}

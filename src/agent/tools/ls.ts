@@ -18,11 +18,12 @@ const DEFAULT_LIMIT = 500;
 
 const lsInput = Type.Object({
 	path: Type.Optional(
-		Type.String({ description: "Directory to list. Default: home when unrestricted, the allowed folder paths when restricted. Explicit relative paths are home-relative." }),
+		Type.String({
+			description:
+				"Directory to list. Default: home when unrestricted, the allowed folder paths when restricted. Explicit relative paths are home-relative.",
+		}),
 	),
-	limit: Type.Optional(
-		Type.Integer({ minimum: 1, description: "Maximum number of entries to return (default: 500)" }),
-	),
+	limit: Type.Optional(Type.Integer({ minimum: 1, description: "Maximum number of entries to return (default: 500)" })),
 });
 
 export const lsTool: AgentTool<typeof lsInput> = {

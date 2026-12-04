@@ -79,12 +79,17 @@ export function ChatSessionComposer({
 	pendingInput?: boolean;
 }) {
 	const [draft, setDraft] = useState(value);
-	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
+	useLayoutEffect(() => {
+		setDraft(value);
+	}, [revision, value]);
 	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput);
-	const applyDraft = useCallback((next: string) => {
-		setDraft(next);
-		onChange(next);
-	}, [onChange]);
+	const applyDraft = useCallback(
+		(next: string) => {
+			setDraft(next);
+			onChange(next);
+		},
+		[onChange],
+	);
 
 	return (
 		<Composer
@@ -212,31 +217,31 @@ export function Composer({
 				 (click and Enter share one lane), and typing anything
 				 returns the regular send. The green is the app's correct-
 				 answer register (answered-card's success token). */}
-				{nextProblem && !busy && !canSend ? (
-					<button
-						type="submit"
-						data-testid="next-problem-button"
-						aria-label="Next problem"
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
-					>
-						Next problem
-						<ArrowRightIcon className="size-4" />
-					</button>
-				) : (
-					<button
-						type="submit"
-						aria-label={busy && !canSend ? "Stop" : "Send"}
-						disabled={!busy && !canSend}
-						className={cn(
-							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
-							busy && !canSend
-								? "bg-secondary text-foreground hover:bg-accent"
-								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
-						)}
-					>
-						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
-					</button>
-				)}
+			{nextProblem && !busy && !canSend ? (
+				<button
+					type="submit"
+					data-testid="next-problem-button"
+					aria-label="Next problem"
+					className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
+				>
+					Next problem
+					<ArrowRightIcon className="size-4" />
+				</button>
+			) : (
+				<button
+					type="submit"
+					aria-label={busy && !canSend ? "Stop" : "Send"}
+					disabled={!busy && !canSend}
+					className={cn(
+						"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
+						busy && !canSend
+							? "bg-secondary text-foreground hover:bg-accent"
+							: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
+					)}
+				>
+					{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
+				</button>
+			)}
 		</form>
 	);
 }

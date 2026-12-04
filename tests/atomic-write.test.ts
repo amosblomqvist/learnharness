@@ -51,7 +51,9 @@ describe("writeFileAtomicSync", () => {
 
 	it("failed saves in folders with non-ASCII characters leave no temp file", (t) => {
 		const file = target("record.json", "old", "José-日本-");
-		t.mock.method(fs, "renameSync", () => { throw fail("EIO"); });
+		t.mock.method(fs, "renameSync", () => {
+			throw fail("EIO");
+		});
 		assert.throws(() => writeFileAtomicSync(file, "new"), { code: "EIO" });
 		assert.equal(fs.readFileSync(file, "utf-8"), "old");
 		assert.deepEqual(temps(file), []);
@@ -59,7 +61,9 @@ describe("writeFileAtomicSync", () => {
 
 	it("failed renames throw their own error and keep the old file whole", (t) => {
 		const file = target("record.json", "old");
-		const rename = t.mock.method(fs, "renameSync", () => { throw fail("EIO"); });
+		const rename = t.mock.method(fs, "renameSync", () => {
+			throw fail("EIO");
+		});
 		assert.throws(() => writeFileAtomicSync(file, "new"), { code: "EIO" });
 		assert.equal(rename.mock.callCount(), 1, "only sharing violations are retried");
 		assert.equal(fs.readFileSync(file, "utf-8"), "old");
@@ -68,7 +72,12 @@ describe("writeFileAtomicSync", () => {
 
 	it("crashes right before the rename keep the chat (the #403 repro)", () => {
 		const env = { ...process.env, NODE_ENV: "test" as const, LH_DATA_DIR: fs.mkdtempSync(path.join(root, "data-")) };
-		const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", "tests/helpers/chat-save-crash.ts", ...args], { env, encoding: "utf8", timeout: 30000 });
+		const run = (...args: string[]) =>
+			spawnSync(process.execPath, ["--import", "tsx", "tests/helpers/chat-save-crash.ts", ...args], {
+				env,
+				encoding: "utf8",
+				timeout: 30000,
+			});
 		const id = run("create").stdout.trim();
 		assert.equal(run("crash", id).status, 77);
 		const seen = JSON.parse(run("read", id).stdout);
@@ -111,7 +120,9 @@ describe("writeFileAtomicSync", () => {
 	it("modeled Windows: files held past the retry are saved in place instead of failing", (t) => {
 		modelWindows(t);
 		const file = target("record.json", "old");
-		t.mock.method(fs, "renameSync", () => { throw fail("EPERM"); });
+		t.mock.method(fs, "renameSync", () => {
+			throw fail("EPERM");
+		});
 		const warn = t.mock.method(console, "warn", () => {});
 		const started = Date.now();
 		writeFileAtomicSync(file, "new", { allowInPlaceFallback: true });
@@ -124,7 +135,9 @@ describe("writeFileAtomicSync", () => {
 	it("modeled Windows: fallbacks that cannot open the file fail and keep the old file", (t) => {
 		modelWindows(t);
 		const file = target("record.json", "old");
-		t.mock.method(fs, "renameSync", () => { throw fail("EPERM"); });
+		t.mock.method(fs, "renameSync", () => {
+			throw fail("EPERM");
+		});
 		const open = fs.openSync;
 		t.mock.method(fs, "openSync", (...args: Parameters<typeof open>) => {
 			if (args[0] === file) throw fail("EBUSY");
@@ -140,7 +153,9 @@ describe("writeFileAtomicSync", () => {
 	it("modeled Windows: fallbacks that fail midway keep the complete temp file", (t) => {
 		modelWindows(t);
 		const file = target("record.json", "old");
-		t.mock.method(fs, "renameSync", () => { throw fail("EPERM"); });
+		t.mock.method(fs, "renameSync", () => {
+			throw fail("EPERM");
+		});
 		const write = fs.writeFileSync;
 		let writes = 0;
 		t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
@@ -157,7 +172,9 @@ describe("writeFileAtomicSync", () => {
 		// A slow fsync/rename or a descheduled process must not exhaust the
 		// retry deadline before we can see whether the writer would wait.
 		t.mock.method(Date, "now", () => 0);
-		return t.mock.method(Atomics, "wait", () => { throw new Error("unexpected rename retry wait"); });
+		return t.mock.method(Atomics, "wait", () => {
+			throw new Error("unexpected rename retry wait");
+		});
 	}
 
 	it("Windows: read-only files fail at once, like in-place writes", onWindows, (t) => {
@@ -188,7 +205,9 @@ describe("writeFileAtomicSync", () => {
 		modelWindows(t);
 		const file = target("record.json", "old");
 		fs.chmodSync(file, 0o444);
-		const rename = t.mock.method(fs, "renameSync", () => { throw fail("EPERM"); });
+		const rename = t.mock.method(fs, "renameSync", () => {
+			throw fail("EPERM");
+		});
 		const wait = watchRetryWait(t);
 		try {
 			assert.throws(() => writeFileAtomicSync(file, "new"), { code: "EPERM" });
@@ -205,7 +224,9 @@ describe("writeFileAtomicSync", () => {
 		modelWindows(t);
 		const file = target("record.json");
 		fs.mkdirSync(file);
-		const rename = t.mock.method(fs, "renameSync", () => { throw fail("EPERM"); });
+		const rename = t.mock.method(fs, "renameSync", () => {
+			throw fail("EPERM");
+		});
 		const wait = watchRetryWait(t);
 		assert.throws(() => writeFileAtomicSync(file, "new"), { code: "EPERM" });
 		assert.equal(rename.mock.callCount(), 1);
@@ -233,13 +254,16 @@ describe("writeFileAtomicSync", () => {
 	it("modeled Windows: a held symlink never falls back to overwriting its referent", (t) => {
 		const real = target("real.json", "old");
 		const link = path.join(path.dirname(real), "link.json");
-		try { fs.symlinkSync(real, link); }
-		catch {
+		try {
+			fs.symlinkSync(real, link);
+		} catch {
 			t.skip("symlinks need extra rights on this machine");
 			return;
 		}
 		modelWindows(t);
-		const rename = t.mock.method(fs, "renameSync", () => { throw fail("EACCES"); });
+		const rename = t.mock.method(fs, "renameSync", () => {
+			throw fail("EACCES");
+		});
 		const warn = t.mock.method(console, "warn", () => {});
 		assert.throws(() => writeFileAtomicSync(link, "new", { allowInPlaceFallback: true }), { code: "EACCES" });
 		assert.ok(rename.mock.callCount() > 1, "replacement was retried before failing");
@@ -254,7 +278,9 @@ describe("writeFileAtomicSync", () => {
 			it(`modeled Windows ${code}: in-place fallback is ${allowInPlaceFallback ? "enabled" : "disabled by default"}`, (t) => {
 				modelWindows(t);
 				const file = target("record.json", "old");
-				const rename = t.mock.method(fs, "renameSync", () => { throw fail(code); });
+				const rename = t.mock.method(fs, "renameSync", () => {
+					throw fail(code);
+				});
 				const warn = t.mock.method(console, "warn", () => {});
 				if (allowInPlaceFallback) {
 					writeFileAtomicSync(file, "new", { allowInPlaceFallback: true });
@@ -282,7 +308,8 @@ describe("removeLeftoverTemps", () => {
 	it("removes only that file's crash leftovers", () => {
 		const file = target("chat_a.json", "{}");
 		const dir = path.dirname(file);
-		for (const name of ["chat_a.json.tmp-1", "chat_a.json.tmp-2", "chat_ab.json.tmp-3", "chat_b.json"]) fs.writeFileSync(path.join(dir, name), "x");
+		for (const name of ["chat_a.json.tmp-1", "chat_a.json.tmp-2", "chat_ab.json.tmp-3", "chat_b.json"])
+			fs.writeFileSync(path.join(dir, name), "x");
 		removeLeftoverTemps(file);
 		assert.deepEqual(fs.readdirSync(dir).sort(), ["chat_a.json", "chat_ab.json.tmp-3", "chat_b.json"]);
 	});

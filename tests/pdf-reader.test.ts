@@ -24,11 +24,9 @@ function fauxEngine(steps: FauxResponseStep[]): PiEngine {
 }
 
 const PNG_1PX = Buffer.from([
-	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-	0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
-	0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
-	0x42, 0x60, 0x82,
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+	0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01,
+	0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ]);
 
 function fakeHeadless(rendered: { pages: number[] } = { pages: [] }): HeadlessApi & { calls: string[]; paths: string[] } {
@@ -97,10 +95,7 @@ describe("pdf-reader source paths", () => {
 				lastContext = JSON.stringify(args[1]);
 				return stream(...args);
 			};
-			const result = await runPdfReaderAgent(
-				{ path: inputPath, question: "Read the document" },
-				{ engine, headless },
-			);
+			const result = await runPdfReaderAgent({ path: inputPath, question: "Read the document" }, { engine, headless });
 			assert.equal(result.path, absolutePath);
 			assert.match(result.brief, /^Read the requested document/);
 			assert.match(lastContext, /Pages: 3/, "metadata opened the home-anchored PDF");
@@ -131,10 +126,11 @@ describe("pdf-reader loop (faux engine)", () => {
 	it("continues past fourteen tool turns to the natural final brief", async () => {
 		const engine = fauxEngine([
 			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1" }, { id: "read" })], { stopReason: "toolUse" }),
-			...Array.from({ length: 14 }, (_, index) => fauxAssistantMessage([
-				fauxText(`Progress ${index}, not the final brief.`),
-				fauxToolCall("pdf_info", {}, { id: `info_${index}` }),
-			], { stopReason: "toolUse" })),
+			...Array.from({ length: 14 }, (_, index) =>
+				fauxAssistantMessage([fauxText(`Progress ${index}, not the final brief.`), fauxToolCall("pdf_info", {}, { id: `info_${index}` })], {
+					stopReason: "toolUse",
+				}),
+			),
 			fauxAssistantMessage("Final brief from page 1 (p. 1)."),
 		]);
 		let calls = 0;
@@ -148,16 +144,10 @@ describe("pdf-reader loop (faux engine)", () => {
 	it("triage → extract → final brief: pagesConsulted tracks the extract", async () => {
 		const engine = fauxEngine([
 			fauxAssistantMessage([fauxToolCall("pdf_info", {}, { id: "i1" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage(
-				[fauxToolCall("pdf_extract", { pages: "1-2" }, { id: "e1" })],
-				{ stopReason: "toolUse" },
-			),
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1-2" }, { id: "e1" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxText("The integral rule appears on page 1 (p. 1). Pages consulted: 1, 2")]),
 		]);
-		const result = await runPdfReaderAgent(
-			{ path: FIXTURE, question: "what is the integral of x?" },
-			{ engine },
-		);
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "what is the integral of x?" }, { engine });
 		assert.equal(result.path, FIXTURE);
 		assert.match(result.brief, /integral rule/);
 		assert.deepEqual(result.pagesRead, [1, 2], "extracted pages are read pages");
@@ -171,10 +161,7 @@ describe("pdf-reader loop (faux engine)", () => {
 			// nudge and keep going rather than deliver invention
 			fauxAssistantMessage([fauxText("The answer is 42, trust me.")]),
 			// after the nudge: consult, then brief honestly
-			fauxAssistantMessage(
-				[fauxToolCall("pdf_search", { query: "integral", literal: false }, { id: "s1" })],
-				{ stopReason: "toolUse" },
-			),
+			fauxAssistantMessage([fauxToolCall("pdf_search", { query: "integral", literal: false }, { id: "s1" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxText("Found it on page 1 (p. 1): the integral of x dx.")]),
 		]);
 		const result = await runPdfReaderAgent(
@@ -197,10 +184,7 @@ describe("pdf-reader loop (faux engine)", () => {
 			}),
 			fauxAssistantMessage([fauxText("The physics formula is visible on page 2 (p. 2).")]),
 		]);
-		const result = await runPdfReaderAgent(
-			{ path: FIXTURE, question: "what is the force formula?" },
-			{ engine, headless },
-		);
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "what is the force formula?" }, { engine, headless });
 		assert.deepEqual(result.pagesRead, [2, 3], "rendered pages are read pages");
 		assert.deepEqual(result.pagesConsulted, [2, 3]);
 		assert.deepEqual(headless.calls, ["render:2,3"]);

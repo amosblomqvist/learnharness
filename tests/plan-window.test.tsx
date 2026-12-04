@@ -74,7 +74,7 @@ describe("PlanMarginalia render", () => {
 		assert.ok(!/viewBox="-?\d+(\.\d+)? -?\d+(\.\d+)? 360 180"/.test(html), "the windowed viewBox is retired");
 		// Meet-fit mode: the svg fills the band box (h-full w-full), letting
 		// preserveAspectRatio contain the diagram in the flank.
-		assert.ok(html.includes('font-family:var(--font-prose)'), "fill mode classes");
+		assert.ok(html.includes("font-family:var(--font-prose)"), "fill mode classes");
 	});
 
 	it("glows the current node and dims the not-yet-visited (live statuses)", () => {
@@ -83,10 +83,7 @@ describe("PlanMarginalia render", () => {
 		assert.ok(html.includes("fill-yellow-400/25"), "glow on the current node");
 		assert.ok(html.includes('data-testid="plan-node-b" data-status="current"'), "b is current");
 		// …and arrows into upcoming nodes carry the dimmed head.
-		assert.ok(
-			html.includes("url(#:r0:-dim)") || /url\(#\S*-dim\)/.test(html),
-			"dimmed arrowhead into the upcoming node",
-		);
+		assert.ok(html.includes("url(#:r0:-dim)") || /url\(#\S*-dim\)/.test(html), "dimmed arrowhead into the upcoming node");
 	});
 });
 
@@ -97,7 +94,7 @@ describe("PlanMarginalia render", () => {
 // while dagre's node-extent width was 754 — 14px of arrow clipped at the
 // viewBox edge (the Hume plan cut 20px the same way).
 const LINEAR_ALGEBRA_NODES: LayoutNode[] = [
-{ id: "vector-space-axioms", title: "What a vector space is" },
+	{ id: "vector-space-axioms", title: "What a vector space is" },
 	{ id: "span-basis-dimension", title: "Span, basis, dimension" },
 	{ id: "matrix-as-map", title: "Matrices as maps" },
 	{ id: "elimination-rank", title: "Elimination exposes rank" },
@@ -108,10 +105,10 @@ const LINEAR_ALGEBRA_NODES: LayoutNode[] = [
 	{ id: "normal-equations", title: "Least squares, normal equations" },
 	{ id: "eigen-diagonalization", title: "Eigenvectors as coordinates" },
 	{ id: "spectral-theorem", title: "The spectral theorem" },
-	{ id: "pca-synthesis", title: "Goal: PCA and least-squares derivations" }
+	{ id: "pca-synthesis", title: "Goal: PCA and least-squares derivations" },
 ];
 const LINEAR_ALGEBRA_EDGES: ReadonlyArray<{ from: string; to: string }> = [
-{ from: "span-basis-dimension", to: "matrix-as-map" },
+	{ from: "span-basis-dimension", to: "matrix-as-map" },
 	{ from: "matrix-as-map", to: "elimination-rank" },
 	{ from: "matrix-as-map", to: "determinant-volume" },
 	{ from: "matrix-as-map", to: "orthogonality-complements" },
@@ -129,7 +126,7 @@ const LINEAR_ALGEBRA_EDGES: ReadonlyArray<{ from: string; to: string }> = [
 	{ from: "transpose-adjoint", to: "spectral-theorem" },
 	{ from: "orthogonality-complements", to: "spectral-theorem" },
 	{ from: "spectral-theorem", to: "pca-synthesis" },
-	{ from: "normal-equations", to: "pca-synthesis" }
+	{ from: "normal-equations", to: "pca-synthesis" },
 ];
 
 describe("blockLayout ink extent", () => {
@@ -148,8 +145,7 @@ describe("blockLayout ink extent", () => {
 				h: L.nodeH.get(e.to)!,
 			};
 			const nums = edgePathD(pts, target).match(/-?\d+(?:\.\d+)?/g) ?? [];
-			for (let i = 0; i + 1 < nums.length; i += 2)
-				ctrlMaxX = Math.max(ctrlMaxX, parseFloat(nums[i]!));
+			for (let i = 0; i + 1 < nums.length; i += 2) ctrlMaxX = Math.max(ctrlMaxX, parseFloat(nums[i]!));
 		}
 		assert.ok(ctrlMaxX > -Infinity, "the fixture has edges");
 		assert.ok(
@@ -161,8 +157,7 @@ describe("blockLayout ink extent", () => {
 	it("the real plan's overhang actually EXTENDS the canvas past the node extent", () => {
 		const L = blockLayout(LINEAR_ALGEBRA_NODES, LINEAR_ALGEBRA_EDGES, chartMeasure);
 		let nodeMaxX = -Infinity;
-		for (const n of LINEAR_ALGEBRA_NODES)
-			nodeMaxX = Math.max(nodeMaxX, (L.x.get(n.id) ?? 0) + (L.nodeW.get(n.id) ?? 0));
+		for (const n of LINEAR_ALGEBRA_NODES) nodeMaxX = Math.max(nodeMaxX, (L.x.get(n.id) ?? 0) + (L.nodeW.get(n.id) ?? 0));
 		// Pre-fix dagre width was 754 with ink at 776 — width must stay ≥
 		// ink, which here strictly exceeds the node extent.
 		assert.ok(L.width > nodeMaxX + 1, `layout width ${L.width} should exceed node extent ${nodeMaxX}`);

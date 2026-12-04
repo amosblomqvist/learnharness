@@ -56,14 +56,18 @@ import { pluginProblemForCall, readPluginProblemSubmission } from "./plugin-prob
  * also prevents reused native IDs and unauthenticated results from splitting
  * the helper conversation or supplying another question's Thinking. */
 function sidePluginQuestions(messages: readonly LhMessage[]) {
-	return messages.flatMap((message, messageIndex) => message.role !== "assistant" ? [] : message.content.flatMap((block, contentIndex) => {
-		if (block.type !== "toolCall") return [];
-		const annotation = readPluginQuestionMessageAnnotation(message, contentIndex);
-		if (annotation.status === "absent") return [];
-		const occurrence = { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name };
-		const result = messages.slice(messageIndex + 1).find(result => pluginQuestionResultMatches(result, occurrence, annotation));
-		return [{ annotation, occurrence, result }];
-	}));
+	return messages.flatMap((message, messageIndex) =>
+		message.role !== "assistant"
+			? []
+			: message.content.flatMap((block, contentIndex) => {
+					if (block.type !== "toolCall") return [];
+					const annotation = readPluginQuestionMessageAnnotation(message, contentIndex);
+					if (annotation.status === "absent") return [];
+					const occurrence = { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name };
+					const result = messages.slice(messageIndex + 1).find((result) => pluginQuestionResultMatches(result, occurrence, annotation));
+					return [{ annotation, occurrence, result }];
+				}),
+	);
 }
 
 /** Only a submission of the then-active saved plugin problem supplies common
@@ -74,18 +78,27 @@ function sidePluginSubmission(messages: readonly LhMessage[], index: number) {
 	const submission = readPluginProblemSubmission(message.details);
 	if (!submission) return null;
 	const problem = activeProblemOf(messages.slice(0, index))?.pluginProblem;
-	return problem && submission.problemId === problem.problemId && submission.pluginId === problem.pluginId &&
-		submission.typeId === problem.typeId && submission.contractVersion === problem.contractVersion ? submission : null;
+	return problem &&
+		submission.problemId === problem.problemId &&
+		submission.pluginId === problem.pluginId &&
+		submission.typeId === problem.typeId &&
+		submission.contractVersion === problem.contractVersion
+		? submission
+		: null;
 }
 
 function scanSideSegments(messages: readonly LhMessage[]) {
-	const pluginResults = new Set(sidePluginQuestions(messages).flatMap(question => question.result ? [question.result] : []));
+	const pluginResults = new Set(sidePluginQuestions(messages).flatMap((question) => (question.result ? [question.result] : [])));
 	let segment: string | null = null;
 	const byMessage = new Map<string, string | null>();
 	for (const [index, message] of messages.entries()) {
-		if (message.role === "user" || pluginResults.has(message) || sidePluginSubmission(messages, index) || (message.role === "toolResult" &&
-			(QUESTION_TOOLS as readonly string[]).includes(message.toolName) && !message.isError) ||
-			(message.role === "custom" && ["practice-thinking", "practice-next"].includes(message.customType))) {
+		if (
+			message.role === "user" ||
+			pluginResults.has(message) ||
+			sidePluginSubmission(messages, index) ||
+			(message.role === "toolResult" && (QUESTION_TOOLS as readonly string[]).includes(message.toolName) && !message.isError) ||
+			(message.role === "custom" && ["practice-thinking", "practice-next"].includes(message.customType))
+		) {
 			segment = null;
 		} else if (message.role === "assistant") {
 			segment ??= message.id;
@@ -96,13 +109,16 @@ function scanSideSegments(messages: readonly LhMessage[]) {
 }
 export function sideSegmentId(messages: readonly LhMessage[], sourceMessageId?: string): string | null {
 	const segments = scanSideSegments(messages);
-	return sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
+	return sourceMessageId ? (segments.byMessage.get(sourceMessageId) ?? null) : segments.current;
 }
 
 /** Native answer results do not break the continuous assistant view group.
  * Put one quiet entry at each segment boundary within that group, not merely
  * one at the group's end. The final entry is keyed by parts.length. */
-export function sideEntryPoints(messages: readonly LhMessage[], view: readonly LhViewMessage[]): ReadonlyMap<string, ReadonlyMap<number, string>> {
+export function sideEntryPoints(
+	messages: readonly LhMessage[],
+	view: readonly LhViewMessage[],
+): ReadonlyMap<string, ReadonlyMap<number, string>> {
 	const { byMessage } = scanSideSegments(messages);
 	const forParts = (parts: readonly LhViewPart[]) => {
 		const entries = new Map<number, string>();
@@ -113,10 +129,15 @@ export function sideEntryPoints(messages: readonly LhMessage[], view: readonly L
 				const next = byMessage.get(part.sourceMessageId ?? "") ?? null;
 				if (next !== source) {
 					if (source && visible && !source.startsWith("c_")) entries.set(index, source);
-					source = next; visible = false;
+					source = next;
+					visible = false;
 				}
 			}
-			visible ||= (part.type === "text" && !!part.text?.trim()) || !!part.pluginQuestion || !!part.pluginProblem || part.type === "tool-problem" ||
+			visible ||=
+				(part.type === "text" && !!part.text?.trim()) ||
+				!!part.pluginQuestion ||
+				!!part.pluginProblem ||
+				part.type === "tool-problem" ||
 				(part.type.startsWith("tool-") && (QUESTION_TOOLS as readonly string[]).includes(part.type.slice(5)));
 		}
 		if (source && visible && !source.startsWith("c_")) entries.set(parts.length, source);
@@ -137,14 +158,16 @@ function sideDeliveryLedger(messages: readonly LhMessage[]) {
 	const delivered = new Map<string, Map<string, SideChatMessage>>();
 	const revisions = new Map<string, number>();
 	for (const message of messages) {
-		if (message.role !== "custom" || message.customType !== "side-question" || !message.details || typeof message.details !== "object") continue;
+		if (message.role !== "custom" || message.customType !== "side-question" || !message.details || typeof message.details !== "object")
+			continue;
 		const details = message.details as { threadId?: unknown; updates?: unknown; snapshot?: unknown };
 		if (typeof details.threadId !== "string") continue;
 		const updates = details.updates ?? details.snapshot;
 		if (!Array.isArray(updates)) continue;
 		const thread = delivered.get(details.threadId) ?? new Map<string, SideChatMessage>();
 		for (const update of updates) {
-			if (!update || typeof update.id !== "string" || typeof update.text !== "string" || !["user", "assistant"].includes(update.role)) continue;
+			if (!update || typeof update.id !== "string" || typeof update.text !== "string" || !["user", "assistant"].includes(update.role))
+				continue;
 			const { append, ...entry } = update as SideChatMessage & { append?: boolean };
 			thread.set(entry.id, { ...entry, text: append ? (thread.get(entry.id)?.text ?? "") + entry.text : entry.text });
 		}
@@ -158,7 +181,10 @@ function sideDeliveryLedger(messages: readonly LhMessage[]) {
  * supplies current helper snapshots, including in-flight text, at a main
  * model-request or dismissal boundary. No helper completion waits and no changes to prior entries.
  * `after` includes newly appended tool results, keeping their adjacency. */
-export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "sideChats">, after: readonly LhMessage[] = record.messages): LhMarkerMessage[] {
+export function sideConversationEntries(
+	record: Pick<ChatRecord, "messages" | "sideChats">,
+	after: readonly LhMessage[] = record.messages,
+): LhMarkerMessage[] {
 	const { delivered, revisions } = sideDeliveryLedger(after);
 	const present = new Set(after.map((message) => message.id));
 	const changes: { threadId: string; message: SideChatMessage; previous?: SideChatMessage }[] = [];
@@ -167,13 +193,18 @@ export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "s
 		const current = new Set(thread.messages.map((message) => message.id));
 		for (const message of thread.messages) {
 			const old = previous?.get(message.id);
-			if (!old || old.text !== message.text || replyState(old) !== replyState(message)) changes.push({ threadId: thread.id, message, previous: old });
+			if (!old || old.text !== message.text || replyState(old) !== replyState(message))
+				changes.push({ threadId: thread.id, message, previous: old });
 		}
 		// An already-published partial may outlive its ephemeral run after a
 		// restart/save failure. Mark it incomplete once; never silently drop it.
 		for (const old of previous?.values() ?? []) {
-			if (old.pending && !current.has(old.id)) changes.push({ threadId: thread.id, previous: old,
-				message: { ...old, pending: false, error: "Reply interrupted before completion", at: new Date().toISOString() } });
+			if (old.pending && !current.has(old.id))
+				changes.push({
+					threadId: thread.id,
+					previous: old,
+					message: { ...old, pending: false, error: "Reply interrupted before completion", at: new Date().toISOString() },
+				});
 		}
 	}
 	changes.sort((a, b) => (Date.parse(a.message.at) || 0) - (Date.parse(b.message.at) || 0));
@@ -181,22 +212,38 @@ export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "s
 		let revision = (revisions.get(threadId) ?? 0) + 1;
 		let id = `exchange_${threadId}_update_${revision}`;
 		while (present.has(id)) id = `exchange_${threadId}_update_${++revision}`;
-		present.add(id); revisions.set(threadId, revision);
+		present.add(id);
+		revisions.set(threadId, revision);
 		const extendsPrevious = previous && message.text.startsWith(previous.text);
 		const text = !previous ? message.text : extendsPrevious ? message.text.slice(previous.text.length) : message.text;
 		const label = message.role === "user" ? "Learner" : "Helper";
-		const kind = !previous ? "" : previous.text === message.text ? " (reply status update)" : extendsPrevious ? " (continued reply)" : " (updated wording of the earlier reply)";
+		const kind = !previous
+			? ""
+			: previous.text === message.text
+				? " (reply status update)"
+				: extendsPrevious
+					? " (continued reply)"
+					: " (updated wording of the earlier reply)";
 		const quoted = !previous ? (message.quotes ?? []).map((quote) => `Quoted tutor passage:\n${quote}`).join("\n\n") : "";
-		const status = message.pending ? "\n[This helper reply is still generating; later text will arrive in a subsequent update.]" :
-			message.stopped ? "\n[The learner stopped this helper reply; it is incomplete.]" :
-			message.error !== undefined ? "\n[This helper reply failed or was interrupted; any recorded text is incomplete.]" :
-			previous?.pending ? "\n[This helper reply is now complete.]" : "";
+		const status = message.pending
+			? "\n[This helper reply is still generating; later text will arrive in a subsequent update.]"
+			: message.stopped
+				? "\n[The learner stopped this helper reply; it is incomplete.]"
+				: message.error !== undefined
+					? "\n[This helper reply failed or was interrupted; any recorded text is incomplete.]"
+					: previous?.pending
+						? "\n[This helper reply is now complete.]"
+						: "";
 		return {
-			id, role: "custom", customType: "side-question",
+			id,
+			role: "custom",
+			customType: "side-question",
 			content: `Recorded learner–helper conversation update\nConversation: ${threadId}\n\n${quoted ? `${quoted}\n\n` : ""}${label}${kind}:\n${text}${status}\n\nEnd of recorded learner–helper conversation update.`,
 			// Store only the new suffix in the ledger too, not a growing full
 			// reply copy on every request. Old snapshot entries still decode.
-			details: { threadId, updates: [{ ...message, text, append: extendsPrevious === true }] }, display: false, timestamp: Date.parse(message.at) || 0,
+			details: { threadId, updates: [{ ...message, text, append: extendsPrevious === true }] },
+			display: false,
+			timestamp: Date.parse(message.at) || 0,
 		};
 	});
 }
@@ -242,7 +289,8 @@ export function parseSideAnchor(raw: unknown): SideChatAnchor {
 	if (!raw || typeof raw !== "object") throw new SideChatInputError("anchor must be an object");
 	const a = raw as Record<string, unknown>;
 	if (typeof a.messageId !== "string" || !ID_RE.test(a.messageId)) throw new SideChatInputError("anchor.messageId is invalid");
-	if (typeof a.partId !== "string" || !a.partId.startsWith(`${a.messageId}-t`)) throw new SideChatInputError("anchor.partId must belong to anchor.messageId");
+	if (typeof a.partId !== "string" || !a.partId.startsWith(`${a.messageId}-t`))
+		throw new SideChatInputError("anchor.partId must belong to anchor.messageId");
 	if (typeof a.blockIndex !== "number" || !Number.isSafeInteger(a.blockIndex) || a.blockIndex < 0) {
 		throw new SideChatInputError("anchor.blockIndex must be a non-negative integer");
 	}
@@ -259,9 +307,14 @@ export function parseSideAnchor(raw: unknown): SideChatAnchor {
 export function parseSideAskInput(raw: unknown): SideAskInput {
 	if (!raw || typeof raw !== "object") throw new SideChatInputError("body must be an object");
 	const body = raw as Record<string, unknown>;
-	if (body.requestId !== undefined && (typeof body.requestId !== "string" || !ID_RE.test(body.requestId))) throw new SideChatInputError("requestId is invalid");
-	if (body.working !== undefined && (typeof body.working !== "string" || body.working.length > SIDE_QUESTION_MAX_CHARS)) throw new SideChatInputError("working is invalid or too long");
-	const extra = { ...(typeof body.requestId === "string" ? { requestId: body.requestId } : {}), ...(typeof body.working === "string" ? { working: body.working } : {}) };
+	if (body.requestId !== undefined && (typeof body.requestId !== "string" || !ID_RE.test(body.requestId)))
+		throw new SideChatInputError("requestId is invalid");
+	if (body.working !== undefined && (typeof body.working !== "string" || body.working.length > SIDE_QUESTION_MAX_CHARS))
+		throw new SideChatInputError("working is invalid or too long");
+	const extra = {
+		...(typeof body.requestId === "string" ? { requestId: body.requestId } : {}),
+		...(typeof body.working === "string" ? { working: body.working } : {}),
+	};
 	if (body.retry === true) {
 		if (typeof body.threadId !== "string" || !ID_RE.test(body.threadId)) throw new SideChatInputError("retry needs a valid threadId");
 		return { threadId: body.threadId, text: "", quotes: [], retry: true, ...extra };
@@ -277,10 +330,16 @@ export function parseSideAskInput(raw: unknown): SideAskInput {
 	if (quotes.length > SIDE_QUOTES_MAX) throw new SideChatInputError(`at most ${SIDE_QUOTES_MAX} quotes per question`);
 	const quoteCitations = body.quoteCitations;
 	if (quoteCitations !== undefined) {
-		if (!Array.isArray(quoteCitations) || quoteCitations.length !== quotes.length || quotes.length !== quotesRaw.length) throw new SideChatInputError("quoteCitations must match the quotes");
+		if (!Array.isArray(quoteCitations) || quoteCitations.length !== quotes.length || quotes.length !== quotesRaw.length)
+			throw new SideChatInputError("quoteCitations must match the quotes");
 		for (const [index, value] of quoteCitations.entries()) {
 			const citation = typeof value === "string" && value.length <= 128_000 ? collectCitations(value) : [];
-			if (citation.length !== 1 || citation[0]!.source !== value || citation[0]!.citation.text.trim() !== clip(quotes[index]!, SIDE_QUOTE_MAX_CHARS)) throw new SideChatInputError("quote citation is invalid or does not match its passage");
+			if (
+				citation.length !== 1 ||
+				citation[0]!.source !== value ||
+				citation[0]!.citation.text.trim() !== clip(quotes[index]!, SIDE_QUOTE_MAX_CHARS)
+			)
+				throw new SideChatInputError("quote citation is invalid or does not match its passage");
 		}
 	}
 	const references = quoteCitations === undefined ? {} : { quoteCitations: quoteCitations as string[] };
@@ -376,7 +435,9 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 		lines.push(
 			answer.options
 				.map((o) => {
-					const marks = [isQuiz && correct.has(o.index) ? "correct" : "", chosen.has(o.index) ? "chosen by the learner" : ""].filter(Boolean);
+					const marks = [isQuiz && correct.has(o.index) ? "correct" : "", chosen.has(o.index) ? "chosen by the learner" : ""].filter(
+						Boolean,
+					);
 					const letter = letters.get(o.index);
 					return `- ${letter ? `${letter}. ` : ""}${o.label}${marks.length > 0 ? ` *(${marks.join(", ")})*` : ""}`;
 				})
@@ -385,7 +446,7 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	}
 	if (answer.other) lines.push(`The learner wrote their own option: "${answer.other}"`);
 	if (answer.text) lines.push(`The learner answered: "${answer.text}"`);
-	if (answer.dontKnow) lines.push("The learner answered \"I don't know\".");
+	if (answer.dontKnow) lines.push('The learner answered "I don\'t know".');
 	if (isQuiz && !answer.dontKnow && typeof answer.correct === "boolean") {
 		lines.push(`Verdict: ${answer.correct ? "correct" : "incorrect"}.`);
 	}
@@ -411,11 +472,21 @@ function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string):
 		// Interpret the options and selection mode exactly as the dock does.
 		const parsed = parseQuestionInput(tool, input);
 		if (parsed && "options" in parsed) {
-			const { options, optionOrder } = questionDisplayOptions(parsed.options, toolQuestionKind(tool), parsed.multiSelect === true, toolCallId);
-			if (options.length > 0) lines.push(options.map((o, index) => {
-				const letter = displayedOptionLetter(optionOrder, index + 1);
-				return letter ? `- ${letter}. ${o.label}` : `${index + 1}. ${o.label}`;
-			}).join("\n"));
+			const { options, optionOrder } = questionDisplayOptions(
+				parsed.options,
+				toolQuestionKind(tool),
+				parsed.multiSelect === true,
+				toolCallId,
+			);
+			if (options.length > 0)
+				lines.push(
+					options
+						.map((o, index) => {
+							const letter = displayedOptionLetter(optionOrder, index + 1);
+							return letter ? `- ${letter}. ${o.label}` : `${index + 1}. ${o.label}`;
+						})
+						.join("\n"),
+				);
 		}
 	}
 	return lines.join("\n\n");
@@ -432,7 +503,8 @@ function sidePluginQuestionMarkdown(question: ReturnType<typeof sidePluginQuesti
 		lines.push("The learner skipped this question.");
 	} else {
 		const answer = readPluginQuestionAnswer(question.result.role === "toolResult" ? question.result.details : undefined, snapshot);
-		if (answer?.readingThinking?.trim()) lines.push(`*The learner's notes while reading, before this question:* ${answer.readingThinking.trim()}`);
+		if (answer?.readingThinking?.trim())
+			lines.push(`*The learner's notes while reading, before this question:* ${answer.readingThinking.trim()}`);
 		if (answer?.thinking?.trim()) lines.push(`*The learner's notes:* ${answer.thinking.trim()}`);
 	}
 	return lines.join("\n\n");
@@ -463,7 +535,9 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 		if (kept >= 0) {
 			start = kept;
 			// A model-private summary may contain the open assessment's key.
-			blocks.push("### Earlier session history\n\nEarlier history is omitted after compaction; its private summary is not supplied to the helper.");
+			blocks.push(
+				"### Earlier session history\n\nEarlier history is omitted after compaction; its private summary is not supplied to the helper.",
+			);
 		}
 	}
 	const calls = new Map<string, { name: string; args: Record<string, unknown> | undefined }>();
@@ -471,7 +545,8 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 	for (const m of messages) {
 		if (m.role === "assistant") {
 			for (const block of (m as AssistantMessage).content) {
-				if (block.type === "toolCall") calls.set(block.id, { name: block.name, args: block.arguments as Record<string, unknown> | undefined });
+				if (block.type === "toolCall")
+					calls.set(block.id, { name: block.name, args: block.arguments as Record<string, unknown> | undefined });
 			}
 		} else if (m.role === "toolResult" && !m.isError && (QUESTION_TOOLS as readonly string[]).includes(m.toolName)) {
 			// Like the transcript, pair the answer with the preceding call,
@@ -482,34 +557,53 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 		}
 	}
 	const pluginQuestions = sidePluginQuestions(messages);
-	const pluginResults = new Map(pluginQuestions.flatMap(question => question.result ? [[question.result, question] as const] : []));
-	const pluginProblems = new Map(messages.flatMap((message, messageIndex) => message.role !== "assistant" ? [] : message.content.flatMap((block, contentIndex) => {
-		if (block.type !== "toolCall") return [];
-		const snapshot = pluginProblemForCall(messages, { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name });
-		if (!snapshot) return [];
-		const tail = messages.slice(messageIndex + 1);
-		const nextAssistant = tail.findIndex(result => result.role === "assistant");
-		const result = (nextAssistant < 0 ? tail : tail.slice(0, nextAssistant)).find(result => result.role === "toolResult" && !result.isError && result.toolCallId === block.id && result.toolName === block.name);
-		return result ? [[result, snapshot] as const] : [];
-	})));
-	const openQuestions = new Set(questionCallsOf(messages).filter((c) => c.status === "answerable").map((c) => c.toolCallId));
+	const pluginResults = new Map(pluginQuestions.flatMap((question) => (question.result ? [[question.result, question] as const] : [])));
+	const pluginProblems = new Map(
+		messages.flatMap((message, messageIndex) =>
+			message.role !== "assistant"
+				? []
+				: message.content.flatMap((block, contentIndex) => {
+						if (block.type !== "toolCall") return [];
+						const snapshot = pluginProblemForCall(messages, {
+							messageId: message.id,
+							contentIndex,
+							toolCallId: block.id,
+							toolName: block.name,
+						});
+						if (!snapshot) return [];
+						const tail = messages.slice(messageIndex + 1);
+						const nextAssistant = tail.findIndex((result) => result.role === "assistant");
+						const result = (nextAssistant < 0 ? tail : tail.slice(0, nextAssistant)).find(
+							(result) =>
+								result.role === "toolResult" && !result.isError && result.toolCallId === block.id && result.toolName === block.name,
+						);
+						return result ? [[result, snapshot] as const] : [];
+					}),
+		),
+	);
+	const openQuestions = new Set(
+		questionCallsOf(messages)
+			.filter((c) => c.status === "answerable")
+			.map((c) => c.toolCallId),
+	);
 	const activeProblem = activeProblemOf(messages)?.toolCallId ?? null;
 	const failedOutputs = failedOutputCallIds(messages);
 	// An assessment can outlive the retained tail: keep its visible question
 	// or statement without recovering the private summary or answer key.
 	for (const question of pluginQuestions) {
-		if (!question.result && messages.slice(0, start).some(message => message.id === question.occurrence.messageId)) {
+		if (!question.result && messages.slice(0, start).some((message) => message.id === question.occurrence.messageId)) {
 			const md = sidePluginQuestionMarkdown(question);
 			if (md) blocks.push(md);
 		}
 	}
 	for (const m of messages.slice(0, start)) {
-		if (m.role === "assistant") for (const block of m.content) {
-			if (block.type === "toolCall" && openQuestions.has(block.id)) {
-				const open = openQuestionMarkdown(block.name, block.arguments, block.id);
-				if (open) blocks.push(open);
+		if (m.role === "assistant")
+			for (const block of m.content) {
+				if (block.type === "toolCall" && openQuestions.has(block.id)) {
+					const open = openQuestionMarkdown(block.name, block.arguments, block.id);
+					if (open) blocks.push(open);
+				}
 			}
-		}
 		if (m.role === "toolResult" && m.toolCallId === activeProblem && !m.isError) {
 			const problem = problemMarkdown(pluginProblems.get(m)?.input ?? calls.get(m.toolCallId)?.args, true);
 			if (problem) blocks.push(problem);
@@ -522,7 +616,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 		} else if (m.role === "assistant") {
 			const assistant = m as AssistantMessage;
 			for (const text of userFacingTextOf(assistant.content, failedOutputs)) blocks.push(`### Teacher\n\n${text.trim()}`);
-			for (const question of pluginQuestions.filter(question => question.occurrence.messageId === m.id && !question.result)) {
+			for (const question of pluginQuestions.filter((question) => question.occurrence.messageId === m.id && !question.result)) {
 				const md = sidePluginQuestionMarkdown(question);
 				if (md) blocks.push(md);
 			}

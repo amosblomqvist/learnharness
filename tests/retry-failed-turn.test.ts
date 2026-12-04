@@ -36,8 +36,18 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { subscribe } = await import("../src/core/events.ts");
 const { buildAnswer, normalizeOptions, resolveCorrect } = await import("../src/core/question-core.ts");
-const { ChatInputError, endsInFailedTurn, failedResponseAtEnd, inputAppends, parseChatInput, retryDrops } = await import("../src/core/input-events.ts");
-const { INTERRUPTED_TEXT, asAgentMessages, hasProbeDone, newHandoffMessage, newPlanBlockMessage, newUserMessage, reconstructRequestCause, toLlmMessages } = await import("../src/core/native-messages.ts");
+const { ChatInputError, endsInFailedTurn, failedResponseAtEnd, inputAppends, parseChatInput, retryDrops } =
+	await import("../src/core/input-events.ts");
+const {
+	INTERRUPTED_TEXT,
+	asAgentMessages,
+	hasProbeDone,
+	newHandoffMessage,
+	newPlanBlockMessage,
+	newUserMessage,
+	reconstructRequestCause,
+	toLlmMessages,
+} = await import("../src/core/native-messages.ts");
 const { phaseAt3Lh } = await import("../src/core/phases.ts");
 const { newCompactionMarker } = await import("../src/core/compaction.ts");
 
@@ -54,18 +64,22 @@ const QUIZ_INPUT = {
 	nodeId: "planet-order",
 };
 
-const networkFailure: FauxResponseStep = () => { throw new Error("fetch failed"); };
+const networkFailure: FauxResponseStep = () => {
+	throw new Error("fetch failed");
+};
 
 /** Record the actual model context after the app's native conversion. */
 function scripted(steps: FauxResponseStep[]) {
 	const contexts: string[][] = [];
 	const histories: string[] = [];
 	const faux = createFauxCore({});
-	faux.setResponses(steps.map((step) => (context, options, state, model) => {
-		contexts.push(context.messages.map((m) => m.role).filter((role) => role !== "system"));
-		histories.push(JSON.stringify(context.messages));
-		return typeof step === "function" ? step(context, options, state, model) : step;
-	}));
+	faux.setResponses(
+		steps.map((step) => (context, options, state, model) => {
+			contexts.push(context.messages.map((m) => m.role).filter((role) => role !== "system"));
+			histories.push(JSON.stringify(context.messages));
+			return typeof step === "function" ? step(context, options, state, model) : step;
+		}),
+	);
 	const engine: PiEngine = { model: faux.getModel(), streamFn: faux.streamSimple };
 	return { engine, contexts, histories };
 }
@@ -82,10 +96,7 @@ type AgentFactory = (opts: AgentBuildOptions & { teaching: boolean }) => Teachin
 
 /** POST one event; after acceptance drain the server-owned turn. */
 async function turn(engine: PiEngine, chatId: string, input: unknown, buildAgent?: AgentFactory): Promise<Response> {
-	const ack = await handleChatRequest(
-		post(chatId, input),
-		buildAgent ?? ((opts) => createTeacherAgent(undefined, { ...opts, engine })),
-	);
+	const ack = await handleChatRequest(post(chatId, input), buildAgent ?? ((opts) => createTeacherAgent(undefined, { ...opts, engine })));
 	if (ack.status === 200) {
 		const handle = runningTurn(chatId);
 		if (handle) await new Response(handle.subscribe()).text();
@@ -112,16 +123,26 @@ function gradedAnswer() {
 		explanation: QUIZ_INPUT.explanation,
 		createdAt: new Date().toISOString(),
 	};
-	return buildAnswer(qd, { values: ["Mercury"], thinking: "Mercury is the innermost", readingThinking: "I followed the planet ordering", confidence: 80 });
+	return buildAnswer(qd, {
+		values: ["Mercury"],
+		thinking: "Mercury is the innermost",
+		readingThinking: "I followed the planet ordering",
+		confidence: 80,
+	});
 }
 
 const roles = (chatId: string) => chatStore.getChat(chatId)!.messages.map((m) => m.role);
 const failed = (id: string, text = ""): LhMessage => ({
-	...fauxAssistantMessage(text, { stopReason: "error", errorMessage: "fetch failed" }), id,
+	...fauxAssistantMessage(text, { stopReason: "error", errorMessage: "fetch failed" }),
+	id,
 });
-const compaction = (firstKeptMessageId: string) => newCompactionMarker("summary", {
-	firstKeptMessageId, tokensBefore: 100, model: "fixture", at: "2026-01-01T00:00:00Z",
-});
+const compaction = (firstKeptMessageId: string) =>
+	newCompactionMarker("summary", {
+		firstKeptMessageId,
+		tokensBefore: 100,
+		model: "fixture",
+		at: "2026-01-01T00:00:00Z",
+	});
 
 function assertPreserved(before: LhMessage[], saved: LhMessage[]): void {
 	assert.deepEqual(saved.slice(0, before.length), before, "all previous messages, ids and partial content stay intact");
@@ -181,13 +202,19 @@ describe("failed-response Retry (issue #110)", () => {
 		chatStore.appendTurnUsage(chat.id, usage);
 		let release!: () => void;
 		let started!: () => void;
-		const waiting = new Promise<void>((resolve) => { release = resolve; });
-		const entered = new Promise<void>((resolve) => { started = resolve; });
-		const { engine, histories } = scripted([async () => {
-			started();
-			await waiting;
-			return fauxAssistantMessage("Replacement response.");
-		}]);
+		const waiting = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const entered = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		const { engine, histories } = scripted([
+			async () => {
+				started();
+				await waiting;
+				return fauxAssistantMessage("Replacement response.");
+			},
+		]);
 		const retry = turn(engine, chat.id, { type: "retry" });
 		await entered;
 		try {
@@ -245,7 +272,10 @@ describe("failed-response Retry (issue #110)", () => {
 		]);
 		const tools: AgentBuildOptions["tools"] = {
 			save_note: {
-				name: "save_note", label: "save_note", description: "Record one fixture side effect.", parameters: Type.Object({}),
+				name: "save_note",
+				label: "save_note",
+				description: "Record one fixture side effect.",
+				parameters: Type.Object({}),
 				execute: async () => {
 					executions++;
 					return { content: [{ type: "text", text: "Note saved" }], details: { saved: true } };
@@ -270,15 +300,23 @@ describe("failed-response Retry (issue #110)", () => {
 			() => fauxAssistantMessage([fauxToolCall("save_note", {}, { id: "unexecuted" })], { stopReason: "error", errorMessage: "cut off" }),
 			() => fauxAssistantMessage("Recovered without running the partial call."),
 		]);
-		const factory: AgentFactory = (opts) => createTeacherAgent(undefined, {
-			...opts, engine,
-			tools: {
-				save_note: {
-					name: "save_note", label: "save_note", description: "Must not execute.", parameters: Type.Object({}),
-					execute: async () => { executions++; return { content: [], details: {} }; },
+		const factory: AgentFactory = (opts) =>
+			createTeacherAgent(undefined, {
+				...opts,
+				engine,
+				tools: {
+					save_note: {
+						name: "save_note",
+						label: "save_note",
+						description: "Must not execute.",
+						parameters: Type.Object({}),
+						execute: async () => {
+							executions++;
+							return { content: [], details: {} };
+						},
+					},
 				},
-			},
-		});
+			});
 		const chat = createConfiguredChat("Test: unexecuted partial tool call");
 		await turn(engine, chat.id, { type: "text", text: "hello" }, factory);
 		assert.equal(executions, 0);
@@ -292,7 +330,8 @@ describe("failed-response Retry (issue #110)", () => {
 	it("a retained failed probe retries with the prober, concludes once, then selects the teacher", async () => {
 		const input = { assessment: { strands: [{ strand: "planet order", assessment: "Names known; ordering needs work." }] } };
 		const { engine, histories } = scripted([
-			() => fauxAssistantMessage([fauxToolCall("probe_done", input, { id: "failed-probe" })], { stopReason: "error", errorMessage: "cut off" }),
+			() =>
+				fauxAssistantMessage([fauxToolCall("probe_done", input, { id: "failed-probe" })], { stopReason: "error", errorMessage: "cut off" }),
 			() => fauxAssistantMessage([fauxToolCall("probe_done", input, { id: "fresh-probe" })], { stopReason: "toolUse" }),
 			() => fauxAssistantMessage("Now planning the lesson."),
 		]);
@@ -302,9 +341,16 @@ describe("failed-response Retry (issue #110)", () => {
 		const factory: AgentFactory = (opts) => {
 			selections.push(opts.teaching);
 			if (opts.teaching) return createTeacherAgent(undefined, { ...opts, engine });
-			return createProberAgent({
-				chatId: chat.id, chatStore, jobStore, deliver: (s) => delivered.push(s), spawn: () => {},
-			}, { ...opts, engine });
+			return createProberAgent(
+				{
+					chatId: chat.id,
+					chatStore,
+					jobStore,
+					deliver: (s) => delivered.push(s),
+					spawn: () => {},
+				},
+				{ ...opts, engine },
+			);
 		};
 		await turn(engine, chat.id, { type: "text", text: "teach me planet order" }, factory);
 		const before = chatStore.getChat(chat.id)!.messages;
@@ -320,7 +366,10 @@ describe("failed-response Retry (issue #110)", () => {
 		assert.equal(hasProbeDone(recovered), true);
 		assert.equal(phaseAt3Lh(recovered), "plan");
 		assert.equal(delivered.length, 1, "the full retained-store guard accepts the fresh conclusion");
-		assert.deepEqual(recovered.filter((m) => m.role === "toolResult").map((m) => m.role === "toolResult" && m.toolCallId), ["fresh-probe"]);
+		assert.deepEqual(
+			recovered.filter((m) => m.role === "toolResult").map((m) => m.role === "toolResult" && m.toolCallId),
+			["fresh-probe"],
+		);
 		assert.doesNotMatch(histories[1]!, /failed-probe/, "the failed call is omitted only from temporary Retry history");
 		assert.equal(histories.length, 2, "no extra model call after the recovered conclusion");
 
@@ -338,8 +387,20 @@ describe("failed-response Retry (issue #110)", () => {
 			const chat = createConfiguredChat(`Test: ${kind} retry`, kind === "practice" ? "practice" : undefined);
 			const before: LhMessage[] = [newUserMessage("hello")];
 			if (kind === "teacher") {
-				before.push({ ...fauxAssistantMessage([fauxToolCall("probe_done", {}, { id: "probe-1" })], { stopReason: "toolUse" }), id: "probe-response" });
-				before.push({ id: "probe-result", role: "toolResult", toolCallId: "probe-1", toolName: "probe_done", content: [], details: { ok: true }, isError: false, timestamp: 1 });
+				before.push({
+					...fauxAssistantMessage([fauxToolCall("probe_done", {}, { id: "probe-1" })], { stopReason: "toolUse" }),
+					id: "probe-response",
+				});
+				before.push({
+					id: "probe-result",
+					role: "toolResult",
+					toolCallId: "probe-1",
+					toolName: "probe_done",
+					content: [],
+					details: { ok: true },
+					isError: false,
+					timestamp: 1,
+				});
 			}
 			before.push(failed("failed-response", "Partial reply."));
 			chatStore.saveMessages(chat.id, before);
@@ -347,7 +408,8 @@ describe("failed-response Retry (issue #110)", () => {
 				assert.equal(opts.teaching, kind === "teacher");
 				assert.ok(opts.messages?.every((m) => m.role !== "assistant" || m.stopReason !== "error"));
 				if (kind === "practice") return createPracticeAgent({ chatId: chat.id, chatStore }, { ...opts, engine });
-				if (kind === "prober") return createProberAgent({ chatId: chat.id, chatStore, jobStore, deliver: () => {}, spawn: () => {} }, { ...opts, engine });
+				if (kind === "prober")
+					return createProberAgent({ chatId: chat.id, chatStore, jobStore, deliver: () => {}, spawn: () => {} }, { ...opts, engine });
 				return createTeacherAgent(undefined, { ...opts, engine });
 			};
 			assert.equal((await turn(engine, chat.id, { type: "retry" }, factory)).status, 200);
@@ -380,16 +442,23 @@ describe("retained generations and Pi's native provider filtering", () => {
 		it(`does not fabricate results for ${stopReason} partial tool calls on later requests`, () => {
 			const faux = createFauxCore({});
 			const partial: LhMessage = {
-				...fauxAssistantMessage([fauxToolCall("save_note", {}, { id: "partial-call" })], { stopReason }), id: "partial",
+				...fauxAssistantMessage([fauxToolCall("save_note", {}, { id: "partial-call" })], { stopReason }),
+				id: "partial",
 			};
 			const recovered: LhMessage = { ...fauxAssistantMessage("Recovered."), id: "recovered" };
 			const messages = [newUserMessage("hello"), partial, recovered, newUserMessage("next question")];
 			const before = JSON.parse(JSON.stringify(messages));
 			const converted = toLlmMessages(asAgentMessages(messages));
-			assert.ok(converted.some((m) => m.role === "assistant" && m.stopReason === stopReason), "the app still leaves failed-generation filtering to Pi");
+			assert.ok(
+				converted.some((m) => m.role === "assistant" && m.stopReason === stopReason),
+				"the app still leaves failed-generation filtering to Pi",
+			);
 			assert.equal(converted.filter((m) => m.role === "toolResult").length, 0, "no orphan synthetic result for an unexecuted partial call");
 			const providerHistory = transformMessages(converted, faux.getModel());
-			assert.deepEqual(providerHistory.map((m) => m.role), ["user", "assistant", "user"]);
+			assert.deepEqual(
+				providerHistory.map((m) => m.role),
+				["user", "assistant", "user"],
+			);
 			assert.doesNotMatch(JSON.stringify(providerHistory), /partial-call/);
 			assert.deepEqual(messages, before, "model conversion never changes the saved attempts");
 		});
@@ -398,15 +467,24 @@ describe("retained generations and Pi's native provider filtering", () => {
 	it("keeps an actual tool-cancellation result and its completed calling message", () => {
 		const faux = createFauxCore({});
 		const call: LhMessage = {
-			...fauxAssistantMessage([fauxToolCall("save_note", {}, { id: "completed-call" })], { stopReason: "toolUse" }), id: "caller",
+			...fauxAssistantMessage([fauxToolCall("save_note", {}, { id: "completed-call" })], { stopReason: "toolUse" }),
+			id: "caller",
 		};
 		const cancellation: LhMessage = {
-			id: "cancelled-result", role: "toolResult", toolCallId: "completed-call", toolName: "save_note",
-			content: [{ type: "text", text: "Tool execution was aborted." }], isError: true, timestamp: 1,
+			id: "cancelled-result",
+			role: "toolResult",
+			toolCallId: "completed-call",
+			toolName: "save_note",
+			content: [{ type: "text", text: "Tool execution was aborted." }],
+			isError: true,
+			timestamp: 1,
 		};
 		const messages = [newUserMessage("hello"), call, cancellation, newUserMessage("continue")];
 		const providerHistory = transformMessages(toLlmMessages(asAgentMessages(messages)), faux.getModel());
-		assert.deepEqual(providerHistory.map((m) => m.role), ["user", "assistant", "toolResult", "user"]);
+		assert.deepEqual(
+			providerHistory.map((m) => m.role),
+			["user", "assistant", "toolResult", "user"],
+		);
 		const result = providerHistory.find((m) => m.role === "toolResult");
 		assert.ok(result?.role === "toolResult");
 		assert.equal(result.toolCallId, "completed-call");
@@ -417,12 +495,16 @@ describe("retained generations and Pi's native provider filtering", () => {
 	it("still repairs an unanswered call from a completed generation", () => {
 		const faux = createFauxCore({});
 		const question: LhMessage = {
-			...fauxAssistantMessage([fauxToolCall("quiz", QUIZ_INPUT, { id: "unanswered-question" })], { stopReason: "toolUse" }), id: "question",
+			...fauxAssistantMessage([fauxToolCall("quiz", QUIZ_INPUT, { id: "unanswered-question" })], { stopReason: "toolUse" }),
+			id: "question",
 		};
 		const messages = [newUserMessage("hello"), question, newUserMessage("move on")];
 		const before = JSON.parse(JSON.stringify(messages));
 		const providerHistory = transformMessages(toLlmMessages(asAgentMessages(messages)), faux.getModel());
-		assert.deepEqual(providerHistory.map((m) => m.role), ["user", "assistant", "toolResult", "user"]);
+		assert.deepEqual(
+			providerHistory.map((m) => m.role),
+			["user", "assistant", "toolResult", "user"],
+		);
 		const result = providerHistory.find((m) => m.role === "toolResult");
 		assert.ok(result?.role === "toolResult");
 		assert.equal(result.toolCallId, "unanswered-question");
@@ -438,9 +520,13 @@ describe("Retry refusal and revalidation", () => {
 		const before = chatStore.getChat(chat.id)!;
 		rememberTurnFailure(chat.id, "Existing settlement notice");
 		const events: string[] = [];
-		const unsubscribe = subscribe((event) => { if ("chatId" in event && event.chatId === chat.id) events.push(event.type); });
+		const unsubscribe = subscribe((event) => {
+			if ("chatId" in event && event.chatId === chat.id) events.push(event.type);
+		});
 		try {
-			const res = await handleChatRequest(post(chat.id, { type: "retry" }), () => { throw new Error("must not construct an agent"); });
+			const res = await handleChatRequest(post(chat.id, { type: "retry" }), () => {
+				throw new Error("must not construct an agent");
+			});
 			assert.equal(res.status, 400, "invalid retry wins even with an unavailable subscription model");
 			assert.match(await res.text(), /requires a failed turn/);
 			assert.deepEqual(chatStore.getChat(chat.id), before);
@@ -463,7 +549,7 @@ describe("Retry refusal and revalidation", () => {
 		const snapshot = chatStore.getChat(chat.id)!;
 		const res = await turn(engine, chat.id, { type: "retry" });
 		assert.equal(res.status, 400);
-		const body = await res.json() as { error: string };
+		const body = (await res.json()) as { error: string };
 		assert.equal(body.error, "fetch failed\n\nThis response cannot be retried after compaction. Send a new message to continue.");
 		assert.deepEqual(chatStore.getChat(chat.id), snapshot);
 		assert.equal(contexts.length, 0);
@@ -487,7 +573,9 @@ describe("Retry refusal and revalidation", () => {
 				return read(id);
 			});
 			const events: string[] = [];
-			const unsubscribe = subscribe((event) => { if ("chatId" in event && event.chatId === chat.id) events.push(event.type); });
+			const unsubscribe = subscribe((event) => {
+				if ("chatId" in event && event.chatId === chat.id) events.push(event.type);
+			});
 			try {
 				const res = await turn(engine, chat.id, { type: "retry" });
 				assert.equal(res.status, 400);
@@ -522,7 +610,8 @@ describe("the Retry button's client path", () => {
 		const explanation = "This response cannot be retried after compaction. Send a new message to continue.";
 		const refused = `fetch failed\n\n${explanation}`;
 		const m = new SessionModel({
-			chatId: "chat_x", initialMessages: messages,
+			chatId: "chat_x",
+			initialMessages: messages,
 			fetch: async (_url, init) => {
 				assert.equal(init?.method, "POST");
 				assert.deepEqual(JSON.parse(String(init?.body)).input, { type: "retry" });
@@ -538,14 +627,23 @@ describe("the Retry button's client path", () => {
 	});
 
 	for (const { status, body, expected } of [
-		{ status: 400, body: '{"error":"retry input requires a failed turn to retry"}', expected: "retry input requires a failed turn to retry" },
+		{
+			status: 400,
+			body: '{"error":"retry input requires a failed turn to retry"}',
+			expected: "retry input requires a failed turn to retry",
+		},
 		{ status: 400, body: "Plain refusal", expected: "Plain refusal" },
 		{ status: 400, body: '{"reason":"not an error envelope"}', expected: '{"reason":"not an error envelope"}' },
-		{ status: 503, body: '{"error":"model gate","code":"models_not_configured"}', expected: '{"error":"model gate","code":"models_not_configured"}' },
+		{
+			status: 503,
+			body: '{"error":"model gate","code":"models_not_configured"}',
+			expected: '{"error":"model gate","code":"models_not_configured"}',
+		},
 	]) {
 		it(`preserves the appropriate Retry refusal format for ${status}: ${body}`, async () => {
 			const m = new SessionModel({
-				chatId: "chat_x", initialMessages: [newUserMessage("hello"), failed("failed-response")],
+				chatId: "chat_x",
+				initialMessages: [newUserMessage("hello"), failed("failed-response")],
 				fetch: async () => new Response(body, { status }),
 			});
 			await m.send({ type: "retry" });
@@ -594,12 +692,20 @@ describe("Retry eligibility and temporary omissions (pure)", () => {
 		const marker = compaction(user.id);
 		assert.deepEqual([...retryDrops([user, failure, block])], ["a1"]);
 		assert.equal(endsInFailedTurn([user, block]), false);
-		for (const messages of [[user, failure, marker], [user, failure, marker, block], [user, failure, block, marker]]) {
+		for (const messages of [
+			[user, failure, marker],
+			[user, failure, marker, block],
+			[user, failure, block, marker],
+		]) {
 			assert.equal(endsInFailedTurn(messages), false);
 			assert.equal(failedResponseAtEnd(messages)?.id, failure.id, "only the Retry button disappears, not the banner");
 			assert.throws(() => retryDrops(messages), /fetch failed[\s\S]*cannot be retried after compaction/);
 		}
-		assert.deepEqual([...retryDrops([user, failed("old"), marker, failed("new")])], ["new"], "a failure after compaction can retry its already-compacted starting state");
+		assert.deepEqual(
+			[...retryDrops([user, failed("old"), marker, failed("new")])],
+			["new"],
+			"a failure after compaction can retry its already-compacted starting state",
+		);
 	});
 
 	it("excludes aborts, healthy responses, missing input and assistant-only predecessors", () => {

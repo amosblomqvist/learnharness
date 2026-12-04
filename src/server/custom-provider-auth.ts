@@ -22,14 +22,25 @@ export function customAuthState(inspectKey = false, requiredConfig?: CustomProvi
 		if (!inspectKey || (requiredConfig && !customBindingMatches(requiredConfig, snapshot.binding))) return result;
 		result.fileKey = snapshot.fileKey();
 		const record = authEnvRecord();
-		const envKey = process.env.LH_IGNORE_ENV_KEYS !== "1" && record.realEnv.has(CUSTOM_PROVIDER.envVar) ? process.env[CUSTOM_PROVIDER.envVar] : undefined;
+		const envKey =
+			process.env.LH_IGNORE_ENV_KEYS !== "1" && record.realEnv.has(CUSTOM_PROVIDER.envVar)
+				? process.env[CUSTOM_PROVIDER.envVar]
+				: undefined;
 		result.source = envKey !== undefined ? "env" : result.fileKey !== undefined ? "file" : "none";
 		result.key = (envKey ?? result.fileKey)?.trim() || undefined;
 		return result;
-	} catch { return { readable: false, source: "none" }; }
+	} catch {
+		return { readable: false, source: "none" };
+	}
 }
 export function customKeyAuthorized(cp: CustomProviderSettings | undefined, state: CustomAuthState): boolean {
-	return cp?.authMode === "apiKey" && state.readable && customBindingMatches(cp, state.binding) && Boolean(state.key) && (state.source === "env" || state.binding?.fileKeyBaseUrl === cp?.baseUrl);
+	return (
+		cp?.authMode === "apiKey" &&
+		state.readable &&
+		customBindingMatches(cp, state.binding) &&
+		Boolean(state.key) &&
+		(state.source === "env" || state.binding?.fileKeyBaseUrl === cp?.baseUrl)
+	);
 }
 /** Reflect only after the atomic pair is committed. Runtime file resolution
  * does not rely on this compatibility mirror, including after a failed write. */
@@ -37,7 +48,12 @@ export function persistCustomAuth(binding: CustomAuthBinding | undefined, fileKe
 	writeCustomAuth(binding, fileKey);
 	const record = authEnvRecord();
 	if (!record.realEnv.has(CUSTOM_PROVIDER.envVar)) {
-		if (fileKey === undefined) { delete process.env[CUSTOM_PROVIDER.envVar]; record.fillGap.delete(CUSTOM_PROVIDER.envVar); }
-		else { process.env[CUSTOM_PROVIDER.envVar] = fileKey; record.fillGap.add(CUSTOM_PROVIDER.envVar); }
+		if (fileKey === undefined) {
+			delete process.env[CUSTOM_PROVIDER.envVar];
+			record.fillGap.delete(CUSTOM_PROVIDER.envVar);
+		} else {
+			process.env[CUSTOM_PROVIDER.envVar] = fileKey;
+			record.fillGap.add(CUSTOM_PROVIDER.envVar);
+		}
 	}
 }

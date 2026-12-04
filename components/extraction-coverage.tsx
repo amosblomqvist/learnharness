@@ -81,9 +81,7 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 	}
 }
 
-export type RequestExtractResult =
-	| { ok: true; started: boolean; running: boolean }
-	| { ok: false; error: string };
+export type RequestExtractResult = { ok: true; started: boolean; running: boolean } | { ok: false; error: string };
 
 /** The manual-extract seam, shared by surfaces and unit tests.
  *  202 started → { ok: true, started: true, running: true }
@@ -110,10 +108,7 @@ export async function requestExtract(chatId: string): Promise<RequestExtractResu
 			const started = body?.started === true || res.status === 202;
 			return { ok: true, started, running: started };
 		}
-		const message =
-			typeof body?.error === "string" && body.error.trim().length > 0
-				? body.error
-				: "Could not start extraction.";
+		const message = typeof body?.error === "string" && body.error.trim().length > 0 ? body.error : "Could not start extraction.";
 		return { ok: false, error: message };
 	} catch {
 		return { ok: false, error: "Could not reach the server to start extraction." };
@@ -130,7 +125,9 @@ function useCoverageLoader(chatId: string, apply: (next: SessionCoverage | null)
 	useEffect(() => {
 		const session = { active: null, queued: null };
 		sessionRef.current = session;
-		return () => { sessionRef.current = null; };
+		return () => {
+			sessionRef.current = null;
+		};
 	}, [chatId]);
 	return useCallback(() => {
 		const session = sessionRef.current;
@@ -181,7 +178,9 @@ function SessionCoverageMenu({ chatId }: { chatId: string }) {
 
 	useEffect(() => {
 		mountedRef.current = true;
-		return () => { mountedRef.current = false; };
+		return () => {
+			mountedRef.current = false;
+		};
 	}, []);
 
 	const applyCoverage = useCallback((next: SessionCoverage | null) => {
@@ -281,19 +280,14 @@ export function CoverageMenuBody({
 				<span className="text-muted-foreground">fully extracted</span>
 			) : (
 				<span className="flex flex-col">
-					<span className="tabular-nums text-foreground">
-						{formatTokens(coverage.uncoveredTokens)} tok uncovered
-					</span>
+					<span className="tabular-nums text-foreground">{formatTokens(coverage.uncoveredTokens)} tok uncovered</span>
 					<span className="tabular-nums text-muted-foreground">
 						{coverage.uncoveredCount} message{coverage.uncoveredCount === 1 ? "" : "s"} unextracted
 					</span>
 				</span>
 			)}
 			{visibleError && (
-				<span
-					data-testid="ctx-coverage-error"
-					className="text-[11px] leading-snug text-destructive break-words"
-				>
+				<span data-testid="ctx-coverage-error" className="text-[11px] leading-snug text-destructive break-words">
 					{visibleError}
 				</span>
 			)}
@@ -344,7 +338,9 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	const [nonce, setNonce] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
-	const popupLayer = usePopoverDismiss(rootRef, open && graph !== null && graph.enabled && coverage !== null, () => setOpen(false), { layerRootRef: panelRef });
+	const popupLayer = usePopoverDismiss(rootRef, open && graph !== null && graph.enabled && coverage !== null, () => setOpen(false), {
+		layerRootRef: panelRef,
+	});
 
 	// The dock's debounced activity refresh also observes fast runs and
 	// preflight failures that never appear as a running row in a feed read.
@@ -426,11 +422,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 export function CoverageRingGlyph({ fill, running }: { fill: number; running: boolean }) {
 	const C = 2 * Math.PI * 6; // r=6 in the 16px viewBox
 	return (
-		<svg
-			viewBox="0 0 16 16"
-			className={running ? "size-full animate-pulse" : "size-full"}
-			aria-hidden="true"
-		>
+		<svg viewBox="0 0 16 16" className={running ? "size-full animate-pulse" : "size-full"} aria-hidden="true">
 			<circle cx="8" cy="8" r="6" fill="none" strokeWidth="2.5" className="stroke-border" />
 			<circle
 				cx="8"
@@ -453,21 +445,15 @@ export function CoverageRingGlyph({ fill, running }: { fill: number; running: bo
 export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
 	return (
 		<>
-			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Extraction coverage
-			</div>
+			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Extraction coverage</div>
 			<div className="flex flex-col gap-1 text-muted-foreground">
 				<div className="flex justify-between gap-2">
 					<span>Uncovered</span>
-					<span className="tabular-nums text-card-foreground">
-						{formatTokens(coverage.uncoveredTokens)} tokens
-					</span>
+					<span className="tabular-nums text-card-foreground">{formatTokens(coverage.uncoveredTokens)} tokens</span>
 				</div>
 				<div className="flex justify-between gap-2">
 					<span>Covered</span>
-					<span className="tabular-nums text-card-foreground">
-						{formatTokens(coverage.coveredTokens)} tokens
-					</span>
+					<span className="tabular-nums text-card-foreground">{formatTokens(coverage.coveredTokens)} tokens</span>
 				</div>
 				<div className="flex justify-between gap-2">
 					<span>Messages</span>
@@ -477,15 +463,11 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 				</div>
 				<div className="flex justify-between gap-2">
 					<span>Chunk threshold</span>
-					<span className="tabular-nums text-card-foreground">
-						{formatTokens(chunkTokens)} tokens
-					</span>
+					<span className="tabular-nums text-card-foreground">{formatTokens(chunkTokens)} tokens</span>
 				</div>
 				<div className="flex justify-between gap-2">
 					<span>Last extraction</span>
-					<span className="tabular-nums text-card-foreground">
-						{coverage.lastFoldedAt ? timeAgo(coverage.lastFoldedAt) : "—"}
-					</span>
+					<span className="tabular-nums text-card-foreground">{coverage.lastFoldedAt ? timeAgo(coverage.lastFoldedAt) : "—"}</span>
 				</div>
 				{coverage.running && (
 					<div className="flex justify-between gap-2" data-testid="coverage-ring-running">
@@ -494,10 +476,7 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 					</div>
 				)}
 				{!coverage.running && coverage.lastError && (
-					<div
-						data-testid="coverage-ring-error"
-						className="mt-1 border-t pt-1.5 text-[11px] leading-snug text-destructive break-words"
-					>
+					<div data-testid="coverage-ring-error" className="mt-1 border-t pt-1.5 text-[11px] leading-snug text-destructive break-words">
 						{coverage.lastError}
 					</div>
 				)}

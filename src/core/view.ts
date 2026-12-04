@@ -34,8 +34,19 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
-import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
+import {
+	modelSolutionForConclude,
+	PRACTICE_CONCLUDE_TOOL,
+	problemInputForConclude,
+	SEND_TO_USER_TOOL,
+	sendToUserText,
+	pluginQuestionResultMatches,
+} from "./native-messages.ts";
+import {
+	readPluginQuestionMessageAnnotation,
+	readPluginQuestionCancellation,
+	type PluginQuestionAnnotationRead,
+} from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
@@ -109,7 +120,10 @@ function textPart(text: string): LhViewPart {
 function applyResult(part: LhViewPart, result: ToolResultMessage): void {
 	if (part.pluginQuestion) {
 		// Authored payload/error prose must never escape through generic trace.
-		if (result.isError) { part.state = "output-error"; return; }
+		if (result.isError) {
+			part.state = "output-error";
+			return;
+		}
 		part.state = "output-available";
 		part.output = result.details;
 		return;
@@ -159,16 +173,25 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			// NEWEST-FIRST part scan within a group (the Lacan heal, 2026-10-04):
 			// a result pairs with the most RECENT call carrying its id. Unique
 			// ids (the uniquifier guarantees them for new turns) make scan order
-		// irrelevant; for legacy duplicate-id records (DeepSeek's per-response
-		// `call_0`) this routes each answer to its own call instead of letting
-		// a later result overwrite an earlier question's card.
+			// irrelevant; for legacy duplicate-id records (DeepSeek's per-response
+			// `call_0`) this routes each answer to its own call instead of letting
+			// a later result overwrite an earlier question's card.
 			const parts = out[i]!.parts;
 			for (let p = parts.length - 1; p >= 0; p--) {
 				const part = parts[p]!;
 				if (!part.type.startsWith("tool-") || part.toolCallId !== result.toolCallId) continue;
 				if (part.pluginQuestion) {
-					const occurrence = { messageId: part.sourceMessageId!, contentIndex: part.sourceContentIndex!, toolCallId: part.toolCallId!, toolName: part.type.slice(5) };
-					if (pluginQuestionResultMatches(result, occurrence, part.pluginQuestion) || (result.isError && part.pluginQuestion.status !== "posed")) return part;
+					const occurrence = {
+						messageId: part.sourceMessageId!,
+						contentIndex: part.sourceContentIndex!,
+						toolCallId: part.toolCallId!,
+						toolName: part.type.slice(5),
+					};
+					if (
+						pluginQuestionResultMatches(result, occurrence, part.pluginQuestion) ||
+						(result.isError && part.pluginQuestion.status !== "posed")
+					)
+						return part;
 					continue;
 				}
 				if (!result.lhQuestionOccurrence && !readPluginQuestionCancellation(result.details)) return part;
@@ -203,11 +226,14 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 
 		if (role === "user") {
 			const content = m.content as string | Array<{ type: string; text?: string }>;
-			const parts = typeof content === "string" ? [textPart(content)] : content.flatMap((block): LhViewPart[] => {
-				if (block.type === "text") return [textPart(block.text as string)];
-				if (block.type === "image") return [{ ...block as ImageContent }];
-				return [];
-			});
+			const parts =
+				typeof content === "string"
+					? [textPart(content)]
+					: content.flatMap((block): LhViewPart[] => {
+							if (block.type === "text") return [textPart(block.text as string)];
+							if (block.type === "image") return [{ ...(block as ImageContent) }];
+							return [];
+						});
 			out.push({ id: m.id, role: "user", parts });
 			continue;
 		}
@@ -253,14 +279,27 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 					if (annotation.status !== "absent") {
 						// Source position, not reasoning-partitioned/grouped view index.
-						rest.push({ type: `tool-${block.name}`, toolCallId: block.id,
-							sourceMessageId: m.id, sourceContentIndex: contentIndex, pluginQuestion: annotation,
-							state: annotation.status === "posed" ? "input-available" : streamingMessage ? "input-streaming" : "output-error" });
+						rest.push({
+							type: `tool-${block.name}`,
+							toolCallId: block.id,
+							sourceMessageId: m.id,
+							sourceContentIndex: contentIndex,
+							pluginQuestion: annotation,
+							state: annotation.status === "posed" ? "input-available" : streamingMessage ? "input-streaming" : "output-error",
+						});
 						continue;
 					}
 					const part = toolPartOf(block, live, streamingMessage);
-					const pluginProblem = pluginProblemForCall(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
-					if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
+					const pluginProblem = pluginProblemForCall(messages, {
+						messageId: m.id,
+						contentIndex,
+						toolCallId: block.id,
+						toolName: block.name,
+					});
+					if (pluginProblem) {
+						part.pluginProblem = pluginProblem;
+						part.input = pluginProblem.input;
+					}
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
 						part.sourceMessageId = m.id;
 						part.sourceContentIndex = contentIndex;
@@ -462,7 +501,11 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "plugin-problem-submission": {
-			out.push({ id: marker.id, role: "user", parts: [{ type: "data-plugin-problem-submission", id: `ps_${marker.id}`, data: marker.details }] });
+			out.push({
+				id: marker.id,
+				role: "user",
+				parts: [{ type: "data-plugin-problem-submission", id: `ps_${marker.id}`, data: marker.details }],
+			});
 			return;
 		}
 		case "practice-thinking": {
@@ -510,10 +553,10 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 				role: "user",
 				parts: [
 					{
-					type: "data-compaction",
-					id: `cm_${marker.id}`,
-					data: { content: marker.content, details: marker.details as CompactionDetails },
-				},
+						type: "data-compaction",
+						id: `cm_${marker.id}`,
+						data: { content: marker.content, details: marker.details as CompactionDetails },
+					},
 				],
 			});
 			return;

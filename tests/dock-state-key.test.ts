@@ -21,14 +21,8 @@ describe("dockStateKey (the height-morph trigger)", () => {
 	});
 
 	it("the fold toggling the key is what animates: same variant + same fold = same key (typing growth never morphs)", () => {
-		assert.equal(
-			dockStateKey("practice:call_p1", true, true),
-			dockStateKey("practice:call_p1", true, true),
-		);
-		assert.notEqual(
-			dockStateKey("practice:call_p1", true, true),
-			dockStateKey("practice:call_p1", true, false),
-		);
+		assert.equal(dockStateKey("practice:call_p1", true, true), dockStateKey("practice:call_p1", true, true));
+		assert.notEqual(dockStateKey("practice:call_p1", true, true), dockStateKey("practice:call_p1", true, false));
 	});
 
 	it("an undocked band (the composer) has no fold term", () => {

@@ -23,20 +23,43 @@ function teacher() {
 			subscriptions++;
 			let view!: ReadableStreamDefaultController<Uint8Array>;
 			return new ReadableStream({
-				start(controller) { view = controller; views.add(view); for (const text of replay) controller.enqueue(encode(text)); },
-				cancel() { cancellations++; views.delete(view); },
+				start(controller) {
+					view = controller;
+					views.add(view);
+					for (const text of replay) controller.enqueue(encode(text));
+				},
+				cancel() {
+					cancellations++;
+					views.delete(view);
+				},
 			});
 		},
-		abort() { aborted++; },
+		abort() {
+			aborted++;
+		},
 	};
 	return {
 		handle,
-		get aborted() { return aborted; },
-		get subscriptions() { return subscriptions; },
-		get cancellations() { return cancellations; },
-		send(text: string) { replay.push(text); for (const view of views) view.enqueue(encode(text)); },
-		settle() { for (const view of views) view.close(); views.clear(); },
-		replayText() { return replay.join(""); },
+		get aborted() {
+			return aborted;
+		},
+		get subscriptions() {
+			return subscriptions;
+		},
+		get cancellations() {
+			return cancellations;
+		},
+		send(text: string) {
+			replay.push(text);
+			for (const view of views) view.enqueue(encode(text));
+		},
+		settle() {
+			for (const view of views) view.close();
+			views.clear();
+		},
+		replayText() {
+			return replay.join("");
+		},
 	};
 }
 
@@ -51,7 +74,9 @@ describe("private turn preparation ownership", () => {
 			assert.equal(isTurnRunning(id), true);
 			assert.equal(claimPreparingTurn(id), null);
 			assert.equal(beginTurn(id), false);
-		} finally { prep.finish(); }
+		} finally {
+			prep.finish();
+		}
 		assert.equal(prep.isCurrent(), false);
 		assert.equal(runningTurn(id), undefined);
 		assert.equal(isTurnRunning(id), false);
@@ -63,7 +88,10 @@ describe("private turn preparation ownership", () => {
 		const outer = runningTurn(id)!;
 		const cancelled = outer.subscribe().getReader();
 		let readCompleted = false;
-		const pending = cancelled.read().then((result) => { readCompleted = true; return result; });
+		const pending = cancelled.read().then((result) => {
+			readCompleted = true;
+			return result;
+		});
 		await Promise.resolve();
 		assert.equal(readCompleted, false, "no synthetic agent_start/terminal while grading");
 		await cancelled.cancel();
@@ -75,7 +103,9 @@ describe("private turn preparation ownership", () => {
 		prep.handoff(real.handle);
 		assert.equal(real.subscriptions, 1, "cancelled waiting subscriber never attaches to teacher");
 		assert.equal(runningTurn(id), outer);
-		real.send("data: [DONE]\n\n"); real.settle(); prep.finish();
+		real.send("data: [DONE]\n\n");
+		real.settle();
+		prep.finish();
 		assert.equal(await text, real.replayText());
 	});
 
@@ -88,7 +118,9 @@ describe("private turn preparation ownership", () => {
 		prep.handoff(real.handle);
 		real.send('data: {"type":"message_end"}\n\n');
 		const late = new Response(outer.subscribe()).text();
-		real.send("data: [DONE]\n\n"); real.settle(); prep.finish();
+		real.send("data: [DONE]\n\n");
+		real.settle();
+		prep.finish();
 		assert.equal(await first, real.replayText());
 		assert.equal(await late, real.replayText());
 		assert.equal(real.subscriptions, 2);
@@ -107,7 +139,8 @@ describe("private turn preparation ownership", () => {
 		assert.equal(prep.signal.aborted, false);
 		assert.deepEqual(abortTurn(id), { ok: true });
 		assert.equal(real.aborted, 1);
-		real.settle(); prep.finish();
+		real.settle();
+		prep.finish();
 	});
 
 	for (const outcome of ["sibling save", "refusal", "save failure", "startup failure", "abort settlement"]) {
@@ -123,7 +156,8 @@ describe("private turn preparation ownership", () => {
 				assert.equal(runningTurn(id), outer);
 			}
 			if (outcome.includes("failure")) rememberTurnFailure(id, "Save/start failed");
-			prep.finish(); prep.finish();
+			prep.finish();
+			prep.finish();
 			const expected = await settledTurnResponse(id).text();
 			for (const text of texts) assert.equal(await text, expected);
 			assert.equal(await new Response(outer.subscribe()).text(), expected, "late retained handle also terminates");
@@ -151,7 +185,10 @@ describe("private turn preparation ownership", () => {
 			assert.equal(isTurnRunning(id), true);
 			now += 2 * 60_000;
 			assert.equal(isTurnRunning(id), false, "existing teacher TTL resumes after transfer");
-		} finally { prep.finish(); Date.now = originalNow; }
+		} finally {
+			prep.finish();
+			Date.now = originalNow;
+		}
 
 		const aborted = claimPreparingTurn(id)!;
 		try {
@@ -160,7 +197,10 @@ describe("private turn preparation ownership", () => {
 			assert.equal(aborted.signal.aborted, true);
 			assert.equal(aborted.isCurrent(), true);
 			assert.equal(beginTurn(id), false);
-		} finally { aborted.finish(); Date.now = originalNow; }
+		} finally {
+			aborted.finish();
+			Date.now = originalNow;
+		}
 	});
 
 	it("finish is owner-fenced and idempotent, including an expired teacher's late cleanup", () => {
@@ -177,11 +217,16 @@ describe("private turn preparation ownership", () => {
 			assert.ok(successor);
 			const nextHandle = runningTurn(id);
 			assert.equal(prep.isCurrent(), false);
-			prep.finish(); prep.finish();
+			prep.finish();
+			prep.finish();
 			assert.equal(runningTurn(id), nextHandle);
 			assert.equal(successor.isCurrent(), true);
 			assert.equal(isTurnRunning(id), true);
-		} finally { prep.finish(); successor.finish(); Date.now = originalNow; }
+		} finally {
+			prep.finish();
+			successor.finish();
+			Date.now = originalNow;
+		}
 	});
 
 	it("settlement announces once and cannot unregister a successor admitted by a settlement listener", () => {
@@ -196,12 +241,17 @@ describe("private turn preparation ownership", () => {
 			next.prep = claimPreparingTurn(id);
 		});
 		try {
-			prep.finish(); prep.finish();
+			prep.finish();
+			prep.finish();
 			assert.equal(settled, 1);
 			assert.ok(next.prep);
 			assert.equal(next.prep.isCurrent(), true);
 			assert.ok(runningTurn(id), "late unregister did not remove the successor");
-		} finally { off(); prep.finish(); next.prep?.finish(); }
+		} finally {
+			off();
+			prep.finish();
+			next.prep?.finish();
+		}
 	});
 
 	it("stale or aborted handoff aborts the incoming teacher and throws without changing ownership", () => {
@@ -219,7 +269,10 @@ describe("private turn preparation ownership", () => {
 				assert.equal(real.aborted, 1);
 				assert.equal(runningTurn(id), nextHandle);
 				if (successor) assert.equal(successor.isCurrent(), true);
-			} finally { prep.finish(); successor?.finish(); }
+			} finally {
+				prep.finish();
+				successor?.finish();
+			}
 		}
 	});
 
@@ -227,7 +280,8 @@ describe("private turn preparation ownership", () => {
 		const id = chatId();
 		const first = teacher().handle;
 		const second = teacher().handle;
-		registerTurn(id, first); registerTurn(id, second);
+		registerTurn(id, first);
+		registerTurn(id, second);
 		unregisterTurn(id, first);
 		assert.equal(runningTurn(id), second);
 		unregisterTurn(id);

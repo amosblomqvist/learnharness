@@ -46,8 +46,7 @@ export function commitPositions(input: unknown): Record<string, Position> {
 		if (!known.has(id)) continue;
 		if (typeof value !== "object" || value === null) continue;
 		const { x, y } = value as Record<string, unknown>;
-		if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y))
-			continue;
+		if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) continue;
 		positions[id] = {
 			x: Math.min(Math.max(x, -MAX_COORD), MAX_COORD),
 			y: Math.min(Math.max(y, -MAX_COORD), MAX_COORD),

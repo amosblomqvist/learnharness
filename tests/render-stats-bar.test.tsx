@@ -29,9 +29,7 @@ function turn(over: Partial<TurnUsage> = {}): TurnUsage {
 
 describe("stats bar", () => {
 	it("renders NOTHING on the left when there are no turns yet (owner, wave 7 sweep)", () => {
-		const html = renderToStaticMarkup(
-			<StatsBar turns={[]} />,
-		);
+		const html = renderToStaticMarkup(<StatsBar turns={[]} />);
 		assert.match(html, /data-testid="stats-bar"/);
 		// pre-chat: no summary button, no "—" theater (the knowledge-context
 		// slider died with the injection — the left side is simply empty)
@@ -69,7 +67,11 @@ describe("stats bar", () => {
 
 	it("shows — for cost when every turn is unpriceable, never a fake $0", () => {
 		const html = renderToStaticMarkup(
-			<StatsBar turns={[turn({ model: "nope/unknown" })]} contextTokens={11_000} pricing={sessionCost({ turns: [turn({ model: "nope/unknown" })] })} />,
+			<StatsBar
+				turns={[turn({ model: "nope/unknown" })]}
+				contextTokens={11_000}
+				pricing={sessionCost({ turns: [turn({ model: "nope/unknown" })] })}
+			/>,
 		);
 		assert.match(html, /data-testid="stats-cost">—</);
 		// unknown model: no catalog limit exists, but the footprint is

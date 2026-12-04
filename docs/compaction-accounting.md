@@ -24,12 +24,12 @@ Output is excluded; one-hour writes are a subset of writes and are not counted t
 
 Under **Settings → Agent → Models → Show advanced settings**, each Strong/Cheap/Vision slot has a **Cache** dropdown. Hiding advanced settings does not reset it.
 
-| Choice | Request behavior |
-| --- | --- |
-| Pi default | Leave `cacheRetention` unset, preserving Pi behavior, including `PI_CACHE_RETENTION=long` where honored. |
-| Don’t request caching | Pass Pi's `none` preference; providers may still cache automatically. |
-| Short retention | Pass Pi's `short` preference. |
-| Long retention | Pass Pi's `long` preference; cache writes may cost more. |
+| Choice                | Request behavior                                                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------------------- |
+| Pi default            | Leave `cacheRetention` unset, preserving Pi behavior, including `PI_CACHE_RETENTION=long` where honored. |
+| Don’t request caching | Pass Pi's `none` preference; providers may still cache automatically.                                    |
+| Short retention       | Pass Pi's `short` preference.                                                                            |
+| Long retention        | Pass Pi's `long` preference; cache writes may cost more.                                                 |
 
 These are **provider-dependent preferences**, not fixed-duration or cache-hit promises. Some adapters ignore them, subscription transports may omit them, and custom endpoints may reject unsupported parameters. LearnHarness does not retry with a different preference.
 
@@ -41,12 +41,12 @@ For supported Anthropic routes, Short/Long map to five minutes/one hour, with ca
 
 The server uses Pi AI's catalog and public `calculateCost`; the browser receives derived estimates, not a separate rate table. Catalog updates can reprice history without mutating saved usage.
 
-| Route | Meaning |
-| --- | --- |
-| API providers | Dollar estimates when catalog model and required usage detail are available. |
-| Built-in subscription connections | Labelled plan usage through explicit logical provider IDs, not API dollars. |
-| [Claude Code](claude-code.md) | CLI tokens retained; dollar costs unpriced. CLI result-line dollar totals are not imported; routing/billing belongs to the CLI. |
-| [Custom/local endpoints](custom-providers.md) | Tokens retained; unknown/unpriced costs, not $0. No rate editor. |
+| Route                                         | Meaning                                                                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| API providers                                 | Dollar estimates when catalog model and required usage detail are available.                                                    |
+| Built-in subscription connections             | Labelled plan usage through explicit logical provider IDs, not API dollars.                                                     |
+| [Claude Code](claude-code.md)                 | CLI tokens retained; dollar costs unpriced. CLI result-line dollar totals are not imported; routing/billing belongs to the CLI. |
+| [Custom/local endpoints](custom-providers.md) | Tokens retained; unknown/unpriced costs, not $0. No rate editor.                                                                |
 
 Mixed sessions sum known API estimates and retain subscription/CLI labels. Unpriced turns remain unpriced, not free. Summarizer spending counts under the same rules but does not populate the conversation meter.
 

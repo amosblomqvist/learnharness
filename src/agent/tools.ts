@@ -77,7 +77,8 @@ function prepareQuestionArguments<T extends object>(args: unknown): T {
 	return args as T;
 }
 
-const optionLetterDescription = "When single-select options are lettered, the result’s `optionOrder` maps each displayed letter to its one-based position in your original `options` array, and each selected answer includes its displayed `letter`.";
+const optionLetterDescription =
+	"When single-select options are lettered, the result’s `optionOrder` maps each displayed letter to its one-based position in your original `options` array, and each selected answer includes its displayed `letter`.";
 
 export const askUserQuestionTool: AgentTool<typeof askInputSchema> = {
 	name: "ask_user_question",
@@ -85,7 +86,8 @@ export const askUserQuestionTool: AgentTool<typeof askInputSchema> = {
 	description:
 		"Ask the learner a single question. NOT graded — there is no correct answer. " +
 		"Use when requirements are ambiguous, preferences are needed, a decision would materially affect the lesson, " +
-		"or you need an open-ended response. " + optionLetterDescription,
+		"or you need an open-ended response. " +
+		optionLetterDescription,
 	parameters: askInputSchema,
 	prepareArguments: prepareQuestionArguments,
 	executionMode: "sequential",
@@ -153,7 +155,8 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
 		"choice so the learner can signal a genuine gap instead of guessing. An always-present optional thinking " +
 		"field lets the learner attach his reasoning to ANY answer; it reaches you only when non-empty. " +
 		"No free-text answers — for non-graded questions use ask_user_question instead. " +
-		optionLetterDescription + " " +
+		optionLetterDescription +
+		" " +
 		(delta.types
 			? "Every call declares `type` — the question's role in the teaching cycle; the field's own description says when each kind fires. "
 			: "") +
@@ -217,9 +220,7 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
-export function teachExplainToolFor(
-	ctx: Pick<PlanToolContext, "chatId" | "chatStore">,
-): AgentTool<typeof explainInputObject> {
+export function teachExplainToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
 		label: "explain",
@@ -283,10 +284,7 @@ export interface ProberToolContext extends ProbeDoneContext {
  *  settings seam (core/pending.ts): any tool explicitly false is dropped
  *  from the registry. probe_done stays always-on regardless — it is how
  *  the phase ENDS; a prober that can never conclude is a lockout. */
-export function createProberTools(
-	ctx: ProberToolContext,
-	enabled?: EnabledTools,
-): Record<string, AgentTool<any>> {
+export function createProberTools(ctx: ProberToolContext, enabled?: EnabledTools): Record<string, AgentTool<any>> {
 	// probe_done is re-added AFTER the filter, always-on by construction — it
 	// is how the phase ENDS; a prober that can never conclude is a lockout.
 	const done = probeDoneTool(ctx);
@@ -308,8 +306,7 @@ export function createProberTools(
 	// AgentTool record BEFORE the filter (a conditional spread of two
 	// differently-typed literals makes the whole object's type a union —
 	// unusable as Record<string, AgentTool<any>> downstream).
-	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool };
+	const quizzing: Record<string, AgentTool<any>> = mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool };
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry — every tool,
 	// not just the one the latest wobble incident landed on.
@@ -335,15 +332,13 @@ export function createProberTools(
 				pdf: jobs.pdf!,
 				// The map reader (wave 7): present only when the settings gate
 				// opened.
-				...(ctx.graphStore
-					? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore })
-					: {}),
+				...(ctx.graphStore ? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore }) : {}),
 				...done,
 			},
-				withoutMechanics(enabled),
-			),
-			...done,
-		});
+			withoutMechanics(enabled),
+		),
+		...done,
+	});
 }
 
 // ─── the teacher's question tools (quiz carries the position field) ──────────
@@ -430,39 +425,37 @@ function withoutMechanics(enabled?: EnabledTools): EnabledTools | undefined {
 	return rest;
 }
 
-export function createTeacherTools(
-	ctx: TeacherToolContext,
-	enabled?: EnabledTools,
-): Record<string, AgentTool<any>> {
+export function createTeacherTools(ctx: TeacherToolContext, enabled?: EnabledTools): Record<string, AgentTool<any>> {
 	// Quizzing mechanics (owner 2026-09-27): free-recall swaps the teach
 	// quiz for the teach explain — one quizzing tool at a time, whichever
 	// the settings arm. ask stays always-on.
 	const mechanics = quizMechanics(enabled);
 	// Same widening as the prober's (see above) — the conditional spread of
 	// two differently-typed literals collapses into an unusable union type.
-	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { explain: teachExplainToolFor(ctx) } : { quiz: teachQuizToolFor(ctx) };
+	const quizzing: Record<string, AgentTool<any>> = mechanics === "free"
+		? { explain: teachExplainToolFor(ctx) }
+		: { quiz: teachQuizToolFor(ctx) };
 	// healToolRecord — same standard as the prober's registry (above).
 	return healToolRecord(
 		filterEnabledTools(
 			{
-			...quizzing,
-			ask_user_question: askUserQuestionTool,
-			// The learner-filesystem set is always-on (user-decided 2026-09,
-			// sources v1): the teacher locates and reads learner-referenced
-			// files on its own terms — nothing auto-injects. Read-only by
-			// construction (fs-shared.ts).
-			read: readTool,
-			ls: lsTool,
-			find: findTool,
-			grep: grepTool,
-			// The learner-image display twin of read (issue #363): teacher
-			// only, always on — it shows the learner their own file.
-			show_image: createShowImageTool(ctx),
-			...planTools(ctx),
-			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
-		},
-		withoutMechanics(enabled),
+				...quizzing,
+				ask_user_question: askUserQuestionTool,
+				// The learner-filesystem set is always-on (user-decided 2026-09,
+				// sources v1): the teacher locates and reads learner-referenced
+				// files on its own terms — nothing auto-injects. Read-only by
+				// construction (fs-shared.ts).
+				read: readTool,
+				ls: lsTool,
+				find: findTool,
+				grep: grepTool,
+				// The learner-image display twin of read (issue #363): teacher
+				// only, always on — it shows the learner their own file.
+				show_image: createShowImageTool(ctx),
+				...planTools(ctx),
+				...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
+			},
+			withoutMechanics(enabled),
 		),
 	);
 }

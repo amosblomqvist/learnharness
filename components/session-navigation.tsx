@@ -100,7 +100,7 @@ export function SessionMessageNavigation() {
 		window.addEventListener("hashchange", onHash);
 		window.addEventListener("popstate", onHash);
 		// Cleanup removes LISTENERS ONLY: never clearFlash/lastJump here — a
-	// dep-churned re-run must not strip a live flash (see the note above).
+		// dep-churned re-run must not strip a live flash (see the note above).
 		return () => {
 			window.removeEventListener("hashchange", onHash);
 			window.removeEventListener("popstate", onHash);

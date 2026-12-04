@@ -20,15 +20,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SETTINGS_FILE } from "../../config.ts";
-import {
-	sanitizeUserSettings,
-	type UserSettings,
-} from "../core/settings.ts";
+import { sanitizeUserSettings, type UserSettings } from "../core/settings.ts";
 import type { SettingsStore } from "../core/ports.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
 
-const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
+const FILE_ACCESS_ERROR =
+	"File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
 
 /** Separate strict view: the ordinary settings API keeps its historical
  * null/default behavior, but source access must distinguish absent prefs
@@ -52,8 +50,9 @@ function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 function settingsAreAbsent(): boolean {
 	let candidate = SETTINGS_FILE;
 	for (;;) {
-		try { fs.lstatSync(/* turbopackIgnore: true */ candidate); }
-		catch (error) {
+		try {
+			fs.lstatSync(/* turbopackIgnore: true */ candidate);
+		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
 			const parent = path.dirname(candidate);
 			if (parent === candidate) return false;
@@ -65,20 +64,26 @@ function settingsAreAbsent(): boolean {
 			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
 			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
 			return true;
-		} catch { return false; }
+		} catch {
+			return false;
+		}
 	}
 }
 
 export function readFileAccessSettings(): FileAccessSettingsResult {
 	let raw: string;
-	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
-	catch (error) {
+	try {
+		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
+	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
 			? { ok: true, settings: { restricted: false, folders: [] } }
 			: { ok: false, error: FILE_ACCESS_ERROR };
 	}
-	try { return fileAccessFromRecord(JSON.parse(raw)); }
-	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
+	try {
+		return fileAccessFromRecord(JSON.parse(raw));
+	} catch {
+		return { ok: false, error: FILE_ACCESS_ERROR };
+	}
 }
 
 /** The persisted record, or null when none exists (first boot). Runs the

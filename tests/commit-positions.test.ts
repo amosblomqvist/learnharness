@@ -77,12 +77,16 @@ describe("commitPositions (the arg_ fix)", () => {
 			n_c: { x: 500, y: 600 },
 			arg_chain1: { x: 350, y: 450 },
 		});
-		assert.deepEqual(readPositions(), {
-			n_a: { x: 100, y: 200 },
-			n_b: { x: 300, y: 400 },
-			n_c: { x: 500, y: 600 },
-			arg_chain1: { x: 350, y: 450 },
-		}, "no settle recomputation — the client's rest state is the ledger");
+		assert.deepEqual(
+			readPositions(),
+			{
+				n_a: { x: 100, y: 200 },
+				n_b: { x: 300, y: 400 },
+				n_c: { x: 500, y: 600 },
+				arg_chain1: { x: 350, y: 450 },
+			},
+			"no settle recomputation — the client's rest state is the ledger",
+		);
 	});
 
 	it("a payload missing a view node (a merge landed mid-drag) triggers the absorbing settle", () => {

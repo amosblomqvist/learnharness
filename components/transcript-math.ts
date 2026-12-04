@@ -24,11 +24,14 @@ const htmlWithSource: Plugin<[], Root> = function () {
 				if (node.type !== "element") return;
 				// Display math is <pre><code class=language-math>; rehype-katex
 				// swaps the whole <pre>. Inline math replaces just its own node.
-				const token = node.tagName === "pre"
-					? node.children.find((child): child is Element => child.type === "element" && child.tagName === "code" && hasClass(child, "language-math"))
-					: node;
+				const token =
+					node.tagName === "pre"
+						? node.children.find(
+								(child): child is Element => child.type === "element" && child.tagName === "code" && hasClass(child, "language-math"),
+							)
+						: node;
 				if (token && (hasClass(token, "language-math") || hasClass(token, "math-inline") || hasClass(token, "math-display"))) {
-					const tex = token.children.map((child) => child.type === "text" ? child.value : "").join("");
+					const tex = token.children.map((child) => (child.type === "text" ? child.value : "")).join("");
 					sources.push({ parent, index, tex });
 				} else collect(node);
 			});

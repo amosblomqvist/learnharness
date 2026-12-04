@@ -73,11 +73,11 @@ separately chosen location outside that folder.
 
 The default is the normal installed application's data folder:
 
-| OS | Data folder |
-| --- | --- |
-| macOS | `~/Library/Application Support/LearnHarness/data` |
-| Windows | `%APPDATA%\LearnHarness\data` |
-| Linux | `$XDG_CONFIG_HOME/LearnHarness/data`, or `~/.config/LearnHarness/data` |
+| OS      | Data folder                                                            |
+| ------- | ---------------------------------------------------------------------- |
+| macOS   | `~/Library/Application Support/LearnHarness/data`                      |
+| Windows | `%APPDATA%\LearnHarness\data`                                          |
+| Linux   | `$XDG_CONFIG_HOME/LearnHarness/data`, or `~/.config/LearnHarness/data` |
 
 This is the directory **containing** `chats/` and `graph/`, not their parent
 `LearnHarness/` profile directory. For a moved installation, backup, development

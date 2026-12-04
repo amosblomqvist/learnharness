@@ -53,7 +53,7 @@ export function VisualOutputCard({
 }) {
 	const result = output as VisualResult | undefined;
 	const snapshot = useImageSnapshot(result?.image?.snapshotId);
-	const svg = result?.image && snapshot.image ? embedLearnerImage(result.svg, snapshot.image) : result?.svg ?? "";
+	const svg = result?.image && snapshot.image ? embedLearnerImage(result.svg, snapshot.image) : (result?.svg ?? "");
 	const overlay = useSessionMermaid();
 	const actions = useContext(ChatActionsContext);
 	// Brightness inversion (owner, 2026-10-07): the switch state PERSISTS on
@@ -95,21 +95,19 @@ export function VisualOutputCard({
 			</div>
 		);
 	}
-	if (result.image && !snapshot.image) return <div className="my-4 text-sm text-muted-foreground" role="status">{snapshot.failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
+	if (result.image && !snapshot.image)
+		return (
+			<div className="my-4 text-sm text-muted-foreground" role="status">
+				{snapshot.failed ? "Image snapshot could not be loaded." : "Loading image…"}
+			</div>
+		);
 	return (
 		/* NO CARD CHROME (owner round, 2026-10-07): the figure is document
 		   material — no border, no padding box. Image first, then the CAPTION
 		   ROW below: "Figure" left, the controls right, both edges following
 		   the IMAGE's own width (the wrapper carries the natural-sizing law,
 		   so the row hugs a centered narrow figure, not the column). */
-		<div
-			className={
-				!invertible || natural !== null
-					? "my-4 mx-auto w-fit max-w-full"
-					: "my-4 w-full"
-			}
-			data-testid="visual-card"
-		>
+		<div className={!invertible || natural !== null ? "my-4 mx-auto w-fit max-w-full" : "my-4 w-full"} data-testid="visual-card">
 			{/* Ordinary figures keep their natural-width/full-width sizing law.
 			   Learner-image annotations use intrinsic auto sizing with a 60vh cap;
 			   width and height shrink together, with no cropping or enlargement.
@@ -131,15 +129,19 @@ export function VisualOutputCard({
 					className={
 						!invertible
 							? "block h-auto w-auto max-h-[60vh] max-w-full"
-							: natural !== null ? "block h-auto max-w-full" : "block h-auto w-full"
+							: natural !== null
+								? "block h-auto max-w-full"
+								: "block h-auto w-full"
 					}
 				/>
 			</div>
-			<div className={
-				!invertible
-					? "mt-2 flex w-0 min-w-full flex-wrap items-center justify-between gap-2"
-					: "mt-2 flex items-center justify-between gap-2"
-			}>
+			<div
+				className={
+					!invertible
+						? "mt-2 flex w-0 min-w-full flex-wrap items-center justify-between gap-2"
+						: "mt-2 flex items-center justify-between gap-2"
+				}
+			>
 				<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Figure</div>
 				<div className={!invertible ? "ml-auto flex items-center gap-1.5" : "flex items-center gap-1.5"}>
 					{/* The invert affordance (owner round, 2026-10-07): the disc IS

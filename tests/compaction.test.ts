@@ -72,7 +72,15 @@ describe("estimateContextTokens (usage-anchored, pi's law)", () => {
 			id,
 			role: "assistant",
 			content: [{ type: "text", text: "ok" }],
-			usage: { input: total - 10, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: total, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			usage: {
+				input: total - 10,
+				output: 10,
+				cacheRead: 0,
+				cacheWrite: 0,
+				reasoning: 0,
+				totalTokens: total,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
 			stopReason: trailing ? "aborted" : "toolUse",
 			timestamp: 1,
 		}) as never;
@@ -131,7 +139,15 @@ describe("estimateMessageTokens (wire text only — the 3x-inflation fix)", () =
 				{ type: "thinking", thinking: "y".repeat(800), thinkingSignature: "sig" },
 				{ type: "toolCall", id: "c1", name: "quiz", arguments: { q: "z".repeat(200) } },
 			],
-			usage: { input: 9_999_999, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 10_000_000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			usage: {
+				input: 9_999_999,
+				output: 1,
+				cacheRead: 0,
+				cacheWrite: 0,
+				reasoning: 0,
+				totalTokens: 10_000_000,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
 			responseId: "r".repeat(300),
 			timestamp: 1,
 		} as never as LhMessage;
@@ -180,7 +196,10 @@ describe("compactionCutIndex", () => {
 		const messages = [big("m1"), big("m2"), big("m3"), assistantWithCall("a_pending", "call_p")];
 		const cut = compactionCutIndex(messages, 100); // tiny budget
 		const kept = messages.slice(cut);
-		assert.ok(kept.some((m) => m.id === "a_pending"), "the pending pose is never dropped");
+		assert.ok(
+			kept.some((m) => m.id === "a_pending"),
+			"the pending pose is never dropped",
+		);
 	});
 
 	it("whole history within budget keeps everything (zero cut)", () => {
@@ -217,12 +236,16 @@ describe("the compaction marker", () => {
 	});
 
 	it("keptIndexFor: found by id; missing → -1 (the honest-fallback signal)", () => {
-		const marker = newCompactionMarker("s", { firstKeptMessageId: "m2", tokensBefore: 1, at: "t" }) as LhMarkerMessage & { details: { firstKeptMessageId: string } };
+		const marker = newCompactionMarker("s", { firstKeptMessageId: "m2", tokensBefore: 1, at: "t" }) as LhMarkerMessage & {
+			details: { firstKeptMessageId: string };
+		};
 		const messages = [newUserMessage("a"), newUserMessage("b"), newUserMessage("c")];
 		messages[0]!.id = "m1";
 		messages[1]!.id = "m2";
 		assert.equal(keptIndexFor(messages as never, marker as never), 1);
-		const gone = newCompactionMarker("s", { firstKeptMessageId: "zzz", tokensBefore: 1, at: "t" }) as LhMarkerMessage & { details: { firstKeptMessageId: string } };
+		const gone = newCompactionMarker("s", { firstKeptMessageId: "zzz", tokensBefore: 1, at: "t" }) as LhMarkerMessage & {
+			details: { firstKeptMessageId: string };
+		};
 		assert.equal(keptIndexFor(messages as never, gone as never), -1);
 	});
 });
@@ -241,8 +264,8 @@ describe("toLlmMessages honors the cut", () => {
 		const out = toLlmMessages([...span, ...kept, marker] as never);
 		assert.equal(out.length, 3, "head + two kept messages");
 		assert.equal((out[0] as { role: string }).role, "user");
-		assert.ok(((out[0] as { content: Array<{ type: string; text: string }> }).content[0]!.text).includes("SUMMARY TEXT"));
-		assert.ok(((out[0] as never as { content: Array<{ text: string }> }).content[0]!.text).includes(COMPACTED_HISTORY_HEADER));
+		assert.ok((out[0] as { content: Array<{ type: string; text: string }> }).content[0]!.text.includes("SUMMARY TEXT"));
+		assert.ok((out[0] as never as { content: Array<{ text: string }> }).content[0]!.text.includes(COMPACTED_HISTORY_HEADER));
 		assert.equal((out[1] as never as { content: string }).content, "m2", "kept user message rides verbatim");
 		// The dropped span is nowhere.
 		const flat = JSON.stringify(out);
@@ -344,10 +367,14 @@ describe("serializeForSummary + buildCompactionPrompt", () => {
 
 	it("the prompt demands the four sections in order and carries the plan tree verbatim", () => {
 		const prompt = buildCompactionPrompt({ spanText: "TRANSCRIPT", planTreeText: "- [done] A (a1)\n- A → B", kind: "teach" });
-		const order = ["The learner's understanding", "The teaching arc", "The plan dependency tree", "The current moment"].map(
-			(s) => prompt.indexOf(s),
+		const order = ["The learner's understanding", "The teaching arc", "The plan dependency tree", "The current moment"].map((s) =>
+			prompt.indexOf(s),
 		);
-		assert.deepEqual(order, [...order].sort((a, b) => a - b), "sections appear in the ruled order");
+		assert.deepEqual(
+			order,
+			[...order].sort((a, b) => a - b),
+			"sections appear in the ruled order",
+		);
 		assert.ok(prompt.includes("TRANSCRIPT"));
 		assert.ok(prompt.includes("- [done] A (a1)"));
 	});
@@ -446,9 +473,7 @@ describe("toLlmMessages carries the leading system message (request chrome)", ()
 		assert.equal(out[1]!.role, "user");
 		assert.ok((out[1]!.content as { text: string }[])[0]!.text.includes("SUMMARY"));
 		const textOf = (m: (typeof out)[number]): string =>
-			typeof m.content === "string"
-				? m.content
-				: ((m.content as { text?: string }[])[0]?.text ?? "");
+			typeof m.content === "string" ? m.content : ((m.content as { text?: string }[])[0]?.text ?? "");
 		assert.ok(out.slice(2).some((m) => m.role === "user" && textOf(m) === "kept tail"));
 		assert.ok(!out.some((m) => m.role === "user" && textOf(m) === "dropped history"));
 		assert.ok(!JSON.stringify(out).includes("SUPERSEDED SUMMARY"));
@@ -456,9 +481,7 @@ describe("toLlmMessages carries the leading system message (request chrome)", ()
 	});
 
 	it("without a cut the chrome renders EXACTLY ONCE (no duplicate)", () => {
-		const plain = [
-			{ id: "u1", role: "user", content: "hello", timestamp: 1 },
-		] as unknown as LhMessage[];
+		const plain = [{ id: "u1", role: "user", content: "hello", timestamp: 1 }] as unknown as LhMessage[];
 		const out = toLlmMessages([chrome, ...plain] as never);
 		assert.equal(out.filter((m) => m.role === "system").length, 1);
 		assert.equal(out[0]!.role, "system");
@@ -467,10 +490,7 @@ describe("toLlmMessages carries the leading system message (request chrome)", ()
 	it("record-path callers (no chrome in the record) are unchanged: head first", () => {
 		const out = toLlmMessages(record());
 		assert.notEqual(out[0]!.role, "system");
-		const headText =
-			typeof out[0]!.content === "string"
-				? out[0]!.content
-				: ((out[0]!.content as { text?: string }[])[0]?.text ?? "");
+		const headText = typeof out[0]!.content === "string" ? out[0]!.content : ((out[0]!.content as { text?: string }[])[0]?.text ?? "");
 		assert.ok(headText.includes("SUMMARY"));
 	});
 });
@@ -509,10 +529,7 @@ describe("tutor citations leaving the record", () => {
 
 	it("serializes image-only learner messages and image-bearing steers", () => {
 		const image = { type: "image" as const, data: "BASE64DATA", mimeType: "image/png" };
-		const text = serializeForSummary([
-			newUserMessage("", [image]),
-			newUserSteer("check", "steer_1", [image]),
-		]);
+		const text = serializeForSummary([newUserMessage("", [image]), newUserSteer("check", "steer_1", [image])]);
 		assert.ok(text.includes("[LEARNER] [image]"));
 		assert.ok(text.includes("[LEARNER] check\n[image]"));
 		assert.ok(!text.includes("BASE64DATA"));

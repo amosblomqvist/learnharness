@@ -11,7 +11,9 @@ export async function readBoundedFormData(request: Request, maxBytes: number, si
 	}
 	const reader = request.body?.getReader();
 	if (!reader) throw new SyntaxError("Missing import body");
-	const cancel = () => { void reader.cancel().catch(() => undefined); };
+	const cancel = () => {
+		void reader.cancel().catch(() => undefined);
+	};
 	signal?.addEventListener("abort", cancel, { once: true });
 	const chunks: Uint8Array[] = [];
 	let bytes = 0;

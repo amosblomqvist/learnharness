@@ -210,9 +210,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	// kept-tail + summary (a hand-edited record below the settings
 	// floor); skipping keeps the loop honest instead of churning.
 	if (previous && prevKept !== -1 && cut <= prevKept) {
-		console.info(
-			`[chat ${chatId}] compaction skipped — the kept tail alone exceeds the threshold (raise it or shrink the tail)`,
-		);
+		console.info(`[chat ${chatId}] compaction skipped — the kept tail alone exceeds the threshold (raise it or shrink the tail)`);
 		return;
 	}
 
@@ -227,13 +225,13 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	// The separately supplied prior summary replaces all summary markers
 	// in this span. Without a resolved prior boundary, retain the existing
 	// legacy fallback rather than silently discarding summary-only context.
-	const summaryMessages = priorSummary
-		? span.filter((m) => m.role !== "custom" || m.customType !== "compaction")
-		: span;
+	const summaryMessages = priorSummary ? span.filter((m) => m.role !== "custom" || m.customType !== "compaction") : span;
 	let prompt: string;
 	try {
 		const spanText = serializeForSummary(summaryMessages);
-		const fullSpan = priorSummary ? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}` : spanText;
+		const fullSpan = priorSummary
+			? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}`
+			: spanText;
 
 		prompt = buildCompactionPrompt({
 			spanText: fullSpan,
@@ -323,7 +321,8 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	const model = deps.includeReasoning ? deps.engine.model : undefined;
-	if (projectedContextTokens(deps.projectMessages?.(record) ?? record.messages, deps.systemPromptTokens, model) <= deps.thresholdTokens) return;
+	if (projectedContextTokens(deps.projectMessages?.(record) ?? record.messages, deps.systemPromptTokens, model) <= deps.thresholdTokens)
+		return;
 	const admitted = state().inFlight.get(chatId);
 	if (admitted) {
 		await admitted;
@@ -352,7 +351,11 @@ export function kickCompaction(buildDeps: () => CompactionDeps | null, chatId: s
 	if (!deps || deps.canStart?.() === false) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
-	if (projectedContextTokens(record.messages, deps.systemPromptTokens, deps.includeReasoning ? deps.engine.model : undefined) <= deps.thresholdTokens) return;
+	if (
+		projectedContextTokens(record.messages, deps.systemPromptTokens, deps.includeReasoning ? deps.engine.model : undefined) <=
+		deps.thresholdTokens
+	)
+		return;
 	const run = compact(deps, chatId);
 	state().inFlight.set(chatId, run);
 	void run.finally(() => {

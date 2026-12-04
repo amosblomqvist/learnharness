@@ -68,10 +68,7 @@ import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
 
 /** The wire event: a pi AgentEvent (with our slim message_update — see the
  * WIRE DIET note above), or one of the two app events. */
-export type TurnWireEvent =
-	| AgentEvent
-	| { type: "message_update"; message: AgentMessage }
-	| { type: "error"; errorText: string };
+export type TurnWireEvent = AgentEvent | { type: "message_update"; message: AgentMessage } | { type: "error"; errorText: string };
 
 export interface PiTurnSpec {
 	/** Fresh reference cargo for an already-selected native run, including
@@ -238,8 +235,11 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort);
 		} catch (err) {
 			console.error("[turn] settlement failed:", err);
-			try { onSettleFailure?.(err, reportedErrorText); }
-			catch (cleanupError) { console.error("[turn] settlement cleanup failed:", cleanupError); }
+			try {
+				onSettleFailure?.(err, reportedErrorText);
+			} catch (cleanupError) {
+				console.error("[turn] settlement cleanup failed:", cleanupError);
+			}
 			if (reportedErrorText === undefined) {
 				reportedErrorText = onSettleError?.(err) ?? "An error occurred.";
 				send({ type: "error", errorText: reportedErrorText });
@@ -256,8 +256,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		// WIRE DIET: slim the one event pi double-stuffs — our views read
 		// `message`, never `assistantMessageEvent` (same full partial twice).
 		if (uniqued) {
-			const wire: TurnWireEvent = uniqued.type === "message_update"
-				? { type: "message_update", message: uniqued.message } : uniqued;
+			const wire: TurnWireEvent = uniqued.type === "message_update" ? { type: "message_update", message: uniqued.message } : uniqued;
 			send(wire);
 		}
 		if (event.type === "message_end") {

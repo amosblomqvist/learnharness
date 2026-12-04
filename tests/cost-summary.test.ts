@@ -7,11 +7,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it as test } from "node:test";
-import {
-	graphCostSummary as foldGraphCostSummary,
-	type CostSummaryInput,
-	type GraphCostSummary,
-} from "../src/core/cost-summary.ts";
+import { graphCostSummary as foldGraphCostSummary, type CostSummaryInput, type GraphCostSummary } from "../src/core/cost-summary.ts";
 import type { CallUsage, ExtractionRunUsage } from "../src/core/contracts.ts";
 import { callCost } from "../src/server/pricing.ts";
 const graphCostSummary = (input: CostSummaryInput) => foldGraphCostSummary(input, callCost);
@@ -67,7 +63,10 @@ describe("graphCostSummary (the cost pill's fold)", () => {
 			s.runs.map((r) => r.title),
 			["/vault/modal.md", "Testing session"],
 		);
-		assert.deepEqual(s.runs.map((r) => r.kind), ["extraction", "extraction"]);
+		assert.deepEqual(
+			s.runs.map((r) => r.kind),
+			["extraction", "extraction"],
+		);
 		assert.equal(s.unpricedRuns, 0);
 	});
 
@@ -94,7 +93,10 @@ describe("graphCostSummary (the cost pill's fold)", () => {
 			recentCap: 2,
 		});
 		assert.equal(s.runs.length, 2);
-		assert.deepEqual(s.runs.map((r) => r.startedAt), [400, 300]);
+		assert.deepEqual(
+			s.runs.map((r) => r.startedAt),
+			[400, 300],
+		);
 		// stage totals still count EVERY run, cap is presentational.
 		assert.equal(s.stages.extraction.runs, 4);
 	});

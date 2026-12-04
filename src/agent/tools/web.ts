@@ -36,8 +36,7 @@ import TurndownService from "turndown";
 
 // ── web_fetch ────────────────────────────────────────────────────────────────
 
-const USER_AGENT =
-	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 /** Keep the researcher's context sane — long pages truncate with a marker. */
@@ -126,9 +125,7 @@ async function fetchAndExtract(url: string): Promise<string> {
 
 const webSearchInput = Type.Object({
 	query: Type.String({ description: "The search query (a normal search string, phrases included)" }),
-	count: Type.Optional(
-		Type.Integer({ minimum: 1, maximum: 10, description: "Number of results (default 5, max 10)" }),
-	),
+	count: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: "Number of results (default 5, max 10)" })),
 });
 
 const webFetchInput = Type.Object({
@@ -140,7 +137,8 @@ export function createWebTools(search: () => SearchProvider | null): Record<stri
 		web_search: {
 			name: "web_search",
 			label: "web_search",
-			description: "Search the web. One search per call — use one call per search angle. " +
+			description:
+				"Search the web. One search per call — use one call per search angle. " +
 				"Returns an array of results with title, url, and snippet.",
 			parameters: webSearchInput,
 			execute: serverExecute("web_search", webSearchInput, async ({ query, count }): Promise<WebSearchResult[] | string> => {
@@ -173,8 +171,7 @@ export function createWebTools(search: () => SearchProvider | null): Record<stri
 					// colon-less comparison born from the py-harness port (urlparse's
 					// scheme has NO colon) rejected every valid URL ever fetched
 					// (owner-reported via OpenRouter logs, 2026-10-07).
-					if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-						throw new Error("Only http(s) URLs are supported");
+					if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("Only http(s) URLs are supported");
 				} catch {
 					return `web_fetch failed: invalid URL "${url}"`;
 				}

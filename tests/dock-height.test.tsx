@@ -9,16 +9,25 @@ const dom = parseHTML("<!doctype html><html><body></body></html>");
 // Linkedom omits compatMode; browser-loaded KaTeX expects standards mode.
 Object.defineProperty(dom.document, "compatMode", { value: "CSS1Compat" });
 Object.assign(globalThis, {
-	window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+	window: dom.window,
+	document: dom.document,
+	HTMLElement: dom.window.HTMLElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 const observers: TestObserver[] = [];
 class TestObserver {
 	elements = new Set<Element>();
 	disconnected = false;
-	constructor(readonly callback: () => void) { observers.push(this); }
-	observe(el: Element) { this.elements.add(el); }
-	disconnect() { this.disconnected = true; this.elements.clear(); }
+	constructor(readonly callback: () => void) {
+		observers.push(this);
+	}
+	observe(el: Element) {
+		this.elements.add(el);
+	}
+	disconnect() {
+		this.disconnected = true;
+		this.elements.clear();
+	}
 }
 Object.assign(globalThis, {
 	ResizeObserver: TestObserver,
@@ -35,18 +44,26 @@ Object.assign(globalThis, {
 // dock import would select the hook's SSR effect before this setup ever runs.
 const { QuestionDock } = await import("../components/question-dock.tsx");
 const { PracticeDock } = await import("../components/practice-dock.tsx");
-const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel } = await import("../components/dock-height.ts");
+const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel } =
+	await import("../components/dock-height.ts");
 
 const normal = {
-	columnHeight: 700, outsideHeight: 60, beforeShellHeight: 0,
-	shellBorderHeight: 2, contentHeight: 800, questionHeight: 600,
+	columnHeight: 700,
+	outsideHeight: 60,
+	beforeShellHeight: 0,
+	shellBorderHeight: 2,
+	contentHeight: 800,
+	questionHeight: 600,
 	questionPaddingHeight: 12,
 };
 
 describe("dockHeightBudget — whole dock, not just its question", () => {
 	it("subtracts answer controls, toolbar, borders and breathing gap", () => {
 		assert.deepEqual(dockHeightBudget(normal), {
-			viewportMaxHeight: 608, shellMaxHeight: 608, questionMaxHeight: 406, scrollWholeContent: false,
+			viewportMaxHeight: 608,
+			shellMaxHeight: 608,
+			questionMaxHeight: 406,
+			scrollWholeContent: false,
 		});
 	});
 	it("accounts for growing answer fields and the separate reading draft", () => {
@@ -113,12 +130,17 @@ describe("dockHeightBudget — whole dock, not just its question", () => {
 		prose.className = "lh-prose";
 		region.append(prose);
 		const saved = globalThis.getComputedStyle;
-		globalThis.getComputedStyle = ((el: Element) => ({ lineHeight: el === prose ? "24px" : "normal", fontSize: "16px" })) as typeof getComputedStyle;
+		globalThis.getComputedStyle = ((el: Element) => ({
+			lineHeight: el === prose ? "24px" : "normal",
+			fontSize: "16px",
+		})) as typeof getComputedStyle;
 		try {
 			assert.equal(minContentHeight(region), 72);
 			prose.remove();
 			assert.equal(minContentHeight(region), 72, "line-height normal: 1.5 × the font size");
-		} finally { globalThis.getComputedStyle = saved; }
+		} finally {
+			globalThis.getComputedStyle = saved;
+		}
 	});
 	it("never creates negative caps, even if the toolbar exceeds the column", () => {
 		const result = dockHeightBudget({ ...normal, columnHeight: 20 });
@@ -137,22 +159,54 @@ describe("dockHeightBudget — whole dock, not just its question", () => {
 // Live-browser checks separately exercise actual field sizing and WAAPI.
 const sizes: Record<string, number> = {};
 let animating = false;
-dom.window.HTMLElement.prototype.getAnimations = () => animating ? [{} as Animation] : [];
-const resetSizes = () => Object.assign(sizes, { column: 700, block: 862, viewport: 802, body: 802, shell: 802, content: 800, question: 600 });
+dom.window.HTMLElement.prototype.getAnimations = () => (animating ? [{} as Animation] : []);
+const resetSizes = () =>
+	Object.assign(sizes, { column: 700, block: 862, viewport: 802, body: 802, shell: 802, content: 800, question: 600 });
 const originalRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
 dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
 	const part = this.hasAttribute("data-dock-scroll-area") ? "question" : this.dataset.part;
-	if (part && part in sizes) return { height: sizes[part]!, width: 700, x: 0, y: 0, top: 0, left: 0, bottom: sizes[part]!, right: 700, toJSON() {} };
+	if (part && part in sizes)
+		return { height: sizes[part]!, width: 700, x: 0, y: 0, top: 0, left: 0, bottom: sizes[part]!, right: 700, toJSON() {} };
 	return originalRect.call(this);
 };
-Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get() { return this.dataset.part === "column" ? sizes.column : Number(this.dataset.clientHeight ?? 0); } });
-Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return this.dataset.part === "column" ? 680 : 700; } });
-Object.defineProperty(dom.window.HTMLElement.prototype, "offsetWidth", { configurable: true, get() { return 700; } });
-Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", { configurable: true, get() { return Number(this.dataset.scrollHeight ?? 0); } });
+Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", {
+	configurable: true,
+	get() {
+		return this.dataset.part === "column" ? sizes.column : Number(this.dataset.clientHeight ?? 0);
+	},
+});
+Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", {
+	configurable: true,
+	get() {
+		return this.dataset.part === "column" ? 680 : 700;
+	},
+});
+Object.defineProperty(dom.window.HTMLElement.prototype, "offsetWidth", {
+	configurable: true,
+	get() {
+		return 700;
+	},
+});
+Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
+	configurable: true,
+	get() {
+		return Number(this.dataset.scrollHeight ?? 0);
+	},
+});
 
 const ignoreHeight = () => {};
-function Fixture({ expanded = true, practice = false, enabled = true, inspected, onHeight = ignoreHeight, onLayout }: {
-	expanded?: boolean; practice?: boolean; enabled?: boolean; inspected?: (block: HTMLDivElement) => void;
+function Fixture({
+	expanded = true,
+	practice = false,
+	enabled = true,
+	inspected,
+	onHeight = ignoreHeight,
+	onLayout,
+}: {
+	expanded?: boolean;
+	practice?: boolean;
+	enabled?: boolean;
+	inspected?: (block: HTMLDivElement) => void;
 	onHeight?: (height: number) => void;
 	onLayout?: () => void;
 }) {
@@ -163,35 +217,90 @@ function Fixture({ expanded = true, practice = false, enabled = true, inspected,
 	const shellRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const [inset, setInset] = useState(0);
-	useDockHeight({ scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
-		expanded, enabled, mode: practice ? "practice:p1" : "question:q1", onScrollbarInset: setInset, onHeight, onLayout });
+	useDockHeight({
+		scrollRef,
+		blockRef,
+		viewportRef,
+		bodyRef,
+		shellRef,
+		contentRef,
+		expanded,
+		enabled,
+		mode: practice ? "practice:p1" : "question:q1",
+		onScrollbarInset: setInset,
+		onHeight,
+		onLayout,
+	});
 	// Like DockOverlay's later morph/reserve layout effect: constraints must
 	// already be applied in this same commit, not an after-paint correction.
-	useLayoutEffect(() => { if (blockRef.current) inspected?.(blockRef.current); });
-	return <><div ref={scrollRef} data-part="column" /><div ref={blockRef} data-part="block" data-inset={inset}>
-		<div ref={viewportRef} data-part="viewport"><div ref={bodyRef} data-part="body">
-			<div ref={shellRef} data-part="shell"><div ref={contentRef} data-part="content" key={practice ? "practice" : "question"}>
-				{practice ? <PracticeDock problemCallId="p1" input={{ statement: "Long practice problem" }} expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />
-					: <QuestionDock toolName="probe" toolCallId="q1" input={{ question: "Long teaching question", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." }} expanded={expanded} dictationClaim={false} onExpand={() => {}} onSubmit={() => {}} />}
-			</div></div>
-		</div></div><div data-testid="toolbar" />
-	</div></>;
+	useLayoutEffect(() => {
+		if (blockRef.current) inspected?.(blockRef.current);
+	});
+	return (
+		<>
+			<div ref={scrollRef} data-part="column" />
+			<div ref={blockRef} data-part="block" data-inset={inset}>
+				<div ref={viewportRef} data-part="viewport">
+					<div ref={bodyRef} data-part="body">
+						<div ref={shellRef} data-part="shell">
+							<div ref={contentRef} data-part="content" key={practice ? "practice" : "question"}>
+								{practice ? (
+									<PracticeDock
+										problemCallId="p1"
+										input={{ statement: "Long practice problem" }}
+										expanded={expanded}
+										onExpand={() => {}}
+										onSubmit={() => {}}
+									/>
+								) : (
+									<QuestionDock
+										toolName="probe"
+										toolCallId="q1"
+										input={{
+											question: "Long teaching question",
+											options: [{ label: "A" }, { label: "B" }],
+											correctAnswer: "A",
+											explanation: "A is correct.",
+										}}
+										expanded={expanded}
+										dictationClaim={false}
+										onExpand={() => {}}
+										onSubmit={() => {}}
+									/>
+								)}
+							</div>
+						</div>
+					</div>
+				</div>
+				<div data-testid="toolbar" />
+			</div>
+		</>
+	);
 }
 
-async function withFixture(run: (host: HTMLElement, render: (props?: React.ComponentProps<typeof Fixture>) => Promise<void>) => Promise<void>) {
+async function withFixture(
+	run: (host: HTMLElement, render: (props?: React.ComponentProps<typeof Fixture>) => Promise<void>) => Promise<void>,
+) {
 	resetSizes();
-	const host = document.createElement("div"); document.body.append(host);
+	const host = document.createElement("div");
+	document.body.append(host);
 	const root = createRoot(host);
-	const render = async (props = {}) => { await act(async () => root.render(<Fixture {...props} />)); };
-	try { await run(host, render); }
-	finally { await act(async () => root.unmount()); host.remove(); }
+	const render = async (props = {}) => {
+		await act(async () => root.render(<Fixture {...props} />));
+	};
+	try {
+		await run(host, render);
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+	}
 }
 const part = (host: HTMLElement, name: string) => host.querySelector<HTMLElement>(`[data-part="${name}"]`)!;
 
 describe("measured question/practice DOM and observer lifecycle", () => {
 	it("applies constraints before the morph layout effect and handles classic scrollbar insets", async () => {
 		await withFixture(async (host, render) => {
-			await render({ inspected: block => assert.equal(block.style.getPropertyValue("--dock-max-h"), "406px") });
+			await render({ inspected: (block) => assert.equal(block.style.getPropertyValue("--dock-max-h"), "406px") });
 			assert.equal(part(host, "block").dataset.inset, "10");
 			assert.equal(part(host, "viewport").style.overflowY, "visible");
 			assert.ok(!part(host, "viewport").contains(host.querySelector('[data-testid="toolbar"]')));
@@ -209,11 +318,11 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 		await withFixture(async (host, render) => {
 			Object.assign(sizes, { block: 104, viewport: 44, body: 44, shell: 44, content: 42, question: 2000 });
 			await render({ expanded: false });
-			assert.ok(host.querySelector('[data-dock-scroll-area]'), "teaching form remains mounted");
+			assert.ok(host.querySelector("[data-dock-scroll-area]"), "teaching form remains mounted");
 			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h") || "", "");
 			assert.equal(part(host, "viewport").style.overflowY, "visible");
 			resetSizes();
-			await render({ expanded: true, inspected: block => assert.equal(block.style.getPropertyValue("--dock-max-h"), "406px") });
+			await render({ expanded: true, inspected: (block) => assert.equal(block.style.getPropertyValue("--dock-max-h"), "406px") });
 		});
 	});
 	it("reconnects to practice's newly mounted question after collapsing and revealing", async () => {
@@ -221,11 +330,11 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			Object.assign(sizes, { block: 104, viewport: 44, body: 44, shell: 44, content: 42 });
 			await render({ practice: true, expanded: false });
 			const collapsedObserver = observers.at(-1)!;
-			assert.equal(host.querySelector('[data-dock-scroll-area]'), null);
+			assert.equal(host.querySelector("[data-dock-scroll-area]"), null);
 			resetSizes();
 			await render({ practice: true, expanded: true });
 			assert.equal(collapsedObserver.disconnected, true);
-			assert.ok(observers.at(-1)!.elements.has(host.querySelector('[data-dock-scroll-area]')!));
+			assert.ok(observers.at(-1)!.elements.has(host.querySelector("[data-dock-scroll-area]")!));
 			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "406px");
 		});
 	});
@@ -257,14 +366,16 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 	it("reports child-only resize heights to the reserve, but never mid-morph values", async () => {
 		await withFixture(async (_host, render) => {
 			const heights: number[] = [];
-			await render({ onHeight: h => heights.push(h) });
+			await render({ onHeight: (h) => heights.push(h) });
 			assert.equal(heights.at(-1), 862);
 			animating = true;
 			try {
 				sizes.block = 900;
 				await act(async () => observers.at(-1)!.callback());
 				assert.equal(heights.at(-1), 862, "animated block height was not reserved");
-			} finally { animating = false; }
+			} finally {
+				animating = false;
+			}
 			await act(async () => observers.at(-1)!.callback());
 			assert.equal(heights.at(-1), 900, "settled child resize reaches the reserve without a parent render");
 		});
@@ -284,7 +395,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 		await withFixture(async (host, render) => {
 			const measuredCaps: string[] = [];
 			const reserves: number[] = [];
-			await render({ onLayout: () => measuredCaps.push(part(host, "shell").style.maxHeight), onHeight: h => reserves.push(h) });
+			await render({ onLayout: () => measuredCaps.push(part(host, "shell").style.maxHeight), onHeight: (h) => reserves.push(h) });
 			const before = measuredCaps.length;
 			const previousReserve = reserves.at(-1);
 			animating = true;
@@ -297,7 +408,9 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 				assert.equal(measuredCaps.at(-1), "408px", "constraints precede the opening retarget notification");
 				assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "56px");
 				assert.equal(reserves.at(-1), previousReserve, "mid-morph reserve remains suppressed");
-			} finally { animating = false; }
+			} finally {
+				animating = false;
+			}
 		});
 	});
 	it("ignores queued callbacks from replaced observers and after unmount", async () => {
@@ -305,7 +418,9 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 		let current: TestObserver;
 		let count = 0;
 		await withFixture(async (_host, render) => {
-			const onLayout = () => { count++; };
+			const onLayout = () => {
+				count++;
+			};
 			await render({ onLayout });
 			old = observers.at(-1)!;
 			await render({ practice: true, onLayout });
@@ -322,12 +437,21 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 	});
 	it("disconnects on Activity hide, retains the DOM, and reconnects on show", async () => {
 		resetSizes();
-		const host = document.createElement("div"); document.body.append(host);
+		const host = document.createElement("div");
+		document.body.append(host);
 		const root = createRoot(host);
 		let count = 0;
-		const onLayout = () => { count++; };
+		const onLayout = () => {
+			count++;
+		};
 		const render = async (hidden: boolean) => {
-			await act(async () => root.render(<React.Activity mode={hidden ? "hidden" : "visible"}><Fixture onLayout={onLayout} /></React.Activity>));
+			await act(async () =>
+				root.render(
+					<React.Activity mode={hidden ? "hidden" : "visible"}>
+						<Fixture onLayout={onLayout} />
+					</React.Activity>,
+				),
+			);
 		};
 		try {
 			await render(false);
@@ -343,13 +467,22 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			assert.notEqual(observers.at(-1), old);
 			assert.equal(part(host, "content"), content);
 			assert.ok(count > before);
-		} finally { await act(async () => root.unmount()); host.remove(); }
+		} finally {
+			await act(async () => root.unmount());
+			host.remove();
+		}
 	});
 	it("keeps the DOM synchronizer deterministic when observed again with the same dimensions", async () => {
 		await withFixture(async (host, render) => {
 			await render();
-			const elements = { column: part(host, "column"), block: part(host, "block"), viewport: part(host, "viewport"),
-				body: part(host, "body"), shell: part(host, "shell"), content: part(host, "content") };
+			const elements = {
+				column: part(host, "column"),
+				block: part(host, "block"),
+				viewport: part(host, "viewport"),
+				body: part(host, "body"),
+				shell: part(host, "shell"),
+				content: part(host, "content"),
+			};
 			assert.deepEqual(syncDockHeight(elements, true), syncDockHeight(elements, true));
 		});
 	});
@@ -361,11 +494,27 @@ describe("wheel routing — question, short-window content, then transcript", ()
 		root.innerHTML = '<div data-viewport style="overflow-y:auto"><div data-question style="overflow-y:auto"><span>text</span></div></div>';
 		const viewport = root.firstElementChild as HTMLElement;
 		const question = viewport.firstElementChild as HTMLElement;
-		const transcript = document.createElement("div"); transcript.scrollTop = 100;
-		for (const el of [viewport, question]) { el.dataset.scrollHeight = "400"; el.dataset.clientHeight = "100"; el.scrollTop = 50; }
+		const transcript = document.createElement("div");
+		transcript.scrollTop = 100;
+		for (const el of [viewport, question]) {
+			el.dataset.scrollHeight = "400";
+			el.dataset.clientHeight = "100";
+			el.scrollTop = 50;
+		}
 		const wheel = (deltaY: number, deltaMode = 0) => {
 			let prevented = false;
-			forwardDockWheel({ target: question.firstElementChild, deltaY, deltaMode, preventDefault() { prevented = true; } } as unknown as WheelEvent, root, transcript);
+			forwardDockWheel(
+				{
+					target: question.firstElementChild,
+					deltaY,
+					deltaMode,
+					preventDefault() {
+						prevented = true;
+					},
+				} as unknown as WheelEvent,
+				root,
+				transcript,
+			);
 			return prevented;
 		};
 		assert.equal(wheel(-20), false, "question can scroll up");
@@ -377,7 +526,8 @@ describe("wheel routing — question, short-window content, then transcript", ()
 		question.scrollTop = viewport.scrollTop = 300;
 		assert.equal(wheel(1, 1), true);
 		assert.equal(transcript.scrollTop, 96, "line-mode wheel is normalized");
-		viewport.style.overflowY = "visible"; viewport.scrollTop = 50;
+		viewport.style.overflowY = "visible";
+		viewport.scrollTop = 50;
 		assert.equal(wheel(-20), false, "question still consumes upward movement");
 		question.style.overflowY = "hidden";
 		assert.equal(wheel(-20), true, "hidden and visible boxes are not scroll containers");

@@ -34,9 +34,7 @@ async function main() {
 		}
 	}
 	const graph = getGraph(graphStore);
-	console.log(
-		`[backfill] done: ${graph.nodes.length} nodes, ${graph.chains.length} chains`,
-	);
+	console.log(`[backfill] done: ${graph.nodes.length} nodes, ${graph.chains.length} chains`);
 }
 
 main();

@@ -127,7 +127,12 @@ export function exaProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchP
 			const resp = await fetchFn("https://api.exa.ai/search", {
 				method: "POST",
 				headers: { "content-type": "application/json", "x-api-key": apiKey },
-				body: JSON.stringify({ query, type: "auto", numResults: Math.min(100, Math.max(1, Math.floor(count))), contents: { highlights: true } }),
+				body: JSON.stringify({
+					query,
+					type: "auto",
+					numResults: Math.min(100, Math.max(1, Math.floor(count))),
+					contents: { highlights: true },
+				}),
 				signal: AbortSignal.timeout(30_000),
 			});
 			if (!resp.ok) throw new Error(`Exa search API ${resp.status}`);
@@ -142,10 +147,18 @@ export function exaProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchP
 				try {
 					const protocol = new URL(row.url).protocol;
 					if (protocol !== "http:" && protocol !== "https:") return [];
-				} catch { return []; }
+				} catch {
+					return [];
+				}
 				const highlights = Array.isArray(row.highlights) ? row.highlights.filter((v): v is string => typeof v === "string").join(" ") : "";
 				const snippet = highlights || (typeof row.text === "string" ? row.text : "");
-				return [{ title: typeof row.title === "string" && row.title ? row.title : row.url, url: row.url, snippet: snippet.replace(/\s+/g, " ").trim().slice(0, 500) }];
+				return [
+					{
+						title: typeof row.title === "string" && row.title ? row.title : row.url,
+						url: row.url,
+						snippet: snippet.replace(/\s+/g, " ").trim().slice(0, 500),
+					},
+				];
 			});
 		},
 	};
@@ -217,12 +230,16 @@ function searchHit(title: unknown, url: unknown, snippet: unknown): SearchHit[] 
 	try {
 		const protocol = new URL(url).protocol;
 		if (protocol !== "http:" && protocol !== "https:") return [];
-	} catch { return []; }
-	return [{
-		title: typeof title === "string" && title ? title : url,
-		url,
-		snippet: typeof snippet === "string" ? snippet.replace(/\s+/g, " ").trim().slice(0, 500) : "",
-	}];
+	} catch {
+		return [];
+	}
+	return [
+		{
+			title: typeof title === "string" && title ? title : url,
+			url,
+			snippet: typeof snippet === "string" ? snippet.replace(/\s+/g, " ").trim().slice(0, 500) : "",
+		},
+	];
 }
 
 /** The engine's key (env-or-file; env wins) — null when the engine is
@@ -251,7 +268,7 @@ export function resolveSearchEngineFor(
 	/** Per-engine live keys (absent engine = absent property is fine). */
 	keys: Partial<Record<SearchEngineId, string | undefined>>,
 ): SearchStatus & { key: string | null } {
-	const pinnedKey = pinned ? keys[pinned] ?? null : null;
+	const pinnedKey = pinned ? (keys[pinned] ?? null) : null;
 	if (pinned) {
 		if (!pinnedKey) {
 			return {
@@ -279,10 +296,7 @@ export function resolveSearchEngineFor(
  *  settings record's pin + the auth store fresh each call, so a key saved
  *  mid-session activates on the next check (no restart). */
 export function searchStatus(): SearchStatus {
-	const { available, engine, reason } = resolveSearchEngineFor(
-		effectiveSettings().agent.search?.engine,
-		engineKeys(),
-	);
+	const { available, engine, reason } = resolveSearchEngineFor(effectiveSettings().agent.search?.engine, engineKeys());
 	return { available, engine, reason };
 }
 

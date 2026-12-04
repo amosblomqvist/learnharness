@@ -19,17 +19,26 @@ export function registerSurfaceBoundary(body: HTMLElement, signal: AbortSignal, 
 	// callback may run before SurfaceRegion's target-driven follow-up effect.
 	// Bind only this body's already-mounted direct region and its mount slot.
 	const HtmlElement = body.ownerDocument.defaultView?.HTMLElement;
-	const stack = Array.from(body.children).find((child): child is HTMLElement =>
-		!!HtmlElement && child instanceof HtmlElement && child.isConnected && child.hasAttribute("data-session-surface-region") &&
-		Array.from(child.children).some(mount => mount instanceof HtmlElement && mount.hasAttribute("data-session-surface-mounts")));
+	const stack = Array.from(body.children).find(
+		(child): child is HTMLElement =>
+			!!HtmlElement &&
+			child instanceof HtmlElement &&
+			child.isConnected &&
+			child.hasAttribute("data-session-surface-region") &&
+			Array.from(child.children).some((mount) => mount instanceof HtmlElement && mount.hasAttribute("data-session-surface-mounts")),
+	);
 	const boundary: SurfaceBoundary = { target, body, stack: stack ?? null, signal, controller, remembered: new WeakMap() };
 	if (signal.aborted) return boundary;
 	boundaries.set(target, boundary);
 	currentPages.set(body.ownerDocument, boundary);
-	signal.addEventListener("abort", () => {
-		boundaries.delete(target);
-		if (currentPages.get(body.ownerDocument) === boundary) currentPages.delete(body.ownerDocument);
-	}, { once: true });
+	signal.addEventListener(
+		"abort",
+		() => {
+			boundaries.delete(target);
+			if (currentPages.get(body.ownerDocument) === boundary) currentPages.delete(body.ownerDocument);
+		},
+		{ once: true },
+	);
 	return boundary;
 }
 

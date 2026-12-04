@@ -23,13 +23,7 @@ import { JobsContext } from "../components/jobs-context.ts";
 import { ChatActionsContext } from "../components/chat.tsx";
 import type { JobRecord } from "../src/core/contracts.ts";
 import { AnsweredCard } from "../components/answered-card.tsx";
-import {
-	buildAnswer,
-	normalizeOptions,
-	resolveCorrect,
-	questionNeedsReveal,
-	type QuestionData,
-} from "../src/core/question-core.ts";
+import { buildAnswer, normalizeOptions, resolveCorrect, questionNeedsReveal, type QuestionData } from "../src/core/question-core.ts";
 
 const quizInput = {
 	question: "Which planet is closest to the sun?",
@@ -73,9 +67,7 @@ function renderDock(props: {
 	// expanded=true renders the full form (the collapsed bar is covered by the
 	// QuestionDockBar test below). No scroll context needed — the DockOverlay
 	// in the chat view owns that.
-	return renderToStaticMarkup(
-		<QuestionDock {...props} expanded={true} onExpand={() => {}} onSubmit={props.onSubmit ?? (() => {})} />,
-	);
+	return renderToStaticMarkup(<QuestionDock {...props} expanded={true} onExpand={() => {}} onSubmit={props.onSubmit ?? (() => {})} />);
 }
 
 describe("question submission draft restoration", () => {
@@ -88,17 +80,47 @@ describe("question submission draft restoration", () => {
 	};
 
 	it("restores a quiz selection, thinking, and confidence when its form remounts", () => {
-		const html = renderToStaticMarkup(<QuestionDock toolName="quiz" toolCallId="q1" input={quizInput} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
+		const html = renderToStaticMarkup(
+			<QuestionDock
+				toolName="quiz"
+				toolCallId="q1"
+				input={quizInput}
+				expanded
+				onExpand={() => {}}
+				onSubmit={() => {}}
+				initialDraft={draft}
+			/>,
+		);
 		assert.match(html, /role="radio" aria-checked="true" data-kbdrow="0"/);
 		assert.ok(html.includes("preserved reasoning"));
 		assert.ok(html.includes("90%"));
 	});
 
 	it("restores an ask's custom answer and a free-text answer", () => {
-		const custom = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="ask1" input={{ question: "Fixture?", options: [{ label: "Listed answer" }, { label: "Another answer" }], multiSelect: true }} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
+		const custom = renderToStaticMarkup(
+			<QuestionDock
+				toolName="ask_user_question"
+				toolCallId="ask1"
+				input={{ question: "Fixture?", options: [{ label: "Listed answer" }, { label: "Another answer" }], multiSelect: true }}
+				expanded
+				onExpand={() => {}}
+				onSubmit={() => {}}
+				initialDraft={draft}
+			/>,
+		);
 		assert.match(custom, /role="textbox"[^>]*aria-multiline="false"[^>]*>preserved custom answer<\/div>/);
 		assert.match(custom, /aria-checked="true" data-testid="other-option"/);
-		const text = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="ask2" input={{ question: "Fixture?" }} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
+		const text = renderToStaticMarkup(
+			<QuestionDock
+				toolName="ask_user_question"
+				toolCallId="ask2"
+				input={{ question: "Fixture?" }}
+				expanded
+				onExpand={() => {}}
+				onSubmit={() => {}}
+				initialDraft={draft}
+			/>,
+		);
 		assert.ok(text.includes("preserved free-text answer"));
 	});
 });
@@ -117,18 +139,14 @@ describe("DispatchCard — the BYOK refusal tone (owner, 2026-09-22)", () => {
 	});
 	const inJobs = (jobs: JobRecord[]) => (
 		<JobsContext.Provider value={jobs}>
-			<ChatActionsContext.Provider
-				value={{ chatId: "c1", syncFromServer: async () => {}, sendText: () => {}, openSetup: () => {} }}
-			>
+			<ChatActionsContext.Provider value={{ chatId: "c1", syncFromServer: async () => {}, sendText: () => {}, openSetup: () => {} }}>
 				<DispatchCard toolCallId="t1" kind="research" />
 			</ChatActionsContext.Provider>
 		</JobsContext.Provider>
 	);
 
 	it("a models-refused job is INFO: quiet card, 'needs model setup', deep-link to the dialog", () => {
-		const html = renderToStaticMarkup(
-			inJobs([job({ error: "No model configured — set up your models first (missing: cheap)" })]),
-		);
+		const html = renderToStaticMarkup(inJobs([job({ error: "No model configured — set up your models first (missing: cheap)" })]));
 		assert.ok(html.includes('data-testid="dispatch-refused"'));
 		assert.ok(html.includes("needs model setup"));
 		assert.ok(html.includes('data-testid="dispatch-setup-link"'));
@@ -138,9 +156,7 @@ describe("DispatchCard — the BYOK refusal tone (owner, 2026-09-22)", () => {
 	});
 
 	it("a key-refused job is INFO: 'needs a provider key', 'Add a key' (zero-keys wave, 66dbea9)", () => {
-		const html = renderToStaticMarkup(
-			inJobs([job({ error: "No OpenRouter key is set — add one in Settings → Keys" })]),
-		);
+		const html = renderToStaticMarkup(inJobs([job({ error: "No OpenRouter key is set — add one in Settings → Keys" })]));
 		assert.ok(html.includes('data-testid="dispatch-refused"'));
 		assert.ok(html.includes("needs a provider key"));
 		assert.ok(html.includes("Add a key"));
@@ -172,7 +188,11 @@ describe("render smoke tests", () => {
 		// INSIDE the dock — never called optional, inviting the dump.
 		assert.ok(html.includes('data-testid="thinking-field"'), "thinking field present");
 		assert.match(html, /YOUR THINKING/, "labeled as the learner's voice (all caps, owner round 3)");
-		assert.match(html, /Why this answer\? Whatever comes to mind/, "placeholder invites, not apologizes (owner, placeholder round 2026-10-07)");
+		assert.match(
+			html,
+			/Why this answer\? Whatever comes to mind/,
+			"placeholder invites, not apologizes (owner, placeholder round 2026-10-07)",
+		);
 		assert.ok(!html.includes("optional"), "the field is never called optional");
 		assert.match(html, /Submit answer/, "send becomes Submit answer");
 		assert.match(html, /↵ submits · ⇧↵ newline/, "the standard chord is discoverable (owner round 5)");
@@ -306,10 +326,7 @@ describe("render smoke tests", () => {
 		assert.match(html, /border-primary bg-accent/, "styled like its selected siblings");
 		assert.match(html, /shaky on applications/, "the typed words render");
 		// Inside the options container — same list, not a loose quote outside it.
-		assert.ok(
-			html.indexOf("Very") < html.indexOf("answered-other"),
-			"the Other row sits with the listed options",
-		);
+		assert.ok(html.indexOf("Very") < html.indexOf("answered-other"), "the Other row sits with the listed options");
 	});
 
 	it("AnsweredCard promotes the learner's thinking to a first-class block", () => {
@@ -335,10 +352,7 @@ describe("render smoke tests", () => {
 		assert.ok(!html.includes("Note:"), "no longer a muted 'Note:' footnote");
 		// The thinking sits ABOVE the verdict's explanation — the dialogue of
 		// thinking, not an afterthought.
-		assert.ok(
-			html.indexOf("your-thinking") < html.indexOf("tucked-explanation"),
-			"thinking before the explanation toggle",
-		);
+		assert.ok(html.indexOf("your-thinking") < html.indexOf("tucked-explanation"), "thinking before the explanation toggle");
 	});
 
 	it("AnsweredCard does NOT grade ask answers", () => {
@@ -415,9 +429,7 @@ describe("math rendering (streamdown + KaTeX)", () => {
 			explanation: mathQuiz.explanation,
 			createdAt: new Date().toISOString(),
 		};
-		const answeredHtml = renderToStaticMarkup(
-			<AnsweredCard answer={buildAnswer(qd, { values: ["$2x$"] })} />,
-		);
+		const answeredHtml = renderToStaticMarkup(<AnsweredCard answer={buildAnswer(qd, { values: ["$2x$"] })} />);
 		assert.ok(answeredHtml.includes("katex"), "answered card: option/explanation math renders");
 	});
 });
@@ -427,15 +439,15 @@ describe("teach-check reveal (W5 phase separation)", () => {
 	// so a half-made selection survives) — assertions target the bar species.
 	it("teach-phase check collapses into the invitation bar, not the scroll bar", () => {
 		const html = renderToStaticMarkup(
-				<QuestionDock
-					toolName="quiz"
-					toolCallId="t1"
-					input={quizInput as never}
-					expanded={false}
-					reveal
-					onExpand={() => {}}
-					onSubmit={() => {}}
-				/>,
+			<QuestionDock
+				toolName="quiz"
+				toolCallId="t1"
+				input={quizInput as never}
+				expanded={false}
+				reveal
+				onExpand={() => {}}
+				onSubmit={() => {}}
+			/>,
 		);
 		assert.ok(html.includes('data-testid="teach-check-reveal"'), "invitation affordance present");
 		assert.match(html, /Check your understanding/);
@@ -448,12 +460,14 @@ describe("teach-check reveal (W5 phase separation)", () => {
 			<QuestionDock
 				toolName="quiz"
 				toolCallId="math-teaser"
-				input={{
-					...quizInput,
-					question: String.raw`A gas occupies
+				input={
+					{
+						...quizInput,
+						question: String.raw`A gas occupies
 \(4.0\,\text{L}\) at \(3.0\,\text{atm}\) and \(400\,\text{K}\). The temperature is
 changed and the final volume must be calculated from the combined gas law.`,
-				} as never}
+					} as never
+				}
 				expanded={false}
 				reveal
 				onExpand={() => {}}
@@ -465,23 +479,23 @@ changed and the final volume must be calculated from the combined gas law.`,
 		assert.ok(bar.includes('class="katex"'), "math in the teaser renders through KaTeX");
 		assert.ok(!bar.includes("textL") && !bar.includes("textatm"), "LaTeX commands are not shown as plain text");
 		assert.ok(bar.includes("whitespace-nowrap"), "the teaser prevents rendered text from wrapping");
-		assert.ok(bar.includes("data-preview-line") && !bar.includes("text-ellipsis"), "the measured line uses one explicit continuation marker, not a second CSS ellipsis");
+		assert.ok(
+			bar.includes("data-preview-line") && !bar.includes("text-ellipsis"),
+			"the measured line uses one explicit continuation marker, not a second CSS ellipsis",
+		);
 		assert.ok(!bar.includes("<br"), "source newlines are flattened rather than rendered as forced line breaks");
 	});
 
 	it("probe questions keep the plain collapsed bar (no invitation copy)", () => {
 		const html = renderToStaticMarkup(
-				<QuestionDock
-					toolName="quiz"
-					toolCallId="q1"
-					input={quizInput as never}
-					expanded={false}
-					onExpand={() => {}}
-					onSubmit={() => {}}
-				/>,
+			<QuestionDock toolName="quiz" toolCallId="q1" input={quizInput as never} expanded={false} onExpand={() => {}} onSubmit={() => {}} />,
 		);
 		assert.ok(html.includes('data-testid="question-dock-bar"'), "the scroll-collapse strip");
-		assert.match(html, /data-testid="question-dock-bar"[^>]*items-center/, "label and actions are vertically centered beside the fixed-height teaser");
+		assert.match(
+			html,
+			/data-testid="question-dock-bar"[^>]*items-center/,
+			"label and actions are vertically centered beside the fixed-height teaser",
+		);
 		assert.ok(!html.includes("Check your understanding"), "no invitation copy outside teach phase");
 		assert.match(html, /Answer/, "the strip keeps its Answer affordance");
 	});
@@ -511,9 +525,7 @@ describe("probe-done card", () => {
 
 	it("renders the strand-by-strand assessment — the CALL is its home (context diet 2026-10-09)", () => {
 		const html = renderToStaticMarkup(
-			<ProbeDoneCard
-				part={{ state: "output-available", input: { assessment: validAssessment }, output: { ok: true } } as never}
-			/>,
+			<ProbeDoneCard part={{ state: "output-available", input: { assessment: validAssessment }, output: { ok: true } } as never} />,
 		);
 		assert.ok(html.includes('data-testid="probe-done-card"'));
 		assert.match(html, /modal logic basics/);
@@ -521,9 +533,7 @@ describe("probe-done card", () => {
 		assert.match(html, /Bracketed/);
 		// An ok output alone (the pre-diet echo shape) renders the quiet
 		// fallback, never strands: the assessment no longer rides the result.
-		const echoless = renderToStaticMarkup(
-			<ProbeDoneCard part={{ state: "output-available", output: { ok: true } } as never} />,
-		);
+		const echoless = renderToStaticMarkup(<ProbeDoneCard part={{ state: "output-available", output: { ok: true } } as never} />);
 		assert.match(echoless, /Writing the assessment…/);
 		assert.ok(!echoless.includes("modal logic basics"), "no assessment echo in the result");
 	});
@@ -537,10 +547,18 @@ describe("probe-done card", () => {
 
 	it("renders math in the strand, assessment, and summary", () => {
 		const html = renderToStaticMarkup(
-			<ProbeDoneCard part={{ state: "output-available", input: { assessment: {
-				strands: [{ strand: "Compare $x$", assessment: "Understands $y$" }],
-				summary: "Review\n\n$$\nz=1\n$$",
-			} }, output: { ok: true } }} />,
+			<ProbeDoneCard
+				part={{
+					state: "output-available",
+					input: {
+						assessment: {
+							strands: [{ strand: "Compare $x$", assessment: "Understands $y$" }],
+							summary: "Review\n\n$$\nz=1\n$$",
+						},
+					},
+					output: { ok: true },
+				}}
+			/>,
 		);
 		assert.equal((html.match(/class="katex"/g) ?? []).length, 3);
 		assert.ok(html.includes("katex-display"), "display math in the summary renders as display math");
@@ -554,11 +572,13 @@ describe("probe-done card", () => {
 		// the call, the model retried — this dead part must not explode.
 		const html = renderToStaticMarkup(
 			<ProbeDoneCard
-				part={{
-					state: "output-error",
-					errorText: "Validation failed",
-					input: { assessment: "strands: [{\"strand\": ...stringified garbage" },
-				} as never}
+				part={
+					{
+						state: "output-error",
+						errorText: "Validation failed",
+						input: { assessment: 'strands: [{"strand": ...stringified garbage' },
+					} as never
+				}
 			/>,
 		);
 		assert.match(html, /malformed/);
@@ -602,7 +622,6 @@ describe("AnsweredCard: the explain variant", () => {
 		const html = renderToStaticMarkup(<AnsweredCard answer={buildAnswer(explainQD(), { text: "Something about relativity?" })} />);
 		assert.match(html, /Something about relativity\?/);
 	});
-
 });
 
 // ─── probe-phase naming (owner, 2026-10-09): the probe/recall rename —
@@ -617,7 +636,11 @@ describe("probe-phase naming: Probe/Recall labels", () => {
 	});
 
 	it("the dock labels a recall question as Recall", () => {
-		const html = renderDock({ toolName: "recall", toolCallId: "r1", input: { question: "Explain the chain rule.", correctAnswer: "Outer function times the derivative of the inner." } as never });
+		const html = renderDock({
+			toolName: "recall",
+			toolCallId: "r1",
+			input: { question: "Explain the chain rule.", correctAnswer: "Outer function times the derivative of the inner." } as never,
+		});
 		assert.match(html, /Recall/);
 		assert.ok(!html.includes(">Explain<"), "not the teach label");
 	});
@@ -628,7 +651,10 @@ describe("probe-phase naming: Probe/Recall labels", () => {
 			kind: "quiz",
 			question: "Which planet is closest to the sun?",
 			mode: "single-select",
-			options: [{ label: "Mercury", value: "mercury" }, { label: "Venus", value: "venus" }],
+			options: [
+				{ label: "Mercury", value: "mercury" },
+				{ label: "Venus", value: "venus" },
+			],
 			correctIndices: [1],
 			committedAnswer: "Mercury — closest orbit.",
 			explanation: "Mercury, always Mercury.",
@@ -747,7 +773,10 @@ describe("predict vs check rendering", () => {
 		assert.ok(html.includes("answering thought"), "the in-card row arrives expanded too");
 		const legacy = { ...buildAnswer(quizQD(), { values: ["Mercury"] }), note: "a 2026-09 answer" };
 		const legacyHtml = renderToStaticMarkup(<AnsweredCard answer={legacy} />);
-		assert.ok(legacyHtml.includes("a 2026-09 answer") || legacyHtml.includes('data-testid="your-thinking-trigger"'), "records from before the rename still render");
+		assert.ok(
+			legacyHtml.includes("a 2026-09 answer") || legacyHtml.includes('data-testid="your-thinking-trigger"'),
+			"records from before the rename still render",
+		);
 	});
 });
 
@@ -777,10 +806,7 @@ describe("question context renders as markdown everywhere (owner, 2026-10-12)", 
 		const input = {
 			question: "Which destination?",
 			details: "Inline $a^2+b^2=c^2$ and display:\n$$\nE = mc^2\n$$",
-			options: [
-				{ label: "Classical", description: "Entropy $H(X)$ first." },
-				{ label: "ML toolkit" },
-			],
+			options: [{ label: "Classical", description: "Entropy $H(X)$ first." }, { label: "ML toolkit" }],
 		};
 		const qd: QuestionData = {
 			id: "d2",

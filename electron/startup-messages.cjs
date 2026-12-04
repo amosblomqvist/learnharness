@@ -8,7 +8,7 @@ const STARTUP_WINDOW_MS = 3000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/;
 const UTC_TIMESTAMP = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/;
 const text = (value, limit) => typeof value === "string" && value.trim() && Buffer.byteLength(value, "utf8") <= limit;
-const validId = value => typeof value === "string" && ID.test(value);
+const validId = (value) => typeof value === "string" && ID.test(value);
 
 function timestamp(value) {
 	const match = typeof value === "string" && UTC_TIMESTAMP.exec(value);
@@ -38,7 +38,10 @@ function selectMessage(feed, dismissed) {
 
 async function fetchFeed(signal, fetchImpl) {
 	const response = await fetchImpl(FEED_URL, {
-		credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", signal,
+		credentials: "omit",
+		referrerPolicy: "no-referrer",
+		redirect: "error",
+		signal,
 		headers: { Accept: "application/json" },
 	});
 	if (!response.ok || !response.body) {
@@ -83,7 +86,9 @@ function dismissalStore(profileDir) {
 				const ids = JSON.parse(await handle.readFile("utf8"));
 				if (!Array.isArray(ids) || !ids.every(validId)) throw new Error("Invalid startup message dismissals");
 				return new Set(ids);
-			} finally { await handle.close(); }
+			} finally {
+				await handle.close();
+			}
 		},
 		async write(ids) {
 			const body = JSON.stringify([...ids]);
@@ -92,7 +97,9 @@ function dismissalStore(profileDir) {
 			try {
 				await fs.writeFile(temporary, body, { mode: 0o600, flag: "wx", flush: true });
 				await fs.rename(temporary, file);
-			} finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
+			} finally {
+				await fs.rm(temporary, { force: true }).catch(() => {});
+			}
 		},
 	};
 }
@@ -107,14 +114,25 @@ function startMessages(win, store, { fetchImpl = globalThis.fetch, windowMs = ST
 	const deadlineAt = Date.now() + windowMs;
 	const timer = setTimeout(stop, windowMs);
 	let resolveReady;
-	const ready = new Promise(resolve => { resolveReady = resolve; });
+	const ready = new Promise((resolve) => {
+		resolveReady = resolve;
+	});
 	let didPaint = false;
-	const onFocus = () => { if (didPaint && win.isFocused()) resolveReady(true); };
-	const painted = () => { didPaint = true; onFocus(); };
-	const onKey = (_event, input) => { if (input.type === "keyDown") stop(); };
-	const onPointer = (_event, input) => { if (input.type === "mouseDown" || input.type === "mouseWheel") stop(); };
+	const onFocus = () => {
+		if (didPaint && win.isFocused()) resolveReady(true);
+	};
+	const painted = () => {
+		didPaint = true;
+		onFocus();
+	};
+	const onKey = (_event, input) => {
+		if (input.type === "keyDown") stop();
+	};
+	const onPointer = (_event, input) => {
+		if (input.type === "mouseDown" || input.type === "mouseWheel") stop();
+	};
 	let initialUrl;
-	const onNavigate = details => {
+	const onNavigate = (details) => {
 		if (!details.isMainFrame) return;
 		if (initialUrl === undefined) initialUrl = details.url;
 		// Next.js hydration replaces history at the same URL. It is not a
@@ -129,21 +147,28 @@ function startMessages(win, store, { fetchImpl = globalThis.fetch, windowMs = ST
 	webContents.on("before-mouse-event", onPointer);
 	webContents.on("did-start-navigation", onNavigate);
 	let cancelOffer;
-	const cancelled = new Promise(resolve => { cancelOffer = resolve; });
-	lifetime.signal.addEventListener("abort", () => {
-		cancelOffer(null);
-		clearTimeout(timer);
-		resolveReady(false);
-		win.removeListener("ready-to-show", painted);
-		win.removeListener("focus", onFocus);
-		win.removeListener("blur", stop);
-		win.removeListener("closed", stop);
-		webContents.removeListener("before-input-event", onKey);
-		webContents.removeListener("before-mouse-event", onPointer);
-		webContents.removeListener("did-start-navigation", onNavigate);
-	}, { once: true });
+	const cancelled = new Promise((resolve) => {
+		cancelOffer = resolve;
+	});
+	lifetime.signal.addEventListener(
+		"abort",
+		() => {
+			cancelOffer(null);
+			clearTimeout(timer);
+			resolveReady(false);
+			win.removeListener("ready-to-show", painted);
+			win.removeListener("focus", onFocus);
+			win.removeListener("blur", stop);
+			win.removeListener("closed", stop);
+			webContents.removeListener("before-input-event", onKey);
+			webContents.removeListener("before-mouse-event", onPointer);
+			webContents.removeListener("did-start-navigation", onNavigate);
+		},
+		{ once: true },
+	);
 	// Let createWindow initiate the local navigation before doing any feed work.
-	const candidate = Promise.resolve().then(() => lifetime.signal.aborted ? [] : Promise.all([fetchFeed(lifetime.signal, fetchImpl), store.read(), ready]))
+	const candidate = Promise.resolve()
+		.then(() => (lifetime.signal.aborted ? [] : Promise.all([fetchFeed(lifetime.signal, fetchImpl), store.read(), ready])))
 		.then(([feed, ids, shown]) => shown && { message: selectMessage(feed, ids), ids })
 		.catch(() => null);
 	let requested = false;
@@ -162,10 +187,13 @@ function startMessages(win, store, { fetchImpl = globalThis.fetch, windowMs = ST
 		},
 		dismiss(id) {
 			if (!offered || id !== offered.message.id) return false;
-			return dismissing ??= store.write(new Set([...offered.ids, id])).then(() => true, () => {
-				dismissing = undefined;
-				return false;
-			});
+			return (dismissing ??= store.write(new Set([...offered.ids, id])).then(
+				() => true,
+				() => {
+					dismissing = undefined;
+					return false;
+				},
+			));
 		},
 	};
 }

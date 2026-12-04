@@ -25,9 +25,7 @@ export type SettingsSection = "general" | "keys" | "agent" | "models" | "appeara
 /** Writers call this after the PUT resolves ok — never before (a failed
  *  write notifies nothing; the record is unchanged). */
 export function notifySettingsSaved(section: SettingsSection): void {
-	window.dispatchEvent(
-		new CustomEvent(SETTINGS_SAVED_EVENT, { detail: { section } }),
-	);
+	window.dispatchEvent(new CustomEvent(SETTINGS_SAVED_EVENT, { detail: { section } }));
 }
 
 /** Non-hook listener (imperative seams, tests). Returns an unsubscribe. */

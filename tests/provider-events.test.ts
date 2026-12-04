@@ -113,5 +113,9 @@ test("the byte cap writes one marker and stops recording", (t) => {
 	const lines = readLines(dir, "chat_cap");
 	assert.equal(lines.length, 2, "one event + one cap marker");
 	assert.match(String(lines.at(-1)!.note), /cap 250 bytes reached/);
-	assert.equal(lines.some((l) => (l.event as { type?: string })?.type === "b"), false, "post-cap event dropped");
+	assert.equal(
+		lines.some((l) => (l.event as { type?: string })?.type === "b"),
+		false,
+		"post-cap event dropped",
+	);
 });

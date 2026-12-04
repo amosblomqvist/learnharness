@@ -23,8 +23,7 @@ import { safeFetch } from "./safe-fetch.ts";
  * failure path returns a clear error STRING the researcher can adapt to.
  */
 
-const USER_AGENT =
-	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 const FETCH_TIMEOUT_MS = 60_000;
 /** PDFs run bigger than pages — arxiv papers routinely 5-20 MB. */
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
@@ -58,7 +57,11 @@ function scopedPath(dir: string, filePath: string): string | null {
 function pdfFileName(url: string): string {
 	try {
 		const last = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "document";
-		const slug = last.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(-80) || "document";
+		const slug =
+			last
+				.replace(/[^A-Za-z0-9._-]+/g, "-")
+				.replace(/^-+|-+$/g, "")
+				.slice(-80) || "document";
 		const stem = slug.replace(/\.pdf$/i, "");
 		return `${stem}-${Math.random().toString(36).slice(2, 8)}.pdf`;
 	} catch {
@@ -106,8 +109,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 			execute: serverExecute("web_fetch_pdf", pdfFetchInput, async ({ url }): Promise<PdfFetchSummary | string> => {
 				try {
 					const parsed = new URL(url);
-					if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-						throw new Error("Only http(s) URLs are supported");
+					if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("Only http(s) URLs are supported");
 				} catch {
 					return `web_fetch_pdf failed: invalid URL "${url}"`;
 				}
@@ -156,8 +158,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 		pdf_info: {
 			name: "pdf_info",
 			label: "pdf_info",
-			description:
-				"Triage a downloaded PDF: page count plus per-page signals (text_length, image_count, math_density).",
+			description: "Triage a downloaded PDF: page count plus per-page signals (text_length, image_count, math_density).",
 			parameters: pdfPathInput,
 			execute: serverExecute("pdf_info", pdfPathInput, async ({ path: filePath }) => {
 				const scoped = scopedPath(dir, filePath);

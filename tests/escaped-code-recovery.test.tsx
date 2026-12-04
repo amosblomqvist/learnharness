@@ -10,8 +10,14 @@ import { QuestionDock } from "../components/question-dock.tsx";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { QuestionPreview } from "../components/question-preview.tsx";
 import { readContentSpans } from "../src/core/content-reader.ts";
-import { repairMathForDisplay, parseQuizInput, parseAskInput, parseExplainInput, newAnswerResult,
-	type QuestionAnswerData } from "../src/core/index.ts";
+import {
+	repairMathForDisplay,
+	parseQuizInput,
+	parseAskInput,
+	parseExplainInput,
+	newAnswerResult,
+	type QuestionAnswerData,
+} from "../src/core/index.ts";
 
 const body = [
 	String.raw`print("\n")`,
@@ -31,13 +37,19 @@ for (const [name, source] of [
 	["four backticks with embedded triples", "````text\n```literal```\n" + body + "\n````"],
 	["CRLF", fence.replace(/\n/g, "\r\n")],
 	["empty block", "```text\n```"],
-] as const) test(`one local encoding layer preserves the entire program: ${name}`, () => {
-	const encoded = extraLayer(source);
-	assert.equal(repairMathForDisplay(encoded), source);
-	assert.equal(readContentSpans(encoded).map(span => span.raw).join(""), encoded);
-	assert.equal(repairMathForDisplay(source), source);
-	assert.equal(repairMathForDisplay(repairMathForDisplay(encoded)), source, "converges after one pass");
-});
+] as const)
+	test(`one local encoding layer preserves the entire program: ${name}`, () => {
+		const encoded = extraLayer(source);
+		assert.equal(repairMathForDisplay(encoded), source);
+		assert.equal(
+			readContentSpans(encoded)
+				.map((span) => span.raw)
+				.join(""),
+			encoded,
+		);
+		assert.equal(repairMathForDisplay(source), source);
+		assert.equal(repairMathForDisplay(repairMathForDisplay(encoded)), source, "converges after one pass");
+	});
 
 test("local fence decoding leaves native math/rows and physical prose outside it untouched", () => {
 	const math = String.raw`Then $\nu+\nabla f$ and $\begin{pmatrix}a&b\\c&d\end{pmatrix}$.`;
@@ -55,15 +67,19 @@ test("multiple local fences recover independently without decoding invalid neigh
 });
 
 test("native code and deliberate inline/outer literal examples remain byte-for-byte source", () => {
-	for (const source of [fence, "    print(\"\\n\")", "Read `print(\"\\n\")`.",
+	for (const source of [
+		fence,
+		'    print("\\n")',
+		'Read `print("\\n")`.',
 		"A sample: ```` ```python\\nvalue = 42\\n``` ````.",
 		"````text\n```python\\nvalue = 42\\n```\n````",
 		"```text\n" + extraLayer(fence) + "\n```",
 		"~~~text\\nexample\\n~~~\nactual native body\n~~~", // native outer range wins
-		"> ```python\n> print(\"\\n\")\n> ```",
-		"- ```python\n  print(\"\\n\")\n  ```",
+		'> ```python\n> print("\\n")\n> ```',
+		'- ```python\n  print("\\n")\n  ```',
 		"An inline example: ```python\\nvalue = 42\\n```.",
-	]) assert.equal(repairMathForDisplay(source), source);
+	])
+		assert.equal(repairMathForDisplay(source), source);
 });
 
 test("invalid, mixed and unsupported encoding profiles stay unrepaired", () => {
@@ -74,7 +90,8 @@ test("invalid, mixed and unsupported encoding profiles stay unrepaired", () => {
 		"```python\\nvalue = 42\\n~~~", // mismatched fences
 		"```python\\nvalue = 42", // incomplete
 		extraLayer(extraLayer(fence)), // two extra layers are not one
-	]) assert.equal(repairMathForDisplay(source), source, source);
+	])
+		assert.equal(repairMathForDisplay(source), source, source);
 });
 
 test("mixed fences after encoded prose cannot fall through the general layout decoder", () => {
@@ -92,7 +109,12 @@ test("mixed fences after encoded prose cannot fall through the general layout de
 			marker + "python\\n" + String.raw`print('\n')` + "\n" + marker,
 		]) {
 			const source = before + code + after;
-			assert.equal(readContentSpans(source).map(span => span.raw).join(""), source);
+			assert.equal(
+				readContentSpans(source)
+					.map((span) => span.raw)
+					.join(""),
+				source,
+			);
 			const recovered = repairMathForDisplay(source);
 			assert.equal(recovered, recoveredBefore + code + recoveredAfter);
 			assert.equal(repairMathForDisplay(recovered), recovered);
@@ -113,11 +135,15 @@ test("fence-internal backticks cannot erase independent native inline literals i
 			marker + String.raw`print("\n")` + marker,
 			marker + String.raw`literal \n~~~text\ninside\n~~~ and print("\n")` + marker,
 		]) {
-			const source = String.raw`Read this.\n\n` + extraLayer(fence) + String.raw`\n\nAfter ` + inline + String.raw`.\n\nThen $\nu+\nabla f$.`;
+			const source =
+				String.raw`Read this.\n\n` + extraLayer(fence) + String.raw`\n\nAfter ` + inline + String.raw`.\n\nThen $\nu+\nabla f$.`;
 			const expected = "Read this.\n\n" + fence + "\n\nAfter " + inline + ".\n\nThen " + String.raw`$\nu+\nabla f$.`;
 			const spans = readContentSpans(source);
-			assert.equal(spans.map(span => span.raw).join(""), source);
-			assert.ok(spans.some(span => span.kind === "code" && span.raw === inline), "suffix literal retains exact original offsets");
+			assert.equal(spans.map((span) => span.raw).join(""), source);
+			assert.ok(
+				spans.some((span) => span.kind === "code" && span.raw === inline),
+				"suffix literal retains exact original offsets",
+			);
 			assert.equal(repairMathForDisplay(source), expected);
 			assert.equal(repairMathForDisplay(expected), expected);
 		}
@@ -127,18 +153,24 @@ test("fence-internal backticks cannot erase independent native inline literals i
 test("each crossing fence restores its own following source boundaries", () => {
 	const fence = "~~~text\n`literal\n~~~";
 	const inline = "`" + String.raw`print("\n")` + "`";
-	const source = String.raw`Read this.\n\n` + extraLayer(fence) + String.raw`\n\nMiddle.\n\n` + extraLayer(fence) + String.raw`\n\nAfter ` + inline;
+	const source =
+		String.raw`Read this.\n\n` + extraLayer(fence) + String.raw`\n\nMiddle.\n\n` + extraLayer(fence) + String.raw`\n\nAfter ` + inline;
 	assert.equal(repairMathForDisplay(source), "Read this.\n\n" + fence + "\n\nMiddle.\n\n" + fence + "\n\nAfter " + inline);
 });
 
 test("unterminated fences after encoded prose keep the entire rejected code section opaque", () => {
 	for (const code of [
-		"```python\\nprint(\"\\n\")",
+		'```python\\nprint("\\n")',
 		"~~~python\n" + String.raw`print('\n')\nno closing fence`,
 		"```python\\n" + String.raw`print('\n')\n$\nu$\n\nmore code`,
 	]) {
 		const source = String.raw`Read this.\n\n` + code;
-		assert.equal(readContentSpans(source).map(span => span.raw).join(""), source);
+		assert.equal(
+			readContentSpans(source)
+				.map((span) => span.raw)
+				.join(""),
+			source,
+		);
 		const recovered = repairMathForDisplay(source);
 		assert.equal(recovered, "Read this.\n\n" + code);
 		assert.equal(repairMathForDisplay(recovered), recovered);
@@ -171,29 +203,59 @@ test("pending → exact copy → submit → saved/answered copy never changes so
 	const { window, document } = parseHTML("<html><body></body></html>");
 	const previous = Object.getOwnPropertyDescriptors(globalThis);
 	const copies: string[] = [];
-	Object.assign(globalThis, { window, document, Element: window.Element, HTMLElement: window.HTMLElement,
-		IS_REACT_ACT_ENVIRONMENT: true });
-	Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => { copies.push(text); } } } });
+	Object.assign(globalThis, { window, document, Element: window.Element, HTMLElement: window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
+	Object.defineProperty(globalThis, "navigator", {
+		configurable: true,
+		value: {
+			clipboard: {
+				writeText: async (text: string) => {
+					copies.push(text);
+				},
+			},
+		},
+	});
 	const question = "Read the program.\\n\\n" + extraLayer(fence);
-	const input = { question, options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: question };
+	const input = {
+		question,
+		options: [
+			{ label: "Yes", value: "yes" },
+			{ label: "No", value: "no" },
+		],
+		correctAnswer: "yes",
+		explanation: question,
+	};
 	const before = structuredClone(input);
 	assert.equal(parseQuizInput(input)!.question, question);
 	assert.equal(parseAskInput({ question })!.question, question);
 	assert.equal(parseExplainInput({ question, correctAnswer: "yes" })!.question, question);
 	let answer: QuestionAnswerData | undefined;
-	const host = document.createElement("div"); document.body.append(host);
+	const host = document.createElement("div");
+	document.body.append(host);
 	const root = createRoot(host);
 	try {
-		await act(async () => root.render(<QuestionDock toolName="probe" toolCallId="escaped_code" input={input} expanded
-			dictationClaim={false} onExpand={() => {}} onSubmit={result => { answer = result; }} />));
+		await act(async () =>
+			root.render(
+				<QuestionDock
+					toolName="probe"
+					toolCallId="escaped_code"
+					input={input}
+					expanded
+					dictationClaim={false}
+					onExpand={() => {}}
+					onSubmit={(result) => {
+						answer = result;
+					}}
+				/>,
+			),
+		);
 		const copy = () => host.querySelector<HTMLButtonElement>('[aria-label="Copy code"]')!;
 		assert.ok(copy());
 		await act(async () => copy().click());
 		assert.equal(copies[0], body + "\n", "copied program is the native Markdown code source");
 		assert.equal(host.querySelectorAll(".katex").length, 0);
-		const yes = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.textContent?.includes("Yes"))!;
+		const yes = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((button) => button.textContent?.includes("Yes"))!;
 		await act(async () => yes.click());
-		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Submit answer"))!;
+		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Submit answer"))!;
 		assert.equal(submit.disabled, false);
 		await act(async () => submit.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
 		assert.ok(answer);
@@ -209,7 +271,8 @@ test("pending → exact copy → submit → saved/answered copy never changes so
 		assert.deepEqual(saved, savedBefore);
 		assert.deepEqual(input, before);
 	} finally {
-		await act(async () => root.unmount()); host.remove();
+		await act(async () => root.unmount());
+		host.remove();
 		for (const key of ["window", "document", "Element", "HTMLElement", "navigator", "IS_REACT_ACT_ENVIRONMENT"]) {
 			if (previous[key]) Object.defineProperty(globalThis, key, previous[key]!);
 			else Reflect.deleteProperty(globalThis, key);

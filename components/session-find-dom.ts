@@ -4,14 +4,42 @@ import { findSessionTextMatches } from "@/src/core";
  * hidden/unmounted sections do not. Never walk embedded documents or drafts.
  * Do NOT exclude aria-hidden globally: KaTeX's VISIBLE HTML uses it too. */
 const EXCLUDED = [
-	"script", "style", "noscript", "textarea", "input", "select", "iframe", "canvas", '[contenteditable="true"]',
-	"title", "defs", "metadata", "desc", ".katex-mathml", ".sr-only", "[hidden]",
-	"[data-session-find-exclude]", "[data-lh-menu]", '[role="menu"]', '[role="dialog"]', '[role="tooltip"]',
+	"script",
+	"style",
+	"noscript",
+	"textarea",
+	"input",
+	"select",
+	"iframe",
+	"canvas",
+	'[contenteditable="true"]',
+	"title",
+	"defs",
+	"metadata",
+	"desc",
+	".katex-mathml",
+	".sr-only",
+	"[hidden]",
+	"[data-session-find-exclude]",
+	"[data-lh-menu]",
+	'[role="menu"]',
+	'[role="dialog"]',
+	'[role="tooltip"]',
 ].join(",");
 
-interface TextPoint { node: Text; offset: number }
-interface DisplayCharacter { start: TextPoint; end: TextPoint; collapsedSpace: boolean }
-interface DisplayRun { text: string; characters: DisplayCharacter[] }
+interface TextPoint {
+	node: Text;
+	offset: number;
+}
+interface DisplayCharacter {
+	start: TextPoint;
+	end: TextPoint;
+	collapsedSpace: boolean;
+}
+interface DisplayRun {
+	text: string;
+	characters: DisplayCharacter[];
+}
 
 const BLOCK_DISPLAYS = new Set(["block", "flex", "grid", "list-item", "table", "table-row", "table-cell", "table-caption", "flow-root"]);
 
@@ -23,9 +51,15 @@ function styleOf(element: Element): CSSStyleDeclaration | null {
 }
 
 function hidden(element: Element, style: CSSStyleDeclaration | null): boolean {
-	return element.matches(EXCLUDED)
-		|| !!style && (style.display === "none" || style.visibility === "hidden"
-			|| style.visibility === "collapse" || style.opacity === "0" || style.contentVisibility === "hidden");
+	return (
+		element.matches(EXCLUDED) ||
+		(!!style &&
+			(style.display === "none" ||
+				style.visibility === "hidden" ||
+				style.visibility === "collapse" ||
+				style.opacity === "0" ||
+				style.contentVisibility === "hidden"))
+	);
 }
 
 function displayedRoot(root: Element): boolean {
@@ -55,7 +89,10 @@ function displayRuns(root: Element): DisplayRun[] {
 		const collapse = !["pre", "pre-wrap", "break-spaces"].includes(whiteSpace);
 		for (let i = 0; i < node.data.length; i++) {
 			const char = node.data[i]!;
-			if (whiteSpace === "pre-line" && /[\r\n]/.test(char)) { flush(); continue; }
+			if (whiteSpace === "pre-line" && /[\r\n]/.test(char)) {
+				flush();
+				continue;
+			}
 			const space = collapse && /[\t\n\r\f ]/.test(char);
 			if (space && !text) continue;
 			if (space && characters.at(-1)?.collapsedSpace) {
@@ -69,7 +106,10 @@ function displayRuns(root: Element): DisplayRun[] {
 	const visit = (element: Element) => {
 		const style = styleOf(element);
 		if (hidden(element, style)) return;
-		if (element.tagName === "BR") { flush(); return; }
+		if (element.tagName === "BR") {
+			flush();
+			return;
+		}
 		const block = !!style && BLOCK_DISPLAYS.has(style.display);
 		// Without a CSS OM (test DOMs), the HTML defaults stand: only pre-family
 		// tags keep literal whitespace.
@@ -93,9 +133,17 @@ class StaticRangeLike {
 	startOffset = 0;
 	endContainer: Node = null as unknown as Node;
 	endOffset = 0;
-	setStart(node: Node, offset: number): void { this.startContainer = node; this.startOffset = offset; }
-	setEnd(node: Node, offset: number): void { this.endContainer = node; this.endOffset = offset; }
-	get collapsed(): boolean { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; }
+	setStart(node: Node, offset: number): void {
+		this.startContainer = node;
+		this.startOffset = offset;
+	}
+	setEnd(node: Node, offset: number): void {
+		this.endContainer = node;
+		this.endOffset = offset;
+	}
+	get collapsed(): boolean {
+		return this.startContainer === this.endContainer && this.startOffset === this.endOffset;
+	}
 	toString(): string {
 		const text = (node: Node) => (node.nodeType === 3 ? (node as Text).data : "");
 		if (this.startContainer === this.endContainer) return text(this.startContainer).slice(this.startOffset, this.endOffset);
@@ -145,12 +193,20 @@ export function sessionFindRanges(scope: HTMLElement, query: string): Range[] {
  * appends while Find is open. A re-render may replace nodes; then the caller
  * clamps the old index without pulling the reader to a different passage. */
 export interface SessionRangeIdentity {
-	start: Node; startOffset: number; end: Node; endOffset: number;
+	start: Node;
+	startOffset: number;
+	end: Node;
+	endOffset: number;
 }
 export function sessionRangeIdentity(range: Range): SessionRangeIdentity {
 	return { start: range.startContainer, startOffset: range.startOffset, end: range.endContainer, endOffset: range.endOffset };
 }
 export function sameSessionRange(range: Range, identity: SessionRangeIdentity | null): boolean {
-	return !!identity && range.startContainer === identity.start && range.startOffset === identity.startOffset
-		&& range.endContainer === identity.end && range.endOffset === identity.endOffset;
+	return (
+		!!identity &&
+		range.startContainer === identity.start &&
+		range.startOffset === identity.startOffset &&
+		range.endContainer === identity.end &&
+		range.endOffset === identity.endOffset
+	);
 }

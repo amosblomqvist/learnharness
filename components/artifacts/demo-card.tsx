@@ -120,9 +120,7 @@ export function DemoOutputCard({
 			</div>
 		);
 	}
-	return (
-		<DemoFrame title={result.title} html={result.html} messageId={messageId} initialInverted={initialInverted} />
-	);
+	return <DemoFrame title={result.title} html={result.html} messageId={messageId} initialInverted={initialInverted} />;
 }
 
 function DemoFrame({
@@ -176,9 +174,7 @@ function DemoFrame({
 			   figure card's grammar plus a name. Switch + download far right. */}
 			<div className="flex items-center justify-between gap-2">
 				<div className="flex min-w-0 items-baseline gap-2">
-					<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						interactive demo
-					</span>
+					<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">interactive demo</span>
 					<span className="truncate text-xs font-medium tracking-wide text-foreground">{title}</span>
 				</div>
 				<div className="flex shrink-0 items-center gap-1.5">
@@ -236,15 +232,7 @@ function DemoFrame({
 	);
 }
 
-export function DemoErrorChip({
-	title,
-	message,
-	onSend,
-}: {
-	title: string;
-	message: string;
-	onSend?: () => void;
-}) {
+export function DemoErrorChip({ title, message, onSend }: { title: string; message: string; onSend?: () => void }) {
 	return (
 		<div
 			className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-error/10 px-3 py-2 text-sm text-error"

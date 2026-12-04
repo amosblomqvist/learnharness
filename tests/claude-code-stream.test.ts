@@ -93,8 +93,11 @@ function exitWith(code: number, stderr: string): string {
 function getToolScenario(): string[] {
 	const lines = readFixtureLines("tool.jsonl");
 	const firstMessageStop = lines.findIndex((line) => line.includes('"type":"message_stop"'));
-	return [...lines.slice(0, firstMessageStop + 1).filter((line) => !line.startsWith('{"type":"user"')),
-		callTool({ id: "toolu_01JBB4cJsPa585FWb1XrfbNX", name: "get_weather", arguments: { city: "Paris" } }), HOLD];
+	return [
+		...lines.slice(0, firstMessageStop + 1).filter((line) => !line.startsWith('{"type":"user"')),
+		callTool({ id: "toolu_01JBB4cJsPa585FWb1XrfbNX", name: "get_weather", arguments: { city: "Paris" } }),
+		HOLD,
+	];
 }
 
 function createFakeRun(
@@ -176,7 +179,12 @@ function toToolUseMessage(toolUses: ToolUse[], bareIds?: ReadonlySet<string>): s
 			streamEvent({
 				type: "content_block_start",
 				index,
-				content_block: { type: "tool_use", id: toolUse.id, name: bareIds?.has(toolUse.id) ? toolUse.name : `mcp__learnharness__${toolUse.name}`, input: {} },
+				content_block: {
+					type: "tool_use",
+					id: toolUse.id,
+					name: bareIds?.has(toolUse.id) ? toolUse.name : `mcp__learnharness__${toolUse.name}`,
+					input: {},
+				},
 			}),
 			streamEvent({
 				type: "content_block_delta",
@@ -417,21 +425,31 @@ test("unsupported native tool intent fails without exposing executable calls", a
 		HOLD,
 	]);
 
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	assert.match(getErrorMessage(events) ?? "", /unsupported native tool/);
 });
 
 function bareToolUse(index: number, toolUse: ToolUse): string[] {
 	return [
 		streamEvent({ type: "content_block_start", index, content_block: { type: "tool_use", id: toolUse.id, name: toolUse.name, input: {} } }),
-		streamEvent({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(toolUse.arguments) } }),
+		streamEvent({
+			type: "content_block_delta",
+			index,
+			delta: { type: "input_json_delta", partial_json: JSON.stringify(toolUse.arguments) },
+		}),
 		streamEvent({ type: "content_block_stop", index }),
 	];
 }
 
 function rejectBareCall(toolUse: ToolUse): string {
 	const content = `<tool_use_error>Error: No such tool available: ${toolUse.name}</tool_use_error>`;
-	return JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: toolUse.id, is_error: true, content }] } });
+	return JSON.stringify({
+		type: "user",
+		message: { content: [{ type: "tool_result", tool_use_id: toolUse.id, is_error: true, content }] },
+	});
 }
 
 test("a harness tool called by its bare name is left to the CLI, and the prefixed retry is admitted", async (t) => {
@@ -490,7 +508,11 @@ test("bare send_to_user is signaled privately for the admitted response only (#7
 		callTool(prefixed),
 		REPLY,
 	]);
-	const tools: Tool[] = ["read", "send_to_user"].map((name) => ({ name, description: "Test harness tool", parameters: { type: "object", properties: {} } }));
+	const tools: Tool[] = ["read", "send_to_user"].map((name) => ({
+		name,
+		description: "Test harness tool",
+		parameters: { type: "object", properties: {} },
+	}));
 	const streamFunction = createClaudeCodeStreamFunction(runClaude);
 	const first = await collectEvents(streamFunction(getModel(), normalizeContext({ messages: [HI], tools }), { sessionId: SESSION_ID }));
 	const done = getLastEvent(first);
@@ -499,7 +521,11 @@ test("bare send_to_user is signaled privately for the admitted response only (#7
 	assert.equal(hasRejectedSendToUser(structuredClone(done.message)), false);
 	assert.deepEqual(done.message.content, [{ type: "toolCall", ...prefixed }]);
 	assert.doesNotMatch(JSON.stringify(first), /cliRejectedBareCalls|toolu_bare_recorded/);
-	const next = await collectEvents(streamFunction(getModel(), normalizeContext({ messages: [HI, done.message, toToolResult(prefixed, "contents of a")], tools }), { sessionId: SESSION_ID }));
+	const next = await collectEvents(
+		streamFunction(getModel(), normalizeContext({ messages: [HI, done.message, toToolResult(prefixed, "contents of a")], tools }), {
+			sessionId: SESSION_ID,
+		}),
+	);
 	const reply = getLastEvent(next);
 	assert.ok(reply.type === "done");
 	assert.equal(hasRejectedSendToUser(reply.message), false);
@@ -516,9 +542,13 @@ test("repeated bare-only messages admit only the eventual MCP correction and reu
 	const second: ToolUse = { ...first, id: "toolu_bare_second" };
 	const retry: ToolUse = { ...first, id: "toolu_corrected" };
 	const { runClaude, calls } = createFakeRun(t, [
-		...toBareToolUseMessage([first]), rejectBareCall(first),
-		...toBareToolUseMessage([second]), rejectBareCall(second),
-		...toToolUseMessage([retry]), callTool(retry), REPLY,
+		...toBareToolUseMessage([first]),
+		rejectBareCall(first),
+		...toBareToolUseMessage([second]),
+		rejectBareCall(second),
+		...toToolUseMessage([retry]),
+		callTool(retry),
+		REPLY,
 	]);
 	const stream = createClaudeCodeStreamFunction(runClaude);
 	const message = await runTurn(stream, [HI]);
@@ -533,7 +563,9 @@ test("a bare call before a prefixed sibling cannot become executable or corrupt 
 	const prefixed: ToolUse = { id: "toolu_prefixed_after", name: "read", arguments: { path: "a" } };
 	const { runClaude, calls } = createFakeRun(t, [
 		...toToolUseMessage([bare, prefixed], new Set([bare.id])),
-		rejectBareCall(bare), callTool(prefixed), REPLY,
+		rejectBareCall(bare),
+		callTool(prefixed),
+		REPLY,
 	]);
 	const stream = createClaudeCodeStreamFunction(runClaude);
 	const message = await runTurn(stream, [HI]);
@@ -543,35 +575,50 @@ test("a bare call before a prefixed sibling cannot become executable or corrupt 
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-for (const name of ["recall", "send_to_user"]) test(`a declared ${name} can recover from a bare name without exposing the rejected call`, async (t) => {
-	const bare: ToolUse = { id: `toolu_bare_${name}`, name, arguments: {} };
-	const retry: ToolUse = { ...bare, id: `toolu_corrected_${name}` };
-	const { runClaude, calls } = createFakeRun(t, [
-		...toBareToolUseMessage([bare]), rejectBareCall(bare),
-		...toToolUseMessage([retry]), callTool(retry), HOLD,
-	]);
-	const controller = new AbortController();
-	t.after(() => controller.abort());
-	const context = normalizeContext({ messages: [HI], tools: [{ name, description: "Test harness tool", parameters: Type.Object({}) }] });
-	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), context, { sessionId: SESSION_ID, signal: controller.signal }));
-	const done = getLastEvent(events);
-	assert.ok(done.type === "done");
-	assert.deepEqual(done.message.content, [{ type: "toolCall", ...retry }]);
-	assert.deepEqual(events.filter((event) => event.type === "toolcall_end").map((event) => event.toolCall.id), [retry.id]);
-	controller.abort();
-	await assertCleanedUp(getOnlyCall(calls));
-});
+for (const name of ["recall", "send_to_user"])
+	test(`a declared ${name} can recover from a bare name without exposing the rejected call`, async (t) => {
+		const bare: ToolUse = { id: `toolu_bare_${name}`, name, arguments: {} };
+		const retry: ToolUse = { ...bare, id: `toolu_corrected_${name}` };
+		const { runClaude, calls } = createFakeRun(t, [
+			...toBareToolUseMessage([bare]),
+			rejectBareCall(bare),
+			...toToolUseMessage([retry]),
+			callTool(retry),
+			HOLD,
+		]);
+		const controller = new AbortController();
+		t.after(() => controller.abort());
+		const context = normalizeContext({ messages: [HI], tools: [{ name, description: "Test harness tool", parameters: Type.Object({}) }] });
+		const events = await collectEvents(
+			createClaudeCodeStreamFunction(runClaude)(getModel(), context, { sessionId: SESSION_ID, signal: controller.signal }),
+		);
+		const done = getLastEvent(events);
+		assert.ok(done.type === "done");
+		assert.deepEqual(done.message.content, [{ type: "toolCall", ...retry }]);
+		assert.deepEqual(
+			events.filter((event) => event.type === "toolcall_end").map((event) => event.toolCall.id),
+			[retry.id],
+		);
+		controller.abort();
+		await assertCleanedUp(getOnlyCall(calls));
+	});
 
 test("a bare-only rejection may finish with ordinary text instead of an MCP retry", async (t) => {
 	const bare: ToolUse = { id: "toolu_bare_then_text", name: "read", arguments: {} };
 	const { events, calls } = await runScenario(t, [
-		...toBareToolUseMessage([bare]), rejectBareCall(bare), ...readFixtureLines("text.jsonl"), HOLD,
+		...toBareToolUseMessage([bare]),
+		rejectBareCall(bare),
+		...readFixtureLines("text.jsonl"),
+		HOLD,
 	]);
 	const done = getLastEvent(events);
 	assert.ok(done.type === "done");
 	assert.equal(done.reason, "stop");
 	assert.equal(getText(done.message), "hello there");
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
@@ -580,48 +627,80 @@ test("a bare-only rejection may finish with ordinary text instead of an MCP retr
 	const retry: ToolUse = { ...bare, id: "toolu_retry_before_failure" };
 	const failures = [
 		{ name: "an unknown native Bash call", lines: toBareToolUseMessage([{ ...retry, name: "Bash" }]), error: /unsupported native tool/ },
-		{ name: "a bare tool absent from the current declarations", lines: toBareToolUseMessage([{ ...retry, name: "send_to_user" }]), error: /unsupported native tool/ },
+		{
+			name: "a bare tool absent from the current declarations",
+			lines: toBareToolUseMessage([{ ...retry, name: "send_to_user" }]),
+			error: /unsupported native tool/,
+		},
 		{ name: "an empty tool-use batch in the next message", lines: toToolUseMessage([]), error: /invalid tool batch/ },
 		{ name: "duplicate corrected intent IDs", lines: toToolUseMessage([retry, retry]), error: /invalid tool batch/ },
 		{ name: "a prefixed retry with no MCP request", lines: [...toToolUseMessage([retry]), exitWith(1, "")], error: /exited with code 1/ },
-		{ name: "a prefixed retry rejected before MCP admission", lines: [...toToolUseMessage([retry]), rejectBareCall(retry)], error: /refused.*before MCP admission/ },
-		{ name: "missing MCP identity", lines: [...toToolUseMessage([retry]), JSON.stringify({ fake: "call", name: retry.name, arguments: retry.arguments })], error: /compatibility error.*claudecode\/toolUseId/ },
-		{ name: "mismatched MCP identity", lines: [...toToolUseMessage([retry]), callTool({ ...retry, id: "toolu_not_the_retry" })], error: /does not match its streamed tool intent/ },
-		{ name: "mismatched MCP arguments", lines: [...toToolUseMessage([retry]), callTool({ ...retry, arguments: { path: "different" } })], error: /does not match its streamed tool intent/ },
-		{ name: "a terminal CLI error", lines: [JSON.stringify({ type: "result", is_error: true, result: "Synthetic CLI failure" })], error: /Synthetic CLI failure/ },
+		{
+			name: "a prefixed retry rejected before MCP admission",
+			lines: [...toToolUseMessage([retry]), rejectBareCall(retry)],
+			error: /refused.*before MCP admission/,
+		},
+		{
+			name: "missing MCP identity",
+			lines: [...toToolUseMessage([retry]), JSON.stringify({ fake: "call", name: retry.name, arguments: retry.arguments })],
+			error: /compatibility error.*claudecode\/toolUseId/,
+		},
+		{
+			name: "mismatched MCP identity",
+			lines: [...toToolUseMessage([retry]), callTool({ ...retry, id: "toolu_not_the_retry" })],
+			error: /does not match its streamed tool intent/,
+		},
+		{
+			name: "mismatched MCP arguments",
+			lines: [...toToolUseMessage([retry]), callTool({ ...retry, arguments: { path: "different" } })],
+			error: /does not match its streamed tool intent/,
+		},
+		{
+			name: "a terminal CLI error",
+			lines: [JSON.stringify({ type: "result", is_error: true, result: "Synthetic CLI failure" })],
+			error: /Synthetic CLI failure/,
+		},
 		{ name: "CLI exit before correction", lines: [exitWith(1, "")], error: /exited with code 1/ },
 	];
-	for (const failure of failures) test(`bare-call tolerance still rejects ${failure.name}`, async (t) => {
-		const { events, calls } = await runScenario(t, [
-			...toBareToolUseMessage([bare]), rejectBareCall(bare), ...failure.lines, HOLD,
-		]);
-		assert.match(getErrorMessage(events) ?? "", failure.error);
-		assert.equal(events.some((event) => event.type === "toolcall_start" || event.type === "toolcall_end"), false);
-		await assertCleanedUp(getOnlyCall(calls));
-	});
+	for (const failure of failures)
+		test(`bare-call tolerance still rejects ${failure.name}`, async (t) => {
+			const { events, calls } = await runScenario(t, [...toBareToolUseMessage([bare]), rejectBareCall(bare), ...failure.lines, HOLD]);
+			assert.match(getErrorMessage(events) ?? "", failure.error);
+			assert.equal(
+				events.some((event) => event.type === "toolcall_start" || event.type === "toolcall_end"),
+				false,
+			);
+			await assertCleanedUp(getOnlyCall(calls));
+		});
 }
 
 test("a bare name from a removed tool is not tolerated when no tools are declared", async (t) => {
 	const bare: ToolUse = { id: "toolu_removed_read", name: "read", arguments: {} };
 	const { runClaude, calls } = createFakeRun(t, [...toBareToolUseMessage([bare]), HOLD]);
-	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [] })));
+	const events = await collectEvents(
+		createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [] })),
+	);
 	assert.match(getErrorMessage(events) ?? "", /unsupported native tool/);
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
 test("cancellation after a bare-only rejection aborts the wait and cleans up the process", async (t) => {
 	const bare: ToolUse = { id: "toolu_bare_cancelled", name: "read", arguments: {} };
-	const fake = createFakeRun(t, [
-		...toBareToolUseMessage([bare]), rejectBareCall(bare), JSON.stringify({ fake: "checkpoint" }), HOLD,
-	]);
+	const fake = createFakeRun(t, [...toBareToolUseMessage([bare]), rejectBareCall(bare), JSON.stringify({ fake: "checkpoint" }), HOLD]);
 	const controller = new AbortController();
 	t.after(() => controller.abort());
 	let checkpointSeen = false;
 	const runClaude: RunClaude = async (args, options) => {
 		const child = await fake.runClaude(args, options);
 		assert.ok(child);
-		child.once("message", () => { checkpointSeen = true; controller.abort(); });
+		child.once("message", () => {
+			checkpointSeen = true;
+			controller.abort();
+		});
 		return child;
 	};
 	const context = normalizeContext({ messages: [HI], tools: [READ_TOOL] });
@@ -630,7 +709,10 @@ test("cancellation after a bare-only rejection aborts the wait and cleans up the
 	assert.ok(error.type === "error");
 	assert.equal(error.reason, "aborted");
 	assert.equal(checkpointSeen, true);
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	await assertCleanedUp(getOnlyCall(fake.calls));
 });
 
@@ -729,13 +811,21 @@ function abandonedAttempt(blocks: string[], openIndex: number): string[] {
 		streamEvent({ type: "message_start", message: { usage: { output_tokens: 8 } } }),
 		...blocks,
 		streamEvent({ type: "content_block_stop", index: openIndex }),
-		JSON.stringify({ type: "stream_event", event: { type: "message_stop" }, abandoned_blocks: { api_message_id: "msg_abandoned", from_block_index: 0 } }),
+		JSON.stringify({
+			type: "stream_event",
+			event: { type: "message_stop" },
+			abandoned_blocks: { api_message_id: "msg_abandoned", from_block_index: 0 },
+		}),
 		JSON.stringify({ type: "system", subtype: "api_retry", attempt: 1, error: "unknown" }),
 	];
 }
 
 const OPEN_THINKING = streamEvent({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } });
-const NON_STREAMED_ANSWER = JSON.stringify({ type: "assistant", error: null, message: { content: [{ type: "text", text: "non-streamed answer" }] } });
+const NON_STREAMED_ANSWER = JSON.stringify({
+	type: "assistant",
+	error: null,
+	message: { content: [{ type: "text", text: "non-streamed answer" }] },
+});
 
 test("an attempt the CLI abandons and retries is replaced by the retried message", async (t) => {
 	const { events, calls } = await runScenario(t, [...abandonedAttempt([OPEN_THINKING], 0), ...readFixtureLines("text.jsonl")]);
@@ -751,7 +841,12 @@ test("a tool call from an abandoned attempt is never admitted; the retried call 
 	const stale: ToolUse = { id: "toolu_abandoned", name: "read", arguments: { path: "stale" } };
 	const retried: ToolUse = { id: "toolu_retried", name: "read", arguments: { path: "a" } };
 	const staleBlocks = toToolUseMessage([stale]).slice(1, -3);
-	const { runClaude, calls } = createFakeRun(t, [...abandonedAttempt([...staleBlocks, OPEN_THINKING.replace('"index":0', '"index":1')], 1), ...toToolUseMessage([retried]), callTool(retried), REPLY]);
+	const { runClaude, calls } = createFakeRun(t, [
+		...abandonedAttempt([...staleBlocks, OPEN_THINKING.replace('"index":0', '"index":1')], 1),
+		...toToolUseMessage([retried]),
+		callTool(retried),
+		REPLY,
+	]);
 	const streamFunction = createClaudeCodeStreamFunction(runClaude);
 
 	const toolMessage = await runTurn(streamFunction, [HI]);
@@ -769,16 +864,26 @@ for (const priorRejection of [false, true]) {
 		const { runClaude, calls } = createFakeRun(t, [
 			...(priorRejection ? [...toBareToolUseMessage([prior]), rejectBareCall(prior)] : []),
 			...abandonedAttempt([...bareToolUse(0, bare), OPEN_THINKING.replace('"index":0', '"index":1')], 1),
-			...toToolUseMessage([prefixed]), callTool(prefixed), REPLY,
+			...toToolUseMessage([prefixed]),
+			callTool(prefixed),
+			REPLY,
 		]);
-		const tools: Tool[] = ["read", "send_to_user"].map((name) => ({ name, description: "Test harness tool", parameters: { type: "object", properties: {} } }));
+		const tools: Tool[] = ["read", "send_to_user"].map((name) => ({
+			name,
+			description: "Test harness tool",
+			parameters: { type: "object", properties: {} },
+		}));
 		const stream = createClaudeCodeStreamFunction(runClaude);
 		const first = await collectEvents(stream(getModel(), normalizeContext({ messages: [HI], tools }), { sessionId: SESSION_ID }));
 		const done = getLastEvent(first);
 		assert.ok(done.type === "done");
 		assert.deepEqual(done.message.content, [{ type: "toolCall", ...prefixed }]);
 		assert.equal(hasRejectedSendToUser(done.message), priorRejection);
-		const next = await collectEvents(stream(getModel(), normalizeContext({ messages: [HI, done.message, toToolResult(prefixed, "contents of a")], tools }), { sessionId: SESSION_ID }));
+		const next = await collectEvents(
+			stream(getModel(), normalizeContext({ messages: [HI, done.message, toToolResult(prefixed, "contents of a")], tools }), {
+				sessionId: SESSION_ID,
+			}),
+		);
 		assert.equal(getLastEvent(next).type, "done");
 		await assertCleanedUp(getOnlyCall(calls));
 	});
@@ -798,9 +903,17 @@ test("a non-streamed fallback answer after an abandoned attempt fails the turn i
 
 test("a tool call from a non-streamed fallback answer is never admitted", async (t) => {
 	const readA: ToolUse = { id: "toolu_fallback_a", name: "read", arguments: { path: "a" } };
-	const { events, calls } = await runScenario(t, [...abandonedAttempt([OPEN_THINKING], 0), NON_STREAMED_ANSWER, JSON.stringify({ fake: "start-call", ...JSON.parse(callTool(readA)) }), HOLD]);
+	const { events, calls } = await runScenario(t, [
+		...abandonedAttempt([OPEN_THINKING], 0),
+		NON_STREAMED_ANSWER,
+		JSON.stringify({ fake: "start-call", ...JSON.parse(callTool(readA)) }),
+		HOLD,
+	]);
 
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	assert.match(getErrorMessage(events) ?? "", /did not stream/);
 	await assertCleanedUp(getOnlyCall(calls));
 });
@@ -891,26 +1004,37 @@ test("spawns with the model alias, effort, bridge tools, MCP timeout headroom an
 	assert.equal(call.env.CLAUDE_CONFIG_DIR, process.env.CLAUDE_CONFIG_DIR);
 });
 
-for (const inherited of [undefined, "0", "1"]) test(`spawn pins the memory switch in child env and inline settings with inherited value ${inherited}`, async (t) => {
-	const saved = process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
-	t.after(() => { if (saved === undefined) delete process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS; else process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = saved; });
-	if (inherited === undefined) delete process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
-	else process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = inherited;
-	const { calls } = await runScenario(t, readFixtureLines("text.jsonl"));
-	const call = getOnlyCall(calls);
-	assert.equal(call.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
-	assert.equal(process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, inherited, "isolation changes only the child environment");
-	assert.equal(getFlagValue(call.args, "--setting-sources"), "user");
-	assert.deepEqual(JSON.parse(getFlagValue(call.args, "--settings")), {
-		disableAllHooks: true,
-		outputStyle: "default",
-		env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" },
-	}, "inline settings pin only the memory switch, leaving unrelated user settings available");
-});
+for (const inherited of [undefined, "0", "1"])
+	test(`spawn pins the memory switch in child env and inline settings with inherited value ${inherited}`, async (t) => {
+		const saved = process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
+		t.after(() => {
+			if (saved === undefined) delete process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
+			else process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = saved;
+		});
+		if (inherited === undefined) delete process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
+		else process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = inherited;
+		const { calls } = await runScenario(t, readFixtureLines("text.jsonl"));
+		const call = getOnlyCall(calls);
+		assert.equal(call.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
+		assert.equal(process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, inherited, "isolation changes only the child environment");
+		assert.equal(getFlagValue(call.args, "--setting-sources"), "user");
+		assert.deepEqual(
+			JSON.parse(getFlagValue(call.args, "--settings")),
+			{
+				disableAllHooks: true,
+				outputStyle: "default",
+				env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" },
+			},
+			"inline settings pin only the memory switch, leaving unrelated user settings available",
+		);
+	});
 
 test("a held process remains reusable when the overridden inherited memory switch changes", async (t) => {
 	const saved = process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
-	t.after(() => { if (saved === undefined) delete process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS; else process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = saved; });
+	t.after(() => {
+		if (saved === undefined) delete process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS;
+		else process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = saved;
+	});
 	process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "0";
 	const read: ToolUse = { id: "toolu_isolated_reuse", name: "read", arguments: { path: "a" } };
 	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([read]), callTool(read), REPLY]);
@@ -965,7 +1089,8 @@ test("Fable selection reaches the fake CLI unchanged without desktop API authori
 	const saved = names.map((name) => [name, process.env[name]] as const);
 	t.after(() => {
 		for (const [name, value] of saved) {
-			if (value === undefined) delete process.env[name]; else process.env[name] = value;
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
 		}
 	});
 	process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
@@ -996,7 +1121,8 @@ test("does not inject credentials reflected only from LearnHarness's key store",
 	const saved = process.env[name];
 	t.after(() => {
 		record.fillGap.delete(name);
-		if (saved === undefined) delete process.env[name]; else process.env[name] = saved;
+		if (saved === undefined) delete process.env[name];
+		else process.env[name] = saved;
 	});
 	process.env[name] = "lh-only-key";
 	record.fillGap.add(name);
@@ -1032,7 +1158,9 @@ test("parseCliLine ignores non-JSON, system, rate-limit and successful assistant
 test("parseCliLine tells an abandoned message_stop and a successful result apart from a normal stop", () => {
 	assert.deepEqual(parseCliLine('{"type":"stream_event","event":{"type":"message_stop"}}'), { type: "messageStop" });
 	assert.deepEqual(
-		parseCliLine('{"type":"stream_event","event":{"type":"message_stop"},"abandoned_blocks":{"api_message_id":"msg_1","from_block_index":0}}'),
+		parseCliLine(
+			'{"type":"stream_event","event":{"type":"message_stop"},"abandoned_blocks":{"api_message_id":"msg_1","from_block_index":0}}',
+		),
 		{ type: "messageAbandoned" },
 	);
 	assert.deepEqual(parseCliLine('{"type":"result","is_error":false,"result":"hello there"}'), { type: "resultSuccess" });
@@ -1060,10 +1188,16 @@ test("sequential identical calls split one response and correlate results by id,
 	const streamFunction = createClaudeCodeStreamFunction(runClaude);
 	const toolMessage = await runTurn(streamFunction, [HI]);
 
-	assert.deepEqual(toolMessage.content.filter((block) => block.type === "toolCall").map((call) => call.id), [readB.id]);
+	assert.deepEqual(
+		toolMessage.content.filter((block) => block.type === "toolCall").map((call) => call.id),
+		[readB.id],
+	);
 	const history = [HI, toolMessage, toToolResult(readB, "B")];
 	const second = await runTurn(streamFunction, history);
-	assert.deepEqual(second.content.filter((block) => block.type === "toolCall").map((call) => call.id), [readA.id]);
+	assert.deepEqual(
+		second.content.filter((block) => block.type === "toolCall").map((call) => call.id),
+		[readA.id],
+	);
 	const reply = await runTurn(streamFunction, [...history, second, toToolResult(readA, "A")]);
 
 	assert.equal(getText(reply), "B | A");
@@ -1084,115 +1218,159 @@ function singleWorkerSlot(t: TestContext): void {
 }
 
 function offlineWorkerTool(execute: () => Promise<string>) {
-	return { name: "read", label: "Read", description: "Read", parameters: Type.Object({ path: Type.String() }),
+	return {
+		name: "read",
+		label: "Read",
+		description: "Read",
+		parameters: Type.Object({ path: Type.String() }),
 		execute: async () => ({ content: [{ type: "text" as const, text: await execute() }], details: null }),
 	};
 }
 
 const HELD_READ = { id: "toolu_worker_held", name: "read", arguments: { path: "offline" } };
 
-test("worker releases its only permit before tools but continues in the same Claude child through Pi lazy forwarding", { timeout: 8000 }, async t => {
-	singleWorkerSlot(t);
-	const second = { ...HELD_READ, id: "toolu_worker_second" };
-	const source = toToolUseMessage([HELD_READ, second]);
-	source[0] = streamEvent({ type: "message_start", message: { usage: { input_tokens: 7, output_tokens: 10 } } });
-	const { runClaude, calls } = createFakeRun(t, [...source, callTool(HELD_READ), callTool(second), REPLY]);
-	const usage: number[] = [];
-	let reads = 0;
-	const result = await runSubagent([offlineWorkerTool(async () => {
-		const { child } = getOnlyCall(calls);
-		assert.equal(child.exitCode, null);
-		assert.equal(child.signalCode, null);
-		// A new admitted request must fit while the Claude tool is still running.
-		const competing = workerRequestStream(() => {
-			const stream = createAssistantMessageEventStream();
-			stream.end(fauxAssistantMessage("admitted", { stopReason: "stop" }) as AssistantMessage);
-			return stream;
-		});
-		assert.equal((await competing(getModel(), normalizeContext({ messages: [HI] }), { signal: AbortSignal.timeout(2000) }).result()).stopReason, "stop");
-		return `evidence ${++reads}`;
-	})], {
-		engine: { model: getModel(), streamFn: admittedClaude(runClaude) }, systemPrompt: "Offline", prompt: "Offline", maxTurns: 3,
-		onUsage: use => usage.push(use.output),
-	});
-	assert.deepEqual(usage, [10, 0, 0]);
-	assert.equal(result.text, "evidence 1 | evidence 2");
-	await assertCleanedUp(getOnlyCall(calls));
-});
-
-test("uncapped research through normal admission delivers a brief after thirteen Claude tool-use responses", { timeout: 8000 }, async t => {
-	const scenario: string[] = [];
-	const queries = Array.from({ length: 26 }, (_, index) => `fixture angle ${index + 1}`);
-	for (let index = 0; index < queries.length; index += 2) {
-		const calls = queries.slice(index, index + 2).map((query, offset) => ({
-			id: `toolu_research_${index + offset}`, name: "web_search", arguments: { query },
-		}));
-		const source = toToolUseMessage(calls);
+test(
+	"worker releases its only permit before tools but continues in the same Claude child through Pi lazy forwarding",
+	{ timeout: 8000 },
+	async (t) => {
+		singleWorkerSlot(t);
+		const second = { ...HELD_READ, id: "toolu_worker_second" };
+		const source = toToolUseMessage([HELD_READ, second]);
 		source[0] = streamEvent({ type: "message_start", message: { usage: { input_tokens: 7, output_tokens: 10 } } });
-		// The fake CLI waits for each MCP result before proceeding. Two tool calls
-		// from one Claude response become separate Pi assistant turns.
-		scenario.push(...source, ...calls.map(callTool));
-	}
-	const url = "https://example.invalid/research-fixture";
-	const brief = `## Summary\nThe offline fixture corroborates the finding.\n\n## Findings\nThe last search corroborates fixture angle 26. [Source](${url})\n\n## Sources\n- [Fixture](${url})\n\n## Gaps\nNo independent sources in this fixture.`;
-	scenario.push(
-		streamEvent({ type: "message_start", message: { usage: {} } }),
-		streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
-		streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: brief } }),
-		streamEvent({ type: "content_block_stop", index: 0 }),
-		streamEvent({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: {} }),
-		streamEvent({ type: "message_stop" }),
-	);
-	const { runClaude, calls } = createFakeRun(t, scenario);
-	const transport = admittedClaude(runClaude);
-	const question = "Can the offline finding be corroborated?";
-	const searched: string[] = [];
-	const usage: number[] = [];
-	let requests = 0;
-	const answer = await runResearcherAgent(question, {
-		engine: { model: getModel(), streamFn: (model, context, options) => {
-			const results = context.messages.filter((message): message is ToolResultMessage => message.role === "toolResult");
-			assert.equal(results.length, requests++);
-			assert.ok(context.messages.some(message => message.role === "user" && message.content === question));
-			if (results.length) {
-				const last = results.at(-1)!;
-				assert.equal(last.toolCallId, `toolu_research_${results.length - 1}`);
-				assert.equal(last.isError, false);
-				assert.ok(last.content.some(part => part.type === "text" && part.text.includes(`Evidence for ${queries[results.length - 1]}`)));
-			}
-			return transport(model, context, options);
-		} },
-		search: () => ({ id: "tavily", async search(query) {
-			searched.push(query);
-			return [{ title: "Fixture", url, snippet: `Evidence for ${query}` }];
-		} }),
-		onUsage: value => usage.push(value.output),
-	});
-	assert.equal(answer, brief);
-	assert.deepEqual(searched, queries);
-	assert.equal(requests, 27);
-	assert.deepEqual(usage, [...Array.from({ length: 13 }, () => [10, 0]).flat(), 0]);
-	await assertCleanedUp(getOnlyCall(calls));
-});
+		const { runClaude, calls } = createFakeRun(t, [...source, callTool(HELD_READ), callTool(second), REPLY]);
+		const usage: number[] = [];
+		let reads = 0;
+		const result = await runSubagent(
+			[
+				offlineWorkerTool(async () => {
+					const { child } = getOnlyCall(calls);
+					assert.equal(child.exitCode, null);
+					assert.equal(child.signalCode, null);
+					// A new admitted request must fit while the Claude tool is still running.
+					const competing = workerRequestStream(() => {
+						const stream = createAssistantMessageEventStream();
+						stream.end(fauxAssistantMessage("admitted", { stopReason: "stop" }) as AssistantMessage);
+						return stream;
+					});
+					assert.equal(
+						(await competing(getModel(), normalizeContext({ messages: [HI] }), { signal: AbortSignal.timeout(2000) }).result()).stopReason,
+						"stop",
+					);
+					return `evidence ${++reads}`;
+				}),
+			],
+			{
+				engine: { model: getModel(), streamFn: admittedClaude(runClaude) },
+				systemPrompt: "Offline",
+				prompt: "Offline",
+				maxTurns: 3,
+				onUsage: (use) => usage.push(use.output),
+			},
+		);
+		assert.deepEqual(usage, [10, 0, 0]);
+		assert.equal(result.text, "evidence 1 | evidence 2");
+		await assertCleanedUp(getOnlyCall(calls));
+	},
+);
+
+test(
+	"uncapped research through normal admission delivers a brief after thirteen Claude tool-use responses",
+	{ timeout: 8000 },
+	async (t) => {
+		const scenario: string[] = [];
+		const queries = Array.from({ length: 26 }, (_, index) => `fixture angle ${index + 1}`);
+		for (let index = 0; index < queries.length; index += 2) {
+			const calls = queries.slice(index, index + 2).map((query, offset) => ({
+				id: `toolu_research_${index + offset}`,
+				name: "web_search",
+				arguments: { query },
+			}));
+			const source = toToolUseMessage(calls);
+			source[0] = streamEvent({ type: "message_start", message: { usage: { input_tokens: 7, output_tokens: 10 } } });
+			// The fake CLI waits for each MCP result before proceeding. Two tool calls
+			// from one Claude response become separate Pi assistant turns.
+			scenario.push(...source, ...calls.map(callTool));
+		}
+		const url = "https://example.invalid/research-fixture";
+		const brief = `## Summary\nThe offline fixture corroborates the finding.\n\n## Findings\nThe last search corroborates fixture angle 26. [Source](${url})\n\n## Sources\n- [Fixture](${url})\n\n## Gaps\nNo independent sources in this fixture.`;
+		scenario.push(
+			streamEvent({ type: "message_start", message: { usage: {} } }),
+			streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+			streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: brief } }),
+			streamEvent({ type: "content_block_stop", index: 0 }),
+			streamEvent({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: {} }),
+			streamEvent({ type: "message_stop" }),
+		);
+		const { runClaude, calls } = createFakeRun(t, scenario);
+		const transport = admittedClaude(runClaude);
+		const question = "Can the offline finding be corroborated?";
+		const searched: string[] = [];
+		const usage: number[] = [];
+		let requests = 0;
+		const answer = await runResearcherAgent(question, {
+			engine: {
+				model: getModel(),
+				streamFn: (model, context, options) => {
+					const results = context.messages.filter((message): message is ToolResultMessage => message.role === "toolResult");
+					assert.equal(results.length, requests++);
+					assert.ok(context.messages.some((message) => message.role === "user" && message.content === question));
+					if (results.length) {
+						const last = results.at(-1)!;
+						assert.equal(last.toolCallId, `toolu_research_${results.length - 1}`);
+						assert.equal(last.isError, false);
+						assert.ok(
+							last.content.some((part) => part.type === "text" && part.text.includes(`Evidence for ${queries[results.length - 1]}`)),
+						);
+					}
+					return transport(model, context, options);
+				},
+			},
+			search: () => ({
+				id: "tavily",
+				async search(query) {
+					searched.push(query);
+					return [{ title: "Fixture", url, snippet: `Evidence for ${query}` }];
+				},
+			}),
+			onUsage: (value) => usage.push(value.output),
+		});
+		assert.equal(answer, brief);
+		assert.deepEqual(searched, queries);
+		assert.equal(requests, 27);
+		assert.deepEqual(usage, [...Array.from({ length: 13 }, () => [10, 0]).flat(), 0]);
+		await assertCleanedUp(getOnlyCall(calls));
+	},
+);
 
 for (const outcome of ["stop", "cancel", "error"] as const) {
-	test(`worker retires its parked Claude child on ${outcome} between requests`, { timeout: 8000 }, async t => {
+	test(`worker retires its parked Claude child on ${outcome} between requests`, { timeout: 8000 }, async (t) => {
 		const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([HELD_READ]), callTool(HELD_READ), HOLD]);
 		const controller = new AbortController();
 		let requests = 0;
-		const run = runSubagent([offlineWorkerTool(async () => {
-			const call = getOnlyCall(calls);
-			assert.equal(call.child.signalCode, null);
-			if (outcome === "cancel") {
-				controller.abort();
-				await assertCleanedUp(call); // Must retire even before the tool returns.
-			}
-			return "result";
-		})], {
-			engine: { model: getModel(), streamFn: admittedClaude(runClaude) }, systemPrompt: "Offline", prompt: "Offline", maxTurns: 3,
-			abortSignal: controller.signal, shouldStop: () => outcome === "stop",
-			beforeRequest: () => { if (++requests > 1 && outcome === "error") throw new Error("fixture preparation failed"); },
-		});
+		const run = runSubagent(
+			[
+				offlineWorkerTool(async () => {
+					const call = getOnlyCall(calls);
+					assert.equal(call.child.signalCode, null);
+					if (outcome === "cancel") {
+						controller.abort();
+						await assertCleanedUp(call); // Must retire even before the tool returns.
+					}
+					return "result";
+				}),
+			],
+			{
+				engine: { model: getModel(), streamFn: admittedClaude(runClaude) },
+				systemPrompt: "Offline",
+				prompt: "Offline",
+				maxTurns: 3,
+				abortSignal: controller.signal,
+				shouldStop: () => outcome === "stop",
+				beforeRequest: () => {
+					if (++requests > 1 && outcome === "error") throw new Error("fixture preparation failed");
+				},
+			},
+		);
 		if (outcome === "cancel") await assert.rejects(run, { name: "AbortError" });
 		else if (outcome === "error") await assert.rejects(run, /fixture preparation failed/);
 		else await run;
@@ -1200,39 +1378,59 @@ for (const outcome of ["stop", "cancel", "error"] as const) {
 	});
 }
 
-test("a worker continuation waits for admission; cancellation retires the parked child without invoking transport", { timeout: 8000 }, async t => {
-	singleWorkerSlot(t);
-	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([HELD_READ]), callTool(HELD_READ), HOLD]);
-	const controller = new AbortController();
-	const transport = admittedClaude(runClaude);
-	let dispatches = 0;
-	const worker = createWorkerRequestScope((...args) => { dispatches++; return transport(...args); }, controller.signal);
-	t.after(() => worker.close());
-	const parked = await runTurn(worker.streamFn, [HI], { signal: controller.signal });
-	const call = getOnlyCall(calls);
-	const blocking = new AbortController();
-	t.after(() => blocking.abort());
-	let started!: () => void;
-	const occupied = new Promise<void>(resolve => { started = resolve; });
-	const blockingResult = workerRequestStream(() => {
-		started();
-		return createAssistantMessageEventStream();
-	})(getModel(), normalizeContext({ messages: [HI] }), { signal: blocking.signal }).result();
-	await occupied;
-	const continuation = worker.streamFn(getModel(), normalizeContext({ systemPrompt: "You are a tutor.", messages: [HI, parked, toToolResult(HELD_READ, "evidence")], tools: [READ_TOOL] }), {
-		sessionId: SESSION_ID, signal: controller.signal,
-	}).result();
-	assert.equal(dispatches, 1);
-	assert.equal(call.child.signalCode, null);
-	controller.abort();
-	assert.equal((await continuation).stopReason, "aborted");
-	await assertCleanedUp(call);
-	blocking.abort();
-	assert.equal((await blockingResult).stopReason, "aborted");
-	assert.equal(dispatches, 1, "cancelled queued continuation did not reach transport");
-});
+test(
+	"a worker continuation waits for admission; cancellation retires the parked child without invoking transport",
+	{ timeout: 8000 },
+	async (t) => {
+		singleWorkerSlot(t);
+		const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([HELD_READ]), callTool(HELD_READ), HOLD]);
+		const controller = new AbortController();
+		const transport = admittedClaude(runClaude);
+		let dispatches = 0;
+		const worker = createWorkerRequestScope((...args) => {
+			dispatches++;
+			return transport(...args);
+		}, controller.signal);
+		t.after(() => worker.close());
+		const parked = await runTurn(worker.streamFn, [HI], { signal: controller.signal });
+		const call = getOnlyCall(calls);
+		const blocking = new AbortController();
+		t.after(() => blocking.abort());
+		let started!: () => void;
+		const occupied = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		const blockingResult = workerRequestStream(() => {
+			started();
+			return createAssistantMessageEventStream();
+		})(getModel(), normalizeContext({ messages: [HI] }), { signal: blocking.signal }).result();
+		await occupied;
+		const continuation = worker
+			.streamFn(
+				getModel(),
+				normalizeContext({
+					systemPrompt: "You are a tutor.",
+					messages: [HI, parked, toToolResult(HELD_READ, "evidence")],
+					tools: [READ_TOOL],
+				}),
+				{
+					sessionId: SESSION_ID,
+					signal: controller.signal,
+				},
+			)
+			.result();
+		assert.equal(dispatches, 1);
+		assert.equal(call.child.signalCode, null);
+		controller.abort();
+		assert.equal((await continuation).stopReason, "aborted");
+		await assertCleanedUp(call);
+		blocking.abort();
+		assert.equal((await blockingResult).stopReason, "aborted");
+		assert.equal(dispatches, 1, "cancelled queued continuation did not reach transport");
+	},
+);
 
-test("abandoning the worker iterator before consuming the tool slice retires the child", { timeout: 8000 }, async t => {
+test("abandoning the worker iterator before consuming the tool slice retires the child", { timeout: 8000 }, async (t) => {
 	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([HELD_READ]), callTool(HELD_READ), HOLD]);
 	const scope = createWorkerRequestScope(admittedClaude(runClaude));
 	t.after(() => scope.close());
@@ -1286,9 +1484,14 @@ test("user message after tool results starts fresh with unfinished calls in the 
 test("output while waiting for tool results kills the process", async (t) => {
 	const readA: ToolUse = { id: "toolu_moved_on_a", name: "read", arguments: { path: "a" } };
 	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([readA]), REPLY, HOLD]);
-	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
+	const events = await collectEvents(
+		createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })),
+	);
 	assert.match(getErrorMessage(events) ?? "", /moved on without admitting/);
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
@@ -1296,8 +1499,13 @@ test("unadmitted tool intent never becomes an executable call", async (t) => {
 	const readA: ToolUse = { id: "toolu_undeclared_a", name: "read", arguments: { path: "a" } };
 	const nope: ToolUse = { id: "toolu_undeclared_nope", name: "nope", arguments: {} };
 	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([readA, nope]), exitWith(1, "tool denied")]);
-	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	const events = await collectEvents(
+		createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })),
+	);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	assert.match(getErrorMessage(events) ?? "", /exited with code 1/);
 	await assertCleanedUp(getOnlyCall(calls));
 });
@@ -1314,12 +1522,20 @@ test("a CLI-rejected malformed call is not exposed for execution", async (t) => 
 		streamEvent({ type: "content_block_stop", index: 0 }),
 		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
 		streamEvent({ type: "message_stop" }),
-		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_bad_json", is_error: true, content: "invalid arguments" }] } }),
+		JSON.stringify({
+			type: "user",
+			message: { content: [{ type: "tool_result", tool_use_id: "toolu_bad_json", is_error: true, content: "invalid arguments" }] },
+		}),
 		HOLD,
 	]);
 
-	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	const events = await collectEvents(
+		createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })),
+	);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	assert.match(getErrorMessage(events) ?? "", /refused.*before MCP admission/);
 	await assertCleanedUp(getOnlyCall(calls));
 });
@@ -1379,14 +1595,16 @@ test("a tool result arriving after the idle timeout starts fresh with the call a
 	assert.ok(stdin.includes("contents of a"), stdin);
 });
 
-test("an admitted parked child still expires and its tool result falls back to fresh replay", { timeout: 8000 }, async t => {
+test("an admitted parked child still expires and its tool result falls back to fresh replay", { timeout: 8000 }, async (t) => {
 	liveProcessIdleTimeoutMs.current = 500;
 	t.after(() => (liveProcessIdleTimeoutMs.current = LIVE_PROCESS_IDLE_TIMEOUT_MS));
 	const stdinFile = join(mkdtempSync(join(tmpdir(), "claude-worker-stdin-")), "stdin.jsonl");
 	t.after(() => rmSync(dirname(stdinFile), { recursive: true, force: true }));
 	const waiting = createFakeRun(t, [...toToolUseMessage([HELD_READ]), callTool(HELD_READ), HOLD]);
 	const fresh = createFakeRun(t, readFixtureLines("text.jsonl"), { FAKE_CLAUDE_STDIN: stdinFile });
-	const scope = createWorkerRequestScope(admittedClaude((args, options) => (waiting.calls.length === 0 ? waiting : fresh).runClaude(args, options)));
+	const scope = createWorkerRequestScope(
+		admittedClaude((args, options) => (waiting.calls.length === 0 ? waiting : fresh).runClaude(args, options)),
+	);
 	t.after(() => scope.close());
 	const message = await runTurn(scope.streamFn, [HI]);
 	assert.equal(getOnlyCall(waiting.calls).child.signalCode, null);
@@ -1416,14 +1634,33 @@ test("a tool result arriving late but before the idle timeout still continues th
 
 test("CLI denial cannot execute a tool in the native Pi loop", async (t) => {
 	const read: ToolUse = { id: "toolu_denied", name: "read", arguments: { path: "a" } };
-	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([read]), JSON.stringify({ type: "user", message: { content: [
-		{ type: "tool_result", tool_use_id: read.id, is_error: true, content: "Denied by managed policy" },
-	] } }), HOLD]);
+	const { runClaude, calls } = createFakeRun(t, [
+		...toToolUseMessage([read]),
+		JSON.stringify({
+			type: "user",
+			message: { content: [{ type: "tool_result", tool_use_id: read.id, is_error: true, content: "Denied by managed policy" }] },
+		}),
+		HOLD,
+	]);
 	let executed = 0;
-	const agent = new Agent({ initialState: { model: getModel(), tools: [{
-		name: "read", label: "Read", description: "Read", parameters: Type.Object({ path: Type.String() }),
-		execute: async () => { executed++; return { content: [{ type: "text", text: "must not run" }], details: null }; },
-	}] }, streamFn: createClaudeCodeStreamFunction(runClaude) });
+	const agent = new Agent({
+		initialState: {
+			model: getModel(),
+			tools: [
+				{
+					name: "read",
+					label: "Read",
+					description: "Read",
+					parameters: Type.Object({ path: Type.String() }),
+					execute: async () => {
+						executed++;
+						return { content: [{ type: "text", text: "must not run" }], details: null };
+					},
+				},
+			],
+		},
+		streamFn: createClaudeCodeStreamFunction(runClaude),
+	});
 	await agent.prompt("hi");
 	assert.equal(executed, 0);
 	const last = agent.state.messages.at(-1);
@@ -1437,7 +1674,10 @@ test("pre-aborted requests do not spawn a process", async () => {
 	const controller = new AbortController();
 	controller.abort();
 	let spawned = false;
-	const stream = createClaudeCodeStreamFunction(() => { spawned = true; return null; });
+	const stream = createClaudeCodeStreamFunction(() => {
+		spawned = true;
+		return null;
+	});
 	const events = await collectEvents(stream(getModel(), normalizeContext({ messages: [HI] }), { signal: controller.signal }));
 	assert.equal(spawned, false);
 	assert.match(getErrorMessage(events) ?? "", /aborted/);
@@ -1445,36 +1685,58 @@ test("pre-aborted requests do not spawn a process", async () => {
 
 test("missing MCP identity fails closed without emitting executable calls", async (t) => {
 	const read: ToolUse = { id: "toolu_no_meta", name: "read", arguments: { path: "a" } };
-	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([read]), JSON.stringify({ fake: "call", name: read.name, arguments: read.arguments })]);
-	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	const { runClaude, calls } = createFakeRun(t, [
+		...toToolUseMessage([read]),
+		JSON.stringify({ fake: "call", name: read.name, arguments: read.arguments }),
+	]);
+	const events = await collectEvents(
+		createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })),
+	);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	assert.match(getErrorMessage(events) ?? "", /compatibility error.*claudecode\/toolUseId/);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-for (const worker of [false, true]) test(`a parallel identity failure after a ${worker ? "worker" : "direct"} slice is reported on continuation, not hidden by replay`, async (t) => {
-	const first: ToolUse = { id: "toolu_good_parallel", name: "read", arguments: { path: "a" } };
-	const second: ToolUse = { id: "toolu_bad_parallel", name: "read", arguments: { path: "b" } };
-	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([first, second]),
-		JSON.stringify({ fake: "start-call", id: first.id, name: first.name, arguments: first.arguments }),
+for (const worker of [false, true])
+	test(`a parallel identity failure after a ${worker ? "worker" : "direct"} slice is reported on continuation, not hidden by replay`, async (t) => {
+		const first: ToolUse = { id: "toolu_good_parallel", name: "read", arguments: { path: "a" } };
+		const second: ToolUse = { id: "toolu_bad_parallel", name: "read", arguments: { path: "b" } };
+		const { runClaude, calls } = createFakeRun(t, [
+			...toToolUseMessage([first, second]),
+			JSON.stringify({ fake: "start-call", id: first.id, name: first.name, arguments: first.arguments }),
+			JSON.stringify({ fake: "wait-for-message" }),
+			JSON.stringify({ fake: "call", name: second.name, arguments: second.arguments }),
+			HOLD,
+		]);
+		const scope = worker ? createWorkerRequestScope(admittedClaude(runClaude)) : undefined;
+		t.after(() => scope?.close());
+		const stream = scope?.streamFn ?? createClaudeCodeStreamFunction(runClaude);
+		const message = await runTurn(stream, [HI]);
+		getOnlyCall(calls).child.send("continue");
+		await waitForExit(getOnlyCall(calls).child);
+		const events = await collectEvents(
+			stream(
+				getModel(),
+				normalizeContext({ systemPrompt: "You are a tutor.", messages: [HI, message, toToolResult(first, "A")], tools: [READ_TOOL] }),
+				{ sessionId: SESSION_ID },
+			),
+		);
+		assert.match(getErrorMessage(events) ?? "", /compatibility error.*claudecode\/toolUseId/);
+		assert.equal(calls.length, 1, "must not hide the compatibility failure by spawning again");
+		await assertCleanedUp(getOnlyCall(calls));
+	});
+
+test("a late MCP compatibility error cannot restore a cancelled worker continuation", { timeout: 8000 }, async (t) => {
+	const retiring = createFakeRun(t, [
+		JSON.stringify({ fake: "ignore-term" }),
+		...toToolUseMessage([HELD_READ]),
+		JSON.stringify({ fake: "start-call", ...HELD_READ }),
 		JSON.stringify({ fake: "wait-for-message" }),
-		JSON.stringify({ fake: "call", name: second.name, arguments: second.arguments }), HOLD]);
-	const scope = worker ? createWorkerRequestScope(admittedClaude(runClaude)) : undefined;
-	t.after(() => scope?.close());
-	const stream = scope?.streamFn ?? createClaudeCodeStreamFunction(runClaude);
-	const message = await runTurn(stream, [HI]);
-	getOnlyCall(calls).child.send("continue");
-	await waitForExit(getOnlyCall(calls).child);
-	const events = await collectEvents(stream(getModel(), normalizeContext({ systemPrompt: "You are a tutor.", messages: [HI, message, toToolResult(first, "A")], tools: [READ_TOOL] }), { sessionId: SESSION_ID }));
-	assert.match(getErrorMessage(events) ?? "", /compatibility error.*claudecode\/toolUseId/);
-	assert.equal(calls.length, 1, "must not hide the compatibility failure by spawning again");
-	await assertCleanedUp(getOnlyCall(calls));
-});
-
-test("a late MCP compatibility error cannot restore a cancelled worker continuation", { timeout: 8000 }, async t => {
-	const retiring = createFakeRun(t, [JSON.stringify({ fake: "ignore-term" }), ...toToolUseMessage([HELD_READ]),
-		JSON.stringify({ fake: "start-call", ...HELD_READ }), JSON.stringify({ fake: "wait-for-message" }),
-		JSON.stringify({ fake: "call", name: HELD_READ.name, arguments: HELD_READ.arguments })]); // Missing tool identity.
+		JSON.stringify({ fake: "call", name: HELD_READ.name, arguments: HELD_READ.arguments }),
+	]); // Missing tool identity.
 	const fresh = createFakeRun(t, readFixtureLines("text.jsonl"));
 	const transport = admittedClaude((args, options) => (retiring.calls.length === 0 ? retiring : fresh).runClaude(args, options));
 	const controller = new AbortController();
@@ -1483,14 +1745,19 @@ test("a late MCP compatibility error cannot restore a cancelled worker continuat
 	const parked = await runTurn(worker.streamFn, [HI], { signal: controller.signal });
 	const retired = getOnlyCall(retiring.calls);
 	let stderr = "";
-	retired.child.stderr.on("data", chunk => { stderr += String(chunk); });
+	retired.child.stderr.on("data", (chunk) => {
+		stderr += String(chunk);
+	});
 	controller.abort();
 	worker.close();
 	assert.equal(retired.child.killed, true, "retirement has signalled the child");
 	retired.child.send("send late incompatible call");
 	await assertCleanedUp(retired);
-	assert.match(stderr, /compatibility error: MCP calls must include a unique claudecode\/toolUseId/,
-		"the authenticated request reached the compatibility callback during shutdown");
+	assert.match(
+		stderr,
+		/compatibility error: MCP calls must include a unique claudecode\/toolUseId/,
+		"the authenticated request reached the compatibility callback during shutdown",
+	);
 	await assert.rejects(fetch(getMcpUrl(retired)), "the retired bridge is closed");
 
 	// A synthetic probe reuses the exact lookup key; real worker runs use new IDs.
@@ -1503,14 +1770,24 @@ test("a late MCP compatibility error cannot restore a cancelled worker continuat
 
 test("output after MCP admission fails continuation instead of silently replaying", async (t) => {
 	const call: ToolUse = { id: "toolu_moved_on", name: "read", arguments: { path: "a" } };
-	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([call]),
+	const { runClaude, calls } = createFakeRun(t, [
+		...toToolUseMessage([call]),
 		JSON.stringify({ fake: "start-call", id: call.id, name: call.name, arguments: call.arguments }),
-		JSON.stringify({ fake: "wait-for-message" }), ...toToolUseMessage([call]), HOLD]);
+		JSON.stringify({ fake: "wait-for-message" }),
+		...toToolUseMessage([call]),
+		HOLD,
+	]);
 	const stream = createClaudeCodeStreamFunction(runClaude);
 	const message = await runTurn(stream, [HI]);
 	getOnlyCall(calls).child.send("continue");
 	await waitForExit(getOnlyCall(calls).child);
-	const events = await collectEvents(stream(getModel(), normalizeContext({ systemPrompt: "You are a tutor.", messages: [HI, message, toToolResult(call, "A")], tools: [READ_TOOL] }), { sessionId: SESSION_ID }));
+	const events = await collectEvents(
+		stream(
+			getModel(),
+			normalizeContext({ systemPrompt: "You are a tutor.", messages: [HI, message, toToolResult(call, "A")], tools: [READ_TOOL] }),
+			{ sessionId: SESSION_ID },
+		),
+	);
 	assert.match(getErrorMessage(events) ?? "", /moved on while.*waiting for results/);
 	assert.equal(calls.length, 1);
 	await assertCleanedUp(getOnlyCall(calls));
@@ -1523,21 +1800,22 @@ test("normal completion escalates termination when the child ignores SIGTERM", a
 	assert.equal(getOnlyCall(calls).child.signalCode, "SIGKILL");
 });
 
-for (const asyncVersionFailure of [false, true]) test(`${asyncVersionFailure ? "an asynchronous version-check" : "a synchronous spawn"} failure removes both temp directories and the bridge`, async () => {
-	let resources: { cwd: string; privateDir: string; url: string } | undefined;
-	const stream = createClaudeCodeStreamFunction((args, options) => {
-		const config = JSON.parse(readFileSync(getFlagValue(args, "--mcp-config"), "utf8"));
-		resources = { cwd: options.cwd, privateDir: dirname(getFlagValue(args, "--mcp-config")), url: config.mcpServers.learnharness.url };
-		if (asyncVersionFailure) return Promise.reject(new ClaudeLaunchError("Claude Code requires an update"));
-		throw new Error("synthetic spawn failure");
+for (const asyncVersionFailure of [false, true])
+	test(`${asyncVersionFailure ? "an asynchronous version-check" : "a synchronous spawn"} failure removes both temp directories and the bridge`, async () => {
+		let resources: { cwd: string; privateDir: string; url: string } | undefined;
+		const stream = createClaudeCodeStreamFunction((args, options) => {
+			const config = JSON.parse(readFileSync(getFlagValue(args, "--mcp-config"), "utf8"));
+			resources = { cwd: options.cwd, privateDir: dirname(getFlagValue(args, "--mcp-config")), url: config.mcpServers.learnharness.url };
+			if (asyncVersionFailure) return Promise.reject(new ClaudeLaunchError("Claude Code requires an update"));
+			throw new Error("synthetic spawn failure");
+		});
+		const events = await collectEvents(stream(getModel(), normalizeContext({ messages: [HI] })));
+		assert.match(getErrorMessage(events) ?? "", asyncVersionFailure ? /requires an update/ : /failed to start/);
+		assert.ok(resources);
+		assert.equal(existsSync(resources.cwd), false);
+		assert.equal(existsSync(resources.privateDir), false);
+		await assert.rejects(fetch(resources.url));
 	});
-	const events = await collectEvents(stream(getModel(), normalizeContext({ messages: [HI] })));
-	assert.match(getErrorMessage(events) ?? "", asyncVersionFailure ? /requires an update/ : /failed to start/);
-	assert.ok(resources);
-	assert.equal(existsSync(resources.cwd), false);
-	assert.equal(existsSync(resources.privateDir), false);
-	await assert.rejects(fetch(resources.url));
-});
 
 test("a malformed JSON event shape fails the turn rather than escaping the readline handler", async (t) => {
 	const { events, calls } = await runScenario(t, [JSON.stringify({ type: "assistant", error: "bad", message: { content: [null] } }), HOLD]);
@@ -1548,36 +1826,64 @@ test("a malformed JSON event shape fails the turn rather than escaping the readl
 test("a mismatched MCP identity cannot admit a streamed call", async (t) => {
 	const read: ToolUse = { id: "toolu_intent", name: "read", arguments: { path: "a" } };
 	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([read]), callTool({ ...read, id: "toolu_someone_else" })]);
-	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	const events = await collectEvents(
+		createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })),
+	);
+	assert.equal(
+		events.some((event) => event.type === "toolcall_end"),
+		false,
+	);
 	assert.match(getErrorMessage(events) ?? "", /does not match its streamed tool intent/);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-for (const change of ["model", "effort", "system prompt", "tool schema", "tool description", "history", "authentication environment", "routing environment"] as const) {
+for (const change of [
+	"model",
+	"effort",
+	"system prompt",
+	"tool schema",
+	"tool description",
+	"history",
+	"authentication environment",
+	"routing environment",
+] as const) {
 	test(`a changed ${change} prevents reuse of a held process`, async (t) => {
 		const read: ToolUse = { id: `toolu_reuse_${change}`, name: "read", arguments: { path: "a" } };
 		const waiting = createFakeRun(t, [...toToolUseMessage([read]), callTool(read), REPLY]);
 		const fresh = createFakeRun(t, readFixtureLines("text.jsonl"));
-		const stream = createClaudeCodeStreamFunction((args, options) => (waiting.calls.length === 0 ? waiting : fresh).runClaude(args, options));
+		const stream = createClaudeCodeStreamFunction((args, options) =>
+			(waiting.calls.length === 0 ? waiting : fresh).runClaude(args, options),
+		);
 		const message = await runTurn(stream, [HI]);
 		if (change === "authentication environment" || change === "routing environment") {
 			const name = change === "authentication environment" ? "ANTHROPIC_AUTH_TOKEN" : "ANTHROPIC_BASE_URL";
 			const saved = process.env[name];
-			t.after(() => { if (saved === undefined) delete process.env[name]; else process.env[name] = saved; });
+			t.after(() => {
+				if (saved === undefined) delete process.env[name];
+				else process.env[name] = saved;
+			});
 			process.env[name] = change === "authentication environment" ? "changed-cli-auth" : "http://127.0.0.1:1/changed-routing";
 		}
-		const messages = [change === "history" ? { ...HI, content: "replacement history after compaction" } : HI, message, toToolResult(read, "A")];
+		const messages = [
+			change === "history" ? { ...HI, content: "replacement history after compaction" } : HI,
+			message,
+			toToolResult(read, "A"),
+		];
 		const context = normalizeContext({
 			systemPrompt: change === "system prompt" ? "Changed tutor instructions" : "You are a tutor.",
 			messages,
-			tools: [{ ...READ_TOOL,
-				...(change === "tool schema" ? { parameters: { type: "object", properties: { path: { type: "string" } } } } : {}),
-				...(change === "tool description" ? { description: "Changed description" } : {}),
-			}],
+			tools: [
+				{
+					...READ_TOOL,
+					...(change === "tool schema" ? { parameters: { type: "object", properties: { path: { type: "string" } } } } : {}),
+					...(change === "tool description" ? { description: "Changed description" } : {}),
+				},
+			],
 		});
 		const model = change === "model" ? CLAUDE_CODE_MODELS[1]! : getModel();
-		const events = await collectEvents(stream(model, context, { sessionId: SESSION_ID, ...(change === "effort" ? { reasoning: "high" as const } : {}) }));
+		const events = await collectEvents(
+			stream(model, context, { sessionId: SESSION_ID, ...(change === "effort" ? { reasoning: "high" as const } : {}) }),
+		);
 		assert.equal(getLastEvent(events).type, "done");
 		const freshCall = getOnlyCall(fresh.calls);
 		assert.equal(freshCall.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
@@ -1588,30 +1894,31 @@ for (const change of ["model", "effort", "system prompt", "tool schema", "tool d
 	});
 }
 
-for (const identicalHistory of [false, true]) test(`one registered stream isolates two sessions with colliding tool IDs and ${identicalHistory ? "identical" : "different"} histories`, async (t) => {
-	const call: ToolUse = { id: "toolu_shared_singleton", name: "read", arguments: { path: "same" } };
-	const one = createFakeRun(t, [...toToolUseMessage([call]), callTool(call), REPLY]);
-	const two = createFakeRun(t, [...toToolUseMessage([call]), callTool(call), REPLY]);
-	let spawns = 0;
-	const stream = createClaudeCodeStreamFunction((args, options) => {
-		const run = [one, two][spawns++];
-		assert.ok(run, "a valid continuation must not spawn another CLI");
-		return run.runClaude(args, options);
+for (const identicalHistory of [false, true])
+	test(`one registered stream isolates two sessions with colliding tool IDs and ${identicalHistory ? "identical" : "different"} histories`, async (t) => {
+		const call: ToolUse = { id: "toolu_shared_singleton", name: "read", arguments: { path: "same" } };
+		const one = createFakeRun(t, [...toToolUseMessage([call]), callTool(call), REPLY]);
+		const two = createFakeRun(t, [...toToolUseMessage([call]), callTool(call), REPLY]);
+		let spawns = 0;
+		const stream = createClaudeCodeStreamFunction((args, options) => {
+			const run = [one, two][spawns++];
+			assert.ok(run, "a valid continuation must not spawn another CLI");
+			return run.runClaude(args, options);
+		});
+		const historyOne = [HI];
+		const historyTwo: Message[] = identicalHistory ? [HI] : [{ role: "user", content: "another conversation", timestamp: 0 }];
+		const messageOne = await runTurn(stream, historyOne, { sessionId: "chat-one" });
+		const messageTwo = await runTurn(stream, historyTwo, { sessionId: "chat-two" });
+		// B returns first while A is earlier in the registry: IDs and even full
+		// history must not let B resolve A's authenticated MCP request.
+		const replyTwo = await runTurn(stream, [...historyTwo, messageTwo, toToolResult(call, "from two")], { sessionId: "chat-two" });
+		const replyOne = await runTurn(stream, [...historyOne, messageOne, toToolResult(call, "from one")], { sessionId: "chat-one" });
+		assert.equal(getText(replyTwo), "from two");
+		assert.equal(getText(replyOne), "from one");
+		assert.equal(spawns, 2);
+		await assertCleanedUp(getOnlyCall(one.calls));
+		await assertCleanedUp(getOnlyCall(two.calls));
 	});
-	const historyOne = [HI];
-	const historyTwo: Message[] = identicalHistory ? [HI] : [{ role: "user", content: "another conversation", timestamp: 0 }];
-	const messageOne = await runTurn(stream, historyOne, { sessionId: "chat-one" });
-	const messageTwo = await runTurn(stream, historyTwo, { sessionId: "chat-two" });
-	// B returns first while A is earlier in the registry: IDs and even full
-	// history must not let B resolve A's authenticated MCP request.
-	const replyTwo = await runTurn(stream, [...historyTwo, messageTwo, toToolResult(call, "from two")], { sessionId: "chat-two" });
-	const replyOne = await runTurn(stream, [...historyOne, messageOne, toToolResult(call, "from one")], { sessionId: "chat-one" });
-	assert.equal(getText(replyTwo), "from two");
-	assert.equal(getText(replyOne), "from one");
-	assert.equal(spawns, 2);
-	await assertCleanedUp(getOnlyCall(one.calls));
-	await assertCleanedUp(getOnlyCall(two.calls));
-});
 
 test("a caller without a session ID uses fresh replay and retains no held process", async (t) => {
 	const call: ToolUse = { id: "toolu_no_scope", name: "read", arguments: { path: "a" } };
@@ -1639,36 +1946,41 @@ test("CLI window metadata stays on its own process and survives a held-tool cont
 	const window = (m: AssistantMessage) => (m as AssistantMessage & { cliContextWindow?: number }).cliContextWindow;
 	const a = await runTurn(stream, [HI], { sessionId: "context-one" });
 	const b = await runTurn(stream, [HI], { sessionId: "context-two" });
-	assert.equal(window(a), 200000); assert.equal(window(b), 750000);
+	assert.equal(window(a), 200000);
+	assert.equal(window(b), 750000);
 	const ra = await runTurn(stream, [HI, a, toToolResult(read, "a")], { sessionId: "context-one" });
 	const rb = await runTurn(stream, [HI, b, toToolResult(read, "b")], { sessionId: "context-two" });
-	assert.equal(window(ra), 200000); assert.equal(window(rb), 750000); assert.equal(spawns, 2);
+	assert.equal(window(ra), 200000);
+	assert.equal(window(rb), 750000);
+	assert.equal(spawns, 2);
 });
 
-for (const extraEnv of [{ FAKE_CLAUDE_INIT: "error" }, { FAKE_CLAUDE_WINDOW: "-1" }, {}] as Record<string, string>[]) test(`missing/unsupported CLI window never prevents a normal response: ${JSON.stringify(extraEnv)}`, async (t) => {
-	const { events } = await runScenario(t, readFixtureLines("text.jsonl"), undefined, extraEnv);
-	const result = getLastEvent(events);
-	assert.equal(result.type, "done");
-	assert(!("cliContextWindow" in (result.type === "done" ? result.message : {})));
-});
+for (const extraEnv of [{ FAKE_CLAUDE_INIT: "error" }, { FAKE_CLAUDE_WINDOW: "-1" }, {}] as Record<string, string>[])
+	test(`missing/unsupported CLI window never prevents a normal response: ${JSON.stringify(extraEnv)}`, async (t) => {
+		const { events } = await runScenario(t, readFixtureLines("text.jsonl"), undefined, extraEnv);
+		const result = getLastEvent(events);
+		assert.equal(result.type, "done");
+		assert(!("cliContextWindow" in (result.type === "done" ? result.message : {})));
+	});
 
-for (const sharedIdentity of [false, true]) test(`two concurrent stream owners keep separate processes${sharedIdentity ? " even with identical call IDs and arguments" : ""}`, async (t) => {
-	const readOne: ToolUse = { id: "toolu_concurrent_one", name: "read", arguments: { path: "one" } };
-	const readTwo: ToolUse = sharedIdentity ? { ...readOne } : { id: "toolu_concurrent_two", name: "read", arguments: { path: "two" } };
-	const one = createFakeRun(t, [...toToolUseMessage([readOne]), callTool(readOne), REPLY]);
-	const two = createFakeRun(t, [...toToolUseMessage([readTwo]), callTool(readTwo), REPLY]);
+for (const sharedIdentity of [false, true])
+	test(`two concurrent stream owners keep separate processes${sharedIdentity ? " even with identical call IDs and arguments" : ""}`, async (t) => {
+		const readOne: ToolUse = { id: "toolu_concurrent_one", name: "read", arguments: { path: "one" } };
+		const readTwo: ToolUse = sharedIdentity ? { ...readOne } : { id: "toolu_concurrent_two", name: "read", arguments: { path: "two" } };
+		const one = createFakeRun(t, [...toToolUseMessage([readOne]), callTool(readOne), REPLY]);
+		const two = createFakeRun(t, [...toToolUseMessage([readTwo]), callTool(readTwo), REPLY]);
 
-	const streamOne = createClaudeCodeStreamFunction(one.runClaude);
-	const streamTwo = createClaudeCodeStreamFunction(two.runClaude);
-	const [toolMessageOne, toolMessageTwo] = await Promise.all([runTurn(streamOne, [HI]), runTurn(streamTwo, [HI])]);
+		const streamOne = createClaudeCodeStreamFunction(one.runClaude);
+		const streamTwo = createClaudeCodeStreamFunction(two.runClaude);
+		const [toolMessageOne, toolMessageTwo] = await Promise.all([runTurn(streamOne, [HI]), runTurn(streamTwo, [HI])]);
 
-	const [replyOne, replyTwo] = await Promise.all([
-		runTurn(streamOne, [HI, toolMessageOne, toToolResult(readOne, "from one")]),
-		runTurn(streamTwo, [HI, toolMessageTwo, toToolResult(readTwo, "from two")]),
-	]);
+		const [replyOne, replyTwo] = await Promise.all([
+			runTurn(streamOne, [HI, toolMessageOne, toToolResult(readOne, "from one")]),
+			runTurn(streamTwo, [HI, toolMessageTwo, toToolResult(readTwo, "from two")]),
+		]);
 
-	assert.equal(getText(replyOne), "from one");
-	assert.equal(getText(replyTwo), "from two");
-	assert.equal(one.calls.length, 1);
-	assert.equal(two.calls.length, 1);
-});
+		assert.equal(getText(replyOne), "from one");
+		assert.equal(getText(replyTwo), "from two");
+		assert.equal(one.calls.length, 1);
+		assert.equal(two.calls.length, 1);
+	});

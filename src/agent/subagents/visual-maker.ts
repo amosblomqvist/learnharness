@@ -195,8 +195,7 @@ export function createVisualTools(mode: { pdf?: boolean } = {}): Record<string, 
 	};
 }
 
-const LOOK_MESSAGE =
-	"Here is the current render of your SVG — inspect it critically (geometry, labels, clipping, readability):";
+const LOOK_MESSAGE = "Here is the current render of your SVG — inspect it critically (geometry, labels, clipping, readability):";
 const cropLookMessage = (width: number, height: number) =>
 	`Here is your crop (${width}×${height} px) — check it holds the whole figure the brief names, with nothing cut off:`;
 const UNLOOKED_FINISH_MESSAGE =
@@ -266,7 +265,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 		];
 	}
 	/** Render-only embedding; persisted SVGs keep the small placeholder. */
-	const embed = (svg: string): string => learnerImage ? embedLearnerImage(svg, learnerImage) : svg;
+	const embed = (svg: string): string => (learnerImage ? embedLearnerImage(svg, learnerImage) : svg);
 	const render = (svg: string) => headless.renderSvg(embed(svg), learnerImage ? { nativeOnly: true } : undefined);
 	/** Image mode: the problem with an SVG that doesn't place the picture
 	 *  exactly once (null = fine, and always fine without an image). */
@@ -387,7 +386,11 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					}
 					if (occurrences > 1) {
 						toolResults.push(
-							toolText(call.id, call.name, `ERROR: old_text appears ${occurrences} times — it must match EXACTLY ONCE. Include more surrounding context to make it unique.`),
+							toolText(
+								call.id,
+								call.name,
+								`ERROR: old_text appears ${occurrences} times — it must match EXACTLY ONCE. Include more surrounding context to make it unique.`,
+							),
 						);
 						continue;
 					}
@@ -417,7 +420,9 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					} catch (err) {
 						const msg = err instanceof Error ? err.message : String(err);
 						opts.onActivity?.("render_svg: render error");
-						toolResults.push(toolText(call.id, call.name, `RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`));
+						toolResults.push(
+							toolText(call.id, call.name, `RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`),
+						);
 					}
 				} else if (call.name === "crop_page" && pdf) {
 					const box = call.arguments as Record<string, unknown>;
@@ -448,7 +453,13 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 									(discardedSvg ? " This crop discarded the SVG that preceded it." : ""),
 							);
 						}
-						cropImage = { image: shown, width: cropped.width, height: cropped.height, resultIndex: toolResults.length, discardedSvg: discarded };
+						cropImage = {
+							image: shown,
+							width: cropped.width,
+							height: cropped.height,
+							resultIndex: toolResults.length,
+							discardedSvg: discarded,
+						};
 						opts.onActivity?.(`crop_page: ${cropped.width}×${cropped.height} px`);
 						toolResults.push(
 							toolText(
@@ -549,7 +560,10 @@ async function streamOnce(
 		onProviderStreamEvent: onProviderStreamEvent as never,
 	} as never);
 	for await (const event of stream) {
-		if (event.type === "done") { capture?.reply(event.message); return event.message; }
+		if (event.type === "done") {
+			capture?.reply(event.message);
+			return event.message;
+		}
 		if (event.type === "error") {
 			capture?.reply(event.error);
 			if (event.reason === "aborted") {

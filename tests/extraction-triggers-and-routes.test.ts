@@ -17,7 +17,9 @@ process.env.LH_AUTH_FILE = join(root, "auth.json");
 writeFileSync(process.env.LH_AUTH_FILE, "{}");
 delete process.env.OPENAI_API_KEY;
 const realFetch = globalThis.fetch;
-globalThis.fetch = async () => { throw new Error("Unexpected network in extraction route tests"); };
+globalThis.fetch = async () => {
+	throw new Error("Unexpected network in extraction route tests");
+};
 after(() => {
 	globalThis.fetch = realFetch;
 	rmSync(root, { recursive: true, force: true });
@@ -29,10 +31,22 @@ const { chatGPTModels } = await import("../src/agent/chatgpt-bridge.ts");
 
 function assistant(id: string, text: string): LhMessage {
 	return {
-		id, role: "assistant", api: "anthropic-messages", provider: "anthropic", model: "fixture",
-		content: [{ type: "text", text }], stopReason: "stop", timestamp: 1,
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		id,
+		role: "assistant",
+		api: "anthropic-messages",
+		provider: "anthropic",
+		model: "fixture",
+		content: [{ type: "text", text }],
+		stopReason: "stop",
+		timestamp: 1,
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
 	};
 }
 
@@ -43,9 +57,13 @@ function chat(messages: LhMessage[] = [assistant("a1", "A concept worth extracti
 }
 
 function post(rawBody: string) {
-	return POST(new Request("http://localhost/api/graph/coverage/extract", {
-		method: "POST", headers: { "content-type": "application/json" }, body: rawBody,
-	}));
+	return POST(
+		new Request("http://localhost/api/graph/coverage/extract", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: rawBody,
+		}),
+	);
 }
 const extract = (chatId: string) => post(JSON.stringify({ chatId }));
 
@@ -89,19 +107,38 @@ it("refreshes a cold subscription catalog before checking connection/model readi
 	process.env.LH_DESKTOP_SERVER = "1";
 	process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
 	Object.defineProperty(process, "connected", { configurable: true, value: true });
-	Object.defineProperty(process, "send", { configurable: true, value: (message: { op: string; id: string }, cb?: () => void) => {
-		operations.push(message.op);
-		cb?.();
-		// Return only a synthetic model catalog; never supply a lease/credential.
-		queueMicrotask(() => (process.emit as (name: string, packet: unknown) => boolean)("message", {
-			channel: "lh:chatgpt", id: message.id, op: message.op, ok: true,
-			value: { epoch: 1, authorityRevision: 1, revision: 1, accountId: "fixture",
-				status: { available: true, pending: false, allowBackgroundUse: true, activeId: "fixture",
-					accounts: [{ id: "fixture", connected: true, background: false, planEnabled: true }], error: null },
-				models: [{ id: offered.id, name: offered.name }] },
-		}));
-		return true;
-	} });
+	Object.defineProperty(process, "send", {
+		configurable: true,
+		value: (message: { op: string; id: string }, cb?: () => void) => {
+			operations.push(message.op);
+			cb?.();
+			// Return only a synthetic model catalog; never supply a lease/credential.
+			queueMicrotask(() =>
+				(process.emit as (name: string, packet: unknown) => boolean)("message", {
+					channel: "lh:chatgpt",
+					id: message.id,
+					op: message.op,
+					ok: true,
+					value: {
+						epoch: 1,
+						authorityRevision: 1,
+						revision: 1,
+						accountId: "fixture",
+						status: {
+							available: true,
+							pending: false,
+							allowBackgroundUse: true,
+							activeId: "fixture",
+							accounts: [{ id: "fixture", connected: true, background: false, planEnabled: true }],
+							error: null,
+						},
+						models: [{ id: offered.id, name: offered.name }],
+					},
+				}),
+			);
+			return true;
+		},
+	});
 	try {
 		assert.equal(chatGPTModels().length, 0);
 		stores.settingsStore.writeSettings({ version: 1, models: { cheap: { model: { provider: "chatgpt", id: "not-offered" } } } });
@@ -114,10 +151,14 @@ it("refreshes a cold subscription catalog before checking connection/model readi
 		assert.match(sessionCoverage(id)?.lastError ?? "", /model is unavailable/i);
 		assert.equal(sessionCoverage(id)?.running, false);
 	} finally {
-		if (oldMarker === undefined) delete process.env.LH_DESKTOP_SERVER; else process.env.LH_DESKTOP_SERVER = oldMarker;
-		if (oldSecret === undefined) delete process.env.LH_DESKTOP_API_SECRET; else process.env.LH_DESKTOP_API_SECRET = oldSecret;
-		if (send) Object.defineProperty(process, "send", send); else delete process.send;
-		if (connected) Object.defineProperty(process, "connected", connected); else delete (process as { connected?: boolean }).connected;
+		if (oldMarker === undefined) delete process.env.LH_DESKTOP_SERVER;
+		else process.env.LH_DESKTOP_SERVER = oldMarker;
+		if (oldSecret === undefined) delete process.env.LH_DESKTOP_API_SECRET;
+		else process.env.LH_DESKTOP_API_SECRET = oldSecret;
+		if (send) Object.defineProperty(process, "send", send);
+		else delete process.send;
+		if (connected) Object.defineProperty(process, "connected", connected);
+		else delete (process as { connected?: boolean }).connected;
 	}
 });
 
@@ -126,12 +167,34 @@ it("real admitted run uses configured chunk size, observes single-flight, and ch
 	const provider = "extraction-fixture";
 	const model = { ...faux.getModel(), provider, id: "fixture" };
 	let release!: () => void;
-	const gate = new Promise<void>((resolve) => { release = resolve; });
-	const findings = () => fauxAssistantMessage([fauxToolCall("submit_findings", { propositions: [], chains: [] })], { stopReason: "toolUse" });
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const findings = () =>
+		fauxAssistantMessage([fauxToolCall("submit_findings", { propositions: [], chains: [] })], { stopReason: "toolUse" });
 	const review = () => fauxAssistantMessage([fauxToolCall("submit_review", { links: [] })], { stopReason: "toolUse" });
-	faux.setResponses([async () => { await gate; return findings(); }, review, findings, review]);
-	piModels().setProvider(createProvider({ id: provider, models: [model], auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } }, api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
-	stores.settingsStore.writeSettings({ version: 1, graph: { extractionChunkTokens: 500 }, models: { cheap: { model: { provider, id: model.id } } } });
+	faux.setResponses([
+		async () => {
+			await gate;
+			return findings();
+		},
+		review,
+		findings,
+		review,
+	]);
+	piModels().setProvider(
+		createProvider({
+			id: provider,
+			models: [model],
+			auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } },
+			api: { stream: faux.streamSimple, streamSimple: faux.streamSimple },
+		}),
+	);
+	stores.settingsStore.writeSettings({
+		version: 1,
+		graph: { extractionChunkTokens: 500 },
+		models: { cheap: { model: { provider, id: model.id } } },
+	});
 	// At 500 tokens each message goes in its own job; at factory 4096 both
 	// would fit one job. The app must use precisely the saved setting.
 	const id = chat([assistant("a1", "First idea. ".repeat(240)), assistant("a2", "Second idea. ".repeat(240))]);

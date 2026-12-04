@@ -54,7 +54,9 @@ function remarkQuestionPreviewPrefix({ cutBeforeMath }: { cutBeforeMath: number 
 					case "linkReference":
 						// Retain link styling/labels, not navigation or safety dialogs.
 						out.push({
-							type: "link", url: "", children: prefix(node.children ?? []),
+							type: "link",
+							url: "",
+							children: prefix(node.children ?? []),
 							data: { hName: "span", hProperties: { title: linkLabelMarker, href: undefined } },
 						});
 						break;
@@ -78,20 +80,30 @@ function remarkQuestionPreviewPrefix({ cutBeforeMath }: { cutBeforeMath: number 
 			return out;
 		};
 		const children = prefix(tree.children);
-		tree.children = [{
-			type: "paragraph", children,
-			data: { hName: "p", hProperties: { title: stopped ? cutMarker : "" } },
-		}];
+		tree.children = [
+			{
+				type: "paragraph",
+				children,
+				data: { hName: "p", hProperties: { title: stopped ? cutMarker : "" } },
+			},
+		];
 	};
 }
 
 const previewComponents = {
 	p: ({ children, title }: ComponentProps<"p"> & ExtraProps) => <span data-preview-cut={title === cutMarker}>{children}</span>,
-	span: ({ children, title, node: _node, ...props }: ComponentProps<"span"> & ExtraProps) => title === linkLabelMarker
-		? <span className="text-primary underline underline-offset-4">{children}</span>
-		: <span title={title} {...props}>{children}</span>,
+	span: ({ children, title, node: _node, ...props }: ComponentProps<"span"> & ExtraProps) =>
+		title === linkLabelMarker ? (
+			<span className="text-primary underline underline-offset-4">{children}</span>
+		) : (
+			<span title={title} {...props}>
+				{children}
+			</span>
+		),
 	code: ({ children }: ComponentProps<"code"> & ExtraProps) => (
-		<code data-streamdown="inline-code" className="inline-block align-middle whitespace-pre rounded px-1.5 py-0.5 font-mono leading-none">{children}</code>
+		<code data-streamdown="inline-code" className="inline-block align-middle whitespace-pre rounded px-1.5 py-0.5 font-mono leading-none">
+			{children}
+		</code>
 	),
 	strong: MarkdownStrong,
 };
@@ -106,17 +118,27 @@ export function QuestionPreview({ children }: { children: string }) {
 function MeasuredQuestionPreview({ source }: { source: string }) {
 	const slotRef = useRef<HTMLSpanElement>(null);
 	const [fit, setFit] = useState({ cutBeforeMath: Infinity, ready: false, truncated: false });
-	const previewPlugins = useMemo(() => ({
-		cjk: {
-			...streamdownPlugins.cjk!,
-			// Streamdown caches processors by plugin name + serialized options,
-			// not closure identity. Keep the cutoff in explicit plugin options.
-			remarkPluginsAfter: [...streamdownPlugins.cjk!.remarkPluginsAfter, [remarkQuestionPreviewPrefix, {
-				cutBeforeMath: Number.isFinite(fit.cutBeforeMath) ? fit.cutBeforeMath : null,
-			}]],
-		},
-		math: streamdownPlugins.math,
-	} satisfies PluginConfig), [fit.cutBeforeMath]);
+	const previewPlugins = useMemo(
+		() =>
+			({
+				cjk: {
+					...streamdownPlugins.cjk!,
+					// Streamdown caches processors by plugin name + serialized options,
+					// not closure identity. Keep the cutoff in explicit plugin options.
+					remarkPluginsAfter: [
+						...streamdownPlugins.cjk!.remarkPluginsAfter,
+						[
+							remarkQuestionPreviewPrefix,
+							{
+								cutBeforeMath: Number.isFinite(fit.cutBeforeMath) ? fit.cutBeforeMath : null,
+							},
+						],
+					],
+				},
+				math: streamdownPlugins.math,
+			}) satisfies PluginConfig,
+		[fit.cutBeforeMath],
+	);
 
 	useLayoutEffect(() => {
 		if (fit.ready || !slotRef.current) return;
@@ -133,8 +155,8 @@ function MeasuredQuestionPreview({ source }: { source: string }) {
 		// against the remaining SLOT, not its intrinsic box: small font overhangs
 		// inside an otherwise roomy line must not produce spurious dots.
 		const overflows = (node: HTMLElement) => node.scrollWidth > Math.ceil(box.right - node.getBoundingClientRect().left);
-		const truncated = tall >= 0 || !!slot.querySelector('[data-preview-cut="true"]') ||
-			!!(content && overflows(content)) || math.some(overflows);
+		const truncated =
+			tall >= 0 || !!slot.querySelector('[data-preview-cut="true"]') || !!(content && overflows(content)) || math.some(overflows);
 		setFit({ cutBeforeMath: tall < 0 ? Infinity : tall, ready: true, truncated });
 	}, [fit]);
 
@@ -143,13 +165,16 @@ function MeasuredQuestionPreview({ source }: { source: string }) {
 		if (!slot) return;
 		const reset = () => setFit({ cutBeforeMath: Infinity, ready: false, truncated: false });
 		let previous = slot.getBoundingClientRect();
-		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
-			const next = slot.getBoundingClientRect();
-			if (next.width !== previous.width || next.height !== previous.height) {
-				previous = next;
-				reset();
-			}
-		});
+		const observer =
+			typeof ResizeObserver === "undefined"
+				? undefined
+				: new ResizeObserver(() => {
+						const next = slot.getBoundingClientRect();
+						if (next.width !== previous.width || next.height !== previous.height) {
+							previous = next;
+							reset();
+						}
+					});
 		observer?.observe(slot);
 		const fonts = slot.ownerDocument.fonts;
 		fonts?.addEventListener("loadingdone", reset);
@@ -181,7 +206,11 @@ function MeasuredQuestionPreview({ source }: { source: string }) {
 				>
 					{transformMathDelimiters(repairMathForDisplay(source))}
 				</Streamdown>
-				{fit.truncated && <span data-preview-ellipsis className="shrink-0">...</span>}
+				{fit.truncated && (
+					<span data-preview-ellipsis className="shrink-0">
+						...
+					</span>
+				)}
 			</span>
 		</span>
 	);

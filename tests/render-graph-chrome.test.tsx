@@ -68,13 +68,9 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 	});
 
 	it("the no-match note renders only when the wrapper says so (its truth stays upstream)", () => {
-		const html = renderToStaticMarkup(
-			createElement(GraphChromeRow, { ...PROPS, isEmpty: false, query: "zzz", noMatch: true }),
-		);
+		const html = renderToStaticMarkup(createElement(GraphChromeRow, { ...PROPS, isEmpty: false, query: "zzz", noMatch: true }));
 		assert.ok(html.includes("No matching nodes."));
-		const quiet = renderToStaticMarkup(
-			createElement(GraphChromeRow, { ...PROPS, isEmpty: false, query: "zzz", noMatch: false }),
-		);
+		const quiet = renderToStaticMarkup(createElement(GraphChromeRow, { ...PROPS, isEmpty: false, query: "zzz", noMatch: false }));
 		assert.ok(!quiet.includes("No matching nodes."));
 	});
 });
@@ -94,7 +90,10 @@ describe("node detail card text", () => {
 	});
 
 	it("renders a display block in the statement as display math", () => {
-		const html = render("Gaussian integral", "Over the real line:\n\n$$\n" + String.raw`\int_{-\infty}^{\infty}e^{-x^2}\,dx=\sqrt{\pi}` + "\n$$");
+		const html = render(
+			"Gaussian integral",
+			"Over the real line:\n\n$$\n" + String.raw`\int_{-\infty}^{\infty}e^{-x^2}\,dx=\sqrt{\pi}` + "\n$$",
+		);
 		assert.equal(formulas(html), 1);
 		assert.ok(html.includes("katex-display"));
 	});
@@ -109,7 +108,8 @@ describe("node detail card text", () => {
 	it("uses the shared Markdown and image-safety policy without changing the source fields", () => {
 		const source = {
 			name: "**Meaning** $x$",
-			statement: "A [reference](https://example.invalid/) and `literal` code.\n\n| Value | Meaning |\n| --- | --- |\n| $x$ | Variable |\n\n![untrusted](https://example.invalid/image.png)",
+			statement:
+				"A [reference](https://example.invalid/) and `literal` code.\n\n| Value | Meaning |\n| --- | --- |\n| $x$ | Variable |\n\n![untrusted](https://example.invalid/image.png)",
 		};
 		const before = structuredClone(source);
 		const html = render(source.name, source.statement);
@@ -138,7 +138,11 @@ describe("node detail card text", () => {
 		const html = render("Name", "Statement");
 		assert.equal(html.split("[--font-prose:var(--font-ui)]").length - 1, 2, "both lines stay in the UI font");
 		assert.match(html, /class="[^"]*font-medium[^"]*\[--lh-prose-size:var\(--text-sm\)\][^"]*"/, "the name keeps its size and weight");
-		assert.match(html, /class="[^"]*text-muted-foreground[^"]*\[--lh-prose-size:var\(--text-xs\)\][^"]*"/, "the statement keeps its size and colour");
+		assert.match(
+			html,
+			/class="[^"]*text-muted-foreground[^"]*\[--lh-prose-size:var\(--text-xs\)\][^"]*"/,
+			"the statement keeps its size and colour",
+		);
 	});
 });
 
@@ -146,12 +150,20 @@ describe("node detail card placement", () => {
 	it("remeasures late content and container changes, then disconnects on cleanup", () => {
 		const previous = globalThis.ResizeObserver;
 		const observed: Element[] = [];
-		let notify: () => void = () => { throw new Error("observer not created"); };
+		let notify: () => void = () => {
+			throw new Error("observer not created");
+		};
 		let disconnected = false;
 		globalThis.ResizeObserver = class {
-			constructor(callback: () => void) { notify = callback; }
-			observe(element: Element) { observed.push(element); }
-			disconnect() { disconnected = true; }
+			constructor(callback: () => void) {
+				notify = callback;
+			}
+			observe(element: Element) {
+				observed.push(element);
+			}
+			disconnect() {
+				disconnected = true;
+			}
 		} as unknown as typeof ResizeObserver;
 		try {
 			const card = { offsetWidth: 320, offsetHeight: 164, style: { left: "", top: "", visibility: "hidden" } };

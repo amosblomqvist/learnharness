@@ -16,12 +16,13 @@ function runNpm(args, cwd) {
 export function setupPlugins(root, { run = runNpm } = {}) {
 	const source = path.join(root, "plugins");
 	const packages = readdirSync(source, { withFileTypes: true })
-		.filter(entry => entry.isDirectory())
-		.map(entry => path.join(source, entry.name))
-		.filter(directory => existsSync(path.join(directory, "package.json")))
+		.filter((entry) => entry.isDirectory())
+		.map((entry) => path.join(source, entry.name))
+		.filter((directory) => existsSync(path.join(directory, "package.json")))
 		.sort()
-		.map(directory => {
-			if (!existsSync(path.join(directory, "package-lock.json"))) throw new Error(`${path.basename(directory)}: package-lock.json is required for reproducible setup`);
+		.map((directory) => {
+			if (!existsSync(path.join(directory, "package-lock.json")))
+				throw new Error(`${path.basename(directory)}: package-lock.json is required for reproducible setup`);
 			return { directory, manifest: JSON.parse(readFileSync(path.join(directory, "package.json"), "utf8")) };
 		});
 	for (const { directory, manifest } of packages) {
@@ -32,6 +33,10 @@ export function setupPlugins(root, { run = runNpm } = {}) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	try { setupPlugins(path.resolve(import.meta.dirname, "..")); }
-	catch (error) { console.error("[plugin-setup]", error); process.exitCode = 1; }
+	try {
+		setupPlugins(path.resolve(import.meta.dirname, ".."));
+	} catch (error) {
+		console.error("[plugin-setup]", error);
+		process.exitCode = 1;
+	}
 }
