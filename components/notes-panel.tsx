@@ -21,21 +21,23 @@ export function NotesPanel() {
 	const controller = useNotesController();
 	const { visible, width: savedWidth, saveError } = useNotesSnapshot();
 	const [mounted, setMounted] = useState(false);
-	const [dragWidth, setDragWidth] = useState<number | null>(null);
+	const asideRef = useRef<HTMLElement>(null);
+	const innerRef = useRef<HTMLDivElement>(null);
 	const drag = useRef<{ x: number; width: number } | null>(null);
 	// transitions gated on mount: no slide-in flash on page load
 	useEffect(() => setMounted(true), []);
 	if (!notesEnabled || !controller) return null;
-	const width = dragWidth ?? savedWidth;
+	const width = savedWidth;
 	const step = (delta: number) => controller.setWidth(width + delta);
 	return (
 		<aside
+			ref={asideRef}
 			data-testid="notes-panel"
 			data-state={visible ? "open" : "folded"}
 			aria-hidden={!visible}
 			inert={!visible}
 			style={{ width: visible ? width : 0 }}
-			className={`relative shrink-0 overflow-hidden ${mounted && dragWidth === null ? "transition-[width] duration-200" : ""}`}
+			className={`relative shrink-0 overflow-hidden ${mounted ? "transition-[width] duration-200" : ""}`}
 		>
 			<div
 				role="separator"
@@ -49,19 +51,31 @@ export function NotesPanel() {
 				onPointerDown={(e) => {
 					e.currentTarget.setPointerCapture(e.pointerId);
 					drag.current = { x: e.clientX, width };
+					if (asideRef.current) asideRef.current.style.transition = "none";
 				}}
 				onPointerMove={(e) => {
-					if (drag.current) setDragWidth(clampNotesWidth(drag.current.width + drag.current.x - e.clientX));
+					if (!drag.current) return;
+					const next = clampNotesWidth(drag.current.width + drag.current.x - e.clientX);
+					if (asideRef.current && visible) asideRef.current.style.width = `${next}px`;
+					if (innerRef.current) innerRef.current.style.width = `${next}px`;
+					e.currentTarget.setAttribute("aria-valuenow", String(next));
 				}}
 				onPointerUp={(e) => {
 					if (!drag.current) return;
-					controller.setWidth(drag.current.width + drag.current.x - e.clientX);
+					const next = clampNotesWidth(drag.current.width + drag.current.x - e.clientX);
 					drag.current = null;
-					setDragWidth(null);
+					if (asideRef.current) asideRef.current.style.transition = "";
+					controller.setWidth(next);
 				}}
-				onPointerCancel={() => {
+				onPointerCancel={(e) => {
+					if (!drag.current) return;
 					drag.current = null;
-					setDragWidth(null);
+					if (asideRef.current) {
+						asideRef.current.style.transition = "";
+						asideRef.current.style.width = `${visible ? width : 0}px`;
+					}
+					if (innerRef.current) innerRef.current.style.width = `${width}px`;
+					e.currentTarget.setAttribute("aria-valuenow", String(width));
 				}}
 				onKeyDown={(e) => {
 					if (e.key === "ArrowLeft") { e.preventDefault(); step(16); }
@@ -69,7 +83,7 @@ export function NotesPanel() {
 				}}
 				onDoubleClick={() => controller.setWidth(NOTES_DEFAULT_WIDTH)}
 			/>
-			<div style={{ width }} className="flex h-full flex-col border-l bg-background">
+			<div ref={innerRef} style={{ width }} className="flex h-full flex-col border-l bg-background">
 				<div className="lh-drag lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-2 border-b border-border px-3">
 					<span className="flex-1 text-sm font-medium">Notes</span>
 					{saveError && <span role="status" className="text-xs text-destructive">{saveError}</span>}

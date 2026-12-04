@@ -781,6 +781,8 @@ export function StudyHubCatalog({
 		}, 750);
 	};
 
+	const cleanupMouseDragRef = useRef<(() => void) | null>(null);
+
 	const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
 		if ((e.target as HTMLElement | null)?.closest?.("button, input, textarea, a, [data-testid^='study-hub-mode-card-']")) {
@@ -791,6 +793,62 @@ export function StudyHubCatalog({
 			dragStartYRef.current = e.clientY;
 			isDraggingRef.current = true;
 			wasPullingRef.current = false;
+			cleanupMouseDragRef.current?.();
+			const onMove = (ev: MouseEvent) => {
+				if (!isDraggingRef.current || dragStartYRef.current === null) return;
+				const currentScrollTop = scrollContainerRef.current?.scrollTop ?? 0;
+				if (!scrollContainerRef.current || currentScrollTop > 0) {
+					if (pullDistanceRef.current > 0) {
+						pullDistanceRef.current = 0;
+						setPullDistance(0);
+						setIsPulling(false);
+					}
+					return;
+				}
+				const diff = ev.clientY - dragStartYRef.current;
+				if (diff > PULL_DEADZONE) {
+					setIsPulling(true);
+					if (diff > PULL_DEADZONE + 12) wasPullingRef.current = true;
+					const effectiveDiff = diff - PULL_DEADZONE;
+					const distance = Math.min(MAX_PULL_DISTANCE, effectiveDiff * 0.32);
+					pullDistanceRef.current = distance;
+					setPullDistance(distance);
+				} else {
+					pullDistanceRef.current = 0;
+					setPullDistance(0);
+					setIsPulling(false);
+				}
+			};
+			const onUp = () => {
+				cleanupMouseDragRef.current?.();
+				if (!isDraggingRef.current) return;
+				isDraggingRef.current = false;
+				setIsPulling(false);
+				dragStartYRef.current = null;
+				const shouldRetry = pullDistanceRef.current >= PULL_THRESHOLD && !isRetrying && !isLoading;
+				pullDistanceRef.current = 0;
+				setPullDistance(0);
+				if (shouldRetry) {
+					triggerPullRefresh();
+				}
+				setTimeout(() => {
+					wasPullingRef.current = false;
+				}, 100);
+			};
+			const onDragStart = (ev: DragEvent) => {
+				if (isDraggingRef.current) {
+					ev.preventDefault();
+				}
+			};
+			window.addEventListener("mousemove", onMove);
+			window.addEventListener("mouseup", onUp);
+			window.addEventListener("dragstart", onDragStart);
+			cleanupMouseDragRef.current = () => {
+				window.removeEventListener("mousemove", onMove);
+				window.removeEventListener("mouseup", onUp);
+				window.removeEventListener("dragstart", onDragStart);
+				cleanupMouseDragRef.current = null;
+			};
 		}
 	};
 
@@ -891,66 +949,13 @@ export function StudyHubCatalog({
 	};
 
 	useEffect(() => {
-		const handleWindowMouseMove = (e: MouseEvent) => {
-			if (!isDraggingRef.current || dragStartYRef.current === null) return;
-			const scrollTop = scrollContainerRef.current?.scrollTop ?? 0;
-			if (!scrollContainerRef.current || scrollTop > 0) {
-				if (pullDistanceRef.current > 0) {
-					pullDistanceRef.current = 0;
-					setPullDistance(0);
-					setIsPulling(false);
-				}
-				return;
-			}
-			const diff = e.clientY - dragStartYRef.current;
-			if (diff > PULL_DEADZONE) {
-				setIsPulling(true);
-				if (diff > PULL_DEADZONE + 12) wasPullingRef.current = true;
-				const effectiveDiff = diff - PULL_DEADZONE;
-				const distance = Math.min(MAX_PULL_DISTANCE, effectiveDiff * 0.32);
-				pullDistanceRef.current = distance;
-				setPullDistance(distance);
-			} else {
-				pullDistanceRef.current = 0;
-				setPullDistance(0);
-				setIsPulling(false);
-			}
-		};
-
-		const handleWindowMouseUp = () => {
-			if (!isDraggingRef.current) return;
-			isDraggingRef.current = false;
-			setIsPulling(false);
-			dragStartYRef.current = null;
-			const shouldRetry = pullDistanceRef.current >= PULL_THRESHOLD && !isRetrying && !isLoading;
-			pullDistanceRef.current = 0;
-			setPullDistance(0);
-			if (shouldRetry) {
-				triggerPullRefresh();
-			}
-			setTimeout(() => {
-				wasPullingRef.current = false;
-			}, 100);
-		};
-
-		const handleDragStart = (e: DragEvent) => {
-			if (isDraggingRef.current) {
-				e.preventDefault();
-			}
-		};
-
-		window.addEventListener("mousemove", handleWindowMouseMove);
-		window.addEventListener("mouseup", handleWindowMouseUp);
-		window.addEventListener("dragstart", handleDragStart);
 		return () => {
-			window.removeEventListener("mousemove", handleWindowMouseMove);
-			window.removeEventListener("mouseup", handleWindowMouseUp);
-			window.removeEventListener("dragstart", handleDragStart);
+			cleanupMouseDragRef.current?.();
 			if (wheelTimeoutRef.current) {
 				clearTimeout(wheelTimeoutRef.current);
 			}
 		};
-	}, [isRetrying, isLoading]);
+	}, []);
 
 	const handleLaunch = async (mode: PluginModeMetadata, options?: { allowStoreMode?: boolean }) => {
 		const modeKey = getModeKey(mode.pluginId, mode.id);
@@ -1307,7 +1312,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-local"
 							onClick={() => setSourceTab("local")}
 							className={cn(
-								"lh-pill [--bw:0px] [--pill:1.375rem] text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-[11px] font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "local"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
@@ -1322,7 +1327,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-store"
 							onClick={() => setSourceTab("store")}
 							className={cn(
-								"lh-pill [--bw:0px] [--pill:1.375rem] text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-[11px] font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "store"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"

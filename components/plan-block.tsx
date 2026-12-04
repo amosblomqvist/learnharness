@@ -670,12 +670,17 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	// current computed value, so chained wheel ticks stay fluid). Panning is
 	// per-frame — the transition is off while dragging or it rubber-bands.
 	const [panning, setPanning] = useState(false);
-	const dragRef = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
+	const contentRef = useRef<HTMLDivElement>(null);
+	const dragRef = useRef<{ px: number; py: number; x: number; y: number; zoom: number; lastX: number; lastY: number; moved: boolean } | null>(null);
 	const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
 		if ((e.target as HTMLElement).closest("button")) return;
 		if (atFloor) return;
-		dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false };
+		dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, zoom: view.zoom, lastX: view.x, lastY: view.y, moved: false };
+		if (contentRef.current) {
+			contentRef.current.style.willChange = "transform";
+			contentRef.current.style.transition = "none";
+		}
 		setPanning(true);
 		e.currentTarget.classList.add("cursor-grabbing");
 		e.currentTarget.setPointerCapture(e.pointerId);
@@ -684,15 +689,25 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 		const d = dragRef.current;
 		if (!d) return;
 		d.moved = true;
-		setView((v) =>
-			v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.x + (e.clientX - d.px), y: d.y + (e.clientY - d.py) },
-		);
+		if (d.zoom <= fitZoom + 1e-9) return;
+		d.lastX = d.x + (e.clientX - d.px);
+		d.lastY = d.y + (e.clientY - d.py);
+		if (contentRef.current) {
+			contentRef.current.style.transform = `translate3d(${d.lastX}px, ${d.lastY}px, 0) scale(${d.zoom})`;
+		}
 	};
 	const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		const d = dragRef.current;
+		if (contentRef.current) {
+			contentRef.current.style.willChange = "";
+			contentRef.current.style.transition = "";
+		}
 		if (d) {
 			dragRef.current = null;
-			if (d.moved) userAdjustedRef.current = true;
+			if (d.moved) {
+				userAdjustedRef.current = true;
+				setView((v) => (v.zoom <= fitZoom + 1e-9 ? v : { ...v, x: d.lastX, y: d.lastY }));
+			}
 		}
 		setPanning(false);
 		e.currentTarget.classList.remove("cursor-grabbing");
@@ -755,9 +770,10 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 				{tree ? (
 					<>
 						<div
+							ref={contentRef}
 							className="absolute top-0 left-0 origin-top-left"
 							style={{
-								transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+								transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.zoom})`,
 								// Hidden until the first fit has APPLIED — the fit runs in an
 								// effect (after paint), so an opacity-gated chart can never flash
 								// at the initial top-left zoom:1 state (same fix as the mermaid
