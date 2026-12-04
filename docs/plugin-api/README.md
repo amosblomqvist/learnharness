@@ -277,6 +277,8 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [SelectMode](question-core.md#selectmode) — `question-core`
 - [BACKGROUND_MODEL_ROLES](settings.md#background_model_roles) — `settings`
 - [BackgroundModelRole](settings.md#backgroundmodelrole) — `settings`
+- [FORMULA_REFERENCE_MODES](settings.md#formula_reference_modes) — `settings`
+- [FormulaReferenceMode](settings.md#formulareferencemode) — `settings`
 - [MODEL_SLOTS](settings.md#model_slots) — `settings`
 - [ModelSlot](settings.md#modelslot) — `settings`
 - [ModelSlotName](settings.md#modelslotname) — `settings`
@@ -287,4 +289,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **171 public types**, **57 supporting declarations**, **1047 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **171 public types**, **59 supporting declarations**, **1048 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

@@ -6,6 +6,8 @@
 
 - [BACKGROUND_MODEL_ROLES](#background_model_roles) — supporting declaration
 - [BackgroundModelRole](#backgroundmodelrole) — supporting declaration
+- [FORMULA_REFERENCE_MODES](#formula_reference_modes) — supporting declaration
+- [FormulaReferenceMode](#formulareferencemode) — supporting declaration
 - [MODEL_SLOTS](#model_slots) — supporting declaration
 - [ModelSlot](#modelslot) — supporting declaration
 - [ModelSlotName](#modelslotname) — supporting declaration
@@ -34,6 +36,28 @@ export type BackgroundModelRole = (typeof BACKGROUND_MODEL_ROLES)[number];
 ```
 
 **Related types:** [BACKGROUND_MODEL_ROLES](settings.md#background_model_roles).
+
+## FORMULA_REFERENCE_MODES
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+declare const FORMULA_REFERENCE_MODES: readonly [
+    "off",
+    "sheet",
+    "exact"
+];
+```
+
+## FormulaReferenceMode
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export type FormulaReferenceMode = (typeof FORMULA_REFERENCE_MODES)[number];
+```
+
+**Related types:** [FORMULA_REFERENCE_MODES](settings.md#formula_reference_modes).
 
 ## MODEL_SLOTS
 
