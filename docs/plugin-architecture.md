@@ -49,8 +49,16 @@ not supported runtime imports for plugin code.
 
 Manifest API version is 1; app/package versions are numeric `x.y.z`. Validate identity,
 paths, compatibility and built entries before executing code. Disabled packages are
-inspected without evaluation. New core and community plugins default to disabled;
-explicit enable/disable choices share `plugins-state.json` and survive app updates.
+inspected without evaluation. New Core and community plugins default to disabled.
+Community execution also requires a persisted global opt-in; existing community
+choices are suspended until it is on. Per-plugin choices share `plugins-state.json`
+and survive app updates. Turning Restricted mode on fences live community execution
+before saving the choice and immediately notifies every connected window, even during
+other management requests. If saving fails, the process remains fenced and Settings
+reports that restart may resume the previously saved mode, with a retry to persist Off.
+Community teardown is per-package: retiring activation/cleanup gates only that
+package's next activation or removal, not other packages or host management.
+An ordinary activation still in progress remains serialized by the lifecycle queue.
 
 Code/data locations are explicit:
 
@@ -81,11 +89,26 @@ Electron sets `LH_DATA_DIR` to `<Electron userData>/data`; on macOS this is
 repository `data/`. Backend activation and disabled-package task recovery use the same
 origin-aware writable path resolver; neither falls back to old community copies of core
 data. Recovery never executes plugin code or creates missing data directories.
+Catalog staging folders (`.catalog-stage-*`) are excluded from recovery and discovery;
+retain crash-leftover contents for manual recovery.
 
 Refresh discovers manual folders/first builds; admitted code changes require a server
 restart. There is no hot replacement, separate development registration, runtime npm
 installation, root-manifest fallback or automatic community updater. Build cleanup must
 never reach sibling data or follow symlinked/misplaced data inside build output.
+
+Catalog Uninstall removes only the verified, unchanged build of a disabled community
+plugin. The host retains its catalog provenance and disabled choice; a directory left
+with saved data but no build is not an installed plugin. Installing the same catalog
+source again publishes a new `dist/` alongside retained data, never overwriting sibling
+files. If code from the removed build was admitted in the current process, restart
+before enabling a reinstallation. Manual or locally modified builds are not removed
+by the catalog. With Restricted mode off, Installed exposes local uninstall eligibility
+without fetching the remote catalog, including if a listing is removed or the feed is
+unavailable. Restricted mode hides Installed and Browse for this release.
+Uninstall does not remotely revoke any code and cannot undo prior
+plugin effects; these are local, single-host lifecycle operations, not filesystem
+transactions.
 
 Backend activation is server-owned, frontend activation window-owned, view mounts
 independently scoped. Abort and returned/registered cleanup revoke owned registrations,
@@ -287,7 +310,7 @@ project README instructions consistent when adding a capability or source exampl
 
 ## Non-goals
 
-No sandbox/per-plugin process, marketplace/community updater, hot replacement,
+No sandbox/per-plugin process, automatic community updates, hot replacement,
 programmable core-data writes, generic forms/UI or raw keyboard-event framework, persistent arbitrary
 editor drafts, or automatic replay/exactly-once external effects. Host infrastructure
 must not choose plugin product prompts, algorithms, defaults or deletion policy.

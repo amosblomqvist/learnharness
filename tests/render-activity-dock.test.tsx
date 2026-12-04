@@ -84,7 +84,7 @@ describe("activity dock pure layer", () => {
 		const blobs = toBlobs({ jobs: [], extractions: rows });
 		assert.equal(blobs.length, 2, "one blob per chunk job");
 		assert.deepEqual(blobs.map((b) => b.id), ["src_a#1", "src_a#2"], "unique row ids — no duplicate React keys");
-		assert.ok(blobs.every((b) => b.chatId === "src_a"), "abort/link identity stays source-scoped");
+		assert.ok(blobs.every((b) => b.chatId === "src_a"), "abort identity stays source-scoped");
 	});
 
 	it("uses the server's Pi price projection; absent pricing is null, never zero", () => {
