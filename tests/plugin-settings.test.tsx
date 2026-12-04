@@ -39,11 +39,20 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend" }, release: offer.release, action: null, uninstallable: false };
 	const managedOffer: CommunityOffer = { listing: { ...listing, id: "managed", name: "ZZZ Managed" }, release: offer.release, action: null, uninstallable: true };
 	let communityEnabled = true, catalogReads = 0, managedInstalled = true;
+	const readmeReads: string[] = [];
+	let finishFirstReadme!: (response: Response) => void;
+	const firstReadme = new Promise<Response>(resolve => { finishFirstReadme = resolve; });
+	const readmeResponse = (markdown: string | null) => Response.json({ repository: listing.repository, commit: "b".repeat(40), path: markdown === null ? null : "docs/README.md", markdown });
 	let replyToInstall!: (response: Response) => void;
 	const pendingInstall = new Promise<Response>(resolve => { replyToInstall = resolve; });
 	Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
 		fetch: async (url: string) => {
 			if (url === "/api/plugin-catalog") { catalogReads++; return Response.json({ offers: [offer, installedOffer, { ...managedOffer, action: managedInstalled ? null : "Install", uninstallable: managedInstalled }] }); }
+			if (url.startsWith("/api/plugin-catalog/") && url.includes("?sha256=")) {
+				readmeReads.push(url);
+				if (readmeReads.length === 1) return firstReadme;
+				return readmeResponse(url.includes("/synthetic?") ? "# Fixture README\n\n[Guide](guide.md)" : null);
+			}
 			coreRequests.push(String(url)); return coreSettings;
 		}, IS_REACT_ACT_ENVIRONMENT: true });
 	const restoreModalDom = installModalDom(dom);
@@ -134,6 +143,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(document.querySelector(search)?.getAttribute("placeholder"), "Search plugins…");
 		assert.equal(document.querySelector(search)?.previousElementSibling?.getAttribute("aria-hidden"), "true");
 		assert.equal(document.querySelector(detail), null);
+		assert.deepEqual(readmeReads, [], "no snapshot requests in the grid");
 		assert.equal(document.querySelector(install), null, "install actions are never on cards");
 		assert.doesNotMatch(document.querySelector(card)!.textContent!, /1\.0\.0|Oct|Plugin bugs|Listing problem/);
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(card));
@@ -146,6 +156,12 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(document.querySelector(detail), null);
 		assert.equal(document.activeElement, document.querySelector(card));
 		await click(card);
+		assert.deepEqual(readmeReads, Array(2).fill(`/api/plugin-catalog/synthetic?sha256=${offer.release!.sha256}`));
+		const readme = `${detail} [data-testid="community-plugin-readme"]`;
+		assert.match(document.querySelector(readme)!.textContent!, /Fixture README/);
+		assert.equal(document.querySelector(`${readme} a`)?.getAttribute("href"), `https://github.com/${listing.repository}/blob/${"b".repeat(40)}/docs/guide.md`);
+		await act(async () => { finishFirstReadme(readmeResponse("Obsolete response")); });
+		assert.doesNotMatch(document.querySelector(readme)!.textContent!, /Obsolete response/);
 		(document.querySelector(install) as HTMLElement).focus();
 		await key("Tab"); assert.equal(document.activeElement?.textContent, "Source");
 		await key("Tab", true); assert.equal(document.activeElement, document.querySelector(install));

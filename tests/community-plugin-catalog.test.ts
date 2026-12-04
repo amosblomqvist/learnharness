@@ -5,13 +5,12 @@ import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
-import { COMMUNITY_FEED_URL, communityListingReport, compatibleCommunityRelease, parseCommunityFeed } from "../src/core/community-catalog.ts";
+import { COMMUNITY_FEED_URL, COMMUNITY_README_LIMIT, communityReadmeAsset, communityListingReport, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme } from "../src/core/community-catalog.ts";
 import { createCommunityPluginCatalog } from "../src/server/community-plugin-catalog.ts";
 import { createPluginHost, type PluginHostDependencies } from "../src/server/plugin-host.ts";
 import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
 import { publishCatalogFiles, removeCatalogFiles } from "../src/server/community-plugin-files.ts";
-import seed from "../plugin-catalog/community-plugins.json";
 import coreIds from "../core-plugins.json";
 
 const id = "fixture-plugin", repo = "example/fixture-plugin";
@@ -57,13 +56,15 @@ function fixture(t: TestContext) {
 	t.after(async () => { await Promise.all([...hosts].map(h => h.dispose())); fs.rmSync(root, { recursive: true, force: true }); });
 	let bytes: Buffer = build();
 	let current = release(bytes), delisted = false;
-	let assetResponse: Response | undefined;
+	let assetResponse: Response | undefined, readmeResponse: Response | undefined;
+	const snapshot = { repository: repo, commit: "a".repeat(40), path: "README.md", markdown: "# Fixture README" };
 	const fetched: string[] = [];
 	const catalog = createCommunityPluginCatalog({ appVersion: deps.appVersion, coreIds: ["official"], getHost: async () => { await host.initialize(); return host; }, fetch: async (input, options) => {
 		const url = String(input); fetched.push(url);
 		assert.equal(options?.credentials, "omit");
 		assert.equal(options?.redirect, "manual");
 		if (url === COMMUNITY_FEED_URL) return Response.json({ schemaVersion: 1, plugins: delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository: repo, releases: [current] }] });
+		if (url === communityReadmeAsset(id, current.sha256)) return readmeResponse ?? Response.json(snapshot);
 		assert.equal(url, `https://github.com/${repo}/releases/download/${current.tag}/${current.asset}`);
 		return assetResponse ?? new Response(Uint8Array.from(bytes));
 	} });
@@ -75,28 +76,47 @@ function fixture(t: TestContext) {
 		uninstall(revision = host.list().find(p => p.id === id)?.revision ?? "a".repeat(64), repository = repo) { return catalog.uninstall(id, new Request(request(), { method: "DELETE", body: JSON.stringify({ revision, repository }) })); },
 		setBuild(zipBytes: Buffer, version?: string) { bytes = zipBytes; current = release(bytes, version); },
 		setResponse(response?: Response) { assetResponse = response; }, delist() { delisted = true; },
+		readme(sha256 = current.sha256, pluginId = id) { return catalog.readme(pluginId, new Request(`${request().url}/${pluginId}?sha256=${sha256}`)); },
+		setReadme(response?: Response) { readmeResponse = response; }, snapshot,
 	};
 }
 
-test("each seed offers a compatible release and listing reports are distinguishable from author issues", () => {
-	const { plugins } = parseCommunityFeed(seed, coreIds);
-	assert.equal(plugins.length, 11);
-	for (const plugin of plugins) assert.ok(compatibleCommunityRelease(plugin, "0.7.0", 1), plugin.id);
-	assert.equal(plugins.find(plugin => plugin.id === "mistracker")?.releases[0]?.version, "0.3.0");
-	assert.equal(plugins.find(plugin => plugin.id === "learnharness-wikipedia")?.releases[0]?.version, "0.2.1");
-	assert.equal(plugins.find(plugin => plugin.id === "math-formula")?.releases[0]?.asset, "learnharness-math-integration-v0.1.0.zip");
-	assert.equal(plugins.find(plugin => plugin.id === "on-device-dictation")?.releases[0]?.asset, "on-device-dictation-community-plugin.zip");
-	assert.deepEqual(plugins.find(plugin => plugin.id === "learning-path")?.releases.map(release => release.version), ["0.1.0"]);
-	const english = plugins.find(p => p.id === "speak-english")!;
-	assert.equal(compatibleCommunityRelease(english, "0.6.1", 1), null);
-	assert.equal(compatibleCommunityRelease(english, "0.7.0", 2), null);
-	assert.equal(compatibleCommunityRelease(english, "0.7.0", 1)?.version, "0.2.0");
-	const report = new URL(communityListingReport(english));
+test("compatible release selection and listing reports work without a local catalog", () => {
+	const listing = { id, repository: repo, name: "Fixture", author: "Example", description: "Fixture", releases: [release(build("2.0.0"), "2.0.0"), { ...release(build("3.0.0"), "3.0.0"), minAppVersion: "0.8.0" }, release(build())] };
+	const { plugins: [plugin] } = parseCommunityFeed({ schemaVersion: 1, plugins: [listing] }, coreIds);
+	assert.equal(compatibleCommunityRelease(plugin!, "0.6.1", 1), null);
+	assert.equal(compatibleCommunityRelease(plugin!, "0.7.0", 2), null);
+	assert.equal(compatibleCommunityRelease(plugin!, "0.7.0", 1)?.version, "2.0.0");
+	assert.equal(compatibleCommunityRelease(plugin!, "0.8.0", 1)?.version, "3.0.0");
+	const report = new URL(communityListingReport(plugin!));
 	assert.equal(report.pathname, "/amosblomqvist/learnharness/issues/new");
 	assert.equal(report.searchParams.get("labels"), "community-plugin");
-	assert.match(report.searchParams.get("body")!, /Plugin ID: speak-english\nSource: https:\/\/github.com\/wangdepin\/speak-english-plugin/);
-	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...english, repository: "../bad" }] }));
-	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [english, english] }));
+	assert.match(report.searchParams.get("body")!, /Plugin ID: fixture-plugin\nSource: https:\/\/github.com\/example\/fixture-plugin/);
+	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, repository: "../bad" }] }));
+	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [listing, listing] }));
+	assert.throws(() => parseCommunityFeed({ schemaVersion: 1, plugins: [{ ...listing, id: coreIds[0] }] }, coreIds));
+});
+
+test("README is fetched only for the chosen compatible release from the website; failures are isolated", async t => {
+	const f = fixture(t);
+	assert.equal((await f.readme()).status, 409); assert.deepEqual(f.fetched, []);
+	await f.host.setCommunityEnabled(true);
+	const { body } = await f.browse(); assert.deepEqual(f.fetched, [COMMUNITY_FEED_URL]);
+	const release = body.offers[0].release;
+	assert.equal((await f.readme("bad")).status, 400);
+	assert.equal((await f.readme(release.sha256, "../bad")).status, 400);
+	assert.equal((await f.readme("f".repeat(64))).status, 409);
+	assert.deepEqual(await (await f.readme()).json(), f.snapshot);
+	assert.equal(f.fetched.at(-1), communityReadmeAsset(id, release.sha256));
+	for (const value of [{ ...f.snapshot, repository: "other/repo" }, { ...f.snapshot, path: "../README.md" }, { ...f.snapshot, commit: "main" }, { ...f.snapshot, markdown: "é".repeat(65537) }]) {
+		f.setReadme(Response.json(value)); assert.equal((await f.readme()).status, 503);
+	}
+	f.setReadme(new Response("x".repeat(COMMUNITY_README_LIMIT + 1))); assert.equal((await f.readme()).status, 503);
+	f.setReadme(new Response(null, { status: 302, headers: { location: "https://example.org/README" } })); assert.equal((await f.readme()).status, 503);
+	const missing = { ...f.snapshot, path: null, markdown: null };
+	f.setReadme(Response.json(missing)); assert.deepEqual(await (await f.readme()).json(), missing);
+	assert.throws(() => parseCommunityReadme({ ...missing, path: "README.md" }));
+	assert.equal((await f.install()).status, 200, "README is not install authority");
 });
 
 test("global off migrates only execution; explicit opt-in resumes previously enabled community and leaves Core alone", async t => {

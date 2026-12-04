@@ -6,9 +6,10 @@ import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type { CatalogOperation, FrontendPlugin } from "@/components/plugin-manager";
 import { usePlugins } from "@/components/plugins";
+import { PassiveMarkdown } from "@/components/passive-markdown";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, communityListingReport, communitySource, type CommunityOffer } from "@/src/core";
+import { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, communityListingReport, communitySource, type CommunityOffer, type CommunityReadme } from "@/src/core";
 import { PluginEnableControls } from "./plugin-enable-controls";
 
 export const pluginLinkClass = "underline underline-offset-2 hover:text-foreground";
@@ -164,5 +165,29 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onU
 				<a className={pluginLinkClass} href={communityListingReport(listing)} target="_blank" rel="noreferrer">Listing problem</a>
 			</div>
 		</header>
+		{release && <PluginReadme key={`${listing.id}/${listing.repository}/${release.sha256}`} id={listing.id} sha256={release.sha256} />}
 	</>;
+}
+
+function PluginReadme({ id, sha256 }: { id: string; sha256: string }) {
+	const [snapshot, setSnapshot] = useState<CommunityReadme | null>(null);
+	const [problem, setProblem] = useState<string | null>(null);
+	const [attempt, retry] = useState(0);
+	useEffect(() => {
+		const load = new AbortController();
+		void fetch(`/api/plugin-catalog/${encodeURIComponent(id)}?sha256=${sha256}`, { signal: load.signal }).then(async response => {
+			const body = await response.json();
+			if (!response.ok) throw new Error(body.error || "Could not load the plugin README.");
+			if (!load.signal.aborted) setSnapshot(body);
+		}).catch(error => { if (!load.signal.aborted) setProblem(error.message); });
+		return () => load.abort();
+	}, [id, sha256, attempt]);
+	if (problem) return <div className="space-y-2"><p role="alert" className="text-sm text-muted-foreground">{problem}</p><Button variant="outline" size="sm" onClick={() => { setProblem(null); retry(n => n + 1); }}>Retry README</Button></div>;
+	if (!snapshot) return <p role="status" className="text-sm text-muted-foreground">Loading README…</p>;
+	if (snapshot.markdown === null) return <p className="text-sm text-muted-foreground">No README snapshot available. See the plugin source.</p>;
+	const baseHref = `${communitySource(snapshot.repository)}/blob/${snapshot.commit}/${snapshot.path.split("/").map(encodeURIComponent).join("/")}`;
+	return <div data-testid="community-plugin-readme" className="min-w-0 break-words space-y-4">
+		<PassiveMarkdown markdown={snapshot.markdown} baseHref={baseHref} />
+		<p className="text-xs text-muted-foreground"><a className={pluginLinkClass} href="https://learnharness.ai/community-plugins/README-LICENSES.txt" target="_blank" rel="noreferrer">README licenses</a></p>
+	</div>;
 }

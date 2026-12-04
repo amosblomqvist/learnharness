@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { COMMUNITY_FEED_LIMIT, COMMUNITY_FEED_URL, COMMUNITY_ZIP_LIMIT, communityReleaseAsset, compatibleCommunityRelease, parseCommunityFeed, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityListing, type CommunityOffer, type CommunityRelease } from "../core/community-catalog.ts";
+import { COMMUNITY_FEED_LIMIT, COMMUNITY_FEED_URL, COMMUNITY_README_LIMIT, COMMUNITY_ZIP_LIMIT, communityReadmeAsset, communityReleaseAsset, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityListing, type CommunityOffer, type CommunityRelease } from "../core/community-catalog.ts";
 import { PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
 import { PluginHostError } from "./plugin-host.ts";
 import { readCommunityPluginZip } from "./community-plugin-zip.ts";
@@ -85,6 +85,21 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 				return { listing, release, action: release ? host.catalogAction(listing, release) : null, uninstallable: host.catalogUninstallable(listing.id, listing.repository) };
 			});
 			return json({ offers });
+		}),
+		readme: (id: string, request: Request) => handle(async () => {
+			const sha256 = new URL(request.url).searchParams.get("sha256");
+			if (id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || !sha256 || !SHA256_PATTERN.test(sha256)) throw new PluginHostError(400, "Invalid README request");
+			const host = await deps.getHost();
+			if (!host.communityEnabled()) throw new PluginHostError(409, "Community plugins are off.");
+			const listing = (await feed(request.signal)).plugins.find(plugin => plugin.id === id);
+			const release = listing ? releaseFor(listing) : null;
+			if (!listing || !release || release.sha256 !== sha256) throw new PluginHostError(409, "This release is no longer available. Refresh Browse.");
+			try {
+				const bytes = await boundedBytes(fetcher, communityReadmeAsset(id, sha256), COMMUNITY_README_LIMIT, AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]));
+				const snapshot = parseCommunityReadme(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+				if (snapshot.repository !== listing.repository) throw new Error("README source does not match catalog");
+				return json(snapshot);
+			} catch { throw new PluginHostError(503, "The plugin README is unavailable. Try again later."); }
 		}),
 		install: (id: string, request: Request) => handle(async () => {
 			let selection: unknown;
