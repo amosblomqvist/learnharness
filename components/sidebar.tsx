@@ -80,6 +80,7 @@ declare global {
 			/** External Next desktop-dev uses the server's web connections. */
 			subscriptionTransport?: "desktop" | "web";
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
+			openPlanWindow?: (chatId: string) => Promise<boolean>;
 			chatgpt?: ChatGPTControlBridge;
 			subscriptions?: NativeSubscriptionControlBridge;
 			expandWindow: () => void;
@@ -1193,6 +1194,9 @@ function SessionsSidebar() {
 export function AppShell({ children }: { children: React.ReactNode }) {
 	const [contentRoot, setContentRoot] = useState<HTMLElement | null>(null);
 	const pathname = usePathname();
+	if (/^\/chat\/[^/]+\/plan\/?$/.test(pathname)) {
+		return <InteractionLayersProvider>{children}</InteractionLayersProvider>;
+	}
 	return (
 		<HostRouteLifetimeProvider pathname={pathname}>
 		<HostContentRootContext.Provider value={contentRoot}>

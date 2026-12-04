@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { ExternalLinkIcon, MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
 import {
@@ -589,7 +589,11 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessage[]; onClose: () => void }) {
+export function PlanPopup({ messages, onClose, chatId }: {
+	messages: readonly PopupMessage[];
+	onClose?: () => void;
+	chatId?: string;
+}) {
 	const tree = useMemo(() => latestTree(messages), [messages]);
 	const statuses = useMemo(
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
@@ -599,9 +603,33 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 
 	const rootRef = useRef<HTMLDivElement>(null);
 	const layer = useInteractionLayer({
-		kind: "view", enabled: true, rootRef,
-		onClose: () => { onClose(); return "closed"; },
+		kind: "view", enabled: !!onClose, rootRef,
+		onClose: () => { onClose?.(); return "closed"; },
 	});
+
+	const [popOutError, setPopOutError] = useState(false);
+	const popOut = async () => {
+		if (!chatId) return;
+		try {
+			if (window.lh?.openPlanWindow) {
+				if (await window.lh.openPlanWindow(chatId)) { onClose?.(); return; }
+			} else {
+				const popup = window.open(
+					`/chat/${encodeURIComponent(chatId)}/plan`,
+					`lh-plan-${chatId}`,
+					"popup,width=900,height=700",
+				);
+				if (popup) {
+					popup.focus();
+					onClose?.();
+					return;
+				}
+			}
+		} catch {
+			// A browser restriction or desktop bridge failure leaves the plan open.
+		}
+		setPopOutError(true);
+	};
 
 	// ── pan/zoom viewport (harvested semantics: fit floor = the default) ──
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -717,30 +745,48 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 			// SESSION-SCOPED (absolute, not fixed): the chat page mounts this
 			// INSIDE the session-area div — below the drag bar, right of the
 			// sidebar. 80% + blur: the transcript ghosts through.
-			className="pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
+			className={cn(
+				"absolute inset-0 flex flex-col p-4",
+				onClose ? "pointer-events-auto z-40 bg-background/80 backdrop-blur-sm" : "bg-background",
+			)}
 			// Ranked inside the session's bounded view stack, below app modals.
 			style={{ zIndex: 100 + layer.order }}
 			role="region"
 			aria-label="The full plan"
 			onClick={(e) => {
-				if (e.target === e.currentTarget) onClose();
+				if (e.target === e.currentTarget) onClose?.();
 			}}
 		>
 			<div className="mb-2 flex items-center gap-2">
 				<span className="text-sm font-medium">The plan</span>
 				<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
-				<Hint label="Close" binding="escape" side="left">
+				<div className="ml-auto flex shrink-0 gap-1">
+					{chatId && (
+						<Hint label="Open in separate window" side="bottom">
+							<button
+								type="button"
+								onClick={popOut}
+								aria-label="Open in separate window"
+								className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<ExternalLinkIcon className="size-4" />
+							</button>
+						</Hint>
+					)}
+					{onClose && <Hint label="Close" binding="escape" side="left">
 <button
 					type="button"
 					onClick={onClose}
 					aria-label="Close"
 					data-testid="plan-popup-close"
-					className="ml-auto rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 				>
 					<XIcon className="size-4" />
 				</button>
-</Hint>
+</Hint>}
+				</div>
 			</div>
+			{popOutError && <p role="alert" className="mb-2 text-xs text-muted-foreground">Could not open the plan in a separate window.</p>}
 			<div
 				ref={viewportRef}
 				className={cn(
