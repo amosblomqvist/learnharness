@@ -3,11 +3,25 @@
 import { useSyncExternalStore } from "react";
 import {
 	FACTORY_SETTINGS, isDictationLanguage, sanitizeUserSettings,
-	type DictationLanguage, type UserSettings,
+	type DictationLanguage, type DictationSettings, type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 
-const INITIAL = { language: undefined as DictationLanguage | undefined, saving: false, error: null as string | null };
+const INITIAL = {
+	language: undefined as DictationLanguage | undefined,
+	/** The whole confirmed dictation section: the PUT is replace-whole, so
+	 *  every write carries the fields it does not change. */
+	section: {} as DictationSettings,
+	saving: false,
+	error: null as string | null,
+};
+
+/** What one recording needs to start. */
+export interface DictationRunConfig {
+	language: DictationLanguage;
+	/** "deepgram" or plugin:<pluginId>/<engineId>. */
+	engine: string;
+}
 
 /** One confirmed preference and one write in flight, shared by every surface.
  * The factory keeps transport tests isolated without a second persistence path.
@@ -41,7 +55,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				if (version !== revision) return getLanguage();
 				const language = record?.dictation?.language ?? FACTORY_SETTINGS.dictation.language;
 				needsRead = false;
-				publish({ language, error: null });
+				publish({ language, section: record?.dictation ?? {}, error: null });
 				return language;
 			} catch {
 				if (version !== revision) return getLanguage();
@@ -56,26 +70,37 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	}
 
 	function save(language: DictationLanguage): Promise<boolean> {
+		return write({ language }, "Could not save dictation language. Try again.");
+	}
+
+	/** Select the dictation engine ("deepgram" or plugin:<pluginId>/<engineId>). */
+	function saveEngine(engine: string): Promise<boolean> {
+		return write({ engine }, "Could not save the dictation engine. Try again.");
+	}
+
+	function write(patch: DictationSettings, failure: string): Promise<boolean> {
 		// A different selection must never inherit the previous write's success.
 		if (writing || snapshot.language === undefined) return Promise.resolve(false);
 		revision++;
 		reading = null;
+		const next: DictationSettings = { ...snapshot.section, ...patch };
 		writing = Promise.resolve().then(async () => {
 			try {
 				const res = await request("/api/settings/dictation", {
 					method: "PUT", headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ language }),
+					body: JSON.stringify(next),
 				});
 				if (!res.ok) throw new Error();
 				const body = await res.json() as { settings: UserSettings };
-				const confirmed = body.settings?.dictation?.language;
+				const section = sanitizeUserSettings(body.settings)?.dictation ?? {};
+				const confirmed = section.language ?? (patch.language === undefined ? FACTORY_SETTINGS.dictation.language : undefined);
 				if (!isDictationLanguage(confirmed)) throw new Error();
 				needsRead = false;
-				publish({ language: confirmed, error: null });
+				publish({ language: confirmed, section, error: null });
 				saved();
 				return true;
 			} catch {
-				publish({ error: "Could not save dictation language. Try again." });
+				publish({ error: failure });
 				return false;
 			} finally {
 				writing = null;
@@ -84,6 +109,11 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		});
 		publish({ saving: true, error: null });
 		return writing;
+	}
+
+	async function getConfig(): Promise<DictationRunConfig> {
+		const language = await getLanguage();
+		return { language, engine: snapshot.section.engine ?? FACTORY_SETTINGS.dictation.engine };
 	}
 
 	async function getLanguage(): Promise<DictationLanguage> {
@@ -96,7 +126,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	}
 
 	return {
-		load, save, getLanguage,
+		load, save, saveEngine, getLanguage, getConfig,
 		getSnapshot: () => snapshot,
 		getServerSnapshot: () => INITIAL,
 		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -128,5 +158,8 @@ function subscribe(listener: () => void) {
 
 export function useDictationLanguage() {
 	const snapshot = useSyncExternalStore(subscribe, store.getSnapshot, store.getServerSnapshot);
-	return { ...snapshot, load: store.load, save: store.save, getLanguage: store.getLanguage };
+	return {
+		...snapshot, load: store.load, save: store.save, saveEngine: store.saveEngine,
+		getLanguage: store.getLanguage, getConfig: store.getConfig,
+	};
 }

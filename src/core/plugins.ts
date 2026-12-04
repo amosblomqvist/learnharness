@@ -271,6 +271,36 @@ export interface PluginToolRenderer {
 	 * Presentation alone does not create pending learner input or run a tool. */
 	mount(container: HTMLElement, tool: PluginToolRenderProps): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
+/** One dictation recording handed to a plugin engine. The host owns the
+ * microphone, meter, shortcuts, Esc and where the final text lands. */
+export interface PluginDictationSession {
+	/** The app's dictation language code (e.g. "en", "en-US", "vi"); "multi"
+	 * means detect automatically. Map it to your service's format. */
+	readonly language: string;
+	/** Frames are 16-bit little-endian mono PCM at this rate. */
+	readonly sampleRate: 16000;
+	/** Aborted on Esc, navigation, teardown or plugin disable: stop work and
+	 * discard the speech. A result after abort is ignored. */
+	readonly signal: AbortSignal;
+}
+export interface PluginDictationRun {
+	/** One captured frame (about 128 ms). Frames captured before `start`
+	 * resolves are queued by the host and delivered in order. */
+	push(frame: Int16Array): void;
+	/** The learner stopped recording: no more frames follow. Resolve the final
+	 * text ("" when nothing was heard). A rejection's message is shown on the
+	 * dictation button and no text is inserted. */
+	finish(): Promise<string>;
+}
+/** A speech-to-text engine selectable in Settings → Providers → Dictation. */
+export interface PluginDictationEngine {
+	/** Route-safe id, unique within this plugin. */
+	id: string;
+	/** Engine name shown in the Engine picker. */
+	label: string;
+	/** Called once per recording, after the microphone is live. */
+	start(session: PluginDictationSession): PluginDictationRun | Promise<PluginDictationRun>;
+}
 /** Frontend activation scope, once per enabled plugin per window. Registrations,
  * subscriptions and UI expire with this activation; backend work is server-owned. */
 export interface PluginFrontendContext {
@@ -325,6 +355,9 @@ export interface PluginFrontendContext {
 	 * versions. Invalid/duplicate registrations throw. Returns unregister; does not
 	 * pose, process or conclude a problem by rendering it. */
 	registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
+	/** Register a dictation engine the learner can select in Settings. Invalid or
+	 * duplicate ids throw. Returns unregister; a recording in progress is aborted. */
+	registerDictationEngine(engine: PluginDictationEngine): () => void;
 	/** Invoke this plugin's named backend operation with JSON-compatible input and
 	 * resolve its result. Rejects on serialization, transport, backend or activation
 	 * failure. T is a caller annotation, not runtime validation; no caller signal or

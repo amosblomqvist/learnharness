@@ -89,6 +89,7 @@ a plugin.
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
 | Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
+| Provide a speech-to-text engine for dictation | `registerDictationEngine` below |
 | Display a controlled hierarchy | `ctx.ui.mountTree`; [tree contract](plugin-tree-contract.md) |
 | Convert an uploaded PDF/text file | Frontend `ctx.documents.toMarkdown` below |
 | Read saved learning records | Backend `ctx.learning` below |
@@ -393,6 +394,41 @@ Dictation has one recording owner per window. A competing start reports
 `Dictation is active elsewhere`. Speech goes only to the supplied `onTranscript`, not a
 hidden native composer. Focused controls own matching shortcuts; one Escape must not
 also cancel another layer's recording. `finish()` awaits delivery; `cancel()` cancels.
+
+### Dictation engines
+
+`registerDictationEngine({ id, label, start })` adds a speech-to-text engine the learner
+can choose in **Settings → Providers → Dictation → Engine** (saved as
+`plugin:<pluginId>/<engineId>`). The host keeps the microphone, meter, shortcuts, Escape,
+finish-before-send and where the text lands, for native and `mountDictation` recorders
+alike. The engine only turns audio into text:
+
+```js
+ctx.registerDictationEngine({
+  id: "my-stt", label: "My STT",
+  start({ language, sampleRate, signal }) {   // once per recording, after capture is live
+    const frames = [];
+    return {
+      push(frame) { frames.push(frame); },    // Int16Array, 16 kHz mono PCM, about 128 ms
+      async finish() { return transcribe(frames, language, signal); }, // final text
+    };
+  },
+});
+```
+
+- `language` is the app's code (`en`, `en-US`, `vi`, ...); `multi` means detect
+  automatically. Map it to your service's format.
+- `start` may be async (for example, opening a socket); frames captured meanwhile are
+  queued and delivered in order. Stream them live or collect them for one upload.
+- `signal` aborts on Escape, navigation, unregister or plugin disable: stop work and
+  discard the speech. A result after abort is ignored.
+- A throw from `start`/`push` or a rejected `finish()` shows the message on the
+  dictation button and inserts nothing. `finish()` resolving `""` means nothing was heard.
+- A selected engine whose plugin is not loaded refuses with
+  `Dictation engine unavailable`; the host never falls back to another engine.
+- Configure servers, models and keys in your own `registerSettings` page. Call remote
+  services through your backend (`ctx.call`, JSON: encode audio as base64) to keep keys
+  server-side, or run a model in the browser.
 
 **Buttons.** `icon` is trusted SVG markup, not a sanitizer/DOM/custom-renderer slot.
 It precedes the required label. `iconOnly: true` hides text and uses `label` as the

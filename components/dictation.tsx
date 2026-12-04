@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
-import { deepgramListenUrl, type DictationLanguage } from "@/src/core";
+import { BUILTIN_DICTATION_ENGINE, deepgramListenUrl, parseDictationEngine, type DictationLanguage, type PluginDictationRun } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
+import { usePlugins } from "@/components/plugins";
+import type { DictationEngineRegistration } from "@/components/plugin-manager";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 export { isDictationActive } from "@/components/dictation-state";
@@ -111,6 +113,35 @@ export const DEEPGRAM_KEY_ID = "DEEPGRAM_API_KEY";
  * it and deep-links Settings → Keys → the Deepgram row. */
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
 export const DICTATION_ACTIVE_ELSEWHERE = "Dictation is active elsewhere";
+/** The selected plugin engine is not registered (plugin disabled, removed or
+ *  failed to load). Never falls back to another engine; the click opens Settings. */
+export const DICTATION_ENGINE_UNAVAILABLE_PREFIX = "Dictation engine unavailable";
+export function dictationEngineUnavailable(name: string): string {
+	return `${DICTATION_ENGINE_UNAVAILABLE_PREFIX}: ${name}`;
+}
+
+/*
+ * Plugin engines (ctx.registerDictationEngine): the same capture graph, meter,
+ * shortcuts and deferred transcript, but no token and no socket. Frames go to
+ * the engine's run (queued until its async start resolves); stop() asks the
+ * run to finish and buffers its text. cancel (Esc), navigation and plugin
+ * disable abort the run's signal and ignore any late result.
+ */
+type PluginRunState = {
+	registration: DictationEngineRegistration;
+	/** The engine's run signal: aborted only when the speech is abandoned. */
+	controller: AbortController;
+	/** Host-side listeners for this run, always released at teardown. */
+	detach: AbortController;
+	run: PluginDictationRun | null;
+	queue: Int16Array[];
+	/** engine.start() has been called. */
+	started: boolean;
+	/** Stop was requested; no more frames are delivered. */
+	finishing: boolean;
+	/** finish() delivered its text: teardown must not abort the run. */
+	settled: boolean;
+};
 
 // Mounted controllers do not claim capture. Only start() acquires the single
 // window-wide owner, synchronously, before settings/mic/token awaits.
@@ -345,7 +376,13 @@ export function useDictation({ append, destination = "primary", disabled = false
 }): Dictation {
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
-	const { getLanguage } = useDictationLanguage();
+	const { getConfig, section: dictationSection } = useDictationLanguage();
+	/** Latest registered plugin engines, read at start (not a stale render value). */
+	const { snapshot: pluginSnapshot } = usePlugins();
+	const enginesRef = useRef<readonly DictationEngineRegistration[]>([]);
+	enginesRef.current = pluginSnapshot.dictationEngines ?? [];
+	const selectedEngine = dictationSection.engine ?? BUILTIN_DICTATION_ENGINE;
+	const selectedEngineAvailable = selectedEngine === BUILTIN_DICTATION_ENGINE || enginesRef.current.some((item) => item.key === selectedEngine);
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
 	const setPhase = useCallback((next: DictationPhase) => {
@@ -357,6 +394,16 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const disabledRef = useRef(disabled);
 	disabledRef.current = disabled;
 	const [error, setError] = useState<string | null>(null);
+	// A setup error clears once it no longer applies: the Deepgram-key line when
+	// another engine is selected, the unavailable line when the selected engine
+	// is available again (plugin re-enabled, or another engine chosen).
+	useEffect(() => {
+		setError((current) => {
+			if (current === DICTATION_KEYLESS && selectedEngine !== BUILTIN_DICTATION_ENGINE) return null;
+			if (current?.startsWith(DICTATION_ENGINE_UNAVAILABLE_PREFIX) && selectedEngineAvailable) return null;
+			return current;
+		});
+	}, [selectedEngine, selectedEngineAvailable]);
 	/** Latest RMS from the worklet — the meter samples this (dictate pattern). */
 	const levelRef = useRef(0);
 	/** Fresh fallback for the next start; a live run retains its own target. */
@@ -394,6 +441,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const waitersRef = useRef<Array<{ resolve: () => void; reject: (error: unknown) => void }>>([]);
 	const appendFailureRef = useRef<{ error: unknown } | null>(null);
 	const appendPendingRef = useRef(false);
+	/** This run's plugin engine, if any (null = built-in Deepgram). */
+	const pluginRunRef = useRef<PluginRunState | null>(null);
 
 	/** Flush into this run's fixed destination. Called exactly once at cleanup; the
 	 *  buffer clears itself so double-cleanup is a no-op. */
@@ -424,6 +473,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 			safetyRef.current = null;
 		}
 		pendingRef.current = [];
+		// A plugin run that has not delivered its text is abandoned: abort tells
+		// the engine to discard the speech; a late finish() result is ignored.
+		const pluginRun = pluginRunRef.current;
+		pluginRunRef.current = null;
+		pluginRun?.detach.abort();
+		if (pluginRun && !pluginRun.settled) pluginRun.controller.abort();
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
 		streamRef.current = null;
 		sourceRef.current?.disconnect();
@@ -455,7 +510,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				if (failed) waiter.reject(failed.error);
 				else waiter.resolve();
 			}
-			if (warmNext) warmTokens.refresh();
+			if (warmNext && !pluginRun) warmTokens.refresh();
 		};
 		if (appended && typeof (appended as PromiseLike<unknown>).then === "function") {
 			appendPendingRef.current = true;
@@ -530,6 +585,82 @@ export function useDictation({ append, destination = "primary", disabled = false
 		[cleanup, setPhase],
 	);
 
+	/** A plugin engine failed: show its message (bounded), report it to the
+	 *  plugin's diagnostics, and end the run without inserting text. */
+	const failPluginRun = useCallback((gen: number, state: PluginRunState, error: unknown) => {
+		if (gen !== genRef.current || pluginRunRef.current !== state) return;
+		const detail = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+		setError(`${state.registration.engine.label}: ${(detail || "dictation failed").slice(0, 200)}`);
+		state.registration.report(error);
+		bufferRef.current = [];
+		cleanup();
+	}, [cleanup]);
+
+	const deliverFrame = useCallback((state: PluginRunState, frame: Int16Array) => {
+		try {
+			state.run!.push(frame);
+		} catch (error) {
+			failPluginRun(genRef.current, state, error);
+		}
+	}, [failPluginRun]);
+
+	/** Ask the engine for the final text, then flush it like a Deepgram final. */
+	const finishPluginRun = useCallback(async (gen: number, state: PluginRunState) => {
+		let text: unknown;
+		try {
+			text = await state.run!.finish();
+		} catch (error) {
+			failPluginRun(gen, state, error);
+			return;
+		}
+		if (gen !== genRef.current || pluginRunRef.current !== state) return; // canceled meanwhile
+		if (typeof text !== "string") {
+			failPluginRun(gen, state, new Error("the engine returned no text"));
+			return;
+		}
+		state.settled = true;
+		const trimmed = text.trim();
+		if (trimmed) bufferRef.current.push(trimmed);
+		cleanup();
+	}, [cleanup, failPluginRun]);
+
+	/** Start the selected engine's run once capture is live; queued frames
+	 *  follow in order. Unregister/disable mid-run discards the speech. */
+	const startPluginRun = useCallback(async (gen: number, language: DictationLanguage) => {
+		const state = pluginRunRef.current;
+		if (!state || gen !== genRef.current) return;
+		state.started = true;
+		const { registration, controller, detach } = state;
+		registration.signal.addEventListener("abort", () => {
+			if (gen !== genRef.current || pluginRunRef.current !== state) return;
+			setError(dictationEngineUnavailable(registration.engine.label));
+			bufferRef.current = [];
+			cleanup();
+		}, { once: true, signal: detach.signal });
+		let run: PluginDictationRun;
+		try {
+			run = await registration.engine.start({
+				language, sampleRate: 16000, signal: AbortSignal.any([controller.signal, registration.signal]),
+			});
+			if (!run || typeof run.push !== "function" || typeof run.finish !== "function") {
+				throw new Error("start() must return { push, finish }");
+			}
+		} catch (error) {
+			failPluginRun(gen, state, error);
+			return;
+		}
+		if (gen !== genRef.current || pluginRunRef.current !== state) return; // canceled while starting
+		state.run = run;
+		const queued = state.queue;
+		state.queue = [];
+		for (const frame of queued) {
+			deliverFrame(state, frame);
+			if (pluginRunRef.current !== state) return;
+		}
+		// A stop requested while the engine was starting finishes now.
+		if (state.finishing) void finishPluginRun(gen, state);
+	}, [cleanup, deliverFrame, failPluginRun, finishPluginRun]);
+
 	const start = useCallback(async (destination?: DictationDestination) => {
 		if (disabledRef.current || phaseRef.current !== "idle") return;
 		if (recordingOwner !== null && recordingOwner !== owner) {
@@ -550,23 +681,38 @@ export function useDictation({ append, destination = "primary", disabled = false
 		pendingRef.current = []; // fresh run, fresh queue (mitigation A)
 		const gen = ++genRef.current;
 		let language: DictationLanguage;
+		let engine: DictationEngineRegistration | null = null;
+		let pluginSelected = false;
 		try {
-			language = await getLanguage();
+			const config = await getConfig();
+			language = config.language;
+			const selection = parseDictationEngine(config.engine);
+			if (selection?.kind === "plugin") {
+				pluginSelected = true;
+				engine = enginesRef.current.find((item) => item.key === config.engine && item.isCurrent()) ?? null;
+				if (!engine) throw new Error(dictationEngineUnavailable(selection.engineId));
+			}
 		} catch (e) {
 			if (gen !== genRef.current) return;
 			setError(e instanceof Error ? e.message : "Dictation language unavailable");
-			cleanup();
+			cleanup(!pluginSelected); // a plugin selection needs no Deepgram token warmed
 			return;
 		}
 		if (gen !== genRef.current) return;
+		if (engine) {
+			pluginRunRef.current = {
+				registration: engine, controller: new AbortController(), detach: new AbortController(),
+				run: null, queue: [], started: false, finishing: false, settled: false,
+			};
+		}
 
 		// Mitigation D: the warm token (pre-minted at mount / after the last
 		// run) resolves ~instantly; a cold/keyless mint surfaces below. The
 		// mic is the long pole (macOS HAL + APM init) and gates everything —
 		// the token runs concurrently with it. 127.0.0.1 is a secure
 		// context, so getUserMedia works without TLS; macOS TCC prompts on
-		// first use.
-		const tokenPromise = warmTokens.mint();
+		// first use. Plugin engines need no token.
+		const tokenPromise = engine ? Promise.resolve("") : warmTokens.mint();
 		tokenPromise.catch(() => {}); // surfaced below; no unhandled rejection
 		const micPromise = navigator.mediaDevices.getUserMedia({
 			audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -594,6 +740,17 @@ export function useDictation({ append, destination = "primary", disabled = false
 				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer };
 				if (msg.type === "level") {
 					levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
+				} else if (msg.type === "audio" && engine) {
+					// The worklet posts an Int16Array (named `buffer`). Queue until
+					// the engine's run exists, capped like the socket queue.
+					const state = pluginRunRef.current;
+					const frame = msg.buffer as unknown as Int16Array;
+					if (!state || state.finishing) return;
+					if (state.run) deliverFrame(state, frame);
+					else {
+						state.queue.push(frame);
+						if (state.queue.length > 256) state.queue.shift();
+					}
 				} else if (msg.type === "audio") {
 					const ws = wsRef.current;
 					if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg.buffer!);
@@ -624,6 +781,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 			return;
 		}
 		if (gen !== genRef.current) return;
+		if (engine) {
+			// No socket: capture is live, so the run is recording.
+			setPhase("recording");
+			void startPluginRun(gen, language);
+			return;
+		}
 		let token: string;
 		try {
 			token = await tokenPromise;
@@ -637,7 +800,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		// Mitigation B: the handshake fires the moment the graph is live,
 		// overlapping any remaining token wait — mic-gated, never before it.
 		openSocket(gen, token, language);
-	}, [openSocket, cleanup, getLanguage, owner, primary, setPhase]);
+	}, [openSocket, cleanup, getConfig, owner, primary, setPhase, startPluginRun, deliverFrame]);
 
 	const stop = useCallback(() => {
 		const gen = genRef.current;
@@ -652,6 +815,15 @@ export function useDictation({ append, destination = "primary", disabled = false
 		sourceRef.current = null;
 		workletRef.current?.disconnect();
 		workletRef.current = null;
+
+		const pluginRun = pluginRunRef.current;
+		if (pluginRun) {
+			pluginRun.finishing = true;
+			if (!pluginRun.started) cleanup(); // stopped before capture went live: nothing heard
+			else if (pluginRun.run) void finishPluginRun(gen, pluginRun);
+			// else: startPluginRun finishes as soon as the engine's run exists
+			return;
+		}
 
 		const ws = wsRef.current;
 		if (ws && ws.readyState === WebSocket.OPEN) {
@@ -669,7 +841,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		} else {
 			cleanup();
 		}
-	}, [cleanup, setPhase]);
+	}, [cleanup, setPhase, finishPluginRun]);
 
 	const cancel = useCallback(() => {
 		if (phaseRef.current === "idle") return;
@@ -764,6 +936,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 	 *  the error — the surface is clean when the user returns. Any other
 	 *  error keeps the old behavior (click = retry, which clears). */
 	const keyless = error === DICTATION_KEYLESS;
+	const engineUnavailable = !!error?.startsWith(DICTATION_ENGINE_UNAVAILABLE_PREFIX);
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
 	/** Adaptive cell count (owner round 2): derived from the meter's
 	 *  measured width — narrow rows show fewer bars instead of
@@ -819,6 +992,9 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 						if (keyless) {
 							clearError();
 							openSettings("keys", DEEPGRAM_KEY_ID);
+						} else if (engineUnavailable) {
+							clearError();
+							openSettings("keys");
 						} else {
 							toggle();
 						}
