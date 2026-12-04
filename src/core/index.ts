@@ -4,7 +4,7 @@
  * no node builtins, no fs, no network.
  *
  * Server-side surfaces (chat streaming, store reads) live behind
- * src/server's barrel instead — the import law (eslint.config.mjs):
+ * src/server's barrel instead — the import law (oxlint.config.ts):
  *
  *   components/**  →  "@/src/core"        (this barrel, ONLY)
  *   app/**         →  "@/src/core" + "@/src/server"
