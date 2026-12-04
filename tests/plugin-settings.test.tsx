@@ -42,7 +42,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	const readmeReads: string[] = [];
 	let finishFirstReadme!: (response: Response) => void;
 	const firstReadme = new Promise<Response>(resolve => { finishFirstReadme = resolve; });
-	const readmeResponse = (markdown: string | null) => Response.json({ repository: listing.repository, commit: "b".repeat(40), path: markdown === null ? null : "docs/README.md", markdown });
+	const readmeResponse = (markdown: string | null) => Response.json({ repository: listing.repository, commit: "b".repeat(40), path: markdown === null ? null : "docs/README.md", markdown, ...(markdown === null ? {} : { images: ["docs/screenshot.png"] }) });
 	let replyToInstall!: (response: Response) => void;
 	const pendingInstall = new Promise<Response>(resolve => { replyToInstall = resolve; });
 	Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
@@ -173,7 +173,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const readme = `${detail} [data-testid="community-plugin-readme"]`;
 		assert.match(document.querySelector(readme)!.textContent!, /Fixture README/);
 		assert.equal(document.querySelector(`${readme} a`)?.getAttribute("href"), `https://github.com/${listing.repository}/blob/${"b".repeat(40)}/docs/guide.md`);
-		assert.equal(document.querySelector(`${readme} img`)?.getAttribute("src"), `/api/plugin-catalog/synthetic/image?${new URLSearchParams({ sha256: offer.release!.sha256, path: "docs/screenshot.png" })}`);
+		assert.equal(document.querySelector(`${readme} img`)?.getAttribute("src"), `/api/plugin-catalog/synthetic/image?${new URLSearchParams({ sha256: offer.release!.sha256, repository: listing.repository, commit: "b".repeat(40), readmePath: "docs/README.md", path: "docs/screenshot.png" })}`);
 		assert.equal(document.querySelectorAll(`${readme} img`).length, 1);
 		assert.ok(document.querySelector(readme)?.textContent?.includes("External image"));
 		await act(async () => { finishFirstReadme(readmeResponse("Obsolete response")); });

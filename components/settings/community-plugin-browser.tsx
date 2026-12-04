@@ -170,11 +170,11 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onU
 				<a className={pluginLinkClass} href={COMMUNITY_SECURITY_URL} target="_blank" rel="noreferrer">Report security issue</a>
 			</div>
 		</header>
-		{release && <PluginReadme key={`${listing.id}/${listing.repository}/${release.sha256}/${release.readme?.commit ?? "snapshot"}/${release.readme?.path ?? ""}`} id={listing.id} sha256={release.sha256} pinnedGithub={!!release.readme} />}
+		{release && <PluginReadme key={`${listing.id}/${listing.repository}/${release.sha256}/${release.readme?.commit ?? "snapshot"}/${release.readme?.path ?? ""}`} id={listing.id} sha256={release.sha256} />}
 	</>;
 }
 
-function PluginReadme({ id, sha256, pinnedGithub }: { id: string; sha256: string; pinnedGithub: boolean }) {
+function PluginReadme({ id, sha256 }: { id: string; sha256: string }) {
 	const [snapshot, setSnapshot] = useState<CommunityReadme | null>(null);
 	const [problem, setProblem] = useState<string | null>(null);
 	const [attempt, retry] = useState(0);
@@ -192,11 +192,11 @@ function PluginReadme({ id, sha256, pinnedGithub }: { id: string; sha256: string
 	if (snapshot.markdown === null) return <p className="text-sm text-muted-foreground">No README snapshot available. See the plugin source.</p>;
 	const source = { commit: snapshot.commit, path: snapshot.path };
 	const baseHref = communityReadmeBase(snapshot.repository, source);
+	const pinnedGithub = snapshot.images !== undefined;
 	return <div data-testid="community-plugin-readme" className="min-w-0 break-words space-y-4">
 		<CatalogReadmeMarkdown markdown={snapshot.markdown} baseHref={baseHref} imageHref={value => {
-			if (!pinnedGithub) return;
 			const path = communityReadmeImagePath(snapshot.repository, source, value);
-			if (path) return `/api/plugin-catalog/${encodeURIComponent(id)}/image?${new URLSearchParams({ sha256, path })}`;
+			if (path && snapshot.images?.includes(path)) return `/api/plugin-catalog/${encodeURIComponent(id)}/image?${new URLSearchParams({ sha256, repository: snapshot.repository, commit: source.commit, readmePath: source.path, path })}`;
 		}} />
 		<p className="text-xs text-muted-foreground"><a className={pluginLinkClass} href={baseHref} target="_blank" rel="noreferrer">README source</a>{!pinnedGithub && <> · <a className={pluginLinkClass} href="https://learnharness.ai/community-plugins/README-LICENSES.txt" target="_blank" rel="noreferrer">README licenses</a></>}</p>
 	</div>;

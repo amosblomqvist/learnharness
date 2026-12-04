@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
 import { COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, communityReadmeAsset, communityReadmeImagePath, communityRepositoryFile, communityListingReport, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme, type CommunityRelease } from "../src/core/community-catalog.ts";
 import { createCommunityPluginCatalog } from "../src/server/community-plugin-catalog.ts";
+import { communityReadmeReferences } from "../src/server/community-readme-references.ts";
 import { createPluginHost, type PluginHostDependencies } from "../src/server/plugin-host.ts";
 import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
@@ -62,7 +63,7 @@ function fixture(t: TestContext) {
 	let bytes: Buffer = build();
 	let current: CommunityRelease = release(bytes), delisted = false;
 	let assetResponse: Response | undefined, readmeResponse: Response | undefined, imageResponse: Response | undefined;
-	const snapshot = { repository: repo, commit: "a".repeat(40), path: "README.md", markdown: "# Fixture README" };
+	const snapshot = { repository: repo, commit: "a".repeat(40), path: "README.md", markdown: "# Fixture README\n\n![Screenshot](screenshot.png)" };
 	const fetched: string[] = [];
 	const catalog = createCommunityPluginCatalog({ appVersion: deps.appVersion, coreIds: ["official"], getHost: async () => { await host.initialize(); return host; }, fetch: async (input, options) => {
 		const url = String(input); fetched.push(url);
@@ -85,8 +86,8 @@ function fixture(t: TestContext) {
 		setResponse(response?: Response) { assetResponse = response; }, delist() { delisted = true; },
 		readme(sha256 = current.sha256, pluginId = id) { return catalog.readme(pluginId, new Request(`${request().url}/${pluginId}?sha256=${sha256}`)); },
 		setReadme(response?: Response) { readmeResponse = response; }, snapshot,
-		pinReadme() { current = { ...current, readme: { commit: snapshot.commit, path: "docs/README.md" } }; },
-		readmeImage(path = "docs/screenshot.png", sha256 = current.sha256) { return catalog.readmeImage(id, new Request(`${request().url}/${id}/image?${new URLSearchParams({ path, sha256 })}`)); },
+		pinReadme(commit = snapshot.commit, path = "docs/README.md") { current = { ...current, readme: { commit, path } }; },
+		readmeImage(path = "docs/screenshot.png", sha256 = current.sha256, source = { repository: repo, commit: current.readme?.commit ?? snapshot.commit, readmePath: current.readme?.path ?? "docs/README.md" }) { return catalog.readmeImage(id, new Request(`${request().url}/${id}/image?${new URLSearchParams({ path, sha256, ...source })}`)); },
 		setImage(response?: Response) { imageResponse = response; },
 	};
 }
@@ -151,7 +152,7 @@ test("pinned README and repository images are fetched on demand, with bounded te
 	f.pinReadme();
 	const { body } = await f.browse();
 	assert.deepEqual(body.offers[0].release.readme, { commit: f.snapshot.commit, path: "docs/README.md" });
-	assert.deepEqual(await (await f.readme()).json(), { ...f.snapshot, path: "docs/README.md" });
+	assert.deepEqual(await (await f.readme()).json(), { ...f.snapshot, path: "docs/README.md", images: ["docs/screenshot.png"] });
 	assert.equal(f.fetched.at(-1), communityRepositoryFile(repo, f.snapshot.commit, "docs/README.md"));
 	const image = await f.readmeImage();
 	assert.equal(image.status, 200);
@@ -163,6 +164,9 @@ test("pinned README and repository images are fetched on demand, with bounded te
 	assert.equal((await f.readmeImage("README.md")).status, 400);
 	assert.equal(f.fetched.length, before);
 	assert.equal((await f.readmeImage(undefined, "f".repeat(64))).status, 409);
+	const n = f.fetched.length;
+	assert.equal((await f.readmeImage("docs/unreferenced.png")).status, 404);
+	assert.deepEqual(f.fetched.slice(n), [COMMUNITY_FEED_URL], "unreferenced files aren't downloaded");
 	f.setReadme(new Response("x".repeat(COMMUNITY_README_MARKDOWN_LIMIT + 1)));
 	assert.equal((await f.readme()).status, 503);
 	f.setReadme(new Response(Uint8Array.of(255)));
@@ -175,6 +179,34 @@ test("pinned README and repository images are fetched on demand, with bounded te
 	assert.equal(f.fetched.at(-1), communityRepositoryFile(repo, f.snapshot.commit, "docs/screenshot.png"));
 	assert.equal((await f.install()).status, 200, "documentation failures never block package installation");
 	f.delist(); assert.equal((await f.readmeImage()).status, 409);
+});
+
+test("image authority is bound to the displayed README across metadata-only feed changes", async t => {
+	const f = fixture(t);
+	await f.host.setCommunityEnabled(true);
+	f.pinReadme();
+	const displayed = await (await f.readme()).json();
+	const identity = { repository: displayed.repository, commit: displayed.commit, readmePath: displayed.path };
+	assert.equal((await f.readmeImage(undefined, undefined, identity)).status, 200);
+	f.pinReadme("b".repeat(40)); // Same release ZIP, corrected documentation pin.
+	const before = f.fetched.length;
+	assert.equal((await f.readmeImage(undefined, undefined, identity)).status, 409);
+	assert.deepEqual(f.fetched.slice(before), [COMMUNITY_FEED_URL], "stale documentation cannot fetch an image from the replacement pin");
+	assert.equal((await f.readme()).status, 200);
+	assert.equal((await f.readmeImage()).status, 200);
+});
+
+test("referenced-image authority ignores source examples and limits distinct paths", async t => {
+	const source = { commit: "a".repeat(40), path: "docs/README.md" };
+	const markdown = ["![First][ref]", "[ref]: screenshot.png", '<p><img src="second.png" /></p>', "`![Example](example.png)`", "```md\n![Example](example2.png)\n```", "<!-- <img src=\"comment.png\"> -->", "![External](https://example.org/image.png)", ...Array.from({ length: 14 }, (_, i) => `![Shot ${i}](shot-${i}.png)`)].join("\n\n");
+	const paths = communityReadmeReferences(repo, source, markdown);
+	assert.deepEqual(paths, ["docs/screenshot.png", "docs/second.png", ...Array.from({ length: 10 }, (_, i) => `docs/shot-${i}.png`)]);
+	const f = fixture(t); await f.host.setCommunityEnabled(true); f.pinReadme();
+	f.setReadme(new Response(markdown));
+	assert.deepEqual((await (await f.readme()).json()).images, paths);
+	const before = f.fetched.length;
+	assert.equal((await f.readmeImage("docs/shot-10.png")).status, 404);
+	assert.deepEqual(f.fetched.slice(before), [COMMUNITY_FEED_URL], "thirteenth distinct path is not downloaded");
 });
 
 test("global off migrates only execution; explicit opt-in resumes previously enabled community and leaves Core alone", async t => {

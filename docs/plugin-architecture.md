@@ -120,7 +120,11 @@ file. Opening details fetches that exact file on demand via the app server from
 pinned GitHub document. The catalog-only Markdown profile supports common sanitized
 GitHub HTML and static PNG/JPEG images; scripts, custom styles, frames, active embeds,
 plugin renderers and external image hosts are excluded. Image references resolve only
-within the selected repository and commit, with at most 12 distinct images per document.
+within the selected repository and commit. The server extracts at most 12 distinct
+referenced image paths from the pinned README; the sanitized renderer intersects its
+image references with that set. Image requests must match the displayed document's
+repository, commit and README path as well as the current release checksum, so a
+metadata-only feed update cannot mix screenshots from different commits.
 Each image is fetched lazily through the server, capped at 1 MiB, 4096 pixels per axis
 and 8 million pixels, with a fixed raster MIME type. Unsupported or failed images show
 alt text rather than fetching the original URL. Session and startup rendering are unchanged.

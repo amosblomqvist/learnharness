@@ -30,7 +30,7 @@ export interface CommunityListing {
 }
 export interface CommunityFeed { schemaVersion: 1; plugins: CommunityListing[] }
 export type CommunityOffer = { listing: CommunityListing; release: CommunityRelease | null; action: "Install" | "Update" | null; uninstallable: boolean };
-export type CommunityReadme = { repository: string; commit: string; path: string; markdown: string } | { repository: string; commit: string; path: null; markdown: null };
+export type CommunityReadme = { repository: string; commit: string; path: string; markdown: string; images?: string[] } | { repository: string; commit: string; path: null; markdown: null };
 
 const versionPattern = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;
 const text = (value: unknown, limit: number): value is string => typeof value === "string" && !!value.trim() && value.length <= limit;
