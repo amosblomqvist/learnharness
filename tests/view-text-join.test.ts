@@ -34,13 +34,18 @@ describe("projectView joins adjacent text blocks", () => {
 	});
 
 	it("a tool call or a send_to_user call between two text blocks keeps them apart", () => {
-		const message = teacher("m1", [
+		const tool = teacher("m1", [text("Before."), { type: "toolCall", id: "c1", name: "read", arguments: {} }, text("After.")]);
+		assert.deepEqual(kinds(tool), [["text", "Before."], ["tool-read", undefined], ["text", "After."]]);
+		assert.deepEqual(partsOf(tool).filter((part) => part.type === "text").map((part) => part.id), ["m1-t0", "m1-t1"]);
+		// Text after a delivered send_to_user (before the learner speaks) is a
+		// recap: it folds into thinking instead of joining or showing as prose.
+		const sent = teacher("m1", [
 			text("Before."),
 			{ type: "toolCall", id: "c1", name: "send_to_user", arguments: { message: "Aside." } },
 			text("After."),
 		]);
-		assert.deepEqual(kinds(message), [["text", "Before."], ["text", "Aside."], ["text", "After."]]);
-		assert.deepEqual(partsOf(message).map((part) => part.id), ["m1-t0", "m1-t1", "m1-t2"]);
+		assert.deepEqual(kinds(sent), [["reasoning", "After."], ["text", "Before."], ["text", "Aside."]]);
+		assert.deepEqual(partsOf(sent).filter((part) => part.type === "text").map((part) => part.id), ["m1-t0", "m1-t1"]);
 	});
 
 	it("thinking between text blocks WITHOUT a recorded seam keeps them apart (ordinary interleaved thinking)", () => {
@@ -118,8 +123,9 @@ describe("everything keyed on text part ids keeps working", () => {
 	});
 
 	it("later parts renumber densely, so ids stay <message>-t<n>", () => {
-		const message = teacher("m1", [text("a"), text("b"), { type: "toolCall", id: "c1", name: "send_to_user", arguments: { message: "c" } }, text("d"), text("e")]);
-		assert.deepEqual(partsOf(message).map((part) => [part.id, part.text]), [["m1-t0", "ab"], ["m1-t1", "c"], ["m1-t2", "de"]]);
+		// An ordinary tool call between the runs (text after a send_to_user would be a recap, folded into thinking).
+		const message = teacher("m1", [text("a"), text("b"), { type: "toolCall", id: "c1", name: "read", arguments: {} }, text("d"), text("e")]);
+		assert.deepEqual(partsOf(message).filter((part) => part.type === "text").map((part) => [part.id, part.text]), [["m1-t0", "ab"], ["m1-t1", "de"]]);
 	});
 
 	it("coverage reads the stored blocks: fingerprints and prose blocks do not change with the seam or the join", () => {

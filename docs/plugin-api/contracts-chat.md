@@ -199,11 +199,12 @@ export interface ChatRecord {
     projectInstructions?: ProjectInstructionsSnapshot;
     sideChats?: SideChatThread[];
     questionAssists?: QuestionAssistEntry[];
+    questionAttachments?: QuestionAttachmentRecords;
     version?: number;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ChatTitleSource](contracts-chat.md#chattitlesource), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [ProjectInstructionsSnapshot](contracts-projects.md#projectinstructionssnapshot), [QuestionAssistEntry](contracts-chat.md#questionassistentry), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ChatTitleSource](contracts-chat.md#chattitlesource), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [ProjectInstructionsSnapshot](contracts-projects.md#projectinstructionssnapshot), [QuestionAssistEntry](contracts-chat.md#questionassistentry), [QuestionAttachmentRecords](question-attachments.md#questionattachmentrecords), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -224,6 +225,7 @@ export interface ChatRecord {
 - [projectInstructions](#chatrecord-projectinstructions)
 - [sideChats](#chatrecord-sidechats)
 - [questionAssists](#chatrecord-questionassists)
+- [questionAttachments](#chatrecord-questionattachments)
 - [version](#chatrecord-version)
 
 ### ChatRecord id
@@ -367,6 +369,15 @@ travel to the teacher with the learner's answer.
 questionAssists?: QuestionAssistEntry[];
 ```
 
+### ChatRecord questionAttachments
+
+Question attachments the server resolved (image/pdf snapshots and
+background crop state), by question toolCallId.
+
+```ts
+questionAttachments?: QuestionAttachmentRecords;
+```
+
 ### ChatRecord version
 
 Schema version. Absence denotes version 1; writes stamp the current
@@ -394,6 +405,7 @@ export interface ChatSettings {
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
+    fastMode?: boolean;
 }
 ```
 
@@ -403,6 +415,7 @@ export interface ChatSettings {
 - [model.provider](#chatsettings-modelprovider)
 - [model.id](#chatsettings-modelid)
 - [thinkingLevel](#chatsettings-thinkinglevel)
+- [fastMode](#chatsettings-fastmode)
 
 ### ChatSettings model
 
@@ -434,6 +447,15 @@ pi thinking level — must be in the chosen model's supported list
 
 ```ts
 thinkingLevel?: ThinkingLevel;
+```
+
+### ChatSettings fastMode
+
+Claude Code fast mode (`--fast-mode on`). Stored as picked; it only
+takes effect on models whose catalog entry has fastMode: true.
+
+```ts
+fastMode?: boolean;
 ```
 
 ## ChatSummary

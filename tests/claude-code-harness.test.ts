@@ -108,6 +108,8 @@ function createFakeRun(t: TestContext, scenarios: string[][]): FakeRun {
 
 function createClaudeCodeChat(t: TestContext): string {
 	const chat = chatStore.createChat("Claude Code: question answered later");
+	// Saved by an older build under the CLI alias; it reads as anthropic/claude-sonnet-5-5,
+	// which Claude Code serves while it is enabled and no Anthropic key is set.
 	chatStore.saveSettings(chat.id, { model: { provider: "claude-code", id: "sonnet" } });
 	t.after(() => unlinkSync(join(PATHS.chats, `${chat.id}.json`)));
 
@@ -115,7 +117,7 @@ function createClaudeCodeChat(t: TestContext): string {
 }
 
 function createAgentFactory(fakeRun: FakeRun): Parameters<typeof handleChatRequest>[1] {
-	const model = CLAUDE_CODE_MODELS.find((candidate) => candidate.id === "sonnet");
+	const model = CLAUDE_CODE_MODELS.find((candidate) => candidate.id === "claude-sonnet-5-5");
 	assert.ok(model);
 
 	const engine: PiEngine = { model, streamFn: createClaudeCodeStreamFunction(fakeRun.runClaude) };
@@ -173,10 +175,10 @@ test("disabled opt-in refuses a saved CLI chat before write-ahead, liveness, or 
 	const response = await handleChatRequest(new Request("http://test/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ chatId, input: { type: "text", text: "must not start" } }) }), () => assert.fail("disabled work must not build an agent"));
 	assert.equal(response.status, 503);
-	assert.match((await response.json()).error, /Enable and set it up in Settings/);
+	assert.equal((await response.json()).error, "No Anthropic key is set — add one in Settings → Keys, or set up Claude Code in Settings → Providers");
 	assert.equal(isTurnRunning(chatId), false); assert.equal(fakeRun.children.length, 0);
 	assert.deepEqual(chatStore.getChat(chatId)!.messages, before);
-	assert.deepEqual(chatStore.getChat(chatId)!.settings?.model, { provider: "claude-code", id: "sonnet" });
+	assert.deepEqual(chatStore.getChat(chatId)!.settings?.model, { provider: "anthropic", id: "claude-sonnet-5-5" });
 });
 
 test("switching off blocks future requests but does not interrupt an already admitted CLI turn", async (t) => {

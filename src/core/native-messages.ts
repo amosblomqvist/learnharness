@@ -237,6 +237,8 @@ export function recapTextBlocks(
 	let delivered = false;
 	for (const message of messages) {
 		if (message.role === "assistant") {
+			// Legacy records store plain-string content: no blocks, no send_to_user.
+			if (!Array.isArray(message.content)) continue;
 			const generationFailed = message.stopReason === "error" || message.stopReason === "aborted";
 			for (const [index, block] of message.content.entries()) {
 				if (block.type === "toolCall") {

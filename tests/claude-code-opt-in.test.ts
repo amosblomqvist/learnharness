@@ -57,14 +57,18 @@ test("default off even with an installed binary; section writes toggle availabil
 	writeSettings({ version: 1, models, graph: { enabled: false }, futureSection: { keep: 1 } });
 	assert.equal(claudeCodeEnabled(), false); assert.equal(claudeCodeAvailable(), false);
 	assert.equal(providerKeyPresent("claude-code"), false);
-	assert(!modelCatalog().models.some((m) => m.provider === "claude-code"));
+	// Claude Code is a route for the Anthropic models (no API key here), never a second list.
+	const viaCli = () => modelCatalog().models.filter((m) => m.provider === "claude-code" || m.route === "claude-code");
+	assert.deepEqual(viaCli(), []);
 	assert.equal((await save({ enabled: true })).status, 200);
 	assert.equal(claudeCodeEnabled(), true); assert.equal(claudeCodeAvailable(), true);
-	assert.equal(modelCatalog().models.filter((m) => m.provider === "claude-code").length, 4);
+	assert.equal(viaCli().length, CLAUDE_CODE_MODELS.length);
+	assert(viaCli().every((m) => m.provider === "anthropic" && m.route === "claude-code"));
 	assert.equal((await save({ enabled: false })).status, 200);
 	assert.equal(claudeCodeAvailable(), false);
-	assert(!modelCatalog().models.some((m) => m.provider === "claude-code"));
-	assert.deepEqual(readSettings()?.models, models);
+	assert.deepEqual(viaCli(), []);
+	// The pins survive; old Claude Code aliases read back as the same model's one identity.
+	assert.deepEqual(readSettings()?.models, { strong: { model: { provider: "anthropic", id: "claude-sonnet-5-5" } }, cheap: { model: { provider: "anthropic", id: "claude-haiku-5-5" } } });
 	assert.deepEqual(readSettings()?.graph, { enabled: false });
 	assert.deepEqual(readSettings()?.futureSection, { keep: 1 });
 	assert.equal(validateModelsSettings(models, models).ok, true, "saved unavailable pins remain repairable, not silently removed");

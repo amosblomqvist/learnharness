@@ -1508,7 +1508,7 @@ describe("prompt composition", () => {
 		] as const) {
 			assert.ok(prompt.includes("asymmetry"), `${name} carries the option craft (moved out of tool descriptions)`);
 			assert.ok(prompt.includes("TRANSCRIBED SPEECH"), `${name} reads dictated thinking leniently`);
-			assert.ok(prompt.includes("thinkingWhileReading"), `${name} knows the reading channel`);
+			// (No thinkingWhileReading line: the reading-thinking field is gone.)
 		}
 		// the cycle is teach-phase doctrine — it never composes into the prober
 		assert.ok(!prober.includes("predict → teach → check"), "the teaching cycle stays out of the prober");
