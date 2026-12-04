@@ -59,7 +59,7 @@ function extractCredential(account) {
 			access: account.access,
 			refresh: account.refresh,
 			expires: account.expires ?? 0,
-			availableModelIds: account.availableModelIds,
+			antigravityCatalog: account.antigravityCatalog,
 			email: account.email,
 			label: account.label,
 			projectId: account.projectId,
@@ -75,7 +75,7 @@ function formatStoredAccount(id, credential, extra = {}) {
 		access: credential.access,
 		refresh: credential.refresh,
 		expires: credential.expires,
-		...(credential.availableModelIds ? { availableModelIds: credential.availableModelIds } : {}),
+		...(credential.antigravityCatalog ? { antigravityCatalog: credential.antigravityCatalog } : {}),
 		...(credential.projectId ? { projectId: credential.projectId } : {}),
 		credential,
 		connected: true,
@@ -209,6 +209,28 @@ function createSubscriptions(options) {
 		try { await updateEndpoint(entry); catalog(entry); } catch { storageFailed(entry); throw failure("storage"); }
 		changed(entry);
 	}
+	/** Re-read the active account's model catalog. A failure keeps the stored one. */
+	function syncCatalog(entry) {
+		if (entry.providerId !== "google-antigravity" || typeof entry.provider.fetchCatalog !== "function") return;
+		void serialized(entry, async () => {
+			const current = activeCredential(entry);
+			if (!current || closed || paused) return;
+			let credential = current;
+			if (typeof current.expires === "number" && current.expires <= Date.now() + 60_000) {
+				// refresh() already reads the catalog with the rotated token.
+				credential = await entry.provider.auth.oauth.refresh(current, new AbortController().signal);
+			} else {
+				credential = { ...current, antigravityCatalog: await entry.provider.fetchCatalog(current) };
+			}
+			if (closed || paused || activeCredential(entry)?.access !== current.access) return;
+			if (JSON.stringify(credential) === JSON.stringify(current)) return;
+			const activeId = entry.state.activeId ?? entry.state.activeAccountId;
+			const nextAccounts = (entry.state.accounts ?? []).map((a) =>
+				a.id === activeId ? formatStoredAccount(a.id, credential, { ...a, credential }) : a
+			);
+			await save(entry, { ...entry.state, credential, accounts: nextAccounts });
+		}).catch(() => {});
+	}
 	const ready = (async () => {
 		try { sdk = options.sdk ?? await options.loadSDK(); }
 		catch { for (const entry of entries.values()) { entry.error = MESSAGES.unavailable; entry.fatal = true; changed(entry); } return; }
@@ -258,29 +280,7 @@ function createSubscriptions(options) {
 				};
 				entry.models = sdk.createModels({ credentials: store }); entry.models.setProvider(entry.provider);
 				await updateEndpoint(entry); entry.ready = true; catalog(entry); changed(entry);
-				if (entry.providerId === "google-antigravity" && typeof entry.provider.fetchAvailableModelIds === "function") {
-					void serialized(entry, async () => {
-						const currentAccount = activeAccount(entry);
-						const current = activeCredential(entry);
-						if (!current || closed || paused) return;
-						let credential = current;
-						let availableModelIds;
-						if (typeof current.expires === "number" && current.expires <= Date.now() + 60_000) {
-							credential = await entry.provider.auth.oauth.refresh(current, new AbortController().signal);
-							availableModelIds = credential.availableModelIds;
-						}
-						if (!Array.isArray(availableModelIds)) availableModelIds = await entry.provider.fetchAvailableModelIds(credential);
-						const recheckCred = activeCredential(entry);
-						if (closed || paused || recheckCred?.access !== current.access) return;
-						if (JSON.stringify(current.availableModelIds) === JSON.stringify(availableModelIds) && credential === current) return;
-						const updatedCredential = { ...credential, availableModelIds };
-						const activeId = entry.state.activeId ?? entry.state.activeAccountId;
-						const nextAccounts = (entry.state.accounts ?? []).map((a) =>
-							a.id === activeId ? formatStoredAccount(a.id, updatedCredential, { ...a, credential: updatedCredential }) : a
-						);
-						await save(entry, { ...entry.state, credential: updatedCredential, accounts: nextAccounts });
-					}).catch(() => {});
-				}
+				syncCatalog(entry);
 			} catch { entry.fatal = true; entry.error = MESSAGES.storage; changed(entry); }
 		}));
 	})();
@@ -341,20 +341,22 @@ function createSubscriptions(options) {
 					if (!target && credential.email) {
 						target = accounts.find((a) => a.email && a.email.toLowerCase() === credential.email.toLowerCase());
 					}
+					const known = extractCredential(target)?.antigravityCatalog;
+					const stored = !credential.antigravityCatalog && known ? { ...credential, antigravityCatalog: known } : credential;
 					let targetId;
 					if (target) {
-						Object.assign(target, formatStoredAccount(target.id, credential, { addedAt: target.addedAt }));
+						Object.assign(target, formatStoredAccount(target.id, stored, { addedAt: target.addedAt }));
 						targetId = target.id;
 					} else {
 						targetId = accountId || randomUUID();
-						accounts.push(formatStoredAccount(targetId, credential, { addedAt: Date.now() }));
+						accounts.push(formatStoredAccount(targetId, stored, { addedAt: Date.now() }));
 					}
 					const nextConnectionId = randomUUID();
 					await save(entry, {
 						version: 1,
 						allowBackgroundUse: enabled ?? entry.state.allowBackgroundUse,
 						connectionId: nextConnectionId,
-						credential,
+						credential: stored,
 						activeId: targetId,
 						activeAccountId: targetId,
 						accounts,
@@ -376,7 +378,7 @@ function createSubscriptions(options) {
 		const connectionId = activeConnectionId(entry), epoch = entry.epoch;
 		const unchanged = () => connectionId === activeConnectionId(entry) && epoch === entry.epoch && !entry.blocked && !closed && !paused;
 		try {
-			const model = entry.provider.getModels().find((m) => m.id === modelId);
+			const model = entry.catalog.find((m) => m.id === modelId);
 			if (!model) throw failure("stale");
 			const resolved = await entry.models.getAuth(model);
 			if (!unchanged()) throw failure("stale");
@@ -432,6 +434,7 @@ function createSubscriptions(options) {
 				entry.authFailed = false;
 				entry.error = undefined;
 				changed(entry);
+				syncCatalog(entry);
 			});
 		},
 		switchAccount(providerId, accountId) { return this.select(providerId, accountId); },

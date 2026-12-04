@@ -10,15 +10,6 @@
  * is an unofficial integration and is not officially supported by Google.
  */
 
-const MODEL_IDS = [
-		"antigravity-gemini-3.8-flash",
-		"antigravity-gemini-3.5-flash",
-		"antigravity-gemini-4-argon",
-		"antigravity-claude-sonnet-5-5",
-		"antigravity-claude-opus-5-5",
-		"antigravity-gpt-oss-120b-medium",
-	];
-const GPT_OSS_MODEL_ID = "antigravity-gpt-oss-120b-medium";
 const PROVIDER_ID = "google-antigravity";
 const API = "google-generative-ai";
 const crypto = require("node:crypto");
@@ -26,6 +17,7 @@ const http = require("node:http");
 const CALLBACK_PORT = 51121;
 const CALLBACK_PATH = "/oauth-callback";
 let requestSessions;
+const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 function callbackPage(response, status, message) {
 	response.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", "x-content-type-options": "nosniff" });
@@ -75,26 +67,62 @@ async function startCallbackServer(state, complete, signal, port = CALLBACK_PORT
 	};
 }
 
-function availableModelsFromCatalog(models) {
-	const names = new Set();
-	for (const [key, entry] of Object.entries(models ?? {})) {
-		if (entry?.disabled === true || entry?.isInternal === true) continue;
-		const raw = typeof entry?.modelName === "string" && entry.modelName.trim() ? entry.modelName : key;
-		if (typeof raw !== "string" || !raw.trim()) continue;
-		const normalized = raw.toLowerCase().replace(/^models\//, "");
-		if (/(?:-image|embedding)$/i.test(normalized) || /^(?:chat_|tab_|rev\d)/i.test(normalized)) continue;
-		const base = normalized.replace(/-(?:extra-low|low|medium|high|xhigh|thinking)$/i, "");
-		if (base) names.add(base);
+/** The models agy lists: Google's agent picker order minus disabled entries.
+ *  `models` itself also carries internal, tab, command and image routes. */
+function catalogFromResponse(response) {
+	const sorts = response?.agentModelSorts;
+	if (!Array.isArray(sorts)) throw new Error("Google Antigravity did not return its agent model list.");
+	const models = response.models ?? {};
+	const offered = [...new Set(sorts.flatMap((sort) => sort?.groups ?? []).flatMap((group) => group?.modelIds ?? []))]
+		.filter((id) => models[id] && models[id].disabled !== true);
+	const catalog = new Map();
+	const describe = (id, name, source) => ({
+		id: `antigravity-${id}`, name,
+		input: source.supportsImages === true ? ["text", "image"] : ["text"],
+		contextWindow: source.maxTokens, maxTokens: source.maxOutputTokens,
+	});
+	for (const modelId of offered) {
+		const source = models[modelId];
+		let grouped;
+		for (const [base, group] of Object.entries(response.groupedModels ?? {})) {
+			const level = THINKING_LEVELS.find((candidate) => modelId === `${base}-${candidate}` && group?.supportedThinkingLevels?.some((entry) => entry?.thinkingSuffix === candidate));
+			if (level) { grouped = { base, group, level }; break; }
+		}
+		if (grouped) {
+			const { base, group, level } = grouped;
+			const entry = catalog.get(base) ?? { ...describe(base, group.displayName || base, source), routes: {} };
+			entry.routes[level] = modelId;
+			catalog.set(base, entry);
+		} else {
+			const name = (source.displayName ?? "").replace(/\s*\([^()]*\)$/, "") || modelId;
+			catalog.set(modelId, { ...describe(modelId, name, source), modelId });
+		}
 	}
-	return [...names];
+	// Canonical level order keeps the stored catalog stable across reorderings.
+	return [...catalog.values()].map((entry) => entry.routes
+		? { ...entry, routes: Object.fromEntries(THINKING_LEVELS.filter((level) => entry.routes[level]).map((level) => [level, entry.routes[level]])) }
+		: entry);
 }
 
-async function fetchAccountModelIds(core, access, refresh) {
+async function fetchAccountCatalog(core, access, refresh) {
 	const auth = { type: "oauth", access, refresh, expires: Date.now() + 60_000 };
 	const project = await core.ensureProjectContext(auth);
 	if (!project.effectiveProjectId) throw new Error("Google Antigravity did not provide a usable project context.");
-	const catalog = await core.fetchAvailableModels({ accessToken: access, projectId: project.effectiveProjectId, endpoints: core.ANTIGRAVITY_LOAD_ENDPOINTS });
-	return availableModelsFromCatalog(catalog.models);
+	return catalogFromResponse(await core.fetchAvailableModels({ accessToken: access, projectId: project.effectiveProjectId, endpoints: core.ANTIGRAVITY_LOAD_ENDPOINTS }));
+}
+
+function toModel(core, entry) {
+	return {
+		id: entry.id, name: entry.name, api: API, provider: PROVIDER_ID,
+		baseUrl: core.ANTIGRAVITY_ENDPOINT,
+		reasoning: !!entry.routes,
+		input: [...entry.input],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: entry.contextWindow, maxTokens: entry.maxTokens,
+		...(entry.routes
+			? { thinkingLevelMap: { off: null, ...Object.fromEntries(THINKING_LEVELS.map((level) => [level, entry.routes[level] ? level : null])) }, antigravityRoutes: { ...entry.routes } }
+			: { antigravityModelId: entry.modelId }),
+	};
 }
 
 function text(value) {
@@ -162,43 +190,9 @@ let sdkSystemPrompt;
 let sdkTools;
 
 function createProvider(sdk, core, options = {}) {
-	const models = core.getPublicModelDefinitions();
-	const providerModels = MODEL_IDS.map((id) => {
-		const publicModel = models[id];
-		if (!publicModel) throw new Error(`CortexKit catalog does not contain ${id}`);
-		const thinkingLevelMap = id === GPT_OSS_MODEL_ID
-			? { off: null, minimal: null, low: null, medium: "medium", high: null, xhigh: null, max: null }
-			: { minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null };
-		return {
-			id, name: publicModel.name, api: API, provider: PROVIDER_ID,
-			baseUrl: core.ANTIGRAVITY_ENDPOINT,
-			reasoning: publicModel.reasoning,
-			input: [...publicModel.modalities.input],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: publicModel.limit.context, maxTokens: publicModel.limit.output,
-			thinkingLevelMap,
-		};
-	});
 	sdkSystemPrompt = sdk.getCurrentSystemPrompt;
 	sdkTools = sdk.getCurrentTools;
 	requestSessions ??= new core.AgyRequestSessionStore("learnharness");
-	const syncDynamicModels = (discoveredIds) => {
-		if (!Array.isArray(discoveredIds)) return;
-		const existing = new Set(providerModels.map((m) => m.id));
-		for (const id of discoveredIds) {
-			if (existing.has(id)) continue;
-			existing.add(id);
-			providerModels.push({
-				id, name: id, api: API, provider: PROVIDER_ID,
-				baseUrl: core.ANTIGRAVITY_ENDPOINT,
-				reasoning: true,
-				input: ["text", "image"],
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				contextWindow: 1048576, maxTokens: 65536,
-				thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null },
-			});
-		}
-	};
 	const oauth = {
 		name: "Google Antigravity", isSubscription: true,
 		async login(interaction) {
@@ -209,9 +203,9 @@ function createProvider(sdk, core, options = {}) {
 				if (callbackState !== state) throw new Error("OAuth state did not match this sign-in attempt.");
 				const result = await core.exchangeAntigravity(code, state, { signal: interaction.signal });
 				if (result.type !== "success") throw new Error("Google Antigravity sign-in could not be completed.");
-				let availableModelIds;
-				try { availableModelIds = await fetchAccountModelIds(core, result.access, result.refresh); syncDynamicModels(availableModelIds); } catch { /* a catalog outage must not invalidate a successful sign-in */ }
-				return { type: "oauth", access: result.access, refresh: result.refresh, expires: result.expires, ...(availableModelIds ? { availableModelIds } : {}), ...(result.email ? { email: result.email } : {}), ...(result.label ? { label: result.label } : {}) };
+				let antigravityCatalog;
+				try { antigravityCatalog = await fetchAccountCatalog(core, result.access, result.refresh); } catch { /* a catalog outage must not invalidate a successful sign-in */ }
+				return { type: "oauth", access: result.access, refresh: result.refresh, expires: result.expires, ...(antigravityCatalog ? { antigravityCatalog } : {}), ...(result.email ? { email: result.email } : {}), ...(result.label ? { label: result.label } : {}) };
 			};
 			let callback;
 			try { callback = await startCallbackServer(state, complete, interaction.signal); }
@@ -242,9 +236,9 @@ function createProvider(sdk, core, options = {}) {
 			const result = await core.refreshAntigravityToken(parts.refreshToken);
 			signal?.throwIfAborted();
 			const refresh = core.formatRefreshParts({ refreshToken: result.refresh, projectId: parts.projectId, managedProjectId: parts.managedProjectId });
-			let availableModelIds = credential.availableModelIds;
-			try { availableModelIds = await fetchAccountModelIds(core, result.access, refresh); syncDynamicModels(availableModelIds); } catch { /* preserve the last confirmed account catalog on transient discovery failures */ }
-			return { ...credential, access: result.access, refresh, expires: result.expires, availableModelIds };
+			let antigravityCatalog = credential.antigravityCatalog;
+			try { antigravityCatalog = await fetchAccountCatalog(core, result.access, refresh); } catch { /* preserve the last confirmed account catalog on transient discovery failures */ }
+			return { ...credential, access: result.access, refresh, expires: result.expires, ...(antigravityCatalog ? { antigravityCatalog } : {}) };
 		},
 		async toAuth(credential) {
 			return { apiKey: credential.access, baseUrl: core.ANTIGRAVITY_ENDPOINT };
@@ -252,9 +246,10 @@ function createProvider(sdk, core, options = {}) {
 	};
 	return {
 		id: PROVIDER_ID, name: "Google Antigravity", api: API,
-		baseUrl: core.ANTIGRAVITY_ENDPOINT, auth: options.authEnabled === false ? { apiKey: { name: "Google Antigravity subscription connection", resolve: async () => undefined } } : { oauth }, getModels: () => providerModels,
-		filterModels: (models, credential) => Array.isArray(credential?.availableModelIds) ? models.filter((model) => credential.availableModelIds.includes(model.id)) : models,
-		fetchAvailableModelIds: async (credential) => { const ids = await fetchAccountModelIds(core, credential.access, credential.refresh); syncDynamicModels(ids); return ids; },
+		baseUrl: core.ANTIGRAVITY_ENDPOINT, auth: options.authEnabled === false ? { apiKey: { name: "Google Antigravity subscription connection", resolve: async () => undefined } } : { oauth }, getModels: () => [],
+		// There is no bundled list: the account's last fetched catalog is the whole offer.
+		filterModels: (_models, credential) => (credential?.antigravityCatalog ?? []).map((entry) => toModel(core, entry)),
+		fetchCatalog: (credential) => fetchAccountCatalog(core, credential.access, credential.refresh),
 		streamSimple(requestModel, context, options = {}) {
 			const stream = sdk.createAssistantMessageEventStream();
 			void (async () => {
@@ -264,22 +259,21 @@ function createProvider(sdk, core, options = {}) {
 				try {
 					if (!options.apiKey) throw new Error("Google Antigravity is not connected.");
 					if (Object.keys(options.headers ?? {}).some((key) => ["authorization", "x-api-key", "api-key", "host"].includes(key.toLowerCase()))) throw new Error("Authorization override forbidden.");
-					const tier = ["low", "medium", "high"].includes(options.reasoning) ? options.reasoning : "medium";
-					const requestedModel = requestModel.id === GPT_OSS_MODEL_ID ? requestModel.id : `${requestModel.id}-${tier}`;
-					const resolution = core.resolveAntigravityModel(requestedModel);
+					const routes = requestModel.antigravityRoutes;
+					const modelId = routes ? routes[options.reasoning] ?? routes.medium ?? Object.values(routes)[0] : requestModel.antigravityModelId;
+					if (!modelId) throw new Error("This Antigravity model is not in the account catalog.");
 					const request = buildRequest(context, core, requestModel.id);
 					const generationConfig = { ...(typeof options.maxTokens === "number" ? { maxOutputTokens: options.maxTokens } : {}) };
-					if (resolution.thinkingBudget !== undefined) generationConfig.thinkingConfig = { includeThoughts: true, thinkingBudget: resolution.thinkingBudget };
 					if (Object.keys(generationConfig).length) request.generationConfig = generationConfig;
 					const sessionKey = options.sessionId ?? `message:${context.messages?.find((message) => message.role !== "system")?.timestamp ?? Date.now()}`;
 					const scope = requestSessions.beginRequest(sessionKey);
-					const metadata = core.buildAgyAgentRequestMetadata(scope.session, request, resolution.actualModel, Date.now(), { stepCountMode: "cli" });
+					const metadata = core.buildAgyAgentRequestMetadata(scope.session, request, modelId, Date.now(), { stepCountMode: "cli" });
 					request.labels = metadata.labels; request.sessionId = metadata.sessionId; core.orderAgyRequestPayloadInPlace(request);
 					const auth = { type: "oauth", refresh: "", access: options.apiKey, expires: Date.now() + 60_000 };
 					const project = await core.ensureProjectContext(auth);
 					if (!project.effectiveProjectId) throw new Error("Google Antigravity did not provide a usable project context.");
 					projectId = project.effectiveProjectId;
-					const payload = { project: project.effectiveProjectId, requestId: metadata.requestId, request, model: resolution.actualModel, userAgent: "antigravity", requestType: "agent" };
+					const payload = { project: project.effectiveProjectId, requestId: metadata.requestId, request, model: modelId, userAgent: "antigravity", requestType: "agent" };
 					const finalPayload = await options.onPayload?.(payload, requestModel) ?? payload;
 					const url = `${core.ANTIGRAVITY_ENDPOINT}/v1internal:streamGenerateContent?alt=sse`;
 					const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -334,4 +328,4 @@ function createProvider(sdk, core, options = {}) {
 	};
 }
 
-module.exports = { createProvider, MODEL_IDS, PROVIDER_ID, API, startCallbackServer };
+module.exports = { createProvider, PROVIDER_ID, API, startCallbackServer };
