@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
 import { resolveSourcePath } from "../tools/fs-shared.ts";
-import { piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
+import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
+import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
+import { closeLiveAcpSession, createAcpFrontendAgent, type RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
 import { createWorkerRequestScope } from "../worker-request-admission.ts";
@@ -74,6 +77,8 @@ export interface PdfReaderOptions {
 	maxIterations?: number;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
+	/** Test seam for Antigravity ACP pdf-reader runs. */
+	runAcp?: RunAcpBinary;
 }
 
 export interface PdfReaderInput extends PdfToolInput {}
@@ -216,6 +221,169 @@ export async function runPdfReaderAgent(
 	let captureError: unknown;
 
 	try {
+		if (engine.model.provider === ANTIGRAVITY_PROVIDER) {
+			opts.abortSignal?.throwIfAborted();
+			const acpSessionKey = `pdf-reader:${sessionId}`;
+			const agentTools: AgentTool<any, any>[] = [
+				{
+					...tools.pdf_info!,
+					label: "PDF Info",
+					execute: async () => {
+						opts.onActivity?.("pdf_info: triaging");
+						const r = await pdfInfoText(pdfPath);
+						return { content: [{ type: "text", text: String(r) }], details: null };
+					},
+				},
+				{
+					...tools.pdf_extract!,
+					label: "PDF Extract",
+					execute: async (_id, params: Record<string, unknown>) => {
+						const spec = String(params?.pages ?? "all");
+						opts.onActivity?.(`pdf_extract: ${spec}`);
+						const r = await pdfExtractText(pdfPath, spec);
+						for (const pg of specNumbers(spec, Infinity)) {
+							consulted.add(pg);
+							read.add(pg);
+						}
+						return { content: [{ type: "text", text: String(r) }], details: null };
+					},
+				},
+				{
+					...tools.pdf_search!,
+					label: "PDF Search",
+					execute: async (_id, params: Record<string, unknown>) => {
+						const query = String(params?.query ?? "");
+						const contextLines = numOr(params?.context_lines, 3);
+						const literal = Boolean(params?.literal);
+						opts.onActivity?.(`pdf_search: "${query}"`);
+						const { hits } = await pdfSearch(pdfPath, query, { contextLines, literal });
+						for (const h of hits) consulted.add(h.page);
+						const cap = hits.slice(0, 40);
+						const body =
+							cap.length === 0
+								? "No hits."
+								: cap.map((h) => `=== Page ${h.page}, line ${h.line} ===\n${h.context}`).join("\n")
+									+ (hits.length > cap.length ? `\n\n[${hits.length - cap.length} more hits — narrow the query.]` : "");
+						return { content: [{ type: "text", text: body }], details: null };
+					},
+				},
+				{
+					...tools.pdf_render!,
+					label: "PDF Render",
+					execute: async (_id, params: Record<string, unknown>) => {
+						const spec = String(params?.pages ?? "1");
+						const dpi = numOr(params?.dpi, 150);
+						const wanted = specNumbers(spec, RENDER_BATCH_CAP);
+						opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
+						const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi });
+						if (pages.length === 0) {
+							throw new Error("ERROR: no pages rendered (spec matched nothing?)");
+						}
+						const processed: { page: number; image: ProcessImageResult }[] = [];
+						for (const pg of pages) {
+							const image = await processImage(pg.png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
+							opts.abortSignal?.throwIfAborted();
+							processed.push({ page: pg.page, image });
+							if (image.ok) {
+								consulted.add(pg.page);
+								read.add(pg.page);
+							}
+						}
+						return {
+							content: [
+								{
+									type: "text",
+									text: `Rendered ${pages.length} page(s) at ${dpi} DPI (${processed.map((pg) => `p${pg.page}`).join(", ")}). Read the images carefully (equations, diagrams, layout).`,
+								},
+								...processed.flatMap(({ page, image }) => image.ok
+									? [
+										{ type: "text" as const, text: [`Page ${page}`, ...image.hints].join("\n") },
+										{ type: "image" as const, data: image.data, mimeType: image.mimeType },
+									]
+									: [{ type: "text" as const, text: `Page ${page}: ${image.message}` }]),
+							],
+							details: null,
+						};
+					},
+				},
+			];
+			const baseAgent = new Agent({
+				identity: APP_IDENTITY,
+				sessionId,
+				initialState: {
+					systemPrompt: INSTRUCTIONS,
+					model: engine.model,
+					thinkingLevel: reasoning,
+					tools: agentTools,
+					messages: messages as AgentMessage[],
+				},
+				streamFn: streamEngine.streamFn,
+			});
+			const agent = createAcpFrontendAgent(baseAgent, {
+				chatId: acpSessionKey,
+				onUsage: (usage) => opts.onUsage?.(usage),
+				runAcp: opts.runAcp,
+			});
+			const onAbort = () => agent.abort();
+			opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
+			let errorMessage: string | undefined;
+			let aborted = false;
+			agent.subscribe((event: AgentEvent) => {
+				if (event.type !== "message_end") return;
+				const role = (event.message as { role?: string }).role;
+				if (role === "assistant") {
+					const m = event.message as AssistantMessage;
+					capture?.reply(m);
+					if (m.stopReason === "aborted") aborted = true;
+					else if (m.stopReason === "error") errorMessage = m.errorMessage ?? "the model call failed";
+				} else if (role === "toolResult") {
+					capture?.toolResult(event.message as ToolResultMessage);
+				}
+			});
+			try {
+				await agent.continue();
+				if (aborted || opts.abortSignal?.aborted) {
+					const err = new Error("aborted");
+					err.name = "AbortError";
+					throw err;
+				}
+				if (errorMessage !== undefined) throw new Error(errorMessage);
+				if (consulted.size === 0 && !nudged && (maxIterations === undefined || maxIterations > 1)) {
+					nudged = true;
+					await agent.prompt({
+						role: "user",
+						content: UNREAD_FINISH_MESSAGE,
+						timestamp: Date.now(),
+					});
+					if (aborted || opts.abortSignal?.aborted) {
+						const err = new Error("aborted");
+						err.name = "AbortError";
+						throw err;
+					}
+					if (errorMessage !== undefined) throw new Error(errorMessage);
+				}
+				const assistants = agent.state.messages.filter((m) => (m as { role?: string }).role === "assistant") as AssistantMessage[];
+				const last = assistants[assistants.length - 1];
+				finalText = last
+					? last.content
+						.filter((c): c is { type: "text"; text: string } => c.type === "text")
+						.map((c) => c.text)
+						.join("")
+						.trim()
+					: "";
+				return {
+					path: pdfPath,
+					question: input.question,
+					brief: finalText || "(no brief text)",
+					pagesRead: [...read].sort((a, b) => a - b),
+					pagesConsulted: [...consulted].sort((a, b) => a - b),
+				};
+			} finally {
+				opts.abortSignal?.removeEventListener("abort", onAbort);
+				await closeLiveAcpSession(acpSessionKey);
+			}
+		}
+
 		for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
 			const result = await streamOnce(
 				streamEngine,

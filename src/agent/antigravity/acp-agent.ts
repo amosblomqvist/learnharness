@@ -4,18 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Agent, AgentEvent, AgentMessage, AgentToolResult } from "@earendil-works/pi-agent-core";
-import type { Api, AssistantMessage, JsonObject, Message, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, JsonObject, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
-import type { LhMessage } from "../../core/native-messages.ts";
+import { toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
-import { AcpClient, type AcpPromptResult, type AcpSessionUpdate } from "./acp-client.ts";
+import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpSessionUpdate } from "./acp-client.ts";
 import { getAntigravityBinary } from "./binary.ts";
 import { AntigravityError } from "./constants.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { toAcpModelId } from "./provider.ts";
-import { toAcpPromptBlocks } from "./transcript.ts";
+import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 
 export type RunAcpBinaryOptions = { cwd: string; env: NodeJS.ProcessEnv };
 export type RunAcpBinary = (args: string[], options: RunAcpBinaryOptions) => ChildProcessWithoutNullStreams | null;
@@ -67,6 +67,18 @@ function createAssistantSnapshot(model: Model<Api>): AssistantMessage & Pick<LhM
  * `agy acp` stays focused on tutoring tools and declines unintended built-in
  * shell/filesystem actions.
  */
+/**
+ * Convert LearnHarness agent messages (including custom markers like
+ * `subagent-steer`, `probe-handoff`, `practice-thinking`, and compaction cuts)
+ * into ACP prompt blocks via the single model-facing projection (`toLlmMessages`).
+ */
+export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpContentBlock[] {
+	const llmMessages = toLlmMessages(messages).filter(
+		(message) => (message as { role?: string }).role !== "system",
+	);
+	return toAcpPromptBlocks(llmMessages);
+}
+
 export function isLearnHarnessPermissionRequest(params: Record<string, unknown>): boolean {
 	const toolCall = params.toolCall as { name?: unknown; title?: unknown } | undefined;
 	const name = typeof toolCall?.name === "string" ? toolCall.name : "";
@@ -210,7 +222,7 @@ export function createAcpFrontendAgent(
 					let stoppedForQuestion = false;
 					let unsubscribeUpdate: (() => void) | null = null;
 					let liveSession: LiveAcpChatSession | null = null;
-					let reusedSession = false;
+					let promptBlocks: AcpContentBlock[] | null = null;
 
 					const ensureAssistantMessage = (): AssistantMessage & Pick<LhMessage, "cliContextWindow"> => {
 						if (!currentAssistant) {
@@ -306,14 +318,26 @@ export function createAcpFrontendAgent(
 						if (chatId) {
 							const existing = liveChatSessions.get(chatId);
 							if (existing) {
+								const deltaMessages = initialCount > existing.syncedMessageCount
+									? state.messages.slice(existing.syncedMessageCount)
+									: [];
+								const hasCompaction = deltaMessages.some(
+									(m) => (m as { role?: string; customType?: string }).role === "custom"
+										&& (m as { customType?: string }).customType === "compaction",
+								);
+								const deltaBlocks = deltaMessages.length > 0 && !hasCompaction
+									? buildAcpPromptBlocks(deltaMessages)
+									: [];
 								const compatible = !existing.client.isClosed
 									&& existing.systemPrompt === systemPrompt
 									&& existing.toolSignature === toolSignature
-									&& initialCount > existing.syncedMessageCount;
+									&& initialCount > existing.syncedMessageCount
+									&& !hasCompaction
+									&& hasAcpPromptContent(deltaBlocks);
 								if (compatible) {
 									clearSessionIdleTimer(existing);
 									liveSession = existing;
-									reusedSession = true;
+									promptBlocks = deltaBlocks;
 									latestContextWindow = existing.latestContextWindow;
 									existing.mcpServer?.updateHandlers(tools, mcpCallbacks);
 								} else {
@@ -472,14 +496,13 @@ export function createAcpFrontendAgent(
 						});
 
 						// Send only new delta messages when reusing a warm session; full history on cold start.
-						const messagesToSend = reusedSession
-							? state.messages.slice(liveSession.syncedMessageCount)
-							: state.messages;
-						const promptBlocks = toAcpPromptBlocks(messagesToSend as unknown as readonly Message[]);
+						const resolvedPrompt = ensureNonEmptyAcpPrompt(
+							promptBlocks ?? buildAcpPromptBlocks(state.messages),
+						);
 
 						const result = await liveSession.client.request<AcpPromptResult>("session/prompt", {
 							sessionId: liveSession.sessionId,
-							prompt: promptBlocks,
+							prompt: resolvedPrompt,
 						});
 
 						const reason = stoppedForQuestion

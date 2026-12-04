@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
-import { isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
+import { buildAcpPromptBlocks, isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
 import { inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MODELS, toAcpModelId } from "../src/agent/antigravity/provider.ts";
-import { toAcpPromptBlocks } from "../src/agent/antigravity/transcript.ts";
+import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "../src/agent/antigravity/transcript.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION } from "../src/core/contracts/antigravity.ts";
 
 test("resolveAntigravityBinary finds agy.exe in Windows LOCALAPPDATA\\agy\\bin", () => {
@@ -127,4 +127,106 @@ test("AcpClient replies to session/request_permission for both string and numeri
 	assert.deepEqual(replies[0]?.result.outcome, { outcome: "selected", optionId: "allow" });
 	assert.strictEqual(replies[1]?.id, 2);
 	assert.deepEqual(replies[1]?.result.outcome, { outcome: "selected", optionId: "deny" });
+});
+
+test("buildAcpPromptBlocks converts custom subagent-steer markers and skips UI-only plan blocks", () => {
+	const steerBlocks = buildAcpPromptBlocks([
+		{
+			id: "msg_steer",
+			role: "custom",
+			customType: "subagent-steer",
+			content: "The figure is ready: Figure 1.",
+			display: true,
+			details: {},
+			timestamp: 1,
+		},
+	]);
+	assert.deepEqual(steerBlocks, [{ type: "text", text: "The figure is ready: Figure 1." }]);
+	assert.equal(hasAcpPromptContent(steerBlocks), true);
+
+	const uiOnlyBlocks = buildAcpPromptBlocks([
+		{
+			id: "msg_plan",
+			role: "custom",
+			customType: "plan-block",
+			content: "",
+			display: true,
+			details: {},
+			timestamp: 2,
+		},
+	]);
+	assert.deepEqual(uiOnlyBlocks, []);
+	assert.equal(hasAcpPromptContent(uiOnlyBlocks), false);
+	assert.deepEqual(ensureNonEmptyAcpPrompt(uiOnlyBlocks), [{ type: "text", text: "Continue." }]);
+});
+
+test("runVisualMaker routes Antigravity provider through ACP MCP tools instead of pi-ai tool loop", { timeout: 10000 }, async () => {
+	const { runVisualMaker } = await import("../src/agent/subagents/visual-maker.ts");
+	const { streamAntigravity } = await import("../src/agent/antigravity/stream.ts");
+
+	const sampleSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="white"/><circle cx="60" cy="40" r="20" fill="black"/></svg>`;
+	// 1x1 valid PNG
+	const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+	let renderCalls = 0;
+
+	const fakeAcpScript = `
+		const readline = require("node:readline");
+		const rl = readline.createInterface({ input: process.stdin });
+		let mcpUrl = null;
+		let mcpAuth = null;
+		const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+		async function callMcp(method, params) {
+			const res = await fetch(mcpUrl, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Authorization: mcpAuth },
+				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+			});
+			return res.json();
+		}
+		rl.on("line", async (line) => {
+			const msg = JSON.parse(line);
+			if (msg.method === "initialize") {
+				send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+			} else if (msg.method === "session/new") {
+				const srv = msg.params.mcpServers[0];
+				mcpUrl = srv.url;
+				mcpAuth = srv.headers.find((h) => h.name === "Authorization").value;
+				send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess_vm", models: { currentModelId: "gemini-4-neon-medium" } } });
+			} else if (msg.method === "session/set_model") {
+				send({ jsonrpc: "2.0", id: msg.id, result: {} });
+			} else if (msg.method === "session/prompt") {
+				await callMcp("tools/call", { name: "write_svg", arguments: { svg: ${JSON.stringify(sampleSvg)} } });
+				const rendered = await callMcp("tools/call", { name: "render_svg", arguments: {} });
+				const hasImage = Array.isArray(rendered?.result?.content) && rendered.result.content.some((c) => c.type === "image");
+				if (!hasImage) throw new Error("render_svg did not return an image block");
+				send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "sess_vm", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Verified circle diagram." } } } });
+				send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } } });
+			}
+		});
+	`;
+
+	const result = await runVisualMaker(
+		{ brief: "Draw a circle" },
+		{
+			engine: {
+				model: ANTIGRAVITY_MODELS.find((m) => m.id === "gemini-4-neon")!,
+				streamFn: streamAntigravity,
+				level: "medium",
+			},
+			headless: {
+				unavailableReason: () => null,
+				renderSvg: async () => {
+					renderCalls++;
+					return tinyPng;
+				},
+				renderPdfPages: async () => [],
+				screenshotDemo: async () => tinyPng,
+			} as never,
+			runAcp: (_args, options) => spawn(process.execPath, ["-e", fakeAcpScript], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] }),
+		},
+	);
+
+	assert.equal(result.svg, sampleSvg);
+	assert.equal(result.notes, "Verified circle diagram.");
+	assert.equal(renderCalls, 1);
 });

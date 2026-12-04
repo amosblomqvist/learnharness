@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
-import { piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
+import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
+import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
+import { closeLiveAcpSession, createAcpFrontendAgent, type RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
 import { createWorkerRequestScope } from "../worker-request-admission.ts";
@@ -73,6 +76,8 @@ export interface VisualMakerOptions {
 	onUsage?: (usage: Usage) => void;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
+	/** Test seam for Antigravity ACP visual-maker runs. */
+	runAcp?: RunAcpBinary;
 }
 
 const INSTRUCTIONS = `You are a visual maker — a diagram author + renderer for precise, spatial figures. You
@@ -283,6 +288,217 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	const streamEngine = { ...engine, streamFn: backgroundCaptureStream(requests.streamFn, capture) };
 
 	try {
+		if (engine.model.provider === ANTIGRAVITY_PROVIDER) {
+			opts.abortSignal?.throwIfAborted();
+			const acpSessionKey = `visual-maker:${sessionId}`;
+			const agentTools: AgentTool<any, any>[] = [
+				{
+					...tools.write_svg!,
+					label: "Write SVG",
+					execute: async (_id, params: { svg?: unknown }) => {
+						const svg = params?.svg;
+						if (typeof svg !== "string" || !svg.includes("<svg")) {
+							throw new Error("ERROR: expected a complete <svg>…</svg> document in the `svg` field.");
+						}
+						const problem = placementProblem(svg);
+						if (problem) throw new Error(`ERROR: ${problem}.`);
+						currentSvg = svg;
+						opts.onActivity?.(`write_svg: ${(svg.length / 1024).toFixed(1)} KB`);
+						return {
+							content: [{ type: "text", text: `Saved (${svg.length} bytes). Call render_svg to look at it.` }],
+							details: null,
+						};
+					},
+				},
+				{
+					...tools.edit_svg!,
+					label: "Edit SVG",
+					execute: async (_id, params: { old_text?: unknown; new_text?: unknown }) => {
+						if (!currentSvg) throw new Error("ERROR: nothing to edit — call write_svg first.");
+						if (typeof params?.old_text !== "string" || typeof params?.new_text !== "string" || !params.old_text) {
+							throw new Error("ERROR: expected old_text (non-empty) and new_text strings.");
+						}
+						const occurrences = currentSvg.split(params.old_text).length - 1;
+						if (occurrences === 0) {
+							throw new Error(`ERROR: old_text not found. Closest line for reference:\n${snippetAround(currentSvg, params.old_text)}`);
+						}
+						if (occurrences > 1) {
+							throw new Error(`ERROR: old_text appears ${occurrences} times — it must match EXACTLY ONCE. Include more surrounding context to make it unique.`);
+						}
+						const edited = currentSvg.replace(params.old_text, params.new_text);
+						const problem = placementProblem(edited);
+						if (problem) throw new Error(`ERROR: edit not applied — ${problem}.`);
+						currentSvg = edited;
+						opts.onActivity?.("edit_svg: applied");
+						return {
+							content: [{ type: "text", text: "OK — replaced 1 occurrence. Call render_svg to look at the edited SVG." }],
+							details: null,
+						};
+					},
+				},
+				{
+					...tools.render_svg!,
+					label: "Render SVG",
+					execute: async () => {
+						if (!currentSvg) throw new Error("ERROR: nothing to render — call write_svg first.");
+						try {
+							const png = await render(currentSvg);
+							const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
+							opts.abortSignal?.throwIfAborted();
+							if (!image.ok) throw new Error(image.message);
+							renderedSvg = currentSvg;
+							opts.onActivity?.("render_svg: inspecting render");
+							return {
+								content: [
+									{ type: "text", text: [LOOK_MESSAGE, ...image.hints].join("\n") },
+									{ type: "image", data: image.data, mimeType: image.mimeType },
+								],
+								details: null,
+							};
+						} catch (err) {
+							opts.abortSignal?.throwIfAborted();
+							const msg = err instanceof Error ? err.message : String(err);
+							opts.onActivity?.("render_svg: render error");
+							throw new Error(`RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`);
+						}
+					},
+				},
+				...(pdf && tools.crop_page
+					? [
+							{
+								...tools.crop_page,
+								label: "Crop Page",
+								execute: async (_id: string, params: Record<string, unknown>) => {
+									const [x, y, width, height] = [params?.x, params?.y, params?.width, params?.height];
+									if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number") {
+										throw new Error("ERROR: expected numbers x, y, width and height (page-image pixels).");
+									}
+									try {
+										const cropped = await pdf.crop({ x, y, width, height }, opts.abortSignal);
+										const shown = await processImage(Buffer.from(cropped.data, "base64"), cropped.mimeType, {
+											resizeOptions: engine.model.inputLimits?.images?.resize,
+										});
+										opts.abortSignal?.throwIfAborted();
+										if (!shown.ok) throw new Error(shown.message);
+										const discarded = currentSvg !== null;
+										learnerImage = cropped;
+										currentSvg = null;
+										renderedSvg = null;
+										opts.onActivity?.(`crop_page: ${cropped.width}×${cropped.height} px`);
+										return {
+											content: [
+												{
+													type: "text" as const,
+													text: [
+														`Cropped: ${cropped.width}×${cropped.height} px — it is now the picture you annotate: place it with <image href="${LEARNER_IMAGE_HREF}" … width="${cropped.width}" height="${cropped.height}"/>.`
+															+ (discarded ? " Your earlier SVG was discarded; write_svg again." : ""),
+														cropLookMessage(cropped.width, cropped.height),
+														...shown.hints,
+													].join("\n"),
+												},
+												{ type: "image" as const, data: shown.data, mimeType: shown.mimeType },
+											],
+											details: null,
+										};
+									} catch (err) {
+										opts.abortSignal?.throwIfAborted();
+										const msg = err instanceof Error ? err.message : String(err);
+										throw new Error(`ERROR: crop failed — ${msg}.`);
+									}
+								},
+							},
+						]
+					: []),
+			];
+			const baseAgent = new Agent({
+				identity: APP_IDENTITY,
+				sessionId,
+				initialState: {
+					systemPrompt,
+					model: engine.model,
+					thinkingLevel: reasoning,
+					tools: agentTools,
+					messages: messages as AgentMessage[],
+				},
+				streamFn: streamEngine.streamFn,
+			});
+			const agent = createAcpFrontendAgent(baseAgent, {
+				chatId: acpSessionKey,
+				onUsage: (usage) => opts.onUsage?.(usage),
+				runAcp: opts.runAcp,
+			});
+			const onAbort = () => agent.abort();
+			opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
+			let errorMessage: string | undefined;
+			let aborted = false;
+			agent.subscribe((event: AgentEvent) => {
+				if (event.type !== "message_end") return;
+				const role = (event.message as { role?: string }).role;
+				if (role === "assistant") {
+					const m = event.message as AssistantMessage;
+					capture?.reply(m);
+					if (m.stopReason === "aborted") aborted = true;
+					else if (m.stopReason === "error") errorMessage = m.errorMessage ?? "the model call failed";
+				} else if (role === "toolResult") {
+					capture?.toolResult(event.message as ToolResultMessage);
+				}
+			});
+			try {
+				await agent.continue();
+				if (aborted || opts.abortSignal?.aborted) {
+					const err = new Error("aborted");
+					err.name = "AbortError";
+					throw err;
+				}
+				if (errorMessage !== undefined) throw new Error(errorMessage);
+				const maxNudges = maxIterations === undefined ? 3 : Math.max(0, maxIterations - 1);
+				for (let nudge = 0; currentSvg && renderedSvg !== currentSvg && nudge < maxNudges; nudge++) {
+					let png: Buffer;
+					try {
+						png = await render(currentSvg);
+					} catch (err) {
+						const msg = err instanceof Error ? err.message : String(err);
+						return { svg: "", notes: `FAILED: rendering the final SVG failed — ${msg}` };
+					}
+					const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
+					opts.abortSignal?.throwIfAborted();
+					if (!image.ok) return { svg: "", notes: `FAILED: inspecting the final SVG failed — ${image.message}` };
+					opts.onActivity?.("render_svg: inspecting final render");
+					renderedSvg = currentSvg;
+					await agent.prompt({
+						role: "user",
+						content: [
+							{ type: "text", text: [UNLOOKED_FINISH_MESSAGE, ...image.hints].join("\n") },
+							{ type: "image", data: image.data, mimeType: image.mimeType },
+						],
+						timestamp: Date.now(),
+					});
+					if (aborted || opts.abortSignal?.aborted) {
+						const err = new Error("aborted");
+						err.name = "AbortError";
+						throw err;
+					}
+					if (errorMessage !== undefined) throw new Error(errorMessage);
+				}
+				const assistants = agent.state.messages.filter((m) => (m as { role?: string }).role === "assistant") as AssistantMessage[];
+				const last = assistants[assistants.length - 1];
+				finalText = last
+					? last.content
+						.filter((c): c is { type: "text"; text: string } => c.type === "text")
+						.map((c) => c.text)
+						.join("")
+						.trim()
+					: "";
+				if (currentSvg && renderedSvg !== currentSvg) {
+					return { svg: "", notes: `FAILED: iteration limit (${maxIterations ?? 4}) reached without a verified SVG.` };
+				}
+				return finish(currentSvg, finalText, learnerImage);
+			} finally {
+				opts.abortSignal?.removeEventListener("abort", onAbort);
+				await closeLiveAcpSession(acpSessionKey);
+			}
+		}
+
 		for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
 			// One model call per iteration (streamSimple, no agent loop — this
 			// loop owns tool execution and the image-in-the-loop injection).
