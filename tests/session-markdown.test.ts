@@ -121,6 +121,12 @@ describe("messageMarkdown", () => {
 		)!;
 		assert.match(chosen, /^### Question · r1$/m);
 		assert.match(chosen, /The learner chose: second, also the third/);
+		const recorded = messageMarkdown(
+			result("r3", "a3", "ask_user_question", { questionText: "Which way?", answers: [{ label: "second", value: "second", index: 2 }, { label: "third", value: "third", index: 3 }] }),
+			"r3",
+		)!;
+		assert.match(recorded, /The learner chose: second, third$/m, "stored option records render by label");
+		assert.doesNotMatch(recorded, /object Object/);
 		const free = messageMarkdown(
 			result("r2", "a2", "ask_user_question", { questionText: "Why?", text: "because" }),
 			"r2",
