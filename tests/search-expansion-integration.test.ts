@@ -30,6 +30,7 @@ const engines = [
 	{ id: "exa", envVar: "EXA_API_KEY", url: "https://api.exa.ai/search", header: "x-api-key", prefix: "", payload: { results: [] } },
 	{ id: "firecrawl", envVar: "FIRECRAWL_API_KEY", url: "https://api.firecrawl.dev/v2/search", header: "authorization", prefix: "Bearer ", payload: { success: true, data: { web: [] } } },
 	{ id: "ollama", envVar: "OLLAMA_API_KEY", url: "https://ollama.com/api/web_search", header: "authorization", prefix: "Bearer ", payload: { results: [] } },
+	{ id: "linkup", envVar: "LINKUP_API_KEY", url: "https://api.linkup.so/v1/search", header: "authorization", prefix: "Bearer ", payload: { results: [] } },
 ] as const;
 
 for (const { id, envVar, url, header, prefix, payload } of engines) {
@@ -77,7 +78,7 @@ for (const { id, envVar, url, header, prefix, payload } of engines) {
 	});
 }
 
-it("all five saved keys follow the approved Automatic order as keys are removed", () => {
+it("all six saved keys follow the approved Automatic order as keys are removed", () => {
 	for (const { id, envVar } of SEARCH_ENGINES) {
 		const fake = id === "tavily" ? "tvly-fake-key-1234567890" : id === "firecrawl" ? "fc-fake-key-1234567890" : `${id}-fake-key-1234567890`;
 		assert.equal(saveKey(envVar, fake).ok, true);

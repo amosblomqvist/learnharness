@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, ollamaProvider } from "../src/server/search.ts";
+import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, ollamaProvider, linkupProvider } from "../src/server/search.ts";
 import { SEARCH_ENGINES, isSearchEngineId, type SearchEngineId } from "../src/core/search.ts";
 
 describe("resolveSearchEngineFor (the auto-detect decision)", () => {
@@ -285,9 +285,32 @@ describe("ollamaProvider (hosted search only)", () => {
 	});
 });
 
-describe("five-engine catalog and resolution", () => {
+describe("linkupProvider (wire shape per docs.linkup.so, verified 2026-12-02)", () => {
+	it("POSTs api.linkup.so/v1/search with Bearer auth, fast depth and bounded snippets", async () => {
+		const provider = linkupProvider("00000000-0000-4000-8000-000000000000", stubFetch({ results: [
+			{ type: "text", name: "Example", url: "https://example.com/l", content: "line1\nline2", favicon: "https://example.com/favicon.ico" },
+			{ type: "text", url: "https://example.org", content: "x".repeat(600) },
+			{ type: "image", name: "Picture", url: "https://example.com/p.png" },
+			{ type: "text", name: "No URL", content: "dropped" }, { type: "text", url: "javascript:alert(1)" }, null,
+		] }, (url, init) => {
+			assert.equal(url, "https://api.linkup.so/v1/search");
+			assert.equal(init.method, "POST");
+			assert.equal((init.headers as Record<string, string>).authorization, "Bearer 00000000-0000-4000-8000-000000000000");
+			assert.deepEqual(JSON.parse(init.body as string), {
+				q: "test query", depth: "fast", outputType: "searchResults", maxResults: 5, maxTokensPerSnippet: 128,
+			});
+			assert.ok(init.signal);
+		}));
+		assert.deepEqual(await provider.search("test query", 5), [
+			{ title: "Example", url: "https://example.com/l", snippet: "line1 line2" },
+			{ title: "https://example.org", url: "https://example.org", snippet: "x".repeat(500) },
+		]);
+	});
+});
+
+describe("six-engine catalog and resolution", () => {
 	it("pins the approved Automatic order independently of table-driven tests", () => {
-		assert.deepEqual(SEARCH_ENGINES.map(({ id }) => id), ["tavily", "brave", "exa", "firecrawl", "ollama"]);
+		assert.deepEqual(SEARCH_ENGINES.map(({ id }) => id), ["tavily", "brave", "exa", "firecrawl", "ollama", "linkup"]);
 		assert.equal(isSearchEngineId("chatgpt"), false);
 		assert.equal(isSearchEngineId("deepseek"), false);
 		for (const value of [null, {}, 1, "", "toString"]) assert.equal(isSearchEngineId(value), false);
@@ -320,6 +343,7 @@ const NEW_ADAPTERS = [
 	{ label: "Exa", create: exaProvider, body: { results: [] }, field: "numResults", max: 100 },
 	{ label: "Firecrawl", create: firecrawlProvider, body: { success: true, data: { web: [] } }, field: "limit", max: 100 },
 	{ label: "Ollama", create: ollamaProvider, body: { results: [] }, field: "max_results", max: 10 },
+	{ label: "Linkup", create: linkupProvider, body: { results: [] }, field: "maxResults", max: 20 },
 ] as const;
 
 for (const { label, create, body, field, max } of NEW_ADAPTERS) {

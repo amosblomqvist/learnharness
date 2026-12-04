@@ -217,6 +217,8 @@ describe("sanitizeUserSettings", () => {
 		assert.deepEqual(fc?.agent?.search, { engine: "firecrawl" });
 		const ollama = sanitizeUserSettings({ version: 1, agent: { search: { engine: "ollama" } } });
 		assert.deepEqual(ollama?.agent?.search, { engine: "ollama" });
+		const linkup = sanitizeUserSettings({ version: 1, agent: { search: { engine: "linkup" } } });
+		assert.deepEqual(linkup?.agent?.search, { engine: "linkup" });
 		const bad = sanitizeUserSettings({ version: 1, agent: { search: { engine: "google" } } });
 		assert.equal(bad?.agent?.search, undefined);
 		const notObject = sanitizeUserSettings({ version: 1, agent: { search: "tavily" } });
