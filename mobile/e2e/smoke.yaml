@@ -1,0 +1,42 @@
+# Run against the native Release build, already paired to a running desktop.
+appId: dev.learnharness.mobile
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: settings-button
+    timeout: 15000
+- tapOn:
+    id: filter-practice
+- tapOn:
+    id: filter-teach
+- tapOn:
+    id: filter-all
+- tapOn:
+    id: session-search
+- inputText: Mobile companion
+- eraseText: 100
+- hideKeyboard
+- tapOn:
+    id: new-session-button
+- assertVisible: New session
+- tapOn:
+    id: message-input
+- inputText: Draft preserved during navigation
+- hideKeyboard
+- tapOn:
+    id: back-button
+- tapOn:
+    id: new-session-button
+- assertVisible: Draft preserved during navigation
+- tapOn:
+    id: message-input
+- eraseText: 100
+- hideKeyboard
+- tapOn:
+    id: back-button
+- tapOn:
+    id: settings-button
+- assertVisible: 'Connected · encrypted'
+- tapOn:
+    id: back-button
