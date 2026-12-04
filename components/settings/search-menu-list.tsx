@@ -84,7 +84,7 @@ export function SearchMenuList<T>({
 		/>
 		{!items && loading && <div className="px-2 py-3 text-center text-muted-foreground">{loading}</div>}
 		{items && results.length === 0 && <div className="px-2 py-3 text-center text-muted-foreground">{empty}</div>}
-		<ul ref={listRef} data-testid={listTestid} className="flex max-h-72 flex-col overflow-y-auto px-1">
+		<ul ref={listRef} data-testid={listTestid} className="flex max-h-72 flex-col overflow-y-auto overscroll-contain px-1">
 			{results.map((item, i) => <li key={itemKey(item)}>
 				<button
 					type="button"

@@ -388,7 +388,7 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 				)}
 			</div>
 			{blobs.length > 0 && (
-				<div className="flex max-h-[40dvh] flex-col gap-1 overflow-y-auto">
+				<div className="flex max-h-[40dvh] flex-col gap-1 overflow-y-auto overscroll-contain">
 					{blobs.map((blob) => (
 						<ActivityBlobRow
 							key={blob.id}

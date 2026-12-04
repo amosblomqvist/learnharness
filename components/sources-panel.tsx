@@ -213,7 +213,7 @@ export function SourcesChip({
 						</div>
 
 						{/* 2. Scrollable Content Area */}
-						<div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3.5">
+						<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 flex flex-col gap-3.5">
 							{/* Total Empty State (when 0 sources and 0 references) */}
 							{totalCount === 0 && (
 								<div

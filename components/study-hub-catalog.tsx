@@ -2087,7 +2087,7 @@ export function StudyHubCatalog({
 							<XIcon className="size-4" />
 						</button>
 
-						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto">
+						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto overscroll-contain">
 							<ReadmeModeBanner imageUrl={imageUrl} mode={selectedReadmeMode} />
 
 							<div className="p-6 sm:p-7 space-y-5 pb-8">
@@ -2320,7 +2320,7 @@ export function StudyHubCatalog({
 							<XIcon className="size-4" />
 						</button>
 
-						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto">
+						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto overscroll-contain">
 							<ReadmeModeBanner imageUrl={imageUrl} mode={mode} />
 
 							<div className="p-6 sm:p-7 space-y-5 pb-8">

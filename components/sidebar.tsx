@@ -1632,7 +1632,7 @@ export function SessionsSidebar({
 					</div>
 				)}
 
-				<div ref={listRef} className="flex-1 overflow-y-auto p-2">
+				<div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain p-2">
 					{isArchiveMode ? (
 						<div className="flex flex-col gap-1">
 							{/* Archive Destinations: All Archived, Unorganized */}
