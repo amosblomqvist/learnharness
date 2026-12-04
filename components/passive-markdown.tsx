@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { defaultRehypePlugins, type Components, type StreamdownProps } from "streamdown";
+import { COMMUNITY_README_IMAGE_COUNT } from "@/src/core";
 import { MessageResponse, streamdownPlugins } from "@/components/ai-elements/message";
 import { MarkdownCode, MarkdownDisplayOnlyContext, mdComponents } from "@/components/md-blocks";
 
@@ -39,14 +41,15 @@ function getReadmeComponents() {
 		// Streamdown normally unwraps a paragraph containing only an image;
 		// retain the sanitized paragraph so GitHub's align=center works.
 		p: ({ children, node, ...rest }) => <p {...rest}>{children}</p>,
-		img: ({ src, alt, width, title }) => {
-			const pixels = Number(width);
-			// urlTransform supplies only an approved same-origin image URL.
-			if (typeof src !== "string" || !src.startsWith("/api/plugin-catalog/")) return alt ? <span className="text-muted-foreground">{alt}</span> : null;
-			// eslint-disable-next-line @next/next/no-img-element -- bounded host endpoint, not a remote image optimizer
-			return <img src={src} alt={alt ?? ""} title={title} width={Number.isInteger(pixels) && pixels > 0 && pixels <= 4096 ? pixels : undefined} loading="lazy" decoding="async" className="inline-block max-w-full h-auto" />;
-		},
+		img: ({ src, alt, width, title }) => <ReadmeImage key={typeof src === "string" ? src : undefined} src={typeof src === "string" ? src : undefined} alt={alt} width={Number(width)} title={title} />,
 	};
+}
+function ReadmeImage({ src, alt = "", width, title }: { src?: string; alt?: string; width: number; title?: string }) {
+	const [failed, setFailed] = useState(false);
+	// urlTransform supplies only an approved same-origin image URL.
+	if (failed || !src || !/^\/api\/plugin-catalog\/[a-z0-9-]+\/image\?/.test(src)) return alt ? <span className="text-muted-foreground">{alt}</span> : null;
+	// eslint-disable-next-line @next/next/no-img-element -- bounded host endpoint, not a remote image optimizer
+	return <img src={src} alt={alt} title={title} width={Number.isInteger(width) && width > 0 && width <= 4096 ? width : undefined} loading="lazy" decoding="async" className="inline-block max-w-full h-auto" onError={() => setFailed(true)} />;
 }
 function resolveLink(value: string, baseHref?: string): string | undefined {
 	if (!value.startsWith("https://") && (!baseHref || value.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(value) || /\\/.test(value))) return;
@@ -59,10 +62,20 @@ function resolveLink(value: string, baseHref?: string): string | undefined {
 /** Catalog documents get common static GitHub HTML but only their host-approved
  * image URLs. The startup/announcement and ordinary session profiles stay unchanged. */
 export function CatalogReadmeMarkdown({ markdown, baseHref, imageHref }: { markdown: string; baseHref: string; imageHref: (source: string) => string | undefined }) {
+	// The static document may reference the same file repeatedly. Keep a budget
+	// of distinct approved URLs across all of its rendered Markdown blocks.
+	const images = new Set<string>();
 	return <MarkdownDisplayOnlyContext.Provider value={true}>
 		<MessageResponse mode="static" skipHtml={false} rehypePlugins={readmeRehypePlugins} allowedElements={readmeElements}
 			plugins={{ cjk: streamdownPlugins.cjk }} components={getReadmeComponents()} controls={false}
-			urlTransform={(value, key) => key === "href" ? resolveLink(value, baseHref) : key === "src" ? imageHref(value) : undefined}>{markdown}</MessageResponse>
+			urlTransform={(value, key) => {
+				if (key === "href") return resolveLink(value, baseHref);
+				if (key !== "src") return;
+				const href = imageHref(value);
+				if (!href || (!images.has(href) && images.size >= COMMUNITY_README_IMAGE_COUNT)) return;
+				images.add(href);
+				return href;
+			}}>{markdown}</MessageResponse>
 	</MarkdownDisplayOnlyContext.Provider>;
 }
 

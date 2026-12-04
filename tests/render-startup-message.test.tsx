@@ -173,6 +173,15 @@ it("catalog Markdown keeps safe GitHub HTML and only approved repository images"
 	assert.equal(document.querySelector("a")?.getAttribute("href"), new URL("guide.md", baseHref).href);
 });
 
+it("catalog Markdown limits distinct automatically fetched images and preserves alt text", () => {
+	const baseHref = `https://github.com/example/plugin/blob/${"a".repeat(40)}/README.md`;
+	const markdown = Array.from({ length: 16 }, (_, index) => `![Screenshot ${index}](shot-${index}.png)`).join("\n\n");
+	const html = renderToStaticMarkup(<CatalogReadmeMarkdown markdown={markdown} baseHref={baseHref} imageHref={source => `/api/plugin-catalog/example/image?path=${source}`} />);
+	const { document } = parseHTML(`<html><body>${html}</body></html>`);
+	assert.equal(document.querySelectorAll("img").length, 12);
+	assert.ok(document.body.textContent?.includes("Screenshot 15"));
+});
+
 it("renders pinned README links but never loads external images or active content", () => {
 	const baseHref = `https://github.com/example/plugin/blob/${"a".repeat(40)}/docs/README.md`;
 	const html = renderToStaticMarkup(<PassiveMarkdown baseHref={baseHref} markdown={`# README\n\nUse \`inlineCode\`.\n\n[Guide](../guide.md) [Section](#section) [External](https://example.org/) [Unsafe](javascript:alert%281%29) [Protocol-relative](//example.org/) [Credentials](https://a:b@example.org/)\n\n![Remote](https://example.org/image.png)\n\n<img src="https://example.org/html.png">\n\n\`\`\`mermaid\na-->b\n\`\`\``} />);
