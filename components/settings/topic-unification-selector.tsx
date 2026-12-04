@@ -440,7 +440,7 @@ export function TopicUnificationSelector({
 						data-testid={`topic-unification-${opt.id}`}
 						onClick={() => onChange(opt.id)}
 						className={cn(
-							"group relative flex flex-col justify-between rounded-lg border p-2.5 text-left transition-[border-color,background-color,box-shadow,transform] duration-200 ease-out cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/40",
+							"group relative flex flex-col justify-between rounded-lg border p-2.5 text-left transition-[border-color,background-color,box-shadow,scale] duration-200 ease-out cursor-pointer active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/40",
 							active
 								? "border-foreground/40 bg-accent/30 dark:bg-accent/20 shadow-xs"
 								: "border-border/60 bg-background/50 hover:border-border hover:bg-muted/20"
