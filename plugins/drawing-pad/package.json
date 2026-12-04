@@ -11,10 +11,10 @@
     "test": "tsx --test tests/*.test.ts",
     "test:browser": "node tests/browser.mjs"
   },
-  "dependencies": { "html-to-image": "1.11.13" },
   "devDependencies": {
     "@types/node": "24.13.3",
     "esbuild": "0.28.2",
+    "html-to-image": "1.11.13",
     "learnharness-plugin-api": "file:.sdk",
     "puppeteer-core": "25.16.0",
     "tsx": "4.23.12",

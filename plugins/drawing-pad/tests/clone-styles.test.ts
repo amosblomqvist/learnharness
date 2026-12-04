@@ -11,3 +11,9 @@ it("copies baseline-source after vertical-align, keeping every other property in
 it("leaves a browser without baseline-source unchanged", () => {
   assert.deepEqual(cloneStyleProperties(["display", "vertical-align"]), ["display", "vertical-align"]);
 });
+it("drops custom and non-painting properties but keeps those that draw form controls or change layout", () => {
+  const kept = cloneStyleProperties(["--tw-ring", "animation-name", "cursor", "scroll-margin-top", "scrollbar-color", "color-scheme", "accent-color",
+    "break-inside", "orphans", "ruby-position", "math-style", "hyphenate-character", "will-change", "-webkit-locale", "color"]);
+  assert.deepEqual(kept, ["scrollbar-color", "color-scheme", "accent-color", "break-inside", "orphans", "ruby-position", "math-style",
+    "hyphenate-character", "will-change", "-webkit-locale", "color"]);
+});

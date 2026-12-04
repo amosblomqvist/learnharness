@@ -10,6 +10,9 @@ import { createPluginSessionActionContext, saveOverrides, loadOverrides, eventBi
 import { activate } from "../src/main.ts";
 import { acceptedPoseKeys } from "../src/poses.ts";
 import { referenceFontCSS } from "../src/fonts.ts";
+import { cloneReference, cloneToSvg } from "../src/snapshot.ts";
+import { toSvg } from "html-to-image";
+import { edgeCaseCss, edgeCaseHtml } from "./snapshot-edge-cases.mjs";
 
 const nativeFetch = window.fetch.bind(window);
 window.fetch = (input, init) => {
@@ -211,14 +214,52 @@ window.fixture = {
   pendingPoseReads() { return heldPoseReads.length; },
   releasePoseReads() { window.fixture.holdPoseReads = false; for (const resolve of heldPoseReads.splice(0)) resolve(); },
   fontFetchMode: "normal", pendingFontFetches: 0, abortedFontFetches: 0,
-  async fontCssProbe() {
+  async fontCssProbe(signal = new AbortController().signal) {
     const root = document.createElement("div"); root.className = "drawing-pad-reference"; root.textContent = "Font probe"; document.body.append(root);
-    try { return await referenceFontCSS(root, new AbortController().signal); } finally { root.remove(); }
+    try { return await referenceFontCSS(root, signal); } finally { root.remove(); }
   },
   replayOnOpen: false, contentMounts: 0,
   replayContent() { surface?.replay(); },
   holdDecode: false, coldFonts: false, coldFontFetches: 0,
   pendingDecodes() { return heldDecodes.length; },
+  /** Serialize the mounted reference with the snapshot clone and with
+   * html-to-image copying every computed property (what Draw used before), and
+   * count the pixels that differ at each pixel ratio. */
+  async compareSerializers(ratios) {
+    const root = document.querySelector(".drawing-pad-reference"), signal = new AbortController().signal;
+    const extra = document.createElement("div"); extra.className = "lh-prose"; extra.innerHTML = `<style>${edgeCaseCss}</style>${edgeCaseHtml}`;
+    root.append(extra);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const width = root.clientWidth, height = root.scrollHeight;
+    const oldCSS = await referenceFontCSS(root, signal);
+    const oldSvg = await toSvg(root, { fontEmbedCSS: oldCSS, width, height,
+      includeStyleProperties: [...getComputedStyle(document.documentElement)].filter(name => name !== "baseline-source").concat("baseline-source"),
+      style: { position: "static", left: "0", top: "0", width: `${width}px`, height: `${height}px`, maxHeight: "none", overflow: "visible" } });
+    const clone = cloneReference(root, { width, height });
+    const newCSS = await referenceFontCSS(root, signal, clone.families, clone.text);
+    const newSvg = await cloneToSvg(clone, newCSS, signal);
+    const pixels = async (svg, css, ratio) => {
+      const sheet = new CSSStyleSheet(); sheet.replaceSync(css);
+      await Promise.allSettled([...sheet.cssRules].flatMap(rule => rule instanceof CSSFontFaceRule ? [new FontFace("compare-serializers", rule.style.getPropertyValue("src")).load()] : []));
+      const image = new Image(); image.src = svg; await nativeDecode.call(image);
+      const canvas = Object.assign(document.createElement("canvas"), { width: Math.round(width * ratio), height: Math.round(height * ratio) });
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      context.fillStyle = "#123456"; context.fillRect(0, 0, canvas.width, canvas.height); context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return { data: context.getImageData(0, 0, canvas.width, canvas.height).data, png: canvas.toDataURL("image/png") };
+    };
+    const differing = [], pictures = [];
+    for (const ratio of ratios) {
+      const [a, b] = [await pixels(oldSvg, oldCSS, ratio), await pixels(newSvg, newCSS, ratio)];
+      let count = 0;
+      for (let i = 0; i < a.data.length; i += 4) if (a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1] || a.data[i + 2] !== b.data[i + 2] || a.data[i + 3] !== b.data[i + 3]) count++;
+      differing.push(count);
+      // Keep both pictures of a failing ratio as evidence.
+      if (count) pictures.push({ ratio, old: a.png, new: b.png });
+    }
+    extra.remove();
+    return { differing, pictures, oldLength: oldSvg.length, newLength: newSvg.length, elements: root.querySelectorAll("*").length,
+      math: !!root.querySelector(".katex"), diagram: [...root.querySelectorAll("svg")].some(svg => svg.textContent.includes("ORANGE_NODE")) };
+  },
   releaseDecodes() { for (const finish of heldDecodes.splice(0)) finish(); },
   async ready() {
     const info = { id: "drawing-pad", enabled: true, status: "active", revision: "fixture", manifest: { apiVersion: 1, id: "drawing-pad", name: "Drawing Pad", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" } };

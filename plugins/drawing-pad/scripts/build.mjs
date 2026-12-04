@@ -20,6 +20,4 @@ for (const result of [frontend, backend]) for (const input of Object.keys(result
 }
 for (const file of ["manifest.json", "README.md", "LICENSE", "THIRD-PARTY.md"]) fs.copyFileSync(path.join(root, file), path.join(output, file));
 fs.copyFileSync(path.join(root, "src/styles.css"), path.join(output, "styles.css"));
-fs.mkdirSync(path.join(output, "licenses"));
-fs.copyFileSync(path.join(root, "node_modules/html-to-image/LICENSE"), path.join(output, "licenses/html-to-image-LICENSE"));
 console.log(`Built Drawing Pad plugin only: ${output}`);

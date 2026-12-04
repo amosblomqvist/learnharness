@@ -717,6 +717,8 @@ try {
   await chord("h", true); assert.equal(await run(() => window.fixture.keyEvents.filter(event => event.binding === "mod+shift+h").at(-1).invoked), false);
   group("editing shortcuts fail closed during gestures, with a closed pad, and behind modal/popup/foreign surfaces");
 
+  // Font data is cached per window: start each font-failure group from a cold cache.
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
   await call("navigate", "font-response-failure", "teaching", question); await run(() => { window.fixture.fontFetchMode = "html"; });
   await page.click("#draw"); await page.waitForFunction(() => document.querySelector('.drawing-pad-status[role="alert"]'));
   assert.match(await run(() => document.querySelector(".drawing-pad-status").textContent), /Could not load a reference font/);
@@ -725,12 +727,40 @@ try {
   assert.deepEqual(await pageStyles(), stylesBefore);
   group("HTML font responses fail closed instead of being inserted as live CSS or silently skipping fonts");
 
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
   await call("navigate", "font-fetch-cancel", "teaching", question); await run(() => { window.fixture.fontFetchMode = "hold"; });
   await page.click("#draw"); await page.waitForFunction(() => window.fixture.pendingFontFetches > 0); await close();
   assert.equal(await run(() => window.fixture.pendingFontFetches), 0); assert.ok(await run(() => window.fixture.abortedFontFetches) > 0);
   await run(() => { window.fixture.fontFetchMode = "normal"; }); await open();
   assert.deepEqual(await pageStyles(), stylesBefore);
   group("closing during font embedding aborts font fetches and reopening recovers without stylesheet mutation");
+
+  // Font data and assembled font CSS are cached per window; a fresh page starts cold.
+  const fontRequests = () => requests.filter(url => /\.(?:ttf|woff2?)$/.test(new URL(url).pathname)).length;
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await run(() => {
+    window.fixture.fontFetchMode = "hold"; window.fixture.abortedFontFetches = 0; window.fixture.heldProbe = new AbortController();
+    window.fixture.heldResult = window.fixture.fontCssProbe(window.fixture.heldProbe.signal).then(() => "embedded", error => String(error));
+  });
+  await page.waitForFunction(() => window.fixture.pendingFontFetches > 0); await run(() => window.fixture.heldProbe.abort());
+  assert.match(await run(() => window.fixture.heldResult), /abort/i);
+  assert.equal(await run(() => window.fixture.pendingFontFetches), 0, "the last waiting capture leaving aborts the shared request");
+  assert.ok(await run(() => window.fixture.abortedFontFetches) > 0);
+  await run(() => { window.fixture.fontFetchMode = "normal"; });
+  const coldFonts = await call("fontCssProbe");
+  assert.match(coldFonts, /data:font\/ttf;base64,/, "a capture after an aborted one still embeds fonts");
+  assert.equal(await call("fontCssProbe"), coldFonts, "cached font CSS is byte-identical to the cold result");
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await run(() => { window.fixture.fontFetchMode = "html"; });
+  assert.match(await run(() => window.fixture.fontCssProbe().then(() => "embedded", error => String(error))), /Could not load a reference font/);
+  await run(() => { window.fixture.fontFetchMode = "normal"; });
+  assert.match(await call("fontCssProbe"), /data:font\/ttf;base64,/, "a failed font request is retried by the next capture");
+  await call("navigate", "font-cache-first", "teaching", question); await open(); await close();
+  const fontsBeforeSecondOpen = fontRequests();
+  await call("navigate", "font-cache-second", "teaching", { ...question, question: { ...question.question, question: "Find $y^2$ when $y=4$." } }); await open();
+  assert.equal(fontRequests(), fontsBeforeSecondOpen, "a second open on a new question requests no fonts");
+  await close();
+  group("font data is fetched once per window: aborted and failed requests are not kept, cached CSS is identical, a second open requests no fonts");
 
   // Repaint economy: full display repaints are counted through clearRect, which
   // only a full repaint calls. A fresh page keeps the theme step to one sheet.
@@ -1057,9 +1087,15 @@ try {
   await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
   const sentences = { ...question, question: { ...question.question, id: "sentences", question: "What changes in the second sentence?",
     options: [{ value: "a", label: "The word order changes; Bharata now sees Rāma." }, { value: "b", label: "The word order changes; Rāma still sees Bharata." }] } };
-  await call("navigate", "cold-fonts", "teaching", sentences);
-  await open(); await close(); await open(); const cachedReference = await bg(); await close();
-  await run(() => { window.fixture.coldFonts = true; }); await open(); const coldReference = await bg(); await close();
+  // The second open in a session uses fonts the renderer has loaded. A reopen recalls its
+  // picture, so the cold capture uses another session, and fonts are cached per window,
+  // so it starts on a fresh page.
+  await call("navigate", "warm-fonts", "teaching", sentences);
+  await open(); await close(); await call("navigate", "cached-fonts", "teaching", sentences); await open(); const cachedReference = await bg(); await close();
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
+  await run(() => { window.fixture.coldFonts = true; }); await call("navigate", "cold-fonts", "teaching", sentences);
+  await open(); const coldReference = await bg(); await close();
   await run(() => { window.fixture.coldFonts = false; });
   assert.ok(await run(() => window.fixture.coldFontFetches) > 0, "the uncached-font reference fetched its font under a fresh URL");
   assert.equal(await rasterDiff(coldReference, cachedReference), 0, "pixels differing between the uncached-font and cached-font references");
@@ -1128,6 +1164,25 @@ try {
   await close(); await run(() => document.querySelector("[data-session-surface-region]").removeAttribute("data-session-surface"));
   assert.ok(unmatchedRows <= 2, `${unmatchedRows} rows hold ink in only one of the dark (${darkRows.size} rows) and light (${lightRows.size} rows) references`);
   group("a theme change re-renders the reference under the session page's reading rules, so the recolored reference keeps the original layout");
+  await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
+  const mixed = { ...question, question: { ...question.question, id: "serializers",
+    question: ["Compare the **serializers** on [mixed](#fixture) content.", "## Heading", "Inline $\\frac{a}{b}$ and display:",
+      "$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}$$", "| Col A | Col B |\n|---|---:|\n| $x^2$ | `code` |\n| a longer cell | 42 |",
+      "```python\ndef f(x):\n    return x ** 2  # square\n```", "- one\n  - nested\n- [x] done\n- [ ] open", "1. first\n2. second",
+      "> quoted *text*", "Rāma — महाभारतम् 😀 مرحبا ✓", "```mermaid\ngraph TD; A[ORANGE_NODE]-->B[APPLE_NODE];\n```"].join("\n\n"),
+    options: [{ value: "a", label: "$\\Delta L = -0.19$; the loss falls." }, { value: "b", label: "The word order changes; Rāma still sees Bharata." }] } };
+  await call("navigate", "serializers", "teaching", mixed);
+  await run(() => { window.fixture.holdDecode = true; }); await page.click("#draw");
+  await page.waitForFunction(() => window.fixture.pendingDecodes() > 0, { timeout: 30000 });
+  const serializers = await call("compareSerializers", [1, 1.25]);
+  await run(() => { window.fixture.holdDecode = false; window.fixture.releaseDecodes(); }); await waitForSheet(); await close();
+  await run(() => document.querySelector("[data-session-surface-region]").removeAttribute("data-session-surface"));
+  for (const { ratio, ...pictures } of serializers.pictures) for (const [name, png] of Object.entries(pictures))
+    fs.writeFileSync(path.join(evidence, `serializers-${ratio}-${name}.png`), Buffer.from(png.split(",")[1], "base64"));
+  assert.ok(serializers.math && serializers.diagram, "the compared reference holds math and a Mermaid diagram");
+  assert.deepEqual(serializers.differing, [0, 0], `pixels differing from html-to-image at ratios 1 and 1.25 (${serializers.elements} elements)`);
+  assert.ok(serializers.newLength < serializers.oldLength / 2, `snapshot SVG ${serializers.newLength} bytes, html-to-image ${serializers.oldLength}`);
+  group("the snapshot clone draws a mixed reference pixel-identical to html-to-image's full property copy, in a fraction of the SVG");
   assert.deepEqual(await run(() => window.fixture.errors), []); assert.deepEqual(denied, []); assert.deepEqual(errors, []);
   await call("dispose"); assert.equal(await page.$("#pad"), null);
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady); await open(); assert.equal(await ink(), 0);

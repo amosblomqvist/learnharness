@@ -1,10 +1,10 @@
-import { toSvg } from "html-to-image";
 import { abortable, frame } from "./abort.ts";
 import { paintInk } from "./strokes.ts";
 import { referenceFontCSS } from "./fonts.ts";
-import { cloneStyleProperties } from "./clone-styles.ts";
+import { cloneReference, cloneToSvg } from "./snapshot.ts";
 import { exportBounds, exportRaster, referenceBounds } from "./geometry.ts";
-import type { Capture, Draft } from "./state.ts";
+import type { Captured } from "./recent.ts";
+import type { Capture } from "./state.ts";
 
 export function hasVisibleInk(canvas: HTMLCanvasElement): boolean {
   const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -49,14 +49,25 @@ async function waitForReference(root: HTMLElement, slots: readonly HTMLElement[]
 }
 /** An SVG image fetches a unicode-range font subset only when its first layout
  * meets one of that subset's characters, so that layout falls back to another
- * font. Fonts this page already loaded from the same URLs are ready for it. */
+ * font. Fonts this page already loaded from the same URLs are ready for it.
+ * The loaded faces are kept, once per font set, so later captures skip this. */
+const warmed = new Map<string, { face: FontFace; loaded: Promise<unknown> }>();
 function loadEmbeddedFonts(css: string): Promise<unknown> {
   const sheet = new CSSStyleSheet(); sheet.replaceSync(css);
-  return Promise.allSettled([...sheet.cssRules].flatMap(rule =>
-    rule instanceof CSSFontFaceRule ? [new FontFace("drawing-pad-reference-font", rule.style.getPropertyValue("src")).load()] : []));
+  return Promise.all([...sheet.cssRules].flatMap(rule => {
+    if (!(rule instanceof CSSFontFaceRule)) return [];
+    const source = rule.style.getPropertyValue("src");
+    let warm = warmed.get(source);
+    if (!warm) {
+      // Keep the face, so the page keeps its font data for later captures.
+      const face = new FontFace("drawing-pad-reference-font", source);
+      warmed.set(source, warm = { face, loaded: face.load().catch(() => {}) });
+    }
+    return [warm.loaded];
+  }));
 }
 export async function captureBackground(root: HTMLElement | undefined, slots: readonly HTMLElement[], width: number, height: number,
-  background: string, signal: AbortSignal, frozenSize?: { width: number; height: number; pixelRatio: number }): Promise<Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">> {
+  background: string, signal: AbortSignal, frozenSize?: { width: number; height: number; pixelRatio: number }): Promise<Captured> {
   signal.throwIfAborted();
   if (width <= 0 || height <= 0) throw new Error("The drawing sheet is not visible.");
   const pixelRatio = frozenSize?.pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2);
@@ -71,20 +82,22 @@ export async function captureBackground(root: HTMLElement | undefined, slots: re
     let changed = false;
     const observer = new MutationObserver(() => { changed = true; });
     observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
-    let svg: string, fontEmbedCSS = "", svgWidth = 0, svgHeight = 0;
+    let svg = "", fontEmbedCSS = "", svgWidth = 0, svgHeight = 0;
     try {
-      do {
+      for (let attempt = 0; ; attempt++) {
+        // The reference was just found settled; wait again only after it changed.
+        if (attempt) await waitForReference(root, slots, signal);
         changed = false;
-        await waitForReference(root, slots, signal);
-        fontEmbedCSS = await referenceFontCSS(root, signal);
         svgWidth = frozenSize?.width ?? root.clientWidth; svgHeight = frozenSize?.height ?? root.scrollHeight;
-        svg = await abortable(toSvg(root, { fontEmbedCSS, width: svgWidth, height: svgHeight,
-          includeStyleProperties: cloneStyleProperties(window.getComputedStyle(document.documentElement)),
-          style: { position: "static", left: "0", top: "0", width: `${svgWidth}px`, height: `${svgHeight}px`, maxHeight: "none", overflow: "visible" } }), signal);
-      } while (changed);
+        // One synchronous copy: the clone is the reference at a single instant.
+        const clone = cloneReference(root, { width: svgWidth, height: svgHeight });
+        fontEmbedCSS = await referenceFontCSS(root, signal, clone.families, clone.text);
+        svg = await cloneToSvg(clone, fontEmbedCSS, signal);
+        if (!changed) break;
+      }
     } finally { observer.disconnect(); }
     await abortable(loadEmbeddedFonts(fontEmbedCSS), signal);
-    const image = new Image(); image.src = svg!;
+    const image = new Image(); image.src = svg;
     await abortable(image.decode(), signal);
     // Freeze the reference at the CSS-pixel size it was serialized at. Never fit it to a viewport.
     width = svgWidth; height = svgHeight;
