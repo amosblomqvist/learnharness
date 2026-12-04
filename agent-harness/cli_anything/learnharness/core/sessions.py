@@ -18,15 +18,15 @@ def session_route(session_id: str) -> str:
 
 def protected_profile_paths(workspace: Path, environ: Mapping[str, str]) -> ProfilePaths:
     """Return the default profile plus any profile configured through the environment."""
-    paths = ProfilePaths([workspace / "data"], [workspace], [])
+    data_dirs, credential_dirs, auth_files = [workspace / "data"], [workspace], []
     if environ.get("LH_DATA_DIR"):
-        paths.data_dirs.append(Path(environ["LH_DATA_DIR"]).absolute())
+        data_dirs.append(Path(environ["LH_DATA_DIR"]).absolute())
     if environ.get("LH_AUTH_FILE"):
         auth_file = Path(environ["LH_AUTH_FILE"]).absolute()
-        paths.auth_files.append(auth_file)
+        auth_files.append(auth_file)
         # Subscription credential files sit next to the auth file.
-        paths.credential_dirs.append(auth_file.parent)
-    return paths
+        credential_dirs.append(auth_file.parent)
+    return ProfilePaths(data_dirs, credential_dirs, auth_files)
 
 
 def is_protected(path: Path, profile: ProfilePaths) -> bool:
