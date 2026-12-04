@@ -45,6 +45,7 @@
     "node_modules",
     "dist",
     ".next",
-    "mobile"
+    "mobile",
+    ".mobile-test"
   ]
 }
