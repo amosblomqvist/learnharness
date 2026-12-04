@@ -78,13 +78,13 @@ profile learnharness-electron /opt/learnharness-electron/electron flags=(unconfi
 }
 ```
 
-Once the administrator loads that profile, launch from `workspace/` as your ordinary user:
+Once the administrator loads that profile, the Linux checkout launcher uses the matching runtime in `/opt/learnharness-electron` automatically. Launch from `workspace/` as your ordinary user:
 
 ```sh
-ELECTRON_OVERRIDE_DIST_PATH=/opt/learnharness-electron bash scripts/bootstrap-linux.sh --register
+bash scripts/bootstrap-linux.sh --register
 ```
 
-After registration, you can use `ELECTRON_OVERRIDE_DIST_PATH=/opt/learnharness-electron learn`. Set the override to the directory containing the `electron` binary. When the checkout upgrades Electron, have the administrator update the trusted distribution to match. This setup retains Chromium's sandbox and keeps the system-wide restriction enabled.
+After registration, run `learn` from any terminal. For a trusted distribution installed at another path, set `ELECTRON_OVERRIDE_DIST_PATH` to the directory containing the `electron` binary. When the checkout upgrades Electron, have the administrator update the trusted distribution to match. The launcher reports a version mismatch for the automatically selected runtime. This setup retains Chromium's sandbox and keeps the system-wide restriction enabled.
 
 ### Other devices on your network
 

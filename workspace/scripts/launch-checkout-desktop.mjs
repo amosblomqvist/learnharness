@@ -1,7 +1,7 @@
 /** Prepare the Windows or Linux checkout and hand its lifetime over to Electron. */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import * as path from "node:path";
@@ -153,9 +153,48 @@ async function preparePlugins({ state, save }) {
 	save();
 }
 
+/** Find the fixed executable path used by the Linux sandbox setup in docs/development.md. */
+export function findLinuxSystemElectron(requiredVersion, override) {
+	if (override) return undefined;
+
+	const directory = "/opt/learnharness-electron";
+	const executable = path.join(directory, "electron");
+	const versionFile = path.join(directory, "version");
+	try {
+		const installation = fs.lstatSync(directory, { throwIfNoEntry: false });
+		if (!installation) return undefined;
+
+		const locations = [
+			["/", "isDirectory"],
+			["/opt", "isDirectory"],
+			[directory, "isDirectory"],
+			[executable, "isFile"],
+			[versionFile, "isFile"],
+		];
+		for (const [filename, type] of locations) {
+			const entry = filename === directory ? installation : fs.lstatSync(filename, { throwIfNoEntry: false });
+			if (entry?.uid !== 0 || !entry[type]() || (entry.mode & 0o022)) {
+				throw new Error(`${filename} must be a root-owned ${type === "isDirectory" ? "directory" : "regular file"} protected from group and other writes.`);
+			}
+		}
+		fs.accessSync(executable, fs.constants.X_OK);
+		const version = fs.readFileSync(versionFile, "utf8").trim().replace(/^v/, "");
+		if (version !== requiredVersion) {
+			throw new Error(`Electron at ${directory} reports version "${version}", but this checkout requires ${requiredVersion}.`);
+		}
+		return executable;
+	} catch (error) {
+		throw new Error(`${error.message} Ask an administrator to install or repair Electron ${requiredVersion} at ${directory}. See docs/development.md#linux-electron-sandbox.`, { cause: error });
+	}
+}
+
 async function startDesktop() {
-	console.log("[launcher] Checking the desktop runtime (downloads Electron if needed)...");
-	const executable = require("electron");
+	const systemExecutable = process.platform === "linux"
+		? findLinuxSystemElectron(require("electron/package.json").version, process.env.ELECTRON_OVERRIDE_DIST_PATH)
+		: undefined;
+	if (systemExecutable) console.log(`[launcher] Using the system Electron runtime at ${systemExecutable}.`);
+	else console.log("[launcher] Checking the desktop runtime (downloads Electron if needed)...");
+	const executable = systemExecutable ?? require("electron");
 	if (!existsSync(executable)) throw new Error("Electron's executable is missing. Run npx install-electron --no, then try again.");
 	const env = { ...process.env, LH_DEV_URL: origin, LH_CHECKOUT_NODE: process.execPath };
 	delete env.ELECTRON_RUN_AS_NODE;
