@@ -38,7 +38,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	const offer: CommunityOffer = { listing, action: "Install", uninstallable: false, release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64) } };
 	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend" }, release: offer.release, action: null, uninstallable: false };
 	const managedOffer: CommunityOffer = { listing: { ...listing, id: "managed", name: "ZZZ Managed" }, release: offer.release, action: null, uninstallable: true };
-	let communityEnabled = true, catalogReads = 0, managedInstalled = true;
+	let communityEnabled = true, catalogReads = 0, managedInstalled = true, catalogUnavailable = false;
 	const readmeReads: string[] = [];
 	let finishFirstReadme!: (response: Response) => void;
 	const firstReadme = new Promise<Response>(resolve => { finishFirstReadme = resolve; });
@@ -47,7 +47,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	const pendingInstall = new Promise<Response>(resolve => { replyToInstall = resolve; });
 	Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
 		fetch: async (url: string) => {
-			if (url === "/api/plugin-catalog") { catalogReads++; return Response.json({ offers: [offer, installedOffer, { ...managedOffer, action: managedInstalled ? null : "Install", uninstallable: managedInstalled }] }); }
+			if (url === "/api/plugin-catalog") { catalogReads++; if (catalogUnavailable) return Response.json({ error: "Catalog unavailable" }, { status: 503 }); return Response.json({ offers: [offer, installedOffer, { ...managedOffer, action: managedInstalled ? null : "Install", uninstallable: managedInstalled }] }); }
 			if (url.startsWith("/api/plugin-catalog/") && url.includes("?sha256=")) {
 				readmeReads.push(url);
 				if (readmeReads.length === 1) return firstReadme;
@@ -87,7 +87,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 				communityEnabled = JSON.parse(String(init.body)).enabled;
 				return Response.json({ communityEnabled });
 			}
-			return Response.json({ plugins: [info("schema"), info("custom"), info("backend"), info("loading"), info("broken"), info("disabled", false), ...(managedInstalled ? [{ ...info("managed", false), repository: listing.repository }] : [])], directory: "/fixtures/plugins", communityEnabled, conflicts: [{ id: "schema", error: "Community schema skipped: reserved Core plugin ID" }] });
+			return Response.json({ plugins: [info("schema"), info("custom"), info("backend"), info("loading"), info("broken"), info("disabled", false), ...(managedInstalled ? [{ ...info("managed", false), repository: listing.repository }] : [])], directory: "/fixtures/plugins", communityEnabled, catalogUninstallableIds: managedInstalled ? ["managed"] : [], conflicts: [{ id: "schema", error: "Community schema skipped: reserved Core plugin ID" }] });
 		},
 		importModule: async url => modules[decodeURIComponent(url.split("/")[3]!)]!,
 		pathname: () => "/", navigate() {},
@@ -199,6 +199,17 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await click(`${detail} [aria-label="Settings for Plugin backend"]`);
 		assert.equal(document.querySelector(dialog), null);
 		assert.ok(page()?.querySelector('[data-testid="section-plugin-backend"]'), "catalog gear opens existing plugin settings");
+		managedInstalled = true; catalogUnavailable = true;
+		await act(async () => { await owner.manager.reload(); });
+		await click('[data-testid="settings-nav-plugins"]');
+		await click(browse);
+		assert.match(document.querySelector(dialog)!.textContent!, /Catalog unavailable/);
+		await click(`${dialog} [aria-label="Close Browse"]`);
+		const localUninstall = '[data-testid="plugin-managed"] [aria-label="Uninstall Plugin managed"]';
+		assert.equal(document.querySelector(localUninstall)?.hasAttribute("disabled"), false);
+		await click(localUninstall);
+		assert.equal(managedInstalled, false, "Installed uninstalls without a catalog offer");
+		assert.equal(document.querySelector(localUninstall), null);
 		await click('[data-testid="settings-nav-plugin:schema"]');
 		await click('[data-testid="section-plugin-schema"] [role="switch"]');
 		assert.deepEqual(changes, [true]);

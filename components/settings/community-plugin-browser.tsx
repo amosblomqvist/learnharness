@@ -41,7 +41,7 @@ export function CatalogOperationStatus({ operation }: { operation?: CatalogOpera
 	return operation && operation.phase !== "success" && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }
 
-export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpenSettings, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; onUninstall: (offer: CommunityOffer, revision: string) => void; onOpenSettings: (id: string) => void; operation?: CatalogOperation }) {
+export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpenSettings, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; onUninstall: (plugin: FrontendPlugin) => void; onOpenSettings: (id: string) => void; operation?: CatalogOperation }) {
 	const { snapshot } = usePlugins();
 	const [catalog, setCatalog] = useState<{ offers: CommunityOffer[]; completed?: CatalogOperation; revision: string } | null>(null);
 	const [query, setQuery] = useState("");
@@ -133,8 +133,9 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 	</HostDialog>;
 }
 
-function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onUninstall, onOpenSettings }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onUninstall: (offer: CommunityOffer, revision: string) => void; onOpenSettings: (id: string) => void }) {
+function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onUninstall, onOpenSettings }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onUninstall: (plugin: FrontendPlugin) => void; onOpenSettings: (id: string) => void }) {
 	const { listing, release, action, uninstallable } = offer;
+	const { snapshot } = usePlugins();
 	const source = communitySource(listing.repository);
 	const busy = operation?.phase === "pending";
 	return <>
@@ -149,8 +150,8 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onU
 				{action && actionCurrent && <Button type="button" aria-label={`${action} ${listing.name}`} disabled={busy || plugin?.busy} onClick={() => onInstall(offer)}>{busy && operation.id === listing.id ? `${action === "Update" ? "Updating" : "Installing"}…` : action}</Button>}
 				{plugin?.info.repository === listing.repository && <Button type="button" variant="outline" aria-label={`Uninstall ${listing.name}`}
 					title={plugin.info.enabled ? "Disable the plugin before uninstalling" : !uninstallable ? "This build cannot be uninstalled from the catalog" : "Uninstall the build and keep its saved data"}
-					disabled={!actionCurrent || !uninstallable || busy || plugin.busy || plugin.info.enabled || plugin.info.status !== "disabled"}
-					onClick={() => onUninstall(offer, plugin.info.revision)}>Uninstall</Button>}
+					disabled={!actionCurrent || !uninstallable || !snapshot.catalogUninstallableIds?.includes(listing.id) || busy || plugin.busy || plugin.info.enabled || plugin.info.status !== "disabled"}
+					onClick={() => onUninstall(plugin)}>Uninstall</Button>}
 				{plugin && <div className="flex flex-wrap items-center gap-2">
 					<span className="font-prose text-sm text-muted-foreground">Installed{plugin.info.manifest ? ` v${plugin.info.manifest.version}` : ""}{plugin.info.repository !== listing.repository ? " (not from this catalog source)" : ""}</span>
 					<span className="font-prose text-sm text-muted-foreground">{plugin.busy ? "Saving…" : plugin.info.enabled ? "Enabled" : "Disabled"}</span>

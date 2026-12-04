@@ -52,7 +52,12 @@ paths, compatibility and built entries before executing code. Disabled packages 
 inspected without evaluation. New Core and community plugins default to disabled.
 Community execution also requires a persisted global opt-in; existing community
 choices are suspended until it is on. Per-plugin choices share `plugins-state.json`
-and survive app updates.
+and survive app updates. Turning Restricted mode on fences live community execution
+before saving the choice and immediately notifies every connected window, even during
+other management requests. If saving fails, the process remains fenced and Settings
+reports that restart may resume the previously saved mode, with a retry to persist Off.
+Community teardown is per-package: unfinished activation/cleanup gates only that
+package's next activation or removal, not other packages or host management.
 
 Code/data locations are explicit:
 
@@ -83,6 +88,8 @@ Electron sets `LH_DATA_DIR` to `<Electron userData>/data`; on macOS this is
 repository `data/`. Backend activation and disabled-package task recovery use the same
 origin-aware writable path resolver; neither falls back to old community copies of core
 data. Recovery never executes plugin code or creates missing data directories.
+Catalog staging folders (`.catalog-stage-*`) are excluded from recovery and discovery;
+retain crash-leftover contents for manual recovery.
 
 Refresh discovers manual folders/first builds; admitted code changes require a server
 restart. There is no hot replacement, separate development registration, runtime npm
@@ -95,7 +102,9 @@ with saved data but no build is not an installed plugin. Installing the same cat
 source again publishes a new `dist/` alongside retained data, never overwriting sibling
 files. If code from the removed build was admitted in the current process, restart
 before enabling a reinstallation. Manual or locally modified builds are not removed
-by the catalog. Uninstall does not remotely revoke any code and cannot undo prior
+by the catalog. Installed exposes local uninstall eligibility without fetching the
+remote catalog, including if a listing is removed or the feed is unavailable.
+Uninstall does not remotely revoke any code and cannot undo prior
 plugin effects; these are local, single-host lifecycle operations, not filesystem
 transactions.
 

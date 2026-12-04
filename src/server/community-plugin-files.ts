@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 
-export const COMMUNITY_STAGE_PREFIX = ".catalog-stage-";
+import { COMMUNITY_STAGE_PREFIX } from "../core/plugins.ts";
 
 /** Use the entire installed dist tree, not only the host's executable snapshot.
  * A locally edited file or an added directory makes an update ineligible. */

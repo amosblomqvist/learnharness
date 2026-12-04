@@ -22,7 +22,7 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? "No Core plugins available." : "No community plugins installed."}</p>
 			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
 	return <SettingsSection title={core ? "Core plugins" : "Community plugins"} testid={core ? "section-core-plugins" : "section-plugins"}>
-		{snapshot.error && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
+		{snapshot.error && snapshot.error !== snapshot.communityModeError && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
 		{core ? installed : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border/60 [&>*:not(:last-child)]:pb-4">
 			<div>
 				<div className={allowed ? undefined : "rounded-lg border border-border bg-muted/25 p-4"}>
@@ -38,6 +38,7 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 						<p>Exiting restricted mode resumes any plugins you previously enabled.</p>
 					</div>}
 				</div>
+				{snapshot.communityModeError && <div role="alert" className="mt-2 space-y-2 text-xs text-destructive"><p>{snapshot.communityModeError}</p><Button variant="outline" size="sm" disabled={!manager || snapshot.communityChanging} onClick={() => void manager?.setCommunityEnabled(false)}>Retry saving Restricted mode</Button></div>}
 				{(!allowed || snapshot.communityChanging) && snapshot.catalogOperation?.phase !== "success" && <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 			</div>
 			{allowed && !snapshot.communityChanging && <BrowseControl onOpenSettings={onOpenSettings} />}
@@ -105,13 +106,14 @@ function BrowseControl({ onOpenSettings }: { onOpenSettings?: (pluginId: string)
 		<PluginSettingsAction label="Community catalog" hint="Find and install plugins made by the community.">
 			<Button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Browse</Button>
 		</PluginSettingsAction>
-		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} onUninstall={(offer, revision) => void manager?.uninstallFromCatalog(offer, revision)} onOpenSettings={id => { setOpen(false); onOpenSettings?.(id); }} />
+		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} onUninstall={plugin => void manager?.uninstallFromCatalog(plugin.info)} onOpenSettings={id => { setOpen(false); onOpenSettings?.(id); }} />
 			: <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 	</div>;
 }
 
 function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings: () => void }) {
 	const { info } = plugin;
+	const { manager, snapshot } = usePlugins();
 	const name = info.manifest?.name ?? info.id;
 	const community = info.origin === "community";
 	const status = plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined;
@@ -119,6 +121,7 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 		{community && info.repository && <Button asChild variant="ghost" size="icon-sm">
 			<a href={communitySource(info.repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source for ${name}: ${info.repository}`} title={info.repository}><ExternalLink aria-hidden="true" /></a>
 		</Button>}
+		{community && info.repository && <Button variant="outline" size="sm" aria-label={`Uninstall ${name}`} title={info.enabled ? "Disable the plugin before uninstalling" : "Uninstall the build and keep its saved data"} disabled={!manager || !snapshot.catalogUninstallableIds?.includes(info.id) || snapshot.catalogOperation?.phase === "pending" || plugin.busy} onClick={() => void manager?.uninstallFromCatalog(info)}>Uninstall</Button>}
 		<PluginEnableControls plugin={plugin} onSettings={onSettings} />
 	</div>;
 	const description = info.manifest?.description;

@@ -41,6 +41,8 @@ export interface PluginSnapshot {
 	refreshing: boolean;
 	communityEnabled?: boolean;
 	communityChanging?: boolean;
+	communityModeError?: string;
+	catalogUninstallableIds?: readonly string[];
 	catalogOperation?: CatalogOperation;
 	error?: string;
 }
@@ -131,6 +133,7 @@ export class PluginFrontendManager {
 	private rendererMounts = new WeakMap<object, Set<() => void>>();
 	private submissionPredicateErrors = new WeakMap<object, string>();
 	private requestGeneration = 0;
+	private communityOffEpoch = 0;
 	private mutations = 0;
 	private disposed = false;
 	private started = false;
@@ -231,14 +234,27 @@ export class PluginFrontendManager {
 		if (!response.ok) throw new Error((body as { error?: string }).error ?? `Request failed (${response.status})`);
 		return body;
 	}
+	private fenceCommunity() {
+		this.communityOffEpoch++;
+		this.requestGeneration++;
+		this.reconcile(this.infos.map(info => info.origin === "community" ? { ...info, enabled: false, status: "disabled" } : info));
+		this.publish({ communityEnabled: false });
+	}
 	async reload(clearError = true) {
-		if (this.disposed || this.mutations) return;
+		if (this.disposed) return;
 		const generation = ++this.requestGeneration;
 		try {
-			const body = await this.json("/api/plugins") as { plugins: PluginInfo[]; directory: string; conflicts?: { id: string; error: string }[]; communityEnabled?: boolean };
+			const body = await this.json("/api/plugins") as { plugins: PluginInfo[]; directory: string; conflicts?: { id: string; error: string }[]; communityEnabled?: boolean; communityModeError?: string; catalogUninstallableIds?: string[] };
 			if (this.disposed || generation !== this.requestGeneration) return;
-			this.reconcile(body.plugins);
-			this.publish({ directory: body.directory, conflicts: body.conflicts ?? [], communityEnabled: body.communityEnabled === true, loading: false, ...(clearError ? { error: undefined } : {}) });
+			// Off is not ordinary reconciliation: it wins even while a local
+			// mutation owns an optimistic row. Never adopt stale enabled rows.
+			if (body.communityEnabled === false) this.fenceCommunity();
+			if (this.mutations) {
+				if (body.communityEnabled === false) this.publish({ communityModeError: body.communityModeError });
+				return;
+			}
+			this.reconcile(body.communityEnabled === false ? body.plugins.map(info => info.origin === "community" ? { ...info, enabled: false } : info) : body.plugins);
+			this.publish({ directory: body.directory, conflicts: body.conflicts ?? [], communityEnabled: body.communityEnabled === true, communityModeError: body.communityModeError, catalogUninstallableIds: body.catalogUninstallableIds ?? [], loading: false, ...(clearError ? { error: undefined } : {}) });
 		} catch (error) {
 			if (generation === this.requestGeneration) this.publish({ loading: false, error: message(error) });
 		}
@@ -512,13 +528,15 @@ export class PluginFrontendManager {
 	async setCommunityEnabled(enabled: boolean) {
 		if (this.disposed || this.snapshot.communityChanging || (enabled && this.mutations)) return;
 		this.mutations++; this.requestGeneration++;
-		if (!enabled) this.reconcile(this.infos.map(info => info.origin === "community" ? { ...info, enabled: false, status: "disabled" } : info));
+		if (!enabled) this.fenceCommunity();
+		const offEpoch = this.communityOffEpoch;
 		this.publish({ communityChanging: true, error: undefined });
 		try {
 			const body = await this.json("/api/plugins", {
 				method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
 			}) as { communityEnabled: boolean };
-			this.publish({ communityEnabled: body.communityEnabled === true });
+			if (body.communityEnabled === false) this.fenceCommunity();
+			else if (offEpoch === this.communityOffEpoch) this.publish({ communityEnabled: true });
 		} catch (error) { this.publish({ error: message(error) }); }
 		finally {
 			this.requestGeneration++; this.mutations--;
@@ -546,9 +564,10 @@ export class PluginFrontendManager {
 			this.publish({ catalogOperation: { id, phase: "error", message: `Could not ${action.toLowerCase()} ${name}: ${message(error)}` } });
 		}
 	}
-	async uninstallFromCatalog({ listing, uninstallable }: CommunityOffer, revision: string) {
-		if (this.disposed || !this.snapshot.communityEnabled || this.snapshot.communityChanging || !uninstallable || this.snapshot.catalogOperation?.phase === "pending" || this.pending.has(listing.id)) return;
-		const { id, name, repository } = listing;
+	async uninstallFromCatalog(info: PluginInfo) {
+		const { id, repository, revision } = info;
+		if (this.disposed || !this.snapshot.communityEnabled || this.snapshot.communityChanging || !repository || !this.snapshot.catalogUninstallableIds?.includes(id) || this.snapshot.catalogOperation?.phase === "pending" || this.pending.has(id)) return;
+		const name = info.manifest?.name ?? id;
 		this.publish({ catalogOperation: { id, phase: "pending", message: `Uninstalling ${name}…` } });
 		try {
 			await this.json(`/api/plugin-catalog/${encodeURIComponent(id)}`, {
@@ -585,6 +604,10 @@ export class PluginFrontendManager {
 		// Plugin messages have their own scoped channel, not a second delivery
 		// through onAppEvent (nor a cross-plugin notification leak).
 		if (event.type === "plugin-message") return;
+		if (event.type === "plugins-changed") {
+			if (event.communityEnabled === false) this.fenceCommunity();
+			void this.reload(false);
+		}
 		for (const life of this.lives.values()) this.deliver(life, life.events, event);
 	}
 	resync() {

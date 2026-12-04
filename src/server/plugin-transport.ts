@@ -6,10 +6,12 @@ import type { PluginFrontendContext, PluginInfo } from "../core/plugins.ts";
 export interface PluginTransportHost {
 	list(): PluginInfo[];
 	communityEnabled?(): boolean;
+	communityModeError?(): string | undefined;
+	catalogUninstallableIds?(): string[];
 	setCommunityEnabled?(enabled: boolean, options: { background: boolean }): Promise<void>;
 	conflicts(): { id: string; error: string }[];
 	refresh(): Promise<void>;
-	setEnabled(id: string, enabled: boolean): Promise<void>;
+	setEnabled(id: string, enabled: boolean, options?: { background: boolean }): Promise<void>;
 	call(id: string, operation: string, input: unknown): Promise<unknown>;
 	convertDocument(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>;
 	asset(id: string, segments: string[]): { bytes: Uint8Array; contentType: string };
@@ -30,7 +32,7 @@ export function createPluginTransport(deps: { getHost(): Promise<PluginTransport
 			return json({ error: error instanceof Error || isPluginHostError(error) ? error.message : "Plugin request failed" }, status);
 		}
 	};
-	const catalog = (host: PluginTransportHost) => ({ plugins: host.list(), directory: deps.directory, conflicts: host.conflicts(), ...(host.communityEnabled ? { communityEnabled: host.communityEnabled() } : {}) });
+	const catalog = (host: PluginTransportHost) => ({ plugins: host.list(), directory: deps.directory, conflicts: host.conflicts(), ...(host.communityEnabled ? { communityEnabled: host.communityEnabled(), communityModeError: host.communityModeError?.(), catalogUninstallableIds: host.catalogUninstallableIds?.() ?? [] } : {}) });
 	return {
 		list: () => guarded(async () => json(catalog(await deps.getHost()))),
 		refresh: (request: Request) => guarded(async () => {
@@ -52,7 +54,7 @@ export function createPluginTransport(deps: { getHost(): Promise<PluginTransport
 			const body = await objectBody(request);
 			if (typeof body.enabled !== "boolean") throw new InputError("enabled must be a boolean");
 			const host = await deps.getHost();
-			await host.setEnabled(id, body.enabled);
+			await host.setEnabled(id, body.enabled, { background: true });
 			return json(catalog(host));
 		}),
 		call: (id: string, request: Request) => guarded(async () => {

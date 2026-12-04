@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import * as fs from "node:fs";
+import fsDefault, * as fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
@@ -12,6 +13,7 @@ import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
 import { publishCatalogFiles, removeCatalogFiles } from "../src/server/community-plugin-files.ts";
 import coreIds from "../core-plugins.json";
+import { recoverPluginTaskRecords } from "../src/store/plugin-task-records.ts";
 
 const id = "fixture-plugin", repo = "example/fixture-plugin";
 const manifest = (version: string, extra = {}) => JSON.stringify({ id, version, name: "Fixture plugin", minAppVersion: "0.7.0", apiVersion: 1, backend: "backend.cjs", main: "main.js", ...extra });
@@ -48,7 +50,8 @@ function fixture(t: TestContext) {
 	const directory = path.join(root, "plugins"), core = path.join(root, "core"), state = path.join(root, "plugins-state.json");
 	const history: string[] = [];
 	const hooks: { enter?: () => void; pending?: Promise<void> } = {};
-	const deps: PluginHostDependencies = { directory, appVersion: "0.7.0", core: { directory: core, dataDirectory: path.join(root, "core-data"), ids: ["official"] },
+	const modeEvents: boolean[] = [], installationErrors: Record<string, string> = {};
+	const deps: PluginHostDependencies = { directory, appVersion: "0.7.0", installationErrors, onChange: mode => modeEvents.push(mode), core: { directory: core, dataDirectory: path.join(root, "core-data"), ids: ["official"] },
 		createServices: () => { history.push("activate"); return { learning: { history, hooks }, agents: { dispose() {} }, workers: { dispose() {} } } as never; } };
 	const hosts = new Set<ReturnType<typeof createPluginHost>>();
 	function newHost() { const h = createPluginHost(deps); hosts.add(h); return h; }
@@ -69,7 +72,7 @@ function fixture(t: TestContext) {
 		return assetResponse ?? new Response(Uint8Array.from(bytes));
 	} });
 	const request = () => new Request("http://localhost/api/plugin-catalog");
-	return { directory, core, state, history, hooks, fetched, get host() { return host; },
+	return { directory, core, state, history, hooks, fetched, modeEvents, installationErrors, get host() { return host; },
 		async restart() { await host.dispose(); host = newHost(); await host.initialize(); },
 		async browse() { const response = await catalog.list(request()); return { status: response.status, body: await response.json() }; },
 		install(action = "Install", sha256 = current.sha256) { return catalog.install(id, new Request(request(), { method: "POST", body: JSON.stringify({ action, sha256 }) })); },
@@ -142,6 +145,85 @@ test("global off migrates only execution; explicit opt-in resumes previously ena
 	await f.restart(); assert.equal(f.host.communityEnabled(), false);
 	assert.equal(f.host.list().find(p => p.id === id)?.enabled, false);
 	await f.host.setCommunityEnabled(true); await f.restart(); assert.equal(await f.host.call(id, "proof"), id);
+});
+
+test("Off fences immediately even when writing Restricted mode fails, with persistent restart warning and a retry", async t => {
+	const f = fixture(t);
+	await f.host.setCommunityEnabled(true); assert.equal((await f.install()).status, 200);
+	await f.host.setEnabled(id, true);
+	assert.equal(await f.host.call(id, "proof"), "1.0.0");
+	const rename = fsDefault.renameSync;
+	const mocked = t.mock.method(fsDefault, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+		if (to === f.state) throw new Error("synthetic disk write failure");
+		return rename(from, to);
+	});
+	syncBuiltinESMExports();
+	try {
+		const transport = createPluginTransport({ getHost: async () => f.host, directory: f.directory });
+		const response = await transport.setCommunityEnabled(new Request("http://localhost/api/plugins", { method: "PUT", body: '{"enabled":false}' }));
+		assert.equal(response.status, 500);
+		assert.match((await response.json()).error, /off in this process.*could not be saved.*may resume after restart/);
+		assert.equal(f.host.communityEnabled(), false);
+		assert.equal(f.modeEvents.at(-1), false);
+		assert.throws(() => f.host.asset(id, ["main.js"]), /disabled/);
+		await assert.rejects(f.host.call(id, "proof"), /disabled/);
+		assert.ok(f.history.includes("cleanup"));
+		const body = await (await transport.list()).json();
+		assert.equal(body.communityEnabled, false); assert.match(body.communityModeError, /may resume after restart/);
+		assert.equal(body.plugins.find((p: { id: string }) => p.id === id).enabled, false);
+		assert.equal(JSON.parse(fs.readFileSync(f.state, "utf8")).communityEnabled, true, "warn honestly about durable state");
+	} finally { mocked.mock.restore(); syncBuiltinESMExports(); }
+	await f.host.setCommunityEnabled(false);
+	assert.equal(f.host.communityModeError(), undefined);
+	await f.restart(); assert.equal(f.host.communityEnabled(), false);
+});
+
+for (const explicit of [false, true]) test(`a stuck community cleanup only gates its own package (${explicit ? "individual disable" : "global Off"})`, { timeout: 3000 }, async t => {
+	const f = fixture(t);
+	let releaseCleanup!: () => void;
+	f.hooks.pending = new Promise<void>(resolve => { releaseCleanup = resolve; });
+	const add = (pluginId: string, code: string) => {
+		const dir = pluginId === "official" ? path.join(f.core, pluginId) : path.join(f.directory, pluginId, "dist");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "manifest.json"), manifest("1.0.0", { id: pluginId }));
+		fs.writeFileSync(path.join(dir, "main.js"), frontend); fs.writeFileSync(path.join(dir, "backend.cjs"), code);
+	};
+	add("official", backend("core"));
+	add("a-stuck", `exports.activate = ctx => { const {hooks,history}=ctx.learning; history.push('stuck admitted'); ctx.handle('proof',()=>1); ctx.cleanup(async()=>{history.push('stuck stopping'); await hooks.pending; history.push('stuck stopped');}); };`);
+	add("b-other", `exports.activate = ctx => { ctx.handle('proof',()=>2); ctx.cleanup(()=>ctx.learning.history.push('other stopped')); };`);
+	fs.writeFileSync(f.state, JSON.stringify({ version:1, communityEnabled:true, enabled:{official:true,"a-stuck":true,"b-other":true} }));
+	try {
+		await f.host.initialize();
+		if (explicit) {
+			const transport = createPluginTransport({ getHost: async () => f.host, directory: f.directory });
+			assert.equal((await transport.setEnabled("a-stuck", new Request("http://localhost/api/plugins/a-stuck", { method:"PUT", body:'{"enabled":false}' }))).status, 200, "individual disable does not wait for cleanup");
+		}
+		await f.host.setCommunityEnabled(false, { background: true });
+		assert.ok(f.history.includes("stuck stopping"));
+		assert.ok(f.history.includes("other stopped"));
+		await f.host.setEnabled("official", false); await f.host.setEnabled("official", true);
+		assert.equal(await f.host.call("official", "proof"), "core");
+		await f.host.refresh();
+		await f.host.setCommunityEnabled(true);
+		assert.equal(await f.host.call("b-other", "proof"), 2);
+		await assert.rejects(f.host.setEnabled("a-stuck", true), /still stopping/);
+		assert.equal(f.history.filter(v => v === "stuck admitted").length, 1);
+		releaseCleanup(); await new Promise<void>(resolve => setImmediate(resolve)); await f.host.refresh();
+		if (explicit) await f.host.setEnabled("a-stuck", true);
+		assert.equal(await f.host.call("a-stuck", "proof"), 1);
+		assert.equal(f.history.filter(v => v === "stuck admitted").length, 2);
+	} finally { releaseCleanup(); }
+});
+
+test("crash staging directories remain invisible to bootstrap and host discovery, even with an old recovery diagnostic", async t => {
+	const f = fixture(t), stage = ".catalog-stage-retained";
+	const file = path.join(f.directory, stage, "old-dist", "manifest.json");
+	fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, "retained evidence");
+	assert.deepEqual(recoverPluginTaskRecords(f.directory), {});
+	f.installationErrors[stage] = "old recovery diagnostic";
+	await f.host.initialize(); await f.host.refresh();
+	assert.equal(f.host.list().some(p => p.id === stage), false);
+	assert.equal(fs.readFileSync(file, "utf8"), "retained evidence");
 });
 
 for (const startup of [false, true]) test(`global Off fences an unfinished saved activation and keeps Core usable (${startup ? "startup" : "opt-in"})`, { timeout: 3000 }, async t => {
