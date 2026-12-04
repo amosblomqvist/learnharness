@@ -5,7 +5,8 @@ import { providerEventObserver } from "./provider-events.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { effectivePromptSegments, sessionReferencesSegment } from "./prompt-segments.ts";
+import { effectivePromptSegments, readPersonalInstructions, sessionReferencesSegment, sourceFragmentTexts } from "./prompt-segments.ts";
+import { DEFAULT_STYLE_ID, resolveBuiltinStyle } from "./teaching-styles.ts";
 import { sourceDocumentsSegment } from "./source-documents.ts";
 import type { SessionReference } from "../core/contracts/chat.ts";
 import {
@@ -70,8 +71,10 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 // the static-file seam; the local fragment discovery helpers are retired.
 
 /** Exported for tests: assert what composes into the model's prompt.
- *  Composition order: shared base → shared/ fragments (both agents, the
- *  sources-v1 seam for cross-agent doctrine) → the agent's own fragments.
+ *  Prober: shared base → prober/ fragments → shared/ fragments. Practice:
+ *  practice/ fragments → its shared allowlist. Teacher: the teaching style
+ *  body (`opts.styleBody`, default the Socratic built-in) → teacher/
+ *  session mechanics (source only, never overridden) → shared/ fragments.
  *
  *  P2 reconciliation (2026-09-19): composition is DELEGATED to the store
  *  module's effectivePromptSegments — one canonical segment-discovery
@@ -85,10 +88,23 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
  *  tests/prompt-overrides.test.ts). Overrides are a static-file read
  *  through config paths, not request state — the store import carries no
  *  chat/job machinery. */
-export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>): string {
+export function composeInstructions(
+	kind: AgentKind,
+	switches?: Record<string, boolean>,
+	opts?: { styleBody?: string },
+): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
-	return segments
-		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
+	const effective = (list: typeof segments) => list.map((s) => (s.enabled ? s.overrideText! : s.sourceText));
+	// Teacher: the teaching style (which carries the base when it asks for
+	// it) → the fixed teacher/ session mechanics (source only) → shared/.
+	const texts = kind === "teacher"
+		? [
+			opts?.styleBody ?? resolveBuiltinStyle(DEFAULT_STYLE_ID, switches ?? {})!.body,
+			...sourceFragmentTexts("teacher"),
+			...effective(segments.filter((s) => s.path.startsWith("shared/"))),
+		]
+		: effective(segments);
+	return texts
 		.map((t) => t.trim())
 		.filter(Boolean)
 		.join("\n\n---\n\n");
@@ -149,6 +165,9 @@ export interface AgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
+	/** Teacher only: the resolved teaching-style body. Absent → the default
+	 *  (Socratic) built-in style. Ignored by prober and practice. */
+	teachingStyleBody?: string;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -214,8 +233,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
-	const composedPrompt = opts.promptSwitches
-		? composeInstructions(kind, opts.promptSwitches)
+	const styleBody = kind === "teacher" ? opts.teachingStyleBody : undefined;
+	const composedPrompt = opts.promptSwitches || styleBody !== undefined
+		? composeInstructions(kind, opts.promptSwitches, { styleBody })
 		: composedInstructions[kind]!;
 	const basePrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const references = sessionReferencesSegment(opts.references ?? []);
@@ -239,9 +259,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
-		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt;
+	// Personal instructions always compose LAST, read fresh per construction.
+	const personal = readPersonalInstructions();
+	const systemPrompt = [builtinPrompt, ...(contributions?.instructions ?? []), ...(personal ? [personal] : [])]
+		.join("\n\n---\n\n");
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).

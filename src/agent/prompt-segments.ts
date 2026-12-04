@@ -75,8 +75,10 @@ export function listSourceSegments(agent: PromptAgent): Array<{ path: string; sh
 	const segments: Array<{ path: string; shared: boolean; file: string }> = agent === "practice" ? [] : [
 		{ path: "system-prompt.md", shared: true, file: PATHS.teacherPrompt },
 	];
+	// Teacher fragments are fixed session mechanics composed after the
+	// teaching style (composeInstructions); they are not editable segments.
 	const dir = path.join(PROMPTS_DIR, agent);
-	if (fs.existsSync(dir)) {
+	if (agent !== "teacher" && fs.existsSync(dir)) {
 		const fragments = fs.readdirSync(dir).filter((f) => FRAGMENT_RE.test(f)).sort();
 		for (const f of fragments) {
 			segments.push({ path: `${agent}/${f}`, shared: false, file: path.join(dir, f) });
@@ -123,6 +125,53 @@ export function effectivePromptSegments(
 			shared: segment.shared,
 		};
 	});
+}
+
+/** The trimmed, non-empty source fragments of one prompts subdirectory
+ *  (e.g. "teacher", "styles/socratic"), sorted by filename. Never override-able. */
+export function sourceFragments(relativeDir: string): Array<{ file: string; text: string }> {
+	const dir = path.join(PROMPTS_DIR, ...relativeDir.split("/"));
+	if (!fs.existsSync(dir)) return [];
+	return fs
+		.readdirSync(dir)
+		.filter((f) => FRAGMENT_RE.test(f))
+		.sort()
+		.map((f) => ({ file: f, text: fs.readFileSync(path.join(dir, f), "utf-8").trim() }))
+		.filter((entry) => entry.text.length > 0);
+}
+
+/** The trimmed, non-empty source texts of every numeric fragment in one
+ *  prompts subdirectory (e.g. "teacher", "styles/socratic"), sorted by
+ *  filename. Never override-able. */
+export function sourceFragmentTexts(relativeDir: string): string[] {
+	return sourceFragments(relativeDir).map((entry) => entry.text);
+}
+
+/** The effective shared base (system-prompt.md): the override text when its
+ *  switch is on and the file exists, else the source. */
+export function effectiveBaseText(switches: Record<string, boolean>): string {
+	const override = switches["system-prompt.md"] === true ? readPromptOverride("system-prompt.md") : null;
+	if (override !== null) return override;
+	try {
+		return fs.readFileSync(PATHS.teacherPrompt, "utf-8");
+	} catch {
+		return "";
+	}
+}
+
+export function personalInstructionsPath(): string {
+	return path.join(/* turbopackIgnore: true */ PROMPTS_OVERRIDE_DIR, "personal.md");
+}
+
+/** The learner's global personal instructions (PROMPTS_OVERRIDE_DIR/personal.md),
+ *  trimmed; null when the file is missing or blank. Read fresh on every call. */
+export function readPersonalInstructions(): string | null {
+	try {
+		const text = fs.readFileSync(personalInstructionsPath(), "utf-8").trim();
+		return text || null;
+	} catch {
+		return null;
+	}
 }
 
 /** Every known segment path across both agents (route validation). */

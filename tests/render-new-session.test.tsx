@@ -253,4 +253,16 @@ describe("the practice draft (?mode=practice, 2026-10-04)", () => {
 		await startDraftSession("orbital mechanics", f);
 		assert.deepEqual(body, { title: "orbital mechanics" });
 	});
+
+	it("startDraftSession passes styleId through for teach, never for practice", async () => {
+		const bodies: Record<string, unknown>[] = [];
+		const f = (async (_url: string, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body)));
+			return new Response(JSON.stringify({ id: "c7" }), { status: 201 });
+		}) as unknown as typeof fetch;
+		await startDraftSession("orbital mechanics", f, undefined, undefined, undefined, undefined, null, "guided-lesson");
+		await startDraftSession("drill me", f, "practice", [], undefined, undefined, null, "guided-lesson");
+		assert.deepEqual(bodies[0], { title: "orbital mechanics", styleId: "guided-lesson" });
+		assert.deepEqual(bodies[1], { title: "drill me", kind: "practice" });
+	});
 });

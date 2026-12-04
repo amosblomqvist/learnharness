@@ -12,6 +12,7 @@
 import type { LhMessage } from "./native-messages.ts";
 import type { PluginAgentRecord } from "./plugin-agents.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
+import type { TeachingStyleFile } from "./teaching-styles.ts";
 import type {
 	ChatRecord,
 	ImageSnapshot,
@@ -59,7 +60,7 @@ export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice", sourceDocuments?: import("./contracts.ts").SourceDocumentRef[]): ChatRecord;
+	createChat(title: string, kind?: "practice", sourceDocuments?: import("./contracts.ts").SourceDocumentRef[], teachingStyle?: import("./contracts.ts").TeachingStyleRef): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */
@@ -337,5 +338,33 @@ export interface AuthStore {
 	setAuthVar(name: string, value: string): void;
 	/** Remove one VAR if present (absent = no-op, still a silent success). */
 	deleteAuthVar(name: string): void;
+}
+
+// ─── TeachingStyleStore — user-created teaching styles (<id>.md) ───────────
+
+export interface UserTeachingStyle extends TeachingStyleFile {
+	id: string;
+}
+
+export interface UserStyleListResult {
+	styles: UserTeachingStyle[];
+	invalidFiles: Array<{ file: string; error: string }>;
+}
+
+/**
+ * User-created teaching styles as `<id>.md` files under config.PATHS.styles.
+ * Unreadable or unparsable files are skipped and reported on list, never thrown.
+ */
+export interface TeachingStyleStore {
+	/** Every valid user style on disk, sorted by name, plus any invalid files skipped. */
+	listStyles(): UserStyleListResult;
+	/** One user style, or null when absent, invalid id, or unparsable. */
+	getStyle(id: string): UserTeachingStyle | null;
+	/** Create a new user style with a server-generated `user-...` id (or an explicit valid id). */
+	createStyle(file: TeachingStyleFile, id?: string): UserTeachingStyle;
+	/** Replace an existing user style; returns null when missing or invalid id. */
+	updateStyle(id: string, file: TeachingStyleFile): UserTeachingStyle | null;
+	/** Remove `<id>.md`, if present. Returns true if removed, false if absent/invalid. */
+	deleteStyle(id: string): boolean;
 }
 

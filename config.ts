@@ -32,6 +32,8 @@ export const PATHS = {
 	graph: path.join(/* turbopackIgnore: true */ DATA_ROOT, "graph"),
 	materials: path.join(/* turbopackIgnore: true */ DATA_ROOT, "graph", "materials"),
 	study: path.join(/* turbopackIgnore: true */ DATA_ROOT, "study"),
+	/** User-created teaching styles (<id>.md). */
+	styles: path.join(/* turbopackIgnore: true */ DATA_ROOT, "styles"),
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),

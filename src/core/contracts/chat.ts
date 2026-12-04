@@ -35,6 +35,9 @@ export interface ChatRecord {
 	visualArtifacts?: Record<string, VisualArtifact>;
 	/** The session's kind; an absent field reads as teach. */
 	kind?: ChatKind;
+	/** The teaching style this Teach session was created with. Absent reads as
+	 * the Socratic built-in. Never set on practice sessions. */
+	teachingStyle?: TeachingStyleRef;
 	/** Learner-authored Markdown notes, kept outside model history. */
 	notes?: string;
 	/** Sources that ground answers in this session. */
@@ -61,6 +64,17 @@ export interface ChatRecord {
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
 	version?: number;
+}
+
+/** A session's recorded teaching style. Built-in styles carry id and name
+ * only and resolve live from source each turn. User styles carry a body
+ * snapshot taken at creation, so later edits or deletes never reach the
+ * session. Read per turn, so a future switch only rewrites this field. */
+export interface TeachingStyleRef {
+	id: string;
+	name: string;
+	/** Present only for user-style snapshots. */
+	body?: string;
 }
 
 export interface SessionReference {

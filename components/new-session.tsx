@@ -17,6 +17,7 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/components/teaching-style-picker";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
@@ -51,6 +52,7 @@ export async function startDraftSession(
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
 	folderId?: string | null,
+	styleId?: string,
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t) return null;
@@ -61,7 +63,7 @@ export async function startDraftSession(
 	return starter.start(
 		mode === "practice"
 			? { title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}), ...(folderId ? { folderId } : {}) }
-			: { title: t, ...(folderId ? { folderId } : {}) },
+			: { title: t, ...(folderId ? { folderId } : {}), ...(styleId ? { styleId } : {}) },
 		fetchLike,
 		settingsIdentity,
 	);
@@ -78,7 +80,9 @@ export function DraftShell({
 	onChange,
 	onSend,
 	startError = false,
+	styleGone = false,
 	setupCta,
+	stylePicker,
 	mode = "teach",
 	picks = [],
 	onOpenPicker,
@@ -90,6 +94,7 @@ export function DraftShell({
 	onChange: (v: string) => void;
 	onSend: () => void;
 	startError?: boolean;
+	styleGone?: boolean;
 	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
 	 *  created session carries kind:"practice" and the copy changes
 	 *  (the practice agent opens; no probing). */
@@ -98,6 +103,8 @@ export function DraftShell({
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
 	setupCta?: ReactNode;
+	/** The Teach-mode style cards, rendered above the composer. */
+	stylePicker?: ReactNode;
 	/** THE PICK BAR (owner round 10): the SAME pill the home screen
 	 *  carries above its composer — dashed "Pick nodes" when empty,
 	 *  count + Clear when picked. The draft screen has
@@ -198,6 +205,8 @@ export function DraftShell({
 									setup={setupCta}
 								/>
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+								{styleGone && <p role="alert" data-testid="teaching-style-gone" className="pointer-events-auto mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
+								{stylePicker && <div className="pointer-events-auto">{stylePicker}</div>}
 								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 									<Composer
 										busy={busy}
@@ -256,6 +265,9 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
+	const [styleGone, setStyleGone] = useState(false);
+	const teachingStyles = useTeachingStyles(mode === "teach");
+	const styleId = teachingStyles.styleId;
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
 	// snapshot the standalone chain-table picker reads. Lazy — the graph
 	// is fetched on FIRST open only, then reused.
@@ -316,28 +328,37 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 		startingRef.current = true;
 		setBusy(true);
 		setStartError(false);
+		setStyleGone(false);
 		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), folderId)
+			starterRef.current, JSON.stringify(catalog?.slots.strong), folderId, styleId)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }
 			})
-			.catch(() => {
+			.catch(async () => {
 				startingRef.current = false;
 				setBusy(false);
+				if (mode === "teach" && styleId && !(await teachingStyles.reload()).some((style) => style.id === styleId)) {
+					setStyleGone(true);
+					return;
+				}
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode, folderId]);
+	}, [router, configured, zeroKeys, catalog, mode, folderId, styleId, teachingStyles.reload]);
 
 	return (
 		<>
 			<DraftShell
 				busy={busy}
 				startError={startError}
+				styleGone={styleGone}
 				text={text}
 				onChange={applyText}
 				onSend={send}
 				mode={mode}
+				stylePicker={mode === "teach" ? (
+					<TeachingStylePicker styles={teachingStyles.styles} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />
+				) : undefined}
 				picks={picks}
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}

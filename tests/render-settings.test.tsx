@@ -209,6 +209,10 @@ describe("AgentSection (thin SSR)", () => {
 		assert.ok(html.includes('data-testid="group-models"'), "Models sub-group");
 		assert.ok(html.includes('data-testid="group-tools"'), "Tools sub-group");
 		assert.ok(html.includes('data-testid="group-prompts"'), "System prompts sub-group");
+		assert.ok(html.includes('data-testid="group-personal-instructions"'), "personal instructions group");
+		assert.ok(html.includes("correct mistakes the AI keeps making"));
+		assert.ok(html.includes('data-testid="personal-instructions-editor"'));
+		assert.ok(html.includes("32,768 bytes"));
 	});
 
 	it("the search-engine row renders with its live reason (search wave 2026-09-20)", () => {
@@ -300,6 +304,7 @@ describe("AgentSection (thin SSR)", () => {
 	it("prompts show the loading state under SSR (effects never fire)", () => {
 		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
 		assert.ok(html.includes("Loading prompt segments"));
+		assert.ok(!html.includes("teacher/"), "teacher fragment rows are absent");
 	});
 });
 

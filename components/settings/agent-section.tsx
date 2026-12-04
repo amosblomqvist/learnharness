@@ -66,6 +66,8 @@ import { Hint } from "@/components/ui/hint";
 import type React from "react";
 import {
 	COMPACTION_THRESHOLD_FLOOR,
+	PERSONAL_INSTRUCTIONS_MAX_BYTES,
+	utf8ByteLength,
 	MODEL_SLOTS,
 	SEARCH_ENGINES,
 	resolveSettings,
@@ -418,6 +420,12 @@ export function AgentSection({
 	const [openSegment, setOpenSegment] = useState<string | null>(null);
 	const [segmentDraft, setSegmentDraft] = useState<Record<string, string>>({});
 	const [segmentStatus, setSegmentStatus] = useState<string | null>(null);
+	const [personalInstructions, setPersonalInstructions] = useState<string | null>(null);
+	const [personalDraft, setPersonalDraft] = useState("");
+	const [personalStatus, setPersonalStatus] = useState<string | null>(null);
+	const [personalLoading, setPersonalLoading] = useState(true);
+	const [personalLoadFailed, setPersonalLoadFailed] = useState(false);
+	const [personalReload, setPersonalReload] = useState(0);
 	/** One open dropdown for the whole section: which slot (or the search
 	 *  row), which kind. */
 	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
@@ -457,6 +465,19 @@ export function AgentSection({
 	});
 
 	useEffect(() => {
+		fetch("/api/personal-instructions")
+			.then(async (r) => {
+				if (!r.ok) throw new Error(`Load failed: ${r.status}`);
+				return r.json() as Promise<{ text: string }>;
+			})
+			.then((body) => {
+				const text = typeof body?.text === "string" ? body.text : "";
+				setPersonalInstructions(text);
+				setPersonalDraft(text);
+				setPersonalStatus(null);
+			})
+			.catch((error: unknown) => setPersonalStatus(error instanceof Error ? error.message : "Could not load personal instructions."))
+			.finally(() => setPersonalLoading(false));
 		fetch("/api/settings/prompts")
 			.then((r) => r.json())
 			.then((body: PromptView) => setPrompts(body))
@@ -472,6 +493,57 @@ export function AgentSection({
 			})
 			.catch(() => {});
 	}, []);
+
+	useEffect(() => {
+		let cancelled = false;
+		setPersonalLoading(true);
+		fetch("/api/personal-instructions")
+			.then(async (r) => {
+				if (!r.ok) throw new Error(`Load failed: ${r.status}`);
+				return r.json() as Promise<{ text: string }>;
+			})
+			.then((body) => {
+				if (cancelled) return;
+				const text = typeof body?.text === "string" ? body.text : "";
+				setPersonalInstructions(text);
+				setPersonalDraft(text);
+				setPersonalStatus(null);
+				setPersonalLoadFailed(false);
+			})
+			.catch((error: unknown) => {
+				if (cancelled) return;
+				setPersonalLoadFailed(true);
+				setPersonalStatus(error instanceof Error ? error.message : "Could not load personal instructions.");
+			})
+			.finally(() => { if (!cancelled) setPersonalLoading(false); });
+		return () => { cancelled = true; };
+	}, [personalReload]);
+
+	const personalEditable = !personalLoading && !personalLoadFailed;
+	const personalDirty = personalDraft !== (personalInstructions ?? "");
+	const personalBytes = utf8ByteLength(personalDraft);
+	const personalOver = personalBytes > PERSONAL_INSTRUCTIONS_MAX_BYTES;
+	const personalCanSave = personalEditable && personalDirty && !personalOver;
+
+	async function savePersonalInstructions() {
+		if (!personalCanSave) return;
+		setPersonalStatus(null);
+		try {
+			const res = await fetch("/api/personal-instructions", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ text: personalDraft }),
+			});
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(body.error ?? `Save failed: ${res.status}`);
+			const saved = typeof body?.text === "string" ? body.text : personalDraft;
+			setPersonalInstructions(saved);
+			setPersonalDraft(saved);
+			setPersonalStatus("Saved");
+		} catch (error) {
+			setPersonalStatus(error instanceof Error ? error.message : "Could not save personal instructions.");
+		}
+	}
 
 	// The reason line re-reads /api/search AFTER an engine write lands —
 	// the write updates the `agent` prop (the dialog's record mirror), so
@@ -1103,6 +1175,25 @@ export function AgentSection({
 						))}
 					</div>
 				)}
+			</SettingsGroup>
+			<SettingsGroup label="Personal instructions" testid="group-personal-instructions">
+				<p className="text-xs text-muted-foreground">Added at the end of every agent&apos;s instructions. Use it to correct mistakes the AI keeps making.</p>
+				<textarea
+					aria-label="Personal instructions"
+					data-testid="personal-instructions-editor"
+					value={personalDraft}
+					disabled={!personalEditable}
+					onChange={(event) => { setPersonalDraft(event.target.value); setPersonalStatus(null); }}
+					className="h-32 w-full resize-y rounded-sm border border-border bg-background p-2 font-ui text-xs text-foreground outline-none disabled:opacity-50"
+				/>
+				<div className="flex items-center gap-3 text-xs">
+					<button type="button" disabled={!personalCanSave} onClick={() => void savePersonalInstructions()} className={personalCanSave ? "text-foreground underline-offset-2 hover:underline" : "cursor-not-allowed text-muted-foreground/40"}>Save</button>
+					<button type="button" disabled={!personalEditable || !personalDirty} onClick={() => { setPersonalDraft(personalInstructions ?? ""); setPersonalStatus(null); }} className="text-muted-foreground/70 underline-offset-2 hover:underline disabled:opacity-40">Discard</button>
+					{personalLoadFailed && <button type="button" disabled={personalLoading} onClick={() => setPersonalReload((n) => n + 1)} className="text-foreground underline-offset-2 hover:underline disabled:opacity-40">Retry</button>}
+					<span data-testid="personal-instructions-counter" className={personalOver ? "text-destructive" : "text-muted-foreground/70"}>{personalBytes.toLocaleString("en-US")} / {PERSONAL_INSTRUCTIONS_MAX_BYTES.toLocaleString("en-US")} bytes</span>
+				</div>
+				{personalOver && <p role="status" className="text-xs text-destructive">Personal instructions exceed {PERSONAL_INSTRUCTIONS_MAX_BYTES.toLocaleString("en-US")} bytes.</p>}
+				{personalStatus && <p role="status" className={`text-xs ${personalStatus === "Saved" ? "text-muted-foreground" : "text-destructive"}`}>{personalStatus}</p>}
 			</SettingsGroup>
 		</>
 	);
