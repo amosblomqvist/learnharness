@@ -172,7 +172,7 @@ it("teaching: only the first stroke, and Undo back to empty, refresh the host; l
   try {
     f.reset(); f.draw(0); assert.equal(f.pairs(), 1, "first stroke on an empty sheet"); assert.equal(f.actions.get("draw")!.name, "Draw (unsent)");
     f.reset(); for (let i = 2; i <= 20; i++) f.draw(i * 10); assert.equal(f.pairs(), 0, "strokes 2-20");
-    for (let i = 0; i < 50; i++) f.sheets.setPan(f.state, { x: i, y: -i });
+    for (let i = 0; i < 50; i++) f.sheets.setCamera(f.state, { x: i, y: -i });
     for (const tool of ["eraser", "hand", "pen"] as const) f.sheets.setTool(f.state, tool);
     assert.equal(f.pairs(), 0, "pan x50 and tool switches");
     for (let i = 0; i < 19; i++) f.sheets.undo(f.state); assert.equal(f.pairs(), 0);
