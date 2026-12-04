@@ -135,9 +135,18 @@ export async function codeScenes(o: {
 	// Each review finds new small things, so after SCREENSHOT_ROUNDS reviews a change needs only a clean validate().
 	let reviewed = true;
 	let shots = 0;
+	let version = 0;
+	let reviewedVersion = -1;
 	const changed = () => {
 		lastClean = false;
+		version++;
 		if (shots < SCREENSHOT_ROUNDS) reviewed = false;
+	};
+	const review = async () => {
+		reviewed = true;
+		shots++;
+		reviewedVersion = version;
+		return { review: await o.tools.screenshots(), reviewsLeft: SCREENSHOT_ROUNDS - shots };
 	};
 	let failing = 0;
 	let capped = false;
@@ -156,15 +165,30 @@ export async function codeScenes(o: {
 			}
 		},
 	});
+	const check = async () => {
+		const r = await o.tools.validate();
+		lastClean = r.issues === 0;
+		if (!lastClean) {
+			failing++;
+			o.onRound?.(failing);
+			if (failing >= LAYOUT_ROUNDS) { capped = true; stop.abort(); }
+		}
+		const result = { issues: r.issues, report: r.report.slice(-6000), roundsLeft: Math.max(0, LAYOUT_ROUNDS - failing) };
+		// The review submit needs comes now, without a model turn spent asking for it.
+		return lastClean && !reviewed ? { ...result, ...await review() } : result;
+	};
+	// A change and its check in one call save the model a turn.
+	const VALIDATE_AFTER = Type.Optional(Type.Boolean({ description: "true: run validate() right after this change and return its result too. Use it when the change is ready to check." }));
 	const tools: Record<string, AgentTool<any>> = {
-		write_scene_file: tool("write_scene_file", "Write every scene class (the header is added for you). Replaces the whole file.", Type.Object({ code: Type.String() }), async ({ code }: { code: string }) => {
+		write_scene_file: tool("write_scene_file", "Write every scene class (the header is added for you). Replaces the whole file.", Type.Object({ code: Type.String(), validate: VALIDATE_AFTER }), async ({ code, validate }: { code: string; validate?: boolean }) => {
 			await o.tools.writeSceneFile(`${header}${code.replace(/^\s+/, "")}\n`);
 			changed();
-			return { written: true };
+			return validate ? { written: true, validate: await check() } : { written: true };
 		}),
 		edit_scene_file: tool("edit_scene_file", "Change part of your scene code: each edit replaces `old` (copied exactly from your code; it must occur exactly once) with `new`. Use it for every fix instead of rewriting the file.", Type.Object({
 			edits: Type.Array(Type.Object({ old: Type.String(), new: Type.String() }), { minItems: 1 }),
-		}), async ({ edits }: { edits: { old: string; new: string }[] }) => {
+			validate: VALIDATE_AFTER,
+		}), async ({ edits, validate }: { edits: { old: string; new: string }[]; validate?: boolean }) => {
 			const file = await o.tools.readSceneFile();
 			if (file === null) return { error: "There's no scene file yet: write it with write_scene_file first." };
 			const hasHeader = file.startsWith(header);
@@ -176,23 +200,16 @@ export async function codeScenes(o: {
 			}
 			await o.tools.writeSceneFile(hasHeader ? `${header}${body}` : body);
 			changed();
-			return { edited: edits.length };
+			return validate ? { edited: edits.length, validate: await check() } : { edited: edits.length };
 		}),
-		validate: tool("validate", "Run the fast check: layout (overlaps, overflow, line-cross, out of bounds), each beat against its cue time, and mid-scene clears.", Type.Object({}), async () => {
-			const r = await o.tools.validate();
-			lastClean = r.issues === 0;
-			if (!lastClean) {
-				failing++;
-				o.onRound?.(failing);
-				if (failing >= LAYOUT_ROUNDS) { capped = true; stop.abort(); }
+		validate: tool("validate", "Run the fast check: layout (overlaps, overflow, line-cross, out of bounds), each beat against its cue time, and mid-scene clears. While reviews are left, a check of changed code that finds 0 issues also runs screenshots() and returns its review.", Type.Object({}), check),
+		screenshots: tool("screenshots", `Capture each beat's resting frame with the narration spoken over it, and get a reviewer's notes on layout, sync and clarity (${SCREENSHOT_ROUNDS} reviews at most; a validate() with 0 issues runs it for you).`, Type.Object({}), async () => {
+			if (shots >= SCREENSHOT_ROUNDS) {
+				reviewed = true;
+				return { review: `The ${SCREENSHOT_ROUNDS} screenshot reviews are used up. Fix what the last one found, validate() until it reports 0 issues, then submit.` };
 			}
-			return { issues: r.issues, report: r.report.slice(-6000), roundsLeft: Math.max(0, LAYOUT_ROUNDS - failing) };
-		}),
-		screenshots: tool("screenshots", `Capture each beat's resting frame with the narration spoken over it, and get a reviewer's notes on layout, sync and clarity (${SCREENSHOT_ROUNDS} reviews at most).`, Type.Object({}), async () => {
-			reviewed = true;
-			if (shots >= SCREENSHOT_ROUNDS) return { review: `The ${SCREENSHOT_ROUNDS} screenshot reviews are used up. Fix what the last one found, validate() until it reports 0 issues, then submit.` };
-			shots++;
-			return { review: await o.tools.screenshots(), reviewsLeft: SCREENSHOT_ROUNDS - shots };
+			if (reviewedVersion === version) return { review: "This version of the scene file was reviewed already. Change it before asking for another review." };
+			return review();
 		}),
 		render_check: tool("render_check", "Render one scene at low resolution to catch runtime errors.", Type.Object({ scene: Type.String() }), async ({ scene }: { scene: string }) => o.tools.renderCheck(scene)),
 		list_assets: tool("list_assets", "List the images available to ImageMobject (paths relative to the src folder).", Type.Object({}), async () => ({ assets: await o.tools.listAssets() })),

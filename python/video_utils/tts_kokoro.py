@@ -16,6 +16,10 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -36,7 +40,25 @@ RUN_CHARS = 320     # most characters spoken in one call (~100-200 tokens, where
 PAUSE_CUE = "PAUSE" # reserved cue: a thinking pause after the sentence it follows
 PAUSE_MS = 3000     # its silence, on top of the normal gap
 
+WORKERS = 2         # runs spoken at once, sharing torch's threads (Kokoro's forward pass leaves Python free): ~1.4x
+FRAME = 600         # samples Kokoro's vocoder makes per predicted duration frame (24 kHz / 40)
+
 _PIPELINES = {}
+_AHEAD = {}         # (run text, voice, speed) -> Future of _gen_one, for runs generate_and_save started early
+
+
+class _OneAtATime:
+    """Kokoro's G2P for one caller at a time: its espeak-ng fallback isn't thread-safe."""
+
+    def __init__(self, g2p):
+        self.g2p, self.lock = g2p, threading.Lock()
+
+    def __call__(self, *a, **kw):
+        with self.lock:
+            return self.g2p(*a, **kw)
+
+    def __getattr__(self, name):
+        return getattr(self.g2p, name)
 
 
 def _pipeline(voice: str):
@@ -46,6 +68,7 @@ def _pipeline(voice: str):
         from kokoro import KPipeline
         print(f"  Loading Kokoro pipeline (lang={lang})...")
         _PIPELINES[lang] = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M")
+        _PIPELINES[lang].g2p = _OneAtATime(_PIPELINES[lang].g2p)
     return _PIPELINES[lang]
 
 
@@ -210,11 +233,12 @@ def _speak_run(texts: list[str], cache: Path, voice: str, speed: float) -> list[
     run_text = " ".join(texts)
     meta = cache.with_suffix(".json")
     key = {"text": run_text, "voice": voice, "speed": speed}
-    if cache.exists() and meta.exists() and json.loads(meta.read_text()).get("key") == key:
+    if _cached(cache, key):
         audio = _read_wav(cache)
         words = json.loads(meta.read_text())["words"]
     else:
-        audio, words = _gen_one(run_text, voice, speed)
+        ahead = _AHEAD.pop((run_text, voice, speed), None)
+        audio, words = ahead.result() if ahead else _gen_one(run_text, voice, speed)
         audio = normalize(audio, SR)
         _to_segment(audio).export(str(cache), format="wav")
         meta.write_text(json.dumps({"key": key, "words": words}))
@@ -243,6 +267,31 @@ def _speak_run(texts: list[str], cache: Path, voice: str, speed: float) -> list[
              [{"text": w["text"], "start": round(w["start"] - a, 3), "end": round(w["end"] - a, 3)} for w in inside],
              round(a - base, 3), None)
             for (a, b), inside in zip(cuts, spans)]
+
+
+def _cached(cache: Path, key: dict) -> bool:
+    meta = cache.with_suffix(".json")
+    return cache.exists() and meta.exists() and json.loads(meta.read_text()).get("key") == key
+
+
+def _segment_runs(narration: str) -> list[str]:
+    """The text of each run generate_segment speaks for `narration`."""
+    sentences, pause_after, _ = _split_at_pauses(*_extract_cues(narration))
+    return [" ".join(sentences[i] for i in run) for run in _runs(sentences, pause_after)]
+
+
+@contextmanager
+def _timing_only(voice: str):
+    """Kokoro without its vocoder (most of its time): silence of the exact length it would speak (FRAME samples a
+    predicted frame) and the same word timestamps, for measuring a segment's length."""
+    import torch
+
+    decoder = _pipeline(voice).model.decoder
+    decoder.forward = lambda asr, *a: torch.zeros(1, 1, asr.shape[-1] * FRAME)
+    try:
+        yield
+    finally:
+        del decoder.forward
 
 
 def _read_wav(path: Path) -> np.ndarray:
@@ -408,8 +457,8 @@ def planned_silence(narration: str, gap_ms: int, per_sentence: bool = False) -> 
 def pace_speed(scenes: dict, audio_dir: Path, voice: str = VOICE,
                gap_ms: int = GAP_MS, segment_gap_ms: int = SCENE_GAP_MS) -> float:
     """Kokoro's `speed` that lands the whole narration near 150 words a minute without stretching:
-    the first segment, spoken at 1.0, gives the voice's rate (its runs are cached, so they're reused
-    when the answer is 1.0). Clamped as video_utils.pace clamps."""
+    the first segment's length at 1.0 (timed without the vocoder) gives the voice's rate. Clamped as
+    video_utils.pace clamps."""
     from video_utils.pace import pace_factor, spoken_words
     segs = [(k, t) for sc in scenes.values() for k, t in sc["segments"].items()]
     if not segs:
@@ -418,7 +467,8 @@ def pace_speed(scenes: dict, audio_dir: Path, voice: str = VOICE,
     silence = sum(planned_silence(t, gap_ms) for _, t in segs)
     silence += sum(max(0, len(sc["segments"]) - 1) for sc in scenes.values()) * segment_gap_ms / 1000.0
     key, text = segs[0]
-    first = generate_segment(key, text, audio_dir, voice, 1.0, gap_ms)
+    with tempfile.TemporaryDirectory() as d, _timing_only(voice):
+        first = generate_segment(key, text, Path(d), voice, 1.0, gap_ms)
     speech = first["duration"] - planned_silence(text, gap_ms)
     first_words = spoken_words(_extract_cues(text)[0])
     if speech <= 0 or first_words <= 0:
@@ -439,13 +489,30 @@ def generate_and_save(scenes: dict, audio_dir: Path,
     all_timing = {}
     flat_seg = {}
 
-    for scene_name, scene_data in scenes.items():
-        print(f"\n=== {scene_name} ===")
-        result = generate_scene(scene_name, scene_data["segments"], audio_dir, voice, speed,
-                                gap_ms, segment_gap_ms)
-        all_timing[scene_name] = result
-        for sk, sd in result["segments"].items():
-            flat_seg[sk] = sd["duration"]
+    # Every run starts now, WORKERS at a time, in the order they're joined below. Each gets its share of torch's
+    # threads: more than the cores' worth, and the threads wait on one another.
+    import torch
+    threads = torch.get_num_threads()
+    torch.set_num_threads(max(1, threads // WORKERS))
+    pool = ThreadPoolExecutor(WORKERS)
+    for sc in scenes.values():
+        for seg_key, narration in sc["segments"].items():
+            for r, text in enumerate(_segment_runs(narration)):
+                key = (text, voice, speed)
+                if key not in _AHEAD and not _cached(audio_dir / f"{seg_key}_r{r}.wav", {"text": text, "voice": voice, "speed": speed}):
+                    _AHEAD[key] = pool.submit(_gen_one, *key)
+    try:
+        for scene_name, scene_data in scenes.items():
+            print(f"\n=== {scene_name} ===")
+            result = generate_scene(scene_name, scene_data["segments"], audio_dir, voice, speed,
+                                    gap_ms, segment_gap_ms)
+            all_timing[scene_name] = result
+            for sk, sd in result["segments"].items():
+                flat_seg[sk] = sd["duration"]
+    finally:
+        pool.shutdown(cancel_futures=True)
+        _AHEAD.clear()
+        torch.set_num_threads(threads)
 
     all_timing["segments"] = flat_seg
     all_timing["meta"] = {"sentence_gap": gap_ms / 1000.0, "segment_gap": segment_gap_ms / 1000.0,

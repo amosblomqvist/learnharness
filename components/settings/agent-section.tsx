@@ -35,6 +35,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { SettingsGroup, SettingsRow, SettingsMenuTrigger, SettingsSegmentedControl, Toggle, CommitInput } from "./controls.tsx";
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
+import { composeSlotModel } from "./slot-model";
 import { ChatGPTBackgroundAccess } from "./chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
 
@@ -159,29 +160,6 @@ export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics
  *  explicit so a stored explicit-off stays visible. */
 export function composeGraphTools(agent: AgentSettings | undefined, on: boolean): AgentSettings {
 	return { ...agent, graphTools: { enabled: on } };
-}
-
-/** Empty model = no override (factory pin); empty thinking = the tier's resolved
- *  level. The two fields are independent. */
-export function composeSlotModel(
-	models: ModelsSettings | undefined,
-	slot: ModelSlotName,
-	provider: string,
-	id: string,
-	thinking: string,
-): ModelsSettings {
-	const prev = models?.[slot];
-	const next = { ...models };
-	if (!provider && !id && !thinking) {
-		delete next[slot];
-		return next;
-	}
-	next[slot] = {
-		...(prev?.cacheRetention !== undefined ? { cacheRetention: prev.cacheRetention } : {}),
-		...(provider && id ? { model: { provider, id } } : prev?.model ? { model: prev.model } : {}),
-		...(thinking ? { thinkingLevel: thinking as ThinkingLevel } : {}),
-	};
-	return next;
 }
 
 /** Retention is slot-only; Pi default removes the field. */

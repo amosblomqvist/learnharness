@@ -391,65 +391,63 @@ function checkBeats(sg: VideoSegment, cues: readonly string[], short: boolean): 
 }
 
 /** Null when the script fits. */
+/** Every problem at once, one per line, so a single resubmit can fix them all. */
 export function validateScript(script: VideoScript, s: VideoSettings, knownClaims: ReadonlySet<string>): string | null {
-	if (!script.title.trim()) return "Give the video a title.";
-	if (script.approach !== undefined && !isApproach(script.approach)) return `approach "${script.approach}" must be one of ${APPROACH_IDS.join(", ")}.`;
 	if (script.scenes.length === 0) return "Write at least one scene.";
+	const problems: string[] = [];
+	const add = (p: string | null | false | undefined) => { if (p) problems.push(p); };
+	if (!script.title.trim()) add("Give the video a title.");
+	if (script.approach !== undefined && !isApproach(script.approach)) add(`approach "${script.approach}" must be one of ${APPROACH_IDS.join(", ")}.`);
 	const short = s.kind === "short";
-	if (!short) {
-		const parts = checkParts(script.scenes);
-		if (parts) return parts;
-	}
-	const legend = checkLegend(script.legend);
-	if (legend) return legend;
+	if (!short) add(checkParts(script.scenes));
+	add(checkLegend(script.legend));
 	const keys = new Set<string>();
 	const names = new Set<string>();
 	for (const sc of script.scenes) {
-		if (!SCENE_NAME.test(sc.name)) return `Scene name "${sc.name}" must look like Scene1_Name (a Python class name).`;
-		if (names.has(sc.name)) return `Scene name ${sc.name} is used twice.`;
+		if (!SCENE_NAME.test(sc.name)) add(`Scene name "${sc.name}" must look like Scene1_Name (a Python class name).`);
+		if (names.has(sc.name)) add(`Scene name ${sc.name} is used twice.`);
 		names.add(sc.name);
-		if (!sc.visual?.trim()) return `${sc.name} has no visual; name the core visual this scene builds and keeps.`;
+		if (!sc.visual?.trim()) add(`${sc.name} has no visual; name the core visual this scene builds and keeps.`);
 		if (!short) {
 			const [lo, hi] = sc.part === "question" || sc.part === "wrap" ? [1, 3] : [3, 5];
-			if (sc.segments.length < lo || sc.segments.length > hi) return `${sc.name} has ${sc.segments.length} segments; ${sc.part} scenes use ${lo}–${hi}.`;
+			if (sc.segments.length < lo || sc.segments.length > hi) add(`${sc.name} has ${sc.segments.length} segments; ${sc.part} scenes use ${lo}–${hi}.`);
 		}
 		let pauses = 0;
 		let pauseIn: string | null = null;
 		for (const sg of sc.segments) {
-			if (keys.has(sg.key)) return `Segment key ${sg.key} is used twice.`;
+			if (keys.has(sg.key)) add(`Segment key ${sg.key} is used twice.`);
 			keys.add(sg.key);
 			const cues = segmentCues(sg.text);
 			const bad = cues.find((c) => !/^[A-Z0-9_]+$/.test(c));
-			if (bad !== undefined) return `${sg.key}: cue {${bad}} must be capital letters, digits and underscores.`;
+			if (bad !== undefined) add(`${sg.key}: cue {${bad}} must be capital letters, digits and underscores.`);
 			const dup = cues.find((c, i) => cues.indexOf(c) !== i);
-			if (dup) return `${sg.key}: cue ${dup} appears twice; each cue name is used once per segment.`;
+			if (dup) add(`${sg.key}: cue ${dup} appears twice; each cue name is used once per segment.`);
 			const hasPause = cues.includes(PAUSE_CUE);
 			if (hasPause) pauses++;
 			if (sg.edited) continue;
-			if (hasPause && short) return `${sg.key}: a short has no {${PAUSE_CUE}} and no prediction question; its steps lead straight into the answer. Remove the question, {${PAUSE_CUE}} and its beat.`;
+			if (hasPause && short) add(`${sg.key}: a short has no {${PAUSE_CUE}} and no prediction question; its steps lead straight into the answer. Remove the question, {${PAUSE_CUE}} and its beat.`);
 			const n = segmentWords(sg.text);
 			const [lo, hi] = short ? [20, 50] : [60, 100];
-			if (n < lo || n > hi) return `${sg.key} has ${n} words; ${short ? "short" : "full-video"} segments are ${lo}–${hi}.`;
-			if (hasPause) {
+			if (n < lo || n > hi) add(`${sg.key} has ${n} words; ${short ? "short" : "full-video"} segments are ${lo}–${hi}.`);
+			if (hasPause && !short) {
 				const at = sg.text.indexOf(`{${PAUSE_CUE}}`);
-				if (!sg.text.slice(0, at).trimEnd().endsWith("?")) return `${sg.key}: {${PAUSE_CUE}} must come right after a question mark ("…which way does it roll? {${PAUSE_CUE}}"); move it there or remove it.`;
+				if (!sg.text.slice(0, at).trimEnd().endsWith("?")) add(`${sg.key}: {${PAUSE_CUE}} must come right after a question mark ("…which way does it roll? {${PAUSE_CUE}}"); move it there or remove it.`);
 				pauseIn ??= sg.key;
 			}
-			const beats = checkBeats(sg, cues, short);
-			if (beats) return beats;
+			if (bad === undefined && !dup) add(checkBeats(sg, cues, short));
 		}
-		if (!short && pauses > 2 && pauseIn) return `${sc.name} has ${pauses} {${PAUSE_CUE}} cues; use at most two per scene (a prediction and a recall question): remove the one in ${pauseIn} (and its beat).`;
+		if (!short && pauses > 2 && pauseIn) add(`${sc.name} has ${pauses} {${PAUSE_CUE}} cues; use at most two per scene (a prediction and a recall question): remove the one in ${pauseIn} (and its beat).`);
 	}
-	const unknown = script.claims.find((c) => !knownClaims.has(c));
-	if (unknown) return `unknown claim id ${unknown}; use only ids from the claim list.`;
+	const unknown = [...new Set(script.claims.filter((c) => !knownClaims.has(c)))];
+	if (unknown.length) add(`unknown claim id${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")}; use only ids from the claim list.`);
 	const total = scriptWords(script);
 	if (short) {
-		if (total > SHORT_MAX_WORDS) return `The script has ${total} words; a short has at most ${SHORT_MAX_WORDS}.`;
-		return null;
+		if (total > SHORT_MAX_WORDS) add(`The script has ${total} words; a short has at most ${SHORT_MAX_WORDS}.`);
+	} else {
+		const target = wordTarget(s);
+		if (Math.abs(total - target) / target > 0.15) add(`The script has ${total} words; aim for ${target} (within 15 %).`);
 	}
-	const target = wordTarget(s);
-	if (Math.abs(total - target) / target > 0.15) return `The script has ${total} words; aim for ${target} (within 15 %).`;
-	return null;
+	return problems.length ? problems.join("\n") : null;
 }
 
 /** video_utils.tts.generate_and_save input, in script order. */

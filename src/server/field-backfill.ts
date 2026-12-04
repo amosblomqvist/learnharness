@@ -8,6 +8,8 @@ import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { piEngineForSpec } from "../agent/models.ts";
 
 export const FIELD_BACKFILL_BATCH = 40;
+// After the first batch has written the field-list prompt cache, later batches run this many at a time.
+const FIELD_BACKFILL_AT_ONCE = 3;
 
 function classify(claims: readonly ClaimToClassify[], fieldList: string): Promise<Record<string, string>> {
 	const spec = resolveRoleSpec("extractor", stores.settingsStore.readSettings());
@@ -28,25 +30,30 @@ function untaggedClaims(): ClaimToClassify[] {
 export async function runFieldBackfill(): Promise<number> {
 	let tagged = 0;
 	const failed = new Set<string>();
-	for (;;) {
-		const batch = untaggedClaims().filter((c) => !failed.has(c.id)).slice(0, FIELD_BACKFILL_BATCH);
-		if (batch.length === 0) break;
+	for (let round = 0; ; round++) {
+		const pending = untaggedClaims().filter((c) => !failed.has(c.id));
+		if (pending.length === 0) break;
 		const tree = currentTaxonomy().tree;
-		let picks: Record<string, string> = {};
-		try {
-			picks = await classify(batch, fieldPromptList(tree));
-		} catch (error) {
+		const list = fieldPromptList(tree);
+		const batches = Array.from({ length: Math.min(round === 0 ? 1 : FIELD_BACKFILL_AT_ONCE, Math.ceil(pending.length / FIELD_BACKFILL_BATCH)) },
+			(_, i) => pending.slice(i * FIELD_BACKFILL_BATCH, (i + 1) * FIELD_BACKFILL_BATCH));
+		const settled = await Promise.allSettled(batches.map(async (batch) => {
+			const picks = await classify(batch, list);
+			const entries: Record<string, string[]> = {};
+			for (const c of batch) {
+				const path = fieldPathForId(picks[c.id], tree);
+				if (path) entries[c.id] = path;
+				else failed.add(c.id); // never loop on it
+			}
+			tagged += tagClaims(entries);
+		}));
+		const failure = settled.find((r) => r.status === "rejected");
+		if (failure) {
+			const error = failure.reason;
 			console.warn(`[fields] backfill batch failed: ${error instanceof Error ? error.message : String(error)}`);
 			B.lastFailureAt = Date.now();
 			break;
 		}
-		const entries: Record<string, string[]> = {};
-		for (const c of batch) {
-			const path = fieldPathForId(picks[c.id], tree);
-			if (path) entries[c.id] = path;
-			else failed.add(c.id); // never loop on it
-		}
-		tagged += tagClaims(entries);
 	}
 	return tagged;
 }

@@ -12,11 +12,14 @@ import { SidebarToggle } from "@/components/sidebar";
 import { SetupDialog } from "@/components/setup-dialog";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { StatsBar } from "@/components/stats-bar";
-import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
 import type { GraphSnapshot } from "@/src/core";
+import { lazyComponent } from "@/components/idle-preload";
+
+// The picker renders statements as Markdown; that stack loads with the picker, not with the page.
+const chainTable = lazyComponent(() => import("@/components/chain-table.tsx").then((m) => m.ChainTableOverlay));
 
 /** Nodes as the learner saw them at pick time. */
 export type DraftPick = { id: string; name: string; statement: string };
@@ -198,6 +201,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialTopic }: 
 			setPickerOpen(true);
 			return;
 		}
+		void chainTable.preload().catch(() => {});
 		void fetch("/api/graph")
 			.then((r) => r.json() as Promise<GraphSnapshot>)
 			.then((snap) => {
@@ -208,6 +212,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialTopic }: 
 				/* the draft stays usable without picks */
 			});
 	};
+	const ChainTableOverlay = chainTable.useLazy(pickerOpen);
 
 	// Unconfigured, a send opens setup instead. Saving setup never sends; the draft waits in the composer.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
@@ -266,7 +271,8 @@ export function NewSession({ initialConfigured, mode = "teach", initialTopic }: 
 				picks={picks}
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}
-				overlay={
+				// Mounted from the first open on (a closed overlay renders nothing), then kept for its state.
+				overlay={snapshot && ChainTableOverlay && (
 					<ChainTableOverlay
 						open={pickerOpen}
 						nodes={snapshot?.propositions ?? []}
@@ -286,7 +292,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialTopic }: 
 							applyPicks(next);
 						}}
 					/>
-				}
+				)}
 				setupCta={
 					zeroKeys ? (
 						<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />

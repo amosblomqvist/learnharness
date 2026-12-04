@@ -8,37 +8,17 @@ import {
 	useId,
 	useRef,
 	useState,
-	type ReactElement,
-	type ReactNode,
 	type RefObject,
 } from "react";
 
-import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
-import {
-	CURRENT_SETTINGS_VERSION,
-	type CompactionSettings,
-	type GraphSettings,
-	type UserSettings,
-} from "@/src/core";
-import { useAppearance } from "./appearance.tsx";
-import { SettingsGroup, SettingsSection } from "./controls.tsx";
-import { UsagePage } from "./usage-page.tsx";
-import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
-import type { ModelsSettings } from "@/src/core";
-import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
-import { notifySettingsSaved } from "@/components/settings-signal";
-import { KeysSection } from "./keys-section.tsx";
-import { Hint } from "@/components/ui/hint";
-import { GraphSourcesGroups } from "./graph-sources";
-import { FieldListGroup } from "./field-list";
-import { DictationPage } from "./dictation-page";
-import { ToolsPage } from "./tools-page";
-import { VoicePage } from "./voice-page";
-import { GraphSection } from "./appearance-section.tsx";
-import { KeyboardSection } from "./keyboard-section.tsx";
+import { lazyComponent } from "@/components/idle-preload";
+import type { UserSettings } from "@/src/core";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
+
+// The sections pull in the Markdown and chat renderers, which most pages never need at startup.
+const settingsDialog = lazyComponent(() => import("./settings-dialog-body.tsx").then((m) => m.SettingsDialog));
 
 export const SETTINGS_SECTIONS = [
 	{ id: "models", label: "Models" },
@@ -51,7 +31,7 @@ export const SETTINGS_SECTIONS = [
 	{ id: "prompts", label: "Prompts and tools" },
 	{ id: "keyboard", label: "Shortcuts" },
 ] as const;
-type SectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
+export type SectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
 
 /** Retired section ids keep resolving to where their rows live. */
 export function resolveSettingsSection(section?: string | null, row?: string | null): SectionId {
@@ -64,7 +44,7 @@ export function resolveSettingsSection(section?: string | null, row?: string | n
 const DialogContext = createContext<{ open: (section?: string, row?: string) => void }>({ open: () => {} });
 // Authority belongs to the persistent Settings host, not a particular field or
 // open/close lifetime: a delayed response must not roll back a newer ACK.
-interface SettingsWriteOrder {
+export interface SettingsWriteOrder {
 	issued: number;
 	acknowledged: number;
 	disclosureSave?: Promise<void>;
@@ -74,14 +54,8 @@ interface SettingsWriteOrder {
 	promptDeletion?: Promise<void>;
 	listeners: Set<(record: UserSettings, fileAccessError: string | null) => void>;
 }
-const newWriteOrder = (): SettingsWriteOrder => ({ issued: 0, acknowledged: 0, pendingWrites: 0, listeners: new Set() });
-// Settings runs on supported browsers that predate Promise.withResolvers.
-function settingsCompletion() {
-	let resolve!: () => void;
-	const promise = new Promise<void>(done => { resolve = done; });
-	return { promise, resolve };
-}
-const WriteOrderContext = createContext<RefObject<SettingsWriteOrder> | null>(null);
+export const newWriteOrder = (): SettingsWriteOrder => ({ issued: 0, acknowledged: 0, pendingWrites: 0, listeners: new Set() });
+export const WriteOrderContext = createContext<RefObject<SettingsWriteOrder> | null>(null);
 
 export function SettingsDialogProvider({
 	children,
@@ -107,10 +81,11 @@ export function SettingsDialogProvider({
 	}, [interactions, layerId]);
 	const close = useCallback((): CloseOutcome => { setShow(false); return "closed"; }, []);
 	useEffect(() => window.lh?.onOpenSettings?.((section) => open(section)), [open]);
+	const SettingsDialog = settingsDialog.useLazy(show);
 	return (
 		<ChatGPTUIProvider><NativeSubscriptionUIProvider><WriteOrderContext.Provider value={writeOrder}><DialogContext.Provider value={{ open }}>
 			{children}
-			{show && (
+			{show && SettingsDialog && (
 				<SettingsDialog onClose={close} initialSection={landOn} initialRow={landOnRow} navigationRequest={navigationRequest} layerId={layerId} />
 			)}
 		</DialogContext.Provider></WriteOrderContext.Provider></NativeSubscriptionUIProvider></ChatGPTUIProvider>
@@ -121,363 +96,3 @@ export function useSettingsDialog() {
 	return useContext(DialogContext);
 }
 
-function SettingsDialog({
-	onClose,
-	initialSection,
-	initialRow,
-	navigationRequest,
-	layerId,
-}: {
-	onClose: () => CloseOutcome;
-	initialSection: SectionId;
-	navigationRequest: number;
-	layerId: string;
-	/** The keys-section row to unfold. */
-	initialRow: string | null;
-}) {
-	// Keep the original visual frame and plain dim backdrop. The shared
-	// untransformed boundary also contains this modal's portaled menus.
-	return <SettingsDialogBody onClose={onClose} initialSection={initialSection}
-		initialRow={initialRow} navigationRequest={navigationRequest}
-		renderFrame={frame => <HostDialog open layerId={layerId} ownerId={null}
-			onClose={onClose} frame={frame} aria-label="Settings"
-			backdropProps={{
-				className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80",
-				"data-testid": "settings-backdrop",
-			}}>{frame.props.children}</HostDialog>} />;
-}
-
-/** The dialog without the portal, so it is SSR-testable (portals render nothing
- *  under renderToStaticMarkup). */
-export function SettingsDialogBody({
-	onClose,
-	initialSection: requestedSection = "models",
-	initialRow = null,
-	navigationRequest = 0,
-	renderFrame,
-}: {
-	onClose: () => void;
-	/** The runtime supplies the shared modal shell. */
-	renderFrame: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
-	initialSection?: string;
-	/** Repeated opens must retarget even when the requested section is unchanged. */
-	navigationRequest?: number;
-	/** null = none. While-open changes retarget like initialSection. */
-	initialRow?: string | null;
-}) {
-	const { onAppearanceChange } = useAppearance();
-	const inheritedWriteOrder = useContext(WriteOrderContext);
-	const standaloneWriteOrder = useRef(newWriteOrder());
-	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
-	const [record, setRecord] = useState<UserSettings | null | undefined>(
-		undefined,
-	);
-	const [error, setError] = useState<string | null>(null);
-	const [fileAccessError, setFileAccessError] = useState<string | null>(null);
-	// MenuShell open-count — drives the content column's scroll lock.
-	const [openMenus, setOpenMenus] = useState(0);
-	const contentRef = useRef<HTMLDivElement | null>(null);
-	// While any MenuShell is open, block wheel and touchmove on the content column
-	// rather than hiding the scrollbar, so nothing shifts. React attaches synthetic
-	// wheel/touch listeners passively, so this needs native listeners.
-	useEffect(() => {
-		const el = contentRef.current;
-		if (!el || openMenus === 0) return;
-		const block = (e: Event) => e.preventDefault();
-		el.addEventListener("wheel", block, { passive: false });
-		el.addEventListener("touchmove", block, { passive: false });
-		return () => {
-			el.removeEventListener("wheel", block);
-			el.removeEventListener("touchmove", block);
-		};
-	}, [openMenus]);
-
-	useEffect(() => {
-		const onOpen = () => setOpenMenus((n) => n + 1);
-		const onClose = () => setOpenMenus((n) => Math.max(0, n - 1));
-		window.addEventListener(MENU_OPEN_EVENT, onOpen);
-		window.addEventListener(MENU_CLOSE_EVENT, onClose);
-		return () => {
-			window.removeEventListener(MENU_OPEN_EVENT, onOpen);
-			window.removeEventListener(MENU_CLOSE_EVENT, onClose);
-		};
-	}, []);
-	const initialSection = resolveSettingsSection(requestedSection, initialRow);
-	const [active, setActive] = useState<SectionId>(initialSection);
-	// A deep link fired while the dialog is already open changes initialSection;
-	// follow it or the link silently does nothing.
-	useEffect(() => {
-		setActive(initialSection);
-	}, [initialSection, navigationRequest]);
-
-	const activeLabel = SETTINGS_SECTIONS.find((s) => s.id === active)?.label ?? "";
-
-	// A save may finish after its original dialog closes. Publish its
-	// acknowledged snapshot to whichever Settings instance is mounted now.
-	useEffect(() => {
-		const authority = writeOrder.current;
-		const apply = (record: UserSettings, fileAccessError: string | null) => {
-			setRecord(record);
-			setFileAccessError(fileAccessError);
-		};
-		authority.listeners.add(apply);
-		return () => { authority.listeners.delete(apply); };
-	}, [writeOrder]);
-
-	// Fetch once per dialog mount. 200 {settings: null} is FIRST BOOT.
-	// A GET started before a newer acknowledged save cannot roll it back.
-	useEffect(() => {
-		const authority = writeOrder.current;
-		const acknowledgedAtRead = authority.acknowledged;
-		let alive = true;
-		const applyLoaded = (loaded: UserSettings | null, fileAccessError: string | null = null) => {
-			if (!alive) return;
-			const unchanged = authority.acknowledged === acknowledgedAtRead;
-			if (unchanged && loaded) {
-				authority.record = loaded;
-				authority.fileAccessError = fileAccessError;
-			}
-			setRecord(unchanged ? loaded : authority.record ?? loaded);
-			setFileAccessError(unchanged ? fileAccessError : authority.fileAccessError ?? null);
-		};
-		fetch("/api/settings")
-			.then((r) =>
-				r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`)),
-			)
-			.then((body: { settings: UserSettings | null; fileAccessError?: string }) =>
-				applyLoaded(body.settings ?? { version: CURRENT_SETTINGS_VERSION }, body.fileAccessError ?? null),
-			)
-			.catch(() => applyLoaded(null));
-		return () => { alive = false; };
-	}, [writeOrder]);
-
-	/** PUTs the whole section and keeps the record mirror in sync; route errors show inline. */
-	const write = useCallback(
-		async (
-			section: "agent" | "models" | "appearance" | "graph" | "compaction",
-			body: object,
-			confirms?: (stored: UserSettings) => boolean,
-		): Promise<boolean> => {
-			const authority = writeOrder.current;
-			while (authority.promptDeletion) await authority.promptDeletion;
-			const ticket = ++authority.issued;
-			authority.pendingWrites++;
-			setError(null);
-			try {
-				const res = await fetch(`/api/settings/${section}`, {
-					method: "PUT",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify(body),
-				});
-				if (!res.ok) {
-					const detail = (await res.json().catch(() => ({}))) as {
-						error?: string;
-					};
-					if (ticket === writeOrder.current.issued) setError(`${section}: ${detail.error ?? res.status}`);
-					return false;
-				}
-				// Only the acknowledged record is canonical: never substitute the
-				// request body, including when normalization leaves the old value.
-				const reply = (await res.json().catch(() => null)) as { settings?: UserSettings; fileAccessError?: string } | null;
-				const stored = reply?.settings;
-				if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.version !== 1 ||
-					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
-					if (ticket === writeOrder.current.issued) setError(`${section}: Could not confirm saved settings. Your input has been kept.`);
-					return false;
-				}
-				if (ticket >= writeOrder.current.acknowledged) {
-					writeOrder.current.acknowledged = ticket;
-					writeOrder.current.record = stored;
-					writeOrder.current.fileAccessError = reply?.fileAccessError ?? null;
-					for (const apply of writeOrder.current.listeners) apply(stored, writeOrder.current.fileAccessError);
-					// Every accepted response is a full canonical record, including
-					// appearance saved by an earlier, still-pending section request.
-					onAppearanceChange(stored.appearance);
-				}
-				notifySettingsSaved(section);
-				return confirms?.(stored) ?? true;
-			} catch (error) {
-				if (ticket === writeOrder.current.issued) setError(`${section}: ${error instanceof Error ? error.message : String(error)}`);
-				return false;
-			} finally {
-				authority.pendingWrites--;
-			}
-		},
-		[onAppearanceChange, writeOrder],
-	);
-
-	async function deletePromptOverride(path: string, remove: () => Promise<boolean>) {
-		const authority = writeOrder.current;
-		// DELETE only acknowledges a key removal. Don't patch a mirror that
-		// hasn't seen preceding full-record ACKs, and never queue a delete.
-		if (authority.promptDeletion || authority.pendingWrites) return "settings-busy" as const;
-		const settled = settingsCompletion();
-		authority.promptDeletion = settled.promise;
-		try {
-			if (!await remove()) return "delete-failed" as const;
-			const stored = authority.record;
-			if (stored?.agent?.prompts?.[path] !== undefined) {
-				const patched = { ...stored, agent: composePromptSwitch(stored.agent, path, false) };
-				authority.acknowledged = ++authority.issued;
-				authority.record = patched;
-				for (const apply of authority.listeners) apply(patched, authority.fileAccessError ?? null);
-			}
-			return "deleted" as const;
-		} finally {
-			authority.promptDeletion = undefined;
-			settled.resolve();
-		}
-	}
-
-	const frame = (
-		<div
-			tabIndex={-1}
-			role="dialog"
-			aria-modal="true"
-			aria-label="Settings"
-			data-testid="settings-dialog"
-			className="settings-dialog-pop flex h-[640px] max-h-[85vh] w-[920px] max-w-[min(90vw,calc(100vw-2rem))] flex-col max-md:max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border bg-background"
-			onClick={(e) => e.stopPropagation()}
-		>
-			<header className="flex h-[42px] shrink-0 items-center gap-1 border-b border-border px-4">
-				<h2 className="font-ui text-[13px] text-jlt-mute">Settings<span className="mx-1.5 text-jlt-faint">/</span><span className="font-medium text-foreground">{activeLabel}</span></h2>
-				<Hint
-						// Esc closes through the shared interaction owner.
-						label="Close"
-						binding="escape"
-						side="left"
-					>
-						<button
-					type="button"
-					aria-label="Close settings"
-					data-testid="settings-close"
-					className="ml-auto size-7 rounded-sm text-jlt-mute transition-colors hover:bg-jlt-hover hover:text-foreground"
-					onClick={onClose}
-				>
-					<svg
-						viewBox="0 0 16 16"
-						className="mx-auto size-3.5"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.5"
-					>
-						<path d="M4 4l8 8M12 4l-8 8" />
-					</svg>
-				</button>
-					</Hint>
-			</header>
-
-			<div className="flex min-h-0 flex-1">
-				<nav
-					aria-label="Settings sections"
-					data-testid="settings-nav"
-					className="flex min-h-0 w-40 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2 md:w-52"
-				>
-					{SETTINGS_SECTIONS.map((s) => (
-						<div key={s.id} className="shrink-0">
-							<button
-								type="button"
-								data-testid={`settings-nav-${s.id}`}
-								aria-current={active === s.id}
-								className={`flex w-full items-center gap-2 break-words rounded-sm px-2.5 py-1.5 text-left font-ui text-[13px] transition-colors duration-100 ${
-									active === s.id
-										? "bg-jlt-active text-foreground"
-										: "text-jlt-strong hover:bg-jlt-hover hover:text-foreground"
-								}`}
-								onClick={() => setActive(s.id)}
-							>
-								<span className="min-w-0">{s.label}</span>
-							</button>
-						</div>
-					))}
-				</nav>
-
-				<div
-					ref={contentRef}
-					className="min-w-0 flex-1 overflow-y-auto"
-					data-testid="settings-content"
-				>
-					{error && (
-						<p
-							role="alert"
-							className="m-4 rounded-sm border border-error/40 px-3 py-2 text-xs text-error"
-							data-testid="settings-error"
-						>
-							{error}
-						</p>
-					)}
-					{record === undefined ? (
-						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							Loading settings…
-						</p>
-					) : record === null ? (
-						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							Settings could not be loaded — refresh to retry.
-						</p>
-					) : (
-						<div>
-							{active === "models" && (
-								<SettingsSection title="Models" testid="section-models">
-									<AgentSection part="models" agent={record.agent} fileAccessError={fileAccessError} models={record.models} graph={record.graph} compaction={record.compaction}
-										onModelsChange={(next: ModelsSettings) => void write("models", next)}
-										onSectionChange={(next, confirms) => write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))}
-										onDeletePromptOverride={deletePromptOverride}
-										onCompactionChange={(next: CompactionSettings) => write("compaction", next)} />
-								</SettingsSection>
-							)}
-							{active === "keys" && (
-								<SettingsSection title="Providers and keys" hint="Stored on this computer only" testid="section-keys">
-									<KeysSection part="providers" initialRow={initialRow ?? undefined} />
-								</SettingsSection>
-							)}
-							{active === "dictation" && (
-								<SettingsSection title="Dictation" testid="section-dictation">
-									<DictationPage />
-								</SettingsSection>
-							)}
-							{active === "tools" && (
-								<SettingsSection title="Tools" testid="section-tools">
-									<ToolsPage />
-								</SettingsSection>
-							)}
-							{active === "voice" && (
-								<SettingsSection title="Voice" testid="section-voice">
-									<VoicePage />
-								</SettingsSection>
-							)}
-							{active === "usage" && (
-								<SettingsSection title="Usage" testid="section-usage">
-									<UsagePage />
-								</SettingsSection>
-							)}
-							{active === "graph" && (
-								<SettingsSection title="Knowledge graph" testid="section-graph">
-									<SettingsGroup label="Extraction" testid="group-graph-extraction">
-										<GraphSection graph={record.graph} onSectionChange={(next: GraphSettings) => write("graph", next)} />
-									</SettingsGroup>
-									<GraphSourcesGroups />
-									<FieldListGroup />
-								</SettingsSection>
-							)}
-							{active === "prompts" && (
-								<SettingsSection title="Prompts and tools" hint="Prompt edits apply to new turns" testid="section-prompts">
-									<AgentSection part="prompts" agent={record.agent} fileAccessError={fileAccessError} models={record.models} graph={record.graph} compaction={record.compaction}
-										onModelsChange={(next: ModelsSettings) => void write("models", next)}
-										onSectionChange={(next, confirms) => write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))}
-										onDeletePromptOverride={deletePromptOverride}
-										onCompactionChange={(next: CompactionSettings) => write("compaction", next)} />
-								</SettingsSection>
-							)}
-							{active === "keyboard" && (
-								<SettingsSection title="Shortcuts" hint="Stored on this device" testid="section-keyboard">
-									<KeyboardSection />
-								</SettingsSection>
-							)}
-						</div>
-					)}
-				</div>
-			</div>
-		</div>
-	);
-	return renderFrame(frame);
-}

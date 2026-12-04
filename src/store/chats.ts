@@ -56,31 +56,56 @@ function getChat(id: string): ChatRecord | null {
 	return parsed as ChatRecord;
 }
 
+function summarize(record: ChatRecord | null): ChatSummary | null {
+	if (!record) return null;
+	const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary } = record;
+	// One corrupt record must not blank the whole sidebar.
+	try {
+		return {
+			...summary,
+			kind: summary.kind ?? "teach",
+			messageCount: messages.length,
+			// Busy is not record-derived; the API route adds it.
+			phase: phaseAt3Lh(messages),
+			pendingQuestion: danglingQuestionOf(messages) !== null,
+			pendingProblem: activeProblemOf(messages) !== null,
+		};
+	} catch (err) {
+		console.error(`[chat ${summary.id}] summary projection failed:`, err);
+		return null;
+	}
+}
+
+// Listing runs on every sidebar refresh, and records run to megabytes. Keyed by file identity: every
+// write renames a fresh file into place, so a changed record never matches.
+const summaryCache = new Map<string, { identity: string; summary: ChatSummary | null }>();
+
+function cachedSummary(id: string): ChatSummary | null {
+	let identity: string;
+	try {
+		const stat = fs.statSync(/* turbopackIgnore: true */ chatFile(id), { bigint: true });
+		identity = `${stat.ino}:${stat.mtimeNs}:${stat.size}`;
+	} catch {
+		return null;
+	}
+	const cached = summaryCache.get(id);
+	if (cached?.identity === identity) return structuredClone(cached.summary);
+	const summary = summarize(getChat(id));
+	summaryCache.set(id, { identity, summary });
+	return structuredClone(summary);
+}
+
 function listChats(): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
-		return fs
+		const ids = fs
 			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
 			.filter((f) => f.endsWith(".json"))
-			.map((f) => getChat(f.slice(0, -5)))
-			.filter((r): r is ChatRecord => r !== null)
-			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary }) => {
-				// One corrupt record must not blank the whole sidebar.
-				try {
-					return {
-						...summary,
-						kind: summary.kind ?? "teach",
-						messageCount: messages.length,
-						// Busy is not record-derived; the API route adds it.
-						phase: phaseAt3Lh(messages),
-						pendingQuestion: danglingQuestionOf(messages) !== null,
-						pendingProblem: activeProblemOf(messages) !== null,
-					};
-				} catch (err) {
-					console.error(`[chat ${summary.id}] summary projection failed:`, err);
-					return null;
-				}
-			})
+			.map((f) => f.slice(0, -5));
+		const present = new Set(ids);
+		for (const id of summaryCache.keys()) if (!present.has(id)) summaryCache.delete(id);
+		return ids
+			.map(cachedSummary)
 			.filter((s) => s !== null)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	} catch {

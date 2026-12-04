@@ -1,7 +1,8 @@
 // Ported from @earendil-works/pi-coding-agent 1.1.0, dist/utils/image-process.js (MIT).
 import { convertImageBytesToPng } from "./convert.mjs";
 import { formatDimensionNote, resizeImage } from "./resize.ts";
-import type { ProcessImageOptions, ProcessImageResult } from "./types.ts";
+import { DEFAULT_MAX_SIDE } from "./resize-core.mjs";
+import type { ModelImageResizeOptions, ProcessImageOptions, ProcessImageResult } from "./types.ts";
 
 export { detectSupportedImageMimeType, detectSupportedImageMimeTypeFromFile } from "./mime.mjs";
 export type { ModelImageResizeOptions, ProcessImageOptions, ProcessImageResult, ResizedImage, SupportedImageMimeType } from "./types.ts";
@@ -32,6 +33,11 @@ async function normalizeImage(bytes: Uint8Array, mimeType: string): Promise<{ by
 function conversionHint(from: string | undefined, to: string): string | undefined {
 	if (!from || from === to) return undefined;
 	return `[Image converted from ${from} to ${to}.]`;
+}
+
+// The longest side processImage leaves unresized: render at most this large and it skips the resize.
+export function maxImageSide(options?: ModelImageResizeOptions): number {
+	return Math.min(options?.maxWidth ?? DEFAULT_MAX_SIDE, options?.maxHeight ?? DEFAULT_MAX_SIDE);
 }
 
 export async function processImage(bytes: Uint8Array, mimeType: string, options?: ProcessImageOptions): Promise<ProcessImageResult> {

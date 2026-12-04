@@ -9,9 +9,10 @@ import { loadPhoton } from "./photon.mjs";
 export const IMAGE_RESIZE_WORKER_RESPONSE_TYPE = "pi:image-resize-response";
 // 4.5MB of base64 payload. Provides headroom below Anthropic's 5MB limit.
 const DEFAULT_MAX_BYTES = 4.5 * 1024 * 1024;
+export const DEFAULT_MAX_SIDE = 2000;
 const DEFAULT_OPTIONS = {
-    maxWidth: 2000,
-    maxHeight: 2000,
+    maxWidth: DEFAULT_MAX_SIDE,
+    maxHeight: DEFAULT_MAX_SIDE,
     maxBytes: DEFAULT_MAX_BYTES,
     jpegQuality: 80,
 };
@@ -62,14 +63,17 @@ export async function resizeImageInProcess(inputBytes, mimeType, options) {
             targetWidth = Math.round((targetWidth * opts.maxHeight) / targetHeight);
             targetHeight = opts.maxHeight;
         }
-        function tryEncodings(width, height, jpegQualities) {
+        // The first encoding under the limit wins, so encode lazily: each encode of a large image costs hundreds of ms.
+        function firstFit(width, height, jpegQualities) {
             const resized = photon.resize(image, width, height, photon.SamplingFilter.Lanczos3);
             try {
-                const candidates = [encodeCandidate(resized.get_bytes(), "image/png")];
+                const png = encodeCandidate(resized.get_bytes(), "image/png");
+                if (png.encodedSize < opts.maxBytes) return png;
                 for (const quality of jpegQualities) {
-                    candidates.push(encodeCandidate(resized.get_bytes_jpeg(quality), "image/jpeg"));
+                    const jpeg = encodeCandidate(resized.get_bytes_jpeg(quality), "image/jpeg");
+                    if (jpeg.encodedSize < opts.maxBytes) return jpeg;
                 }
-                return candidates;
+                return null;
             }
             finally {
                 resized.free();
@@ -79,19 +83,17 @@ export async function resizeImageInProcess(inputBytes, mimeType, options) {
         let currentWidth = targetWidth;
         let currentHeight = targetHeight;
         while (true) {
-            const candidates = tryEncodings(currentWidth, currentHeight, qualitySteps);
-            for (const candidate of candidates) {
-                if (candidate.encodedSize < opts.maxBytes) {
-                    return {
-                        data: candidate.data,
-                        mimeType: candidate.mimeType,
-                        originalWidth,
-                        originalHeight,
-                        width: currentWidth,
-                        height: currentHeight,
-                        wasResized: true,
-                    };
-                }
+            const candidate = firstFit(currentWidth, currentHeight, qualitySteps);
+            if (candidate) {
+                return {
+                    data: candidate.data,
+                    mimeType: candidate.mimeType,
+                    originalWidth,
+                    originalHeight,
+                    width: currentWidth,
+                    height: currentHeight,
+                    wasResized: true,
+                };
             }
             if (currentWidth === 1 && currentHeight === 1) {
                 break;

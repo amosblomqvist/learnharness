@@ -31,7 +31,8 @@ export function composeInstructions(kind: AgentKind, switches?: Record<string, b
 	const segments = effectivePromptSegments(kind, switches ?? {});
 	return segments
 		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
-		.map((t) => t.trim())
+		// A file's leading <!-- note --> is for its authors, not the model.
+		.map((t) => t.replace(/^\s*<!--[\s\S]*?-->/, "").trim())
 		.filter(Boolean)
 		.join("\n\n---\n\n");
 }
@@ -43,6 +44,10 @@ const composedInstructions: Record<AgentKind, string> = {
 	teacher: composeInstructions("teacher"),
 	practice: composeInstructions("practice"),
 };
+
+export function sourceInstructions(kind: AgentKind): string {
+	return composedInstructions[kind];
+}
 
 export type StepUsageCollector = (usage: Usage) => void;
 
@@ -91,12 +96,15 @@ function makeQuestionStopper(kind: AgentKind) {
 const PLAN_GATED_TOOLS: ReadonlySet<string> = new Set([sendToUserTool.name, "quiz", "explain", "pass_step", "demo", "visual"]);
 export const PLAN_REQUIRED_TEXT = "Create the lesson plan with plan_init before teaching.";
 
-// hasPlan is read per call, so a plan_init earlier in the same turn counts.
+// hasPlan is read per call, so a plan_init earlier in the same turn counts. A plan is never
+// removed, so once seen it is not re-read.
 export function requirePlanBeforeTeaching(tools: AgentTool<any, any>[], hasPlan: () => boolean): AgentTool<any, any>[] {
+	let planned = false;
+	const planExists = () => (planned ||= hasPlan());
 	return tools.map((tool) => PLAN_GATED_TOOLS.has(tool.name)
 		? {
 			...tool,
-			execute: async (...args: Parameters<AgentTool<any, any>["execute"]>) => hasPlan()
+			execute: async (...args: Parameters<AgentTool<any, any>["execute"]>) => planExists()
 				? tool.execute(...args)
 				: { content: [{ type: "text" as const, text: PLAN_REQUIRED_TEXT }], details: { tool: tool.name, planRequired: true }, isError: true },
 		}
@@ -154,9 +162,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				const messages = request.context.messages;
 				for (const message of messages) {
 					const id = (message as { id?: string }).id;
+					// Before the cause, which scans history: checking it per seen message is quadratic.
+					if (id && seenInputs.has(id)) continue;
 					const cause = nativeInputCause(message, messages.slice(0, messages.indexOf(message)));
 					if (cause === "neutral") continue;
-					if (id && seenInputs.has(id)) continue;
 					if (id) seenInputs.add(id);
 					if (cause === "learner" && id) learner = true;
 					else automatic = true; // missing/unrecognized identity never grants foreground

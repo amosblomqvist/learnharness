@@ -49,9 +49,12 @@ LINE_TYPES = (Arrow, Line, DashedLine, FunctionGraph)
 
 
 def bbox(mob):
-    ul = mob.get_critical_point(UL)
-    dr = mob.get_critical_point(DR)
-    return ul[0], dr[1], dr[0], ul[1]  # x_min, y_min, x_max, y_max
+    """x_min, y_min, x_max, y_max: get_critical_point(UL) and (DR) from one pass over the boundary."""
+    pts = mob.get_points_defining_boundary()
+    if len(pts) == 0:
+        return 0.0, 0.0, 0.0, 0.0
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    return lo[0], lo[1], hi[0], hi[1]
 
 
 def overlap_area(a, b):
@@ -132,37 +135,69 @@ def _content(scene):
 
 
 def _mobs(scene_or_list):
-    """Top-level content of a scene, or an already-frozen list of mobjects (a snapshot)."""
+    """Top-level content of a scene, or a list of mobjects."""
     return scene_or_list if isinstance(scene_or_list, list) else _content(scene_or_list)
 
 
-def get_all_readable(scene):
+def get_all_readable(scene, bb=bbox):
     """Collect all readable mobjects (Text, MathTex, Tex) from the scene."""
     results = []
     for mob in _mobs(scene):
-        _collect_readable(mob, results)
+        _collect_readable(mob, results, bb)
     return results
 
 
-def _collect_readable(mob, out):
+def _collect_readable(mob, out, bb=bbox):
     if is_readable(mob) and (mob.has_points() or len(mob.submobjects) > 0):
-        bb = bbox(mob)
-        if bb[2] - bb[0] > 0.01 and bb[3] - bb[1] > 0.01:
+        b = bb(mob)
+        if b[2] - b[0] > 0.01 and b[3] - b[1] > 0.01:
             out.append(mob)
             return  # don't recurse into sub-glyphs
     for sub in mob.submobjects:
-        _collect_readable(sub, out)
+        _collect_readable(sub, out, bb)
 
 
-def get_all_mobjects(scene):
+def get_all_mobjects(scene, bb=bbox):
     """Collect all top-level mobjects for OOB checking."""
     results = []
     for mob in _mobs(scene):
         if mob.has_points() or len(mob.submobjects) > 0:
-            bb = bbox(mob)
-            if bb[2] - bb[0] > 0.01 and bb[3] - bb[1] > 0.01:
+            b = bb(mob)
+            if b[2] - b[0] > 0.01 and b[3] - b[1] > 0.01:
                 results.append(mob)
     return results
+
+
+_SAMPLES = {}
+
+
+def _proportion_samples(sub, alphas):
+    """[sub.point_from_proportion(t) for t in alphas] (alphas ascending), the curve lengths
+    computed once instead of once per point, and kept for a path that hasn't changed."""
+    if type(sub).point_from_proportion is not VMobject.point_from_proportion:
+        return [sub.point_from_proportion(t) for t in alphas]
+    key = (type(sub), sub.points.tobytes())
+    hit = _SAMPLES.get(key)
+    if hit is None:
+        curves = tuple(sub.get_curve_functions_with_lengths())
+        total = sum(length for _, length in curves)
+        out, i, current = [], 0, 0
+        for t in alphas:
+            if t == 1:
+                out.append(sub.points[-1])
+                continue
+            target = t * total
+            while i < len(curves):
+                curve, length = curves[i]
+                if current + length >= target:
+                    out.append(curve((target - current) / length if length != 0 else 0))
+                    break
+                current += length
+                i += 1
+            else:
+                raise Exception(f"Couldn't find a point at proportion {t} of {sub!r}")
+        hit = _SAMPLES[key] = np.array(out)
+    return list(hit)
 
 
 def _path_samples(mob, n=120):
@@ -170,7 +205,7 @@ def _path_samples(mob, n=120):
     pts = []
     for sub in mob.family_members_with_points():
         if hasattr(sub, "point_from_proportion") and sub.get_num_curves() > 0:
-            pts += [sub.point_from_proportion(t) for t in np.linspace(0, 1, n)]
+            pts += _proportion_samples(sub, np.linspace(0, 1, n))
     return np.array(pts) if pts else np.zeros((0, 3))
 
 
@@ -185,21 +220,21 @@ def _path_fraction_inside(samples, tbb, shrink=0.1):
     return float(inside.mean())
 
 
-def get_all_lines(scene):
+def get_all_lines(scene, bb=bbox):
     """Collect all line-like mobjects (Arrow, Line, FunctionGraph) from the scene."""
     results = []
     for mob in _mobs(scene):
-        _collect_lines(mob, results)
+        _collect_lines(mob, results, bb)
     return results
 
 
-def _collect_lines(mob, out):
+def _collect_lines(mob, out, bb=bbox):
     if isinstance(mob, LINE_TYPES) and (mob.has_points() or len(mob.submobjects) > 0):
-        bb = bbox(mob)
-        if bb[2] - bb[0] > 0.01 or bb[3] - bb[1] > 0.01:  # lines can be thin in one dim
+        b = bb(mob)
+        if b[2] - b[0] > 0.01 or b[3] - b[1] > 0.01:  # lines can be thin in one dim
             out.append(mob)
     for sub in mob.submobjects:
-        _collect_lines(sub, out)
+        _collect_lines(sub, out, bb)
 
 
 def _visible(mob):
@@ -213,45 +248,132 @@ def _visible(mob):
     return False
 
 
-def _snapshot(scene, label):
-    # Copies, because checks run after render and live objects would report their
-    # final positions.
-    frozen = [m.copy() for m in _content(scene)]
-    readables = get_all_readable(frozen)
-    all_mobs = get_all_mobjects(frozen)
-    lines = get_all_lines(frozen)
-    return (label, readables, all_mobs, lines, _frame_box(scene)), frozen
+CONTAINER_TYPES = (Circle, Rectangle, RoundedRectangle, Square, Ellipse)
 
 
-class ValidatingScene(Scene):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self._snapshots = []
-        self._anim_count = 0
+def check_snapshot(snap_label, mobs, fb, add):
+    """The layout checks on one moment: [OOB], [TEXT-OVERFLOW], [OVERLAP] and [LINE-CROSS].
+    They run while the moment is on screen, on the live mobjects (nothing moves meanwhile), so
+    nothing is copied; each bounding box is computed once."""
+    boxes = {}
 
-    def play(self, *args, **kwargs):
-        super().play(*args, **kwargs)
-        self._anim_count += 1
-        self._capture(f"play_{self._anim_count}")
+    def bb(m):
+        b = boxes.get(id(m))
+        if b is None:
+            b = boxes[id(m)] = bbox(m)
+        return b
 
-    def wait(self, *args, **kwargs):
-        self._capture(f"wait_{self._anim_count}")
-        super().wait(*args, **kwargs)
+    readables = get_all_readable(mobs, bb)
+    all_mobs = get_all_mobjects(mobs, bb)
+    lines = get_all_lines(mobs, bb)
 
-    def _capture(self, label):
-        self._snapshots.append(_snapshot(self, label)[0])
+    # Against the camera frame, which may have moved or zoomed.
+    for mob in all_mobs:
+        b = bb(mob)
+        if is_oob(b, fb):
+            body = f"{mob_label(mob)}  bbox=({b[0]:.2f},{b[1]:.2f})->({b[2]:.2f},{b[3]:.2f})"
+            add(f"[OOB] {snap_label}: {body}", ("OOB", body))
+
+    # Checked globally: text and its container may not be grouped.
+    containers = []
+
+    def _collect_containers(mob):
+        if isinstance(mob, CONTAINER_TYPES):
+            cbb = bb(mob)
+            if (cbb[2] - cbb[0]) > 0.5 and (cbb[3] - cbb[1]) > 0.5:
+                containers.append(mob)
+        for sub in mob.submobjects:
+            _collect_containers(sub)
+    for mob in all_mobs:
+        _collect_containers(mob)
+
+    for container in containers:
+        cbb = bb(container)
+        c_w = cbb[2] - cbb[0]
+        c_h = cbb[3] - cbb[1]
+        for txt in readables:
+            tbb = bb(txt)
+            tc = ((tbb[0] + tbb[2]) / 2, (tbb[1] + tbb[3]) / 2)     # txt.get_center()
+            oa = overlap_area(tbb, cbb)
+            ta = box_area(tbb)
+            center_inside = (cbb[0] <= tc[0] <= cbb[2] and cbb[1] <= tc[1] <= cbb[3])
+            significant_overlap = ta > 0 and (oa / ta) > 0.3
+            if not (center_inside or significant_overlap):
+                continue
+            exceed_left = max(0, cbb[0] - tbb[0])
+            exceed_right = max(0, tbb[2] - cbb[2])
+            exceed_x = exceed_left + exceed_right
+            exceed_top = max(0, tbb[3] - cbb[3])
+            exceed_bottom = max(0, cbb[1] - tbb[1])
+            exceed_y = exceed_top + exceed_bottom
+            if exceed_x > c_w * 0.05 or exceed_y > c_h * 0.05:
+                direction = "horizontally" if exceed_x > exceed_y else "vertically"
+                exceed = max(exceed_x, exceed_y)
+                body = (f"{mob_label(txt)} ({_zone(txt, fb)}) overflows container "
+                        f"{mob_label(container)} ({_zone(container, fb)}) {direction} by {exceed:.2f} units; "
+                        f"{_overflow_fix(tbb, cbb)}")
+                add(f"[TEXT-OVERFLOW] {snap_label}: {body}", ("OVERFLOW", body))
+
+    for m1, m2 in combinations(readables, 2):
+        bb1, bb2 = bb(m1), bb(m2)
+        oa = overlap_area(bb1, bb2)
+        if oa <= 0:
+            continue
+        smaller_area = min(box_area(bb1), box_area(bb2))
+        if smaller_area <= 0:
+            continue
+        pct = oa / smaller_area
+        if pct >= OVERLAP_AREA_THRESHOLD:
+            # Move the smaller one: a label moves more easily than the formula it labels.
+            mover, other, mbb, obb = (m2, m1, bb2, bb1) if box_area(bb2) <= box_area(bb1) else (m1, m2, bb1, bb2)
+            dist, way = _separating_move(mbb, obb, fb)
+            body = (f"{mob_label(m1)} ({_zone(m1, fb)}) <-> {mob_label(m2)} ({_zone(m2, fb)}); "
+                    f"move {mob_label(mover)} {way} {dist:.2f}")
+            add(f"[OVERLAP {pct:.0%}] {snap_label}: {body}", ("OVERLAP", body))
+
+    # Samples points along the path: a diagonal line's bounding box would flag
+    # every nearby label.
+    for line_mob in lines:
+        if line_mob.get_stroke_opacity() < 0.2:      # dimmed / faded-out lines are intentional
+            continue
+        lbb = bb(line_mob)
+        samples = None
+        for txt in readables:
+            tbb = bb(txt)
+            if overlap_area(lbb, tbb) <= 0 or box_area(tbb) <= 0:
+                continue
+            if samples is None:
+                samples = _path_samples(line_mob)
+            pct = _path_fraction_inside(samples, tbb)
+            if pct > 0:
+                line_type = type(line_mob).__name__
+                body = f"{line_type} crosses through {mob_label(txt)}"
+                add(f"[LINE-CROSS {pct:.0%}] {snap_label}: {body}", ("LINE", body))
+    return readables, all_mobs, lines, fb
 
 
 class _Validator:
-    """Snapshot capture, mixed in front of the scene class being checked: the scene keeps its own
+    """Snapshot checks, mixed in front of the scene class being checked: the scene keeps its own
     helper methods, class constants and super() calls."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._snapshots = []
+        self._issues = []
+        self._seen = set()
+        self._last = None
         self._anim_count = 0
         self._empties = []        # times the screen went from showing something to empty
         self._was_empty = True
+        # Checks read geometry, never pixels: skip drawing (and copying) frames.
+        r = self.renderer
+        r.save_static_frame_data = lambda *a, **k: None
+        r.update_frame = lambda *a, **k: None
+        r.freeze_current_frame = lambda *a, **k: None
+
+    def _add(self, msg, key):
+        if key not in self._seen:
+            self._seen.add(key)
+            self._issues.append(msg)
 
     def play(self, *args, **kwargs):
         super().play(*args, **kwargs)
@@ -265,9 +387,9 @@ class _Validator:
         super().wait(*args, **kwargs)
 
     def _capture(self, label):
-        snap, frozen = _snapshot(self, label)
-        self._snapshots.append(snap)
-        empty = not any(_visible(m) for m in frozen)
+        mobs = _content(self)
+        self._last = check_snapshot(label, mobs, _frame_box(self), self._add)
+        empty = not any(_visible(m) for m in mobs)
         if empty and not self._was_empty:
             self._empties.append(float(self.renderer.time))
         self._was_empty = empty
@@ -402,116 +524,34 @@ def _overflow_fix(tbb, cbb):
     return f"shrink it to {k:.0%} or grow the container"
 
 
+def _scene_frames(e):
+    """The traceback's lines in the scene file: where the scene code failed."""
+    import traceback
+    f = getattr(_LOADED["module"], "__file__", None)
+    return [f"    line {fr.lineno} in {fr.name}: {(fr.line or '').strip()}"
+            for fr in traceback.extract_tb(e.__traceback__) if f and fr.filename == f]
+
+
 def validate_scene_class(scene_cls, verbose=False):
-    issues = []
-    seen = set()
-
-    def add(msg, key):
-        if key not in seen:
-            seen.add(key)
-            issues.append(msg)
-
+    name = scene_cls.__name__
     validating_cls = _make_validating_cls(scene_cls)
-    print(f"\n{'='*60}\n  Checking: {scene_cls.__name__}\n{'='*60}")
     try:
         scene = validating_cls(skip_animations=True)
         scene.render()
     except Exception as e:
-        print(f"  CRASH: {e}")
+        print(f"\n{name}: CRASH: {e}")
+        for line in _scene_frames(e):
+            print(line)
         import traceback; traceback.print_exc()
         return [f"CRASH: {e}"]
 
-    for snap_label, readables, all_mobs, lines, fb in scene._snapshots:
-        # Against the camera frame, which may have moved or zoomed.
-        for mob in all_mobs:
-            bb = bbox(mob)
-            if is_oob(bb, fb):
-                body = f"{mob_label(mob)}  bbox=({bb[0]:.2f},{bb[1]:.2f})->({bb[2]:.2f},{bb[3]:.2f})"
-                add(f"[OOB] {snap_label}: {body}", ("OOB", body))
-
-        # Checked globally: text and its container may not be grouped.
-        CONTAINER_TYPES = (Circle, Rectangle, RoundedRectangle, Square, Ellipse)
-
-        containers = []
-        def _collect_containers(mob):
-            if isinstance(mob, CONTAINER_TYPES):
-                cbb = bbox(mob)
-                if (cbb[2] - cbb[0]) > 0.5 and (cbb[3] - cbb[1]) > 0.5:
-                    containers.append(mob)
-            for sub in mob.submobjects:
-                _collect_containers(sub)
-        for mob in scene._original_mobjects if hasattr(scene, '_original_mobjects') else all_mobs:
-            _collect_containers(mob)
-
-        for container in containers:
-            cbb = bbox(container)
-            c_w = cbb[2] - cbb[0]
-            c_h = cbb[3] - cbb[1]
-            for txt in readables:
-                tbb = bbox(txt)
-                tc = txt.get_center()
-                oa = overlap_area(tbb, cbb)
-                ta = box_area(tbb)
-                center_inside = (cbb[0] <= tc[0] <= cbb[2] and cbb[1] <= tc[1] <= cbb[3])
-                significant_overlap = ta > 0 and (oa / ta) > 0.3
-                if not (center_inside or significant_overlap):
-                    continue
-                exceed_left = max(0, cbb[0] - tbb[0])
-                exceed_right = max(0, tbb[2] - cbb[2])
-                exceed_x = exceed_left + exceed_right
-                exceed_top = max(0, tbb[3] - cbb[3])
-                exceed_bottom = max(0, cbb[1] - tbb[1])
-                exceed_y = exceed_top + exceed_bottom
-                if exceed_x > c_w * 0.05 or exceed_y > c_h * 0.05:
-                    direction = "horizontally" if exceed_x > exceed_y else "vertically"
-                    exceed = max(exceed_x, exceed_y)
-                    body = (f"{mob_label(txt)} ({_zone(txt, fb)}) overflows container "
-                            f"{mob_label(container)} ({_zone(container, fb)}) {direction} by {exceed:.2f} units; "
-                            f"{_overflow_fix(tbb, cbb)}")
-                    add(f"[TEXT-OVERFLOW] {snap_label}: {body}", ("OVERFLOW", body))
-
-        for m1, m2 in combinations(readables, 2):
-            bb1, bb2 = bbox(m1), bbox(m2)
-            oa = overlap_area(bb1, bb2)
-            if oa <= 0:
-                continue
-            smaller_area = min(box_area(bb1), box_area(bb2))
-            if smaller_area <= 0:
-                continue
-            pct = oa / smaller_area
-            if pct >= OVERLAP_AREA_THRESHOLD:
-                # Move the smaller one: a label moves more easily than the formula it labels.
-                mover, other, mbb, obb = (m2, m1, bb2, bb1) if box_area(bb2) <= box_area(bb1) else (m1, m2, bb1, bb2)
-                dist, way = _separating_move(mbb, obb, fb)
-                body = (f"{mob_label(m1)} ({_zone(m1, fb)}) <-> {mob_label(m2)} ({_zone(m2, fb)}); "
-                        f"move {mob_label(mover)} {way} {dist:.2f}")
-                add(f"[OVERLAP {pct:.0%}] {snap_label}: {body}", ("OVERLAP", body))
-
-        # Samples points along the path: a diagonal line's bounding box would flag
-        # every nearby label.
-        for line_mob in lines:
-            if line_mob.get_stroke_opacity() < 0.2:      # dimmed / faded-out lines are intentional
-                continue
-            lbb = bbox(line_mob)
-            samples = None
-            for txt in readables:
-                tbb = bbox(txt)
-                if overlap_area(lbb, tbb) <= 0 or box_area(tbb) <= 0:
-                    continue
-                if samples is None:
-                    samples = _path_samples(line_mob)
-                pct = _path_fraction_inside(samples, tbb)
-                if pct > 0:
-                    line_type = type(line_mob).__name__
-                    body = f"{line_type} crosses through {mob_label(txt)}"
-                    add(f"[LINE-CROSS {pct:.0%}] {snap_label}: {body}", ("LINE", body))
-
+    issues, add = scene._issues, scene._add
     bm = _beats()
     for msg in sync_issues(scene_cls.__name__, scene, bm, _timing(bm)):
         add(msg, msg)
 
-    if verbose and scene._snapshots:
-        _, readables, all_mobs, lines, fb = scene._snapshots[-1]
+    if verbose and scene._last:
+        readables, all_mobs, lines, fb = scene._last
         print(f"\n  Final frame — {len(readables)} readable, {len(all_mobs)} total, {len(lines)} lines:")
         for mob in readables:
             bb = bbox(mob)
@@ -526,12 +566,12 @@ def validate_scene_class(scene_cls, verbose=False):
     sync_n = sum(1 for i in issues if "[SYNC-" in i)
     clear_n = sum(1 for i in issues if "[CLEAR]" in i)
     if issues:
-        print(f"\n  {oob_n} OOB, {ovl_n} overlaps, {overflow_n} overflows, {linecross_n} line-crosses, "
+        print(f"\n{name}: {oob_n} OOB, {ovl_n} overlaps, {overflow_n} overflows, {linecross_n} line-crosses, "
               f"{sync_n} sync, {clear_n} clears, {crashes} crashes:")
         for i in issues:
             print(f"    {i}")
     else:
-        print("  ✓ No issues found")
+        print(f"{name}: no issues")
     return issues
 
 
@@ -716,6 +756,9 @@ if __name__ == "__main__":
     ap.add_argument("--screenshots", action="store_true",
                     help="Capture segment-end screenshots (<1s/scene, no video render)")
     args = ap.parse_args()
+    # Manim's INFO logging and progress bars would bury what the scene coder reads (the report, or the error).
+    config.verbosity = "WARNING"
+    config.progress_bar = "none"
 
     if args.screenshots:
         print("=== Screenshot Mode: capturing segment-end frames ===")
@@ -724,7 +767,6 @@ if __name__ == "__main__":
         print("=== Render Mode: generating contact sheets ===")
         render_contact_sheets(args.file, args.scene)
     else:
-        print("=== Fast Mode: text overlap + OOB check ===")
         scenes = load_scenes(args.file)
         if args.scene:
             scenes = {args.scene: scenes[args.scene]}

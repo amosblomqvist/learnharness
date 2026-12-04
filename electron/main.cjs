@@ -181,8 +181,8 @@ function startServer(port) {
 	});
 }
 
-// The standalone server has no ready event, so poll.
-function waitUntilUp(url, tries = 150) {
+// The standalone server has no ready event, so poll: every 25 ms for up to 30 s.
+function waitUntilUp(url, tries = 1200) {
 	return new Promise((resolve, reject) => {
 		const attempt = (n) => {
 			const req = http.get(url, (res) => {
@@ -191,7 +191,7 @@ function waitUntilUp(url, tries = 150) {
 			});
 			req.on("error", () => {
 				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 200);
+				else setTimeout(() => attempt(n - 1), 25);
 			});
 		};
 		attempt(tries);
@@ -408,11 +408,11 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
-		await subscriptions.ready;
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
+		// The SDK loads while the server boots; each subscription operation also awaits ready itself.
 		await startServer(new URL(url).port);
-		await waitUntilUp(url);
+		await Promise.all([waitUntilUp(url), subscriptions.ready]);
 		log(`server up: ${url}`);
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);

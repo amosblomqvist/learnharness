@@ -47,8 +47,8 @@ export interface SideChatService {
 	list(chatId: string): { threads: SideChatThread[]; answering: Record<string, string> } | null;
 	ask(chatId: string, input: SideAskInput): Promise<Response>;
 	watch(chatId: string, threadId: string): Response;
-	// Includes text still streaming; never waits for a helper.
-	snapshot(chatId: string): SideChatThread[];
+	// Includes text still streaming; never waits for a helper. A record the caller just read is not read again.
+	snapshot(chatId: string, record?: ChatRecord | null): SideChatThread[];
 	setOpen(chatId: string, threadId: string, open: boolean): SideChatThread | "unknown-chat" | "unknown-thread";
 	stop(chatId: string, threadId: string): boolean;
 	stopAll(chatId: string): void;
@@ -230,8 +230,8 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		return responseFor(chatId, thread, run);
 	}
 
-	function snapshot(chatId: string): SideChatThread[] {
-		return (deps.chatStore.getChat(chatId)?.sideChats ?? []).map((thread) => {
+	function snapshot(chatId: string, record: ChatRecord | null = deps.chatStore.getChat(chatId)): SideChatThread[] {
+		return (record?.sideChats ?? []).map((thread) => {
 			const run = runs.get(runKey(chatId, thread.id));
 			const messages = run ? [...thread.messages, {
 				id: run.answerId, role: "assistant" as const, text: run.text, at: run.updatedAt, model: run.model, pending: true,

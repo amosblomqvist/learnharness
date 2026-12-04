@@ -365,6 +365,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				const renderOne = (name: string) => renderScene(name, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, own: true });
 				const failed = new Map<string, unknown>();
 				progress();
+				seedRenderCaches(paths, scenes.map((sc) => sc.name));
 				await inParallel(scenes, renderSlots(os.availableParallelism(), os.totalmem()), async (sc) => {
 					try {
 						await renderOne(sc.name);
@@ -434,6 +435,19 @@ async function holdLock(ctx: RunCtx, step: VideoStep) {
 	update(ctx.id, (r) => ({ ...r, status: "queued", step, progress: PROGRESS.queued }));
 	await acquireLock(ctx.id, ctx.signal);
 	update(ctx.id, (r) => ({ ...r, status: "making" }));
+}
+
+// The layout check already compiled every formula and text into media/: each scene's own Manim folder starts
+// from a copy, so its render doesn't run LaTeX again. No links, because the copy runs outside the sandbox.
+function seedRenderCaches(paths: ProjectPaths, scenes: string[]): void {
+	assertPlainTree(paths.intermediate);
+	const media = path.join(paths.intermediate, "media");
+	for (const name of scenes) for (const cache of ["Tex", "texts"]) {
+		const from = path.join(media, cache);
+		const to = path.join(media, "scenes", name, cache);
+		if (!fs.existsSync(from) || fs.existsSync(to)) continue;
+		fs.cpSync(from, to, { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
+	}
 }
 
 function readDurations(paths: ProjectPaths): unknown {

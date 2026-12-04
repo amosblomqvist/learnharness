@@ -213,8 +213,12 @@ async function generate(id: string): Promise<void> {
 		if (!engine) throw new Error(NO_MAIN);
 		const config = set.config;
 		const claims = linkedClaims(config.topics.flatMap((t) => t.claimIds)).slice(0, MAX_LINKED_CLAIMS);
-		const scope = capTexts(await Promise.all(config.scope.map(async (f) => ({ name: f.name, text: await fileText(id, f) }))), SCOPE_CHAR_CAP);
-		const style = config.style ? capTexts([{ name: config.style.name, text: await fileText(id, config.style) }], STYLE_CHAR_CAP)[0]! : null;
+		const [scopeTexts, styleText] = await Promise.all([
+			Promise.all(config.scope.map(async (f) => ({ name: f.name, text: await fileText(id, f) }))),
+			config.style ? fileText(id, config.style) : null,
+		]);
+		const scope = capTexts(scopeTexts, SCOPE_CHAR_CAP);
+		const style = config.style && styleText !== null ? capTexts([{ name: config.style.name, text: styleText }], STYLE_CHAR_CAP)[0]! : null;
 		const input = { config, claims, scope, style };
 		let written = await writePractice({ ...input, engine, onStep: onUsage(id, "write") });
 		const dir = practiceDir(id);
@@ -296,6 +300,21 @@ export function retryPractice(id: string): PracticeSet | null {
 }
 
 const PAGE_CACHE = "pages";
+const PAGE_READS_AT_ONCE = 4;
+
+// Promise.all semantics: rejects on the first failure; callers stop the rest through their own signal.
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+	const out: R[] = new Array(items.length);
+	let next = 0;
+	const worker = async () => {
+		while (next < items.length) {
+			const i = next++;
+			out[i] = await fn(items[i]!, i);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	return out;
+}
 
 export async function practicePageImage(id: string, fileIndex: number, page: number): Promise<{ bytes: Buffer; mimeType: string } | null> {
 	return pageImage(id, fileIndex, page);
@@ -354,15 +373,26 @@ async function grade(id: string): Promise<void> {
 			if (!vision) throw new Error("Set a Vision model in Settings → Models to grade uploaded work.");
 			if (!vision.model.input.includes("image")) throw new Error("Your Vision model can't read images. Pick one that can in Settings → Models.");
 			const pages = sub.files.flatMap((f, file) => (f.kind === "pdf" || f.kind === "image" ? Array.from({ length: f.pages }, (_, i) => ({ file, page: i + 1 })) : []));
-			for (const [i, at] of pages.entries()) {
-				if (!update(id, (s) => ({ ...s, progress: `Reading page ${i + 1} of ${pages.length}` }))) return;
+			// Each page is read on its own, so pages run concurrently; results merge in page order below.
+			const stop = new AbortController();
+			let done = 0;
+			const found = await mapLimit(pages, PAGE_READS_AT_ONCE, async (at, i): Promise<PageItem[] | null> => {
+				if (stop.signal.aborted || !read(id)) return null;
 				const image = await pageImage(id, at.file, at.page);
-				if (!image) continue;
-				const items: PageItem[] = await readPage({
+				const items = image ? await readPage({
 					problems: set.problems, image: { data: image.bytes.toString("base64"), mimeType: image.mimeType },
-					label: `page ${i + 1} of ${pages.length}`, engine: vision, onStep: onUsage(id, "read"),
-				});
-				for (const item of items) {
+					label: `page ${i + 1} of ${pages.length}`, engine: vision, signal: stop.signal, onStep: onUsage(id, "read"),
+				}) : [];
+				update(id, (s) => ({ ...s, progress: `Reading your work: ${++done} of ${pages.length} pages read` }));
+				return items;
+			}).catch((error: unknown) => {
+				stop.abort();
+				throw error;
+			});
+			if (found.includes(null)) return;
+			for (const [i, items] of found.entries()) {
+				const at = pages[i]!;
+				for (const item of items!) {
 					work.set(item.problem, [...(work.get(item.problem) ?? []), item.text]);
 					if (!where.has(item.problem)) where.set(item.problem, { file: at.file, page: at.page, box: item.box });
 				}

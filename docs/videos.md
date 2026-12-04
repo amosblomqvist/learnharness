@@ -17,7 +17,9 @@ idea or a group in the knowledge graph.
   exam-relevant one.
 - **From:** lessons, fields or ideas from your graph, and your own notes, slides or papers (`.pdf`, `.pptx`, `.tex`,
   `.md`). A short can also start from its concept alone, with nothing here: it's then taught from well-established
-  material, with no source to check it against, so the script review marks it and you should check its facts.
+  material, with no source to check it against, so the script review marks it and you should check its facts. A PDF
+  of slides that build up a bullet at a time is read once per slide: a page whose text all reappears on the next page
+  is skipped.
 - **Voice:** Kokoro male or female, or one of your cloned voices (below).
 - **Let me review the script before it renders:** on by default. You see the outline (each scene's core visual and
   the video's colour legend) and every line of narration with its planned beats, can edit lines or ask for changes,
@@ -66,7 +68,9 @@ follow, any that is too long, any extra term or side fact, and any analogy that 
 listens for narration that sounds like a template: many sentences opening with the same word, repeated "call this…"
 namings, bare one-word answers, the same question asked twice, or steps skipped more than once, which means the
 example is too hard to show in the time. A short may not skip a step at all (the idea is then too big for a minute),
-read a list of numbers aloud, or break a sentence with a semicolon.
+read a list of numbers aloud, or break a sentence with a semicolon. A rewrite keeps the script's checked numbers
+and is told every segment's word count, and a script that breaks the format gets all its problems back at once, so
+one resubmit fixes them.
 
 The writer also plans the picture: each scene has one core visual that stays on screen, every cue in the narration
 has a beat saying what changes on screen at that word (at most about 30 words apart, 20 in shorts), and a colour

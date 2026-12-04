@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
-import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
+import { maxImageSide, processImage, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
 import { resolveSourcePath } from "../tools/fs-shared.ts";
 import type { PiEngine } from "../models.ts";
@@ -263,16 +263,19 @@ export async function runPdfReaderAgent(
 						const dpi = numOr(args.dpi, 150);
 						const wanted = specNumbers(spec, RENDER_BATCH_CAP);
 						opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
-						const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi });
-						const processed: { page: number; image: ProcessImageResult }[] = [];
-						for (const p of pages) {
-							const image = await processImage(p.png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
-							opts.abortSignal?.throwIfAborted();
-							processed.push({ page: p.page, image });
+						// Rendered no larger than the model takes, so no page needs a slow raster downscale.
+						const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide: maxImageSide(engine.model.inputLimits?.images?.resize) });
+						// Each image processes in its own worker thread, so the pages process side by side.
+						const processed: { page: number; image: ProcessImageResult }[] = await Promise.all(pages.map(async (p) => ({
+							page: p.page,
+							image: await processImage(p.png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize }),
+						})));
+						opts.abortSignal?.throwIfAborted();
+						for (const { page, image } of processed) {
 							// Only images actually delivered to the model count as read.
 							if (image.ok) {
-								consulted.add(p.page);
-								read.add(p.page);
+								consulted.add(page);
+								read.add(page);
 							}
 						}
 						if (pages.length === 0) {

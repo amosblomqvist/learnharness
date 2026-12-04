@@ -9,7 +9,7 @@ Just Learn Things can use an externally installed **Claude Code CLI** as a model
 3. Enable **Settings → Providers and keys → External CLI → Claude Code**. This app-wide opt-in is **off by default**. Use **Check again** to refresh installation status.
 4. Select a Claude Code model: `opus`, `sonnet`, `haiku`, or `fable`. These are CLI aliases, not pinned underlying versions.
 
-The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The check runs only `--version`, not authentication or inference. Fresh model processes check again and refuse old/unverifiable versions. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
+The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The check runs only `--version`, not authentication or inference. Fresh model processes check again (once per executable: again only when the file is replaced or updated) and refuse old/unverifiable versions. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
 
 Install, update, sign in, and change CLI accounts externally. Just Learn Things has no CLI account-status or reauthentication control. Disabling the opt-in blocks future requests without rewriting model selections or signing out the CLI; it does not interrupt an already admitted turn. Use normal cancellation for running work.
 
@@ -41,7 +41,7 @@ Abort terminates the child and active stream. Cancelling a queued tool request p
 
 ## Usage and troubleshooting
 
-Tokens come from CLI stream usage, including cache counts. A best-effort local CLI query may report an effective context budget; it can be lower than the nominal model window because of CLI auto-compaction. Missing metadata leaves the maximum unknown, not guessed.
+Tokens come from CLI stream usage, including cache counts (5-minute and 1-hour cache writes). A model slot's cache retention sets the CLI's cache lifetime: short is 5 minutes, long is 1 hour, none turns caching off; unset keeps the CLI's own (1 hour on a Claude subscription). A best-effort local CLI query may report an effective context budget; it can be lower than the nominal model window because of CLI auto-compaction. Missing metadata leaves the maximum unknown, not guessed.
 
 Dollar costs remain **unpriced** and menus say **CLI billing**. Just Learn Things does not import successful CLI result-line dollar totals; internal zero rates are placeholders, not free inference. Check actual charges and entitlements independently. See [accounting](compaction-accounting.md).
 

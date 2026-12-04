@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useChatSession } from "@/components/session";
 import { type BuiltinSubmissionCapture, type PrepareBuiltinSubmission, type PrepareThinkingSubmission } from "./question-dock";
 import { SubmittedImages } from "./submitted-images";
@@ -43,6 +43,7 @@ import { useFieldCycle } from "@/components/field-cycle";
 import { useInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./interaction-scope";
 import { JobsContext } from "@/components/jobs-context";
+import { ChatActionsContext } from "@/components/chat-actions-context";
 import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
@@ -129,15 +130,6 @@ const GRADIENT_H = 96;
 // re-opens it. The gap between the two absorbs trackpad drift.
 const COLLAPSE_DIST = 96;
 const EXPAND_DIST = 16;
-
-/** The central jobs poll calls syncFromServer when a background job settles; its
- * wake turn is already persisted by then, so one pull replaces local state. */
-export const ChatActionsContext = createContext<{
-	chatId: string;
-	syncFromServer: () => Promise<void>;
-	sendText: (text: string) => void;
-	openSetup: () => void;
-} | null>(null);
 
 /** The transport throws the 503 body verbatim as the error message, so the
  * {code, missing} envelope survives to here. Any other text reads as null. */

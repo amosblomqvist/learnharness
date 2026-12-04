@@ -40,6 +40,7 @@ TRIES = 3
 # a pause of about 0.3 s in a short and 0.4 s in a full video, near Kokoro's own pauses inside a run. ZONOS3
 # pauses 0.3-1.2 s between sentences when it speaks several at once, so it speaks one at a time.
 GAP_MS, SHORT_GAP_MS = 200, 100
+BREATH_GAP_S = 0.25  # quiet this long after the last word ends its speech
 SHORT_SCENE_GAP_MS = 400   # between segments, as Kokoro's short pacing (tts.py)
 LOUDNESS = -18.0      # ZONOS3's loudness condition (LUFS): takes come out far closer in level (12 LU -> ~3 apart)
 # speaking_rate -> words a minute of speech (each take from its lead to the end of its speech), measured on a
@@ -49,12 +50,30 @@ RATE_SLOPE, RATE_AT_0 = 11.85, 32.9
 RATE_RANGE = (6.0, 16.0)
 
 
+def _encode_once(whisper) -> None:
+    """Whisper encodes a take twice, to read it and again to time its words; the second time gets the first's
+    result (the same input, so the same output), which saves almost half of each reading."""
+    import mlx.core as mx
+
+    encode, last = whisper.encoder, []
+
+    def encoder(mel):
+        if last and last[0].shape == mel.shape and last[0].dtype == mel.dtype and mx.array_equal(last[0], mel).item():
+            return last[1]
+        last[:] = [mel, encode(mel)]
+        return last[1]
+
+    object.__setattr__(whisper, "encoder", encoder)  # an attribute, so the weights mlx.nn.Module keeps stay as they are
+
+
 def _load(model_dir, embedding, whisper_model, conditions: dict | None = None):
     """ZONOS3's engine, loaded once per run, speaking with `embedding` (and `conditions`, e.g. loudness and
     speaking_rate), and Whisper to read takes back.
     Returns (synth(text, seed) -> float pcm at SR, hear(wav_path) -> [{"word", "start", "end"}], close())."""
+    import mlx.core as mx
     import mlx_whisper
     import torch
+    from mlx_whisper.transcribe import ModelHolder
     from zonos3.generation import SAMPLE_RATE
     from zonos3.tts.plan import Speaker
     from zonos3_mlx.engine import Engine
@@ -67,6 +86,7 @@ def _load(model_dir, embedding, whisper_model, conditions: dict | None = None):
     scheduler.start(warmup=False)
     # Not `python -m zonos3_mlx.tools generate`: it ignores the speaker fields.
     speaker = Speaker("embedding", embedding=torch.tensor(embedding, dtype=torch.float32))
+    _encode_once(ModelHolder.get_model(str(whisper_model), mx.float16))  # transcribe's own model (fp16, its default)
 
     def synth(text: str, seed: int) -> np.ndarray:
         req = {"text": text, "stream": False, "seed": seed, "speaker_mode": "embedding"}
@@ -196,19 +216,73 @@ def _onset(pcm: np.ndarray) -> float:
     return float(np.argmax(loud >= peak * 0.01)) / SR if peak > 0 else 0.0
 
 
-def _speech_end(pcm: np.ndarray) -> float:
-    """Seconds to the end of the take's last 10 ms that comes within 40 dB of its loudest."""
+def _loud_frames(pcm: np.ndarray) -> np.ndarray:
+    """The take's 10 ms frames within 40 dB of its loudest."""
     n = int(SR * 0.01)
     frames = pcm[: len(pcm) // n * n].reshape(-1, n)
     if not len(frames):
-        return len(pcm) / SR
+        return np.zeros(0, dtype=int)
     level = 20 * np.log10(np.sqrt((frames ** 2).mean(1)) + 1e-9)
-    loud = np.nonzero(level >= level.max() - 40)[0]
-    return (int(loud[-1]) + 1) * n / SR
+    return np.nonzero(level >= level.max() - 40)[0]
+
+
+def _run_around(loud: np.ndarray, at: float) -> tuple[int, int]:
+    """The loud frames around the one at or before `at` seconds that no BREATH_GAP_S of quiet interrupts.
+    Whisper's word times can be early or late, so the run is found from the audio."""
+    i = j = max(0, int(np.searchsorted(loud, int(at * 100), side="right")) - 1)
+    while i > 0 and loud[i] - loud[i - 1] <= BREATH_GAP_S * 100:
+        i -= 1
+    while j + 1 < len(loud) and loud[j + 1] - loud[j] <= BREATH_GAP_S * 100:
+        j += 1
+    return int(loud[i]), int(loud[j])
+
+
+def _speech_start(pcm: np.ndarray, first_word_end: float | None = None) -> float:
+    """Seconds to where the speech starts: _onset, unless a gap of quiet parts that sound (a breath, a click)
+    from the speech the first word is in."""
+    onset = _onset(pcm)
+    loud = _loud_frames(pcm)
+    if first_word_end is None or not len(loud):
+        return onset
+    start = _run_around(loud, first_word_end)[0] / 100
+    return start if start > onset + BREATH_GAP_S else onset
+
+
+def _speech_end(pcm: np.ndarray, last_word_end: float | None = None) -> float:
+    """Seconds to the end of the speech the last word is in: a sound after a gap of quiet (a breath, a click)
+    is not speech."""
+    loud = _loud_frames(pcm)
+    if not len(loud):
+        return len(pcm) / SR
+    if last_word_end is None:
+        return (int(loud[-1]) + 1) / 100
+    return (_run_around(loud, last_word_end)[1] + 1) / 100
 
 
 def _silence(ms: int) -> np.ndarray:
     return np.zeros(int(SR * ms / 1000), dtype=np.float32)
+
+
+def _seed(text: str) -> int:
+    return zlib.crc32(text.encode()) & 0x7FFFFFFF
+
+
+def _ahead(synth, takes: list[tuple[str, int]]):
+    """`synth` with every sentence's first take (text, seed) started in order on another thread, so ZONOS3 speaks the
+    next sentence while Whisper reads this one. A take comes out the same alone or beside another (its own seed and
+    state). Returns (synth, stop())."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool, started = ThreadPoolExecutor(1), {}
+    for take in takes:
+        if take not in started:
+            started[take] = pool.submit(synth, *take)
+
+    def get(text: str, seed: int) -> np.ndarray:
+        f = started.pop((text, seed), None)
+        return f.result() if f else synth(text, seed)
+
+    return get, lambda: pool.shutdown(cancel_futures=True)
 
 
 def _sentence(text: str, tmp_wav: Path, synth, hear, respell: dict) -> tuple[np.ndarray, list[dict]]:
@@ -216,7 +290,7 @@ def _sentence(text: str, tmp_wav: Path, synth, hear, respell: dict) -> tuple[np.
     Respelled words are generated and matched respelled, and timed under the script's spelling."""
     words = _script_words(text)
     said = [_respell(w, respell) for w in words]
-    seed = zlib.crc32(text.encode()) & 0x7FFFFFFF
+    seed = _seed(text)
     best = None
     for attempt in range(TRIES):
         pcm = synth(_respell(text, respell), seed + attempt)
@@ -232,10 +306,11 @@ def _sentence(text: str, tmp_wav: Path, synth, hear, respell: dict) -> tuple[np.
         print(f"    kept the closest of {TRIES} takes (match {ratio:.2f}): {text[:65]}")
     # ZONOS3 starts a take with about half a second of silence, which Whisper often gives to the first
     # word (it says 0.0), so the cut goes by the audio itself.
-    cut = max(0.0, _onset(pcm) - LEAD_MS / 1000.0)
+    cut = max(0.0, _speech_start(pcm, timed[0]["end"] if timed else None) - LEAD_MS / 1000.0)
     pcm = even_background(normalize(pcm[int(cut * SR):], SR), SR)  # every take at one level, over one quiet background
     # A take runs on for up to a second after its speech; keep TAIL_MS of it, so the pauses are ours.
-    end = min(len(pcm), int((_speech_end(pcm) + TAIL_MS / 1000.0) * SR))
+    last = timed[-1]["end"] - cut if timed else None
+    end = min(len(pcm), int((_speech_end(pcm, last) + TAIL_MS / 1000.0) * SR))
     fade = min(end, int(SR * 0.02))
     pcm = pcm[:end].copy()
     pcm[end - fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
@@ -338,6 +413,8 @@ def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir
     rate = speaking_rate(scenes, gap_ms, segment_gap_ms)
     print(f"  Speaking rate: {rate} for 150 words a minute")
     synth, hear, close = _load(model_dir, embedding, whisper_model, {"loudness": LOUDNESS, "speaking_rate": rate})
+    sentences = [s for sc in scenes.values() for t in sc["segments"].values() for s in _split_at_pauses(*_extract_cues(t))[0]]
+    synth, stop = _ahead(synth, [(_respell(s, respell), _seed(s)) for s in sentences])
     all_timing, flat_seg = {}, {}
     try:
         for scene_name, scene_data in scenes.items():
@@ -356,6 +433,7 @@ def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir
             _write_mp3(scene_audio, scene_file)
             all_timing[scene_name] = {"scene_duration": round(len(scene_audio) / SR, 3), "scene_file": str(scene_file), "segments": seg_results}
     finally:
+        stop()
         close()
     all_timing["segments"] = flat_seg
     all_timing["meta"] = {"sentence_gap": gap_ms / 1000.0, "segment_gap": segment_gap_ms / 1000.0, "speed": 1.0, "voice": "zonos3",
@@ -389,7 +467,7 @@ def _self_test() -> None:
                 return _tone(1.0 + 0.1 * attempt)  # each take's length tells it apart
 
             def hear(wav_path):
-                text, _ = takes[-1]
+                text = (first, second)[int(re.search(r"_s(\d+)\.take", str(wav_path))[1])]  # takes run ahead
                 words = text.rstrip(".").split()
                 bad = garble(len([t for t, _ in takes if t == text]) - 1) if text == second else 0
                 words = ["banana"] * bad + words[bad:]
@@ -450,6 +528,14 @@ def _self_test() -> None:
         pcm, _ = _sentence("One two three.", Path(d) / "t.wav", lambda text, seed: take,
                            lambda p: [{"word": w, "start": 0.3 * i, "end": 0.3 * i + 0.2} for i, w in enumerate(["One", "two", "three"])], {})
     assert abs(len(pcm) / SR - (1.0 + TAIL_MS / 1000)) < 0.02, len(pcm) / SR
+    # ...and a breath before or after the speech, past a gap of quiet, is cut with the rest.
+    gap = np.zeros(SR // 2, dtype=np.float32)
+    take = np.concatenate([_tone(0.2), gap, _tone(1.0), gap, _tone(0.2), gap])
+    with tempfile.TemporaryDirectory() as d:
+        pcm, timed = _sentence("One two three.", Path(d) / "t.wav", lambda text, seed: take,
+                               lambda p: [{"word": w, "start": 0.0 if i == 0 else 0.7 + 0.3 * i, "end": 1.0 + 0.3 * i} for i, w in enumerate(["One", "two", "three"])], {})
+    assert abs(len(pcm) / SR - (LEAD_MS / 1000 + 1.0 + TAIL_MS / 1000)) < 0.02, len(pcm) / SR
+    assert abs(timed[0]["end"] - (LEAD_MS / 1000 + 0.3)) < 0.02, timed
     print("tts_zonos self-test: ok")
 
 

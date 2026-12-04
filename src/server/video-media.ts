@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { VIDEO_FPS, cloneVoiceId, deletedVoiceMessage, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
+import { VIDEO_FPS, cloneVoiceId, deletedVoiceMessage, inParallel, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
 import { pronunciationsFor } from "../core/pronunciations.ts";
 import { plainFileInside, type ProjectPaths } from "../store/videos.ts";
 import { HEADER_BLOCK, sceneHeader } from "../agent/video/coder.ts";
@@ -115,6 +115,9 @@ async function holdFor(video: string, audio: string): Promise<number> {
 	return gap > 0.05 ? Math.round(gap * 1000) / 1000 : 0;
 }
 const ENCODE = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"];
+const COPY = ["-c:v", "copy"];
+// Scenes joined at once: each ffmpeg mostly normalizes its audio, on one core.
+const JOIN_SLOTS = 4;
 export const NARRATION_AUDIO = ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-c:a", "aac", "-b:a", "192k"];
 const holdArgs = (seconds: number) => ["-vf", `tpad=stop_mode=clone:stop_duration=${seconds}`, ...ENCODE];
 
@@ -258,17 +261,19 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 		return f;
 	};
 	if (settings.kind === "full") {
-		const muxed: string[] = [];
-		for (const name of sceneNames) {
-			const out = path.join(paths.output, `${name}.mp4`);
+		const scenes = await Promise.all(sceneNames.map(async (name) => {
 			const picture = renderedPath(name, paths, settings);
 			const voice = path.join(paths.audio, `${name}.mp3`);
-			const hold = await holdFor(picture, voice);
-			check(await runFfmpeg(["-y", "-i", picture, "-i", voice, ...(hold ? holdArgs(hold) : ENCODE), ...NARRATION_AUDIO, "-shortest", out], o), `Joining ${name}`);
-			muxed.push(out);
-		}
+			return { name, picture, voice, out: path.join(paths.output, `${name}.mp4`), hold: await holdFor(picture, voice) };
+		}));
+		// Manim's scenes are H.264 already, so they keep their picture as rendered; the joined scenes must share one
+		// encoder's settings, so one that needs a held last frame has them all encoded again.
+		const encode = scenes.some((s) => s.hold);
+		await inParallel(scenes, JOIN_SLOTS, async (s) => {
+			check(await runFfmpeg(["-y", "-i", s.picture, "-i", s.voice, ...(s.hold ? holdArgs(s.hold) : encode ? ENCODE : COPY), ...NARRATION_AUDIO, "-shortest", s.out], o), `Joining ${s.name}`);
+		});
 		const video = path.join(paths.final, `${slug}.mp4`);
-		check(await runFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("list.txt", muxed), "-c", "copy", video], o), "Joining the scenes");
+		check(await runFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("list.txt", scenes.map((s) => s.out)), "-c", "copy", video], o), "Joining the scenes");
 		return { video };
 	}
 	const raw = path.join(paths.output, `${slug}_scenes.mp4`);
