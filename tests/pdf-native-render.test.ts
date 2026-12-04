@@ -7,14 +7,25 @@
  * this process).
  */
 import assert from "node:assert/strict";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { MAX_PDF_CANVAS_PIXELS, MAX_PDF_CANVAS_SIDE, pdfCanvasGeometry, realHeadless } from "../src/agent/subagents/headless.ts";
-import { standardFontsDir } from "../src/agent/subagents/pdf-ops.ts";
+import { MAX_PDF_CANVAS_PIXELS, MAX_PDF_CANVAS_SIDE, pdfCanvasGeometry, realHeadless, renderOpenPdfPage } from "../src/agent/subagents/headless.ts";
+import { openPdfBytes, standardFontsDir } from "../src/agent/subagents/pdf-ops.ts";
 
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
+/** A 64×64 pt page holding one 1-bit CCITT G4 image: a black square on white. */
+const SCANNED = path.join(import.meta.dirname, "fixtures", "scanned-ccitt.pdf");
+
+/** Red channel at (x, y) of a PNG, read back through the same Skia canvas. */
+async function redAt(png: Buffer, x: number, y: number): Promise<number> {
+	const image = await loadImage(png);
+	const ctx = createCanvas(image.width, image.height).getContext("2d");
+	ctx.drawImage(image, 0, 0);
+	return ctx.getImageData(x, y, 1, 1).data[0]!;
+}
 
 /** Minimal PNG chunk walk — returns IHDR dims and the IDAT chunk count. */
 function pngFacts(buf: Buffer): { w: number; h: number; idats: number } {
@@ -114,6 +125,23 @@ describe("native pdf_render (pdfjs paints, @napi-rs/canvas hosts)", () => {
 		const fonts = standardFontsDir();
 		assert.ok(fonts.endsWith("/"), "pdfjs rejects a trailing Windows backslash");
 		assert.ok(fs.statSync(fonts).isDirectory(), "the filesystem accepts the shared font path");
+	});
+
+	it("decodes a scanned (CCITT) page instead of painting it blank", async () => {
+		const [page] = await realHeadless.renderPdfPages(SCANNED, [1], { dpi: 72 });
+		assert.ok(page);
+		assert.ok((await redAt(page.png, 32, 32)) < 20, "the scanned black square is painted");
+		assert.ok((await redAt(page.png, 2, 2)) > 240, "the page margin stays white");
+	});
+
+	it("decodes a scanned page opened from bytes too (the PDF figure path)", async () => {
+		const { doc, task } = await openPdfBytes(new Uint8Array(fs.readFileSync(SCANNED)));
+		try {
+			const png = await renderOpenPdfPage(await doc.getPage(1), { dpi: 72 });
+			assert.ok((await redAt(png, 32, 32)) < 20, "the scanned black square is painted");
+		} finally {
+			await task.destroy();
+		}
 	});
 
 	it("renders fixture pages as canonical single-IDAT PNGs", async () => {

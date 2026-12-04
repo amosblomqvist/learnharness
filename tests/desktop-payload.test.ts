@@ -66,6 +66,7 @@ function withPayload(test: (fixture: {
 		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "00-base.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "90-style.md"));
+		for (const file of ["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"]) write(path.join(STANDALONE, "node_modules", "pdfjs-dist", "wasm", file));
 		test({ root, write, run: () => spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
 			cwd: root, encoding: "utf8", timeout: 10_000,
 		}) });
@@ -253,8 +254,8 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
-	it("still refuses missing runtime prompt assets, including the side brevity fragment", () => {
-		for (const asset of [PROMPT, path.join("src", "agent", "prompts", "side-chat", "90-style.md")]) withPayload(({ root, run }) => {
+	it("still refuses missing runtime prompt assets, including the side brevity fragment and pdfjs's image decoders", () => {
+		for (const asset of [PROMPT, path.join("src", "agent", "prompts", "side-chat", "90-style.md"), path.join("node_modules", "pdfjs-dist", "wasm", "jbig2.wasm")]) withPayload(({ root, run }) => {
 			fs.rmSync(path.join(root, STANDALONE, asset));
 			const result = run();
 			assert.equal(result.status, 1);
