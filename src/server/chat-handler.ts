@@ -92,6 +92,7 @@ import {
 import { steerDelivered } from "../core/contracts.ts";
 import type {CallUsage} from "../core/contracts.ts";
 import { callUsageSteps } from "../core/fallback-usage.ts";
+import { intakeRequired, intakeRequiredResponse } from "./memory.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -267,6 +268,10 @@ export async function handleChatInput(
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
 	}
 	let record = initialRecord;
+	// THE INTAKE LOCK: while no intake has saved to memory, a teach or
+	// practice session takes no learner input. Wake turns (steers) still
+	// run, so finished background work is not stranded in its queue.
+	if (record.kind !== "intake" && input.type !== "steers" && intakeRequired()) return intakeRequiredResponse();
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "question-aside" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";

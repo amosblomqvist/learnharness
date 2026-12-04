@@ -572,7 +572,8 @@ export interface CompactionSettings {
 export interface MemorySettings {
 	/** MASTER. Off = new sessions get no memory snapshot, existing snapshots
 	 *  stop composing into the prompt, tutoring agents lose memory_read, the
-	 *  worker does not run and home does not invite. Data stays stored. */
+	 *  worker does not run and the intake lock does not apply. Data stays
+ *  stored. */
 	enabled?: boolean;
 	/** The after-session maintenance worker only. Off keeps the snapshot. */
 	autoUpdate?: boolean;
@@ -586,8 +587,6 @@ export interface MemorySettings {
 	 *  FLOOR 10_000; no ceiling. Lowering it below the current size deletes
 	 *  nothing: it only refuses further growth. */
 	capacityTokens?: number;
-	/** The learner chose "Not now" on home's intake invitation. */
-	intakeDismissed?: boolean;
 }
 
 /** The model menu's shortlist: the models the user ticked in the shared
@@ -688,7 +687,6 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		autoUpdate: true,
 		updateChunkTokens: 4096,
 		capacityTokens: MEMORY_CAPACITY_TOKENS_DEFAULT,
-		intakeDismissed: false,
 	},
 };
 
@@ -1018,8 +1016,6 @@ function sanitizeMemory(raw: Record<string, unknown>): MemorySettings {
 	if (enabled !== undefined) out.enabled = enabled;
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
-	const intakeDismissed = boolOrDrop(raw.intakeDismissed);
-	if (intakeDismissed !== undefined) out.intakeDismissed = intakeDismissed;
 	const chunk = raw.updateChunkTokens;
 	if (typeof chunk === "number" && Number.isFinite(chunk) && chunk > 0) {
 		out.updateChunkTokens = Math.max(MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, Math.floor(chunk));

@@ -114,6 +114,22 @@ export const memoryEntryCount = (state: MemoryState): number =>
 /** Nothing in the whole memory, in any project. */
 export const isMemoryEmpty = (state: MemoryState): boolean => memoryEntryCount(state) === 0;
 
+// ─── The intake lock ─────────────────────────────────────────────────────────
+
+/** The intake lock (server/memory.ts intakeLockState, GET
+ *  /api/memory/intake-lock): teaching and practice stay closed while memory
+ *  is on, the model slots are saved and the whole memory is empty. */
+export interface IntakeLockState {
+	locked: boolean;
+	/** The most recently active intake session (any project) that never
+	 *  saved anything; null when there is none or nothing is locked. */
+	resumeChatId: string | null;
+}
+
+/** The machine-readable code of the 403 every teach/practice entry point
+ *  answers while the lock holds. */
+export const INTAKE_REQUIRED_CODE = "intake_required";
+
 // ─── Project views ───────────────────────────────────────────────────────────
 
 /** Does a topic show in a project? The Profile shows in every project, any
