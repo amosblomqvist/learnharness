@@ -96,3 +96,15 @@ describe("formatBinding preserves the '+' key", () => {
 		assert.equal(formatBinding("mod+shift++"), IS_MAC ? "⌘⇧+" : "Ctrl+Shift++");
 	});
 });
+
+describe("formatBinding — named keys", () => {
+	it("named keys read as their names; characters and F-keys stay in capitals", () => {
+		assert.equal(formatBinding("backspace"), "Backspace");
+		assert.equal(formatBinding("alt+delete"), IS_MAC ? "⌥Delete" : "Alt+Delete");
+		assert.equal(formatBinding("home"), "Home");
+		assert.equal(formatBinding("pageup"), "PageUp");
+		assert.equal(formatBinding("pagedown"), "PageDown");
+		assert.equal(formatBinding("f2"), "F2");
+		assert.equal(formatBinding("mod+k"), IS_MAC ? "⌘K" : "Ctrl+K");
+	});
+});
