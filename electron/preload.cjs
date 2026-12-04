@@ -54,6 +54,18 @@ contextBridge.exposeInMainWorld("lh", {
 		subscriptionTransport: "web",
 		openSubscriptionBrowser: (action) => ipcRenderer.invoke("lh:subscriptions:web-browser", action),
 	} : {}),
+	mobile: {
+		status: () => ipcRenderer.invoke("lh:mobile:control", { op:"status" }),
+		start: (options = {}) => ipcRenderer.invoke("lh:mobile:control", { op:"start", address:options.address }),
+		stop: () => ipcRenderer.invoke("lh:mobile:control", { op:"stop" }),
+		createPairing: (options = {}) => ipcRenderer.invoke("lh:mobile:control", { op:"createPairing", address:options.address }),
+		revoke: (id) => ipcRenderer.invoke("lh:mobile:control", { op:"revoke", id }),
+		onChange: (cb) => {
+			const listener = () => cb();
+			ipcRenderer.on("lh:mobile:changed", listener);
+			return () => ipcRenderer.removeListener("lh:mobile:changed", listener);
+		},
+	},
 	chatgpt: {
 		status: () => ipcRenderer.invoke("lh:chatgpt:control", { op: "status" }),
 		login: (id) => ipcRenderer.invoke("lh:chatgpt:control", { op: "login", id }),
