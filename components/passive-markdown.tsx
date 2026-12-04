@@ -2,7 +2,7 @@
 
 import type { Components } from "streamdown";
 import { MessageResponse, streamdownPlugins } from "@/components/ai-elements/message";
-import { MarkdownDisplayOnlyContext, mdComponents } from "@/components/md-blocks";
+import { MarkdownCode, MarkdownDisplayOnlyContext, mdComponents } from "@/components/md-blocks";
 
 const plainMarkdown = ["a", "blockquote", "br", "code", "del", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre", "strong", "table", "tbody", "td", "th", "thead", "tr", "ul"];
 let markdownComponents: Components;
@@ -11,8 +11,7 @@ function getMarkdownComponents() {
 	return markdownComponents ??= {
 		...mdComponents,
 		a: ({ href, children }) => href ? <a href={href} target="_blank" rel="noopener noreferrer" className="underline">{children}</a> : <>{children}</>,
-		pre: ({ children }) => <pre className="overflow-x-auto">{children}</pre>,
-		code: ({ children }) => <code>{children}</code>,
+		code: props => <MarkdownCode {...props} passive />,
 	};
 }
 
@@ -22,7 +21,7 @@ function getMarkdownComponents() {
 export function PassiveMarkdown({ markdown, baseHref }: { markdown: string; baseHref?: string }) {
 	return <MarkdownDisplayOnlyContext.Provider value={true}>
 		<MessageResponse mode="static" skipHtml rehypePlugins={[]} allowedElements={plainMarkdown}
-			plugins={{ cjk: streamdownPlugins.cjk }} components={getMarkdownComponents()} controls={false}
+			plugins={{ cjk: streamdownPlugins.cjk, code: streamdownPlugins.code }} components={getMarkdownComponents()} controls={false}
 			urlTransform={(value, key) => {
 				if (key !== "href" || (!value.startsWith("https://") && (!baseHref || value.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(value) || /\\/.test(value)))) return;
 				try {
