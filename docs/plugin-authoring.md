@@ -164,7 +164,17 @@ or enables a package in a learning-data directory.
 
 ### Install a prebuilt package
 
-For catalog distribution, see the [community catalog package convention](https://github.com/amosblomqvist/learnharness/blob/main/plugin-catalog/README.md). A listing does not enable a plugin or endorse its code.
+For catalog distribution, upload a built ZIP asset to a stable public GitHub Release.
+Use a version tag matching the manifest version (with optional `v` prefix); do not use
+GitHub-generated source archives. The archive must contain built files at its root or
+inside the exact `<plugin-id>/dist/` prefix. Only built root files and the `assets/`
+tree are installed, not package wrappers, plugin data or nested documentation. Use
+portable slash-separated paths and ordinary stored/deflated ZIP files (no links,
+encryption, ZIP64 or conflicting names). Compressed downloads are capped at 16 MiB;
+expanded entries at 48 MiB total and 16 MiB per file. No npm install or source build
+runs on the user's machine. The manifest must match the listing's ID, version,
+minimum app version and plugin API version. The website owns the community catalog;
+listing requires a verified package and does not enable the plugin or endorse its code.
 
 For manual installation, copy/extract the plugin so its built files occupy
 `<plugins-directory>/<plugin-id>/dist/manifest.json` and sibling bundles/assets. The

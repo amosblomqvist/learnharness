@@ -92,7 +92,6 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 		</div>
 		{folderError && <p role="alert" className="font-prose text-sm text-destructive">Could not open the plugins folder.</p>}
 		{snapshot.conflicts.map(conflict => <p role="alert" key={conflict.id} className="break-words font-prose text-sm text-destructive">{conflict.error}</p>)}
-		<p className="font-prose text-sm text-muted-foreground">Community plugins are unreviewed and not sandboxed. Only enable plugins you trust.</p>
 		{children}
 	</div>;
 }
