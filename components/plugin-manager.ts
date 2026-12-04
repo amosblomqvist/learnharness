@@ -1,7 +1,7 @@
 import type {
 	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
 	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
-	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut,
+	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
 } from "@/src/core";
 
 import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
@@ -28,6 +28,7 @@ export interface FrontendPlugin {
 	settings?: PluginSettingsRegistration;
 	busy: boolean;
 }
+export type CatalogOperation = { id: string; phase: "pending" | "success" | "error"; message: string };
 export interface PluginSnapshot {
 	plugins: FrontendPlugin[];
 	readonly codeBlocks: readonly CodeBlockRegistration[];
@@ -38,6 +39,9 @@ export interface PluginSnapshot {
 	conflicts: readonly { id: string; error: string }[];
 	loading: boolean;
 	refreshing: boolean;
+	communityEnabled?: boolean;
+	communityChanging?: boolean;
+	catalogOperation?: CatalogOperation;
 	error?: string;
 }
 interface Lifecycle {
@@ -231,10 +235,10 @@ export class PluginFrontendManager {
 		if (this.disposed || this.mutations) return;
 		const generation = ++this.requestGeneration;
 		try {
-			const body = await this.json("/api/plugins") as { plugins: PluginInfo[]; directory: string; conflicts?: { id: string; error: string }[] };
+			const body = await this.json("/api/plugins") as { plugins: PluginInfo[]; directory: string; conflicts?: { id: string; error: string }[]; communityEnabled?: boolean };
 			if (this.disposed || generation !== this.requestGeneration) return;
 			this.reconcile(body.plugins);
-			this.publish({ directory: body.directory, conflicts: body.conflicts ?? [], loading: false, ...(clearError ? { error: undefined } : {}) });
+			this.publish({ directory: body.directory, conflicts: body.conflicts ?? [], communityEnabled: body.communityEnabled === true, loading: false, ...(clearError ? { error: undefined } : {}) });
 		} catch (error) {
 			if (generation === this.requestGeneration) this.publish({ loading: false, error: message(error) });
 		}
@@ -503,6 +507,43 @@ export class PluginFrontendManager {
 		finally {
 			this.requestGeneration++; this.pending.delete(id); this.mutations--;
 			this.publish(); await this.reload(false);
+		}
+	}
+	async setCommunityEnabled(enabled: boolean) {
+		if (this.disposed || this.snapshot.communityChanging || (enabled && this.mutations)) return;
+		this.mutations++; this.requestGeneration++;
+		if (!enabled) this.reconcile(this.infos.map(info => info.origin === "community" ? { ...info, enabled: false, status: "disabled" } : info));
+		this.publish({ communityChanging: true, error: undefined });
+		try {
+			const body = await this.json("/api/plugins", {
+				method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+			}) as { communityEnabled: boolean };
+			this.publish({ communityEnabled: body.communityEnabled === true });
+		} catch (error) { this.publish({ error: message(error) }); }
+		finally {
+			this.requestGeneration++; this.mutations--;
+			// Off must be actionable as soon as opt-in is acknowledged, not
+			// after a truth reload or completion of any plugin activation.
+			this.publish({ communityChanging: false });
+			await this.reload(false);
+		}
+	}
+	async installFromCatalog({ listing, release, action }: CommunityOffer) {
+		if (this.disposed || !this.snapshot.communityEnabled || this.snapshot.communityChanging || !release || !action || this.snapshot.catalogOperation?.phase === "pending") return;
+		const { id, name } = listing;
+		// Owned by this window, not by Browse. Dismissing the dialog neither
+		// cancels the request nor claims to undo a completed publication.
+		this.publish({ catalogOperation: { id, phase: "pending", message: `${action === "Update" ? "Updating" : "Installing"} ${name}…` } });
+		try {
+			const { restartRequired } = await this.json(`/api/plugin-catalog/${encodeURIComponent(id)}`, {
+				method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, sha256: release.sha256 }),
+			}) as { restartRequired: boolean };
+			this.publish({ catalogOperation: { id, phase: "success", message: restartRequired
+				? `${name} was updated and is off. Restart LearnHarness before enabling it.`
+				: `${name} was installed and is off. Enable it from Installed if you trust it.` } });
+			await this.reload(false);
+		} catch (error) {
+			this.publish({ catalogOperation: { id, phase: "error", message: `Could not ${action.toLowerCase()} ${name}: ${message(error)}` } });
 		}
 	}
 	async refresh() {
