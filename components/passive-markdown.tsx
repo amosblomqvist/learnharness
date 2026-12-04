@@ -21,7 +21,9 @@ function getMarkdownComponents() {
 export function PassiveMarkdown({ markdown, baseHref }: { markdown: string; baseHref?: string }) {
 	return <MarkdownDisplayOnlyContext.Provider value={true}>
 		<MessageResponse mode="static" skipHtml rehypePlugins={[]} allowedElements={plainMarkdown}
-			plugins={{ cjk: streamdownPlugins.cjk, code: streamdownPlugins.code }} components={getMarkdownComponents()} controls={false}
+			// Keep remote documents out of the shared code plugin's token cache.
+			// CodeBlock still renders its standard plain source body and line numbers.
+			plugins={{ cjk: streamdownPlugins.cjk }} components={getMarkdownComponents()} controls={false}
 			urlTransform={(value, key) => {
 				if (key !== "href" || (!value.startsWith("https://") && (!baseHref || value.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(value) || /\\/.test(value)))) return;
 				try {
