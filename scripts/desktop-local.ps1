@@ -6,10 +6,11 @@
 #   2. clear the old dist\ and .next\standalone so nothing stale is packaged
 #   3. next build → curate the server payload → electron-builder, stamped
 #      lhLocalBuild=true so the local build runs no auto-updater
-#   4. install silently over %LOCALAPPDATA%\Programs\learnharness
+#   4. install silently over %LOCALAPPDATA%\Programs\learnharness (the user's
+#      real profile, even when the calling shell's environment points elsewhere)
 #   5. confirm the installed copy carries the local-build stamp
 #   6. delete dist\ (kept when any step fails, for inspection)
-#   7. open the installed app
+#   7. open the installed app, through Explorer (the user's normal environment)
 #
 # The app's data (%APPDATA%\LearnHarness) is never touched.
 
@@ -17,7 +18,21 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\learnharness'
+# The user's real profile folders, asked of Windows itself rather than read
+# from the environment. A caller whose APPDATA / LOCALAPPDATA / TEMP point
+# somewhere else (an agent session that isolates them) must still install
+# into the user's own profile; with the redirected values the installer
+# exits with code 2.
+$localAppData = [Environment]::GetFolderPath('LocalApplicationData')
+$roamingAppData = [Environment]::GetFolderPath('ApplicationData')
+$profileEnv = @{
+	LOCALAPPDATA = $localAppData
+	APPDATA = $roamingAppData
+	TEMP = Join-Path $localAppData 'Temp'
+	TMP = Join-Path $localAppData 'Temp'
+}
+
+$installDir = Join-Path $localAppData 'Programs\learnharness'
 $installedExe = Join-Path $installDir 'LearnHarness.exe'
 
 function Step([string]$text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
@@ -57,7 +72,17 @@ $installer = Get-ChildItem dist -Filter 'LearnHarness-*-x64-setup.exe' | Sort-Ob
 if (-not $installer) { throw 'No installer found in dist\; dist\ is kept for inspection.' }
 
 Step "Installing $($installer.Name) silently"
-$install = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
+# The installer runs with the real profile's folders, whatever this shell has.
+$callerEnv = @{}
+foreach ($name in $profileEnv.Keys) {
+	$callerEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+	[Environment]::SetEnvironmentVariable($name, $profileEnv[$name])
+}
+try {
+	$install = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
+} finally {
+	foreach ($name in $callerEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $callerEnv[$name]) }
+}
 if ($install.ExitCode -ne 0) { throw "Installer exited with $($install.ExitCode); dist\ is kept for inspection." }
 if (-not (Test-Path $installedExe)) { throw "Installed app not found at $installedExe; dist\ is kept for inspection." }
 
@@ -73,5 +98,8 @@ Step 'Deleting dist\'
 Remove-Item -Recurse -Force dist
 
 Step 'Opening LearnHarness'
-Start-Process -FilePath $installedExe
+# Through Explorer, so the app starts with the user's normal environment and
+# not this shell's: a redirected APPDATA would give it an empty data
+# directory, and an agent session's own variables would leak into it.
+Start-Process -FilePath explorer.exe -ArgumentList "`"$installedExe`""
 Write-Host "`nDone." -ForegroundColor Green
