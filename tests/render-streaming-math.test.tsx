@@ -10,9 +10,10 @@ import { Reasoning, ReasoningContent } from "../components/ai-elements/reasoning
 import { transformMathDelimiters } from "../src/core/math-delims.ts";
 
 const surfaces = {
-	message: (source: string) => <MessageResponse>{source}</MessageResponse>,
-	tool: (source: string) => <ToolContentResponse>{source}</ToolContentResponse>,
-	reasoning: (source: string) => <Reasoning open><ReasoningContent>{source}</ReasoningContent></Reasoning>,
+	// Unfinished-Markdown repair runs only while text streams.
+	message: (source: string) => <MessageResponse streaming>{source}</MessageResponse>,
+	tool: (source: string) => <ToolContentResponse streaming>{source}</ToolContentResponse>,
+	reasoning: (source: string) => <Reasoning open isStreaming><ReasoningContent>{source}</ReasoningContent></Reasoning>,
 };
 const documentFor = (element: React.ReactElement) =>
 	parseHTML(`<html><body>${renderToStaticMarkup(element)}</body></html>`).document;
@@ -95,7 +96,7 @@ for (const [name, surface] of Object.entries(surfaces)) describe(`streaming math
 it("preserves native TeX source in both streaming and static modes", () => {
 	const source = String.raw`$a<b$ $\text{a<b}$ $\verb|a<b|$`;
 	assert.equal(transformMathDelimiters(source), source);
-	const streaming = documentFor(<MessageResponse>{source}</MessageResponse>);
+	const streaming = documentFor(<MessageResponse streaming>{source}</MessageResponse>);
 	const staticDocument = documentFor(<MessageResponse mode="static">{source}</MessageResponse>);
 	assert.deepEqual(annotations(streaming), ["a<b", String.raw`\text{a<b}`, String.raw`\verb|a<b|`]);
 	assert.deepEqual(annotations(streaming), annotations(staticDocument));
@@ -139,4 +140,64 @@ it("retains less-than prefixes through mounted streaming updates on every entry 
 			else Reflect.deleteProperty(globalThis, key);
 		}
 	}
+});
+
+describe("finished text is rendered as written", () => {
+	// The link repair read the `[` of $[n,\infty)$ as an unfinished link and
+	// appended "](streamdown:incomplete-link)" to the finished message.
+	const interval = "the sets $[n,\\infty)$ share no point.\n\nAccept the plan or tell me what to change.";
+	const finished = {
+		message: (source: string) => <MessageResponse>{source}</MessageResponse>,
+		tool: (source: string) => <ToolContentResponse>{source}</ToolContentResponse>,
+		reasoning: (source: string) => <Reasoning open><ReasoningContent>{source}</ReasoningContent></Reasoning>,
+	};
+
+	for (const [name, surface] of Object.entries(finished)) it(`${name}: an interval adds no link marker`, () => {
+		const document = documentFor(surface(interval));
+		assert.ok(!document.body.textContent.includes("incomplete-link"), document.body.textContent);
+		assert.ok(!document.body.textContent.includes("[blocked]"));
+		assert.ok(document.body.textContent.includes("tell me what to change."));
+		assert.deepEqual(annotations(document.body), ["[n,\\infty)"]);
+	});
+
+	it("unfinished Markdown in finished text is not repaired", () => {
+		assert.equal(documentFor(finished.message("a **bold")).querySelectorAll("strong").length, 0);
+	});
+
+	it("clears the incomplete-link marker when a mounted surface stops streaming", async () => {
+		const dom = parseHTML("<html><body></body></html>");
+		const globals = { window: dom.window, document: dom.document, Element: dom.window.Element,
+			HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+			getComputedStyle: () => ({ display: "block", animationName: "none" }),
+			requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0),
+			cancelAnimationFrame: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle) };
+		const previous = Object.getOwnPropertyDescriptors(globalThis);
+		Object.assign(globalThis, globals);
+		try {
+			const pairs: Array<[string, (streaming: boolean) => React.ReactElement]> = [
+				["message", (s) => <MessageResponse streaming={s}>{interval}</MessageResponse>],
+				["reasoning", (s) => <Reasoning open isStreaming={s}><ReasoningContent>{interval}</ReasoningContent></Reasoning>],
+			];
+			for (const [name, render] of pairs) {
+				const host = document.createElement("div"); document.body.append(host);
+				const root = createRoot(host);
+				try {
+					await act(async () => root.render(render(true)));
+					await act(async () => root.render(render(false)));
+					assert.ok(!host.textContent?.includes("incomplete-link"), `${name}: ${host.textContent}`);
+					assert.ok(!host.textContent?.includes("[blocked]"), `${name}: ${host.textContent}`);
+					assert.ok(host.textContent?.includes("tell me what to change."), `${name}: ${host.textContent}`);
+					assert.deepEqual(annotations(host), ["[n,\\infty)"]);
+				} finally {
+					await act(async () => root.unmount());
+					host.remove();
+				}
+			}
+		} finally {
+			for (const key of Object.keys(globals)) {
+				if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	});
 });

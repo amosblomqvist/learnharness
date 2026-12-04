@@ -328,7 +328,13 @@ export const MessageBranchPage = ({
   );
 };
 
-export type MessageResponseProps = ComponentProps<typeof Streamdown>;
+export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
+  /** Text still arriving. Only then are unfinished Markdown constructs
+   * repaired: on finished text the repair misreads the `[` of an interval
+   * like $[n,\infty)$ as an unfinished link and appends
+   * "](streamdown:incomplete-link)". */
+  streaming?: boolean;
+};
 
 // Type-only version skew: @streamdown/code bundles shiki@3 types while
 // streamdown@2.5 expects shiki@4 types. Both work at runtime (each ships its
@@ -385,7 +391,8 @@ export const streamdownRehypePlugins = [
 ] as NonNullable<StreamdownProps["rehypePlugins"]>;
 
 export const MessageResponse = memo(
-  ({ className, children, ...props }: MessageResponseProps) => {
+  ({ className, children, streaming = false, ...props }: MessageResponseProps) => {
+    const active = streaming || Boolean(props.isAnimating);
     // Legacy backslash delimiters are converted in a single linear scan;
     // native dollar math passes through to Streamdown unchanged. Incomplete
     // legacy spans are left for a later render when their closer arrives.
@@ -406,6 +413,8 @@ export const MessageResponse = memo(
         plugins={streamdownPlugins}
         rehypePlugins={streamdownRehypePlugins}
         remend={streamdownRemend}
+        mode={active ? "streaming" : "static"}
+        parseIncompleteMarkdown={active}
         {...props}
       >
         {content}
@@ -414,7 +423,9 @@ export const MessageResponse = memo(
   },
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
-    nextProps.isAnimating === prevProps.isAnimating
+    nextProps.isAnimating === prevProps.isAnimating &&
+    nextProps.streaming === prevProps.streaming &&
+    nextProps.mode === prevProps.mode
 );
 
 MessageResponse.displayName = "MessageResponse";
