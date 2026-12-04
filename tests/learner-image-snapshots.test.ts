@@ -182,6 +182,16 @@ describe("learner image source safety", () => {
 		assert.deepEqual(await tools.visual!.execute("same", { brief: "mark it", image: p }), a);
 		assert.equal(spawned, 1);
 	});
+
+	it("treats a blank image path as no image", async () => {
+		let n = 0;
+		const inputs: unknown[] = [];
+		const store = { findJobByToolCallId: () => undefined, createJob: (input: object) => ({ ...input, id: `job_${++n}` }) as JobRecord } as unknown as JobStore;
+		const tools = jobTools({ chatId: "x", jobStore: store, spawn: (_job, input) => inputs.push(input) });
+		await tools.visual!.execute("empty", { brief: "draw it", image: "" });
+		await tools.visual!.execute("spaces", { brief: "draw it", image: " " });
+		assert.deepEqual(inputs, [{ brief: "draw it" }, { brief: "draw it" }]);
+	});
 });
 
 describe("annotation placement protocol", () => {

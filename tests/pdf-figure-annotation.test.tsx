@@ -388,6 +388,14 @@ describe("visual with a PDF page: dispatch", () => {
 		assert.deepEqual(spawned, [{ brief: "Circle the red block.", pdf: { path: p, page: 2 } }]);
 	});
 
+	it("a blank image beside a PDF page is no image, not a second source", async () => {
+		const { tools, spawned } = fakeJobs();
+		const p = deck("dispatch-blank-image.pdf");
+		const result = await tools.visual!.execute("c7", { brief: "Circle the red block.", image: "", pdf: { path: p, page: 2 } });
+		assert.match((result.content[0] as { text: string }).text, /^Dispatched \(job job_1\)/);
+		assert.deepEqual(spawned, [{ brief: "Circle the red block.", pdf: { path: p, page: 2 } }]);
+	});
+
 	it("resolves relative paths against the learner's home, like read", async () => {
 		await assert.rejects(checkPdfPage("lh-no-such-deck.pdf", 1), (err: Error) => err.message.includes(path.join(os.homedir(), "lh-no-such-deck.pdf")));
 	});

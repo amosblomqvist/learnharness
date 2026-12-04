@@ -180,8 +180,10 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			description: VISUAL_DESCRIPTION,
 			parameters: visualInputSchema,
 			// An unusable image path, PDF or page fails the CALL (no job is
-			// created), so the teacher corrects it in the same turn.
-			execute: serverExecute("visual", visualInputSchema, async (input, { toolCallId, signal }) => {
+			// created), so the teacher corrects it in the same turn. A blank
+			// image path means no image: models fill optional fields with "".
+			execute: serverExecute("visual", visualInputSchema, async ({ image, ...rest }, { toolCallId, signal }) => {
+				const input: VisualInput = image?.trim() ? { ...rest, image } : rest;
 				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
 					if (input.image !== undefined && input.pdf !== undefined) throw new Error("Pass either image or pdf, not both.");
 					if (input.image !== undefined) await checkLearnerImage(input.image);
