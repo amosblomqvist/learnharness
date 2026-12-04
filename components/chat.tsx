@@ -86,7 +86,8 @@ import { PlanApprovalCard } from "@/components/plan-approval-card";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, BookUserIcon, DumbbellIcon, LightbulbIcon, MessageCircleQuestionIcon, PanelRightCloseIcon, PanelRightOpenIcon, WaypointsIcon } from "lucide-react";
-import type { MemorySnapshot, PlanBlockData } from "@/src/core";
+import type { IntakeLockState, MemorySnapshot, PlanBlockData } from "@/src/core";
+import { IntakeLock, useIntakeLock } from "@/components/intake-lock";
 import { QuestionDock } from "@/components/question-dock";
 import { QuestionAskBox } from "@/components/question-ask-box";
 import { QuestionHints } from "@/components/question-hints";
@@ -310,8 +311,12 @@ export function Chat({
 	kind = "teach",
 	memorySnapshot,
 	projectId,
+	intakeLock,
 }: {
 	chatId: string;
+	/** The intake lock's server-rendered state; absent on an intake
+	 *  session, which is never locked (components/intake-lock.tsx). */
+	intakeLock?: IntakeLockState;
 	/** The session's project at load: the top bar's project chip (absent = no chip). */
 	projectId?: string;
 	title: string;
@@ -338,6 +343,9 @@ export function Chat({
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
 }) {
+	// THE INTAKE LOCK (components/intake-lock.tsx): a teach or practice
+	// session waits for an intake; an intake session is never locked.
+	const intakeLockView = useIntakeLock(intakeLock);
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
@@ -2587,6 +2595,10 @@ export function Chat({
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
 				</div>
 			</div>
+			{/* THE INTAKE LOCK: a teach or practice session takes no input until
+			    an intake has saved to memory. Last in the surface, so it covers
+			    the whole main area (the top bar and plan panel included). */}
+			<IntakeLock state={intakeLockView} />
 		</div>
 		</CitationActionsContext.Provider>
 		</QuestionAttachmentRecordsContext.Provider>

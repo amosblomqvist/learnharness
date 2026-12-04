@@ -90,16 +90,16 @@ test("cached setup is immediately usable; fresh metadata/untouched slots update 
 	assert.equal(requests.length, 2);
 	assert.ok(element("setup-stage-pickers"));
 	assert.equal(document.querySelector('[data-testid="setup-stage-keys"]'), null);
-	assert.equal(element("setup-trigger-strong").textContent, "model:free▾");
+	assert.equal(element("setup-trigger-strong").textContent, "Model free▾");
 	await click("setup-trigger-strong"); await click("model-option-claude-opus-5-5");
 	await click("setup-thinking-strong"); await click("thinking-option-medium");
 	const fresh = catalog(); fresh.slots.cheap = { model: { provider: b.provider, id: b.id }, thinkingLevel: "off" };
 	fresh.models[1] = { ...b, supportedLevels: ["off", "medium", "high"] };
 	await answer(1, fresh);
-	assert.equal(element("setup-trigger-strong").textContent, "claude-opus-5-5▾");
-	assert.equal(element("setup-thinking-strong").textContent?.trim(), "medium▾");
-	assert.equal(element("setup-trigger-cheap").textContent, "claude-opus-5-5▾");
-	await click("setup-thinking-strong"); assert.deepEqual(levels(), ["off", "medium✓", "high"]);
+	assert.equal(element("setup-trigger-strong").textContent, "Opus 5.5▾");
+	assert.equal(element("setup-thinking-strong").textContent?.trim(), "Medium▾");
+	assert.equal(element("setup-trigger-cheap").textContent, "Opus 5.5▾");
+	await click("setup-thinking-strong"); assert.deepEqual(levels(), ["Off", "Medium✓", "High"]);
 	await click("setup-thinking-strong");
 	await act(async () => snapshot.refresh()); await answer(2, null);
 	assert.ok(element("setup-catalog-error")); assert.equal(element("setup-save").hasAttribute("disabled"), false);
@@ -171,7 +171,7 @@ for (const count of [0, 1, 2]) test(`connecting with ${count} saved slots only r
 		if (before.slots[slot]) continue;
 		await click(`setup-trigger-${slot}`); await click("model-option-claude-opus-5-5");
 	}
-	if (count > 0) assert.equal(element("setup-thinking-strong").textContent?.trim(), "xhigh▾");
+	if (count > 0) assert.equal(element("setup-thinking-strong").textContent?.trim(), "Extra high▾");
 	await click("setup-save");
 	for (const slot of ["strong", "cheap", "vision"] as const) {
 		if (before.slots[slot]) assert.deepEqual(writes[0]?.[slot], before.slots[slot]);
@@ -187,11 +187,11 @@ test("a partial setup's model/thinking edits survive exclusive provider recovery
 	await act(async () => notifySettingsSaved("keys")); await answer(2, { ...before, models: [], providers: [] });
 	assert.ok(element("setup-stage-keys")); assert.equal(document.querySelector('[data-testid="setup-stage-pickers"]'), null);
 	await act(async () => notifySettingsSaved("keys")); await answer(3, before);
-	assert.equal(element("setup-trigger-strong").textContent, "claude-opus-5-5▾");
-	assert.equal(element("setup-thinking-strong").textContent?.trim(), "medium▾");
+	assert.equal(element("setup-trigger-strong").textContent, "Opus 5.5▾");
+	assert.equal(element("setup-thinking-strong").textContent?.trim(), "Medium▾");
 	await render(<Reader />); await render(<><Reader />{setup()}</>);
-	assert.equal(element("setup-trigger-strong").textContent, "model:free▾");
-	assert.equal(element("setup-thinking-strong").textContent?.trim(), "low▾"); await answer(4, before);
+	assert.equal(element("setup-trigger-strong").textContent, "Model free▾");
+	assert.equal(element("setup-thinking-strong").textContent?.trim(), "Low▾"); await answer(4, before);
 });
 
 test("Agent opens with cached thinking metadata; refresh and disconnect never clear saved levels", async () => {
@@ -199,11 +199,11 @@ test("Agent opens with cached thinking metadata; refresh and disconnect never cl
 	const models: ModelsSettings = { strong: { model: { provider: a.provider, id: a.id }, thinkingLevel: "low" } };
 	let changed: ModelsSettings | undefined;
 	await render(<><Reader /><AgentSection agent={undefined} models={models} graph={undefined} compaction={undefined} onSectionChange={() => true} onModelsChange={(next) => { changed = next; }} onCompactionChange={() => true} /></>);
-	await click("slot-thinking-strong"); assert.deepEqual(levels(), ["off", "low✓", "high"]);
-	assert.equal(element("slot-model-strong").textContent, "model:free▾");
+	await click("slot-thinking-strong"); assert.deepEqual(levels(), ["Off", "Low✓", "High"]);
+	assert.equal(element("slot-model-strong").textContent, "Model free▾");
 	await answer(1, catalog());
 	await act(async () => notifySettingsSaved("keys")); await answer(2, catalog(false));
-	assert.equal(element("slot-thinking-strong").textContent, "low▾");
+	assert.equal(element("slot-thinking-strong").textContent, "Low▾");
 	await click("thinking-option-xhigh"); assert.equal(changed?.strong?.thinkingLevel, "xhigh"); assert.equal(changed?.strong?.model?.id, a.id);
 });
 
@@ -239,9 +239,12 @@ test("blocked session recovery opens its ordinary picker, never changes Strong o
 	assert.deepEqual(sessionWrites, []);
 	await act(async () => openModelPicker());
 	assert.ok(element("model-menu")); assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null);
+	// The Claude-style menu keeps the full list under More models.
+	await click("model-menu-more");
 	assert.equal(document.querySelector('[data-testid="model-option-vendor_model_free"]'), null);
 	await click("model-option-claude-opus-5-5");
-	assert.deepEqual(sessionWrites, [{ model: { provider: "other", id: b.id }, thinkingLevel: "xhigh" }]);
+	// Every session write carries the fast-mode pick, explicitly false here.
+	assert.deepEqual(sessionWrites, [{ model: { provider: "other", id: b.id }, thinkingLevel: "xhigh", fastMode: false }]);
 	assert.equal(selected, `other:${b.id}`); assert.deepEqual(globals, { strong: body.slots.strong });
 });
 

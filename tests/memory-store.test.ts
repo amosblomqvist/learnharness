@@ -95,19 +95,24 @@ describe("the memory store", () => {
 });
 
 describe("the memory settings section", () => {
-	it("factory defaults: on, auto-updating, 4096-token chunks, 500K capacity, invitation not dismissed", () => {
+	it("factory defaults: on, auto-updating, 4096-token chunks, 500K capacity", () => {
 		assert.deepEqual(FACTORY_SETTINGS.memory, {
-			enabled: true, autoUpdate: true, updateChunkTokens: 4096, capacityTokens: 500_000, intakeDismissed: false,
+			enabled: true, autoUpdate: true, updateChunkTokens: 4096, capacityTokens: 500_000,
 		});
 		assert.deepEqual(resolveSettings(null).memory, FACTORY_SETTINGS.memory);
 	});
 
 	it("the sanitizer keeps valid values, drops junk and clamps numbers up to their floors", () => {
 		assert.deepEqual(
-			sanitizeUserSettings({ version: 1, memory: { enabled: false, autoUpdate: "no", updateChunkTokens: 10, capacityTokens: 123.9, intakeDismissed: true, extra: 1 } })?.memory,
-			{ enabled: false, intakeDismissed: true, updateChunkTokens: MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, capacityTokens: MEMORY_CAPACITY_TOKENS_FLOOR },
+			sanitizeUserSettings({ version: 1, memory: { enabled: false, autoUpdate: "no", updateChunkTokens: 10, capacityTokens: 123.9, extra: 1 } })?.memory,
+			{ enabled: false, updateChunkTokens: MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, capacityTokens: MEMORY_CAPACITY_TOKENS_FLOOR },
 		);
 		assert.deepEqual(sanitizeUserSettings({ version: 1, memory: { updateChunkTokens: -1, capacityTokens: "big" } })?.memory, {});
+	});
+
+	it("a stored intakeDismissed from before the intake lock is dropped on read", () => {
+		assert.deepEqual(sanitizeUserSettings({ version: 1, memory: { enabled: true, intakeDismissed: true } })?.memory, { enabled: true });
+		assert.equal("intakeDismissed" in resolveSettings({ version: 1, memory: { intakeDismissed: true } as never }).memory, false);
 	});
 
 	it("resolution overlays the record on the factory defaults", () => {
@@ -124,8 +129,13 @@ describe("the memory settings section", () => {
 	it("the PUT parser is strict: wrong types and sub-floor numbers are rejected", () => {
 		assert.deepEqual(parseMemorySettingsBody({}), { ok: true, settings: {} });
 		assert.deepEqual(
-			parseMemorySettingsBody({ enabled: true, autoUpdate: false, intakeDismissed: true, updateChunkTokens: 8192.7, capacityTokens: 250_000 }),
-			{ ok: true, settings: { enabled: true, autoUpdate: false, intakeDismissed: true, updateChunkTokens: 8192, capacityTokens: 250_000 } },
+			parseMemorySettingsBody({ enabled: true, autoUpdate: false, updateChunkTokens: 8192.7, capacityTokens: 250_000 }),
+			{ ok: true, settings: { enabled: true, autoUpdate: false, updateChunkTokens: 8192, capacityTokens: 250_000 } },
+		);
+		// The retired invitation flag is no longer part of the section.
+		assert.deepEqual(
+			parseMemorySettingsBody({ enabled: true, intakeDismissed: true }),
+			{ ok: true, settings: { enabled: true } },
 		);
 		for (const body of [null, { enabled: "yes" }, { updateChunkTokens: 499 }, { capacityTokens: 9_999 }, { capacityTokens: "1" }, { updateChunkTokens: Number.NaN }]) {
 			assert.equal(parseMemorySettingsBody(body).ok, false, JSON.stringify(body));

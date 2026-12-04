@@ -1,5 +1,5 @@
 /**
- * Settings → Memory and home's intake invitation, mounted in linkedom with
+ * Settings → Memory, mounted in linkedom with
  * a stubbed fetch: the list, opening a topic, the learner's own edits, the
  * settings rows, clearing, and the instruction box.
  */
@@ -100,7 +100,6 @@ async function fixture(
 }
 
 const { MemorySection } = await import("../components/settings/memory-section.tsx");
-const { MemoryInvite } = await import("../components/memory-invite.tsx");
 
 it("lists the Profile and topics, and loads a topic's entries when it is opened", async () => {
 	await fixture((call) => {
@@ -294,17 +293,6 @@ it("an unreadable memory shows the reason instead of an empty list", async () =>
 		assert.match($("memory-load-error")!.textContent!, /invalid or newer/);
 		assert.equal($("memory-group-topics"), null);
 		assert.ok($("memory-row-enabled"), "the switches still render");
-	});
-});
-
-it("home's invitation offers Start and Not now", async () => {
-	const pressed: string[] = [];
-	await fixture(() => undefined, async ({ render, $, click }) => {
-		await render(<MemoryInvite onStart={() => pressed.push("start")} onDismiss={() => pressed.push("dismiss")} />);
-		assert.match($("memory-invite")!.textContent!, /Start with an intake/);
-		await click("memory-invite-start");
-		await click("memory-invite-dismiss");
-		assert.deepEqual(pressed, ["start", "dismiss"]);
 	});
 });
 

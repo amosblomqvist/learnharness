@@ -366,12 +366,16 @@ function withClaudeInstalled(installed: boolean, fn: () => void, enabled = true)
 }
 
 describe("the claude-code provider (native CLI authentication, no LearnHarness key)", () => {
-	it("modelCatalog() lists claude-code opus/sonnet/haiku/fable when the CLI is installed", () => {
+	// One identity per Claude model: with no Anthropic key, the installed CLI
+	// serves the Anthropic models themselves; its same-id twins are a route.
+	it("modelCatalog() lists each Anthropic model once, routed through Claude Code, when the CLI is installed and no Anthropic key is set", () => {
 		withClaudeInstalled(true, () => {
-			const ids = modelCatalog()
-				.models.filter((m) => m.provider === "claude-code")
-				.map((m) => m.id);
-			assert.deepEqual(ids, ["fable", "haiku", "opus", "sonnet"]);
+			const models = modelCatalog().models;
+			assert(!models.some((m) => m.provider === "claude-code"), "no second claude-code list");
+			const routed = models.filter((m) => m.route === "claude-code");
+			assert.ok(routed.every((m) => m.provider === "anthropic" && m.cost === null && m.contextWindow === null));
+			assert.deepEqual(routed.map((m) => m.id).sort(), piModels().getModels("claude-code").map((m) => m.id).sort());
+			assert.ok(routed.some((m) => m.id === "claude-opus-5-5"));
 		});
 	});
 
@@ -395,14 +399,23 @@ describe("the claude-code provider (native CLI authentication, no LearnHarness k
 
 	it("catalogContextLimits() never advertises placeholder CLI limits, even when installed", () => {
 		withClaudeInstalled(true, () => {
-			assert.equal(catalogContextLimits().has("claude-code:opus"), false);
+			assert.equal(catalogContextLimits().has("claude-code:claude-opus-5-5"), false);
+			assert.equal(catalogContextLimits().has("anthropic:claude-opus-5-5"), false, "nor the routed Anthropic entry");
 		});
 	});
 
-	it('piEngineForSpec({ provider: "claude-code", id: "sonnet" }) resolves', () => {
-		const engine = piEngineForSpec({ provider: "claude-code", id: "sonnet" });
-		assert.equal(engine.model.provider, "claude-code");
-		assert.equal(engine.model.id, "sonnet");
+	it('piEngineForSpec({ provider: "claude-code", id: "sonnet" }) resolves to the exact model on the route available now', () => {
+		// An old alias reads as the exact Anthropic model; Claude Code serves it only when enabled and installed.
+		withClaudeInstalled(true, () => {
+			const engine = piEngineForSpec({ provider: "claude-code", id: "sonnet" });
+			assert.equal(engine.model.provider, "claude-code");
+			assert.equal(engine.model.id, "claude-sonnet-5-5");
+		});
+		withClaudeInstalled(true, () => {
+			const engine = piEngineForSpec({ provider: "claude-code", id: "sonnet" });
+			assert.equal(engine.model.provider, "anthropic");
+			assert.equal(engine.model.id, "claude-sonnet-5-5");
+		}, false);
 	});
 
 	it('providerKeyPresent("claude-code") requires both explicit opt-in and executable presence', () => {

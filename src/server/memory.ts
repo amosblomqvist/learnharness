@@ -20,17 +20,21 @@ import { runMemoryManager } from "../agent/memory-manager.ts";
 import { callUsageSteps } from "../core/fallback-usage.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import type { CallUsage, MemorySnapshot } from "../core/contracts/chat.ts";
+import type { LhMessage } from "../core/native-messages.ts";
 import { isProjectId } from "../core/contracts/projects.ts";
 import { currentProjectOf } from "../core/projects.ts";
 import {
 	applyMemoryOps,
 	buildMemorySnapshot,
 	findMemoryTopic,
+	INTAKE_REQUIRED_CODE,
 	isMemoryEmpty,
 	memoryLimits,
 	memoryOverview,
 	projectTopicCount,
 	withoutProjectTopics,
+	type IntakeLockState,
+	type MemoryCommitDetails,
 	type MemoryLimits,
 	type MemoryOp,
 	type MemoryOpResult,
@@ -131,19 +135,64 @@ export function projectMemorySnapshot(projectId: string, now: string = new Date(
 	return buildMemorySnapshot(stores.memoryStore.read(), projectId, now);
 }
 
-/** Should home invite the learner to an intake? Models ready, memory on and
- *  empty (the whole memory, in every project), and the invitation not
- *  dismissed. An unreadable memory file never invites: there is something
- *  there, and an intake could not write to it. */
-export function memoryInviteDue(): boolean {
-	const record = stores.settingsStore.readSettings();
-	const memory = effectiveSettings().memory;
-	if (!memory.enabled || memory.intakeDismissed || !slotsConfigured(record?.models)) return false;
+// ─── The intake lock ────────────────────────────────────────────────────────
+
+/** THE INTAKE LOCK: teaching and practice stay closed until an intake has
+ *  saved something to memory. Locked while memory is on, all three model
+ *  slots are saved and the whole memory (the Profile and every project's
+ *  topics) is empty. Turning memory off lifts it; clearing memory brings it
+ *  back. An unreadable memory file never locks: there is something there,
+ *  and an intake could not write to it. A connected provider is the
+ *  client's own precondition (its setup flow comes first); a turn without
+ *  one is refused by the key gate anyway. */
+export function intakeRequired(): boolean {
+	if (!effectiveSettings().memory.enabled || !slotsConfigured(stores.settingsStore.readSettings()?.models)) return false;
 	try {
 		return isMemoryEmpty(stores.memoryStore.read());
 	} catch {
 		return false;
 	}
+}
+
+/** Did this transcript save anything to memory? A memory_commit result
+ *  with at least one applied operation. */
+function savedToMemory(messages: readonly LhMessage[]): boolean {
+	return messages.some((message) => {
+		if (message.role !== "toolResult" || message.toolName !== "memory_commit") return false;
+		const details = message.details as Partial<MemoryCommitDetails> | undefined;
+		return !!details?.ok && Array.isArray(details.results) && details.results.some((result) => result.ok);
+	});
+}
+
+/** What the lock screen shows: whether it is locked, and the intake session
+ *  to continue. Only the newest intake session (any project) is offered,
+ *  and only while it never saved anything: an older abandoned one is stale,
+ *  and one that did save was a finished intake whose memory was cleared. */
+export function intakeLockState(): IntakeLockState {
+	if (!intakeRequired()) return { locked: false, resumeChatId: null };
+	// listChats is newest-first by updatedAt.
+	const newest = stores.chatStore.listChats().find((summary) => summary.kind === "intake");
+	const record = newest ? stores.chatStore.getChat(newest.id) : null;
+	return { locked: true, resumeChatId: record && !savedToMemory(record.messages) ? record.id : null };
+}
+
+/** The refusal every teach/practice entry point answers while locked. */
+export const INTAKE_REQUIRED = {
+	code: INTAKE_REQUIRED_CODE,
+	error: "Finish your intake first. Teaching and practice unlock once it has saved to Memory.",
+} as const;
+
+export function intakeRequiredResponse(): Response {
+	return Response.json(INTAKE_REQUIRED, { status: 403 });
+}
+
+/** The lock for a request on an existing session: a 403 for a teach or
+ *  practice session while locked, null otherwise (intake sessions and
+ *  unknown chats pass; the caller answers those itself). */
+export function intakeLockRefusal(chatId: string): Response | null {
+	if (!intakeRequired()) return null;
+	const record = stores.chatStore.getChat(chatId);
+	return record && record.kind !== "intake" ? intakeRequiredResponse() : null;
 }
 
 // ─── The manager: one instruction, one run ──────────────────────────────────

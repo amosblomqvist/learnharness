@@ -30,7 +30,7 @@ const { emptyProjects } = await import("../src/core/projects.ts");
 const { settingsStore } = await import("../src/store/settings.ts");
 const { applyMemoryOps, emptyMemory, memoryLimits } = await import("../src/core/memory.ts");
 const {
-	createMemoryManagerService, memoryInviteDue, memorySpend, projectMemorySnapshot, projectMemoryTopicCount, removeProjectMemory, requestedMemoryProject,
+	createMemoryManagerService, memorySpend, projectMemorySnapshot, projectMemoryTopicCount, removeProjectMemory, requestedMemoryProject,
 } = await import("../src/server/memory.ts");
 const { DEFAULT_PROJECT_ID } = await import("../src/core/contracts/projects.ts");
 const { MEMORY_MANAGER_INSTRUCTIONS } = await import("../src/agent/memory-manager.ts");
@@ -283,30 +283,6 @@ describe("requestedMemoryProject", () => {
 		} finally {
 			projectStore.write(state);
 		}
-	});
-});
-
-describe("memoryInviteDue (home's intake invitation)", () => {
-	const ready = { strong: { model: { provider: "a", id: "s" } }, cheap: { model: { provider: "a", id: "c" } }, vision: { model: { provider: "a", id: "v" } } };
-
-	it("due only with models ready, memory on and empty, and not dismissed", () => {
-		assert.equal(memoryInviteDue(), false, "no models yet");
-		settingsStore.writeSettings({ version: 1, models: ready });
-		assert.equal(memoryInviteDue(), true);
-		settingsStore.writeSettings({ version: 1, models: ready, memory: { intakeDismissed: true } });
-		assert.equal(memoryInviteDue(), false, "dismissed");
-		settingsStore.writeSettings({ version: 1, models: ready, memory: { enabled: false } });
-		assert.equal(memoryInviteDue(), false, "memory off");
-		settingsStore.writeSettings({ version: 1, models: ready });
-		seed();
-		assert.equal(memoryInviteDue(), false, "memory already has content");
-	});
-
-	it("an unreadable memory file never invites", () => {
-		settingsStore.writeSettings({ version: 1, models: ready });
-		fs.mkdirSync(MEMORY_DIR, { recursive: true });
-		fs.writeFileSync(MEMORY_FILE, "{broken");
-		assert.equal(memoryInviteDue(), false);
 	});
 });
 

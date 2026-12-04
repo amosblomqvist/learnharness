@@ -7,13 +7,14 @@
  *        quotes? } (first question at a teacher-prose block), or
  *        { threadId, retry: true } (re-answer a failed last answer).
  *        Streams NDJSON (src/server/side-chat.ts documents the wire);
- *        refusals are ordinary JSON errors (400/404/409/503).
+ *        refusals are ordinary JSON errors (400/404/409/503), and 403
+ *        { code: "intake_required" } while the intake lock holds.
  *
  * Thin wrapper over the server barrel (the import law); tests drive
  * createSideChatService directly.
  */
 import { parseSideAskInput, SideChatInputError } from "@/src/core";
-import { sideChats } from "@/src/server";
+import { intakeLockRefusal, sideChats } from "@/src/server";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
@@ -24,6 +25,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
+	// The intake lock: no side questions in a teach or practice session
+	// until an intake has saved to memory.
+	const locked = intakeLockRefusal(id);
+	if (locked) return locked;
 	let input;
 	try {
 		input = parseSideAskInput(await request.json().catch(() => null));

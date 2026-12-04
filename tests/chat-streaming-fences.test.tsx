@@ -93,6 +93,21 @@ test("only the streaming message's open fence is incomplete; it compiles once th
 		assert.deepEqual(mounts.at(-1), { source: "\\usepackage{circuitikz}", incomplete: false }, "the ended message compiles its fence, though its text did not change");
 		mounts.length = 0;
 
+		// Mermaid keeps its own waiting placeholder while its message streams.
+		// (Before the send_to_user step: text after delivered prose is a recap and folds into thinking.)
+		const busyMermaid = () => document.querySelectorAll('[data-testid="md-mermaid"][aria-busy="true"]').length;
+		push({ type: "message_start", message: assistant([{ type: "text", text: "Flow:\n\n```mermaid\ngraph TD\nA-->" }]) });
+		await settle();
+		assert.equal(busyMermaid(), 1);
+		const flow = assistant([{ type: "text", text: "Flow:\n\n```mermaid\ngraph TD\nA-->B" }]);
+		push({ type: "message_update", message: flow });
+		await settle();
+		assert.equal(busyMermaid(), 1, "still streaming, still waiting");
+		push({ type: "message_end", message: flow });
+		await settle();
+		assert.equal(busyMermaid(), 0, "an ended message no longer waits, though its text did not change");
+		assert.ok(document.querySelector('[data-testid="md-mermaid"]'), "the chart (or its readable error) replaces the placeholder");
+
 		// send_to_user prose streams as tool arguments but renders as a text part.
 		const sent = (message: string) => assistant([{ type: "toolCall", id: "send-1", name: "send_to_user", arguments: { message } }], "toolUse");
 		push({ type: "message_start", message: sent("Sent:\n\n```lesson\n\\draw (0,0) --") });
@@ -106,20 +121,6 @@ test("only the streaming message's open fence is incomplete; it compiles once th
 		push({ type: "message_end", message: sentOpen });
 		await settle();
 		assert.deepEqual(drawn().at(-1), { source: "\\draw (0,0) -- (1,0);", incomplete: false }, "the ended send_to_user message compiles its fence");
-
-		// Mermaid keeps its own waiting placeholder while its message streams.
-		const busyMermaid = () => document.querySelectorAll('[data-testid="md-mermaid"][aria-busy="true"]').length;
-		push({ type: "message_start", message: assistant([{ type: "text", text: "Flow:\n\n```mermaid\ngraph TD\nA-->" }]) });
-		await settle();
-		assert.equal(busyMermaid(), 1);
-		const flow = assistant([{ type: "text", text: "Flow:\n\n```mermaid\ngraph TD\nA-->B" }]);
-		push({ type: "message_update", message: flow });
-		await settle();
-		assert.equal(busyMermaid(), 1, "still streaming, still waiting");
-		push({ type: "message_end", message: flow });
-		await settle();
-		assert.equal(busyMermaid(), 0, "an ended message no longer waits, though its text did not change");
-		assert.ok(document.querySelector('[data-testid="md-mermaid"]'), "the chart (or its readable error) replaces the placeholder");
 	} finally {
 		await finish();
 	}

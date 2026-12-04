@@ -9,8 +9,11 @@ import test from "node:test";
 
 import { clampThinkingLevel, createAssistantMessageEventStream, createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+
 import { CLAUDE_CODE_PROVIDER } from "../src/agent/claude-code/constants.ts";
 import { createClaudeCodeProvider } from "../src/agent/claude-code/provider.ts";
+import { CLAUDE_CODE_ROUTED_PROVIDER } from "../src/core/contracts/claude-code.ts";
 
 function createCollection() {
 	const collection = createModels();
@@ -18,16 +21,15 @@ function createCollection() {
 	return collection;
 }
 
-test("lists exactly the opus, sonnet, haiku and fable aliases", () => {
+// Claude Code serves the Anthropic catalog's exact models under the same ids
+// and names (the CLI gets `--model <id>`); the old CLI aliases are gone.
+test("lists the Anthropic catalog's exact models under the same ids and names, no CLI aliases", () => {
 	const models = createCollection().getModels(CLAUDE_CODE_PROVIDER);
-	assert.deepEqual(
-		models.map((m) => m.id),
-		["opus", "sonnet", "haiku", "fable"],
-	);
-	assert.deepEqual(
-		models.map((m) => m.name),
-		["Claude Opus", "Claude Sonnet", "Claude Haiku", "Claude Fable"],
-	);
+	const anthropic = getBuiltinModels(CLAUDE_CODE_ROUTED_PROVIDER);
+	const byId = (list: readonly { id: string; name: string }[]) => list.map((m) => [m.id, m.name]).sort();
+	assert.deepEqual(byId(models), byId(anthropic));
+	assert.ok(models.some((m) => m.id === "claude-opus-5-5" && m.name === "Claude Opus 5.5"));
+	for (const alias of ["opus", "sonnet", "haiku", "fable"]) assert.ok(!models.some((m) => m.id === alias), alias);
 });
 
 test("supports low through max thinking and clamps off to low", () => {
@@ -53,5 +55,5 @@ test("every cost field is zero", () => {
 test("auth resolves as configured without any key", async () => {
 	const collection = createCollection();
 	assert.ok(await collection.checkAuth(CLAUDE_CODE_PROVIDER));
-	assert.equal((await collection.getAvailable(CLAUDE_CODE_PROVIDER)).length, 4);
+	assert.equal((await collection.getAvailable(CLAUDE_CODE_PROVIDER)).length, getBuiltinModels(CLAUDE_CODE_ROUTED_PROVIDER).length);
 });

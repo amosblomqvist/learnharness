@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
 import { newGraphContextMessage, projectIdOf, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, graphStoreFor, isTurnRunning, listChats, projectFromQuery, projectInstructionsFor, projectMemorySnapshot, readSettingsRecord, resolveProjectId, stores, titleFromPrompt } from "@/src/server";
+import { compactionInFlight, createChat, graphStoreFor, intakeRequired, intakeRequiredResponse, isTurnRunning, listChats, projectFromQuery, projectInstructionsFor, projectMemorySnapshot, readSettingsRecord, resolveProjectId, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -35,6 +35,9 @@ export async function POST(req: Request) {
 	// Intake sessions (personal memory): kind "intake" marks the record —
 	// the intake agent from turn 1, no extraction, no memory snapshot.
 	const kind = body.kind === "practice" || body.kind === "intake" ? body.kind : undefined;
+	// THE INTAKE LOCK: no teach or practice session starts before an intake
+	// has saved something to memory; an intake itself always may.
+	if (kind !== "intake" && intakeRequired()) return intakeRequiredResponse();
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, projectId);
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,

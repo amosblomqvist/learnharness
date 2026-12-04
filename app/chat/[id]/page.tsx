@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
 import { AdoptSessionProject } from "@/components/project-context";
 import { projectIdOf, resolveSettings, slotsConfigured } from "@/src/core";
-import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, turnFailure } from "@/src/server";
+import { compactionInFlight, getChat, intakeLockState, isTurnRunning, readSettingsRecord, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +44,9 @@ export default async function ChatPage({
 			// attach (busy shimmer + poll), never resurrect the stale record.
 			initiallyInFlight={isTurnRunning(chat.id)}
 			initiallyCompacting={compactionInFlight(chat.id)}
+			// THE INTAKE LOCK: teach and practice sessions wait for an intake;
+			// an intake session is never locked.
+			intakeLock={chat.kind === "intake" ? undefined : intakeLockState()}
 		/>
 		</>
 	);

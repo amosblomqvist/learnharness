@@ -17,13 +17,14 @@
  *        → 400 bad body, an answer that does not fit, or a question the
  *          teacher grades (anything but a numeric question or a challenge)
  *        → 404 / 409 / 503 as for hint; 502 the typed answer could not be checked
+ * Both ops → 403 { code: "intake_required" } while the intake lock holds.
  * GET  ?toolCallId=… → { entries } the saved calls (all of them without the filter).
  *
  * Thin wrapper over the server barrel (the import law); tests drive
  * createQuestionAssistService directly.
  */
 import { ChatInputError, parseQuestionAssistInput } from "@/src/core";
-import { questionAssist } from "@/src/server";
+import { intakeLockRefusal, questionAssist } from "@/src/server";
 
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
@@ -35,6 +36,10 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
 
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
+	// The intake lock: no hints or checks in a teach or practice session
+	// until an intake has saved to memory.
+	const locked = intakeLockRefusal(id);
+	if (locked) return locked;
 	let input;
 	try {
 		input = parseQuestionAssistInput(await request.json().catch(() => null));

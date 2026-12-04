@@ -346,17 +346,15 @@ it("a refused pause gives everything back: the box text, the picked option and t
 	assert.equal(q(f, "[data-testid='thinking-field'] [data-file-path-input]")!.textContent, "My half-formed idea");
 });
 
-it("Tab reaches the box after the reading field (the card waits behind its invitation)", async () => {
+it("Tab reaches the box behind the reveal (the card waits behind its invitation)", async () => {
 	const f = await mount(teaching());
-	const reading = q(f, "[data-testid='reading-thinking-field'] [data-file-path-input]")!;
-	assert.ok(reading);
-	await act(async () => { reading.focus(); });
-	for (let i = 0; i < 4 && f.document.activeElement !== box(f); i++) {
-		await key(f, f.document.activeElement as HTMLElement, "Tab");
-	}
-	assert.equal(f.document.activeElement, box(f), "the box is in the page's Tab cycle");
+	const reveal = q(f, "[data-testid='teach-check-reveal']")!;
+	assert.ok(reveal, "the card waits behind its invitation");
+	await act(async () => { reveal.focus(); });
+	await key(f, reveal, "Tab");
+	assert.equal(f.document.activeElement, box(f), "from elsewhere Tab enters the first live field: the box");
 	await key(f, box(f)!, "Tab");
-	assert.notEqual(f.document.activeElement, box(f), "Tab leaves the box (no row machine claims it there)");
+	assert.equal(f.document.activeElement, box(f), "the box is the only live field here, so Tab wraps to it");
 });
 
 it("an identical re-pose after the aside comes back as he left it: open, the same option (by value), his thinking", async () => {
@@ -595,7 +593,6 @@ it("Cite never lands in the ask box: it goes to the card's field he used last", 
 async function tabs(f: Fixture, start: HTMLElement, count: number): Promise<string[]> {
 	const name = (element: Element | null) =>
 		element === box(f) ? "box"
-		: element?.closest("[data-testid='reading-thinking-field']") ? "reading"
 		: element?.hasAttribute("data-kbdrow") ? "row"
 		: element?.closest("[data-testid='thinking-field']") ? "thinking"
 		: element?.closest("[data-testid='question-dock']") ? "answer"
@@ -610,15 +607,15 @@ async function tabs(f: Fixture, start: HTMLElement, count: number): Promise<stri
 	return seen;
 }
 
-it("Tab order: reading field → box behind the reveal; answer field → box → reading field on a text question", async () => {
+it("Tab order: the box alone behind the reveal; answer field → box → answer field on a text question", async () => {
 	const f = await mount(teaching());
-	assert.deepEqual(await tabs(f, q(f, "[data-testid='reading-thinking-field'] [data-file-path-input]")!, 2), ["box", "reading"]);
+	assert.deepEqual(await tabs(f, box(f)!, 2), ["box", "box"]);
 	await f.close(); open = undefined;
 	const explain = await mount(teaching({ name: "explain", arguments: { type: "check", nodeId: "n1", question: "Explain why the current flows clockwise.", correctAnswer: "The source polarity.", explanation: "x" } }));
 	await click(q(explain, "[data-testid='teach-check-reveal']")!);
 	const answer = q(explain, "[data-testid='question-dock'] [data-file-path-input]")!;
 	assert.ok(answer);
-	assert.deepEqual(await tabs(explain, answer, 3), ["box", "reading", "answer"]);
+	assert.deepEqual(await tabs(explain, answer, 3), ["box", "answer", "box"]);
 });
 
 it("Tab order: an open select question keeps its rows ↔ thinking toggle, so Tab never reaches the box (Mod+J does)", async () => {
@@ -680,16 +677,14 @@ it("confidence survives a refused pause and an identical re-pose", async () => {
 	assert.equal(q(f, "[data-testid='confidence-value']")!.textContent, chosen, "on the re-posed question");
 });
 
-it("an identical re-pose of a question asked about before it was opened keeps its invitation and the reading notes", async () => {
+it("an identical re-pose of a question asked about before it was opened keeps its invitation", async () => {
 	const before = teaching();
 	const server = reposeAfterAside(before, assistant("repose", [{ type: "text", text: "Here is why." }, { type: "toolCall", id: "q2", name: "quiz", arguments: quiz() }]));
 	const f = await mount(before, { respond: server.respond });
-	await type(q(f, "[data-testid='reading-thinking-field'] [data-file-path-input]")!, "My reading note");
 	await type(box(f)!, "Why?");
 	await key(f, box(f)!, "Enter");
 	await settle(); await settle();
 	assert.equal(server.state.input?.opened, false);
-	assert.equal(server.state.input?.readingThinking, "My reading note");
+	assert.equal(server.state.input?.readingThinking, undefined, "no reading notes: that field is gone");
 	assert.ok(q(f, "[data-testid='teach-check-reveal']"), "it comes back behind its invitation");
-	assert.equal(q(f, "[data-testid='reading-thinking-field'] [data-file-path-input]")!.textContent, "My reading note");
 });

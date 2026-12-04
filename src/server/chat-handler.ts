@@ -93,6 +93,7 @@ import {
 import { steerDelivered } from "../core/contracts.ts";
 import type {CallUsage} from "../core/contracts.ts";
 import { callUsageSteps } from "../core/fallback-usage.ts";
+import { intakeRequired, intakeRequiredResponse } from "./memory.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -268,6 +269,10 @@ export async function handleChatInput(
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
 	}
 	let record = initialRecord;
+	// THE INTAKE LOCK: while no intake has saved to memory, a teach or
+	// practice session takes no learner input. Wake turns (steers) still
+	// run, so finished background work is not stranded in its queue.
+	if (record.kind !== "intake" && input.type !== "steers" && intakeRequired()) return intakeRequiredResponse();
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "question-aside" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
@@ -435,7 +440,9 @@ export async function handleChatInput(
 		// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
 		// history in the metadata-only view so omission cannot revive a report
 		// invalidated by a genuine provider failure. New live responses win.
-		const saved = conversation.provider === CLAUDE_CODE_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
+		// The route serving this request: a keyless Anthropic choice runs through
+		// Claude Code while the saved spec still names "anthropic".
+		const saved = conversationEngine.model.provider === CLAUDE_CODE_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
 		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
