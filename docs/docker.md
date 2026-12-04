@@ -65,7 +65,15 @@ Save keys under **Settings → Providers** rather than passing them as environme
 
 ## Limitations
 
-- **ChatGPT sign-in** is expected not to complete: its callback listens on `127.0.0.1` inside the container. GitHub Copilot and Grok use device codes instead; none of the subscription sign-ins has been tested in the container. API keys and custom endpoints are unaffected.
+- **ChatGPT sign-in** needs one extra step. Its callback listens on `127.0.0.1` inside the container ([#109](https://github.com/amosblomqvist/learnharness/issues/109)), so after you approve, the browser shows "This site can't be reached". Within three minutes, run this and paste the address from the browser's address bar:
+
+  ```sh
+  read -r URL && docker compose exec learnharness \
+    node -e 'fetch(process.argv[1]).then((r) =>
+    console.log(r.status))' "$URL"
+  ```
+
+  `200` means connected. The sign-in is stored in the data volume, so this is needed once. GitHub Copilot and Grok use device codes instead and have not been tested in the container. API keys and custom endpoints are unaffected.
 - **Claude Code** is not installed in the image.
 - **A model server on your machine** is not at `localhost` from inside the container. With Docker Desktop, use `http://host.docker.internal:<port>` as the [custom endpoint](custom-providers.md) address.
 - **Dictation** needs a secure context. `http://localhost` qualifies; other host names over plain HTTP do not.
