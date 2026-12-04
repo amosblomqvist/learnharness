@@ -34,12 +34,15 @@ cli-anything-learnharness
 ```
 
 Use the ID from `session create` or `session list`. Export requires a new
-output path. `graph show` returns the same graph snapshot as the LearnHarness
+output path that isn't a symbolic link. It refuses paths inside the checkout's
+`data/` profile, inside `$LH_DATA_DIR`, at `$LH_AUTH_FILE`, and credential
+files next to either auth file. `graph show` returns the same graph snapshot as the LearnHarness
 home view. Inside the REPL, enter the commands without the executable prefix.
 Use `help` to list groups and `exit` to close the server. The JSON REPL accepts
 newline-delimited commands on stdin and writes one JSON result per successful
-command to stdout, including `help` and `--help` output. Command errors go to
-stderr and the REPL continues. One-shot errors return a nonzero status. SIGTERM
+command to stdout, including `help` and `--help` output. One-shot `--json`
+commands print `--help` as JSON too. Command errors go to stderr and the REPL
+continues. One-shot errors return a nonzero status. SIGTERM
 stops the local server and exits with status 143.
 
 ## Verify
@@ -51,7 +54,8 @@ python -m pip install pytest
 CLI_ANYTHING_FORCE_INSTALLED=1 python -m pytest ../agent-harness/cli_anything/learnharness/tests -v -s
 ```
 
-Each backend invocation binds to loopback, uses a temporary auth file, and
+Each backend invocation first runs `npm run plugins:build-core` and
+`npm run plugins:build-authoring`, as `npm run dev` does, then binds to loopback, uses a temporary auth file, and
 shares the checkout's isolated Next dev cache with other isolated smoke runs.
 Run one backend at a time per checkout. Next dev can regenerate
 `workspace/next-env.d.ts` with paths to that generated cache.

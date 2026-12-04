@@ -128,3 +128,29 @@ def test_export_removes_partial_file_when_flush_fails(tmp_path, workspace):
     assert result.returncode == 3, result.stderr
     assert not output.exists()
     assert save_markdown(output, b"# Session\n", workspace)["bytes"] == 10
+
+
+def test_export_refuses_any_symlink_destination(tmp_path, workspace):
+    target = tmp_path / "elsewhere/target.md"
+    target.parent.mkdir()
+    link = tmp_path / "session.md"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("This host does not permit creating a test symlink.")
+    with pytest.raises(ValueError, match="not a symbolic link"):
+        save_markdown(link, b"# Session\n", workspace)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("name", ["data/session.md", "data/chats/session.md", "keys/live-auth.json",
+                                  "keys/auth.json", "keys/chatgpt-credentials.json"])
+def test_export_refuses_configured_profile(tmp_path, workspace, monkeypatch, name):
+    (tmp_path / "data/chats").mkdir(parents=True)
+    (tmp_path / "keys").mkdir()
+    monkeypatch.setenv("LH_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("LH_AUTH_FILE", str(tmp_path / "keys/live-auth.json"))
+    with pytest.raises(ValueError, match="outside"):
+        save_markdown(tmp_path / name, b"# Session\n", workspace)
+    assert not (tmp_path / name).exists()
+    assert save_markdown(tmp_path / "keys/notes.md", b"# Session\n", workspace)["bytes"] == 10

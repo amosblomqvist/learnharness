@@ -1,5 +1,6 @@
 import json
 import os
+import select
 from pathlib import Path
 import shlex
 import shutil
@@ -32,6 +33,7 @@ def _resolve_cli(name):
 FAKE_NEXT = """
 const fs = require("fs");
 const http = require("http");
+if (!fs.existsSync("core.staged") || !fs.existsSync("authoring.staged")) process.exit(1);
 fs.writeFileSync("next.pid", String(process.pid));
 const server = http.createServer((request, response) => {
   response.writeHead(200, {"Content-Type": "application/json"});
@@ -42,6 +44,19 @@ server.listen(0, "127.0.0.1", () => {
   console.log("Ready in 1ms");
 });
 """
+
+
+def fake_workspace(root, build_core="node -e \"require('fs').writeFileSync('core.staged', '')\""):
+    workspace = root / "checkout/workspace"
+    next_bin = workspace / "node_modules/next/dist/bin/next"
+    next_bin.parent.mkdir(parents=True)
+    next_bin.write_text(FAKE_NEXT, encoding="utf-8")
+    scripts = {
+        "plugins:build-core": build_core,
+        "plugins:build-authoring": "node -e \"require('fs').writeFileSync('authoring.staged', '')\"",
+    }
+    (workspace / "package.json").write_text(json.dumps({"private": True, "scripts": scripts}), encoding="utf-8")
+    return workspace
 
 
 def process_exists(pid):
@@ -74,6 +89,21 @@ class TestCLISubprocess:
         assert "rename" in session_help["help"] and "export" in session_help["help"]
         assert "graph snapshot" in graph_help["help"]
 
+
+    def test_one_shot_json_help_is_json(self):
+        result = run_cli("--json", "session", "--help")
+        assert result.returncode == 0 and not result.stderr, result.stderr
+        [line] = result.stdout.splitlines()
+        assert "rename" in json.loads(line)["help"]
+
+    def test_piped_repl_help_lists_commands(self):
+        result = run_cli(input="help\nexit\n")
+        assert result.returncode == 0 and not result.stderr, result.stderr
+        assert result.stdout == (
+            "session  List, read, create, rename, and export sessions.\n"
+            "graph    Inspect the knowledge graph.\n"
+            "exit     Exit\n"
+        )
 
     def test_installed_session_and_graph_round_trip(self, tmp_path):
         profile = open_profile(tmp_path / "isolated", WORKSPACE)
@@ -112,12 +142,18 @@ class TestCLISubprocess:
         assert "HTTP 404" in json.loads(second.stderr)["error"]
 
 
-@pytest.mark.skipif(os.name == "nt" or not shutil.which("node"), reason="Needs POSIX signals and Node.js.")
+@pytest.mark.skipif(not shutil.which("npm"), reason="Needs Node.js and npm.")
+def test_failed_plugin_staging_stops_before_server(tmp_path):
+    workspace = fake_workspace(tmp_path, build_core="node -e \"process.exit(2)\"")
+    result = run_cli("--workspace", str(workspace), "--profile", str(tmp_path / "profile"), "--json", "session", "list")
+    assert result.returncode == 1 and not result.stdout
+    assert "plugins:build-core" in json.loads(result.stderr)["error"]
+    assert not (workspace / "next.pid").exists()
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("npm"), reason="Needs POSIX signals, Node.js and npm.")
 def test_sigterm_stops_local_server(tmp_path):
-    workspace = tmp_path / "checkout/workspace"
-    next_bin = workspace / "node_modules/next/dist/bin/next"
-    next_bin.parent.mkdir(parents=True)
-    next_bin.write_text(FAKE_NEXT, encoding="utf-8")
+    workspace = fake_workspace(tmp_path)
     cli = subprocess.Popen(
         _resolve_cli("cli-anything-learnharness")
         + ["--workspace", str(workspace), "--profile", str(tmp_path / "profile"), "--json"],
@@ -127,6 +163,8 @@ def test_sigterm_stops_local_server(tmp_path):
     try:
         cli.stdin.write("session list\n")
         cli.stdin.flush()
+        ready, _, _ = select.select([cli.stdout], [], [], 60)
+        assert ready, "The CLI produced no result."
         assert json.loads(cli.stdout.readline()) == {"chats": []}
         server_pid = int((workspace / "next.pid").read_text())
         cli.send_signal(signal.SIGTERM)

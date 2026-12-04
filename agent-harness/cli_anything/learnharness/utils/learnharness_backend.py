@@ -111,24 +111,37 @@ def await_port(process, log_path):
     raise BackendError(f"Local Next.js server failed to start.\n{output[-3000:].strip()}")
 
 
+def stage_plugins(npm, workspace, env, log, log_path):
+    # The npm dev script stages core plugins before Next loads them.
+    for script in ("plugins:build-core", "plugins:build-authoring"):
+        result = subprocess.run([npm, "run", script], cwd=workspace, env=env,
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        if result.returncode:
+            output = log_path.read_text(encoding="utf-8", errors="replace")
+            raise BackendError(f"npm run {script} failed.\n{output[-3000:].strip()}")
+
+
 @contextmanager
 def start_backend(workspace: Path, profile: Path):
     next_bin = workspace / "node_modules/next/dist/bin/next"
     node = shutil.which("node")
-    if not node or not next_bin.is_file():
-        raise BackendError("Install Node.js and run npm ci in the LearnHarness workspace.")
+    npm = shutil.which("npm")
+    if not node or not npm or not next_bin.is_file():
+        raise BackendError("Install Node.js and npm, and run npm ci in the LearnHarness workspace.")
     profile = open_profile(profile, workspace)
     try:
         with FileLock(profile / ".lock", timeout=0), tempfile.TemporaryDirectory(prefix="lh-cli-") as directory:
             runtime_home = Path(directory)
             (runtime_home / "auth.json").write_text("{}\n", encoding="utf-8")
             secret = secrets.token_hex(32)
+            env = server_environment(profile, runtime_home, secret)
             log_path = runtime_home / "next.log"
             with log_path.open("wb") as log:
+                stage_plugins(npm, workspace, env, log, log_path)
                 process = subprocess.Popen(
                     [node, str(next_bin), "dev", "--hostname", "127.0.0.1", "--port", "0"],
                     cwd=workspace,
-                    env=server_environment(profile, runtime_home, secret),
+                    env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,

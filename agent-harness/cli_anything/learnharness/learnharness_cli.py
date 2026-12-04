@@ -123,21 +123,34 @@ def emit_error(error, use_json, skin=None):
         click.echo(f"Error: {message}", err=True)
 
 
-def json_help(args):
-    """Return REPL help as one JSON result so stdout stays newline-delimited JSON."""
-    ctx = click.get_current_context().find_root()
+def command_summaries():
+    """Return the REPL's top-level commands with their one-line summaries."""
+    commands = {name: command.get_short_help_str(limit=1000)
+                for name, command in cli.commands.items() if name != "repl"}
+    return {**commands, "exit": "Exit"}
+
+
+def json_help(args, ctx):
+    """Return help as one JSON result so stdout stays newline-delimited JSON."""
     if args == ["help"]:
-        commands = {name: command.get_short_help_str(limit=1000)
-                    for name, command in cli.commands.items() if name != "repl"}
-        return {"commands": {**commands, "exit": "Exit"}}
+        return {"commands": command_summaries()}
+    # Skip the global options that precede a one-shot command.
+    value_options = {name for param in cli.params if isinstance(param, click.Option) and not param.is_flag
+                     for name in param.opts}
+    tokens = iter(args)
     command = cli
-    for arg in args:
-        if arg.startswith("-") or not isinstance(command, click.Group):
+    for arg in tokens:
+        if command is cli and arg in value_options:
+            next(tokens, None)
+        elif command is cli and arg.startswith("-"):
+            continue
+        elif arg.startswith("-") or not isinstance(command, click.Group):
             break
-        command = command.get_command(ctx, arg)
-        if command is None:
-            raise click.UsageError(f"No such command '{arg}'.")
-        ctx = click.Context(command, info_name=arg, parent=ctx)
+        else:
+            command = command.get_command(ctx, arg)
+            if command is None:
+                raise click.UsageError(f"No such command '{arg}'.")
+            ctx = click.Context(command, info_name=arg, parent=ctx)
     return {"help": ctx.get_help()}
 
 
@@ -165,9 +178,14 @@ def repl(state):
             if args[0] in {"exit", "quit"}:
                 break
             if state.use_json and (args == ["help"] or "--help" in args):
-                state.emit(json_help(args))
+                state.emit(json_help(args, click.get_current_context().find_root()))
             elif args == ["help"] and interactive:
-                skin.help({"session --help": "Session commands", "graph --help": "Graph commands", "exit": "Exit"})
+                skin.help(command_summaries())
+            elif args == ["help"]:
+                commands = command_summaries()
+                width = max(map(len, commands))
+                for name, summary in commands.items():
+                    click.echo(f"{name:<{width}}  {summary}")
             elif args[0] != "repl":
                 cli.main(args, standalone_mode=False, obj=state)
         except EOFError:
@@ -187,7 +205,14 @@ def exit_on_sigterm(signum, frame):
 
 def main():
     signal.signal(signal.SIGTERM, exit_on_sigterm)
+    args = sys.argv[1:]
     try:
+        if "--help" in args:
+            # Parse without callbacks to learn whether help must be JSON.
+            root = cli.make_context(Path(sys.argv[0]).name, list(args), resilient_parsing=True)
+            if root.params["use_json"]:
+                click.echo(json.dumps(json_help(args, root), ensure_ascii=False))
+                return
         cli.main(standalone_mode=False)
     except (BackendError, OSError, ValueError, click.ClickException) as error:
         emit_error(error, "--json" in sys.argv[1:])
