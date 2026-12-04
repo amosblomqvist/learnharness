@@ -145,9 +145,8 @@ const TTS_PROGRAM = [
 	// Hard words: Kokoro reads [Word](/sound/) with that sound; respellings become sounds through Kokoro's own G2P.
 	"say = dict(cfg['phonemes'])",
 	"if cfg['respell']:",
-	"    from video_utils.tts_kokoro import _pipeline",
-	"    pl = _pipeline(cfg['voice'])",
-	"    for w, r in cfg['respell'].items(): say[w] = pl.g2p(r)[0]",
+	"    from video_utils.tts_kokoro import respelled_sounds",
+	"    say.update(respelled_sounds(cfg['voice'], cfg['respell']))",
 	"def mark(text):",
 	"    for w in sorted(say, key=len, reverse=True):",
 	"        text = re.sub(r'(?<![\\w\\[])' + re.escape(w) + r'(?![\\w\\]])', lambda m, w=w: '[' + m.group(0) + '](/' + say[w] + '/)', text)",

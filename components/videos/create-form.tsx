@@ -10,7 +10,7 @@ import { SetupDialog } from "@/components/setup-dialog";
 import { useModelSetup } from "@/components/setup-cta";
 import { FileDrop, FileRow } from "@/components/practice/file-drop";
 import { matchSuggestions, useTopicSuggestions, type TopicSuggestion } from "@/components/practice/topic-suggestions";
-import { DEFAULT_VOICE, LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, cloneVoiceId, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource, type VideoVoice, type VoiceSummary } from "@/src/core";
+import { DEFAULT_VOICE, LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, cloneVoiceId, hasVideoMaterial, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource, type VideoVoice, type VoiceSummary } from "@/src/core";
 import { createButtonLabel } from "./video-view-model";
 import { takeVideoSeed } from "./video-seed";
 import type { RuntimeStatus } from "@/src/core";
@@ -110,13 +110,13 @@ export function VoicePicker({ value, onChange, voices, runtime }: { value: Video
 	);
 }
 
-/** The setup note and the Create button: Create waits for sources and for Videos' setup. */
-export function VideoCreateAction({ runtime, hasSources, busy, label }: { runtime: RuntimeStatus | null; hasSources: boolean; busy: boolean; label: string }) {
+/** The setup note and the Create button: Create waits for something to make it from and for Videos' setup. */
+export function VideoCreateAction({ runtime, hasMaterial, busy, label }: { runtime: RuntimeStatus | null; hasMaterial: boolean; busy: boolean; label: string }) {
 	return (
 		<>
 			<VideoSetupNote status={runtime} />
 			<div className="mt-8 flex items-center justify-end gap-3">
-				<button type="submit" data-testid="video-go" disabled={!hasSources || videosBlocked(runtime) || busy}
+				<button type="submit" data-testid="video-go" disabled={!hasMaterial || videosBlocked(runtime) || busy}
 					className="h-9 rounded-sm bg-foreground px-4 font-ui text-sm font-medium text-background transition-[opacity,transform] hover:opacity-90 active:scale-[0.97] disabled:bg-jlt-active disabled:text-jlt-faint">
 					{label}
 				</button>
@@ -149,7 +149,7 @@ export function VideoCreate() {
 	const voice: VideoVoice = clone && (runtime?.stage.voice !== "ready" || !voices?.some((v) => v.id === clone)) ? DEFAULT_VOICE : s.voice;
 	const settings: VideoSettings = { ...s, voice };
 	const files = s.sources.filter((x) => x.kind === "file");
-	const blocked = s.sources.length === 0 || videosBlocked(runtime);
+	const blocked = !hasVideoMaterial(s) || videosBlocked(runtime);
 	const go = async () => {
 		if (blocked || busy) return;
 		if (!configured || zeroKeys) { setSetupOpen(true); return; }
@@ -193,6 +193,7 @@ export function VideoCreate() {
 							<div className={label}><span>Concept</span></div>
 							<input value={s.concept} onChange={(e) => set("concept", e.target.value)} aria-label="Concept"
 								className="h-9 w-full rounded-sm border border-border bg-jlt-sunk px-2.5 font-ui text-sm text-foreground outline-none placeholder:text-jlt-faint focus:border-jlt-faint" placeholder="Why the step size decides whether gradient descent converges" />
+							{s.sources.length === 0 && <p data-testid="concept-only-note" className="mt-1.5 font-ui text-[12.5px] text-jlt-faint">With nothing under From, it's taught from the concept alone, from well-established material. Check its facts when you review the script.</p>}
 						</>
 					)}
 
@@ -205,7 +206,7 @@ export function VideoCreate() {
 					</label>
 
 					{error && <p role="alert" className="mt-4 font-ui text-sm text-error">{error}</p>}
-					<VideoCreateAction runtime={runtime} hasSources={s.sources.length > 0} busy={busy} label={createButtonLabel(s.review, s.kind)} />
+					<VideoCreateAction runtime={runtime} hasMaterial={hasVideoMaterial(s)} busy={busy} label={createButtonLabel(s.review, s.kind)} />
 				</form>
 			</div>
 			<StatsBar turns={[] as TurnUsage[]} />

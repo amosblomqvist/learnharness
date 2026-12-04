@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
-	VIDEO_STEPS, chaptersFrom, cloneVoiceId, deletedVoiceMessage, shortRewriteTarget, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
+	VIDEO_STEPS, chaptersFrom, cloneVoiceId, deletedVoiceMessage, earlierVideos, shortRewriteTarget, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
 	type VideoRecord, type VideoScene, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary,
 } from "../core/videos.ts";
 import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contracts/jobs.ts";
@@ -289,9 +289,11 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				update(id, (r) => ({ ...r, status: "writing" }));
 				const feedback = pendingFeedback.get(id);
 				pendingFeedback.delete(id);
+				// The learner's other videos, so this one takes a different route and example.
+				const earlier = earlierVideos(record, listVideos());
 				const write = async (fb: string | undefined, previous: VideoScript | undefined) => keepEdits(await writeScript({
 					settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
-					...(fb ? { feedback: fb } : {}), ...(previous ? { previous } : {}),
+					...(fb ? { feedback: fb } : {}), ...(previous ? { previous } : {}), earlier,
 					runPython: runPython(projectPaths(id, "video")), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
 				}), previous);
 				let next = await write(feedback, record.script);
