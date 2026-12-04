@@ -34,6 +34,8 @@ export const SOURCE_LIMITS: Record<Language, number> = { smiles: 2 * 1024, abc: 
 export const SVG_LIMIT = 2 * 1024 * 1024;
 export const TEX_TIMEOUT_MS = 10_000;
 export const TEX_QUEUE_LIMIT = 16;
+/** How far past the visible area a TikZ block may be and still be compiled. */
+export const TEX_NEAR_VIEWPORT_MARGIN = "600px 0px";
 export const CACHE_ENTRIES = 32;
 export const CACHE_BYTES = 8 * 1024 * 1024;
 

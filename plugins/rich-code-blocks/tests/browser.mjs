@@ -33,7 +33,7 @@ window.host={settings, schema:null, renders, mounts, calls:[],
 async enable(family,enabled=true){const row=this.schema.rows.find(row=>row.key===family);await row.onChange(enabled)},
 setTextColor(color){document.documentElement.style.setProperty('--foreground',color)},
 abort(id){const mount=mounts.get(id);mount?.controller.abort();mount?.dispose?.();mounts.delete(id)},
-async render(id,language,source,incomplete=false){this.abort(id);document.getElementById(id)?.remove();const card=document.createElement('article');card.id=id;const title=document.createElement('h2');title.textContent=id;const body=document.createElement('div');card.append(title,body);document.querySelector('#cards').append(card);
+async render(id,language,source,incomplete=false){this.abort(id);document.getElementById(id)?.remove();const card=document.createElement('article');card.id=id;const title=document.createElement('h2');title.textContent=id;const body=document.createElement('div');card.append(title,body);document.querySelector('#cards').append(card);card.scrollIntoView({block:'center'}); // TikZ compiles only near the viewport
  const renderer=renders.get(language);if(!renderer){body.textContent=source;return {raw:true}};
  const controller=new AbortController(), mount={controller,language};mounts.set(id,mount);const started=performance.now();
  try{const dispose=await renderer.mount(body,Object.freeze({language,source,meta:'',incomplete,signal:controller.signal}));mount.dispose=dispose;if(controller.signal.aborted){dispose?.();return {aborted:true,ms:performance.now()-started}};
@@ -456,13 +456,45 @@ C \arrow[r,"k"'] & D
   assert.match(timeout.error, /exceeded 10 seconds/); assert.ok(ticks > 100, `UI heartbeat continued (${ticks} ticks)`);
   const recovered = await render("after-timeout", "tikz", String.raw`\begin{document}\begin{tikzpicture}\draw (0,0) circle (1);\end{tikzpicture}\end{document}`);
   assert.ok(recovered.svg, JSON.stringify(recovered));
+  // A long transcript: 40 diagrams mounted at once, more than the TeX queue
+  // admits. Those off screen wait, so none is refused and only the ones near
+  // the viewport compile; scrolling to another compiles that one.
+  const lazySetup = await page.evaluate(async () => {
+    scrollTo(0, 0);
+    const list = document.createElement('div'); list.id = 'long-transcript'; list.style.marginTop = '3000px'; document.body.append(list);
+    window.lazy = { controller: new AbortController(), outcomes: [], before: window.texPosts };
+    const renderer = host.renders.get('tikz');
+    for (let index = 0; index < 40; index++) {
+      const body = document.createElement('div'); body.style.minHeight = '400px'; list.append(body);
+      const source = String.raw`\begin{document}\begin{tikzpicture}\draw (0,0) circle (` + (1.05 + (index % 20) / 10).toFixed(2) + String.raw`);\end{tikzpicture}\end{document}`;
+      Promise.resolve(renderer.mount(body, Object.freeze({ language: 'tikz', source, meta: '', incomplete: false, signal: lazy.controller.signal })))
+        .then(() => lazy.outcomes.push({ index }), error => lazy.outcomes.push({ index, error: error.message }));
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    return { posts: window.texPosts - lazy.before, outcomes: lazy.outcomes.length, sources: list.querySelectorAll('pre').length };
+  });
+  assert.deepEqual(lazySetup, { posts: 0, outcomes: 0, sources: 40 }, 'Off-screen diagrams show their source and do not compile or fail.');
+  const rendered = index => page.waitForFunction(index => document.getElementById('long-transcript').children[index].querySelector('.rich-code-blocks--rendered svg'), {}, index);
+  await page.evaluate(() => document.getElementById('long-transcript').lastElementChild.scrollIntoView());
+  await rendered(39);
+  const lazyEnd = await page.evaluate(() => ({ posts: window.texPosts - lazy.before, errors: lazy.outcomes.filter(outcome => outcome.error), done: lazy.outcomes.length }));
+  assert.deepEqual(lazyEnd.errors, []);
+  assert.ok(lazyEnd.posts >= 1 && lazyEnd.posts <= 6 && lazyEnd.done <= 6, `Only the diagrams near the viewport compile: ${JSON.stringify(lazyEnd)}`);
+  // Block 19 has the same source as the compiled block 39: it draws from the cache.
+  await page.evaluate(() => document.getElementById('long-transcript').children[19].scrollIntoView());
+  await rendered(19);
+  const lazyRepeat = await page.evaluate(() => ({ posts: window.texPosts - lazy.before, errors: lazy.outcomes.filter(outcome => outcome.error) }));
+  assert.deepEqual(lazyRepeat.errors, []);
+  assert.ok(lazyRepeat.posts < 40, JSON.stringify(lazyRepeat));
+  const lazyProof = { lazySetup, lazyEnd, lazyRepeat };
+  await page.evaluate(() => { lazy.controller.abort(); document.getElementById('long-transcript').remove(); });
   await page.evaluate(() => host.enable('technicalDiagrams', false));
   assert.equal((await render("disabled-tikz", "tikz", examples.CircuitikZ[1])).raw, true);
   await page.evaluate(() => host.disable()); assert.equal(await page.evaluate(() => host.renders.size), 0);
   assert.equal(await page.evaluate(() => host.mounts.size), 0);
   assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
   assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')), `Unexpected network: ${network.filter(url => !url.startsWith(base + '/'))}`);
-  const report = { timings, authoringProof, healingProof, diagnostic, fontProofs, chemicalLabels, sizingProof, wideProof, inkProof, switchedInk, overrideInk, paletteProof, initialColors, textColors, referenceProof, cachedMs: cached.ms, timeout, heartbeatTicks: ticks, recoveredMs: recovered.ms, fontProof, requests, network, errors, consoleErrors };
+  const report = { timings, lazyProof, authoringProof, healingProof, diagnostic, fontProofs, chemicalLabels, sizingProof, wideProof, inkProof, switchedInk, overrideInk, paletteProof, initialColors, textColors, referenceProof, cachedMs: cached.ms, timeout, heartbeatTicks: ticks, recoveredMs: recovered.ms, fontProof, requests, network, errors, consoleErrors };
   fs.writeFileSync(path.join(evidence, "report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ evidence, timings: Object.fromEntries(Object.entries(timings).map(([name,result])=>[name,Math.round(result.ms)])), cachedMs: Math.round(cached.ms), timeoutMs: Math.round(timeout.ms), heartbeatTicks: ticks, recoveredMs: Math.round(recovered.ms), bundledFontRequests: fontProof.requests.length, requests: requests.length, pageErrors: errors.length }, null, 2));
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

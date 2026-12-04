@@ -233,8 +233,17 @@ deadline.
   deadline (including cold loading), after which the Worker is terminated. Active
   mount cancellation also terminates it; waiting cancelled jobs are removed.
   Subsequent jobs recreate it. Disabling technical diagrams/plugin disposes it.
+- A TikZ block compiles only while it is near the viewport (within **600 px** of
+  the visible area, scrolling panes included). Until then it shows its source. A
+  block that scrolls away before its turn gives its place in line up and takes a
+  new one when it comes back; one that is already compiling finishes. Blocks with
+  the same source share one compilation, and a cached result is drawn at once
+  wherever the block is. A long transcript of diagrams therefore compiles the few
+  on screen, not all of them. Without `IntersectionObserver` every block counts as
+  near.
 - Source limits are **2 KiB SMILES / 16 KiB ABC / 32 KiB TikZ**, measured as UTF-8.
-  Generated SVG is capped at **2 MiB**; TeX admits at most **16 waiting jobs**.
+  Generated SVG is capped at **2 MiB**; TeX admits at most **16 waiting jobs**
+  (different sources; a block joining a source already in line needs no place).
   One volatile LRU holds at most **32 successful outputs / 8 MiB**, including keys.
   There is no persistent render cache or model inference request.
 - TeX's fixed WASM linear memory is about **69 MiB**. That is not a total Worker
@@ -301,6 +310,8 @@ behavior require separate host checks.
 - [`src/render.ts`](src/render.ts) → [`src/tex-runner.ts`](src/tex-runner.ts) →
   [`src/tex-worker.ts`](src/tex-worker.ts): lazy rendering, serial work, cancellation
   and Worker lifetime.
+- [`src/near-viewport.ts`](src/near-viewport.ts): holds TikZ blocks back until
+  they are near the viewport.
 - [`src/svg.ts`](src/svg.ts) and [`src/appearance.ts`](src/appearance.ts): static
   SVG admission, local reference handling and theme-aware paint/sizing.
 - [`scripts/build.mjs`](scripts/build.mjs), [`licenses/`](licenses/) and

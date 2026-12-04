@@ -1,5 +1,6 @@
 import type { PluginCodeBlockProps } from "learnharness-plugin-api";
 import { CACHE_BYTES, CACHE_ENTRIES, LABELS, checkSource, checkSvgSize, type Language } from "./contract.ts";
+import { NearViewport, whenNear } from "./near-viewport.ts";
 import { sanitizeSvg } from "./svg.ts";
 import { TexRunner } from "./tex-runner.ts";
 
@@ -67,6 +68,7 @@ async function abc(source: string, signal: AbortSignal): Promise<string> {
 export class RenderService {
   private readonly cache = new RenderCache();
   private tex?: TexRunner;
+  private readonly viewport = new NearViewport();
   private disposed = false;
   private readonly lifetimes = new Set<() => void>();
   stopTex(): void { this.tex?.dispose(); this.tex = undefined; }
@@ -100,8 +102,14 @@ export class RenderService {
         if (language === "smiles") output = await smiles(block.source, controller.signal);
         else if (language === "abc") output = await abc(block.source, controller.signal);
         else if (language === "tikz") {
-          this.tex ??= new TexRunner(new URL("./assets/tex-worker.js", import.meta.url), new URL("./assets/tex/", import.meta.url));
-          output = await this.tex.render(block.source, controller.signal);
+          // Compiling is serial and slow, so a block waits until it is near the
+          // viewport and gives its place in line up when it leaves before its turn.
+          output = await whenNear(onChange => this.viewport.watch(root, onChange), controller.signal, left => {
+            const cached = this.cache.get(key);
+            if (cached) return Promise.resolve(cached);
+            this.tex ??= new TexRunner(new URL("./assets/tex-worker.js", import.meta.url), new URL("./assets/tex/", import.meta.url));
+            return this.tex.render(block.source, controller.signal, left);
+          });
         } else throw new Error("Unsupported code-block language.");
       }
       if (this.disposed || controller.signal.aborted) { dispose(); return dispose; }
@@ -124,6 +132,6 @@ export class RenderService {
     if (this.disposed) return;
     this.disposed = true;
     for (const dispose of this.lifetimes) dispose();
-    this.lifetimes.clear(); this.stopTex(); this.cache.clear();
+    this.lifetimes.clear(); this.stopTex(); this.viewport.dispose(); this.cache.clear();
   }
 }
