@@ -2,5 +2,14 @@
 	"$schema": "./node_modules/oxfmt/configuration_schema.json",
 	"useTabs": true,
 	"printWidth": 140,
-	"ignorePatterns": ["package-lock.json", "core-plugins.json", "public/**", "docs/archive/**"]
+	"ignorePatterns": [
+		"**/package-lock.json",
+		"core-plugins.json",
+		"public/**",
+		"docs/archive/**",
+		"tests/fixtures/**",
+		"**/dist/**",
+		"build/**",
+		"docs/plugin-api/**"
+	]
 }
