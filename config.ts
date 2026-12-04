@@ -65,7 +65,9 @@ export type ModelRole =
 	// The one-shot that names a session (cheap slot, lowest thinking level).
 	| "sessionTitle"
 	// The helper that gives a learner a hint on an open question (cheap slot).
-	| "questionAssist";
+	| "questionAssist"
+	// The teaching assistant: checks each teacher turn after it settles (cheap slot).
+	| "teachingAssistant";
 
 /**
  * The LIVE graph store (src/store/graph.ts) — owned by the app's extraction

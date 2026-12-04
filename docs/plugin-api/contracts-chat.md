@@ -4,6 +4,8 @@
 
 [API index](README.md) · [Data access and host boundaries](../plugin-authoring.md#backend-and-data)
 
+- [AssistantCheck](#assistantcheck) — supporting declaration
+- [AssistantFinding](#assistantfinding) — supporting declaration
 - [CallUsage](#callusage) — supporting declaration
 - [ChatKind](#chatkind) — supporting declaration
 - [ChatListItem](#chatlistitem)
@@ -22,6 +24,189 @@
 - [SideChatThread](#sidechatthread) — supporting declaration
 - [TurnUsage](#turnusage) — supporting declaration
 - [TurnUsageKind](#turnusagekind) — supporting declaration
+
+## AssistantCheck
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+One saved check by the teaching assistant: a model that reads each
+teacher turn after it settles, with the render failures the app recorded
+for it. Render and presentation findings go to the teacher automatically
+(`repair`); content findings wait on the card for the learner to send.
+
+```ts
+export interface AssistantCheck {
+    id: string;
+    messageId: string;
+    at: string;
+    findings: AssistantFinding[];
+    failureKeys?: string[];
+    repair?: {
+        steerId: string;
+        content: string;
+    };
+    manual?: "limit" | "background-off";
+    sentAt?: string;
+    dismissedAt?: string;
+}
+```
+
+**Related types:** [AssistantFinding](contracts-chat.md#assistantfinding).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#assistantcheck-id)
+- [messageId](#assistantcheck-messageid)
+- [at](#assistantcheck-at)
+- [findings](#assistantcheck-findings)
+- [failureKeys](#assistantcheck-failurekeys)
+- [repair](#assistantcheck-repair)
+- [repair.steerId](#assistantcheck-repairsteerid)
+- [repair.content](#assistantcheck-repaircontent)
+- [manual](#assistantcheck-manual)
+- [sentAt](#assistantcheck-sentat)
+- [dismissedAt](#assistantcheck-dismissedat)
+
+### AssistantCheck id
+
+`ac_<base36 time>_<8 hex>`.
+
+```ts
+id: string;
+```
+
+### AssistantCheck messageId
+
+The last assistant message of the checked turn: where the card shows.
+
+```ts
+messageId: string;
+```
+
+### AssistantCheck at
+
+ISO time.
+
+```ts
+at: string;
+```
+
+### AssistantCheck findings
+
+```ts
+findings: AssistantFinding[];
+```
+
+### AssistantCheck failureKeys
+
+The render failures this check covered, each as
+`<block fingerprint>@<id of the message that shows it>`, so the same
+block reported again (a reload renders it again) is not handled twice,
+while the same source written again in a later message is.
+
+```ts
+failureKeys?: string[];
+```
+
+### AssistantCheck repair
+
+The note to the teacher carrying the render and presentation findings.
+`steerId` is the id of the `assistant-check` marker it becomes in
+`messages` once delivered; until then `content` is kept so a restart
+can queue it again.
+
+```ts
+repair?: {
+    steerId: string;
+    content: string;
+};
+```
+
+### AssistantCheck repair.steerId
+
+```ts
+steerId: string;
+```
+
+### AssistantCheck repair.content
+
+```ts
+content: string;
+```
+
+### AssistantCheck manual
+
+Set when render or presentation findings were not sent automatically:
+`limit` after two automatic repairs in a row, `background-off` when the
+conversation's connection does not allow automatic turns.
+
+```ts
+manual?: "limit" | "background-off";
+```
+
+### AssistantCheck sentAt
+
+When the learner sent the card's findings to the teacher (ISO).
+
+```ts
+sentAt?: string;
+```
+
+### AssistantCheck dismissedAt
+
+When the learner dismissed the card (ISO). The entry stays for `failureKeys`.
+
+```ts
+dismissedAt?: string;
+```
+
+## AssistantFinding
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+One problem the teaching assistant found in a teacher turn.
+
+```ts
+export interface AssistantFinding {
+    category: "render" | "presentation" | "content";
+    summary: string;
+    detail: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [category](#assistantfinding-category)
+- [summary](#assistantfinding-summary)
+- [detail](#assistantfinding-detail)
+
+### AssistantFinding category
+
+`render`: a block (diagram, formula, code block) the app failed to
+render, so the learner saw an error and the raw source.
+`presentation`: something shows broken although nothing reported an error.
+`content`: the teaching itself is wrong.
+
+```ts
+category: "render" | "presentation" | "content";
+```
+
+### AssistantFinding summary
+
+One sentence. Written by the assistant in the learner's language; a
+render failure the assistant gave no diagnosis for carries the app's own wording.
+
+```ts
+summary: string;
+```
+
+### AssistantFinding detail
+
+What is wrong, the text it is in, and how to fix it.
+
+```ts
+detail: string;
+```
 
 ## CallUsage
 
@@ -199,11 +384,13 @@ export interface ChatRecord {
     projectInstructions?: ProjectInstructionsSnapshot;
     sideChats?: SideChatThread[];
     questionAssists?: QuestionAssistEntry[];
+    questionAttachments?: QuestionAttachmentRecords;
+    assistantChecks?: AssistantCheck[];
     version?: number;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ChatTitleSource](contracts-chat.md#chattitlesource), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [ProjectInstructionsSnapshot](contracts-projects.md#projectinstructionssnapshot), [QuestionAssistEntry](contracts-chat.md#questionassistentry), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [AssistantCheck](contracts-chat.md#assistantcheck), [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ChatTitleSource](contracts-chat.md#chattitlesource), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [ProjectInstructionsSnapshot](contracts-projects.md#projectinstructionssnapshot), [QuestionAssistEntry](contracts-chat.md#questionassistentry), [QuestionAttachmentRecords](question-attachments.md#questionattachmentrecords), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -224,6 +411,8 @@ export interface ChatRecord {
 - [projectInstructions](#chatrecord-projectinstructions)
 - [sideChats](#chatrecord-sidechats)
 - [questionAssists](#chatrecord-questionassists)
+- [questionAttachments](#chatrecord-questionattachments)
+- [assistantChecks](#chatrecord-assistantchecks)
 - [version](#chatrecord-version)
 
 ### ChatRecord id
@@ -367,6 +556,24 @@ travel to the teacher with the learner's answer.
 questionAssists?: QuestionAssistEntry[];
 ```
 
+### ChatRecord questionAttachments
+
+Question attachments the server resolved (image/pdf snapshots and
+background crop state), by question toolCallId.
+
+```ts
+questionAttachments?: QuestionAttachmentRecords;
+```
+
+### ChatRecord assistantChecks
+
+What the teaching assistant found when it checked a teacher turn after
+it settled. Only checks that found something are saved.
+
+```ts
+assistantChecks?: AssistantCheck[];
+```
+
 ### ChatRecord version
 
 Schema version. Absence denotes version 1; writes stamp the current
@@ -394,6 +601,7 @@ export interface ChatSettings {
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
+    fastMode?: boolean;
 }
 ```
 
@@ -403,6 +611,7 @@ export interface ChatSettings {
 - [model.provider](#chatsettings-modelprovider)
 - [model.id](#chatsettings-modelid)
 - [thinkingLevel](#chatsettings-thinkinglevel)
+- [fastMode](#chatsettings-fastmode)
 
 ### ChatSettings model
 
@@ -434,6 +643,15 @@ pi thinking level — must be in the chosen model's supported list
 
 ```ts
 thinkingLevel?: ThinkingLevel;
+```
+
+### ChatSettings fastMode
+
+Claude Code fast mode (`--fast-mode on`). Stored as picked; it only
+takes effect on models whose catalog entry has fastMode: true.
+
+```ts
+fastMode?: boolean;
 ```
 
 ## ChatSummary
@@ -1404,11 +1622,13 @@ What produced a `TurnUsage` entry other than a conversation turn.
 - `"grade"`: one question-helper check of a submitted answer (a numeric
  answer, or an answer to a challenge problem), including the hint a wrong
  challenge answer gets. `id` and `messageId` are the entry id.
+- `"assistant-check"`: one teaching-assistant check of a settled teacher
+ turn. `messageId` is the last assistant message of the checked turn.
 
 Open-ended: later versions add values. Read an entry with an unrecognized
 kind as a non-conversation call: its cost still counts toward the session,
 but it is not one of the session's turns.
 
 ```ts
-export type TurnUsageKind = "keep-warm" | "title" | "hint" | "grade" | (string & {});
+export type TurnUsageKind = "keep-warm" | "title" | "hint" | "grade" | "assistant-check" | (string & {});
 ```

@@ -183,6 +183,14 @@ function jobIdOf(steer: SteerMessage): string | null {
 	return typeof details?.jobId === "string" ? details.jobId : null;
 }
 
+/** Steers the session owes a delivery whatever a wake's outcome: a job's
+ *  result, and the teaching assistant's note (its check record holds the
+ *  text). A failed start parks these for the next learner run; a probe
+ *  handoff keeps its own acceptance/error semantics. */
+function staysOwed(steer: SteerMessage): boolean {
+	return jobIdOf(steer) !== null || steer.customType === "assistant-check";
+}
+
 /** Call only after canonical conversation persistence. Streaming visibility
  * is not durable acceptance. The saved marker wins over delivery-bookkeeping
  * failures; acknowledging delivery never changes the worker's outcome. */
@@ -412,7 +420,7 @@ export function settleSteers(chatId: string, persisted: { id?: string }[], faile
 			const wakeHere = settledAgent !== undefined && entry.wakeAgent === settledAgent;
 			if (handedHere) entry.handedTo = undefined;
 			if (wakeHere) { entry.waking = false; entry.wakeAgent = undefined; }
-			if (failed && (handedHere || wakeHere) && jobIdOf(entry.steer)) entry.deferred = true;
+			if (failed && (handedHere || wakeHere) && staysOwed(entry.steer)) entry.deferred = true;
 			remaining.push(entry);
 		}
 	}
@@ -466,7 +474,8 @@ export function abortJob(jobId: string): AbortOutcome {
 function chatIdOf(steer: SteerMessage): string {
 	// The probe handoff carries its chat directly in the marker details (the
 	// job record would say it too, but the details are the cheap path).
-	if (steer.customType === "probe-handoff") {
+	// The teaching assistant's note is not a job either: the same direct path.
+	if (steer.customType === "probe-handoff" || steer.customType === "assistant-check") {
 		return (steer.details as { chatId: string }).chatId;
 	}
 	// The chat is resolvable from the job record; the steer's details
@@ -653,7 +662,7 @@ state().stopConnectionWatch = onSubscriptionChange(() => {
 function deferOrReject(chatId: string, entry: QueuedSteer, error: Error): void {
 	entry.waking = false;
 	entry.wakeAgent = undefined;
-	if (jobIdOf(entry.steer)) {
+	if (staysOwed(entry.steer)) {
 		entry.deferred = true;
 		console.error(`[steer ${entry.steer.id}] delivery remains pending:`, error.message);
 	} else {

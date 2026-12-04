@@ -62,6 +62,9 @@ export const BACKGROUND_MODEL_ROLES = [
 	// foreground (like sideQuestion); the worker maintains memory after turns.
 	"memoryManager",
 	"memoryWorker",
+	// The teaching assistant checks each teacher turn after it settles. Its
+	// override has a row of its own in Settings → Agent → Models.
+	"teachingAssistant",
 ] as const;
 
 export type BackgroundModelRole = (typeof BACKGROUND_MODEL_ROLES)[number];
@@ -353,6 +356,7 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	memoryWorker: "cheap", // runs after every few thousand tokens of session
 	sessionTitle: "cheap", // one short call per session: no per-role override, no settings UI
 	questionAssist: "cheap", // a hint while the learner waits: foreground, no per-role override, no settings UI
+	teachingAssistant: "cheap", // one check after every teacher turn: cost over judgment, overridable in Settings
 };
 
 /** General settings — app-level behavior. Version DISPLAY and plans login

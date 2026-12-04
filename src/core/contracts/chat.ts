@@ -83,6 +83,9 @@ export interface ChatRecord {
 	/** Question attachments the server resolved (image/pdf snapshots and
 	 * background crop state), by question toolCallId. */
 	questionAttachments?: QuestionAttachmentRecords;
+	/** What the teaching assistant found when it checked a teacher turn after
+	 * it settled. Only checks that found something are saved. */
+	assistantChecks?: AssistantCheck[];
 	/** Schema version. Absence denotes version 1; writes stamp the current
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
@@ -323,6 +326,52 @@ export interface CallUsage {
 	fallbackDeclined?: true;
 }
 
+/** One problem the teaching assistant found in a teacher turn. */
+export interface AssistantFinding {
+	/** `render`: a block (diagram, formula, code block) the app failed to
+	 * render, so the learner saw an error and the raw source.
+	 * `presentation`: something shows broken although nothing reported an error.
+	 * `content`: the teaching itself is wrong. */
+	category: "render" | "presentation" | "content";
+	/** One sentence. Written by the assistant in the learner's language; a
+	 * render failure the assistant gave no diagnosis for carries the app's own wording. */
+	summary: string;
+	/** What is wrong, the text it is in, and how to fix it. */
+	detail: string;
+}
+
+/** One saved check by the teaching assistant: a model that reads each
+ * teacher turn after it settles, with the render failures the app recorded
+ * for it. Render and presentation findings go to the teacher automatically
+ * (`repair`); content findings wait on the card for the learner to send. */
+export interface AssistantCheck {
+	/** `ac_<base36 time>_<8 hex>`. */
+	id: string;
+	/** The last assistant message of the checked turn: where the card shows. */
+	messageId: string;
+	/** ISO time. */
+	at: string;
+	findings: AssistantFinding[];
+	/** The render failures this check covered, each as
+	 * `<block fingerprint>@<id of the message that shows it>`, so the same
+	 * block reported again (a reload renders it again) is not handled twice,
+	 * while the same source written again in a later message is. */
+	failureKeys?: string[];
+	/** The note to the teacher carrying the render and presentation findings.
+	 * `steerId` is the id of the `assistant-check` marker it becomes in
+	 * `messages` once delivered; until then `content` is kept so a restart
+	 * can queue it again. */
+	repair?: { steerId: string; content: string };
+	/** Set when render or presentation findings were not sent automatically:
+	 * `limit` after two automatic repairs in a row, `background-off` when the
+	 * conversation's connection does not allow automatic turns. */
+	manual?: "limit" | "background-off";
+	/** When the learner sent the card's findings to the teacher (ISO). */
+	sentAt?: string;
+	/** When the learner dismissed the card (ISO). The entry stays for `failureKeys`. */
+	dismissedAt?: string;
+}
+
 /** What produced a `TurnUsage` entry other than a conversation turn.
  * - `"keep-warm"`: one prompt-cache keep-warm ping. While the session waits
  *   for the learner, the app replays the last conversation request with a
@@ -337,11 +386,13 @@ export interface CallUsage {
  * - `"grade"`: one question-helper check of a submitted answer (a numeric
  *   answer, or an answer to a challenge problem), including the hint a wrong
  *   challenge answer gets. `id` and `messageId` are the entry id.
+ * - `"assistant-check"`: one teaching-assistant check of a settled teacher
+ *   turn. `messageId` is the last assistant message of the checked turn.
  *
  * Open-ended: later versions add values. Read an entry with an unrecognized
  * kind as a non-conversation call: its cost still counts toward the session,
  * but it is not one of the session's turns. */
-export type TurnUsageKind = "keep-warm" | "title" | "hint" | "grade" | (string & {});
+export type TurnUsageKind = "keep-warm" | "title" | "hint" | "grade" | "assistant-check" | (string & {});
 
 /** Usage for one native conversation-handler invocation, including user and
  * wake turns. A tool-using turn may span several separately billed model calls.

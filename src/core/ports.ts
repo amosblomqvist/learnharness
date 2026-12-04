@@ -32,6 +32,7 @@ import type {
 	SessionCheckpoint,
 	SideChatThread,
 	QuestionAssistEntry,
+	AssistantCheck,
 	TurnUsage,
 	NotesSource,
 	ProjectInstructionsSnapshot,
@@ -132,6 +133,9 @@ export interface ChatStore {
 	/** The same read-modify-write for resolved question attachments.
 	 *  Null when the chat is unknown. Silent, like updateQuestionAssists. */
 	updateQuestionAttachments(id: string, update: (records: QuestionAttachmentRecords) => QuestionAttachmentRecords): QuestionAttachmentRecords | null;
+	/** The same read-modify-write for the teaching assistant's saved checks.
+	 *  Null when the chat is unknown. Silent, like updateQuestionAssists. */
+	updateAssistantChecks(id: string, update: (checks: AssistantCheck[]) => AssistantCheck[]): AssistantCheck[] | null;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────

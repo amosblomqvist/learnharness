@@ -44,6 +44,10 @@ export interface ServerEvents {
 	/** A question-helper entry (hint, grade) was saved. Open views refetch
 	 *  GET /api/chats/:id/question-assist. */
 	"question-assist-changed": { chatId: string };
+	/** A teaching-assistant check was saved or changed (a card appeared, was
+	 *  sent to the teacher or dismissed). Open views refetch
+	 *  GET /api/chats/:id/assistant-checks. */
+	"assistant-checks-changed": { chatId: string };
 	/** A question's resolved attachments changed (snapshot saved, crop
 	 *  finished). Open views refetch GET /api/chats/:id/question-attachments. */
 	"question-attachments-changed": { chatId: string };
@@ -77,6 +81,7 @@ export const SERVER_EVENT_TYPES = [
 	"compaction-changed",
 	"side-chats-changed",
 	"question-assist-changed",
+	"assistant-checks-changed",
 	"question-attachments-changed",
 	"memory-changed",
 	"projects-changed",

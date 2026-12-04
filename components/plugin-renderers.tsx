@@ -9,6 +9,7 @@ import { LiveToolCard } from "@/components/artifacts/live-tool-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
 import { JobsContext } from "@/components/jobs-context";
+import { sourceMessageIdOf, useRenderFailureReport } from "@/components/render-failure-report";
 
 /** The Markdown dispatch uses this same exclusive built-in language. */
 export const BUILTIN_MERMAID_LANGUAGE = "mermaid";
@@ -19,19 +20,25 @@ export function reservedToolRendererNames(): string[] {
 	return [...new Set([...Object.keys(artifactRenderers), ...QUESTION_TOOLS, "plan_init"])];
 }
 
-function RendererMount({ registration, mount, label, fallback }: {
+function RendererMount({ registration, mount, label, fallback, onFailure }: {
 	registration: CodeBlockRegistration | ToolRendererRegistration;
 	mount: PluginMount;
 	label: string;
 	fallback: ReactNode;
+	/** Told the error the learner is shown and the message the block sits in
+	 *  (the render-failure report). */
+	onFailure?: (error: string, messageId: string | undefined) => void;
 }) {
 	const { manager } = usePlugins();
 	const container = useRef<HTMLDivElement>(null);
 	const [failure, setFailure] = useState<{ mount: PluginMount; error: string }>();
 	const failed = failure?.mount === mount;
+	const onFailureRef = useRef(onFailure);
+	onFailureRef.current = onFailure;
 	useEffect(() => {
 		if (!manager || !container.current) return;
-		return manager.mountRenderer(registration, mount, container.current, error => setFailure({ mount, error }));
+		const host = container.current;
+		return manager.mountRenderer(registration, mount, host, error => { onFailureRef.current?.(error, sourceMessageIdOf(host)); setFailure({ mount, error }); });
 	}, [manager, registration, mount]);
 	if (!manager || failed) return <>
 		{failed && <p role="alert" className="text-xs text-destructive">{label}: {failure.error}</p>}
@@ -42,11 +49,14 @@ function RendererMount({ registration, mount, label, fallback }: {
 
 export function PluginCodeBlock({ language, source, meta, incomplete, fallback }: Omit<PluginCodeBlockProps, "signal"> & { fallback: ReactNode }) {
 	const { snapshot } = usePlugins();
+	const report = useRenderFailureReport();
 	const registration = snapshot.codeBlocks.find(entry => entry.renderer.language === language);
 	const mount = useMemo<PluginMount>(() => (container, signal) => registration?.renderer.mount(container, { language, source, meta, incomplete, signal }),
 		[registration, language, source, meta, incomplete]);
 	if (!registration) return <>{fallback}</>;
-	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback} />;
+	// A fence still being written is not a failure of the finished block.
+	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback}
+		onFailure={report && !incomplete ? (error, messageId) => report({ kind: "code-block", language, source, error, ...(messageId ? { messageId } : {}) }) : undefined} />;
 }
 
 /** Preserve native text (and an honest image attachment note) when no details

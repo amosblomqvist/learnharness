@@ -26,6 +26,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import remarkBreaks from "remark-breaks";
@@ -38,6 +39,7 @@ import {
 import { mdComponents } from "@/components/md-blocks";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
 import { rehypeGluePunctuation } from "@/components/md-nobreak";
+import { sourceMessageIdOf, useRenderFailureReport } from "@/components/render-failure-report";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: LhViewMessage["role"];
@@ -394,7 +396,31 @@ export const MessageResponse = memo(
         ? transformMathDelimiters(children)
         : children;
 
+    // A formula KaTeX could not parse shows as its source in an error span.
+    // In a session's transcript (the only place a reporter is provided) the
+    // teaching assistant hears of it, once the message has finished writing.
+    const report = useRenderFailureReport();
+    const probe = useRef<HTMLSpanElement>(null);
+    const settled = !props.isAnimating;
+    useEffect(() => {
+      if (!report || !settled) return;
+      const scan = () => {
+        const root = probe.current?.previousElementSibling;
+        for (const node of root?.querySelectorAll(".katex-error") ?? []) {
+          const source = node.textContent ?? "";
+          const error = node.getAttribute("title") ?? "";
+          const messageId = sourceMessageIdOf(node);
+          if (source.trim() && error.trim()) report({ kind: "math", source, error, ...(messageId ? { messageId } : {}) });
+        }
+      };
+      scan();
+      // Streamdown may commit a block a moment after this effect.
+      const later = setTimeout(scan, 1000);
+      return () => clearTimeout(later);
+    }, [report, settled, content]);
+
     return (
+      <>
       <Streamdown
         className={cn(
           // Source Sans 3 + emphasis-color tokens on every markdown surface
@@ -410,6 +436,8 @@ export const MessageResponse = memo(
       >
         {content}
       </Streamdown>
+      {report && <span ref={probe} hidden data-render-failure-probe="" />}
+      </>
     );
   },
   (prevProps, nextProps) =>

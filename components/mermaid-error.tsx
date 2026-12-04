@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
+import { sourceMessageIdOf, useRenderFailureReport } from "@/components/render-failure-report";
 import { cn } from "@/lib/utils";
 import type { MermaidErrorComponentProps } from "streamdown";
 
@@ -16,8 +18,18 @@ export const MermaidError = ({
 	retry,
 	className,
 	displayOnly = false,
-}: MermaidErrorComponentProps & { className?: string; displayOnly?: boolean }) => (
+}: MermaidErrorComponentProps & { className?: string; displayOnly?: boolean }) => {
+	// The teaching assistant hears of a diagram the learner saw fail.
+	const report = useRenderFailureReport();
+	const root = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!report || displayOnly) return;
+		const messageId = sourceMessageIdOf(root.current);
+		report({ kind: "mermaid", source: chart, error: String(error), ...(messageId ? { messageId } : {}) });
+	}, [report, displayOnly, chart, error]);
+	return (
 	<div
+		ref={root}
 		className={cn(
 			"my-4 rounded-xl border border-destructive/40 bg-destructive/5 p-4",
 			className,
@@ -46,4 +58,5 @@ export const MermaidError = ({
 			Retry
 		</Button>}
 	</div>
-);
+	);
+};

@@ -85,6 +85,7 @@ export interface LhViewPart extends Record<string, unknown> {
     errorText?: string;
     result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
     data?: unknown;
+    recap?: boolean;
 }
 ```
 
@@ -107,6 +108,7 @@ export interface LhViewPart extends Record<string, unknown> {
 - [errorText](#lhviewpart-errortext)
 - [result](#lhviewpart-result)
 - [data](#lhviewpart-data)
+- [recap](#lhviewpart-recap)
 
 ### LhViewPart type
 
@@ -204,4 +206,14 @@ result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
 
 ```ts
 data?: unknown;
+```
+
+### LhViewPart recap
+
+A reasoning part folded from ordinary text after a delivered
+send_to_user (recapTextBlocks): its row always starts collapsed,
+whatever the Agent thinking setting says.
+
+```ts
+recap?: boolean;
 ```

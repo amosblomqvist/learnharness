@@ -23,7 +23,8 @@ declare const BACKGROUND_MODEL_ROLES: readonly [
     "auditor",
     "sideQuestion",
     "memoryManager",
-    "memoryWorker"
+    "memoryWorker",
+    "teachingAssistant"
 ];
 ```
 
@@ -66,6 +67,7 @@ export interface ModelSlot {
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
+    fastMode?: boolean;
 }
 ```
 
@@ -77,6 +79,7 @@ export interface ModelSlot {
 - [model.provider](#modelslot-modelprovider)
 - [model.id](#modelslot-modelid)
 - [thinkingLevel](#modelslot-thinkinglevel)
+- [fastMode](#modelslot-fastmode)
 
 ### ModelSlot cacheRetention
 
@@ -128,6 +131,15 @@ Optional thinking level used with this slot's configured model.
 
 ```ts
 thinkingLevel?: ThinkingLevel;
+```
+
+### ModelSlot fastMode
+
+Strong slot only: the new-session default for Claude Code fast mode
+(ChatSettings.fastMode). Ignored on the other slots.
+
+```ts
+fastMode?: boolean;
 ```
 
 ## ModelSlotName

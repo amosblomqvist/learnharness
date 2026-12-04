@@ -27,6 +27,7 @@
 
 import { abortMemoryUpdate, memoryUpdateSettled } from "../agent/subagents/memory-worker.ts";
 import { abortSessionTitle } from "../agent/subagents/session-title.ts";
+import { abortAssistantCheck } from "../agent/subagents/assistant-checker.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { projectIdOf } from "../core/contracts/projects.ts";
 import { deleteSourcesTraces, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -89,6 +90,7 @@ export async function moveChatToProject(chatId: string, raw: unknown): Promise<C
 
 	abortMemoryUpdate(chatId);
 	abortSessionTitle(chatId);
+	abortAssistantCheck(chatId);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const settled = await Promise.race([
 		memoryUpdateSettled(chatId).then(() => true),

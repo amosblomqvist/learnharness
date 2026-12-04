@@ -31,6 +31,8 @@ export * from "./render-settings.ts";
 export * from "./question-core.ts";
 export * from "./question-attachments.ts";
 export * from "./question-assist.ts";
+// The teaching assistant's check: render-failure reports, card placement, button texts.
+export * from "./assistant-check.ts";
 export * from "./answer-assist.ts";
 export * from "./practice-offer.ts";
 // The event bus (push architecture, 2026-10-02): vocabulary + emit/subscribe

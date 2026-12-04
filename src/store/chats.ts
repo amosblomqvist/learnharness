@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
-import type { ChatRecord, ChatSettings, ChatSummary, ChatTitleSource, ExtractionRunUsage, ImageSnapshot, MemorySnapshot, PlanTree, ProjectInstructionsSnapshot, QuestionAssistEntry, SideChatThread, TurnUsage } from "../core/contracts.ts";
+import type { AssistantCheck, ChatRecord, ChatSettings, ChatSummary, ChatTitleSource, ExtractionRunUsage, ImageSnapshot, MemorySnapshot, PlanTree, ProjectInstructionsSnapshot, QuestionAssistEntry, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import type { QuestionAttachmentRecords } from "../core/question-attachments.ts";
 import { CURRENT_CHAT_VERSION, projectIdOf } from "../core/contracts.ts";
 import { canonicalModelRef } from "../core/contracts/claude-code.ts";
@@ -100,7 +100,7 @@ function listChats(): ChatSummary[] {
 			.filter((f) => f.endsWith(".json"))
 			.map((f) => getChat(f.slice(0, -5)))
 			.filter((r): r is ChatRecord => r !== null)
-			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, questionAssists: _questionAssists, questionAttachments: _questionAttachments, memorySnapshot: _memorySnapshot, projectInstructions: _projectInstructions, ...summary }) => {
+			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, questionAssists: _questionAssists, questionAttachments: _questionAttachments, assistantChecks: _assistantChecks, memorySnapshot: _memorySnapshot, projectInstructions: _projectInstructions, ...summary }) => {
 				// Per-record isolation (Wave B): a record whose messages fail the
 				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
 				// zero-back-compat wipe makes these "corrupt") must not blank the
@@ -345,6 +345,17 @@ function updateQuestionAttachments(id: string, update: (records: QuestionAttachm
 	return next;
 }
 
+/** The teaching assistant's saved checks: the updateSideChats discipline. */
+function updateAssistantChecks(id: string, update: (checks: AssistantCheck[]) => AssistantCheck[]): AssistantCheck[] | null {
+	const record = getChat(id);
+	if (!record) return null;
+	const next = update(record.assistantChecks ?? []);
+	if (next.length > 0) record.assistantChecks = next;
+	else delete record.assistantChecks;
+	writeChat(record);
+	return next;
+}
+
 export const chatStore: ChatStore = {
 	createChat,
 	getChat,
@@ -363,5 +374,6 @@ export const chatStore: ChatStore = {
 	appendExtractionUsage,
 	updateSideChats,
 	updateQuestionAssists,
+	updateAssistantChecks,
 	updateQuestionAttachments,
 };

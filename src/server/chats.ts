@@ -1,5 +1,6 @@
 import { abortMemoryUpdate } from "../agent/subagents/memory-worker.ts";
 import { abortSessionTitle } from "../agent/subagents/session-title.ts";
+import { abortAssistantCheck } from "../agent/subagents/assistant-checker.ts";
 import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
@@ -186,6 +187,7 @@ function finishChatRecordDeletion(chatId: string): number {
 		questionAssist.stopAll(chatId); // nor has a running hint
 		abortMemoryUpdate(chatId); // nor has a memory update: spend stops, its later batches never run
 		abortSessionTitle(chatId); // nor a title call: it writes nothing
+		abortAssistantCheck(chatId); // nor a teaching-assistant check
 	}
 	return jobsRemoved;
 }

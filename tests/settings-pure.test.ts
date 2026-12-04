@@ -14,6 +14,7 @@ import {
 	composePromptSwitch,
 	composeSearchEngine,
 	composeSlotModel,
+	composeRoleModel,
 	composeTool,
 	composeWorkerRequestConcurrency,
 	composeQuizMechanics,
@@ -223,6 +224,25 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 			model: { provider: "openai", id: "gpt-5.2" },
 			thinkingLevel: "high",
 		});
+	});
+
+	it("composeRoleModel: the teaching assistant's own model is written to agent.models, the rest of the section untouched", () => {
+		const agent = { tools: { demo: false }, models: { researcher: { thinkingLevel: "high" as const } } };
+		const picked = composeRoleModel(agent, "teachingAssistant", "openrouter", "google/gemini-3-flash", "low");
+		assert.deepEqual(picked, {
+			tools: { demo: false },
+			models: { researcher: { thinkingLevel: "high" }, teachingAssistant: { model: { provider: "openrouter", id: "google/gemini-3-flash" }, thinkingLevel: "low" } },
+		});
+		assert.deepEqual(agent.models, { researcher: { thinkingLevel: "high" } }, "the input is not mutated");
+		// A thinking pick alone keeps the model; a thinking level with no model is a valid override too.
+		assert.deepEqual(composeRoleModel(picked, "teachingAssistant", "", "", "high").models!.teachingAssistant, { model: { provider: "openrouter", id: "google/gemini-3-flash" }, thinkingLevel: "high" });
+		assert.deepEqual(composeRoleModel(undefined, "teachingAssistant", "", "", "medium"), { models: { teachingAssistant: { thinkingLevel: "medium" } } });
+	});
+
+	it("composeRoleModel: empty+empty removes the override (the role follows Cheap again), and the last one removes the models map", () => {
+		const both = { models: { researcher: { thinkingLevel: "high" as const }, teachingAssistant: { model: { provider: "zai", id: "glm-4.7-flash" } } } };
+		assert.deepEqual(composeRoleModel(both, "teachingAssistant", "", "", ""), { models: { researcher: { thinkingLevel: "high" } } });
+		assert.deepEqual(composeRoleModel({ tools: { pdf: false }, models: { teachingAssistant: { thinkingLevel: "low" } } }, "teachingAssistant", "", "", ""), { tools: { pdf: false } });
 	});
 
 	it("composeSlotModel: per-field independence — clearing the model keeps the thinking pin", () => {

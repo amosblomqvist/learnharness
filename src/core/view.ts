@@ -67,7 +67,7 @@ export interface LhViewPart extends Record<string, unknown> {
 	data?: unknown;
 	/** A reasoning part folded from ordinary text after a delivered
 	 *  send_to_user (recapTextBlocks): its row always starts collapsed,
-	 *  whatever the Agent thinking setting says (owner, 2026-12-02). */
+	 *  whatever the Agent thinking setting says. */
 	recap?: boolean;
 }
 
@@ -566,6 +566,10 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			// Raw context entries do not split the teaching segment or render
 			// loud transcript pills. Its quiet speech-bubble reopens the saved
 			// conversation in the floating/docked companion.
+			return;
+		case "assistant-check":
+			// The teaching assistant's note to the teacher: model-facing only.
+			// The check's card (record.assistantChecks) shows what was found.
 			return;
 		case "problem-dismissed":
 			// UI-only (the ask-style dismissal): the synthesized conclude

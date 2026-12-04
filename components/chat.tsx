@@ -34,6 +34,10 @@ import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
+import { AssistantCheckCard, sendableFindings } from "@/components/artifacts/assistant-check-card";
+import { useAssistantChecks } from "@/components/use-assistant-checks";
+import { RenderFailureContext, createRenderFailureReporter } from "@/components/render-failure-report";
+import { ASSISTANT_REDO_NOW_TEXT, assistantCheckAnchors, assistantSendText, type AssistantCheckView } from "@/src/core";
 import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
@@ -392,6 +396,11 @@ export function Chat({
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
+	// The teaching assistant: its cards sit under the turn each one checked,
+	// and blocks that fail to render here are reported for its next check.
+	const assistantChecks = useAssistantChecks(chatId);
+	const checkPlaces = useMemo(() => assistantCheckAnchors(messages, assistantChecks.checks), [messages, assistantChecks.checks]);
+	const reportRenderFailure = useMemo(() => createRenderFailureReporter(chatId), [chatId]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());
@@ -1363,6 +1372,21 @@ export function Chat({
 	// With nothing open the words go as the composer's would (a steer while
 	// the teacher writes), under the composer's own gates.
 	const textSendBlocked = compacting ? "compacting session…" : reconciliation !== "ready" ? "syncing…" : submissionRunner.occupied ? "preparing…" : null;
+	// A teaching-assistant card sends as the learner would: an aside while a
+	// builtin question is open, else a plain message (a steer while the
+	// teacher writes). Other dock owners take no free text.
+	const checkSendBlocked: string | null = pluginOwnsDock ? "Answer the open question first."
+		: activeProblem ? "Finish the current problem first."
+		: pending ? askDisabledReason : textSendBlocked;
+	const sendFromCheck = (text: string, onAccepted?: () => void) => {
+		void (pendingRef.current ? askTeacher(text, onAccepted) : prepareText(text, onAccepted));
+	};
+	const renderChecks = (checks?: readonly AssistantCheckView[]) => checks?.map((check) => (
+		<AssistantCheckCard key={check.id} check={check} questionOpen={!!pending} blocked={checkSendBlocked}
+			onRedoNow={() => sendFromCheck(ASSISTANT_REDO_NOW_TEXT)}
+			onSend={() => sendFromCheck(assistantSendText(sendableFindings(check)), () => { void assistantChecks.markSent(check.id); })}
+			onDismiss={() => { void assistantChecks.dismiss(check.id); }} />
+	)) ?? null;
 	const askPopoverBlocked = askSelectionBlockedRef.current() ?? (pending ? askDisabledReason : textSendBlocked);
 	const sendNext = useCallback(() => {
 		if (!nextReady || submissionRunner.occupied) return;
@@ -1885,6 +1909,7 @@ export function Chat({
 				openSetup: () => setSetupOpen(true),
 			}}
 		>
+		<RenderFailureContext.Provider value={reportRenderFailure}>
 		<SessionMermaidContext.Provider
 			value={{
 				openMermaid: setMermaidFocus,
@@ -2230,6 +2255,7 @@ export function Chat({
 														);
 													case "step-start":
 														return <Fragment key={`step-${pi}`}>
+															{renderChecks(checkPlaces.get(m.id)?.get(pi))}
 															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
 															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
 														</Fragment>;
@@ -2273,6 +2299,7 @@ export function Chat({
 												}
 											})}
 										</MessageContent>
+										{m.role === "assistant" && renderChecks(checkPlaces.get(m.id)?.get(m.parts.length))}
 										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
 									</Message>
 									)}
@@ -2565,6 +2592,7 @@ export function Chat({
 		</QuestionAttachmentRecordsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>
+		</RenderFailureContext.Provider>
 		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
 		    persistent CTA, the refused-send interception, and the job cards'
 		    deep-link. Save keeps the draft in the composer — it never sends

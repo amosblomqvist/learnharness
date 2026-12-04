@@ -44,6 +44,7 @@ import { preparePluginProblemSubmission, requirePluginProblemTarget, type Proble
 import { providerKeyPresent } from "./keys.ts";
 import { connectionBackgroundAllowed } from "./role-engine.ts";
 import { triggerSessionTitle } from "./session-title.ts";
+import { restoreAssistantRepairs, triggerAssistantCheck } from "./assistant-check.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import { projectIdOf } from "../core/contracts/projects.ts";
@@ -887,6 +888,9 @@ export async function handleChatInput(
 		// run's first LLM call (the native replacement for continuation
 		// coalescing). Settlement still cannot beat the flow below: it needs
 		// a streamed response, which never happens inside the constructor.
+		// A teaching-assistant note that never reached the transcript (a
+		// restart, a refused wake) rejoins the queue and rides this run.
+		restoreAssistantRepairs(chatId);
 		registerLiveAgent(chatId, constructed, input.type !== "steers" && input.type !== "continue",
 			input.type === "steers" ? new Set(appends.map((message) => message.id)) : undefined);
 		// Debug recorder run marker (owner, 2026-10-04): correlates the
@@ -984,6 +988,9 @@ export async function handleChatInput(
 				// THE SESSION TITLE: once a turn that reached a model settles
 				// without an abort, the first message gives way to a model title.
 				triggerSessionTitle(chatId, { dispatched: !requestCycle || requestCycle.dispatched, aborted: isAborted });
+				// THE TEACHING ASSISTANT: the same settled turn is checked for
+				// output the learner saw broken, and for teaching that is wrong.
+				triggerAssistantCheck(chatId, { dispatched: !requestCycle || requestCycle.dispatched, aborted: isAborted, kind: record.kind, messages: stamped });
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
 				// persistTurn has landed the turn's messages, apply it against
