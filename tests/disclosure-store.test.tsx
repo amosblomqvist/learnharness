@@ -9,6 +9,7 @@ import { applyExpandByDefault, toggleAllDisclosures } from "../components/disclo
 import { ThinkingBlock } from "../components/thinking-block.tsx";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "../components/ai-elements/reasoning.tsx";
+import { TranscriptRowState } from "../components/transcript-row-state.tsx";
 
 (globalThis as Record<string, unknown>).React = React;
 const dom = parseHTML("<html><body></body></html>");
@@ -163,6 +164,39 @@ describe("keyboard toggles and setting changes", () => {
 			assert.deepEqual(open(), [true, true]);
 			await act(async () => view.host.querySelector<HTMLButtonElement>('[data-testid="r0"]')!.click());
 			assert.deepEqual(open(), [false, true]);
+		} finally {
+			await view.unmount();
+		}
+	});
+
+	it("a remounted virtual row retains its choice until a global disclosure change", async () => {
+		const cache = new Map<string, unknown>();
+		const card = (
+			<TranscriptRowState.Provider value={cache}>
+				<AnsweredCard answer={quizAnswer("Mercury orbits innermost.")} />
+			</TranscriptRowState.Provider>
+		);
+		const view = await mount({ why: false }, card);
+		const button = () => view.host.querySelector<HTMLButtonElement>('[data-testid="tucked-explanation"] > button')!;
+		const shown = () => button().textContent?.includes("Hide why");
+		try {
+			await keyboardToggle("why");
+			await act(async () => button().click());
+			await view.render(null);
+			await view.render(card);
+			assert.equal(shown(), false, "a local choice survives remount after a keyboard toggle");
+
+			await view.render(null);
+			await keyboardToggle("why");
+			await keyboardToggle("why");
+			await view.render(card);
+			assert.equal(shown(), true, "a shortcut while unmounted supersedes the local choice");
+
+			await act(async () => button().click());
+			await view.render(null);
+			await setExpandByDefault({ why: true });
+			await view.render(card);
+			assert.equal(shown(), true, "a changed setting supersedes the local choice");
 		} finally {
 			await view.unmount();
 		}
