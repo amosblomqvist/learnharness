@@ -26,6 +26,7 @@ import React from "react";
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
@@ -50,10 +51,10 @@ import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
 import { JobCard, PdfJobCard } from "../components/artifacts/job-card.tsx";
 import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
-import { demoInputSchema, jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
+import { jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { MAX_WRITES, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
-import { createJobRunner, demoModelOverride, visualModelOverride } from "../src/agent/subagents/runner.ts";
+import { createJobRunner, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { buildAbortSteer, buildSubagentSteer, isSubagentFailure, setSteerUiInverted, type SteerMessage } from "../src/core/contracts.ts";
 import type { JobRecord } from "../src/core/contracts.ts";
@@ -117,7 +118,6 @@ after(() => {
 		}
 	}
 	headlessOverride.current = undefined;
-	demoModelOverride.current = undefined;
 	visualModelOverride.current = undefined;
 });
 
@@ -867,9 +867,9 @@ async function drainRunning(chatId: string): Promise<string> {
 }
 
 
-describe("demo/visual job runners", () => {
-	it("runJob completes a demo: result on the job, steer via deliver, ack stays on the part", async () => {
-		const chat = chatStore.createChat("Test: demo runner");
+describe("job runners", () => {
+	it("a retired demo job recovered mid-run settles as a failure without running", async () => {
+		const chat = chatStore.createChat("Test: retired demo job");
 		createdChats.push(chat.id);
 		// Wave B: a NATIVE fixture (the record holds agent history) — the
 		// runner's transcript scan reads it through the projection.
@@ -901,41 +901,22 @@ describe("demo/visual job runners", () => {
 		const job = jobStore.createJob({ kind: "demo", chatId: chat.id, toolCallId: "call-d1" });
 		createdJobs.push(job.id);
 
-		// runJob has no headless injection point — the module override is the seam.
-		headlessOverride.current = fakeHeadless();
-		demoModelOverride.current = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: {} }] },
-			{ text: "Sweep the rate slider." },
-		]);
 		const { steers, runner } = testRunner();
-		try {
-			await runner.runJob(job.id);
-		} finally {
-			headlessOverride.current = undefined;
-			demoModelOverride.current = undefined;
-		}
+		await runner.runJob(job.id);
 
 		const done = jobStore.getJob(job.id)!;
-		assert.equal(done.status, "done");
-		assert.equal(done.activity, "finished", "the worker finishes independently of delivery");
-		const result = done.result as { title: string; html: string; tested: boolean; notes?: string };
-		assert.equal(result.title, "Compound interest");
-		assert.equal(result.html, GOOD_HTML);
-		assert.equal(result.tested, true);
-
-		// The steer carries the artifact for the renderer.
-		assert.equal(steers.length, 1, "exactly one steer");
-		const data = steers[0]!.details as { kind: string; result: unknown };
+		assert.equal(done.status, "error");
+		assert.match(done.error ?? "", /replaced by inline widgets/);
+		assert.equal(steers.length, 1, "exactly one steer — the waiting lesson learns the outcome");
+		const data = steers[0]!.details as { kind: string; result: { title: string; html: string } };
 		assert.equal(data.kind, "demo");
-		assert.deepEqual(data.result, result);
+		assert.equal(data.result.title, "Compound interest");
+		assert.equal(data.result.html, "");
 
-		// The tool part keeps the DISPATCH ACK forever — the result never
-		// rewrites it (the teacher gets the result once, via the steer).
+		// The old tool part still projects, so legacy chats keep rendering.
 		const saved = projectNative(chatStore.getChat(chat.id)!.messages);
 		const part = saved[1]!.parts.find((p) => p.type === "tool-demo");
 		assert.ok(part && part.type === "tool-demo", "demo tool part persisted");
-		assert.equal(typeof (part as { output?: unknown }).output, "string", "part output is the ack, not the result");
 	});
 
 	it("runJob still steers on visual failure and the job lands error", async () => {
@@ -988,25 +969,24 @@ describe("demo/visual job runners", () => {
 	});
 
 	it("dispatch through a teacher turn: the call acks mid-turn and the runner completes in the background", async () => {
-		const chat = chatStore.createChat("Test: demo spawn dispatch");
+		const chat = chatStore.createChat("Test: visual spawn dispatch");
 		createdChats.push(chat.id);
 		// BYOK turn gate (owner, 2026-09-22): the scripted chat needs a
 		// conversation model — the per-chat pin, exactly like the setup flow.
 		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 
-		// A teacher that calls demo on turn 1, then continues in the SAME turn.
+		const image = path.join(os.tmpdir(), `lh-dispatch-${chat.id}.png`);
+		fs.writeFileSync(image, createCanvas(8, 8).toBuffer("image/png"));
+
+		// A teacher that calls visual on turn 1, then continues in the SAME turn.
 		const teacher = scriptedModel([
-			{ toolCalls: [{ toolCallId: "call-d2", toolName: "demo", input: DEMO_INPUT }] },
+			{ toolCalls: [{ toolCallId: "call-d2", toolName: "visual", input: { brief: "Circle it.", image } }] },
 			{ text: "Here it is." },
 		]);
 
 		// The overrides must be live BEFORE the request — dispatch fires the
 		// runner mid-stream, inside the tool execute.
-		demoModelOverride.current = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: {} }] },
-			{ text: "Sweep it." },
-		]);
+		visualModelOverride.current = scriptedModel([{ text: "cannot" }]);
 		headlessOverride.current = fakeHeadless();
 		const { steers, runner } = testRunner();
 
@@ -1042,17 +1022,17 @@ describe("demo/visual job runners", () => {
 
 			const job = jobStore.findJobByToolCallId(chat.id, "call-d2");
 			assert.ok(job, "dispatch created a job at tool-execute time");
-			assert.equal(job!.kind, "demo");
+			assert.equal(job!.kind, "visual");
 			createdJobs.push(job!.id);
 
 			// The background runner (fire-and-forget) completes with the overrides.
-			await waitFor(() => jobStore.getJob(job!.id)!.status !== "running", 8000, "demo job completion");
+			await waitFor(() => jobStore.getJob(job!.id)!.status !== "running", 8000, "visual job completion");
 			const done = jobStore.getJob(job!.id)!;
-			assert.equal(done.status, "done");
+			assert.equal(done.status, "error", "the scripted maker never drew; the loop still completed");
 
 			const saved = projectNative(chatStore.getChat(chat.id)!.messages);
-			const part = saved[1]!.parts.find((p) => p.type === "tool-demo");
-			assert.ok(part && part.type === "tool-demo", "demo tool part persisted");
+			const part = saved[1]!.parts.find((p) => p.type === "tool-visual");
+			assert.ok(part && part.type === "tool-visual", "visual tool part persisted");
 			assert.equal(part.state, "output-available", "the part resolved with the ack at dispatch time");
 			assert.match(String((part as { output?: unknown }).output), /fire-and-forget/);
 
@@ -1062,8 +1042,9 @@ describe("demo/visual job runners", () => {
 			// Idempotency: dispatch dedupes by toolCallId — no second job.
 			assert.equal(jobStore.listJobs(chat.id).length, 1, "no duplicate job for the same tool part");
 		} finally {
-			demoModelOverride.current = undefined;
+			visualModelOverride.current = undefined;
 			headlessOverride.current = undefined;
+			fs.rmSync(image, { force: true });
 		}
 	});
 });
@@ -1071,17 +1052,16 @@ describe("demo/visual job runners", () => {
 // ─── 6. registry wiring ──────────────────────────────────────────────────────
 
 describe("tool + renderer registry wiring", () => {
-	it("demo and visual are SERVER-EXECUTED dispatch tools with the contract schemas", () => {
+	it("the job tools are SERVER-EXECUTED dispatch tools with the contract schemas; demo is gone", () => {
 		const { runner } = testRunner();
 		const tools = jobTools({ chatId: "chat_registry", jobStore, spawn: (job) => void runner.runJob(job.id) });
-		assert.deepEqual(Object.keys(tools).sort(), ["demo", "pdf", "research", "visual"]);
-		for (const name of ["demo", "visual", "research", "pdf"] as const) {
+		assert.deepEqual(Object.keys(tools).sort(), ["pdf", "research", "visual"]);
+		for (const name of ["visual", "research", "pdf"] as const) {
 			assert.equal(typeof (tools[name] as { execute?: unknown }).execute, "function", `${name} executes server-side — fire-and-forget ack per THE ASYNC PROTOCOL`);
 		}
-		assert.equal(Value.Check(demoInputSchema, { title: "T", brief: "b" }), true);
-		assert.equal(Value.Check(demoInputSchema, { brief: "b" }), false, "demo requires a title");
-		assert.equal(Value.Check(visualInputSchema, { brief: "b" }), true);
-		assert.equal(Value.Check(visualInputSchema, {}), false, "visual requires a brief");
+		assert.equal(Value.Check(visualInputSchema, { brief: "b", image: "a.png" }), true);
+		assert.equal(Value.Check(visualInputSchema, { brief: "b" }), false, "visual only annotates: image is required");
+		assert.equal(Value.Check(visualInputSchema, { image: "a.png" }), false, "visual requires a brief");
 		assert.equal(Value.Check(pdfInputSchema, { path: "/tmp/doc.pdf", question: "q" }), true);
 		assert.equal(Value.Check(pdfInputSchema, { question: "q" }), false, "pdf requires a path");
 		assert.equal(Value.Check(pdfInputSchema, { path: "/tmp/doc.pdf" }), false, "pdf requires a question");

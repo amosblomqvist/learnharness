@@ -61,7 +61,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
-	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
+	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "demo" /* retired; old transcripts still render it */, "probe_done", "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
@@ -370,7 +370,7 @@ export function createProberAgent(ctx: ProberToolContext, opts: AgentBuildOption
  * The TEACHER (agent B): enters at planning (the probe is already
  * concluded — its assessment is in the transcript), owns plan_init and the
  * full toolset (teach questions with validated nodeId, the map, research,
- * demos).
+ * visual).
  */
 export function createTeacherAgent(
 	// Optional so tests can construct a bare mock-driven agent (no storage

@@ -31,7 +31,7 @@
  * grays whole-row (a choice without a key would only BLOCK another
  * engine's auto-activation).
  *
- * Tools — the owner's final list (2026-09-19): research, demo, visual, pdf.
+ * Tools — the owner's final list (2026-09-19): research, visual, pdf.
  * Absent key = enabled in the schema; the UI writes explicit booleans for
  * all four (simpler to reason about, sanitize-equivalent).
  *
@@ -97,7 +97,7 @@ const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 
 /** The owner's final toggleable-tool list (confirm with the user before
  *  changing — the Teacher stream settled this 2026-09-19). */
-export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
+export const TOGGLE_TOOLS = ["research", "visual", "pdf"] as const;
 
 const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | "failed", string> = {
 	pending: "Refreshing…",

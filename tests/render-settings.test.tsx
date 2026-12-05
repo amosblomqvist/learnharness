@@ -273,7 +273,7 @@ describe("AgentSection (thin SSR)", () => {
 	});
 
 	it("renders the owner's FINAL tool list — research, demo, visual, pdf", () => {
-		assert.deepEqual([...TOGGLE_TOOLS], ["research", "demo", "visual", "pdf"]);
+		assert.deepEqual([...TOGGLE_TOOLS], ["research", "visual", "pdf"]);
 		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
 		for (const id of TOGGLE_TOOLS) assert.ok(html.includes(`data-testid="tool-row-${id}"`), id);
 	});
@@ -288,7 +288,7 @@ describe("AgentSection (thin SSR)", () => {
 	it("an overridden SLOT shows its model in the trigger, tools carry the delta", () => {
 		const html = renderToStaticMarkup(
 			<AgentSection
-				agent={{ tools: { demo: false } }}
+				agent={{ tools: { research: false } }}
 				models={{ strong: { model: { provider: "zai", id: "glm-4.7-flash" } } }}
 				onSectionChange={() => true}
 				onModelsChange={() => {}}
@@ -297,7 +297,7 @@ describe("AgentSection (thin SSR)", () => {
 		// The trigger shows the stored id even with no catalog loaded (a
 		// trigger reading "Default" over a live override would lie).
 		assert.ok(html.includes("glm-4.7-flash"), "the override id is visible (prettyModel form, no auto-caps)");
-		assert.ok(tagOf(html, "toggle-tool-demo").includes('aria-checked="false"'), "demo off");
+		assert.ok(tagOf(html, "toggle-tool-research").includes('aria-checked="false"'), "research off");
 		assert.ok(tagOf(html, "toggle-tool-visual").includes('aria-checked="true"'), "visual still on");
 	});
 

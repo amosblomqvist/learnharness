@@ -14,6 +14,8 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-job-delivery-"));
 process.env.LH_DATA_DIR = path.join(directory, "data");
 process.env.LH_AUTH_FILE = path.join(directory, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
+// A 1×1 PNG: `visual` checks its learner image at dispatch.
+fs.writeFileSync(path.join(directory, "figure.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
 const { stores } = await import("../src/server/stores.ts");
 const { jobTools } = await import("../src/agent/tools/jobs.ts");
 const { createJobRunner, researchModelOverride } = await import("../src/agent/subagents/runner.ts");
@@ -74,8 +76,7 @@ after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
 for (const [kind, input] of Object.entries({
 	research: { question: "Saved research question", context: "Saved context" },
-	demo: { title: "Fixture", brief: "Saved demo brief" },
-	visual: { brief: "Saved figure brief" },
+	visual: { brief: "Saved figure brief", image: path.join(directory, "figure.png") },
 	pdf: { path: "fixture.pdf", question: "Saved PDF question" },
 })) test(`${kind}: dispatch saves input before spawn and does not overwrite it on repeated dispatch`, async () => {
 	const owner = chat();

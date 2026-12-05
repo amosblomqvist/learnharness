@@ -275,9 +275,14 @@ describe("sanitizeUserSettings", () => {
 	});
 
 	it("partial maps: booleans survive, non-boolean entries drop individually", () => {
-		const out = sanitizeUserSettings({ agent: { tools: { quiz: false, demo: true, visual: "x" } } });
+		const out = sanitizeUserSettings({ agent: { tools: { quiz: false, research: true, visual: "x" } } });
 		assert.ok(out);
-		assert.deepEqual(out.agent?.tools, { quiz: false, demo: true });
+		assert.deepEqual(out.agent?.tools, { quiz: false, research: true });
+	});
+
+	it("the retired demo toggle is dropped, so the UI never sends it back", () => {
+		const out = sanitizeUserSettings({ version: 1, agent: { tools: { demo: false, visual: false } } });
+		assert.deepEqual(out?.agent?.tools, { visual: false });
 	});
 
 	it("a saved demoBuilder override moves to widgetBuilder, never over an existing one", () => {

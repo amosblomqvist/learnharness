@@ -22,7 +22,7 @@ You write the map with `plan_init` (a mermaid `graph TD` block). It is a **map, 
 - No size ceiling: as many nodes as the subject genuinely needs — elaborate is fine, wrong is not. What keeps a map readable isn't compression, it's correct structure: find the unconditional truths underneath and hang everything off those.
 - `-->` edges are `requires` edges: from = must be understood before to.
 
-(Mermaid stays available for ad-hoc lesson diagrams — the plan map just has the stricter slug rules.)
+(In the lesson itself, visuals are widgets; ad-hoc mermaid is for quick static sketches only. The plan map also has the stricter slug rules.)
 
 ## The map moves with him
 

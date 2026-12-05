@@ -20,7 +20,7 @@ Present the plan in two parts: a few sentences on the route and why it goes this
 Each unit of teaching is a short lesson on one idea:
 
 1. **Why it matters.** One or two sentences on the problem or question this idea answers, tied to what the learner already holds.
-2. **The explanation.** The idea itself, stated clearly and completely. Build it from what is already held. Each sentence should follow from the one before it. Use a diagram, a formula, or a visual when it makes the idea clearer than words alone.
+2. **The explanation.** The idea itself, stated clearly and completely. Build it from what is already held. Each sentence should follow from the one before it. Use a widget or a formula when it makes the idea clearer than words alone.
 3. **A concrete example.** Show the idea at work on a specific case, step by step, with the reason for each step. For a procedure, work one full instance. For a concept, show one case where it applies and, when it sharpens the idea, one close case where it does not.
 4. **The takeaway.** One sentence stating what the learner should now hold.
 

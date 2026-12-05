@@ -978,7 +978,11 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		if (Object.keys(models).length) out.models = models;
 	}
 	const tools = sanitizeBooleanMap(raw.tools);
-	if (tools) out.tools = tools;
+	if (tools) {
+		// `demo` was retired; a saved toggle would fail the strict write side.
+		delete tools.demo;
+		out.tools = tools;
+	}
 	const prompts = sanitizeBooleanMap(raw.prompts);
 	if (prompts) out.prompts = prompts;
 	// Search preference: lenient read side (an unknown engine id drops;
