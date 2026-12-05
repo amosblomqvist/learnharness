@@ -116,6 +116,16 @@ export const ENGINE_START_TIMEOUT_MS = 20_000;
  *  a real local flush short, discarding the tail with no error shown. */
 export const ENGINE_FINISH_TIMEOUT_MS = 60_000;
 
+/** Normalises one capture frame to the raw bytes the transport contract
+ *  promises. The worklet posts an Int16Array (it transfers its buffer, so the
+ *  value arrives as a view); `push(frame: ArrayBuffer)` says bytes, and a
+ *  consumer reading `new Uint8Array(frame)` would otherwise copy the samples
+ *  element-wise — 2048 bytes of low bytes instead of 4096 bytes of audio. */
+function toEngineFrame(frame: ArrayBuffer | Int16Array): ArrayBuffer {
+	if (frame instanceof ArrayBuffer) return frame;
+	return frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength) as ArrayBuffer;
+}
+
 /** The three methods the transport calls on a session. A plugin is JavaScript
  *  loaded at runtime: the declared type is not evidence, and a missing method
  *  would otherwise throw per frame while the UI reports "recording". */
@@ -801,11 +811,19 @@ export function useDictation({ append, destination = "primary", disabled = false
 			sendRef.current = queueSink;
 			worklet.port.onmessage = (e) => {
 				if (gen !== genRef.current) return;
-				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer };
+				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer | Int16Array };
 				if (msg.type === "level") {
 					levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
 				} else if (msg.type === "audio") {
-					sendRef.current(msg.buffer!);
+					// The worklet posts an Int16Array and transfers its buffer, so the
+					// received value is a view, not an ArrayBuffer. The transport
+					// contract is raw linear16 bytes, and a view handed to a consumer
+					// that builds `new Uint8Array(frame)` is copied element-wise,
+					// keeping only each sample's low byte: the audio keeps a plausible
+					// RMS but loses its signal. Deepgram never noticed because
+					// WebSocket.send writes a typed array's bytes verbatim; a plugin
+					// engine sees the difference.
+					sendRef.current(toEngineFrame(msg.buffer!));
 				}
 			};
 			const source = ctx.createMediaStreamSource(stream);

@@ -15,13 +15,27 @@ class AudioGraph {
 	audioWorklet = { addModule: async () => {} };
 	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
 }
-class Worklet { port = {}; connect() {} disconnect() {} }
+class Worklet {
+	port: { onmessage?: ((event: { data: unknown }) => void) } = {};
+	connect() {}
+	disconnect() {}
+	constructor() { lastWorklet = this; }
+	/** Plays the capture worklet's side: it posts an Int16Array and transfers
+	 *  its buffer, which is what the real processor does. */
+	post(frame: Int16Array) {
+		this.port.onmessage?.({ data: { type: "audio", buffer: frame } });
+	}
+}
+/** The capture worklet the hook just built, so a test can drive it. */
+let lastWorklet: Worklet | undefined;
 
 /** A local engine stand-in: records every frame, and exposes the callbacks the
  *  host wired so a test can play the engine's side of the conversation. */
 function engineFixture() {
 	const state = {
 		frames: [] as number[],
+		byteLengths: [] as number[],
+		wireBytes: [] as number[],
 		finishes: 0, cancels: 0, pushes: 0,
 		transcript: undefined as ((text: string) => void) | undefined,
 		failure: undefined as ((error: Error) => void) | undefined,
@@ -31,7 +45,16 @@ function engineFixture() {
 		ready: undefined as (() => Promise<Response>) | undefined,
 	};
 	const session: PluginDictationSession = {
-		push(frame) { state.pushes++; state.frames.push(new Uint8Array(frame)[0]!); },
+		push(frame) {
+			state.pushes++;
+			state.byteLengths.push(frame.byteLength);
+			// What the engine does with the frame: `new Uint8Array(frame)` builds a
+			// byte view. Given an ArrayBuffer that is every byte; given a typed
+			// array it is one element per sample, which silently halves the payload
+			// and keeps only the low byte of each sample.
+			state.wireBytes.push(new Uint8Array(frame).length);
+			state.frames.push(new Uint8Array(frame)[0]!);
+		},
 		async finish() { state.finishes++; },
 		cancel() { state.cancels++; },
 	};
@@ -113,6 +136,30 @@ async function fixture(record: UserSettings, engine: PluginDictationEngine) {
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
 
 const LOCAL = { version: 1, dictation: { language: "pl", engine: "local-test" } } as UserSettings;
+
+test("a worklet frame reaches the engine as the full linear16 payload", async () => {
+	// The capture worklet posts an Int16Array and transfers its buffer, so the
+	// host receives a view named "buffer". Handing that view straight to a
+	// consumer that reads `new Uint8Array(frame)` copies it element-wise and
+	// keeps only each sample's low byte: 2048 bytes of noise instead of 4096
+	// bytes of audio. The transcript then comes back empty with no error, which
+	// is exactly the shape of the bug this test pins down.
+	const f = engineFixture();
+	const run = await fixture(LOCAL, f.engine);
+	await act(async () => { run.dictation.toggle(); });
+	const worklet = (globalThis as unknown as { AudioWorkletNode: new () => Worklet }).AudioWorkletNode;
+	assert.equal(f.state.pushes, 0, "nothing is pushed before the worklet speaks");
+
+	const samples = Int16Array.from([1, -2, 300, -400, 5000, -6000, 30000, -30000]);
+	const node = lastWorklet!;
+	assert.ok(node, "the host created a capture worklet");
+	await act(async () => { node.post(samples); });
+	assert.equal(f.state.pushes, 1);
+	// The engine reads the frame as bytes. A view would make this one element
+	// per sample (8) instead of every byte (16), which is the bug.
+	assert.deepEqual(f.state.wireBytes, [samples.byteLength], "the engine must receive every byte the worklet produced");
+	assert.equal(f.state.frames[0], samples[0]! & 0xff, "the first byte is the sample's low byte, in order");
+});
 
 test("a plugin engine records through the host and commits its transcript once", async () => {
 	const f = engineFixture();
