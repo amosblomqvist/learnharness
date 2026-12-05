@@ -29,6 +29,13 @@ Making a video runs these steps, each shown with its time: script, narration, an
 rendering, joining audio and video, and captions. You can stop and try again from the progress screen. Most of the
 time goes to the model writing the script and the animation code.
 
+**Write scenes in parallel** (Settings → Models → Videos; new, off by default) makes the animation code step of a full
+video faster. Normally one model call writes every scene in turn. With it on, one call first writes the code every scene
+shares (colours, and helpers for anything that appears in more than one scene) and a plan for how the scenes fit
+together; then each scene is written by its own call, up to 6 at once, and checked on its own; then the scenes are
+joined into one file, which gets the usual layout check, screenshot reviews and fixes. A scene that fails or takes more
+than 20 minutes is tried once more on its own, and Stop stops every call. Shorts are always written in one call.
+
 When it's ready, the video page plays it with chapters, a transcript that follows along, and downloads (MP4 with
 burned-in captions, the `.srt`, and for full videos a copy without captions). From a full video you can make a short,
 or practice what it covers.

@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 
 export const SETTINGS_SAVED_EVENT = "lh:settings-saved";
 
-export type SettingsSection = "general" | "keys" | "agent" | "models" | "appearance" | "graph" | "compaction" | "dictation" | "claudeCode";
+export type SettingsSection = "general" | "keys" | "agent" | "models" | "appearance" | "graph" | "compaction" | "dictation" | "claudeCode" | "videos";
 
 /** Call after the PUT resolves ok, never before: a failed write notifies nothing. */
 export function notifySettingsSaved(section: SettingsSection): void {

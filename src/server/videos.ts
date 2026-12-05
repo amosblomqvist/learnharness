@@ -12,7 +12,7 @@ import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { keepEdits, writeScript } from "../agent/video/writer.ts";
 import { clarityFeedback, reviewClarity } from "../agent/video/clarity.ts";
-import { FatalToolError, LayoutCapError, codeScenes, sceneHeader, type CoderTools } from "../agent/video/coder.ts";
+import { FatalToolError, LayoutCapError, codeScenes, codeScenesInParallel, sceneHeader, type CoderTools, type SceneCoderTools } from "../agent/video/coder.ts";
 import { reviewScreenshots } from "../agent/video/reviewer.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
 import { assertPlainTree, claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, plainFileInside, projectPaths, readPlainFile, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
@@ -35,6 +35,9 @@ export const PROGRESS = {
 	queued: "Waiting for another video to finish",
 	narration: "Generating narration",
 	code: "Writing animation code",
+	codeShared: "Writing the code all scenes share",
+	codeScenes: (done: number, n: number) => `Writing animation code: ${done} of ${n} scenes done`,
+	codeJoined: "Checking the joined scenes",
 	layout: (n: number) => `Checking layout (round ${n} of 6)`,
 	render: (done: number, n: number) => `Rendering scenes: ${done} of ${n} done`,
 	join: "Joining audio and video",
@@ -341,12 +344,21 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				durations ??= readDurations(paths);
 				begin(id, "code", PROGRESS.code);
 				writeLegend(paths, read(id)!.script);
+				const coding = read(id)!;
+				const o = {
+					record: coding, paths, durations, tools: makeCoderTools(coding, paths, ctx), toolsRoot: toolsRoot(),
+					engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
+					onRound: (n: number) => { current = "layout"; update(id, (r) => ({ ...r, step: "layout", progress: PROGRESS.layout(n + 1 > 6 ? 6 : n + 1), layoutRounds: n })); },
+				};
+				const scenes = coding.script!.scenes.length;
+				const parallel = coding.kind === "full" && scenes > 1 && stores.settingsStore.readSettings()?.videos?.parallelScenes === true;
 				try {
-					await codeScenes({
-						record: read(id)!, paths, durations, tools: makeCoderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(),
-						engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
-						onRound: (n) => { current = "layout"; update(id, (r) => ({ ...r, step: "layout", progress: PROGRESS.layout(n + 1 > 6 ? 6 : n + 1), layoutRounds: n })); },
-					});
+					await (parallel
+						? codeScenesInParallel({
+							...o, parts: sceneCoderTools(coding, paths, ctx),
+							onStage: (s) => update(id, (r) => ({ ...r, progress: s === "shared" ? PROGRESS.codeShared : s === "joined" ? PROGRESS.codeJoined : PROGRESS.codeScenes(s, scenes) })),
+						})
+						: codeScenes(o));
 				} catch (e) {
 					if (e instanceof LayoutCapError) current = "layout";
 					throw e;
@@ -530,10 +542,12 @@ export function beatFrames(review: string, script: Pick<VideoScript, "scenes">, 
 	return out;
 }
 
-function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools {
+// `part`: one scene's own file in parallel coding, checked alone in its own Manim folder.
+function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx, part?: { name: string; signal: AbortSignal }): CoderTools {
+	const codeFile = part ? path.join(paths.src, "parts", `${part.name}.py`) : paths.sceneFile;
 	const sandbox = async (args: string[], timeoutMs: number) => {
 		fs.mkdirSync(paths.intermediate, { recursive: true });
-		const r = await runSandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs, signal: ctx.signal, onChild: ctx.onChild, ...ownSandbox() });
+		const r = await runSandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs, signal: part?.signal ?? ctx.signal, onChild: ctx.onChild, ...ownSandbox() });
 		// A refusal is the profile's problem, not the scene's: stop with the path instead of burning layout rounds.
 		if (r.denied.length) throw new FatalToolError(`the sandbox blocked ${r.denied[0]}`);
 		return r;
@@ -559,8 +573,8 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 		return out;
 	};
 	return {
-		writeSceneFile: async (code) => writeFresh(paths.sceneFile, code),
-		readSceneFile: async () => (fs.existsSync(paths.sceneFile) ? fs.readFileSync(paths.sceneFile, "utf8") : null),
+		writeSceneFile: async (code) => writeFresh(codeFile, code),
+		readSceneFile: async () => (fs.existsSync(codeFile) ? fs.readFileSync(codeFile, "utf8") : null),
 		listAssets: async () => {
 			const out: string[] = [];
 			const walk = (dir: string) => {
@@ -581,13 +595,13 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 			if (!pdf) throw new Error(`No source PDF named ${file}.`);
 			const [png] = await getHeadless().renderPdfPages(pdf, [page], { dpi: 288, crop: clip });
 			if (!png) throw new Error(`Couldn't render page ${page}.`);
-			const out = path.join(paths.assets, `fig${++figure}.png`);
+			const out = path.join(paths.assets, `${part ? `${part.name}_` : ""}fig${++figure}.png`);
 			writeFresh(out, png.png);
 			return rel(out);
 		},
 		validate: async () => {
-			refreshSceneHeader(paths, record.kind);
-			const r = await sandbox([videoPython(), validator, paths.sceneFile], 10 * 60_000);
+			if (!part) refreshSceneHeader(paths, record.kind);
+			const r = await sandbox([videoPython(), validator, codeFile, ...(part ? ["--media-dir", path.join("media", "parts", part.name)] : [])], 10 * 60_000);
 			const total = /TOTAL:\s*(\d+)\s+issues/.exec(r.stdout);
 			if (total) return { issues: Number(total[1]), report: r.stdout };
 			return { issues: 1, report: `The scene file didn't load:\n${r.stderr.slice(-4000)}` };
@@ -608,12 +622,16 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 			if (!vision || !vision.model.input.includes("image")) return `${frames.length} screenshots captured; no Vision model that reads images is set, so nobody reviewed them.`;
 			return reviewScreenshots(frames, { engine: vision, kind: record.kind, legend: record.script?.legend, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
 		},
-		loadCheck: async () => {
+		loadCheck: async (code) => {
 			const header = sceneHeader({ toolsRoot: toolsRoot(), durations: paths.durations, kind: record.kind });
-			const r = await sandbox([videoPython(), "-c", header], 2 * 60_000);
+			// Code runs from a file, so its traceback shows the failing lines.
+			const shared = path.join(paths.src, "parts", "shared.py");
+			if (code) writeFresh(shared, `${header}${code}`);
+			const r = await sandbox([videoPython(), ...(code ? [shared] : ["-c", header])], 2 * 60_000);
 			if (r.code === 0) return null;
-			if (r.timedOut) return "loading the scene header timed out";
-			return r.stderr.trim().split("\n").at(-1) || `python exited with code ${r.code}`;
+			if (r.timedOut) return code ? "it ran past 2 minutes" : "loading the scene header timed out";
+			const lines = r.stderr.trim().split("\n");
+			return (code ? lines.slice(-15).join("\n") : lines.at(-1)) || `python exited with code ${r.code}`;
 		},
 		renderCheck: async (scene) => {
 			try {
@@ -624,6 +642,29 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 				if (/the sandbox blocked/.test(message)) throw new FatalToolError(message);
 				return { ok: false, error: message };
 			}
+		},
+	};
+}
+
+// Parallel coding: each scene's file and Manim folder stay apart until the join, which keeps the LaTeX they compiled.
+function sceneCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): SceneCoderTools {
+	const parts = path.join(paths.src, "parts");
+	const media = path.join(paths.intermediate, "media");
+	fs.rmSync(parts, { recursive: true, force: true });
+	fs.rmSync(path.join(media, "parts"), { recursive: true, force: true });
+	return {
+		scene: (name, signal) => makeCoderTools(record, paths, ctx, { name, signal }),
+		join: async (code) => {
+			writeFresh(paths.sceneFile, code);
+			assertPlainTree(paths.intermediate);
+			let names: string[] = [];
+			try { names = fs.readdirSync(path.join(media, "parts")); } catch { /* none */ }
+			for (const name of names) for (const cache of ["Tex", "texts"]) {
+				const from = path.join(media, "parts", name, cache);
+				if (fs.existsSync(from)) fs.cpSync(from, path.join(media, cache), { recursive: true, force: false, mode: fs.constants.COPYFILE_FICLONE });
+			}
+			fs.rmSync(path.join(media, "parts"), { recursive: true, force: true });
+			fs.rmSync(parts, { recursive: true, force: true });
 		},
 	};
 }

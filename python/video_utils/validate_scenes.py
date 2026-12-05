@@ -252,7 +252,7 @@ CONTAINER_TYPES = (Circle, Rectangle, RoundedRectangle, Square, Ellipse)
 
 
 def check_snapshot(snap_label, mobs, fb, add):
-    """The layout checks on one moment: [OOB], [TEXT-OVERFLOW], [OVERLAP] and [LINE-CROSS].
+    """The layout checks on one moment: [OOB], [TEXT-OVERFLOW], [OVERLAP], [FILLED-CURVE] and [LINE-CROSS].
     They run while the moment is on screen, on the live mobjects (nothing moves meanwhile), so
     nothing is copied; each bounding box is computed once."""
     boxes = {}
@@ -330,6 +330,15 @@ def check_snapshot(snap_label, mobs, fb, add):
             body = (f"{mob_label(m1)} ({_zone(m1, fb)}) <-> {mob_label(m2)} ({_zone(m2, fb)}); "
                     f"move {mob_label(mover)} {way} {dist:.2f}")
             add(f"[OVERLAP {pct:.0%}] {snap_label}: {body}", ("OVERLAP", body))
+
+    # set_opacity() sets the fill too: an open curve then shows as a solid shape closed back to its start.
+    for mob in mobs:
+        for sub in mob.get_family():
+            if isinstance(sub, ParametricFunction) and sub.get_fill_opacity() > 0.01 and len(sub.points) > 1 \
+                    and not np.allclose(sub.points[0], sub.points[-1], atol=1e-3):
+                body = (f"{mob_label(sub)} ({_zone(sub, fb)}) is filled, so it shows as a solid shape; "
+                        f"fade a curve with set_stroke(opacity=...), not set_opacity()")
+                add(f"[FILLED-CURVE] {snap_label}: {body}", ("FILLED", body))
 
     # Samples points along the path: a diagonal line's bounding box would flag
     # every nearby label.
@@ -563,11 +572,12 @@ def validate_scene_class(scene_cls, verbose=False):
     ovl_n = sum(1 for i in issues if "[OVERLAP" in i)
     overflow_n = sum(1 for i in issues if "[TEXT-OVERFLOW" in i)
     linecross_n = sum(1 for i in issues if "[LINE-CROSS" in i)
+    filled_n = sum(1 for i in issues if "[FILLED-CURVE]" in i)
     sync_n = sum(1 for i in issues if "[SYNC-" in i)
     clear_n = sum(1 for i in issues if "[CLEAR]" in i)
     if issues:
         print(f"\n{name}: {oob_n} OOB, {ovl_n} overlaps, {overflow_n} overflows, {linecross_n} line-crosses, "
-              f"{sync_n} sync, {clear_n} clears, {crashes} crashes:")
+              f"{filled_n} filled curves, {sync_n} sync, {clear_n} clears, {crashes} crashes:")
         for i in issues:
             print(f"    {i}")
     else:
@@ -755,10 +765,14 @@ if __name__ == "__main__":
                     help="Render at 480p15 and generate contact sheet PNGs")
     ap.add_argument("--screenshots", action="store_true",
                     help="Capture segment-end screenshots (<1s/scene, no video render)")
+    ap.add_argument("--media-dir", help="Manim's folder for this run: scenes checked at once each need their own "
+                    "(Manim's LaTeX cache isn't safe for two at once)")
     args = ap.parse_args()
     # Manim's INFO logging and progress bars would bury what the scene coder reads (the report, or the error).
     config.verbosity = "WARNING"
     config.progress_bar = "none"
+    if args.media_dir:
+        config.media_dir = args.media_dir
 
     if args.screenshots:
         print("=== Screenshot Mode: capturing segment-end frames ===")

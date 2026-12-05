@@ -111,6 +111,7 @@ class Scene2_Slope(BeatMovingScene):
 
 - `LEGEND` maps each named symbol or concept to its colour for the whole video. Every time that thing appears, in the picture, in a formula or in a label, it has its legend colour. Never use a legend colour for anything else.
 - Everything not in the legend is white for main content, or grey: `GREY_B` for axes and secondary labels, `GREY_C` for grids and guides (thin, `stroke_width=1`, opacity ~0.4).
+- To dim or bring back a curve or graph, use `set_stroke(opacity=...)`: `set_opacity()` also sets its fill, so the open curve shows as a solid shape. It's fine on text and groups without curves.
 - **`YELLOW` means "look here"**: highlight boxes, the moving point of attention, the final answer's box. It is never a concept's colour.
 - No other colours: no hex codes, no gold or accent colours, no gradients without meaning.
 - Colour formulas by part. Build `MathTex` from separate strings, one per term (`MathTex("f", "(", "x", ")", "=", "x^2")`), then `eq[0].set_color(LEGEND["f"])`. Use `tex_to_color_map` only for unique multi-character strings, because `"x"` also matches inside `\max`.

@@ -14,6 +14,7 @@ import type {
 	DictationSettings,
 	GraphSettings,
 	ModelsSettings,
+	VideosSettings,
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
@@ -281,6 +282,14 @@ export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphS
 	return { ok: true, settings };
 }
 
+export function parseVideosSettingsBody(body: unknown): SettingsBodyResult<VideosSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	if (raw.parallelScenes === undefined) return { ok: true, settings: {} };
+	if (typeof raw.parallelScenes !== "boolean") return { ok: false, error: "parallelScenes must be a boolean" };
+	return { ok: true, settings: { parallelScenes: raw.parallelScenes } };
+}
+
 // The route checks catalog validity. An empty slot object is rejected; omit the slot to unset it.
 export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<ModelsSettings> {
 	const raw = asRecord(body);
@@ -391,4 +400,5 @@ export const SETTINGS_SECTIONS = {
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
+	videos: parseVideosSettingsBody,
 } as const;
