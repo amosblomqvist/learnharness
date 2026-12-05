@@ -241,7 +241,7 @@ test('deck panel groups search, Create deck, selection and tree separately from 
     assert.equal(toolbar.querySelector('input[type=search]'), null);
     const deckToolbar = panel.querySelector('.fc-deck-toolbar'); assert.ok(deckToolbar);
     assert.equal(deckToolbar.querySelector('input[type=search]'), h.app.querySelector('input[type=search]'));
-    assert.deepEqual([...deckToolbar.querySelectorAll('button')].map(button => button.textContent), ['Create deck']);
+    assert.deepEqual([...deckToolbar.querySelectorAll('button')].map(button => button.textContent), ['Create deck', 'Export Anki (.tsv)']);
     assert.ok(panel.contains(h.app.querySelector('.fc-selection-actions')));
     assert.ok(panel.contains(tree(h).container));
     assert.equal(panel.contains(toolbar), false);
@@ -1337,6 +1337,129 @@ test('activation reports missing public host capabilities clearly', async () => 
     const ui = Object.fromEntries(methods.filter(method => method !== missing).map(method => [method, () => {}]));
     assert.throws(() => activate({ ui }), error => error instanceof Error && !(error instanceof TypeError) && error.message.includes(missing) && error.message.includes('update LearnHarness'));
   }
+});
+
+test('Anki TSV export supports full, selected and per-deck scopes with disabled empty guards, abort-safe idempotent URL cleanup and zero innerHTML', async () => {
+  const h = await setup();
+  const realCreateObjectURL = URL.createObjectURL, realRevokeObjectURL = URL.revokeObjectURL;
+  const realSetTimeout = global.setTimeout, realClearTimeout = global.clearTimeout;
+  const createdUrls = [], revokedUrls = [], downloads = [], timers = new Map();
+  let timerSeq = 0;
+  URL.createObjectURL = blob => {
+    const url = `blob:test-${createdUrls.length + 1}`;
+    createdUrls.push({ url, blob });
+    return url;
+  };
+  URL.revokeObjectURL = url => { revokedUrls.push(url); };
+  global.setTimeout = (callback, delay) => { const id = ++timerSeq; timers.set(id, { callback, delay }); return id; };
+  global.clearTimeout = id => { timers.delete(id); };
+  const origCreateElement = document.createElement.bind(document);
+  document.createElement = tag => {
+    const node = origCreateElement(tag);
+    if (String(tag).toLowerCase() === 'a') {
+      node.click = () => { downloads.push({ href: node.href, download: node.download, hidden: node.hidden }); };
+    }
+    return node;
+  };
+  try {
+    // 1. Full export from toolbar
+    const exportBtn = buttonNamed(h.app.querySelector('.fc-deck-toolbar'), 'Export Anki (.tsv)');
+    assert.ok(exportBtn);
+    assert.equal(exportBtn.disabled, false);
+    click(h, 'Export Anki (.tsv)', h.app.querySelector('.fc-deck-toolbar'));
+    await flush();
+    assert.deepEqual(operationCalls(h, 'export-anki-tsv').at(-1), ['export-anki-tsv', {}]);
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0].download, 'learnharness-notes.tsv');
+    assert.equal(downloads[0].href, 'blob:test-1');
+    assert.equal(downloads[0].hidden, true);
+    assert.equal(createdUrls[0].blob.type, 'text/tab-separated-values;charset=utf-8');
+    assert.equal(timers.size, 1);
+    assert.equal([...timers.values()][0].delay, 1000);
+    // Firing timer revokes URL once and clears timer
+    const [firstTimer] = [...timers.values()];
+    firstTimer.callback();
+    assert.deepEqual(revokedUrls, ['blob:test-1']);
+    assert.equal(timers.size, 0);
+
+    // 2. Selected cue export from toolbar
+    openAll(h);
+    select(h, 'deck:d1:p:p1:cue:c1', true);
+    assert.equal(exportBtn.disabled, false);
+    click(h, 'Export Anki (.tsv)', h.app.querySelector('.fc-deck-toolbar'));
+    await flush();
+    assert.deepEqual(operationCalls(h, 'export-anki-tsv').at(-1), ['export-anki-tsv', { cueIds: ['c1'], propositionIds: ['p1'] }]);
+    assert.equal(downloads.length, 2);
+    assert.equal(timers.size, 1);
+
+    // 3. Selecting empty deck disables toolbar export button
+    click(h, 'Clear', h.app.querySelector('.fc-selection-actions'));
+    await flush();
+    select(h, 'deck:d2', true);
+    assert.equal(exportBtn.disabled, true);
+    click(h, 'Clear', h.app.querySelector('.fc-selection-actions'));
+    await flush();
+
+    // 4. Per-deck Deck actions menu: enabled on d1, disabled on empty d2
+    const d2Menu = menu(h, 'deck:d2');
+    const d2ExportItem = buttonNamed(d2Menu, 'Export Anki (.tsv)');
+    assert.ok(d2ExportItem);
+    assert.equal(d2ExportItem.disabled, true);
+    h.handles.findLast(handle => handle.kind === 'menu').dispose();
+
+    const d1Menu = menu(h, 'deck:d1');
+    const d1ExportItem = buttonNamed(d1Menu, 'Export Anki (.tsv)');
+    assert.ok(d1ExportItem);
+    assert.equal(d1ExportItem.disabled, false);
+    click(h, 'Export Anki (.tsv)', d1Menu);
+    await flush();
+    assert.deepEqual(operationCalls(h, 'export-anki-tsv').at(-1), ['export-anki-tsv', { deckIds: ['d1'] }]);
+    assert.equal(downloads.length, 3);
+
+    // 5. Error surfaces cleanly in .fc-error
+    h.overrides['export-anki-tsv'] = async () => { throw new Error('No cards to export.'); };
+    click(h, 'Export Anki (.tsv)', h.app.querySelector('.fc-deck-toolbar'));
+    await flush();
+    assert.equal(h.app.querySelector('.fc-error').textContent, 'No cards to export.');
+
+    // 6. Abort during in-flight RPC suppresses download and unmount clears pending revoke timers idempotently
+    const pending = deferred();
+    h.overrides['export-anki-tsv'] = () => pending.promise;
+    click(h, 'Export Anki (.tsv)', h.app.querySelector('.fc-deck-toolbar'));
+    const downloadsBeforeUnmount = downloads.length;
+    h.unmount();
+    assert.equal(timers.size, 0, 'unmount clears all pending revokeObjectURL timers');
+    assert.deepEqual(revokedUrls, ['blob:test-1', 'blob:test-2', 'blob:test-3'], 'every created URL revoked exactly once');
+    pending.resolve({ tsv: 'late', filename: 'late.tsv', cardCount: 1, deckCount: 1 });
+    await flush();
+    assert.equal(downloads.length, downloadsBeforeUnmount, 'late response after unmount does not trigger download');
+    assert.equal(timers.size, 0);
+
+    // 7. Zero innerHTML anywhere in plugins/flashcards/src/
+    const srcDir = path.join(__dirname, '../src');
+    for (const entry of fs.readdirSync(srcDir)) {
+      const content = fs.readFileSync(path.join(srcDir, entry), 'utf8');
+      assert.equal(content.includes('innerHTML'), false, `Found innerHTML in src/${entry}`);
+    }
+  } finally {
+    URL.createObjectURL = realCreateObjectURL;
+    URL.revokeObjectURL = realRevokeObjectURL;
+    global.setTimeout = realSetTimeout;
+    global.clearTimeout = realClearTimeout;
+    h.dispose();
+  }
+});
+
+test('Anki TSV toolbar export is disabled when library has no live cues', async () => {
+  const h = await setup(h => {
+    h.state.decks = [{ id: 'd2', name: 'Empty', newLimit: 20, newToday: 0, due: 0, propositionIds: [] }];
+    h.state.propositions = [];
+  });
+  try {
+    const exportBtn = buttonNamed(h.app.querySelector('.fc-deck-toolbar'), 'Export Anki (.tsv)');
+    assert.ok(exportBtn);
+    assert.equal(exportBtn.disabled, true);
+  } finally { h.dispose(); }
 });
 
 if (process.env.FLASHCARDS_BROWSER_FIXTURE) {

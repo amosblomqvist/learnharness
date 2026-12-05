@@ -5,6 +5,7 @@ const { openStore } = require('./store.cjs');
 const scheduler = require('./scheduler.cjs');
 const { statistics } = require('./statistics.cjs');
 const fileGeneration = require('./file-generation.cjs');
+const { buildAnkiTsv, sanitizeAnkiSlug } = require('./anki-export.cjs');
 
 const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
 const resultSchema = {
@@ -563,6 +564,33 @@ function activate(ctx) {
       s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
     });
     tickets.delete(ticketId); return { ok: true };
+  });
+  register('export-anki-tsv', scope => {
+    const s = store.get(), live = liveIds(s), selection = scopeIds(s, scope);
+    const selectedCues = scope.cueIds !== undefined ? new Set(scope.cueIds) : null;
+    const cards = [], exportedDecks = new Set(), seenCues = new Set();
+    for (const id of selection.ids) {
+      const p = s.propositions[id];
+      if (!p || !live.has(p.id)) continue;
+      const cues = p.cues.filter(c => !c.deleted && (!selectedCues || selectedCues.has(c.id)));
+      if (!cues.length) continue;
+      const primaryDeck = selection.decks.find(d => d.propositionIds.includes(p.id));
+      if (!primaryDeck) continue;
+      const extraDeckTags = s.decks
+        .filter(d => d.id !== primaryDeck.id && d.propositionIds.includes(p.id))
+        .map(d => `deck:${sanitizeAnkiSlug(d.name)}`);
+      exportedDecks.add(primaryDeck.id);
+      for (const cue of cues) {
+        if (seenCues.has(cue.id)) continue;
+        seenCues.add(cue.id);
+        cards.push({ guid: `lh-${cue.id}`, front: cue.question, back: cue.answer, deck: primaryDeck.name, tags: extraDeckTags });
+      }
+    }
+    if (!cards.length) fail('No cards to export.');
+    const deckCount = exportedDecks.size;
+    const singleDeck = deckCount === 1 ? selection.decks.find(d => exportedDecks.has(d.id)) : null;
+    const filename = singleDeck ? `learnharness-${sanitizeAnkiSlug(singleDeck.name)}.tsv` : 'learnharness-flashcards.tsv';
+    return { tsv: buildAnkiTsv(cards), filename, cardCount: cards.length, deckCount };
   });
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
