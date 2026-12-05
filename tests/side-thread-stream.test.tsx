@@ -58,12 +58,6 @@ test("a delayed GET cannot rewind newer streamed text; selected quote retains it
 		await act(async () => side.open({ sourceMessageId: side.currentSegmentId!, anchor: { kind: "composer" } }));
 		assert.equal(side.state!.threadId, "side_next"); assert.equal(side.state!.mode, "panel");
 		assert.equal(side.draftFor(thread.id), "Saved old-step draft"); assert.equal(side.draftFor("side_next"), "");
-		side.saveDraft("side_next", "Existing clarification");
-		const previousSubmission = requestBody;
-		await act(async () => side.open({ sourceMessageId: "next", anchor: { kind: "composer" }, draft: "Give me a small hint." }));
-		assert.equal(side.draftFor("side_next"), "Existing clarification\n\nGive me a small hint.");
-		assert.equal(side.draftFor(thread.id), "Saved old-step draft");
-		assert.equal(requestBody, previousSubmission, "opening with a draft does not ask the model");
 		await act(async () => frame({ type: "text", text: "OLD THREAD AFTER NAVIGATION" }));
 		assert.equal(side.state!.streamText, ""); assert.deepEqual(side.state!.messages, []);
 		await act(async () => { frame({ type: "done", thread }); writer.close(); });

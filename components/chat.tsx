@@ -1628,12 +1628,11 @@ export function Chat({
 
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
-	const taskOwnsDock = !!pending || pluginOwnsDock || !!activeProblem;
 	const slashSideSource = pending?.messageId ?? pendingPlugin?.occurrence.messageId ?? unreadablePlugin?.occurrence.messageId ?? activeProblemOccurrence?.messageId;
 	const slashSideSegment = slashSideSource ? sideSegmentId(nativeMessages, slashSideSource) : sideThread.currentSegmentId;
-	const openSlashSide = (draft?: string) => {
+	const openSlashSide = () => {
 		const origin = document.activeElement;
-		openSideThread({ anchor: { kind: "composer" }, sourceMessageId: slashSideSource, draft });
+		openSideThread({ anchor: { kind: "composer" }, sourceMessageId: slashSideSource });
 		// A newly mounted thread takes focus itself. The same thread stays mounted.
 		if (sideThread.state?.segmentId !== slashSideSegment) return;
 		const navigation = sideNavigation.current;
@@ -1642,15 +1641,12 @@ export function Chat({
 			if (input && sideNavigation.current === navigation && document.activeElement === origin && isInteractionScopeEligible(input, controller)) input.focus({ preventScroll: true });
 		});
 	};
-	const draftUnavailable = recording.active ? "Finish dictation first."
+	const sessionActionUnavailable = recording.active ? "Finish dictation first."
 		: submissionRunner.occupied ? "Wait for the current submission to finish."
 		: reconciliation !== "ready" || compacting ? "The session is temporarily unavailable." : undefined;
-	const learningDraftUnavailable = draftUnavailable ?? (taskOwnsDock && !slashSideSegment ? "No current step for a side conversation." : undefined);
-	const checkUnavailable = draftUnavailable ?? (taskOwnsDock ? "Finish the current question or task first."
-		: kind === "practice" ? "Available in teaching sessions." : undefined);
-	const nextUnavailable = draftUnavailable ?? (!nextReady || !sendAllowed ? "Available between practice problems."
+	const nextUnavailable = sessionActionUnavailable ?? (!nextReady || !sendAllowed ? "Available between practice problems."
 		: pendingTextInput ? "Send or remove the staged input first." : undefined);
-	const compactUnavailable = draftUnavailable ?? (busy ? "Wait for the current response to finish." : undefined);
+	const compactUnavailable = sessionActionUnavailable ?? (busy ? "Wait for the current response to finish." : undefined);
 	const compactSession = async () => {
 		if (compactUnavailable || manualCompactPendingRef.current) return;
 		manualCompactPendingRef.current = true;
@@ -1672,31 +1668,7 @@ export function Chat({
 			if (submissionMounted.current) setManualCompactPending(false);
 		}
 	};
-	const putLearningDraft = (prompt: string) => {
-		if (taskOwnsDock) {
-			openSlashSide(prompt);
-			return;
-		}
-		const origin = document.activeElement;
-		const previous = textRef.current;
-		applyText(previous ? `${previous}\n\n${prompt}` : prompt);
-		const revision = composerEditRevision.current;
-		requestAnimationFrame(() => {
-			const input = composerInputRef.current;
-			if (!input || document.activeElement !== origin || composerEditRevision.current !== revision || !isInteractionScopeEligible(input, controller)) return;
-			input.focus({ preventScroll: true });
-			window.getSelection()?.collapse(input, input.childNodes.length);
-		});
-	};
 	const slashCommands: SlashCommand[] = [
-		{ id: "hint", description: "Draft a request for a small hint", disabled: !!learningDraftUnavailable, disabledReason: learningDraftUnavailable,
-			run: () => putLearningDraft("Gib mir zum aktuellen Lernschritt einen kleinen Hinweis, mit dem ich selbst weiterkomme. Lass die Lösung offen.") },
-		{ id: "recap", description: "Draft a short recap request", disabled: !!learningDraftUnavailable, disabledReason: learningDraftUnavailable,
-			run: () => putLearningDraft("Fasse kurz zusammen, was wir bisher erarbeitet haben, was offen ist und wo ich weitermachen kann.") },
-		{ id: "example", description: "Draft a request for a separate example", disabled: !!learningDraftUnavailable, disabledReason: learningDraftUnavailable,
-			run: () => putLearningDraft("Zeig mir ein kurzes, eigenständiges Beispiel zum aktuellen Konzept. Lass die Lösung einer noch offenen Aufgabe offen.") },
-		{ id: "check", description: "Draft one understanding check", disabled: !!checkUnavailable, disabledReason: checkUnavailable,
-			run: () => putLearningDraft("Stell mir genau eine kurze Frage, bei der ich das aktuelle Konzept selbst erklären oder auf einen neuen Fall anwenden muss. Warte danach auf meine Antwort.") },
 		{ id: "plan", description: "Open the session plan", disabled: !planTree, disabledReason: !planTree ? "No session plan yet." : undefined, run: () => setPlanOpen(true) },
 		{ id: "side", description: "Open a side conversation", disabled: !slashSideSegment, disabledReason: !slashSideSegment ? "No current step for a side conversation." : undefined,
 			run: () => openSlashSide() },
