@@ -112,7 +112,7 @@ export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
 	};
 
 	return (
-		<div data-testid="teaching-style-picker" className="mb-2 flex gap-2 overflow-x-auto pb-1">
+		<div data-testid="teaching-style-picker" className="-mx-1 -mt-1 mb-2 flex gap-2 overflow-x-auto p-1">
 			<div ref={groupRef} role="radiogroup" aria-label="Teaching style" onKeyDown={move} className="flex gap-2">
 				{styles.map((style) => (
 					<StyleCard
@@ -130,7 +130,7 @@ export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
 				type="button"
 				data-testid="teaching-style-new"
 				onClick={() => setEditor({ mode: "create" })}
-				className="flex h-14 w-32 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-card/60 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+				className="flex h-10 min-w-36 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-card/60 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
 				<Plus aria-hidden="true" className="size-4" />New style
 			</button>
@@ -194,24 +194,24 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 	const act = (fn: () => void) => () => { setMenuOpen(false); fn(); };
 
 	return (
-		<div className="relative w-44 shrink-0">
+		<div className="relative min-w-36 shrink-0">
 			<button
 				type="button"
 				role="radio"
 				aria-checked={selected}
 				tabIndex={selected ? 0 : -1}
 				data-testid={`teaching-style-${style.id}`}
+				title={style.description}
 				onClick={onSelect}
 				className={cn(
-					"flex h-14 w-full cursor-pointer flex-col justify-center gap-0.5 rounded-xl border bg-card py-2 pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-					selected ? "border-primary bg-accent shadow-xs ring-1 ring-primary" : "border-border hover:bg-accent/60",
+					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
+					selected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
 				)}
 			>
-				<span className="flex items-center gap-1.5 font-ui text-xs font-semibold text-foreground">
-					<Icon aria-hidden="true" className={cn("size-3.5 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
+				<span className="flex items-center gap-1.5 font-ui text-xs font-medium text-foreground">
+					<Icon aria-hidden="true" className={cn("size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
 					<span className="truncate">{style.name}</span>
 				</span>
-				<span title={style.description} className="truncate font-ui text-xs text-muted-foreground">{style.description}</span>
 			</button>
 			<button
 				ref={triggerRef}
@@ -221,7 +221,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				aria-expanded={menuOpen}
 				data-testid={`teaching-style-actions-${style.id}`}
 				onClick={() => setMenuOpen((open) => !open)}
-				className="absolute top-1.5 right-1.5 flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+				className="absolute top-2 right-1.5 flex size-6 cursor-pointer after:absolute after:-inset-2.5 after:content-[''] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
 				<MoreHorizontal aria-hidden="true" className="size-4" />
 			</button>
@@ -231,7 +231,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 					testid={menuTestid}
 					preferredSide="up"
 					align="right"
-					menuClass="flex w-36 flex-col rounded-xl border border-border bg-card p-1 shadow-xl"
+					menuClass="flex w-36 flex-col rounded-xl border border-border bg-card p-1 shadow-md"
 					onClose={(reason) => { setMenuOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
 				>
 					{!style.builtin && <button type="button" role="menuitem" data-testid="teaching-style-edit" className={item} onClick={act(onEdit)}>Edit</button>}
@@ -273,10 +273,10 @@ function DeleteStyleDialog({ style, onClose, onDeleted }: {
 			aria-label="Delete style"
 			onClose={() => { if (busy) return "blocked"; onClose(); return "closed"; }}
 			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="teaching-style-delete-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl" />}
+			frame={<div data-testid="teaching-style-delete-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-md" />}
 		>
-			<h2 className="text-sm font-semibold text-destructive">Delete style?</h2>
-			<p className="mt-1.5 font-mono text-sm text-foreground">{style.name}</p>
+			<h2 className="text-sm font-medium text-destructive">Delete style?</h2>
+			<p className="mt-1.5 font-ui text-sm font-medium text-foreground">{style.name}</p>
 			<p className="mt-2 text-sm text-muted-foreground">Existing sessions keep the style they started with. This cannot be undone.</p>
 			{error && <p role="alert" data-testid="teaching-style-error" className="mt-3 text-xs text-destructive">{error}</p>}
 			<div className="mt-4 flex justify-end gap-2">
@@ -289,7 +289,7 @@ function DeleteStyleDialog({ style, onClose, onDeleted }: {
 	);
 }
 
-const fieldClass = "w-full rounded-sm border border-border bg-background px-2.5 py-1.5 font-ui text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
+const fieldClass = "w-full rounded-md border border-border bg-background px-3 py-2 font-ui text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 disabled:opacity-50";
 
 function ConfirmDialog({ label, title, message, confirmLabel, cancelLabel, onConfirm, onCancel }: {
 	label: string;
@@ -306,9 +306,9 @@ function ConfirmDialog({ label, title, message, confirmLabel, cancelLabel, onCon
 			aria-label={label}
 			onClose={() => { onCancel(); return "closed"; }}
 			backdropProps={{ className: "fixed inset-0 z-[60] flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="teaching-style-confirm-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl" />}
+			frame={<div data-testid="teaching-style-confirm-dialog" onClick={(e) => e.stopPropagation()} className="w-[28rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-md" />}
 		>
-			<h2 className="text-sm font-semibold text-foreground">{title}</h2>
+			<h2 className="text-sm font-medium text-foreground">{title}</h2>
 			<p className="mt-2 text-sm text-muted-foreground">{message}</p>
 			<div className="mt-4 flex justify-end gap-2">
 				<button type="button" data-testid="teaching-style-confirm-cancel" onClick={onCancel} className="cursor-pointer rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">{cancelLabel}</button>
@@ -439,9 +439,9 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 			aria-label={title}
 			onClose={requestClose}
 			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
-			frame={<div data-testid="teaching-style-dialog" onClick={(e) => e.stopPropagation()} className="flex max-h-[calc(100dvh-2rem)] w-[40rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-xl border bg-card p-5 shadow-xl" />}
+			frame={<div data-testid="teaching-style-dialog" onClick={(e) => e.stopPropagation()} className="flex max-h-[calc(100dvh-2rem)] w-[40rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-xl border bg-card p-5 shadow-md" />}
 		>
-			<h2 className="text-sm font-semibold text-foreground">{title}</h2>
+			<h2 className="text-sm font-medium text-foreground">{title}</h2>
 			<div className="mt-4 grid gap-3">
 				<label className="block">
 					<span className={label}>Name</span>
@@ -469,8 +469,8 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 									disabled={disabled}
 									onClick={() => setIcon(name)}
 									className={cn(
-										"flex size-8 cursor-pointer items-center justify-center rounded-md border transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50",
-										selected ? "border-primary bg-accent text-foreground ring-1 ring-primary" : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+										"relative flex size-8 cursor-pointer items-center justify-center rounded-md border transition-colors motion-reduce:transition-none after:absolute after:-inset-1.5 after:content-[''] focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none disabled:opacity-50",
+										selected ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
 									)}
 								>
 									<Icon aria-hidden="true" className="size-4" />
@@ -500,16 +500,16 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 						disabled={disabled}
 						spellCheck={false}
 						onChange={(e) => setBody(e.target.value)}
-						className={cn(fieldClass, "h-64 resize-y font-mono leading-relaxed")}
+						className={cn(fieldClass, "h-44 resize-none leading-relaxed")}
 					/>
 				</label>
 			</div>
 			{error && <p role="alert" data-testid="teaching-style-error" className="mt-3 text-xs text-destructive">{error}</p>}
-			<div className="mt-4 flex items-center justify-between gap-2">
+			<div className="sticky bottom-0 mt-4 flex items-center justify-between gap-2 bg-card pt-3">
 				<p className="font-ui text-xs text-muted-foreground">Changes apply to new sessions.</p>
 				<div className="flex gap-2">
-					<button type="button" data-testid="teaching-style-cancel" onClick={() => void requestClose()} disabled={busy} className="cursor-pointer rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40">Cancel</button>
-					<button type="button" data-testid="teaching-style-save" onClick={() => void save()} disabled={disabled} className="cursor-pointer rounded-sm bg-primary px-3 py-1.5 text-xs text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40">
+					<button type="button" data-testid="teaching-style-cancel" onClick={() => void requestClose()} disabled={busy} className="cursor-pointer rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40">Cancel</button>
+					<button type="button" data-testid="teaching-style-save" onClick={() => void save()} disabled={disabled} className="cursor-pointer rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40">
 						{busy ? "Saving…" : "Save"}
 					</button>
 				</div>

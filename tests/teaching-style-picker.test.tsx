@@ -99,7 +99,7 @@ it("renders the cards from the API, preselects socratic, and the new-style card 
 		assert.deepEqual(radios().map((r) => r.dataset.testid), ["teaching-style-socratic", "teaching-style-guided-lesson", "teaching-style-worked-examples", "teaching-style-user-mine-0001"]);
 		assert.deepEqual(checked(), ["teaching-style-socratic"]);
 		assert.equal(q('[data-testid="teaching-style-picker"]')!.lastElementChild, tid("teaching-style-new"));
-		assert.match(tid("teaching-style-guided-lesson").textContent!, /Structured walkthrough/);
+		assert.equal(tid("teaching-style-guided-lesson").getAttribute("title"), "Structured walkthrough", "the full description stays in the tooltip, not on the card");
 	});
 });
 

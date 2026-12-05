@@ -1619,7 +1619,7 @@ export function SessionsSidebar({
 									data-testid={`kind-filter-${f}`}
 									onClick={() => setFilter(f)}
 									className={cn(
-										"lh-pill flex-1 [--bw:0px] [--pill:1.375rem] text-[10px] font-medium uppercase tracking-wider transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+										"lh-pill flex-1 [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 										kindFilter === f
 											? "bg-accent text-foreground font-semibold shadow-xs"
 											: "text-muted-foreground hover:text-foreground hover:bg-muted/30",
