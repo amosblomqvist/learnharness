@@ -28,6 +28,7 @@ const {
 	SideChatInputError,
 	sideChatLessonDocument,
 	sideChatModelTurns,
+	sideSegmentProse,
 	anchorPointsAtProse,
 	newCompactionMarker,
 	newUserMessage,
@@ -309,6 +310,260 @@ describe("side lesson document", () => {
 		assert.match(turns[1]!.text, /stopped this answer/);
 		assert.doesNotMatch(turns[2]!.text, /<lesson>/);
 	});
+
+	it("gathers segment-wide prose across tool-only first steps and multi-message segments", () => {
+		const toolOnly = assistant([call("r1", "read", { path: "notes.md" })], "toolUse");
+		const readRes = result("r1", "read", { ok: true });
+		const preamble = assistant([text("Let's inspect the setup first."), call("img1", "show_image", { path: "fig.png" })], "toolUse");
+		const imgRes = result("img1", "show_image", { path: "fig.png" });
+		const mainProse = assistant([text("The derivative measures instantaneous rate of change."), call("s_fail", "send_to_user", { message: "FAILED-PROSE" })]);
+		const failedSend = result("s_fail", "send_to_user", null, true);
+		const nextUser = newUserMessage("Next question");
+		const nextSeg = assistant([text("NEXT-SEGMENT-PROSE")]);
+		const messages = [newUserMessage("start"), toolOnly, readRes, preamble, imgRes, mainProse, failedSend, nextUser, nextSeg];
+
+		const prose = sideSegmentProse(messages, toolOnly.id);
+		assert.equal(prose, "Let's inspect the setup first.\n\nThe derivative measures instantaneous rate of change.");
+		assert.doesNotMatch(prose, /FAILED-PROSE|NEXT-SEGMENT-PROSE|This teaching segment/);
+
+		// Empty prose segment falls back to the placeholder.
+		const onlyTool = assistant([call("r2", "read", { path: "empty.md" })], "toolUse");
+		assert.equal(sideSegmentProse([onlyTool], onlyTool.id), "This teaching segment and its associated question.");
+
+		// Long segment prose caps at 4,000 characters.
+		const longMsg = assistant([text("a".repeat(5_000))]);
+		assert.equal(sideSegmentProse([longMsg], longMsg.id).length, 4_000);
+	});
+
+	it("includes basename-only show_image lines and guards empty basenames and paths", () => {
+		const doc = sideChatLessonDocument([
+			result("i1", "show_image", { path: "/Users/student/notes/cell_cycle.png", caption: "Mitosis phases" }),
+			result("i2", "show_image", { path: "C:\\Users\\student\\Desktop\\slope_graph.jpg" }),
+			result("i3", "show_image", { path: "slides/diagram.webp", caption: "  Secant line  " }),
+			result("i4", "show_image", { path: "plugin-asset://bio-pack/assets/membrane.png", caption: "Bilayer" }),
+			result("i5", "show_image", { path: "   ", caption: "Caption without filename" }),
+			result("i6", "show_image", { path: "C:\\", caption: "Windows root caption" }),
+			result("i7", "show_image", { path: "plugin-asset://", caption: "Scheme-only caption" }),
+			result("i8", "show_image", { path: "   ", caption: "   " }),
+			result("i9", "show_image", { path: "/secret/error.png", caption: "Failed image" }, true),
+			result("i10", "show_image", null),
+		]);
+		assert.ok(doc.includes("[Image shown to learner: cell_cycle.png — Mitosis phases]"));
+		assert.ok(doc.includes("[Image shown to learner: slope_graph.jpg]"));
+		assert.ok(doc.includes("[Image shown to learner: diagram.webp — Secant line]"));
+		assert.ok(doc.includes("[Image shown to learner: membrane.png — Bilayer]"));
+		assert.ok(doc.includes("[Image shown to learner: Caption without filename]"));
+		assert.ok(doc.includes("[Image shown to learner: Windows root caption]"));
+		assert.ok(doc.includes("[Image shown to learner: Scheme-only caption]"));
+		assert.doesNotMatch(doc, /\[Image shown to learner:\s*—/);
+		assert.doesNotMatch(doc, /\/Users\/student|C:\\Users|C:\\|slides\/|plugin-asset:\/\/|Failed image|error\.png/);
+	});
+
+	it("includes bounded visual/demo subagent-steer notes and excludes failed, malformed, or non-visual steers", () => {
+		const steer = (id: string, details: unknown, customType: "subagent-steer" | "subagent-abort" = "subagent-steer"): LhMessage => ({
+			id,
+			role: "custom",
+			customType,
+			content: "Teach with it — NEVER-LEAK-TEACHER-IMPERATIVE",
+			details,
+			display: true,
+			timestamp: Date.now(),
+		});
+		const longNotes = "N".repeat(2_000);
+		const doc = sideChatLessonDocument([
+			steer("s_demo", {
+				jobId: "j1", kind: "demo", toolCallId: "t1",
+				result: { title: "Secant Explorer", html: "<html>RAW-HTML-SECRET</html>", tested: true, notes: "Drag slider h toward 0." },
+			}),
+			steer("s_fig", {
+				jobId: "j2", kind: "visual", toolCallId: "t2",
+				result: { svg: "<svg>RAW-SVG-SECRET</svg>", notes: "Shows tangent at x=1." },
+			}),
+			steer("s_ann", {
+				jobId: "j3", kind: "visual", toolCallId: "t3",
+				result: {
+					svg: "<svg>RAW-ANN-SVG</svg>",
+					notes: longNotes,
+					image: { path: "/Users/private/secret_photo.png", snapshotId: "snap1" },
+				},
+			}),
+			// Excluded / failed / malformed steers
+			steer("s_fail_vis", { jobId: "j4", kind: "visual", toolCallId: "t4", result: { svg: "", notes: "FAILED-VISUAL-NOTES" } }),
+			steer("s_fail_demo", { jobId: "j5", kind: "demo", toolCallId: "t5", result: { title: "Bad", html: "", tested: true, notes: "FAILED-DEMO-NOTES" } }),
+			steer("s_aborted", { jobId: "j6", kind: "visual", toolCallId: "t6", aborted: true, result: { svg: "<svg/>", notes: "ABORTED-NOTES" } }),
+			steer("s_failure", { jobId: "j7", kind: "demo", toolCallId: "t7", failure: "crash", result: { title: "X", html: "<p/>", tested: true, notes: "FAILURE-NOTES" } }),
+			steer("s_abort_type", { jobId: "j8", kind: "visual", toolCallId: "t8", aborted: true }, "subagent-abort"),
+			steer("s_pdf", { jobId: "j9", kind: "pdf", toolCallId: "t9", result: { path: "a.pdf", question: "q", brief: "PDF-SECRET", pagesRead: [1], pagesConsulted: [1] } }),
+			steer("s_res", { jobId: "j10", kind: "research", toolCallId: "t10", result: { brief: "RESEARCH-SECRET", sources: [] } }),
+			steer("s_plug", { jobId: "j11", kind: "plugin", toolCallId: "t11", result: { outcome: { status: "succeeded" }, text: "PLUGIN-SECRET" } }),
+			steer("s_null", null),
+			steer("s_null_res", { jobId: "j12", kind: "visual", toolCallId: "t12", result: null }),
+			steer("s_bad_types", { jobId: "j13", kind: "demo", toolCallId: "t13", result: { title: 42, html: "<p>ok</p>", tested: true, notes: 99 } }),
+		]);
+
+		assert.match(doc, /### Interactive demo shown to learner: Secant Explorer\n\nDrag slider h toward 0\./);
+		assert.match(doc, /### Figure shown to learner\n\nShows tangent at x=1\./);
+		assert.match(doc, /### Annotated image shown to learner\n\nN+…/);
+		assert.match(doc, /### Interactive demo shown to learner(?:\n\n|$)/);
+		// Verify total block cap <= 1,200 chars for the annotated image block.
+		const annStart = doc.indexOf("### Annotated image shown to learner");
+		const annEnd = doc.indexOf("\n\n### Interactive demo shown to learner", annStart);
+		const annBlock = doc.slice(annStart, annEnd >= 0 ? annEnd : undefined);
+		assert.ok(annBlock.length <= 1_200, `expected visual block <= 1200 chars, got ${annBlock.length}`);
+		assert.ok(annBlock.endsWith("…"));
+		assert.doesNotMatch(doc, /NEVER-LEAK-TEACHER-IMPERATIVE|RAW-HTML-SECRET|RAW-SVG-SECRET|RAW-ANN-SVG|secret_photo\.png/);
+		assert.doesNotMatch(doc, /FAILED-VISUAL-NOTES|FAILED-DEMO-NOTES|ABORTED-NOTES|FAILURE-NOTES|PDF-SECRET|RESEARCH-SECRET|PLUGIN-SECRET/);
+	});
+
+	it("includes bounded contiguous prior side exchanges, escapes closing tags, and preserves Turn 0 cache", () => {
+		const current: SideChatThread = {
+			id: "side_curr",
+			anchor: { messageId: "m_curr", partId: "m_curr-t0", blockIndex: 0, blockText: "CURRENT-PASSAGE" },
+			open: true,
+			createdAt: "2026-11-05T00:10:00Z",
+			messages: [
+				{ id: "c1", role: "user", text: "Current Q1?", at: "2026-11-05T00:10:01Z" },
+				{ id: "c2", role: "assistant", text: "Current A1.", at: "2026-11-05T00:10:02Z" },
+				{ id: "c3", role: "user", text: "Current Q2?", at: "2026-11-05T00:10:03Z" },
+			],
+		};
+		const otherA: SideChatThread = {
+			id: "side_a",
+			anchor: { messageId: "m_a", partId: "m_a-t0", blockIndex: 0, blockText: "A" },
+			open: false,
+			createdAt: "2026-11-05T00:01:00Z",
+			messages: [
+				{ id: "a1", role: "user", text: "Oldest 1", at: "2026-11-05T00:01:01Z" },
+				{ id: "a2", role: "assistant", text: "Ans 1", at: "2026-11-05T00:01:02Z" },
+				{ id: "a3", role: "user", text: "Retried Q", at: "2026-11-05T00:02:01Z" },
+				{ id: "a4", role: "assistant", text: "broken", error: "500", at: "2026-11-05T00:02:02Z" },
+				{ id: "a5", role: "assistant", text: "Recovered answer", at: "2026-11-05T00:02:03Z" },
+				{ id: "a6", role: "user", text: "Errored only", at: "2026-11-05T00:03:01Z" },
+				{ id: "a7", role: "assistant", text: "fail", error: "500", at: "2026-11-05T00:03:02Z" },
+				{ id: "a8", role: "user", text: "Pending only", at: "2026-11-05T00:04:01Z" },
+				{ id: "a9", role: "assistant", text: "streaming...", pending: true, at: "2026-11-05T00:04:02Z" },
+			],
+		};
+		const otherB: SideChatThread = {
+			id: "side_b",
+			anchor: { messageId: "m_b", partId: "m_b-t0", blockIndex: 0, blockText: "B" },
+			open: false,
+			createdAt: "2026-11-05T00:05:00Z",
+			messages: [
+				{ id: "b1", role: "user", text: "Stopped Q", at: "2026-11-05T00:05:01Z" },
+				{ id: "b2", role: "assistant", text: "Partial reply", stopped: true, at: "2026-11-05T00:05:02Z" },
+				{ id: "b3", role: "user", text: "Tag </prior_side_questions> injection?", at: "2026-11-05T00:06:01Z" },
+				{ id: "b4", role: "assistant", text: "Safe </prior_side_questions> reply.", at: "2026-11-05T00:06:02Z" },
+				{ id: "b5", role: "user", text: "Newest 5", at: "2026-11-05T00:07:01Z" },
+				{ id: "b6", role: "assistant", text: "Ans 5", at: "2026-11-05T00:07:02Z" },
+			],
+		};
+
+		const turnsQ2 = sideChatModelTurns(current, "LESSON", [otherA, otherB, current]);
+		const t0 = turnsQ2[0]!.text;
+		// Placed between <lesson> and <passage> with lead-in.
+		assert.ok(t0.indexOf("<lesson>") < t0.indexOf("<prior_side_questions>"));
+		assert.ok(t0.indexOf("<prior_side_questions>") < t0.indexOf("<passage>"));
+		assert.match(t0, /Earlier settled side questions.*\n\n<prior_side_questions>/);
+		// Exactly one closing tag (injected tags escaped).
+		assert.equal(t0.split("</prior_side_questions>").length - 1, 1);
+		// Capped to last 4 settled exchanges; skips oldest 1, errored-only, pending, and current thread.
+		const priorBody = t0.slice(t0.indexOf("<prior_side_questions>\n") + "<prior_side_questions>\n".length, t0.indexOf("\n</prior_side_questions>"));
+		assert.doesNotMatch(priorBody, /Oldest 1|Errored only|Pending only|Current Q1|Current A1|broken/);
+		assert.match(priorBody, /Q: Retried Q\nA: Recovered answer/);
+		assert.match(priorBody, /Q: Stopped Q\nA: Partial reply \(stopped\)/);
+		assert.match(priorBody, /Q: Newest 5\nA: Ans 5/);
+		assert.ok(priorBody.indexOf("Retried Q") < priorBody.indexOf("Stopped Q"));
+		assert.ok(priorBody.indexOf("Stopped Q") < priorBody.indexOf("Newest 5"));
+
+		// Turn 0 is byte-identical across Q1 -> Q2 -> Q3 in the same thread.
+		const atQ1: SideChatThread = { ...current, messages: current.messages.slice(0, 1) };
+		const atQ3: SideChatThread = {
+			...current,
+			messages: [
+				...current.messages,
+				{ id: "c4", role: "assistant", text: "Current A2.", at: "2026-11-05T00:10:04Z" },
+				{ id: "c5", role: "user", text: "Current Q3?", at: "2026-11-05T00:10:05Z" },
+			],
+		};
+		assert.equal(sideChatModelTurns(atQ1, "LESSON", [otherA, otherB, atQ1])[0]!.text, t0);
+		assert.equal(sideChatModelTurns(atQ3, "LESSON", [otherA, otherB, atQ3])[0]!.text, t0);
+
+		// Budget break (contiguous suffix): older tiny item MUST NOT jump over a mid-sized overflow item.
+		const budgetThread: SideChatThread = {
+			id: "side_budget",
+			anchor: { messageId: "mb", partId: "mb-t0", blockIndex: 0, blockText: "B" },
+			open: false,
+			createdAt: "2026-11-05T00:01:00Z",
+			messages: [
+				{ id: "u1", role: "user", text: "TINY-OLD", at: "2026-11-05T00:01:01Z" },
+				{ id: "r1", role: "assistant", text: "OK", at: "2026-11-05T00:01:02Z" },
+				{ id: "u2", role: "user", text: "BIG-MIDDLE", at: "2026-11-05T00:02:01Z" },
+				{ id: "r2", role: "assistant", text: "M".repeat(900), at: "2026-11-05T00:02:02Z" },
+				{ id: "u3", role: "user", text: "RECENT-NEW", at: "2026-11-05T00:03:01Z" },
+				{ id: "r3", role: "assistant", text: "R".repeat(800), at: "2026-11-05T00:03:02Z" },
+			],
+		};
+		const budgetTurn0 = sideChatModelTurns(atQ1, "LESSON", [budgetThread])[0]!.text;
+		const budgetBody = budgetTurn0.slice(
+			budgetTurn0.indexOf("<prior_side_questions>\n") + "<prior_side_questions>\n".length,
+			budgetTurn0.indexOf("\n</prior_side_questions>"),
+		);
+		assert.ok(budgetBody.length <= 1_500);
+		assert.match(budgetBody, /RECENT-NEW/);
+		assert.doesNotMatch(budgetBody, /BIG-MIDDLE|TINY-OLD/, "must break on overflow instead of skipping to older tiny items");
+
+		// Single oversized newest exchange clips strictly to <= 1,500 chars.
+		const hugeThread: SideChatThread = {
+			...budgetThread,
+			id: "side_huge",
+			messages: [
+				{ id: "h1", role: "user", text: "Huge Q", at: "2026-11-05T00:08:01Z" },
+				{ id: "h2", role: "assistant", text: "H".repeat(2_000), at: "2026-11-05T00:08:02Z" },
+			],
+		};
+		const hugeTurn0 = sideChatModelTurns(atQ1, "LESSON", [hugeThread])[0]!.text;
+		const hugeBody = hugeTurn0.slice(
+			hugeTurn0.indexOf("<prior_side_questions>\n") + "<prior_side_questions>\n".length,
+			hugeTurn0.indexOf("\n</prior_side_questions>"),
+		);
+		assert.equal(hugeBody.length, 1_500);
+		assert.ok(hugeBody.endsWith("…"));
+	});
+
+	it("preserves open-assessment spoiler and compaction redaction alongside visual and prior context", () => {
+		const old = newUserMessage("OLD-BEFORE-CUT");
+		const kept = assistant([
+			text("Consider the limit."),
+			call("q_open", "quiz", QUIZ_ARGS),
+			call("p_open", "problem", { statement: "Solve y' = y.", modelSolution: "SECRET-MODEL-SOL" }),
+		]);
+		const pRes = result("p_open", "problem", null);
+		const img = result("i_ok", "show_image", { path: "/abs/dir/plot.png", caption: "Slope field" });
+		const cut = newCompactionMarker("PRIVATE-COMPACTION-SUMMARY", { firstKeptMessageId: kept.id, tokensBefore: 1, at: "2026-11-05T00:00:00Z" });
+		const doc = sideChatLessonDocument([old, kept, pRes, img, cut]);
+		const prior: SideChatThread = {
+			id: "side_prev",
+			anchor: { messageId: "m0", partId: "m0-t0", blockIndex: 0, blockText: "Earlier" },
+			open: false,
+			createdAt: "2026-11-05T00:01:00Z",
+			messages: [
+				{ id: "p1", role: "user", text: "What is a secant?", at: "2026-11-05T00:01:01Z" },
+				{ id: "p2", role: "assistant", text: "A line through two points on a curve.", at: "2026-11-05T00:01:02Z" },
+			],
+		};
+		const curr: SideChatThread = {
+			id: "side_now",
+			anchor: { messageId: kept.id, partId: `${kept.id}-t0`, blockIndex: 0, blockText: "Consider the limit." },
+			open: true,
+			createdAt: "2026-11-05T00:02:00Z",
+			messages: [{ id: "n1", role: "user", text: "Hint?", at: "2026-11-05T00:02:01Z" }],
+		};
+		const turn0 = sideChatModelTurns(curr, doc, [prior, curr])[0]!.text;
+		assert.match(turn0, /plot\.png — Slope field/);
+		assert.match(turn0, /What is a secant\?/);
+		assert.doesNotMatch(turn0, /SECRET-EXPLANATION|SECRET-MODEL-SOL|PRIVATE-COMPACTION-SUMMARY|OLD-BEFORE-CUT|\/abs\/dir/);
+	});
 });
 
 // ── instructions ────────────────────────────────────────────────────────────
@@ -321,7 +576,11 @@ describe("side instructions", () => {
 		assert.match(prompt, /## Voice/);
 		assert.match(prompt, /## Accuracy/);
 		assert.match(prompt, /## Formatting/);
-		assert.match(prompt, /normally one or two short sentences in plain prose/);
+		assert.match(prompt, /1–2 short sentences/);
+		assert.match(prompt, /2–6 clear sentences/);
+		assert.match(prompt, /Inline LaTeX/);
+		assert.match(prompt, /Address the learner's actual confusion/);
+		assert.match(prompt, /explain the underlying concept or mechanism clearly without giving away the answer/);
 		assert.ok(prompt.indexOf("## Side-answer brevity") > prompt.indexOf("## Formatting"), "side-specific brevity wins over the shared appendix");
 		assert.match(prompt, /Use the supplied context; don't claim to have inspected files or images that weren't provided/);
 		assert.doesNotMatch(prompt, /one to three|You have no tools/);
@@ -463,6 +722,63 @@ describe("side chat service", () => {
 		assert.deepEqual(contexts.at(-1)!.messages.map((m) => m.role), ["system", "user", "assistant", "user", "assistant", "user"]);
 		assert.match(JSON.stringify(contexts.at(-1)!.messages), /first selection/);
 		assert.match(JSON.stringify(contexts.at(-1)!.messages), /second selection/);
+	});
+
+	it("uses full segment prose for multi-step anchors and passes prior side context with stable Turn 0 cache", async () => {
+		const faux = createFauxCore({});
+		const engine: PiEngine = { model: faux.getModel(), streamFn: faux.streamSimple };
+		const contexts: TranscriptContext[] = [];
+		const service = createSideChatService({
+			chatStore,
+			engineFor: async () => engine,
+			instructions: () => "SIDE-INSTRUCTIONS",
+		});
+		const chat = chatStore.createChat("multi-step-side");
+		const seg1 = assistant([text("Step one explanation.")]);
+		const learnerNext = newUserMessage("Got it, continue.");
+		const seg2ToolOnly = assistant([call("r_step2", "read", { path: "notes.md" })], "toolUse");
+		const seg2ReadRes = result("r_step2", "read", { ok: true });
+		const seg2Prose = assistant([text("Step two full explanation.")]);
+		chatStore.saveMessages(chat.id, [newUserMessage("start"), seg1, learnerNext, seg2ToolOnly, seg2ReadRes, seg2Prose]);
+
+		const replyWith = (reply: string) =>
+			faux.appendResponses([
+				(context) => {
+					contexts.push(context);
+					return fauxAssistantMessage(reply);
+				},
+			]);
+
+		replyWith("Prior answer on step one.");
+		await readAll(await service.ask(chat.id, {
+			anchor: { messageId: seg1.id, partId: `${seg1.id}-t0`, blockIndex: 0, blockText: "Step one explanation." },
+			text: "Step one question?",
+			quotes: [],
+		}));
+
+		const seg2Anchor: SideChatAnchor = { messageId: seg2Prose.id, partId: `${seg2Prose.id}-t0`, blockIndex: 0, blockText: "Step two full explanation." };
+		replyWith("Answer 1");
+		const t1 = (await readAll(await service.ask(chat.id, { anchor: seg2Anchor, text: "Step two Q1?", quotes: [] }))).at(-1)!.thread!;
+		assert.equal(t1.anchor.messageId, seg2ToolOnly.id);
+		assert.equal(t1.anchor.blockText, "Step two full explanation.");
+
+		replyWith("Answer 2");
+		await readAll(await service.ask(chat.id, { threadId: t1.id, text: "Step two Q2?", quotes: [] }));
+		replyWith("Answer 3");
+		await readAll(await service.ask(chat.id, { threadId: t1.id, text: "Step two Q3?", quotes: [] }));
+
+		const turn0Of = (ctx: TranscriptContext) => {
+			const msg = ctx.messages.find((m) => m.role === "user");
+			return typeof msg?.content === "string" ? msg.content : JSON.stringify(msg?.content);
+		};
+		const seg2Q1 = turn0Of(contexts[1]!);
+		const seg2Q2 = turn0Of(contexts[2]!);
+		const seg2Q3 = turn0Of(contexts[3]!);
+		assert.match(seg2Q1, /<prior_side_questions>/);
+		assert.match(seg2Q1, /Step one question\?/);
+		assert.match(seg2Q1, /Prior answer on step one\./);
+		assert.equal(seg2Q2, seg2Q1, "Turn 0 must stay byte-identical across Q1 -> Q2");
+		assert.equal(seg2Q3, seg2Q1, "Turn 0 must stay byte-identical across Q1 -> Q3");
 	});
 
 	it("refuses bad anchors, unknown threads and a busy thread; refusals save nothing", async () => {

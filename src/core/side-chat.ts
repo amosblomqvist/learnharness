@@ -23,6 +23,7 @@
 
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ChatRecord, SideChatAnchor, SideChatMessage, SideChatThread } from "./contracts/chat.ts";
+import { isSubagentFailure, type DemoResult, type VisualResult } from "./contracts/jobs.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import type { LhViewMessage, LhViewPart } from "./view.ts";
 import {
@@ -97,6 +98,26 @@ function scanSideSegments(messages: readonly LhMessage[]) {
 export function sideSegmentId(messages: readonly LhMessage[], sourceMessageId?: string): string | null {
 	const segments = scanSideSegments(messages);
 	return sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
+}
+
+/** Collect all user-facing assistant prose across every message belonging to
+ * `segmentId`, bounded to `SIDE_QUOTE_MAX_CHARS`. Falls back to the placeholder
+ * only when the entire segment contains no visible prose. */
+export function sideSegmentProse(
+	messages: readonly LhMessage[],
+	segmentId: string,
+	failedOutputs: ReadonlySet<string> = failedOutputCallIds(messages),
+): string {
+	const { byMessage } = scanSideSegments(messages);
+	const chunks: string[] = [];
+	for (const message of messages) {
+		if (message.role !== "assistant" || byMessage.get(message.id) !== segmentId) continue;
+		for (const text of userFacingTextOf(message.content, failedOutputs)) {
+			const trimmed = text.trim();
+			if (trimmed) chunks.push(trimmed);
+		}
+	}
+	return chunks.join("\n\n").slice(0, SIDE_QUOTE_MAX_CHARS) || "This teaching segment and its associated question.";
 }
 
 /** Native answer results do not break the continuous assistant view group.
@@ -234,6 +255,52 @@ const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 function clip(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function clipExact(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+const SHOW_IMAGE_TOOL = "show_image";
+const VISUAL_BLOCK_MAX_CHARS = 1_200;
+const PRIOR_SIDE_MAX_EXCHANGES = 4;
+const PRIOR_SIDE_MAX_CHARS = 1_500;
+
+function imageBasename(rawPath: string): string {
+	const trimmed = rawPath.trim().replace(/[\\/]+$/, "");
+	if (!trimmed) return "";
+	const base = trimmed.split(/[\\/]/).at(-1)?.trim() ?? "";
+	if (!base || base.endsWith(":")) return "";
+	return base;
+}
+
+function showImageMarkdown(details: unknown): string | null {
+	if (!details || typeof details !== "object") return null;
+	const d = details as { path?: unknown; caption?: unknown };
+	const basename = typeof d.path === "string" ? imageBasename(d.path) : "";
+	const caption = typeof d.caption === "string" ? d.caption.trim() : "";
+	const label = [basename, caption].filter(Boolean).join(" — ");
+	return label ? `[Image shown to learner: ${label}]` : null;
+}
+
+function visualSteerMarkdown(details: unknown): string | null {
+	if (!details || typeof details !== "object") return null;
+	const d = details as { kind?: unknown; aborted?: unknown; failure?: unknown; result?: unknown };
+	if (d.kind !== "visual" && d.kind !== "demo") return null;
+	if (d.aborted || d.failure) return null;
+	if (!d.result || typeof d.result !== "object") return null;
+	if (isSubagentFailure(d.kind, d.result as DemoResult | VisualResult)) return null;
+	if (d.kind === "demo") {
+		const res = d.result as Partial<DemoResult>;
+		const title = typeof res.title === "string" ? res.title.trim() : "";
+		const notes = typeof res.notes === "string" ? res.notes.trim() : "";
+		const heading = title ? `### Interactive demo shown to learner: ${title}` : "### Interactive demo shown to learner";
+		return clipExact(notes ? `${heading}\n\n${notes}` : heading, VISUAL_BLOCK_MAX_CHARS);
+	}
+	const res = d.result as Partial<VisualResult>;
+	const notes = typeof res.notes === "string" ? res.notes.trim() : "";
+	const heading = res.image ? "### Annotated image shown to learner" : "### Figure shown to learner";
+	return clipExact(notes ? `${heading}\n\n${notes}` : heading, VISUAL_BLOCK_MAX_CHARS);
 }
 
 /** Validate the anchor shape; the server separately checks it points at
@@ -553,6 +620,9 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 				// Concluded: the shared engine reveals the committed solution.
 				const md = messageMarkdown(m, m.id, false, { messages, calls, failedOutputCalls: failedOutputs });
 				if (md) blocks.push(md);
+			} else if (result.toolName === SHOW_IMAGE_TOOL) {
+				const md = showImageMarkdown(result.details);
+				if (md) blocks.push(md);
 			}
 		} else if (m.role === "custom") {
 			const marker = m as LhMarkerMessage;
@@ -562,6 +632,9 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 			} else if (marker.customType === "practice-thinking") {
 				const text = (marker.details as { text?: unknown } | null)?.text;
 				if (typeof text === "string" && text.trim()) blocks.push(`### Learner (notes on the problem)\n\n${text.trim()}`);
+			} else if (marker.customType === "subagent-steer") {
+				const md = visualSteerMarkdown(marker.details);
+				if (md) blocks.push(md);
 			}
 		}
 	}
@@ -581,22 +654,84 @@ function quoteBlocks(quotes: readonly string[] | undefined): string {
 	return (quotes ?? []).map((q) => `<quote>\n${q}\n</quote>`).join("\n\n");
 }
 
+function escapePriorSideTag(text: string): string {
+	return text.replace(/<\/prior_side_questions>/gi, "&lt;/prior_side_questions&gt;");
+}
+
+function priorSideQuestionsBlock(currentThreadId: string, otherThreads?: readonly SideChatThread[]): string | null {
+	if (!otherThreads || otherThreads.length === 0) return null;
+	const exchanges: { timestamp: number; order: number; entry: string }[] = [];
+	let order = 0;
+	for (const other of otherThreads) {
+		if (other.id === currentThreadId) continue;
+		const msgs = other.messages;
+		for (let i = 0; i < msgs.length; i++) {
+			const question = msgs[i]!;
+			if (question.role !== "user") continue;
+			const qText = question.text.trim();
+			if (!qText) continue;
+			let settled: SideChatMessage | undefined;
+			for (let j = i + 1; j < msgs.length && msgs[j]!.role !== "user"; j++) {
+				const candidate = msgs[j]!;
+				if (candidate.role === "assistant" && !candidate.pending && candidate.error === undefined && candidate.text.trim()) {
+					settled = candidate;
+				}
+			}
+			if (!settled) continue;
+			const aText = settled.text.trim();
+			const entry = `Q: ${escapePriorSideTag(qText)}\nA: ${escapePriorSideTag(aText)}${settled.stopped ? " (stopped)" : ""}`;
+			exchanges.push({
+				timestamp: Date.parse(settled.at) || Date.parse(question.at) || 0,
+				order: order++,
+				entry,
+			});
+		}
+	}
+	if (exchanges.length === 0) return null;
+	exchanges.sort((a, b) => a.timestamp - b.timestamp || a.order - b.order);
+	const recent = exchanges.slice(-PRIOR_SIDE_MAX_EXCHANGES);
+	const selected: string[] = [];
+	let total = 0;
+	for (let i = recent.length - 1; i >= 0; i--) {
+		const item = recent[i]!;
+		if (selected.length === 0) {
+			const clipped = clipExact(item.entry, PRIOR_SIDE_MAX_CHARS);
+			selected.push(clipped);
+			total = clipped.length;
+		} else {
+			const nextTotal = total + 2 + item.entry.length;
+			if (nextTotal > PRIOR_SIDE_MAX_CHARS) break;
+			selected.push(item.entry);
+			total = nextTotal;
+		}
+	}
+	selected.reverse();
+	return selected.join("\n\n");
+}
+
 /**
  * The full turn list for answering the thread's LAST (unanswered) user
- * message. The lesson document and the anchor passage ride the first
- * user turn; earlier answers replay as assistant turns (a failed or
- * stopped answer keeps its partial text plus a note, so roles alternate).
+ * message. The lesson document, optional settled prior side exchanges from
+ * other segments, and the anchor passage ride the first user turn; earlier
+ * answers replay as assistant turns (a failed or stopped answer keeps its
+ * partial text plus a note, so roles alternate).
  */
-export function sideChatModelTurns(thread: SideChatThread, lessonDocument: string): SideModelTurn[] {
+export function sideChatModelTurns(
+	thread: SideChatThread,
+	lessonDocument: string,
+	otherThreads?: readonly SideChatThread[],
+): SideModelTurn[] {
 	const turns: SideModelTurn[] = [];
+	const prior = priorSideQuestionsBlock(thread.id, otherThreads);
 	thread.messages.forEach((message, i) => {
 		if (message.role === "user") {
 			const parts: string[] = [];
 			if (i === 0) {
-				parts.push(
-					`<lesson>\n${lessonDocument || "(The session has no teaching content yet.)"}\n</lesson>`,
-					`The learner opened this side question on the following passage of the lesson:\n\n<passage>\n${thread.anchor.blockText}\n</passage>`,
-				);
+				parts.push(`<lesson>\n${lessonDocument || "(The session has no teaching content yet.)"}\n</lesson>`);
+				if (prior) {
+					parts.push(`Earlier settled side questions from other steps of this session:\n\n<prior_side_questions>\n${prior}\n</prior_side_questions>`);
+				}
+				parts.push(`The learner opened this side question on the following passage of the lesson:\n\n<passage>\n${thread.anchor.blockText}\n</passage>`);
 			}
 			const quotes = quoteBlocks(message.quotes);
 			if (quotes) parts.push(`The learner highlighted:\n\n${quotes}`);
