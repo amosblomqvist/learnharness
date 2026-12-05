@@ -4,7 +4,9 @@ This is a developer reference for display-only recovery of model-authored escapi
 
 ## Boundary
 
-Tool arguments are shape-decoded, schema-converted, validated, and cleaned **before** presentation. `ToolContentResponse` then applies `repairMathForDisplay` and ordinary Markdown rendering. Teaching/probing questions, asks, recalls/explanations, and practice statements/solutions share this path; ordinary assistant prose does not.
+Tool arguments are shape-decoded, schema-converted, validated, and cleaned **before** presentation. `ToolContentResponse` then applies `repairMathForDisplay` and ordinary Markdown rendering. Teaching/probing questions, asks, recalls/explanations, and practice statements/solutions share this path; ordinary assistant prose does not get tool-specific math recovery.
+
+Completed Markdown (tool text, transcript prose and reasoning, saved side replies) renders statically. Only arriving Markdown uses incomplete-Markdown repair, which can mistake a half-open interval such as `[3, ∞)` for a link while streaming. The transcript follows the active native assistant message and its latest content block, not the whole turn's running status or the reordered display tail. At `message_end` it renders complete text even if more steps remain. The coalesced wire does not carry individual block-end events, so the last content block may keep live repair until another block or the message end arrives. The side helper's live answer uses streaming until it becomes history. Both modes retain the existing shared Markdown rendering configuration.
 
 Recovery must not change persisted arguments, option identities, shuffling, grading, learner answers, or future answer snapshots. Those use source-derived, schema-parsed content.
 
