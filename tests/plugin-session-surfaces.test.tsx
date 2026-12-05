@@ -11,6 +11,8 @@ import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "../components/p
 import { isInteractionScopeEligible } from "../components/plugin-input-focus.ts";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { SideThreadPopover } from "../components/side-thread.tsx";
+import { PhaseChip } from "../components/phase-divider.tsx";
+import { TopBar } from "../components/top-bar.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import type { PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginUiContent, PluginWidgetHandle } from "../src/core/plugin-ui.ts";
 
@@ -68,11 +70,13 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 		token = usePageSurfaceBoundary({ active: state.active, viewKey: state.viewKey, bodyRef: body });
 		const chromeStyle = useSurfaceChromeStyle(token);
 		return <><button data-chrome="">Top bar</button><aside>Sidebar</aside>
-			<main data-host-main="" style={{ isolation: "isolate" }}><div ref={body} data-session-body="" className="relative flex min-h-0 flex-1">
+			<main data-host-main="" data-session-surface="" style={{ isolation: "isolate" }}>
+				<TopBar sidebarToggle={false}><PhaseChip phase="probe" /></TopBar>
+				<div ref={body} data-session-body="" className="relative flex min-h-0 flex-1">
 				<div data-native-body=""><h2 tabIndex={-1}>Session</h2><input data-native-input="" /><button>Native Submit</button></div>
 				{onMount && <DirectViewMount ui={ui} mount={onMount} />}
 				{state.helper && <SideThreadPopover state={{ threadId: "helper", segmentId: "segment", messages: [], answering: false, streamText: "", mode: "popover", anchor: { kind: "element", element: document.body } }} chatId="fixture"
-					composer={() => document.querySelector("[data-native-input]")} draft="Retained helper draft"
+					draft="Retained helper draft"
 					onAsk={async () => true} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => { helperCloses++; }} />}
 				<SurfaceRegion target={token}>{state.nativeView && <NativeFocus />}</SurfaceRegion>
 			</div><div data-floating-chrome="" style={chromeStyle}>Floating page chrome</div></main>
@@ -115,10 +119,14 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 	}
 }
 it("an already-open floating helper is native session content: covered and inactive, then restored without losing its draft", async () => withFixture(async f => {
+	const controls = document.querySelector<HTMLElement>("header")!;
+	assert.ok(controls);
+	controls.getBoundingClientRect = () => ({ bottom: 60 }) as DOMRect;
 	await f.render({ helper: true });
 	const boundary = findSurfaceBoundary(f.target())!;
 	const helper = document.querySelector<HTMLElement>("[data-testid='side-thread-popover']")!;
 	const input = helper.querySelector<HTMLTextAreaElement>("textarea")!;
+	assert.equal(helper.style.top, "68px", "the upstream TopBar alone anchors the helper");
 	assert.equal(helper.parentElement === boundary.body, true, "fixed geometry does not escape native-body coverage via a body portal");
 	assert.equal(f.controller.getSnapshot().length, 0, "the companion is not a popup that blocks its main composer");
 	assert.equal(isInteractionScopeEligible(input, f.controller), true);
