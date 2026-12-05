@@ -459,10 +459,9 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			return modelValue();
 		} catch {
 			if (sequence === catalogSequence) {
-				const firstFailure = catalogError === null;
 				if (catalog.length) { catalog = []; authorityRevision++; }
 				catalogError = publicError(fail("catalog"));
-				if (firstFailure) notify("none", notifyCatalogReaders);
+				notify("none", notifyCatalogReaders);
 			}
 			return modelValue();
 		}

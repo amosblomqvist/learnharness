@@ -150,15 +150,14 @@ export function catalogSlots(): SlotPins {
  *  saving a key immediately federates the provider into the picker. */
 export function catalogProviders(): CatalogProvider[] {
 	piModels();
-	const chatGPTCatalogError = chatGPTStatus().catalogError;
-	return AUTH_PROVIDER_KEYS.map((p) => ({
+	return AUTH_PROVIDER_KEYS.map<CatalogProvider>((p) => ({
 		id: p.id,
 		envVar: p.envVar,
 		keyPresent: providerKeyPresent(p.id),
 	})).concat([
 		{
 			id: "chatgpt", envVar: "", keyPresent: chatGPTConnected(),
-			...(chatGPTCatalogError ? { catalogError: chatGPTCatalogError } : {}),
+			catalogError: chatGPTStatus().catalogError ?? undefined,
 		},
 		{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
 		...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),

@@ -313,7 +313,7 @@ test("revoking catalog authority during discovery prevents a second request", as
 	assert.equal(attempts, 1);
 });
 
-test("repeated catalog failures settle without another status push, and a retry recovers", async () => {
+test("catalog reads publish status without requesting another catalog read", async () => {
 	let discoveryStatus = 200;
 	const catalogPushes: boolean[] = [];
 	const f = await loggedIn({
@@ -334,17 +334,17 @@ test("repeated catalog failures settle without another status push, and a retry 
 		assert.deepEqual(catalogPushes.slice(before), [false]);
 
 		assert.equal((await f.service.models(false)).status.catalogError, first.status.catalogError);
-		assert.deepEqual(catalogPushes.slice(before), [false]);
+		assert.deepEqual(catalogPushes.slice(before), [false, false]);
 
 		discoveryStatus = 200;
 		const recovered = await f.service.models(false);
 		assert.deepEqual(recovered.models, healthy.models);
 		assert.equal(recovered.status.catalogError, null);
-		assert.deepEqual(catalogPushes.slice(before), [false, false]);
+		assert.deepEqual(catalogPushes.slice(before), [false, false, false]);
 
 		discoveryStatus = 503;
 		await f.service.models();
-		assert.deepEqual(catalogPushes.slice(before), [false, false, true]);
+		assert.deepEqual(catalogPushes.slice(before), [false, false, false, true]);
 	} finally { f.service.close(); }
 });
 
