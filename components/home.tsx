@@ -22,6 +22,7 @@ import { SourceDocumentsPicker } from "@/components/session-documents";
 import { cn } from "@/lib/utils";
 import { SessionStarter } from "@/components/start-session";
 import type { TurnUsage } from "@/src/core";
+import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/components/teaching-style-picker";
 import { StudyTimeOverlay } from "@/components/study-time-overlay";
 
 /**
@@ -75,6 +76,7 @@ export function Home({
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
+	const [styleGone, setStyleGone] = useState(false);
 	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
 	 * the keyboard from the stop. Falling edge only; this surface's only
 	 * dictation target IS this textarea, so no case-split is needed. */
@@ -105,6 +107,8 @@ export function Home({
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
 	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	const teachingStyles = useTeachingStyles(mode === "teach");
+	const styleId = teachingStyles.styleId;
 	const [documents, setDocuments] = useState<File[]>([]);
 	const documentsRef = useRef<File[]>([]);
 	const applyDocuments = (next: File[]) => { documentsRef.current = next; setDocuments(next); };
@@ -153,6 +157,7 @@ export function Home({
 		startingRef.current = true;
 		setBusy(true);
 		setStartError(false);
+		setStyleGone(false);
 		try {
 			// The map context (owner, 2026-10-04): picks in EITHER mode ride
 			// the CREATION as graphContext — the server writes a
@@ -161,13 +166,17 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
-				...(mode === "practice" ? { kind: "practice" } : {}),
+				...(mode === "practice" ? { kind: "practice" } : styleId ? { styleId } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong), mode === "teach" ? documentsRef.current : []);
 			router.push(target);
 		} catch {
 			startingRef.current = false;
 			setBusy(false);
+			if (mode === "teach" && styleId && !(await teachingStyles.reload()).some((style) => style.id === styleId)) {
+				setStyleGone(true);
+				return;
+			}
 			setStartError(true);
 		}
 	};
@@ -253,6 +262,8 @@ export function Home({
 						)}
 					/>
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+					{styleGone && <p role="alert" data-testid="teaching-style-gone" className="mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
+					{mode === "teach" && <TeachingStylePicker styles={teachingStyles.styles} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />}
 					<form
 						data-attachment-composer=""
 						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"

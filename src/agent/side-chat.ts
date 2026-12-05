@@ -28,7 +28,7 @@ import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
 import type { SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
-import { readPromptOverride } from "./prompt-segments.ts";
+import { readPersonalInstructions, readPromptOverride } from "./prompt-segments.ts";
 
 const PROMPTS_DIR = path.join(PATHS.root, "src", "agent", "prompts");
 const SIDE_BASE = path.join(PROMPTS_DIR, "side-chat", "00-base.md");
@@ -53,6 +53,7 @@ export function composeSideChatInstructions(switches: Record<string, boolean> = 
 		segments.push(override ?? readSource(path.join(PROMPTS_DIR, ...key.split("/"))));
 	}
 	segments.push(readSource(SIDE_STYLE));
+	segments.push(readPersonalInstructions() ?? "");
 	return segments
 		.map((s) => s.trim())
 		.filter(Boolean)

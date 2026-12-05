@@ -18,6 +18,7 @@
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
 - [SourceDocumentRef](#sourcedocumentref) — supporting declaration
+- [TeachingStyleRef](#teachingstyleref) — supporting declaration
 - [TurnUsage](#turnusage) — supporting declaration
 
 ## CallUsage
@@ -161,6 +162,7 @@ export interface ChatRecord {
     imageSnapshots?: Record<string, ImageSnapshot>;
     visualArtifacts?: Record<string, VisualArtifact>;
     kind?: ChatKind;
+    teachingStyle?: TeachingStyleRef;
     notes?: string;
     references?: SessionReference[];
     sourceDocuments?: SourceDocumentRef[];
@@ -173,7 +175,7 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [TurnUsage](contracts-chat.md#turnusage), [VisualArtifact](contracts-visual-explanation.md#visualartifact).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [TeachingStyleRef](contracts-chat.md#teachingstyleref), [TurnUsage](contracts-chat.md#turnusage), [VisualArtifact](contracts-visual-explanation.md#visualartifact).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -185,6 +187,7 @@ export interface ChatRecord {
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [visualArtifacts](#chatrecord-visualartifacts)
 - [kind](#chatrecord-kind)
+- [teachingStyle](#chatrecord-teachingstyle)
 - [notes](#chatrecord-notes)
 - [references](#chatrecord-references)
 - [sourceDocuments](#chatrecord-sourcedocuments)
@@ -247,6 +250,15 @@ The session's kind; an absent field reads as teach.
 
 ```ts
 kind?: ChatKind;
+```
+
+### ChatRecord teachingStyle
+
+The teaching style this Teach session was created with. Absent reads as
+the Socratic built-in. Never set on practice sessions.
+
+```ts
+teachingStyle?: TeachingStyleRef;
 ```
 
 ### ChatRecord notes
@@ -1003,6 +1015,49 @@ name: string;
 
 ```ts
 path: string;
+```
+
+## TeachingStyleRef
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+A session's recorded teaching style. Built-in styles carry id and name
+only and resolve live from source each turn. User styles carry a body
+snapshot taken at creation, so later edits or deletes never reach the
+session. Read per turn, so a future switch only rewrites this field.
+
+```ts
+export interface TeachingStyleRef {
+    id: string;
+    name: string;
+    body?: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#teachingstyleref-id)
+- [name](#teachingstyleref-name)
+- [body](#teachingstyleref-body)
+
+### TeachingStyleRef id
+
+```ts
+id: string;
+```
+
+### TeachingStyleRef name
+
+```ts
+name: string;
+```
+
+### TeachingStyleRef body
+
+Present only for user-style snapshots.
+
+```ts
+body?: string;
 ```
 
 ## TurnUsage

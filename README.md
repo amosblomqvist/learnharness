@@ -45,8 +45,11 @@ Instead of just giving you an explanation, it uses your answers and thinking to 
 
 1. **Measure.** Before teaching, the agent finds where your understanding ends on each part the lesson depends on. Your answers, confidence, and thinking show it where to start.
 2. **Plan.** It works out a dependency map from that starting point to your goal. You can see the plan, and the lesson adapts when your understanding turns out different.
-3. **Teach.** Each step builds on something you already understand. You predict, get an explanation, and check your understanding. Confusions are repaired before anything is built on them. The aim is for the goal to feel obviously true, not merely familiar.
+3. **Teach.** Each step builds on something you already understand, and each step is checked. Confusions are repaired before anything is built on them. The aim is for the goal to feel obviously true, not merely familiar.
+   How it teaches is up to you: pick a **teaching style** card before you start. *Socratic* (predict, learn, check) is the original method, *Guided lesson* explains with an example before asking anything, and *Worked examples* walks through solved problems and then leaves more and more steps to you. The **+** card creates your own style from plain instructions.
 4. **Practice.** Separate sessions pose varied problems that require the right knowledge to come to mind without being named first. Problems and hints adapt to your reasoning.
+
+**Personal instructions.** Settings → Agent has one free-text field added at the end of the tutor's instructions, in teaching, practice and side questions. Use it to correct a mistake the AI keeps making.
 
 **Think out loud.** The thinking fields let you explain your reasoning, uncertainties, and reactions in your own words. This is how the agent gets a detailed picture rather than just a record of right and wrong answers. You can type or use dictation.
 

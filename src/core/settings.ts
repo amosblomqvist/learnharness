@@ -356,6 +356,13 @@ export interface DictationSettings {
 	provider?: DictationProvider;
 }
 
+/** Teaching preferences. Written by the server when a Teach session is
+ *  created; read by the client as the next session's preselection. */
+export interface TeachingSettings {
+	/** Style id of the most recently created Teach session. */
+	lastStyleId?: string;
+}
+
 /** Agent settings — everything about the non-conversation machinery. */
 export interface AgentSettings {
 	/** Maximum simultaneous background-worker model requests (default 8).
@@ -701,6 +708,7 @@ export interface UserSettings {
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
 	agent?: AgentSettings;
+	teaching?: TeachingSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
 	/** The custom OpenAI-compatible endpoint (non-secret config only). */
@@ -1187,6 +1195,12 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.teaching !== undefined) {
+		const raw = r.teaching;
+		const lastStyleId = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			? (raw as Record<string, unknown>).lastStyleId : undefined;
+		out.teaching = typeof lastStyleId === "string" && lastStyleId.trim() ? { lastStyleId } : {};
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

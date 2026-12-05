@@ -2,6 +2,11 @@
 
 *(Owner theory, formulated 2026-09-24. This document is the canonical theory layer — the system prompts are a compression of it. Scope: the theory itself, and what it demands of the implementation. Not an implementation spec.)*
 
+> [!NOTE]
+> **Fork note (2026-12-04): this theory is now one teaching style.** Learners choose a teaching style when they start a Teach session. This document is the theory behind the **Socratic** style, the default (`src/agent/prompts/styles/socratic/`). Other styles, built-in or written by the learner, may teach differently: explanation before any question, worked examples with fading, or anything a user style describes. No single method suits every learner or every topic, and a learner who hits wall after wall of questions on unfamiliar material learns less, not more.
+>
+> Two parts hold under every style. The probe (§1, §10.1) still measures where the learner stands before teaching. And everything established in a session must be stated in the teacher's prose, because the knowledge graph (§4) is extracted from that prose alone. See [prompt composition](../src/agent/prompts/README.md#teaching-styles).
+
 ## 1. Two knowledge states
 
 A session is bounded by two states:

@@ -35,6 +35,7 @@ describe("isSyncedDataRelPath", () => {
 			"workspaces/ws-1/meta.json",
 			"study/intervals.jsonl",
 			"prompts/teacher.md",
+			"styles/user-123456.md",
 			"themes/custom.json",
 			"plugins/my-plugin/manifest.json",
 			"plugin-data/my-plugin/state.json",

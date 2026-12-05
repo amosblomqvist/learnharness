@@ -83,6 +83,15 @@ Practice uses the same turn/persistence/recovery path, not a separate problem-se
 
 [Prompt composition](../src/agent/prompts/README.md) and [tool-content display recovery](tool-content-recovery.md) have separate references. Plugins can add bounded question/problem types without replacing builtins; see [Trusted local plugins](#trusted-local-plugins-api-v1).
 
+### Teaching styles
+
+The probe is the same for every Teach session. After `probe_done`, the teacher's pedagogy comes from the session's **teaching style**. The learner picks it on the style cards above the composer (home and `/chat/new`, Teach mode only); the last used style is preselected (`settings.teaching.lastStyleId`, falling back to `socratic`).
+
+- `POST /api/chats` takes an optional `styleId`; it is ignored for practice and rejected when unknown. The record stores `teachingStyle: { id, name }` for a built-in style and `{ id, name, body }` for a user style. A user style is thus a snapshot taken at creation: editing or deleting it later changes nothing in existing sessions. Built-in styles are resolved from source on every turn. A record without the field is Socratic.
+- Each teacher turn turns the record into a prompt body through `teachingStyleBodyForRecord` ([`src/server/teaching-styles.ts`](../src/server/teaching-styles.ts)) and passes it as `teachingStyleBody`. The prober and practice never receive it. Because the style is read per turn, switching style mid-session would only need to rewrite `record.teachingStyle`; that switch is not built yet.
+- User styles are files under `styles/`, managed by `/api/styles` (built-ins are read-only). The global personal instructions are `prompts/personal.md`, managed by `/api/personal-instructions` and appended to every agent.
+- Graph extraction is style-independent: it reads only teacher prose, and a fixed contract composed after every style requires each established fact to be stated there. See [prompt composition](../src/agent/prompts/README.md#teaching-styles).
+
 ## Background work
 
 Research, PDF, demo, and visual tools persist jobs, acknowledge dispatch, and start independent workers through [`subagents/runner.ts`](../src/agent/subagents/runner.ts). Demos are checked using the browser helper; visuals use render-and-inspect loops. PDF/SVG rendering is native; demo execution uses Electron's browser service with system Chrome fallback. Ordinary figure SVGs receive the same two render-only repairs as their display (a missing root namespace and HTML `&nbsp;`), then rasterize only with resvg. Annotation inputs remain strict. Saved SVGs/downloads are not rewritten. Native SVG parsing/rendering failures go to the visual-maker's existing revision/failure handling, never a browser fallback; unsupported content silently ignored by resvg is not rescued by another engine.
@@ -152,7 +161,8 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | Worker computation and delivery obligations | `jobs/*.json` |
 | Propositions, chains, checkpoints, coverage | `graph/{nodes,chains,sessions,coverage}.jsonl` |
 | Sources, organization, positions, render preferences | JSON maps under `graph/` |
-| Preferences and prompt overrides | `settings.json`, `prompts/` |
+| Preferences, prompt overrides, personal instructions | `settings.json`, `prompts/` |
+| User teaching styles | `styles/*.md` |
 | Core plugin writable records | `core-plugin-data/<id>/` |
 | Community plugin code and writable records | `plugins/<id>/{dist,data}/` |
 | Keys and custom-endpoint binding | Separate `auth.json`, selected by `LH_AUTH_FILE` |

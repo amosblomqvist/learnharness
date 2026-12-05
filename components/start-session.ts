@@ -4,6 +4,7 @@ interface SessionCreation {
 	title: string;
 	kind?: "practice";
 	folderId?: string;
+	styleId?: string;
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
 }
 

@@ -34,7 +34,7 @@ function chatFile(id: string): string {
  *  phase, busy, pendingQuestion) is already announced by turn-started /
  *  turn-settled, which the sidebar refetches on. Silence here is law,
  *  not oversight. */
-function createChat(title: string, kind?: "practice", sourceDocuments?: ChatRecord["sourceDocuments"]): ChatRecord {
+function createChat(title: string, kind?: "practice", sourceDocuments?: ChatRecord["sourceDocuments"], teachingStyle?: ChatRecord["teachingStyle"]): ChatRecord {
 	const now = new Date().toISOString();
 	const record: ChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
@@ -46,6 +46,7 @@ function createChat(title: string, kind?: "practice", sourceDocuments?: ChatReco
 		// reads as teach — pre-practice records never migrate).
 		...(kind === "practice" ? { kind: "practice" as const } : {}),
 		...(sourceDocuments?.length ? { sourceDocuments } : {}),
+		...(teachingStyle && kind !== "practice" ? { teachingStyle } : {}),
 	};
 	fs.mkdirSync(PATHS.chats, { recursive: true });
 	writeChat(record);
@@ -87,7 +88,7 @@ function listChats(): ChatSummary[] {
 			.filter((f) => f.endsWith(".json"))
 			.map((f) => getChat(f.slice(0, -5)))
 			.filter((r): r is ChatRecord => r !== null)
-			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, visualArtifacts: _visualArtifacts, ...summary }) => {
+			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, notes: _notes, references: _references, sourceDocuments: _sourceDocuments, visualArtifacts: _visualArtifacts, teachingStyle: _teachingStyle, ...summary }) => {
 				// Per-record isolation (Wave B): a record whose messages fail the
 				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
 				// zero-back-compat wipe makes these "corrupt") must not blank the

@@ -40,6 +40,9 @@ const teacherAgent = await import("../src/agent/teacher-agent.ts");
 const { allSegmentPaths, effectivePromptSegments } = await import("../src/agent/prompt-segments.ts");
 const { isValidSegmentPath } = await import("../src/core/prompt-segments.ts");
 const { promptOverrides } = await import("../src/store/prompt-overrides.ts");
+const { resolveBuiltinStyle, listBuiltinStyles, DEFAULT_STYLE_ID } = await import("../src/agent/teaching-styles.ts");
+const { parseTeachingStyleFile, TeachingStyleParseError } = await import("../src/core/teaching-styles.ts");
+const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
 // Route-level pins drive the actual app/api handlers (framework-free
 // Request/Response), isolated under the same temp LH_DATA_DIR.
 const { PUT: putSettingsSection } = await import("../app/api/settings/[section]/route.ts");
@@ -189,13 +192,12 @@ describe("the source-derived segment list", () => {
 				"shared/40-formatting.md",
 			],
 		);
-		assert.equal(teacher.some((s) => s.path === "teacher/05-method.md"), true);
-		assert.equal(teacher.some((s) => s.path === "teacher/10-planning.md"), true);
-		assert.equal(teacher.some((s) => s.path === "teacher/60-probing-in-brief.md"), false);
+		// Teacher: teaching styles own the method and teacher/ fragments are
+		// fixed session mechanics — neither is an editable segment.
+		assert.equal(teacher.some((s) => s.path.startsWith("teacher/")), false);
+		assert.equal(allSegmentPaths().some((p) => p.startsWith("teacher/") || p.startsWith("styles/")), false);
 		assert.equal(
-			teacher.every(
-				(s) => s.path === "system-prompt.md" || s.path.startsWith("teacher/") || s.path.startsWith("shared/"),
-			),
+			teacher.every((s) => s.path === "system-prompt.md" || s.path.startsWith("shared/")),
 			true,
 		);
 		// the shared fragments compose for BOTH agents, same path key.
@@ -215,24 +217,28 @@ describe("the source-derived segment list", () => {
 	});
 
 	it("effective segments: switch+file → override; either missing → source text", () => {
-		promptOverrides.writeOverride("teacher/20-teaching.md", "MY WAY");
-		const switches = { "teacher/20-teaching.md": true, "system-prompt.md": false };
-		const teacher = effectivePromptSegments("teacher", switches);
-		const teaching = teacher.find((s) => s.path === "teacher/20-teaching.md");
-		assert.ok(teaching);
-		assert.equal(teaching.overrideText, "MY WAY");
-		assert.equal(teaching.enabled, true);
-		// base: switch OFF with file ABSENT → source, disabled
-		const base = teacher.find((s) => s.path === "system-prompt.md");
-		assert.ok(base);
-		assert.equal(base.overrideText, null);
-		assert.equal(base.enabled, false);
-		// a switch for a segment with NO override file never enables it
-		const weird = effectivePromptSegments("teacher", { "teacher/10-planning.md": true });
-		const planning = weird.find((s) => s.path === "teacher/10-planning.md");
-		assert.ok(planning);
-		assert.equal(planning.enabled, false);
-		assert.equal(planning.overrideText, null);
+		promptOverrides.writeOverride("prober/10-probe-doctrine.md", "MY WAY");
+		try {
+			const switches = { "prober/10-probe-doctrine.md": true, "system-prompt.md": false };
+			const prober = effectivePromptSegments("prober", switches);
+			const doctrine = prober.find((s) => s.path === "prober/10-probe-doctrine.md");
+			assert.ok(doctrine);
+			assert.equal(doctrine.overrideText, "MY WAY");
+			assert.equal(doctrine.enabled, true);
+			// base: switch OFF with file ABSENT → source, disabled
+			const base = prober.find((s) => s.path === "system-prompt.md");
+			assert.ok(base);
+			assert.equal(base.overrideText, null);
+			assert.equal(base.enabled, false);
+			// a switch for a segment with NO override file never enables it
+			const weird = effectivePromptSegments("prober", { "shared/10-voice.md": true });
+			const voice = weird.find((s) => s.path === "shared/10-voice.md");
+			assert.ok(voice);
+			assert.equal(voice.enabled, false);
+			assert.equal(voice.overrideText, null);
+		} finally {
+			promptOverrides.deleteOverride("prober/10-probe-doctrine.md");
+		}
 	});
 
 	it("adapts to source changes by construction: the list is computed, not stored", () => {
@@ -250,10 +256,13 @@ describe("the source-derived segment list", () => {
 describe("composeInstructions: override honoring + the byte-identical source path", () => {
 	const { composeInstructions, createTeacherAgent } = teacherAgent;
 
-	it("switches-less composition is byte-identical to the pre-refactor loader", () => {
+	it("switches-less composition equals the plain loader (teacher: Socratic style, then mechanics)", () => {
 		// The plain loader, rebuilt inline: base + the agent's own
 		// fragments + the shared/ appendix (the 2026-09-27 reorder),
-		// trimmed, empties dropped, joined with the separator.
+		// trimmed, empties dropped, joined with the separator. Teacher's
+		// "own fragments" are the Socratic style fragments followed by the
+		// teacher/ session mechanics — the pre-styles order, with
+		// 38-session-contract.md now between 30-question-principles and 40-jobs.
 		const oldLoader = (kind: "prober" | "teacher") => {
 			const fragmentsOf = (dir: string) =>
 				fs
@@ -265,28 +274,64 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 			const base = fs.readFileSync("src/agent/system-prompt.md", "utf-8").trim();
 			return [
 				base,
+				...(kind === "teacher" ? fragmentsOf("src/agent/prompts/styles/socratic") : []),
 				...fragmentsOf(`src/agent/prompts/${kind}`),
 				...fragmentsOf("src/agent/prompts/shared"),
 			].join("\n\n---\n\n");
 		};
 		assert.equal(composeInstructions("teacher"), oldLoader("teacher"));
 		assert.equal(composeInstructions("prober"), oldLoader("prober"));
+		const teacher = composeInstructions("teacher");
+		const principles = teacher.indexOf(fs.readFileSync("src/agent/prompts/styles/socratic/30-question-principles.md", "utf-8").trim());
+		const contract = teacher.indexOf(fs.readFileSync("src/agent/prompts/teacher/38-session-contract.md", "utf-8").trim());
+		const jobs = teacher.indexOf(fs.readFileSync("src/agent/prompts/teacher/40-jobs.md", "utf-8").trim());
+		assert.ok(principles >= 0 && principles < contract && contract < jobs, "session contract sits between the method and the mechanics");
 	});
 
 	it("an enabled override swaps in; switch off or file absent composes source", () => {
-		promptOverrides.writeOverride("teacher/20-teaching.md", "CUSTOM TEACHING LOOP");
+		promptOverrides.writeOverride("prober/10-probe-doctrine.md", "CUSTOM PROBE DOCTRINE");
 		try {
-			const on = composeInstructions("teacher", { "teacher/20-teaching.md": true });
-			assert.ok(on.includes("CUSTOM TEACHING LOOP"), "override composes when switch on");
-			assert.ok(!on.includes("# Teach — one step at a time"), "source text is replaced");
+			const source = fs.readFileSync("src/agent/prompts/prober/10-probe-doctrine.md", "utf-8").trim();
+			const on = composeInstructions("prober", { "prober/10-probe-doctrine.md": true });
+			assert.ok(on.includes("CUSTOM PROBE DOCTRINE"), "override composes when switch on");
+			assert.ok(!on.includes(source), "source text is replaced");
 			// switch off → source default (the file stays on disk)
-			const off = composeInstructions("teacher", {});
-			assert.ok(off.includes("# Teach — one step at a time"), "source composes when switch off");
-			// switch on for a segment with NO file → source (enabled needs both)
-			const noFile = composeInstructions("teacher", { "teacher/10-planning.md": true });
-			assert.ok(noFile.includes("# Planning"), "file absent → source default");
+			assert.ok(composeInstructions("prober", {}).includes(source), "source composes when switch off");
 		} finally {
-			promptOverrides.deleteOverride("teacher/20-teaching.md");
+			promptOverrides.deleteOverride("prober/10-probe-doctrine.md");
+		}
+		// switch on for a segment with NO file → source (enabled needs both)
+		assert.equal(composeInstructions("prober", { "prober/10-probe-doctrine.md": true }), composeInstructions("prober"));
+	});
+
+	it("teacher/* and style fragment overrides no longer compose, even switched on with a file", () => {
+		const paths = ["teacher/20-teaching.md", "teacher/40-jobs.md", "teacher/38-session-contract.md"];
+		for (const p of paths) promptOverrides.writeOverride(p, `IGNORED OVERRIDE ${p}`);
+		try {
+			const switches = Object.fromEntries(paths.map((p) => [p, true]));
+			const composed = composeInstructions("teacher", switches);
+			assert.equal(composed, composeInstructions("teacher"));
+			assert.doesNotMatch(composed, /IGNORED OVERRIDE/);
+			assert.ok(composed.includes("# Teach — one step at a time"), "the Socratic source still composes");
+		} finally {
+			for (const p of paths) promptOverrides.deleteOverride(p);
+		}
+	});
+
+	it("the system-prompt.md override reaches the teacher through a base: true style", () => {
+		promptOverrides.writeOverride("system-prompt.md", "CUSTOM BASE FOR STYLES");
+		try {
+			const switches = { "system-prompt.md": true };
+			for (const id of ["socratic", "guided-lesson", "worked-examples"]) {
+				const style = resolveBuiltinStyle(id, switches);
+				assert.ok(style);
+				assert.ok(style.body.startsWith("CUSTOM BASE FOR STYLES\n\n---\n\n"), id);
+				const composed = composeInstructions("teacher", switches, { styleBody: style.body });
+				assert.ok(composed.startsWith("CUSTOM BASE FOR STYLES"), id);
+			}
+			assert.ok(composeInstructions("teacher", switches).startsWith("CUSTOM BASE FOR STYLES"), "default style honors it too");
+		} finally {
+			promptOverrides.deleteOverride("system-prompt.md");
 		}
 	});
 
@@ -331,7 +376,7 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 // path heals any orphan that still arises (disk wipes outside the app).
 
 describe("delete clears the switch — the record and file agree by construction", () => {
-	const SEGMENT = "teacher/20-teaching.md";
+	const SEGMENT = "prober/10-probe-doctrine.md";
 
 	it("DELETE removes the file AND clears the on-switch in one operation", async () => {
 		promptOverrides.writeOverride(SEGMENT, "custom teaching");
@@ -339,7 +384,7 @@ describe("delete clears the switch — the record and file agree by construction
 		assert.equal(on.status, 200, "ON with a real file is valid");
 		assert.equal(readSettingsRecord()?.agent?.prompts?.[SEGMENT], true, "switch landed in the record");
 
-		const res = await deleteSegment(["teacher", "20-teaching.md"]);
+		const res = await deleteSegment(["prober", "10-probe-doctrine.md"]);
 		assert.equal(res.status, 200);
 		const body = (await res.json()) as { deleted: boolean; switchCleared: boolean };
 		assert.deepEqual(body, { path: SEGMENT, deleted: true, switchCleared: true }, "the response names what happened");
@@ -354,7 +399,7 @@ describe("delete clears the switch — the record and file agree by construction
 	});
 
 	it("DELETE is idempotent for file and switch — nothing to clear, still 200", async () => {
-		const res = await deleteSegment(["teacher", "20-teaching.md"]);
+		const res = await deleteSegment(["prober", "10-probe-doctrine.md"]);
 		assert.equal(res.status, 200);
 		const body = (await res.json()) as { switchCleared: boolean };
 		assert.equal(body.switchCleared, false, "no switch was present — nothing cleared");
@@ -362,7 +407,7 @@ describe("delete clears the switch — the record and file agree by construction
 });
 
 describe("an orphaned ON heals to OFF on write — never a 400 (the invariant: a user can never get stuck)", () => {
-	const SEGMENT = "teacher/20-teaching.md";
+	const SEGMENT = "prober/10-probe-doctrine.md";
 
 	it("the exact repro: file wiped at disk level → UI mirrors the orphan and flips a tool toggle → the write SUCCEEDS and heals", async () => {
 		promptOverrides.writeOverride(SEGMENT, "custom teaching");
@@ -371,7 +416,7 @@ describe("an orphaned ON heals to OFF on write — never a 400 (the invariant: a
 
 		// The disk-level wipe — OUTSIDE the app (the delete route now clears
 		// the switch, so this is the only way an orphan still arises).
-		fs.rmSync(path.join(PROMPTS_OVERRIDE_DIR, "teacher", "20-teaching.md"));
+		fs.rmSync(path.join(PROMPTS_OVERRIDE_DIR, "prober", "10-probe-doctrine.md"));
 
 		// The exact trap shape: the client mirrors the record's orphaned ON
 		// while writing an unrelated tool toggle. Today (pre-fix) → 400 forever.
@@ -477,6 +522,157 @@ describe("Practice settings API and effective prompt loading", () => {
 			} finally { promptOverrides.deleteOverride(segment); }
 		}
 	});
+});
+
+describe("teacher paths are no longer editable segments (routes)", () => {
+	it("PUT text for a teacher/* path is a 400, like any non-current segment", async () => {
+		const res = await putPromptText(new Request("http://test/api/settings/prompts", {
+			method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "x" }),
+		}), { params: Promise.resolve({ segment: ["teacher", "20-teaching.md"] }) });
+		assert.equal(res.status, 400);
+		assert.equal(promptOverrides.readOverride("teacher/20-teaching.md"), null);
+	});
+
+	it("a teacher/* ON switch with a legacy file heals to OFF on write; GET lists no teacher/* rows", async () => {
+		promptOverrides.writeOverride("teacher/20-teaching.md", "legacy override");
+		try {
+			const res = await putSection("agent", { prompts: { "teacher/20-teaching.md": true } });
+			assert.equal(res.status, 200);
+			assert.equal(readSettingsRecord()?.agent?.prompts?.["teacher/20-teaching.md"], undefined);
+			const view = await (await getPromptSegments()).json();
+			assert.equal(view.teacher.some((s: { path: string }) => s.path.startsWith("teacher/")), false);
+			assert.equal(view.teacher[0].path, "system-prompt.md");
+		} finally {
+			promptOverrides.deleteOverride("teacher/20-teaching.md");
+		}
+	});
+});
+
+describe("built-in teaching styles", () => {
+	const { composeInstructions } = teacherAgent;
+	const fragmentsOf = (dir: string) =>
+		fs.readdirSync(dir).filter((f) => /^\d+-[\w.-]+\.md$/.test(f)).sort()
+			.map((f) => fs.readFileSync(path.join(dir, f), "utf-8").trim()).filter(Boolean);
+	const sharedTexts = () => fragmentsOf("src/agent/prompts/shared");
+	const baseText = () => fs.readFileSync("src/agent/system-prompt.md", "utf-8").trim();
+
+	it("lists the three built-ins in order with parsed metadata", () => {
+		assert.equal(DEFAULT_STYLE_ID, "socratic");
+		assert.deepEqual(listBuiltinStyles(), [
+			{ id: "socratic", name: "Socratic", description: "Discover each step yourself: predict, then learn, then check. The original LearnHarness method.", icon: "Lightbulb" },
+			{ id: "guided-lesson", name: "Guided lesson", description: "Explanation and an example first, then a question to check it landed. Nothing is asked before it has been taught.", icon: "BookOpen" },
+			{ id: "worked-examples", name: "Worked examples", description: "Learn by studying fully solved examples, then complete examples with more and more steps left for you.", icon: "Calculator" },
+		]);
+		// every built-in directory is listed, nothing else
+		assert.deepEqual(fs.readdirSync("src/agent/prompts/styles").sort(), ["guided-lesson", "socratic", "worked-examples"]);
+		assert.equal(resolveBuiltinStyle("nope"), null);
+	});
+
+	it("socratic = base + its fragments (empty body dropped)", () => {
+		const style = resolveBuiltinStyle("socratic");
+		assert.ok(style);
+		assert.equal(style.body, [baseText(), ...fragmentsOf("src/agent/prompts/styles/socratic")].join("\n\n---\n\n"));
+	});
+
+	for (const id of ["guided-lesson", "worked-examples"]) {
+		it(`${id} composes base + style body + session contract + mechanics + shared`, () => {
+			const style = resolveBuiltinStyle(id);
+			assert.ok(style);
+			const body = parseTeachingStyleFile(fs.readFileSync(`src/agent/prompts/styles/${id}/style.md`, "utf-8")).body;
+			assert.ok(body.length > 0);
+			assert.equal(style.body, [baseText(), body].join("\n\n---\n\n"));
+			const composed = composeInstructions("teacher", undefined, { styleBody: style.body });
+			assert.equal(composed, [baseText(), body, ...fragmentsOf("src/agent/prompts/teacher"), ...sharedTexts()].join("\n\n---\n\n"));
+			assert.ok(fragmentsOf("src/agent/prompts/teacher")[0]!.startsWith("# Session contract"));
+			assert.ok(!composed.includes("# Teach — one step at a time"), "no Socratic doctrine leaks in");
+		});
+	}
+
+	it("teachingStyleBody threads into the teacher only", () => {
+		const engine = fauxEngine();
+		const style = resolveBuiltinStyle("guided-lesson")!;
+		const teacher = teacherAgent.createTeacherAgent(undefined, { engine, teachingStyleBody: style.body });
+		assert.equal(teacher.state.systemPrompt, composeInstructions("teacher", undefined, { styleBody: style.body }));
+		const prober = teacherAgent.createProberAgent({ chatId: undefined } as never, { engine, teachingStyleBody: style.body });
+		assert.equal(prober.state.systemPrompt, composeInstructions("prober"));
+		const practice = teacherAgent.createPracticeAgent({} as never, { engine, tools: {}, teachingStyleBody: style.body });
+		assert.equal(practice.state.systemPrompt, composeInstructions("practice"));
+	});
+});
+
+describe("teaching-style frontmatter parser", () => {
+	const ok = "---\nname: X\ndescription: Does: things\nicon: Brain\n---\n\nBody text\n";
+
+	it("parses metadata, splits at the first colon, defaults base to false, trims the body", () => {
+		assert.deepEqual(parseTeachingStyleFile(ok), { name: "X", description: "Does: things", icon: "Brain", base: false, body: "Body text" });
+		assert.equal(parseTeachingStyleFile(ok.replace("icon: Brain", "icon: Brain\nbase: true")).base, true);
+		assert.equal(parseTeachingStyleFile(ok.replace("Body text\n", "")).body, "");
+		assert.equal(parseTeachingStyleFile(ok.replace(/\n/g, "\r\n")).name, "X", "CRLF tolerated");
+	});
+
+	for (const [label, text] of [
+		["missing name", ok.replace("name: X\n", "")],
+		["empty name", ok.replace("name: X", "name:   ")],
+		["missing description", ok.replace("description: Does: things\n", "")],
+		["bad icon", ok.replace("icon: Brain", "icon: Rocket")],
+		["missing icon", ok.replace("icon: Brain\n", "")],
+		["bad base", ok.replace("icon: Brain", "icon: Brain\nbase: yes")],
+		["unknown key", ok.replace("icon: Brain", "icon: Brain\ncolor: red")],
+		["duplicate key", ok.replace("icon: Brain", "icon: Brain\nname: Y")],
+		["no colon", ok.replace("icon: Brain", "icon: Brain\njunk")],
+		["no frontmatter", "name: X\n"],
+		["unclosed frontmatter", "---\nname: X\n"],
+	] as const) {
+		it(`rejects ${label}`, () => {
+			assert.throws(() => parseTeachingStyleFile(text), TeachingStyleParseError);
+		});
+	}
+});
+
+describe("personal instructions compose last", () => {
+	const PERSONAL = () => path.join(PROMPTS_OVERRIDE_DIR, "personal.md");
+	const plugin = () => ({ instructions: ["PLUGIN INSTRUCTION"], tools: [] });
+	const builders = {
+		prober: (engine: PiEngine) => teacherAgent.createProberAgent({ chatId: "personal-chat" } as never, { engine, chatId: "personal-chat", pluginContributions: plugin }),
+		teacher: (engine: PiEngine) => teacherAgent.createTeacherAgent(undefined, { engine, chatId: "personal-chat", pluginContributions: plugin }),
+		practice: (engine: PiEngine) => teacherAgent.createPracticeAgent({ chatId: "personal-chat", chatStore: { getChat: () => null } } as never, { engine, chatId: "personal-chat", pluginContributions: plugin }),
+	};
+
+	it("is appended after plugin instructions for every agent and the side chat, and read fresh", () => {
+		const engine = fauxEngine();
+		fs.mkdirSync(PROMPTS_OVERRIDE_DIR, { recursive: true });
+		fs.writeFileSync(PERSONAL(), "\n  Call me Sam.  \n");
+		try {
+			for (const [kind, build] of Object.entries(builders)) {
+				const prompt = build(engine).state.systemPrompt;
+				assert.ok(prompt.endsWith("PLUGIN INSTRUCTION\n\n---\n\nCall me Sam."), kind);
+			}
+			assert.ok(composeSideChatInstructions().endsWith("\n\n---\n\nCall me Sam."), "side chat");
+			fs.writeFileSync(PERSONAL(), "Call me Alex.");
+			assert.ok(builders.teacher(engine).state.systemPrompt.endsWith("---\n\nCall me Alex."), "not cached");
+		} finally {
+			fs.rmSync(PERSONAL(), { force: true });
+		}
+	});
+
+	for (const [label, setup] of [
+		["missing", () => fs.rmSync(PERSONAL(), { force: true })],
+		["blank", () => { fs.mkdirSync(PROMPTS_OVERRIDE_DIR, { recursive: true }); fs.writeFileSync(PERSONAL(), "  \n\t\n"); }],
+	] as const) {
+		it(`is absent when the file is ${label}`, () => {
+			const engine = fauxEngine();
+			setup();
+			try {
+				for (const [kind, build] of Object.entries(builders)) {
+					assert.ok(build(engine).state.systemPrompt.endsWith("PLUGIN INSTRUCTION"), kind);
+				}
+				const side = composeSideChatInstructions();
+				assert.ok(side.endsWith(fs.readFileSync("src/agent/prompts/side-chat/90-style.md", "utf-8").trim()), "side chat ends with its style");
+			} finally {
+				fs.rmSync(PERSONAL(), { force: true });
+			}
+		});
+	}
 });
 
 describe("test isolation (the suite must never touch real user data)", () => {

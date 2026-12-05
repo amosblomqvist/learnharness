@@ -60,7 +60,13 @@ function withPayload(test: (fixture: {
 		write(path.join(".next", "static", "runtime.js"));
 		write(path.join("public", "asset.txt"));
 		write(path.join(STANDALONE, PROMPT));
-		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
+		for (const asset of [
+			["teacher", "38-session-contract.md"],
+			["styles", "socratic", "style.md"],
+			["styles", "socratic", "20-teaching.md"],
+			["styles", "guided-lesson", "style.md"],
+			["styles", "worked-examples", "style.md"],
+		]) write(path.join(STANDALONE, "src", "agent", "prompts", ...asset));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "00-base.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "90-style.md"));
 		test({ root, write, run: () => spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
@@ -217,7 +223,11 @@ describe("desktop standalone payload", () => {
 	});
 
 	it("still refuses missing runtime prompt assets, including the side brevity fragment", () => {
-		for (const asset of [PROMPT, path.join("src", "agent", "prompts", "side-chat", "90-style.md")]) withPayload(({ root, run }) => {
+		for (const asset of [
+			PROMPT,
+			path.join("src", "agent", "prompts", "side-chat", "90-style.md"),
+			path.join("src", "agent", "prompts", "styles", "guided-lesson", "style.md"),
+		]) withPayload(({ root, run }) => {
 			fs.rmSync(path.join(root, STANDALONE, asset));
 			const result = run();
 			assert.equal(result.status, 1);
