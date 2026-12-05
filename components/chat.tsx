@@ -90,6 +90,7 @@ import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import { SlashCommandsProvider, type SlashCommand } from "./slash-commands";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDock, type PluginProblemDockProps } from "./plugin-problem-dock";
@@ -1114,7 +1115,19 @@ export function Chat({
 	// flips it; the send paths, canSend, and the docks gate on it (the
 	// server's registry mutex is the structural gate; this is the
 	// affordance).
-	const [compacting, setCompacting] = useState(initiallyCompacting);
+	const [serverCompacting, setCompacting] = useState(initiallyCompacting);
+	const [manualCompactPending, setManualCompactPending] = useState(false);
+	const manualCompactPendingRef = useRef(false);
+	const compacting = serverCompacting || manualCompactPending;
+	const [compactionNotice, setCompactionNotice] = useState<{ text: string; error: boolean } | null>(null);
+	const compactionNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const showCompactionNotice = (text: string, error = false) => {
+		if (!submissionMounted.current) return;
+		if (compactionNoticeTimer.current) clearTimeout(compactionNoticeTimer.current);
+		setCompactionNotice({ text, error });
+		compactionNoticeTimer.current = setTimeout(() => setCompactionNotice(null), 4000);
+	};
+	useEffect(() => () => { if (compactionNoticeTimer.current) clearTimeout(compactionNoticeTimer.current); }, []);
 	submissionLive.current.ready = !compacting && reconciliation === "ready";
 	// A failed model response (issue #110): Retry keeps the saved input
 	// and completed work, without another learner message. Offered from
@@ -1615,7 +1628,58 @@ export function Chat({
 
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
+	const slashSideSource = pending?.messageId ?? pendingPlugin?.occurrence.messageId ?? unreadablePlugin?.occurrence.messageId ?? activeProblemOccurrence?.messageId;
+	const slashSideSegment = slashSideSource ? sideSegmentId(nativeMessages, slashSideSource) : sideThread.currentSegmentId;
+	const openSlashSide = () => {
+		const origin = document.activeElement;
+		openSideThread({ anchor: { kind: "composer" }, sourceMessageId: slashSideSource });
+		// A newly mounted thread takes focus itself. The same thread stays mounted.
+		if (sideThread.state?.segmentId !== slashSideSegment) return;
+		const navigation = sideNavigation.current;
+		requestAnimationFrame(() => {
+			const input = sessionFindScopeRef.current?.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]');
+			if (input && sideNavigation.current === navigation && document.activeElement === origin && isInteractionScopeEligible(input, controller)) input.focus({ preventScroll: true });
+		});
+	};
+	const sessionActionUnavailable = recording.active ? "Finish dictation first."
+		: submissionRunner.occupied ? "Wait for the current submission to finish."
+		: reconciliation !== "ready" || compacting ? "The session is temporarily unavailable." : undefined;
+	const nextUnavailable = sessionActionUnavailable ?? (!nextReady || !sendAllowed ? "Available between practice problems."
+		: pendingTextInput ? "Send or remove the staged input first." : undefined);
+	const compactUnavailable = sessionActionUnavailable ?? (busy ? "Wait for the current response to finish." : undefined);
+	const compactSession = async () => {
+		if (compactUnavailable || manualCompactPendingRef.current) return;
+		manualCompactPendingRef.current = true;
+		setManualCompactPending(true);
+		try {
+			const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compact`, { method: "POST" });
+			const result = await response.json().catch(() => null) as { status?: string; error?: string | { message?: string } } | null;
+			if (!response.ok) {
+				const error = result?.error;
+				throw new Error((typeof error === "string" ? error : error?.message) ?? `Could not compact context (${response.status}).`);
+			}
+			if (result?.status === "compacted") showCompactionNotice("Context compacted.");
+			else if (result?.status === "insufficient-history") showCompactionNotice("There is not enough earlier context to compact yet.");
+			else throw new Error("Could not confirm context compaction.");
+		} catch (error) {
+			showCompactionNotice(error instanceof Error ? error.message : "Could not compact context.", true);
+		} finally {
+			manualCompactPendingRef.current = false;
+			if (submissionMounted.current) setManualCompactPending(false);
+		}
+	};
+	const slashCommands: SlashCommand[] = [
+		{ id: "plan", description: "Open the session plan", disabled: !planTree, disabledReason: !planTree ? "No session plan yet." : undefined, run: () => setPlanOpen(true) },
+		{ id: "side", description: "Open a side conversation", disabled: !slashSideSegment, disabledReason: !slashSideSegment ? "No current step for a side conversation." : undefined,
+			run: () => openSlashSide() },
+		{ id: "next", description: "Start the next practice problem", disabled: !!nextUnavailable, disabledReason: nextUnavailable,
+			run: () => { if (!textRef.current.trim()) sendNext(); } },
+		{ id: "compact", description: "Compact the session context", disabled: !!compactUnavailable, disabledReason: compactUnavailable,
+			run: () => { void compactSession(); } },
+	];
+
 	return (
+		<SlashCommandsProvider commands={surfaceTarget ? slashCommands : []}>
 		<ChatActionsContext.Provider
 			value={{
 				chatId,
@@ -2233,6 +2297,10 @@ export function Chat({
 				)}
 				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
+				{compactionNotice && <div role={compactionNotice.error ? "alert" : "status"} data-testid="compaction-notice"
+					className={cn("pointer-events-auto fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full border bg-card px-4 py-1.5 font-ui text-xs shadow-md", compactionNotice.error ? "text-destructive" : "text-foreground")}>
+					{compactionNotice.text}
+				</div>}
 				{citationEdit && (
 					<CitationCommentPopover
 						key={`${citationEdit.start}:${citationEdit.link}`}
@@ -2271,6 +2339,7 @@ export function Chat({
 			}}
 		/>
 		</ChatActionsContext.Provider>
+		</SlashCommandsProvider>
 	);
 }
 
