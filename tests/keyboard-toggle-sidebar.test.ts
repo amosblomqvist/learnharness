@@ -86,3 +86,13 @@ describe("the Alt session cycle is RETIRED (owner, 2026-10-10)", () => {
 		assert.ok(!ids.includes("open-session"));
 	});
 });
+
+describe("formatBinding preserves the '+' key", () => {
+	it("formats bare '+' and modifier combinations ending in '+'", () => {
+		assert.equal(formatBinding(""), "");
+		assert.equal(formatBinding("+"), "+");
+		assert.equal(formatBinding("mod++"), IS_MAC ? "⌘+" : "Ctrl++");
+		assert.equal(formatBinding("alt++"), IS_MAC ? "⌥+" : "Alt++");
+		assert.equal(formatBinding("mod+shift++"), IS_MAC ? "⌘⇧+" : "Ctrl+Shift++");
+	});
+});

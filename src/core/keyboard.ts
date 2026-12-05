@@ -233,14 +233,23 @@ const KEY_GLYPH: Record<string, string> = {
 
 /** Format a binding for display: "mod+shift+f" → "⌘⇧F". */
 export function formatBinding(binding: string): string {
-	const parts = binding.split("+");
-	const key = parts.pop()!; // last part is always the key
+	if (!binding) return "";
 	const glyphs: string[] = [];
-	for (const part of parts) {
-		if (part === "mod") glyphs.push(MOD_GLYPH);
-		else if (part === "alt") glyphs.push(ALT_GLYPH);
-		else if (part === "shift") glyphs.push(SHIFT_GLYPH);
+	let rest = binding;
+	while (true) {
+		if (rest.startsWith("mod+") && rest.length > 4) {
+			glyphs.push(MOD_GLYPH);
+			rest = rest.slice(4);
+		} else if (rest.startsWith("alt+") && rest.length > 4) {
+			glyphs.push(ALT_GLYPH);
+			rest = rest.slice(4);
+		} else if (rest.startsWith("shift+") && rest.length > 6) {
+			glyphs.push(SHIFT_GLYPH);
+			rest = rest.slice(6);
+		} else {
+			break;
+		}
 	}
-	const keyGlyph = KEY_GLYPH[key] ?? key.toUpperCase();
+	const keyGlyph = KEY_GLYPH[rest] ?? rest.toUpperCase();
 	return glyphs.join("") + keyGlyph;
 }
