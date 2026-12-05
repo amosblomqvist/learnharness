@@ -1067,6 +1067,10 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const content = (owner as { content?: unknown }).content;
 	if (!Array.isArray(content)) return false;
 	const results = messages.slice(start) as ToolResultMessage[];
+	// A clean probe_done ends the prober run deliberately. The queued
+	// handoff owns the next teacher turn, not the client's continuation.
+	// A later learner answer to a sibling question still owes its reaction.
+	if (hasProbeDone(messages.slice(start - 1)) && nativeInputCause(last, messages.slice(0, -1)) !== "learner") return false;
 	// PRACTICE (owner design, 2026-10-04): a batch acking a problem POSE
 	// owes nothing — terminate:true ended that turn DELIBERATELY (the
 	// learner's next thinking submission is the next turn), and unlike a
