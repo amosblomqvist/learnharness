@@ -64,13 +64,15 @@ just to be different). (A short made from a full video is meant to match that vi
 counted.)
 
 A clarity editor reads every script aloud before anything is recorded and sends back any sentence a newcomer couldn't
-follow, any that is too long, any extra term or side fact, and any analogy that isn't matched up part to part. It also
-listens for narration that sounds like a template: many sentences opening with the same word, repeated "call this…"
-namings, bare one-word answers, the same question asked twice, or steps skipped more than once, which means the
-example is too hard to show in the time. A short may not skip a step at all (the idea is then too big for a minute),
-read a list of numbers aloud, or break a sentence with a semicolon. A rewrite keeps the script's checked numbers
-and is told every segment's word count, and a script that breaks the format gets all its problems back at once, so
-one resubmit fixes them.
+follow, any that is too long, any extra term or side fact, and any analogy that isn't matched up part to part. A line
+a newcomer would still follow, but that could sound smoother, is left alone: there is always something to polish, and
+every rewrite brings new lines to find fault with. It also listens for narration that sounds like a template: many
+sentences opening with the same word, repeated "call this…" namings, bare one-word answers, the same question asked
+twice, or steps skipped more than once, which means the example is too hard to show in the time. A short may not skip
+a step at all (the idea is then too big for a minute), read a list of numbers aloud, or break a sentence with a
+semicolon. The script is rewritten and read again until a read finds nothing to send back, at most three reads, and
+the clearest version goes on. A rewrite keeps the script's checked numbers and is told every segment's word count, and
+a script that breaks the format gets all its problems back at once, so one resubmit fixes them.
 
 The writer also plans the picture: each scene has one core visual that stays on screen, every cue in the narration
 has a beat saying what changes on screen at that word (at most about 30 words apart, 20 in shorts), and a colour
