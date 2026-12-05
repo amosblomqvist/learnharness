@@ -203,12 +203,13 @@ export async function handleChatRequest(
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 ): Promise<Response> {
-	let body: { chatId?: unknown; input?: unknown };
+	let body: { chatId?: unknown; input?: unknown } | null;
 	try {
 		body = await req.json();
 	} catch {
 		return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	}
+	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	const chatId = typeof body.chatId === "string" ? body.chatId : "";
 	if (!chatId) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	let input: TurnInput;

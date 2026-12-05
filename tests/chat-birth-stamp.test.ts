@@ -106,3 +106,22 @@ describe("POST /api/chats — the birth stamp", () => {
 		assert.equal(secondRecord.settings?.model?.id, "gpt-6-luna");
 	});
 });
+
+describe("POST /api/chats — request bodies", () => {
+	const postRaw = (body: string): Promise<Response> =>
+		POST(new Request("http://test/api/chats", { method: "POST", headers: { "Content-Type": "application/json" }, body }));
+
+	it("a JSON null body is a 400 and creates no chat", async () => {
+		const before = chatStore.listChats().length;
+		const res = await postRaw("null");
+		assert.equal(res.status, 400);
+		assert.equal(chatStore.listChats().length, before);
+	});
+
+	it("an unparseable body still creates an untitled session", async () => {
+		const res = await postRaw("{");
+		assert.equal(res.status, 200);
+		const { id } = (await res.json()) as { id: string };
+		assert.equal(chatStore.getChat(id)?.title, "Untitled session");
+	});
+});
