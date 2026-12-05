@@ -98,6 +98,29 @@ export function computeMenuPlacement(
 	return { side, style: { ...horizontal, ...vertical }, maxHeight };
 }
 
+/** Keep a fixed-position menu within [EDGE, viewportWidth - EDGE] horizontally
+ *  when the measured menu would otherwise clip past either viewport edge. */
+export function clampMenuHorizontal(
+	style: Record<string, string | number>,
+	menuWidth: number,
+	viewportWidth: number,
+): Record<string, string | number> {
+	if (viewportWidth <= 0 || menuWidth <= 0) return style;
+	const maxWidth = Math.max(0, viewportWidth - 2 * EDGE);
+	const effectiveWidth = Math.min(menuWidth, maxWidth);
+	if (typeof style.right === "number") {
+		const maxRight = Math.max(EDGE, viewportWidth - effectiveWidth - EDGE);
+		const clampedRight = Math.max(EDGE, Math.min(style.right, maxRight));
+		return { ...style, right: clampedRight, maxWidth };
+	}
+	if (typeof style.left === "number") {
+		const maxLeft = Math.max(EDGE, viewportWidth - effectiveWidth - EDGE);
+		const clampedLeft = Math.max(EDGE, Math.min(style.left, maxLeft));
+		return { ...style, left: clampedLeft, maxWidth };
+	}
+	return { ...style, maxWidth };
+}
+
 type AnchorRect = { top: number; bottom: number; left: number; right: number };
 
 /** The rect a menu places against: a virtual anchor (a text range) wins
@@ -236,7 +259,10 @@ export function MenuShell({
 				preferredSide,
 				align,
 			);
-			setPlaced(p);
+			setPlaced({
+				...p,
+				style: clampMenuHorizontal(p.style, menuRef.current.offsetWidth, window.innerWidth),
+			});
 		};
 		place();
 		const rePlace = () => {
@@ -262,7 +288,7 @@ export function MenuShell({
 				ref={menuRef}
 				data-testid={testid}
 				data-lh-menu=""
-				style={{ position: "fixed", left: 0, top: 0, visibility: "hidden" }}
+				style={{ position: "fixed", left: 0, top: 0, maxWidth: "calc(100vw - 16px)", visibility: "hidden" }}
 				className={menuClass}
 			>
 				{children}

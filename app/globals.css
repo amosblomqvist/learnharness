@@ -4,6 +4,8 @@
 @source not inline("container");
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant narrow (@media (width < 40rem));
+@custom-variant coarse (@media (pointer: coarse));
 
 /*
  * THE SKIN — wave 5. Design tokens, the single place to restyle the app.
@@ -181,10 +183,27 @@
 	border-color: var(--color-border);
 }
 
+html,
+body {
+	overscroll-behavior-y: none;
+}
+
 body {
 	background: var(--color-background);
 	color: var(--color-foreground);
 	font-family: var(--font-ui);
+	overflow-x: clip;
+}
+
+/* Prevent iOS Safari from auto-zooming the viewport when focusing compact
+   inputs on phone-sized touch screens. Desktop and non-touch inputs keep
+   their exact type-ladder sizes. */
+@media (width < 40rem) and (pointer: coarse) {
+	input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+	textarea,
+	select {
+		font-size: max(16px, 1em);
+	}
 }
 
 /* Teaching prose (the markdown renderer's container gets .lh-prose):
@@ -204,6 +223,11 @@ body {
    invalid at computed-value time and max-width falls back to none. */
 .lh-transcript-column {
 	max-width: calc(var(--lh-transcript-max) + 1rem);
+}
+@media (width < 40rem) {
+	.lh-transcript-column {
+		padding-inline: 0.875rem;
+	}
 }
 
 /* Session-name weight (owner, fix wave round 3): with the serif toggle
