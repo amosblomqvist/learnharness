@@ -634,6 +634,100 @@ test("cancellation after a bare-only rejection aborts the wait and cleans up the
 	await assertCleanedUp(getOnlyCall(fake.calls));
 });
 
+// Inputs the CLI cannot parse. It parses strictly: pi's parser would repair the second one.
+const UNPARSED_INPUTS = {
+	"a second argument format inside the JSON": '{"path": \n<parameter name="path">"a"',
+	"a raw newline inside a string": '{"path": "a\nb"}',
+};
+const UNPARSED_INPUT = UNPARSED_INPUTS["a second argument format inside the JSON"];
+
+function rejectUnparsedInput(toolUse: ToolUse): string {
+	const content = `<tool_use_error>InputValidationError: mcp__learnharness__${toolUse.name} was called with input that could not be parsed as JSON.</tool_use_error>`;
+	return JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: toolUse.id, is_error: true, content }] } });
+}
+
+function unparsedToolUse(index: number, toolUse: ToolUse, input = UNPARSED_INPUT): string[] {
+	return [
+		streamEvent({ type: "content_block_start", index, content_block: { type: "tool_use", id: toolUse.id, name: `mcp__learnharness__${toolUse.name}`, input: {} } }),
+		streamEvent({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: input } }),
+		streamEvent({ type: "content_block_stop", index }),
+	];
+}
+
+/** A message whose only call has input the CLI cannot parse. The CLI answers that call itself before the message ends. */
+function toUnparsedToolUseMessage(unparsed: ToolUse, input?: string): string[] {
+	const message = toToolUseMessage([]);
+	return [...message.slice(0, -2), ...unparsedToolUse(0, unparsed, input), rejectUnparsedInput(unparsed), ...message.slice(-2)];
+}
+
+for (const [name, input] of Object.entries(UNPARSED_INPUTS)) test(`a call with ${name} is left to the CLI, and the retried call is admitted`, async (t) => {
+	const unparsed: ToolUse = { id: "toolu_unparsed_only", name: "read", arguments: {} };
+	const retry: ToolUse = { id: "toolu_unparsed_retry", name: "read", arguments: { path: "a" } };
+	const { runClaude, calls } = createFakeRun(t, [
+		...toUnparsedToolUseMessage(unparsed, input),
+		...toToolUseMessage([retry]), callTool(retry), REPLY,
+	]);
+	const stream = createClaudeCodeStreamFunction(runClaude);
+	const message = await runTurn(stream, [HI]);
+	assert.deepEqual(message.content, [{ type: "toolCall", ...retry }]);
+	const reply = await runTurn(stream, [HI, message, toToolResult(retry, "contents of a")]);
+	assert.equal(getText(reply), "contents of a");
+	await assertCleanedUp(getOnlyCall(calls));
+});
+
+test("a call the CLI could not parse after a valid one is rejected once the valid call has its result, and its retry is admitted", async (t) => {
+	const valid: ToolUse = { id: "toolu_valid_mixed", name: "read", arguments: { path: "first" } };
+	const unparsed: ToolUse = { id: "toolu_unparsed_mixed", name: "read", arguments: {} };
+	const retry: ToolUse = { id: "toolu_retry_mixed", name: "read", arguments: { path: "a" } };
+	const validMessage = toToolUseMessage([valid]);
+	const { runClaude, calls } = createFakeRun(t, [
+		...validMessage.slice(0, -2), ...unparsedToolUse(1, unparsed), ...validMessage.slice(-2),
+		// The CLI runs the calls in order: it rejects the second one only after the first has its result.
+		callTool(valid), rejectUnparsedInput(unparsed),
+		...toToolUseMessage([retry]), callTool(retry), REPLY,
+	]);
+	const stream = createClaudeCodeStreamFunction(runClaude);
+	const first = await runTurn(stream, [HI]);
+	assert.deepEqual(first.content, [{ type: "toolCall", ...valid }]);
+	const firstResult = toToolResult(valid, "contents of first");
+	const second = await runTurn(stream, [HI, first, firstResult]);
+	assert.deepEqual(second.content, [{ type: "toolCall", ...retry }]);
+	const reply = await runTurn(stream, [HI, first, firstResult, second, toToolResult(retry, "contents of a")]);
+	assert.equal(getText(reply), "contents of first | contents of a");
+	await assertCleanedUp(getOnlyCall(calls));
+});
+
+test("a call the CLI could not parse may be followed by ordinary text instead of a retry", async (t) => {
+	const unparsed: ToolUse = { id: "toolu_unparsed_then_text", name: "read", arguments: {} };
+	const { events, calls } = await runScenario(t, [
+		...toUnparsedToolUseMessage(unparsed), ...readFixtureLines("text.jsonl"), HOLD,
+	]);
+	const done = getLastEvent(events);
+	assert.ok(done.type === "done");
+	assert.equal(done.reason, "stop");
+	assert.equal(getText(done.message), "hello there");
+	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	await assertCleanedUp(getOnlyCall(calls));
+});
+
+{
+	const unparsed: ToolUse = { id: "toolu_unparsed_before_failure", name: "read", arguments: {} };
+	const retry: ToolUse = { id: "toolu_retry_after_unparsed", name: "read", arguments: { path: "a" } };
+	const failures = [
+		{ name: "an MCP request for the call the CLI rejected", lines: [...toToolUseMessage([retry]), callTool({ ...retry, id: unparsed.id })], error: /does not match its streamed tool intent/ },
+		{ name: "a retry rejected after its message ended", lines: [...toToolUseMessage([retry]), rejectUnparsedInput(retry)], error: /refused.*before MCP admission/ },
+		{ name: "CLI exit before the retry", lines: [exitWith(1, "")], error: /exited with code 1/ },
+	];
+	for (const failure of failures) test(`unparsed-input tolerance still rejects ${failure.name}`, async (t) => {
+		const { events, calls } = await runScenario(t, [
+			...toUnparsedToolUseMessage(unparsed), ...failure.lines, HOLD,
+		]);
+		assert.match(getErrorMessage(events) ?? "", failure.error);
+		assert.equal(events.some((event) => event.type === "toolcall_start" || event.type === "toolcall_end"), false);
+		await assertCleanedUp(getOnlyCall(calls));
+	});
+}
+
 test("usage maps input/output/cacheRead/cacheWrite with zero cost, message_delta overriding message_start", async (t) => {
 	const { events } = await runScenario(t, getToolScenario());
 	const done = getLastEvent(events);
@@ -1303,6 +1397,7 @@ test("unadmitted tool intent never becomes an executable call", async (t) => {
 });
 
 test("a CLI-rejected malformed call is not exposed for execution", async (t) => {
+	const retry: ToolUse = { id: "toolu_good_json", name: "read", arguments: { path: "a" } };
 	const { runClaude, calls } = createFakeRun(t, [
 		streamEvent({ type: "message_start", message: { usage: {} } }),
 		streamEvent({
@@ -1315,12 +1410,18 @@ test("a CLI-rejected malformed call is not exposed for execution", async (t) => 
 		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
 		streamEvent({ type: "message_stop" }),
 		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_bad_json", is_error: true, content: "invalid arguments" }] } }),
-		HOLD,
+		...toToolUseMessage([retry]), callTool(retry), HOLD,
 	]);
+	const controller = new AbortController();
+	t.after(() => controller.abort());
 
-	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), normalizeContext({ messages: [HI], tools: [READ_TOOL] })));
-	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
-	assert.match(getErrorMessage(events) ?? "", /refused.*before MCP admission/);
+	const context = normalizeContext({ messages: [HI], tools: [READ_TOOL] });
+	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), context, { sessionId: SESSION_ID, signal: controller.signal }));
+	const done = getLastEvent(events);
+	assert.ok(done.type === "done");
+	// The model's corrected call is the only one that reaches execution.
+	assert.deepEqual(events.filter((event) => event.type === "toolcall_end").map((event) => event.toolCall.id), [retry.id]);
+	controller.abort();
 	await assertCleanedUp(getOnlyCall(calls));
 });
 

@@ -153,6 +153,17 @@ function formatRefusalMessage(details?: CliStopDetails): string {
 	return explanation ? `${label}: ${explanation}` : label;
 }
 
+/** Whether the CLI can parse a finished call's input. Unlike pi's parser, the CLI repairs nothing. */
+function isParsableToolInput(json: string): boolean {
+	if (!json.trim()) return true;
+	try {
+		JSON.parse(json);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 class ClaudeTurn {
 	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow">;
 	private readonly contentIndexes = new Map<number, number>();
@@ -170,6 +181,8 @@ class ClaudeTurn {
 	private assistantRefused = false;
 	/** The current message called a harness tool by its bare name; the CLI rejects that call itself. */
 	skippedBareCall = false;
+	/** The current message called a harness tool with input that is not JSON; the CLI rejects that call itself. */
+	skippedUnparsedCall = false;
 	/** The CLI abandoned the last message and has not started its retry yet. */
 	awaitingRetry = false;
 	started = false;
@@ -197,6 +210,7 @@ class ClaudeTurn {
 			case "messageStart":
 				this.messageOpen = true;
 				this.skippedBareCall = false;
+				this.skippedUnparsedCall = false;
 				this.awaitingRetry = false;
 				this.refusalDetails = undefined;
 				this.messageStart = {
@@ -417,12 +431,20 @@ class ClaudeTurn {
 				this.stream.push({ type: "thinking_end", contentIndex, content: block.thinking, partial: this.output });
 				return;
 
-			case "toolCall":
-				Object.assign(block, parseToolCallArguments(this.partialJson.get(index) ?? ""));
+			case "toolCall": {
+				const json = this.partialJson.get(index) ?? "";
 				this.partialJson.delete(index);
 				this.toolBlocks.delete(index);
+				// The CLI never sends a call it cannot parse to MCP. It answers that call with an error
+				// result, during or after the message, and the model retries with valid input.
+				if (!isParsableToolInput(json)) {
+					this.skippedUnparsedCall = true;
+					return;
+				}
+				Object.assign(block, parseToolCallArguments(json));
 				this.intents.push(block);
 				return;
+			}
 		}
 	}
 
@@ -708,8 +730,8 @@ class ClaudeProcess implements LiveProcess {
 		if (this.turn.finished) { this.kill(); return; }
 		if (event.type === "messageStop" && this.turn.waitingForAdmission) {
 			const intents = this.turn.getIntents();
-			// Only rejected bare calls: keep the turn open for the model's retry in its next message.
-			if (intents.length === 0 && this.turn.skippedBareCall) return;
+			// Only calls the CLI rejects itself: keep the turn open for the model's retry in its next message.
+			if (intents.length === 0 && (this.turn.skippedBareCall || this.turn.skippedUnparsedCall)) return;
 			if (intents.length === 0 || new Set(intents.map((call) => call.id)).size !== intents.length) {
 				this.fail("claude CLI emitted an invalid tool batch");
 				return;
