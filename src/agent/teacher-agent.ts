@@ -27,6 +27,7 @@ import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePlugi
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
+import { normalizeTextToolCallResponse } from "./text-tool-call-guard.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
@@ -248,6 +249,12 @@ function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Ap
 	};
 }
 
+/** Both final-response guards: empty length-truncated responses, and tool
+ * calls written as text (text-tool-call-guard.ts). */
+function normalizeFinalResponse(message: AssistantMessage, model: Model<Api>): AssistantMessage {
+	return normalizeTextToolCallResponse(normalizeEmptyLengthResponse(message, model));
+}
+
 /**
  * Guard foreground turns against silent empty length-truncated responses
  * (issue #642): when a model spends its entire output budget on thinking
@@ -255,6 +262,8 @@ function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Ap
  * surface it as a retryable provider error instead of ending the turn
  * silently. Partial visible text and truncated tool calls pass through
  * untouched (pi-agent-core handles truncated tool calls via error results).
+ * The same final check strips tool calls written as reply text and, when no
+ * real tool call was made, turns the response into a retryable error.
  */
 function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 	return (model, context, options) => {
@@ -266,11 +275,13 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 				for await (const event of source) {
 					if (event.type === "done") {
 						terminal = true;
-						const normalized = normalizeEmptyLengthResponse(event.message, model);
+						const normalized = normalizeFinalResponse(event.message, model);
 						output.push(
 							normalized === event.message
 								? event
-								: { type: "error", reason: "error", error: normalized },
+								: normalized.stopReason === "error"
+									? { type: "error", reason: "error", error: normalized }
+									: { ...event, message: normalized },
 						);
 					} else {
 						if (event.type === "error") terminal = true;
@@ -279,7 +290,7 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 				}
 				if (!terminal) {
 					const final = await source.result();
-					output.end(normalizeEmptyLengthResponse(final, model));
+					output.end(normalizeFinalResponse(final, model));
 					return;
 				}
 			} catch (err) {
