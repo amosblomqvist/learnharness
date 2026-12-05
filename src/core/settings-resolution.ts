@@ -47,6 +47,7 @@ import {
 	type ModelSlotName,
 	type RoleModelOverride,
 	type UserSettings,
+	type FormulaReferenceMode,
 } from "./settings.ts";
 
 /** A configured model slot: the tier's concrete model, with its optional
@@ -96,6 +97,8 @@ export interface EffectiveSettings {
 		/** Prober graph tools (wave 7): passthrough delta as stored —
 		 * absent/undefined enabled = ON; consumers use graphToolsEnabled. */
 		graphTools: { enabled?: boolean };
+		/** Question formula-reference mode as stored (absent = "off"). */
+		formulaReference: { mode?: FormulaReferenceMode };
 	};
 	/** The resolved strong/cheap/vision slots: each tier's concrete model or
 	 *  NULL when the tier holds no model (no factory floor — BYOK all the
@@ -216,6 +219,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			prompts: agent.prompts ?? {},
 			search: agent.search ?? {},
 			graphTools: agent.graphTools ?? {},
+			formulaReference: agent.formulaReference ?? {},
 		},
 		models: {
 			strong: resolveSlot(modelsSection.strong),
@@ -298,6 +302,14 @@ export function graphToolsEnabled(effective: {
 	agent: { graphTools: { enabled?: boolean } };
 }): boolean {
 	return effective.graph.enabled && (effective.agent.graphTools.enabled ?? true);
+}
+
+/** Resolve the effective question formula-reference mode: per-chat override -> global setting -> "off". */
+export function resolvedFormulaReferenceMode(
+	effective: Pick<EffectiveSettings, "agent">,
+	chatOverride?: FormulaReferenceMode,
+): FormulaReferenceMode {
+	return chatOverride ?? effective.agent.formulaReference.mode ?? "off";
 }
 
 

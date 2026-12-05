@@ -70,6 +70,7 @@ import {
 	isFileAccessFolder,
 	type AgentSettings,
 	type CompactionSettings,
+	type FormulaReferenceMode,
 	type GraphSettings,
 	type ModelSlotName,
 	type ModelsSettings,
@@ -213,6 +214,11 @@ export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics
  *  explicit-off record stays visible as stored. Pure — exported for tests. */
 export function composeGraphTools(agent: AgentSettings | undefined, on: boolean): AgentSettings {
 	return { ...agent, graphTools: { enabled: on } };
+}
+
+/** Compose the 3-mode question formula-reference setting, preserving sibling agent settings. */
+export function composeFormulaReference(agent: AgentSettings | undefined, mode: FormulaReferenceMode): AgentSettings {
+	return { ...agent, formulaReference: { mode } };
 }
 
 /** Compose: one slot's model/thinking override. Empty model = absent
@@ -817,6 +823,33 @@ export function AgentSection({
 							<SettingsSegmentedControl label="Quizzing mechanics" testidPrefix="quiz-mechanics"
 								options={[{ value: "choice", label: "Multiple choice" }, { value: "free", label: "Free recall" }]}
 								value={free ? "free" : "choice"} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
+						</SettingsRow>
+					);
+				})()}
+				{(() => {
+					const formulaMode: FormulaReferenceMode = agent?.formulaReference?.mode ?? "off";
+					const formulaHint = formulaMode === "sheet"
+						? "Formula sheet: attaches 2–4 related topic formulas & constants without revealing which applies"
+						: formulaMode === "exact"
+							? "Open-book: attaches the exact formulas & symbol definitions needed for each calculation problem"
+							: "Closed-book: no formulas shown on questions";
+					return (
+						<SettingsRow
+							label="Question formulas"
+							hint={formulaHint}
+							testid="formula-reference-row"
+						>
+							<SettingsSegmentedControl
+								label="Question formulas"
+								testidPrefix="formula-reference"
+								options={[
+									{ value: "off", label: "Off" },
+									{ value: "sheet", label: "Formula sheet" },
+									{ value: "exact", label: "Open book" },
+								]}
+								value={formulaMode}
+								onChange={(next) => onSectionChange(composeFormulaReference(agent, next as FormulaReferenceMode))}
+							/>
 						</SettingsRow>
 					);
 				})()}
