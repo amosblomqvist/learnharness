@@ -4,7 +4,9 @@ This is a developer reference for display-only recovery of model-authored escapi
 
 ## Boundary
 
-Tool arguments are shape-decoded, schema-converted, validated, and cleaned **before** presentation. `ToolContentResponse` then applies `repairMathForDisplay` and ordinary Markdown rendering. Teaching/probing questions, asks, recalls/explanations, and practice statements/solutions share this path; ordinary assistant prose does not.
+Tool arguments are shape-decoded, schema-converted, validated, and cleaned **before** presentation. `ToolContentResponse` then applies `repairMathForDisplay` and ordinary Markdown rendering. Teaching/probing questions, asks, recalls/explanations, and practice statements/solutions share this path; ordinary assistant prose does not get tool-specific math recovery.
+
+Completed Markdown (tool text, transcript prose and reasoning, saved side replies) renders statically. Only arriving Markdown uses incomplete-Markdown repair, which can mistake a half-open interval such as `[3, ∞)` for a link while streaming. The transcript follows the active native assistant message and its latest content block, not the whole turn's running status or the reordered display tail. At `message_end` it renders complete text even if more steps remain. The coalesced wire does not carry individual block-end events, so the last content block may keep live repair until another block or the message end arrives. The side helper's live answer uses streaming until it becomes history. Both modes retain the existing shared Markdown rendering configuration.
 
 Recovery must not change persisted arguments, option identities, shuffling, grading, learner answers, or future answer snapshots. Those use source-derived, schema-parsed content.
 
@@ -18,11 +20,12 @@ Recovery must not change persisted arguments, option identities, shuffling, grad
 | Display framing | Recovered `$$` framing puts the formula and closing fence on their own lines. |
 | JSON-swallowed prefixes | In math, reconstruct control-character + complete alphabetic word only when it names a known KaTeX command, such as TAB + `ext` → `\text`. |
 | Extra command escaping | Recover known commands using original TeX context; unknown words are not invented. Preserve genuine native row separators/comments; consistently over-escaped environments establish a factor for commands **and rows**. |
+| Unit control spaces | Recover doubled `\\ ` before an equally escaped unit-like command (such as `\\text` or `\\Omega`) after a quantity. A short bare unit at the end of inline math needs separate evidence of the same escaping in that formula. Native environments and comments stay protected; encoded environments distinguish a control space from a row by their escaping factor. |
 | Percentages | Recover supported doubled percent escapes in numeric expressions, including at the end of display math; preserve genuine comments/rows. No blanket percent repair. |
 
 Inline prefix recovery includes physical LF + `u` → `\nu` and TAB + `o` → `\to`, with no word-length cutoff. Display math keeps physical LF/CRLF as formatting but can recover recognized non-newline prefixes. Correctly written commands remain commands; unrelated whitespace stays unchanged.
 
-This policy deliberately targets typical model-authored math: whitespace followed by a variable can ambiguously spell a command. TeX parse success cannot resolve that ambiguity. A guard rejects partial command changes that introduce a parse failure, but parse success alone does not prove semantic preservation. Unbalanced/unsupported content is not generally rewritten into new mathematics; there are no language-specific decoders.
+This policy deliberately targets typical model-authored math: whitespace followed by a variable can ambiguously spell a command. Likewise, a standalone line break followed by a unit-like command or bare symbol may be intentional even when the formula has extra escaping. Unit control-space recovery uses the local evidence above rather than removing line breaks before arbitrary commands or expressions. TeX parse success cannot resolve that ambiguity. A guard rejects partial command changes that introduce a parse failure, but parse success alone does not prove semantic preservation. Unbalanced/unsupported content is not generally rewritten into new mathematics; there are no language-specific decoders.
 
 Code recovery similarly uses a strict encoding profile as **evidence**, not proof of author intent. A single-quoted program string or regex containing a literal `\n` can be indistinguishable from misplaced layout escaping even when JSON decoding succeeds. This residual ambiguity is accepted for complete standalone encoded fences; there is no language-specific program repair. The layer-aware approach is informed by joneskim's PR #67, while the shared-reader foundation comes from chirag-panjabi's PR #401. Question parsers continue returning source text.
 

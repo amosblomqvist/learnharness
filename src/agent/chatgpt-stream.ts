@@ -1,4 +1,4 @@
-import type { Api, AssistantMessage, Model, SimpleStreamOptions, StreamFunction, TranscriptContext } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Message, Model, SimpleStreamOptions, StreamFunction, TranscriptContext } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-responses";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { transformMessages } from "@earendil-works/pi-ai/api/transform-messages";
@@ -7,7 +7,11 @@ import type { AdmissionScope, ChatGPTDispatchLifecycle } from "./chatgpt-request
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 
 const USAGE = "https://chatgpt.com/settings/usage";
+export const CHATGPT_IMAGE_BYTE_BUDGET = 30 * 1024 * 1024;
+const OMITTED_IMAGE_NOTE = "[Image omitted to stay within request size limit.]";
+
 export function chatGPTStreamError(message: string): string {
+	if (/\b413\b|payload too large|request too large|entity too large|body too large|request_too_large/i.test(message)) return "ChatGPT request exceeded the size limit (HTTP 413). Start a new session or use smaller images. No API-key fallback was used.";
 	if (/subscription_sharing_usage_limit_exceeded|quota|429/.test(message)) return `ChatGPT plan usage limit reached. Manage usage at ${USAGE}. No API-key fallback was used.`;
 	if (/scope|authorization_context|permission/.test(message)) return "ChatGPT plan permission is missing. Reconnect in Providers and authorize plan use. No API-key fallback was used.";
 	if (/expired|invalid_grant|401|invalid_user/.test(message)) return "Your ChatGPT session expired. Reconnect in Providers. No API-key fallback was used.";
@@ -35,12 +39,45 @@ export function chatGPTPayload(raw: unknown, selectedModelId: string): Record<st
 	return out;
 }
 
+/** Bound base64 image data (not the whole request) to a contiguous newest-first suffix.
+ * Once an image does not fit, omit it and all older images, without altering saved history. */
+export function trimChatGPTImagesToBudget(messages: Message[], maxBytes: number = CHATGPT_IMAGE_BYTE_BUDGET): Message[] {
+	let usedBytes = 0;
+	let budgetExceeded = false;
+	let anyChanged = false;
+	const out = messages.slice();
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i]!;
+		if ((msg.role !== "user" && msg.role !== "toolResult") || !Array.isArray(msg.content)) continue;
+		let msgChanged = false;
+		const nextContent = msg.content.slice();
+		for (let j = msg.content.length - 1; j >= 0; j--) {
+			const block = msg.content[j]!;
+			if (block.type !== "image") continue;
+			const bytes = Buffer.byteLength(block.data, "utf8");
+			if (!budgetExceeded && usedBytes + bytes <= maxBytes) {
+				usedBytes += bytes;
+				continue;
+			}
+			budgetExceeded = true;
+			msgChanged = true;
+			nextContent[j] = { type: "text", text: OMITTED_IMAGE_NOTE };
+		}
+		if (msgChanged) {
+			anyChanged = true;
+			out[i] = { ...msg, content: nextContent };
+		}
+	}
+	return anyChanged ? out : messages;
+}
+
 /** Only ChatGPT history is translated. Mixed API-key history keeps its actual identity. */
 export function chatGPTHistory(context: TranscriptContext, logicalModel: Model<Api>): TranscriptContext {
 	// Apply Pi's normal foreign-model signature treatment BEFORE the alias
 	// becomes openai, or real API-key turns could look like subscription turns.
-	const messages = transformMessages(context.messages, logicalModel);
-	return { ...context, messages: messages.map((m) => m.role === "assistant" && m.provider === "chatgpt" ? { ...m, provider: "openai" } : m) };
+	const messages = trimChatGPTImagesToBudget(transformMessages(context.messages, logicalModel))
+		.map((m) => m.role === "assistant" && m.provider === "chatgpt" ? { ...m, provider: "openai" } : m);
+	return { ...context, messages };
 }
 function empty(model: Model<Api>): AssistantMessage {
 	return { role: "assistant", api: model.api, provider: "chatgpt", model: model.id, content: [], stopReason: "error", timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };

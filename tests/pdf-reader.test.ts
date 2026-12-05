@@ -12,7 +12,8 @@ import { after, before, describe, it } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
 import { runPdfReaderAgent } from "../src/agent/subagents/pdf-reader.ts";
-import type { HeadlessApi } from "../src/agent/subagents/headless.ts";
+import type { HeadlessApi, RenderPdfOptions } from "../src/agent/subagents/headless.ts";
+import type { ModelImageResizeOptions } from "../src/agent/image-processing/index.ts";
 
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
 
@@ -204,6 +205,31 @@ describe("pdf-reader loop (faux engine)", () => {
 		assert.deepEqual(result.pagesConsulted, [2, 3]);
 		assert.deepEqual(headless.calls, ["render:2,3"]);
 	});
+
+	for (const { name, resize, expectedFit } of [
+		{ name: "without model resize limits", resize: undefined, expectedFit: 2000 },
+		{ name: "with smaller model resize limits", resize: { maxWidth: 1568, maxHeight: 1200 }, expectedFit: 1568 },
+		{ name: "with larger model resize limits", resize: { maxWidth: 4096, maxHeight: 3000 }, expectedFit: 2048 },
+	] satisfies { name: string; resize?: ModelImageResizeOptions; expectedFit: number }[]) {
+		it(`caps the PDF render before image processing ${name}`, async () => {
+			const headless = fakeHeadless();
+			const options: (RenderPdfOptions | undefined)[] = [];
+			const render = headless.renderPdfPages;
+			headless.renderPdfPages = (file, pages, opts) => {
+				options.push(opts);
+				return render(file, pages, opts);
+			};
+			const engine = fauxEngine([
+				fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "1", dpi: 200 }, { id: "r1" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("Page 1 read visually (p. 1).")]),
+			]);
+			engine.model = { ...engine.model, inputLimits: resize ? { images: { resize } } : undefined };
+			const result = await runPdfReaderAgent({ path: FIXTURE, question: "Read page 1" }, { engine, headless });
+			assert.deepEqual(result.pagesRead, [1]);
+			assert.deepEqual(headless.calls, ["render:1"]);
+			assert.deepEqual(options, [{ dpi: 200, fitLongSide: expectedFit }]);
+		});
+	}
 
 	it("no Chrome: render calls degrade to an error note, text tools still work", async () => {
 		const engine = fauxEngine([
