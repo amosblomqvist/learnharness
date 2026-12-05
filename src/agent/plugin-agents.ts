@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Agent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
+import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
+import { createAcpFrontendAgent } from "./antigravity/acp-agent.ts";
 import type { AssistantMessage, JsonValue, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import type {
@@ -166,7 +168,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 						return tool.execute!(id, args, signal, onUpdate);
 					},
 				}));
-				const agent = new Agent({
+				const baseAgent = new Agent({
 					sessionId: s.record.id,
 					initialState: {
 						systemPrompt: d.instructions, model: engine.model,
@@ -184,6 +186,9 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 						if (s.record.pending.length || endedByTool || (d.maxTurns !== undefined && turns >= d.maxTurns)) return { action: "end" };
 					},
 				});
+				const agent = engine.model.provider === ANTIGRAVITY_PROVIDER
+					? createAcpFrontendAgent(baseAgent)
+					: baseAgent;
 				run.agent = agent;
 				const saveResult = (message: ToolResultMessage) => {
 					const messages = [...s.record.messages];
