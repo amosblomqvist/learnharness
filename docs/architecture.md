@@ -91,7 +91,7 @@ Worker completion and session delivery are separate. The worker saves its outcom
 
 A marker in the **saved conversation** acknowledges delivery—not HTTP acceptance or visibility in a stream. Reconciliation avoids replaying saved results; restart recovery restores known pending obligations and can respawn unfinished builtin workers. Plugin jobs recover from canonical task records without replaying plugin code. Legacy terminal jobs without delivery metadata are not guessed into replay. Deleting a session discards its obligations.
 
-This is single-process coordination over JSON files, not a transactional queue or exactly-once provider execution. In-memory composer steers do not have the same durability as job delivery.
+This is single-process coordination over JSON files, not a transactional queue or exactly-once provider execution. In-memory composer steers do not have the same durability as job delivery. Skipping a question remains silent. A composer message submitted after Skip waits for the dismissal acknowledgement; if it was accepted while the dismissal was parked and the question-ending turn could not drain it, settlement admits the actual queued learner input to a new turn only while that dismissal is still current and no question remains unresolved. Skip alone or a steer from before Skip does not authorize that turn.
 
 ### Shared worker-request admission
 
