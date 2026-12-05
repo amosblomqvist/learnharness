@@ -176,8 +176,8 @@ describe("AuthStore adapter", () => {
 		assert.deepEqual(JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")), { A: "one", B: "2", ...keep });
 		authStore.deleteAuthVar("B");
 		assert.deepEqual(JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")), { A: "one", ...keep });
-		assert.deepEqual(readCustomAuth().binding, binding);
-		assert.equal(readCustomAuth().fileKey(), "synthetic-custom-key");
+		assert.deepEqual(readCustomAuth("custom").binding, { ...binding, providerId: "custom" });
+		assert.equal(readCustomAuth("custom").fileKey(), "synthetic-custom-key");
 		assert.equal(authStore.authVars().FUTURE_OBJECT, undefined, "ordinary reads still project strings only");
 	});
 });
