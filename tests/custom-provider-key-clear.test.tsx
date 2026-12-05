@@ -57,14 +57,20 @@ async function fixtureFetch(input: string | URL | Request, init?: RequestInit): 
 		}
 		if ((init?.method ?? "GET") === "GET") {
 			return Response.json({
-				baseUrl: configured ? mockBaseUrl : "",
-				authMode: configured ? "apiKey" : "keyless",
-				keySource: configured ? "file" : "none",
-				keyPresent: configured,
-				keyReuseRequired: false,
-				models: configured ? [{ id: "fixture-model" }] : [],
-				overrides: {},
-				manualModels: [],
+				revision: '"fixture"',
+				limit: 20,
+				endpoints: configured ? [{
+					id: "custom-1234abcd",
+					name: "Custom endpoint 1234abcd",
+					baseUrl: mockBaseUrl,
+					authMode: "apiKey",
+					keySource: "file",
+					keyPresent: true,
+					keyReuseRequired: false,
+					models: [{ id: "fixture-model" }],
+					overrides: {},
+					manualModels: [],
+				}] : [],
 			}, { headers: { etag: '"fixture"' } });
 		}
 	}
@@ -178,7 +184,7 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 		byTestid<HTMLButtonElement>("custom-save").click();
 	});
 	await waitFor(() => Boolean(host?.querySelector('[data-testid="custom-endpoint-row-btn"]')) && !host?.querySelector('[data-testid="custom-endpoint-editor"]'), "initial Connect completed");
-	assert.deepEqual(connectRequests, [{ baseUrl: mockBaseUrl, authMode: "apiKey", reuseKey: false, manualModels: "", key: initialKey }]);
+	assert.deepEqual(connectRequests, [{ id: "", name: "", baseUrl: mockBaseUrl, authMode: "apiKey", reuseKey: false, manualModels: "", key: initialKey }]);
 
 	// A configured endpoint can reconnect with its authorized effective key.
 	await act(async () => {
@@ -202,7 +208,7 @@ test("clearing or typing whitespace in custom API key input keeps API key mode s
 	});
 	await waitFor(() => !host?.querySelector('[data-testid="custom-endpoint-editor"]'), "reconnect completed");
 	assert.equal(connectRequests.length, 2);
-	assert.deepEqual(connectRequests[1], { baseUrl: mockBaseUrl, authMode: "apiKey", reuseKey: false, manualModels: "" }, "blank field requests API key mode without a replacement key");
+	assert.deepEqual(connectRequests[1], { id: "custom-1234abcd", name: "Custom endpoint 1234abcd", baseUrl: mockBaseUrl, authMode: "apiKey", reuseKey: false, manualModels: "" }, "blank field requests API key mode without a replacement key");
 
 	// Explicit choice of Keyless via dropdown still works when user intends it.
 	await act(async () => {

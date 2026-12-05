@@ -842,7 +842,7 @@ function sanitizeCustomProviders(raw: unknown, legacy: unknown): CustomProviderS
 	if (!seen.has(CUSTOM_PROVIDER_ID) && legacy !== null && typeof legacy === "object" && !Array.isArray(legacy)) {
 		out.unshift(sanitizeCustomProvider(legacy as Record<string, unknown>, CUSTOM_PROVIDER_ID));
 	}
-	return out;
+	return out.slice(0, CUSTOM_PROVIDER_LIMIT);
 }
 
 function sanitizeBooleanMap(raw: unknown): Record<string, boolean> | undefined {
