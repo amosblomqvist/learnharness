@@ -15,6 +15,7 @@ import { clarityFeedback, reviewClarity } from "../agent/video/clarity.ts";
 import { FatalToolError, LayoutCapError, codeScenes, codeScenesInParallel, sceneHeader, type CoderTools, type SceneCoderTools } from "../agent/video/coder.ts";
 import { reviewScreenshots } from "../agent/video/reviewer.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
+import { withStallRetry } from "../agent/video/stall-retry.ts";
 import { assertPlainTree, claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, plainFileInside, projectPaths, readPlainFile, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
 import { gatherSources, type GatheredSources } from "./video-sources.ts";
 import { addCaptions, frameTimes, generateNarration, joinVideo, refreshSceneHeader, runFfmpeg, renderScene } from "./video-media.ts";
@@ -286,7 +287,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 		if (broken.length) throw new Error(broken.join("\n"));
 		const tools = runtimeStatus();
 		if (!tools.ready.videos) throw new Error(`Setting up… (${tools.percent.videos}%)`);
-		const main = () => { const e = engineFor("teacher"); if (!e) throw new Error("Set a Main model in Settings → Models."); return e; };
+		const main = () => { const e = engineFor("teacher"); if (!e) throw new Error("Set a Main model in Settings → Models."); return withStallRetry(e); };
 		let record = read(id)!;
 		const runPython = (paths: ProjectPaths) => async (code: string) => {
 			fs.mkdirSync(paths.intermediate, { recursive: true });
@@ -639,7 +640,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx, p
 			if (frames.length === 0) frames = await timed(record.id, "cue_frames", undefined, cueFrames);
 			const vision = engineFor("pdfReader");
 			if (!vision || !vision.model.input.includes("image")) return `${frames.length} screenshots captured; no Vision model that reads images is set, so nobody reviewed them.`;
-			return reviewScreenshots(frames, { engine: vision, kind: record.kind, legend: record.script?.legend, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
+			return reviewScreenshots(frames, { engine: withStallRetry(vision), kind: record.kind, legend: record.script?.legend, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
 		},
 		loadCheck: async (code) => {
 			const header = sceneHeader({ toolsRoot: toolsRoot(), durations: paths.durations, kind: record.kind });
