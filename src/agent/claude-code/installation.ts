@@ -23,8 +23,10 @@ export async function inspectClaudeInstallation(
 	if (!binary) return { ...base, state: "not-found" };
 	try {
 		const output = await readVersion(binary);
-		// Expose only a version, never arbitrary CLI stdout/stderr or an absolute path.
-		const match = /^(\d+)\.(\d+)\.(\d+)(?: \(Claude Code\))?$/.exec(output.trim());
+		// Some distributions prefix the version with "claude" and add a fourth
+		// numeric build component. Compare and expose only the first three parts.
+		// Never expose arbitrary CLI stdout/stderr or an absolute path.
+		const match = /^(?:claude )?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?(?: \(Claude Code\))?$/.exec(output.trim());
 		if (!match) return { ...base, state: "version-unchecked" };
 		const parts = match.slice(1).map(Number);
 		if (!parts.every(Number.isSafeInteger)) return { ...base, state: "version-unchecked" };
