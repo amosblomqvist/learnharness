@@ -53,6 +53,8 @@ interface ImportResult {
 }
 
 const MAX_PDF_PAGES = 1000;
+/** Shown when the opt-in skip (graph.skipUnchangedImports) found no change. */
+const UNCHANGED_NOTICE = "Unchanged since the last import; skipped.";
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
 
 type NotesFile = { kind: "notes"; text: string; notice?: string } | { kind: "refused"; error: string };
@@ -122,8 +124,9 @@ export async function POST(request: Request) {
 					results.push({ filePath, requestIndex, outcome: "failed", ok: false, error: notes.error });
 					continue;
 				}
-				const stats = await extraction.importNotes({ filePath, text: notes.text }, () => sourceDirectory.registerImport(filePath));
-				results.push({ filePath, requestIndex, outcome: "completed", ok: true, stats, ...(notes.notice ? { notice: notes.notice } : {}) });
+				const { unchanged, ...stats } = await extraction.importNotes({ filePath, text: notes.text }, () => sourceDirectory.registerImport(filePath));
+				const notice = unchanged ? UNCHANGED_NOTICE : notes.notice;
+				results.push({ filePath, requestIndex, outcome: "completed", ok: true, stats, ...(notice ? { notice } : {}) });
 			} catch (err) {
 				if (err instanceof ModelsNotConfiguredError) {
 					results.push({ filePath, ok: false, requestIndex, outcome: "failed", error: err.envelope.error,

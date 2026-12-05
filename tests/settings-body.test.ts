@@ -219,6 +219,13 @@ describe("parseGraphSettingsBody", () => {
 		assert.equal(parseGraphSettingsBody({ rendering: "off" }).ok, false, "rendering must be a boolean");
 	});
 
+	it("skipUnchangedImports: an optional boolean (#410)", () => {
+		const on = parseGraphSettingsBody({ skipUnchangedImports: true });
+		assert.equal(on.ok, true);
+		if (on.ok) assert.deepEqual(on.settings, { skipUnchangedImports: true });
+		assert.equal(parseGraphSettingsBody({ skipUnchangedImports: "yes" }).ok, false);
+	});
+
 	it("extractionChunkTokens: whole tokens ≥ the 500 floor (extraction-UX redesign, 2026-09-24)", () => {
 		const ok = parseGraphSettingsBody({ enabled: true, extractionChunkTokens: 2048 });
 		assert.ok(ok.ok);

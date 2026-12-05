@@ -840,6 +840,10 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	 *  callers wire the live effective settings (extraction-UX redesign,
 	 *  2026-09-24). */
 	getChunkTokens?: () => number;
+	/** Opt-in (#410, graph.skipUnchangedImports): when true, a notes import
+	 *  whose text matches the source's last COMPLETED import is skipped with
+	 *  no model calls. Absent or false keeps every import a full run. */
+	getSkipUnchangedImports?: () => boolean;
 	/** Configured provider id for a role (read without triggering catalog/engine
 	 *  resolution) so readiness checks validate configuration and provider keys
 	 *  BEFORE attempting engine construction. */
@@ -878,6 +882,15 @@ export class NotesImportError extends Error {
 	}
 }
 
+/** importNotes' result: the merge stats, plus `unchanged` when the opt-in
+ * skip found the same text as the last completed import (nothing ran). */
+export type NotesImportStats = EmissionStats & { unchanged?: true };
+
+/** sha256 of a notes file's exact text — the completed-import marker. */
+export function notesContentHash(text: string): string {
+	return crypto.createHash("sha256").update(text).digest("hex");
+}
+
 export interface ExtractionPipeline {
 	/** Prepare, validate readiness, and register ONE chat extraction run
 	 *  before handing off batch execution asynchronously. */
@@ -891,7 +904,7 @@ export interface ExtractionPipeline {
 	 *  same source identity (mappings dedupe by it). onAdmitted runs
 	 *  synchronously under source exclusion, after readiness checks and
 	 *  before source metadata or inference, for caller-owned placement. */
-	importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats>;
+	importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<NotesImportStats>;
 }
 
 /** pi's per-step usage, flattened to the persisted CallUsage fields
@@ -1629,14 +1642,26 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		}
 	}
 
-	/** Every explicit import processes the whole file. Identity, source digest,
-	 * auditor and usage history remain source-scoped; this is not exactly-once. */
-	async function importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats> {
+	/** Every explicit import processes the whole file, unless the user opted
+	 * into graph.skipUnchangedImports and the text matches the last COMPLETED
+	 * import (completedHash). Identity, source digest, auditor and usage
+	 * history remain source-scoped; this is not exactly-once. */
+	async function importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<NotesImportStats> {
 		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
 		// Acquire BEFORE placement and source upsert: overlapping contents must not alter metadata.
 		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
 		inFlight.add(id);
 		try {
+			const contentHash = notesContentHash(input.text);
+			if (deps.getSkipUnchangedImports?.() === true) {
+				const previous = graphStore.readSources().find((s) => s.id === id);
+				if (previous?.completedHash === contentHash) {
+					// No catalog preparation, readiness check, placement, metadata write or model call:
+					// the earlier completed run already covers this exact text.
+					console.info(`[extraction ${id}] unchanged since the last completed import — skipped (${input.filePath})`);
+					return { nodes: 0, chains: 0, unchanged: true };
+				}
+			}
 			// Catalog preparation is part of the SAME source exclusion, before
 			// readiness or placement. Advertise its queued row so graph/source
 			// deletion and the activity abort route see an import even when its
@@ -1661,8 +1686,15 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			refuseIfStagesUnready();
 			onAdmitted?.();
 			const importedAt = new Date().toISOString();
+			// The upsert replaces the record (keeping only usage), which clears
+			// any earlier completedHash: a run that does not finish leaves none.
 			graphStore.upsertSource({ id, filePath: input.filePath, importedAt });
-			return await runNotesExtraction({ id, ...input, importedAt });
+			const stats = await runNotesExtraction({ id, ...input, importedAt });
+			// Mark completion only after every chunk merged, and only while the
+			// source still exists (a deletion mid-run must not be resurrected).
+			const current = graphStore.readSources().find((s) => s.id === id);
+			if (current) graphStore.upsertSource({ id, filePath: current.filePath, importedAt: current.importedAt, completedHash: contentHash });
+			return stats;
 		} catch (err) {
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
 			throw new NotesImportError("failed", { nodes: 0, chains: 0 }, err instanceof Error ? err.message : String(err), { cause: err });
