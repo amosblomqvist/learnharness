@@ -42,6 +42,18 @@ describe("floating/docked raw side conversation", () => {
 		assert.ok(doc.querySelector('[aria-label="Stop side answer"]'));
 		assert.equal(doc.querySelector('textarea')!.hasAttribute("disabled"), false);
 	});
+	it("repairs only the arriving helper reply, not finished or stopped history", () => {
+		const text = "a **bold";
+		const reply = { id: "partial", role: "assistant" as const, text, at: "" };
+		const live = render({ ...state, messages: [...state.messages, reply], answering: true, streamText: text });
+		assert.equal(live.querySelector('[data-testid="side-streaming-answer"] strong')?.textContent, "bold");
+		assert.equal(live.querySelectorAll('[data-testid="side-helper-message"] strong').length, 0);
+		assert.equal([...live.querySelectorAll('[data-testid="side-helper-message"]')].at(-1)?.textContent, text);
+		const stopped = render({ ...state, messages: [...state.messages, { ...reply, stopped: true }] });
+		assert.equal(stopped.querySelector('[data-testid="side-streaming-answer"]'), null);
+		assert.equal(stopped.querySelectorAll('[data-testid="side-helper-message"] strong').length, 0);
+		assert.ok(stopped.body.textContent?.includes(text));
+	});
 	it("can return a docked conversation to its floating window", () => {
 		const doc = render({ ...state, mode: "panel" });
 		assert.ok(doc.querySelector('[aria-label="Float side conversation"]'));

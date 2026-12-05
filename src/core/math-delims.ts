@@ -79,6 +79,29 @@ export function restoreMathEscapes(text: string): string {
 }
 
 const commandSymbol = /[,;:!|{}%]/;
+const UNIT_TEXT_COMMANDS = new Set([
+	"text", "mathrm", "rm", "mathsf", "mathbf",
+	"Omega", "mu", "circ", "degree",
+]);
+
+function isOverescapedControlSpace(
+	inner: string,
+	offset: number,
+	runLength: number,
+	allowBareInlineUnit: boolean,
+): boolean {
+	// A quantity followed by an equally encoded unit-like command is
+	// evidence for a control space, not proof of the author's intent.
+	if (!/[\d}\])][ \t]*$/.test(inner.slice(0, offset))) return false;
+	const afterSpace = inner.slice(offset + runLength + 1);
+	const follow = /^(\\+)([A-Za-z]+)/.exec(afterSpace);
+	if (follow && follow[1]!.length === runLength) {
+		return UNIT_TEXT_COMMANDS.has(follow[2]!) && knownTexCommand(follow[2]!);
+	}
+	// Bare unit symbols are less distinctive. Only infer them at the end of
+	// an inline expression with independent evidence of the same escaping.
+	return allowBareInlineUnit && /^[A-Za-z°Ωμ℃]{1,3}(?:\/[A-Za-z°Ωμ℃]{1,3})?(?:\^(?:\{[-+]?\d+\}|\d))?\s*$/.test(afterSpace);
+}
 
 /** Decode prefixes and row separators according to ORIGINAL TeX context.
  * A native pair is literal; an encoded pair supplies a factor, so an encoded
@@ -86,6 +109,13 @@ const commandSymbol = /[,;:!|{}%]/;
  * without that structural evidence are left alone. */
 function recoverCommandRuns(inner: string, display: boolean): string {
 	const ranges = texRanges(inner);
+	const inlineFactors = new Set<number>();
+	if (!display) for (const m of inner.matchAll(/(\\+)([A-Za-z]+)/g)) {
+		if (m[1]!.length % 2 !== 0 || m[2]!.length <= 1) continue;
+		if (!ranges.some(r => m.index >= r.start && m.index < r.end) && knownTexCommand(m[2]!)) {
+			inlineFactors.add(m[1]!.length);
+		}
+	}
 	const recovered = inner.replace(/\\+/g, (run: string, offset: number) => {
 		const contexts = ranges.filter(r => offset >= r.start && offset < r.end);
 		if (contexts.some(r => r.kind === "row" || r.kind === "comment") || run.length % 2 !== 0) return run;
@@ -95,12 +125,17 @@ function recoverCommandRuns(inner: string, display: boolean): string {
 		if (encoded) {
 			const factor = encoded.factor!;
 			const rows = run.length % (2 * factor) === 0;
-			const command = word ? knownTexCommand(word) : commandSymbol.test(next);
+			const command = word
+				? knownTexCommand(word)
+				: next === " "
+					? run.length === factor && isOverescapedControlSpace(inner, offset, run.length, false)
+					: commandSymbol.test(next);
 			if (run.length % factor === 0 && (rows || command)) return "\\".repeat(run.length / factor);
 			return run;
 		}
 		if (next === "%") return numericPercentEscape(inner, offset + run.length) ? "\\" : run;
 		if (word) return word.length > 1 && knownTexCommand(word) ? "\\" : run;
+		if (next === " ") return isOverescapedControlSpace(inner, offset, run.length, inlineFactors.has(run.length)) ? "\\" : run;
 		return next && commandSymbol.test(next) ? "\\" : run;
 	});
 	// Structural evidence is primary (parse success cannot prove row

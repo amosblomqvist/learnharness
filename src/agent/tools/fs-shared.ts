@@ -246,9 +246,15 @@ export function globToRegex(glob: string): RegExp {
 		const c = glob[i]!;
 		if (c === "*") {
 			if (glob[i + 1] === "*") {
-				re += "[\\s\\S]*";
 				i++;
-				if (glob[i + 1] === "/") i++; // '**/' also eats the slash
+				if (glob[i + 1] === "/") {
+					// Zero directories, or a prefix ending at a directory boundary.
+					// A bare .* would also match "mynotes" for "**/notes".
+					re += "(?:[\\s\\S]*/)?";
+					i++;
+				} else {
+					re += "[\\s\\S]*";
+				}
 			} else {
 				re += "[^/]*";
 			}

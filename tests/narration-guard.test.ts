@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { QUESTION_TOOLS } from "../src/core/pending.ts";
 import {
-	isNarrationBlock, makeNarrationGuard, narrationGuardApplies, NARRATION_BLOCK_REASON,
+	BARE_SEND_TO_USER_BLOCK_REASON, isNarrationBlock, makeNarrationGuard, narrationGuardApplies, NARRATION_BLOCK_REASON,
 	NARRATION_GUARD_MAX_BLOCKS, SEND_TO_USER_DELIVERY_RULE,
 } from "../src/agent/narration-guard.ts";
 import { sendToUserApplies } from "../src/agent/tools/send-to-user.ts";
+import { markRejectedSendToUser } from "../src/agent/claude-code/rejected-output.ts";
 
 // A synthetic signature with the proposed marker in the opaque header.
 // This fixture exercises the heuristic, not a documented provider format.
@@ -17,6 +18,11 @@ const output = (message: unknown = "A complete synthetic explanation.") => ({
 	type: "toolCall", id: "s", name: "send_to_user", arguments: { message },
 });
 const msg = (...content: unknown[]) => ({ role: "assistant", content }) as never;
+const rejectedBare = (...content: unknown[]) => {
+	const message = msg(...content);
+	markRejectedSendToUser(message);
+	return message;
+};
 const ask = (g: ReturnType<typeof makeNarrationGuard>, m: never, name = "quiz") =>
 	g.beforeToolCall!({ assistantMessage: m, toolCall: { ...quiz, name } } as never);
 const delivered = (g: ReturnType<typeof makeNarrationGuard>, m: never, call = output(), isError = false, resultError = isError) =>
@@ -45,6 +51,7 @@ describe("narrationGuardApplies", () => {
 	}
 	it("pins the approved delivery and retry wording", () => {
 		assert.equal(SEND_TO_USER_DELIVERY_RULE, "## Delivering your prose\n\nDeliver learner-facing prose through `send_to_user`; ordinary response text may be converted into summarized thinking instead of reaching the learner. Send the complete explanation, example, or commentary before calling the accompanying question tool. Question-only turns do not require an extra message. A question whose response contains narration but no delivered prose may be rejected so you can deliver the missing explanation and retry.");
+		assert.equal(BARE_SEND_TO_USER_BLOCK_REASON, "Your `send_to_user` call used the bare tool name, so it was rejected and the learner has not seen that message. Resend it through `send_to_user` (exposed as `mcp__learnharness__send_to_user`), then retry this question.");
 		assert.equal(NARRATION_BLOCK_REASON, "This response contains narration but no delivered learner-facing prose. Write the explanation or commentary the learner needs through `send_to_user`, then retry this question. Deliver learner-facing content, not internal reasoning.");
 	});
 });
@@ -121,5 +128,39 @@ describe("makeNarrationGuard", () => {
 		}
 		assert.equal(await ask(g, msg(thinking("narration"), quiz)), undefined);
 		assert.equal((await ask(makeNarrationGuard(), msg(thinking("narration"), quiz)))?.block, true);
+	});
+
+	for (const name of QUESTION_TOOLS) {
+		it(`blocks ${name} when the CLI rejected a bare send_to_user in the same response (#791)`, async () => {
+			const r = await ask(makeNarrationGuard(), rejectedBare(quiz), name);
+			assert.equal(r?.block, true);
+			assert.equal(r?.reason, BARE_SEND_TO_USER_BLOCK_REASON);
+		});
+	}
+	it("prefers the bare-name reason when the response also has undelivered narration", async () => {
+		const r = await ask(makeNarrationGuard(), rejectedBare(thinking("narration"), quiz));
+		assert.equal(r?.reason, BARE_SEND_TO_USER_BLOCK_REASON);
+	});
+	it("allows the question once a send_to_user in the same response is delivered", async () => {
+		const g = makeNarrationGuard();
+		const m = rejectedBare(output(), quiz);
+		await delivered(g, m, output(), true);
+		assert.equal((await ask(g, m))?.reason, BARE_SEND_TO_USER_BLOCK_REASON);
+		await delivered(g, m);
+		assert.equal(await ask(g, m), undefined);
+	});
+	it("ignores non-question tools and clean responses, including copies of marked responses", async () => {
+		const g = makeNarrationGuard();
+		const marked = rejectedBare(quiz);
+		assert.equal(await ask(g, marked, "read"), undefined);
+		assert.equal(await ask(g, structuredClone(marked)), undefined);
+		assert.equal(await ask(g, msg(quiz)), undefined);
+		assert.equal((await ask(g, marked))?.block, true);
+	});
+	it("shares one block budget with the narration check", async () => {
+		const g = makeNarrationGuard();
+		assert.equal((await ask(g, rejectedBare(quiz)))?.block, true);
+		assert.equal((await ask(g, msg(thinking("narration"), quiz)))?.block, true);
+		assert.equal(await ask(g, rejectedBare(quiz)), undefined);
 	});
 });
