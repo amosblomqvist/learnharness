@@ -113,13 +113,13 @@ export async function chatGPTDenial(scope: AdmissionScope | undefined, controlle
  return !chatGPTBackgroundAllowed() ? "background" : "other";
 }
 /** Preserve account order; unknown capabilities/windows are never fabricated. */
-export async function refreshChatGPTModels(supported: Model<"openai-responses">[]): Promise<void> {
+export async function refreshChatGPTModels(supported: Model<"openai-responses">[], notifyCatalogReaders = true): Promise<void> {
  const state = bridge();
  if (!runtimeConnected()) { clearCatalog(state); return; }
  const sequence = ++state.catalogRequest;
  const completion = (async () => {
   try {
-   const value = await chatGPTRequest<ModelsValue>("models");
+   const value = await chatGPTRequest<ModelsValue>("models", { notifyCatalogReaders });
    if (sequence !== state.catalogRequest || !validStamp(value)) return;
    acceptStatus(state, value);
    if (value.epoch !== state.stamp.epoch || value.authorityRevision !== state.stamp.authorityRevision || value.accountId !== state.status.activeId || !chatGPTConnected()) return;
