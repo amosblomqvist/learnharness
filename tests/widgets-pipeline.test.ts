@@ -101,6 +101,20 @@ async function idOf(chatId: string, specText = SPEC, index = 0) {
 
 const ctx = (id: string, widgetId: string): Ctx => ({ params: Promise.resolve({ id, widgetId }) });
 const post = (body?: unknown) => new Request("http://localhost/x", { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+/** A POST whose body streams `parts` (no Content-Length); `pulled` counts the parts read. */
+function streamed(parts: string[]) {
+	const encoder = new TextEncoder();
+	let pulled = 0;
+	const body = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			const part = parts[pulled++];
+			if (part === undefined) controller.close();
+			else controller.enqueue(encoder.encode(part));
+		},
+	});
+	const init: RequestInit & { duplex: "half" } = { method: "POST", body, duplex: "half" };
+	return { req: new Request("http://localhost/x", init), pulled: () => pulled };
+}
 
 describe("widget detection during the turn stream", () => {
 	it("a closed fence builds exactly once across repeated updates and the message end", async () => {
@@ -224,11 +238,28 @@ describe("widget endpoints", () => {
 		assert.equal(builds[0]?.input.repair?.error.length, 2000);
 	});
 
-	it("repair rejects a body over 16 KB before parsing it", async () => {
+	it("repair rejects a Content-Length over 16 KB before parsing it", async () => {
 		const { chatId, id } = await readyWidget();
 		assert.equal((await routes.repair(post({ error: "e".repeat(17 * 1024) }), ctx(chatId, id))).status, 413);
 		assert.equal(builds.length, 0);
 		assert.equal(chatStore.getWidget(chatId, id)?.status, "ready");
+	});
+
+	it("repair stops reading a body with no Content-Length once it passes 16 KB", async () => {
+		const { chatId, id } = await readyWidget();
+		const parts = Array.from({ length: 32 }, () => "e".repeat(4096));
+		const { req, pulled } = streamed(parts);
+		assert.equal((await routes.repair(req, ctx(chatId, id))).status, 413);
+		assert.ok(pulled() < parts.length, "the rest of the stream is never read");
+		assert.equal(builds.length, 0);
+	});
+
+	it("repair reads a body split into chunks", async () => {
+		const { chatId, id } = await readyWidget();
+		const { req } = streamed(['{"error":', '"boom"}']);
+		assert.equal((await routes.repair(req, ctx(chatId, id))).status, 200);
+		await service.idle();
+		assert.equal(builds[0]?.input.repair?.error, "boom");
 	});
 
 	it("repair of a failed widget is a 409 (retry instead)", async () => {

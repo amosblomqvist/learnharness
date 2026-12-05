@@ -285,7 +285,7 @@ describe("widget card", () => {
 	it("failed: an invalid spec keeps the spec toggle and explains why there is no Retry", () => {
 		const d = doc(render(<WidgetCard state={{ kind: "failed", error: "Invalid JSON", specText: SPEC, invalidSpec: true }} themeCss={THEME} />));
 		assert.equal(d.querySelector('[data-testid="widget-retry"]'), null);
-		assert.match(d.querySelector('[data-testid="widget-invalid-spec"]')?.textContent ?? "", /spec was invalid/);
+		assert.equal(d.querySelector('[data-testid="widget-invalid-spec"]')?.textContent, "This visualization can’t be rebuilt.");
 		assert.ok(d.querySelector('[data-testid="widget-spec-toggle"]'));
 	});
 

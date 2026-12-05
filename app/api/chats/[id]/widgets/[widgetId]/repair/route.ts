@@ -1,5 +1,5 @@
-import { isChatArchived, isWidgetId, tryEnterAdmittedWrite, utf8Bytes } from "@/src/core";
-import { assertNotRestoring, stores, widgets } from "@/src/server";
+import { isChatArchived, isWidgetId, tryEnterAdmittedWrite } from "@/src/core";
+import { assertNotRestoring, CustomBodyLimitError, readBoundedJson, stores, widgets } from "@/src/server";
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -12,12 +12,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 		const { id, widgetId } = await params;
 		if (!isWidgetId(widgetId)) return Response.json({ error: "Not found" }, { status: 404 });
 		if (isChatArchived(stores.chatOrganizationStore.read(), id)) return Response.json({ error: "Archived conversations are read-only" }, { status: 400 });
-		const text = await req.text();
-		if (utf8Bytes(text) > MAX_BODY_BYTES) return Response.json({ error: "Body is too large" }, { status: 413 });
 		let body: { error?: unknown } | null = null;
 		try {
-			body = JSON.parse(text) as { error?: unknown } | null;
-		} catch {
+			body = (await readBoundedJson(req, MAX_BODY_BYTES)) as { error?: unknown } | null;
+		} catch (err) {
+			if (err instanceof CustomBodyLimitError) return Response.json({ error: "Body is too large" }, { status: 413 });
 			// not JSON: the 400 below
 		}
 		const error = typeof body?.error === "string" ? body.error.trim() : "";

@@ -289,7 +289,7 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 				</div>
 				<p className="mt-1 text-sm break-words text-error" data-testid="widget-error">{state.error}</p>
 				{state.invalidSpec && (
-					<p className="mt-1 text-sm text-muted-foreground" data-testid="widget-invalid-spec">The teacher’s widget spec was invalid, so it can’t be rebuilt.</p>
+					<p className="mt-1 text-sm text-muted-foreground" data-testid="widget-invalid-spec">This visualization can’t be rebuilt.</p>
 				)}
 				{actionNotice}
 				<div className="mt-3 flex flex-wrap items-center gap-2">
