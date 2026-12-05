@@ -119,3 +119,41 @@ export function healOverescapedCommands(text: string): string {
 export function repairMathForDisplay(text: string): string {
 	return healOverescapedCommands(restoreMathEscapes(recoverDocumentLayout(text)));
 }
+
+const TABLE_ROW = /^[ \t]{0,3}\|/;
+
+/** GFM tables split cells at every unescaped `|`, including the pipes that
+ * are TeX syntax inside `$…$` (`$P(a) = \langle a|\psi\rangle$`): the dollar
+ * signs land in different cells, the math never tokenizes, and the row
+ * renders as raw text with phantom columns. Escape those pipes as `\vert`
+ * — glyph-identical in KaTeX — before the Markdown parse. Only bare pipes
+ * outside `\begin{…}` environments are touched (inside one, `|` is array
+ * column-spec structure, and `\|` double-bar runs are left alone). Applied
+ * to rendered Markdown only, never to saved source. */
+export function escapeMathPipesForTables(markdown: string): string {
+	if (!markdown.includes("|")) return markdown;
+	return readContentSpans(markdown).map(span => {
+		if (span.kind !== "math" || span.display) return span.raw;
+		// Only math inside a table row needs the escape; elsewhere a bare
+		// pipe is harmless and the rewrite must stay minimal.
+		const before = markdown.slice(0, markdown.indexOf(span.raw));
+		const lineStart = before.lastIndexOf("\n") + 1;
+		if (!TABLE_ROW.test(before.slice(lineStart))) return span.raw;
+		const body = span.body;
+		if (body.includes("\\begin{")) {
+			// Environment-aware: rewrite only outside \begin{…}\end{…} spans.
+			let out = "";
+			let depth = 0, i = 0;
+			while (i < body.length) {
+				if (body.startsWith("\\begin{", i)) { depth++; out += body.slice(i, i + 7); i += 7; continue; }
+				if (body.startsWith("\\end{", i)) { depth = Math.max(0, depth - 1); out += body.slice(i, i + 5); i += 5; continue; }
+				const char = body[i]!;
+				if (char === "|" && depth === 0 && body[i - 1] !== "\\") out += "\\vert";
+				else out += char;
+				i++;
+			}
+			return span.open + out + span.close;
+		}
+		return span.open + body.replace(/(?<!\\)\|/g, "\\vert") + span.close;
+	}).join("");
+}
