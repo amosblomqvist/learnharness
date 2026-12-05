@@ -130,7 +130,7 @@ export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
 				type="button"
 				data-testid="teaching-style-new"
 				onClick={() => setEditor({ mode: "create" })}
-				className="flex h-14 w-32 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-card/60 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
+				className="flex h-10 min-w-36 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-card/60 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
 				<Plus aria-hidden="true" className="size-4" />New style
 			</button>
@@ -194,16 +194,17 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 	const act = (fn: () => void) => () => { setMenuOpen(false); fn(); };
 
 	return (
-		<div className="relative w-44 shrink-0">
+		<div className="relative min-w-36 shrink-0">
 			<button
 				type="button"
 				role="radio"
 				aria-checked={selected}
 				tabIndex={selected ? 0 : -1}
 				data-testid={`teaching-style-${style.id}`}
+				title={style.description}
 				onClick={onSelect}
 				className={cn(
-					"flex h-14 w-full cursor-pointer flex-col justify-center gap-0.5 rounded-xl border bg-card py-2 pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
+					"flex h-10 w-full cursor-pointer flex-col justify-center rounded-xl border bg-card pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
 					selected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
 				)}
 			>
@@ -211,7 +212,6 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 					<Icon aria-hidden="true" className={cn("size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
 					<span className="truncate">{style.name}</span>
 				</span>
-				<span title={style.description} className="truncate font-ui text-xs text-foreground/70">{style.description}</span>
 			</button>
 			<button
 				ref={triggerRef}
@@ -221,7 +221,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				aria-expanded={menuOpen}
 				data-testid={`teaching-style-actions-${style.id}`}
 				onClick={() => setMenuOpen((open) => !open)}
-				className="absolute top-1.5 right-1.5 flex size-6 cursor-pointer after:absolute after:-inset-2.5 after:content-[''] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
+				className="absolute top-2 right-1.5 flex size-6 cursor-pointer after:absolute after:-inset-2.5 after:content-[''] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
 				<MoreHorizontal aria-hidden="true" className="size-4" />
 			</button>
