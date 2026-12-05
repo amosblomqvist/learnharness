@@ -168,6 +168,8 @@ export interface VideoTiming {
 	/** A scene's name, or "shared" or "joined" in parallel coding. */
 	part?: string;
 	tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	/** A tool run that threw: the end of its error. */
+	error?: string;
 }
 
 export interface VideoRecord {
