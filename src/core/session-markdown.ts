@@ -160,7 +160,9 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		const body = [`**Q:** ${question}`];
 		const chosen = [
 			// Stored answers are option records ({ label, value, index }); older ones are strings.
-			...(Array.isArray(out?.answers) ? out!.answers!.map((a) => (typeof a === "string" ? a : String(a?.label ?? ""))).filter(Boolean) : []),
+			...(Array.isArray(out?.answers)
+				? out.answers.map((a) => typeof a === "string" ? a : typeof a?.label === "string" ? a.label : "").filter(Boolean)
+				: []),
 			...(typeof out?.other === "string" && out.other.trim() ? [out.other.trim()] : []),
 		];
 		if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered: ${out.text.trim()}`);
