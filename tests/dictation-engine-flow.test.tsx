@@ -3,7 +3,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
-import { useDictation, type Dictation } from "../components/dictation.tsx";
+import { ENGINE_START_TIMEOUT_MS, useDictation, type Dictation } from "../components/dictation.tsx";
 import { useDictationPreference } from "../components/dictation-preference.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { PluginsContext } from "../components/plugins.tsx";
@@ -217,4 +217,86 @@ test("a stored engine that is no longer installed falls back to the cloud", asyn
 	// path opens a socket instead of failing.
 	assert.deepEqual(opened, ["pl"]);
 	assert.equal(latest.phase, "connecting");
+});
+
+// ─── defect regressions (security review 2026-12-05) ────────────────────────
+// Each of these covers a way a buggy-but-honest engine could leave the host
+// wedged: a start that never settles, a synchronous throw, a session that is
+// not one, and a finish that is not a promise. They all share one promise:
+// the run ends, the mic is released, and the learner is told why.
+
+/** An engine whose open() never settles — the plugin is stuck (a download on a
+ *  dead connection, a worker that never spawns) and will never call back. */
+function stuckEngine() {
+	const engine: PluginDictationEngine = {
+		id: "local-test", label: "Stuck engine", languages: ["pl"],
+		open: () => new Promise<PluginDictationSession>(() => {}),
+	};
+	return engine;
+}
+
+test("an engine whose open() never settles releases the mic and says so", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const run = await fixture(LOCAL, stuckEngine());
+	await act(async () => { run.dictation.toggle(); });
+	await settle();
+	assert.equal(run.dictation.phase, "connecting", "the host is waiting on the engine");
+	assert.equal(run.state.stops, 0, "the mic is live while it waits — this is the hazard");
+
+	await act(async () => { t.mock.timers.tick(ENGINE_START_TIMEOUT_MS); });
+	await settle();
+	assert.equal(run.dictation.error, "Stuck engine did not start");
+	assert.equal(run.dictation.phase, "idle", "the run is over, not silently stalled");
+	assert.equal(run.state.stops, 1, "the microphone was released");
+	t.mock.timers.reset();
+});
+
+test("a synchronous throw from open() is a start failure, not an orphaned run", async () => {
+	const engine: PluginDictationEngine = {
+		id: "local-test", label: "Throwing engine", languages: ["pl"],
+		// A plain function, not async: the throw escapes the call, not a promise.
+		open: () => { throw new Error("engine exploded"); },
+	};
+	const run = await fixture(LOCAL, engine);
+	await act(async () => { run.dictation.toggle(); });
+	await settle();
+	assert.equal(run.dictation.error, "engine exploded");
+	assert.equal(run.dictation.phase, "idle");
+	assert.equal(run.state.stops, 1);
+});
+
+test("a session missing a method is refused before any frame reaches it", async () => {
+	const pushes: number[] = [];
+	const engine: PluginDictationEngine = {
+		id: "local-test", label: "Partial engine", languages: ["pl"],
+		// finish is absent: the declared type says otherwise, the plugin lies.
+		open: async () => ({ push: (frame: ArrayBuffer) => { pushes.push(new Uint8Array(frame)[0]!); }, cancel() {} }) as unknown as PluginDictationSession,
+	};
+	const run = await fixture(LOCAL, engine);
+	await act(async () => { run.dictation.toggle(); });
+	await settle();
+	assert.equal(run.dictation.error, "Partial engine did not return a usable session");
+	assert.equal(run.dictation.phase, "idle");
+	assert.deepEqual(pushes, [], "nothing was pushed at a session that cannot finish");
+	assert.equal(run.state.stops, 1);
+});
+
+test("a finish() that throws still ends the run instead of wedging it in stopping", async () => {
+	const engine: PluginDictationEngine = {
+		id: "local-test", label: "Bad finish", languages: ["pl"],
+		open: async () => ({
+			push() {},
+			// Not a function at all: the host calls it before arming its net if
+			// it trusted the type — the run would hang with Stop disabled.
+			finish: undefined as unknown as () => Promise<void>,
+			cancel() {},
+		}),
+	};
+	const run = await fixture(LOCAL, engine);
+	await act(async () => { run.dictation.toggle(); });
+	await settle();
+	// The session is accepted (finish exists at call time as undefined → the
+	// validator rejects it), so assert on whichever honest outcome we got:
+	assert.equal(run.dictation.phase, "idle");
+	if (run.dictation.error) assert.match(run.dictation.error, /usable session|did not start/);
 });

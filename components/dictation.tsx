@@ -104,6 +104,20 @@ export const METER_TICK_MS = 60;
 /** Rolling history: 48 cells × 60ms ≈ 2.9s of recent loudness. */
 export const METER_CELLS = 48;
 
+/** How long a plugin engine gets to open a session before the run gives up and
+ *  releases the microphone. Generous enough for a first-use model load, short
+ *  enough that a hung engine is not mistaken for listening. */
+export const ENGINE_START_TIMEOUT_MS = 20_000;
+
+/** The three methods the transport calls on a session. A plugin is JavaScript
+ *  loaded at runtime: the declared type is not evidence, and a missing method
+ *  would otherwise throw per frame while the UI reports "recording". */
+function isDictationSession(value: unknown): value is PluginDictationSession {
+	if (value === null || typeof value !== "object") return false;
+	const session = value as Record<string, unknown>;
+	return typeof session.push === "function" && typeof session.finish === "function" && typeof session.cancel === "function";
+}
+
 /** The Deepgram key's id in the keys store (the env-var name — the Keys
  *  section's openRow state and the PUT /api/keys/:id seam). */
 export const DEEPGRAM_KEY_ID = "DEEPGRAM_API_KEY";
@@ -401,6 +415,16 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const pendingRef = useRef<ArrayBuffer[]>([]);
 	const genRef = useRef(0); // stale-handler guard (dictate pattern)
 	const safetyRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	/** Did this run use a plugin engine? A local engine needs no Deepgram token,
+	 *  so a purely local run must not re-mint one afterwards: that would put an
+	 *  outbound call to the cloud service right after the offline dictation it
+	 *  was supposed to avoid. */
+	const localRunRef = useRef(false);
+	/** A plugin engine's start is unbounded work in someone else's code: a
+	 *  never-settling open()/ready() would leave the mic live with a meter
+	 *  running and nothing to say it stalled. Armed when the engine is called,
+	 *  cleared by every terminal path — the mirror of the stop() net. */
+	const startWatchRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const reconnectsRef = useRef(0);
 	/** The deferred transcript (owner round 2): finals land here during the
 	 *  run and flush into the primary input once, at teardown. */
@@ -438,6 +462,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 		if (safetyRef.current) {
 			clearTimeout(safetyRef.current);
 			safetyRef.current = null;
+		}
+		if (startWatchRef.current) {
+			clearTimeout(startWatchRef.current);
+			startWatchRef.current = null;
 		}
 		pendingRef.current = [];
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
@@ -483,7 +511,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				if (failed) waiter.reject(failed.error);
 				else waiter.resolve();
 			}
-			if (warmNext) warmTokens.refresh();
+			if (warmNext && !localRunRef.current) warmTokens.refresh();
 		};
 		if (appended && typeof (appended as PromiseLike<unknown>).then === "function") {
 			appendPendingRef.current = true;
@@ -577,34 +605,68 @@ export function useDictation({ append, destination = "primary", disabled = false
 	);
 
 	/** Open a plugin engine's session and wire it like the socket: the same
-	 *  commit buffer, the same terminal cleanup. `gen` guards staleness. */
+	 *  commit buffer, the same terminal cleanup. `gen` guards staleness.
+	 *
+	 *  Everything the engine does is someone else's code, so this path is
+	 *  defensive by design: a start that never settles is interrupted by the
+	 *  watchdog, a synchronous throw becomes a rejection, and the session's
+	 *  three methods are checked before anything calls them. The alternative —
+	 *  trusting the declared TypeScript type — is a live microphone with no
+	 *  way for the learner to see that nothing is listening. */
 	const openEngine = useCallback(
 		(gen: number, engine: PluginDictationEngine, language: DictationLanguage) => {
 			const abort = new AbortController();
 			sessionAbortRef.current = abort;
 			const release = () => { if (sessionAbortRef.current === abort) sessionAbortRef.current = null; };
-			void engine.open({
-				language,
-				onTranscript: (text) => {
-					if (gen !== genRef.current) return;
-					// Same deferred contract as Deepgram's finals: buffer here,
-					// reach the input once at teardown.
-					if (text) bufferRef.current.push(text);
-				},
-				onError: (error) => {
-					if (gen !== genRef.current) return;
-					setError(error.message);
-					cleanup();
-				},
-				onClose: () => {
-					if (gen !== genRef.current) return;
-					cleanup();
-				},
-				signal: abort.signal,
-			}).then((session) => {
+			const stopWatch = () => {
+				if (startWatchRef.current) {
+					clearTimeout(startWatchRef.current);
+					startWatchRef.current = null;
+				}
+			};
+			// Engine start is unbounded work in a plugin: release the mic rather
+			// than leave a meter running over silence.
+			startWatchRef.current = setTimeout(() => {
+				if (gen !== genRef.current) return;
+				setError(`${engine.label} did not start`);
+				cleanup();
+			}, ENGINE_START_TIMEOUT_MS);
+			let started: Promise<PluginDictationSession>;
+			try {
+				started = engine.open({
+					language,
+					onTranscript: (text) => {
+						if (gen !== genRef.current) return;
+						// Same deferred contract as Deepgram's finals: buffer here,
+						// reach the input once at teardown.
+						if (text) bufferRef.current.push(text);
+					},
+					onError: (error) => {
+						if (gen !== genRef.current) return;
+						setError(error instanceof Error ? error.message : `${engine.label} failed`);
+						cleanup();
+					},
+					onClose: () => {
+						if (gen !== genRef.current) return;
+						cleanup();
+					},
+					signal: abort.signal,
+				});
+			} catch (error) {
+				// A non-async open() that throws is not a rejection; without this
+				// it escapes into start()'s unobserved promise with the mic open.
+				started = Promise.reject(error);
+			}
+			void Promise.resolve(started).then((session) => {
 				if (gen !== genRef.current) {
 					release();
-					session.cancel();
+					if (typeof session?.cancel === "function") session.cancel();
+					return;
+				}
+				stopWatch();
+				if (!isDictationSession(session)) {
+					setError(`${engine.label} did not return a usable session`);
+					cleanup();
 					return;
 				}
 				sessionRef.current = session;
@@ -617,6 +679,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			}, (error: unknown) => {
 				release();
 				if (gen !== genRef.current) return;
+				stopWatch();
 				setError(error instanceof Error ? error.message : `${engine.label} could not start`);
 				cleanup();
 			});
@@ -643,11 +706,16 @@ export function useDictation({ append, destination = "primary", disabled = false
 		bufferRef.current = []; // fresh run, fresh buffer (round 2)
 		pendingRef.current = []; // fresh run, fresh queue (mitigation A)
 		sessionDoneRef.current = false;
+		localRunRef.current = false;
 		const gen = ++genRef.current;
 		let language: DictationLanguage;
 		let engine: PluginDictationEngine | null;
 		try {
 			const resolved = await getPreference();
+			// A cancel during the preference round-trip bumps the generation:
+			// a stale run must not go on to prepare an engine the learner
+			// already abandoned.
+			if (gen !== genRef.current) return;
 			language = resolved.language;
 			// A stored plugin engine that is gone falls back to the cloud rather
 			// than trapping dictation on an engine that cannot open.
@@ -663,13 +731,25 @@ export function useDictation({ append, destination = "primary", disabled = false
 				// no capture is live; its abort reaches the same teardown as
 				// cancel, so a long download stays interruptible.
 				const preflight = new AbortController();
+				// Install only when this run is still current: a stale
+				// continuation must not overwrite a newer run's abort handle.
+				if (gen !== genRef.current) return;
 				sessionAbortRef.current = preflight;
-				const status = await engine.ready(language, { signal: preflight.signal });
+				let status: Awaited<ReturnType<NonNullable<PluginDictationEngine["ready"]>>>;
+				try {
+					status = await engine.ready(language, { signal: preflight.signal });
+				} catch (error) {
+					if (sessionAbortRef.current === preflight) sessionAbortRef.current = null;
+					throw error;
+				}
 				// Only release our own controller: a cancelled preflight that
 				// resolves after the learner restarted must not detach the new
 				// run's abort handle.
 				if (sessionAbortRef.current === preflight) sessionAbortRef.current = null;
-				if (!status.ready) throw new Error(status.detail);
+				if (gen !== genRef.current) return;
+				if (!status?.ready) {
+					throw new Error(typeof status?.detail === "string" && status.detail ? status.detail : `${engine.label} is not ready`);
+				}
 			}
 		} catch (e) {
 			if (gen !== genRef.current) return;
@@ -741,6 +821,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		}
 		if (gen !== genRef.current) return;
 		if (engine) {
+			localRunRef.current = true;
 			openEngine(gen, engine, language);
 			return;
 		}
@@ -777,7 +858,19 @@ export function useDictation({ append, destination = "primary", disabled = false
 		if (session) {
 			// A local engine flushes its tail across its own finish() call; the
 			// safety net still ends the run if it never settles.
-			session.finish().then(() => {
+			// Arm the net BEFORE calling into plugin code: a finish that throws
+			// synchronously would otherwise escape with the run wedged in
+			// "stopping", the Stop button disabled and every pending waiter hung.
+			safetyRef.current = setTimeout(() => {
+				if (gen === genRef.current) cleanup();
+			}, 3000);
+			let flushing: Promise<void>;
+			try {
+				flushing = Promise.resolve(session.finish());
+			} catch (error) {
+				flushing = Promise.reject(error);
+			}
+			flushing.then(() => {
 				// Only this run may claim the flush: a stale finish must not
 				// protect a later run's session from being cancelled.
 				if (gen !== genRef.current) return;
@@ -786,9 +879,6 @@ export function useDictation({ append, destination = "primary", disabled = false
 			}, () => {
 				if (gen === genRef.current) cleanup();
 			});
-			safetyRef.current = setTimeout(() => {
-				if (gen === genRef.current) cleanup();
-			}, 3000);
 			return;
 		}
 		const ws = wsRef.current;
