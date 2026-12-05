@@ -13,12 +13,23 @@ export const NARRATION_BLOCK_REASON =
 export const BARE_SEND_TO_USER_BLOCK_REASON =
 	"Your `send_to_user` call used the bare tool name, so it was rejected and the learner has not seen that message. Resend it through `send_to_user` (exposed as `mcp__learnharness__send_to_user`), then retry this question.";
 
+/** Every agent offered `send_to_user` (sendToUserApplies). */
 export const SEND_TO_USER_DELIVERY_RULE =
 	"## Delivering your prose\n\n" +
 	"Deliver learner-facing prose through `send_to_user`; ordinary response text may be converted into summarized thinking instead of reaching the learner. " +
 	"Send the complete explanation, example, or commentary before calling the accompanying question tool. " +
 	"Question-only turns do not require an extra message. " +
+	"When a `send_to_user` message is the last thing you do in a turn, set `final: true` on it. " +
+	"Leave it off if any tool call follows, including a question tool.";
+
+/** Appended to the delivery rule only where the narration guard runs. */
+export const NARRATION_RETRY_RULE =
 	"A question whose response contains narration but no delivered prose may be rejected so you can deliver the missing explanation and retry.";
+
+/** The prompt section for an agent offered `send_to_user`. */
+export function deliveryRule(guarded: boolean): string {
+	return guarded ? `${SEND_TO_USER_DELIVERY_RULE} ${NARRATION_RETRY_RULE}` : SEND_TO_USER_DELIVERY_RULE;
+}
 
 export function narrationGuardApplies(
 	kind: string,
