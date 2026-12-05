@@ -50,7 +50,7 @@ export const CURRENT_SETTINGS_VERSION = 1;
  *  the strong slot (one controller, the model picker). Tests pin the set. */
 export const BACKGROUND_MODEL_ROLES = [
 	"researcher",
-	"demoBuilder",
+	"widgetBuilder",
 	"visualMaker",
 	"extractor",
 	"auditor",
@@ -75,7 +75,7 @@ export interface RoleModelOverride {
 
 /** The capability tiers a user can pin models into (owner-settled mapping):
  *  strong = prober + teacher (also the per-session default-teacher
- *  starting point); cheap = researcher, demo-builder, extractor, auditor,
+ *  starting point); cheap = researcher, widget-builder, extractor, auditor,
 ; vision = visual-maker + pdf-reader. Resolution per role:
  *  ROLE OVERRIDE → slot → factory pin. */
 export const MODEL_SLOTS = ["strong", "cheap", "vision"] as const;
@@ -329,7 +329,7 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	prober: "strong",
 	teacher: "strong",
 	researcher: "cheap",
-	demoBuilder: "cheap",
+	widgetBuilder: "cheap",
 	extractor: "cheap",
 	auditor: "cheap",
 	visualMaker: "vision",
@@ -967,7 +967,9 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	}
 	if (raw.models !== null && typeof raw.models === "object" && !Array.isArray(raw.models)) {
 		const models: Partial<Record<BackgroundModelRole, RoleModelOverride>> = {};
-		for (const [role, override] of Object.entries(raw.models as Record<string, unknown>)) {
+		// `demoBuilder` was renamed: a saved pin moves over unless the new key exists.
+		const { demoBuilder, ...stored } = raw.models as Record<string, unknown>;
+		for (const [role, override] of Object.entries({ widgetBuilder: demoBuilder, ...stored })) {
 			if ((BACKGROUND_MODEL_ROLES as readonly string[]).includes(role)) {
 				const cleaned = sanitizeRoleOverride(override);
 				if (cleaned) models[role as BackgroundModelRole] = cleaned;

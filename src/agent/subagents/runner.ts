@@ -123,7 +123,7 @@ interface LoopContext {
  * engine each sub-agent kind runs — the engineFor injection key. */
 const KIND_ROLE: Record<BuiltinJobKind, ModelRole> = {
 	research: "researcher",
-	demo: "demoBuilder",
+	demo: "widgetBuilder",
 	visual: "visualMaker",
 	pdf: "pdfReader",
 };
@@ -174,7 +174,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	function pickEngine(kind: BuiltinJobKind): PiEngine | undefined {
 		const testOverride: Record<string, { current?: PiEngine } | undefined> = {
 			researcher: researchModelOverride,
-			demoBuilder: demoModelOverride,
+			widgetBuilder: demoModelOverride,
 			visualMaker: visualModelOverride,
 			pdfReader: pdfModelOverride,
 		};

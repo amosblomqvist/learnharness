@@ -127,7 +127,7 @@ const catalog = (strongProvider: string | null, ...keyedProviders: string[]): Mo
 	defaults: null,
 	rolePins: {
 		researcher: null,
-		demoBuilder: null,
+		widgetBuilder: null,
 		visualMaker: null,
 		extractor: null,
 		auditor: null,

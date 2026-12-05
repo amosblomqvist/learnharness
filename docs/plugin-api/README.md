@@ -228,6 +228,8 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [SourceDocumentRef](contracts-chat.md#sourcedocumentref) — `contracts-chat`
 - [TeachingStyleRef](contracts-chat.md#teachingstyleref) — `contracts-chat`
 - [TurnUsage](contracts-chat.md#turnusage) — `contracts-chat`
+- [WidgetId](contracts-chat.md#widgetid) — `contracts-chat`
+- [WidgetRecord](contracts-chat.md#widgetrecord) — `contracts-chat`
 - [Cluster](contracts-graph.md#cluster) — `contracts-graph`
 - [EmissionStats](contracts-graph.md#emissionstats) — `contracts-graph`
 - [GraphEdge](contracts-graph.md#graphedge) — `contracts-graph`
@@ -283,4 +285,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **153 public types**, **64 supporting declarations**, **980 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **153 public types**, **66 supporting declarations**, **995 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

@@ -280,10 +280,20 @@ describe("sanitizeUserSettings", () => {
 		assert.deepEqual(out.agent?.tools, { quiz: false, demo: true });
 	});
 
+	it("a saved demoBuilder override moves to widgetBuilder, never over an existing one", () => {
+		const pin = { model: { provider: "zai", id: "old" }, thinkingLevel: "high" };
+		const moved = sanitizeUserSettings({ version: 1, agent: { models: { demoBuilder: pin } } });
+		assert.deepEqual(moved?.agent?.models, { widgetBuilder: pin });
+		assert.deepEqual(sanitizeUserSettings(moved)?.agent?.models, { widgetBuilder: pin });
+		const newer = { model: { provider: "zai", id: "new" } };
+		const kept = sanitizeUserSettings({ version: 1, agent: { models: { demoBuilder: pin, widgetBuilder: newer } } });
+		assert.deepEqual(kept?.agent?.models, { widgetBuilder: newer });
+	});
+
 	it("BACKGROUND_MODEL_ROLES matches the six override roles (practice trio deleted 2026-10-04, sideQuestion added)", () => {
 		assert.deepEqual([...BACKGROUND_MODEL_ROLES], [
 			"researcher",
-			"demoBuilder",
+			"widgetBuilder",
 			"visualMaker",
 			"extractor",
 			"auditor",

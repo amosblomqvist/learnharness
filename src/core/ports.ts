@@ -69,6 +69,12 @@ export interface ChatStore {
 	saveMessages(id: string, messages: LhMessage[]): void;
 	/** Save a processed picture once, without changing conversation activity/order. */
 	saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot): void;
+	/** One inline widget, or null when the chat or widget is unknown. */
+	getWidget(chatId: string, id: import("./contracts.ts").WidgetId): import("./contracts.ts").WidgetRecord | null;
+	/** Upsert by widget id; false when the chat is unknown. Silent, and not
+	 *  conversation activity. */
+	putWidget(chatId: string, widget: import("./contracts.ts").WidgetRecord): boolean;
+	listWidgets(chatId: string): import("./contracts.ts").WidgetRecord[];
 	/** Persist the session plan tree (plan tools call this in execute). */
 	saveTree(id: string, tree: PlanTree): void;
 	/** Append one usage entry to the record's turn log (the money channel,

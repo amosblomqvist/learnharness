@@ -31,7 +31,7 @@ export interface DemoBuilderInput {
 }
 
 export interface DemoBuilderOptions {
-	/** Test seam: scripted engine; production uses the demoBuilder role. */
+	/** Test seam: scripted engine; production uses the widgetBuilder role. */
 	engine?: PiEngine;
 	headless?: HeadlessApi;
 	/** Optional assistant-turn cap; omitted = no turn-count limit. */
@@ -205,7 +205,7 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 	let finalText = "";
 	try {
 		const result = await runSubagent(Object.values(createDemoBuilderTools(state, headless, opts.onActivity)), {
-			role: "demoBuilder",
+			role: "widgetBuilder",
 			engine: opts.engine,
 			systemPrompt: INSTRUCTIONS,
 			prompt,

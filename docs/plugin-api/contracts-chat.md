@@ -20,6 +20,8 @@
 - [SourceDocumentRef](#sourcedocumentref) — supporting declaration
 - [TeachingStyleRef](#teachingstyleref) — supporting declaration
 - [TurnUsage](#turnusage) — supporting declaration
+- [WidgetId](#widgetid) — supporting declaration
+- [WidgetRecord](#widgetrecord) — supporting declaration
 
 ## CallUsage
 
@@ -160,6 +162,7 @@ export interface ChatRecord {
     updatedAt: string;
     messages: LhMessage[];
     imageSnapshots?: Record<string, ImageSnapshot>;
+    widgets?: Record<WidgetId, WidgetRecord>;
     visualArtifacts?: unknown;
     kind?: ChatKind;
     teachingStyle?: TeachingStyleRef;
@@ -175,7 +178,7 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [TeachingStyleRef](contracts-chat.md#teachingstyleref), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [TeachingStyleRef](contracts-chat.md#teachingstyleref), [TurnUsage](contracts-chat.md#turnusage), [WidgetId](contracts-chat.md#widgetid), [WidgetRecord](contracts-chat.md#widgetrecord).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -185,6 +188,7 @@ export interface ChatRecord {
 - [updatedAt](#chatrecord-updatedat)
 - [messages](#chatrecord-messages)
 - [imageSnapshots](#chatrecord-imagesnapshots)
+- [widgets](#chatrecord-widgets)
 - [visualArtifacts](#chatrecord-visualartifacts)
 - [kind](#chatrecord-kind)
 - [teachingStyle](#chatrecord-teachingstyle)
@@ -234,6 +238,14 @@ Session-local processed pictures; artifact records carry references only.
 
 ```ts
 imageSnapshots?: Record<string, ImageSnapshot>;
+```
+
+### ChatRecord widgets
+
+Inline widgets built from ```widget-spec fences in assistant messages.
+
+```ts
+widgets?: Record<WidgetId, WidgetRecord>;
 ```
 
 ### ChatRecord visualArtifacts
@@ -1128,4 +1140,143 @@ One entry per agent step (model call) in this turn.
 
 ```ts
 steps: CallUsage[];
+```
+
+## WidgetId
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+sha256 identity of one widget fence (core/widgets.ts widgetId).
+
+```ts
+export type WidgetId = string & {
+    readonly __brand: "WidgetId";
+};
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [__brand](#widgetid-__brand)
+
+### WidgetId __brand
+
+```ts
+readonly __brand: "WidgetId";
+```
+
+## WidgetRecord
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+One inline widget's build state. Times are ISO strings.
+
+```ts
+export type WidgetRecord = {
+    id: WidgetId;
+    specText: string;
+} & ({
+    status: "building";
+    attempt: number;
+    startedAt: string;
+} | {
+    status: "ready";
+    html: string;
+    builtAt: string;
+    repairs: number;
+} | {
+    status: "failed";
+    error: string;
+    kind: "invalid_spec" | "build" | "runtime";
+    failedAt: string;
+});
+```
+
+**Related types:** [WidgetId](contracts-chat.md#widgetid).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#widgetrecord-id)
+- [specText](#widgetrecord-spectext)
+- [status](#widgetrecord-status) — 3 signatures/variants
+- [attempt](#widgetrecord-attempt)
+- [startedAt](#widgetrecord-startedat)
+- [html](#widgetrecord-html)
+- [builtAt](#widgetrecord-builtat)
+- [repairs](#widgetrecord-repairs)
+- [error](#widgetrecord-error)
+- [kind](#widgetrecord-kind)
+- [failedAt](#widgetrecord-failedat)
+
+### WidgetRecord id
+
+```ts
+id: WidgetId;
+```
+
+### WidgetRecord specText
+
+```ts
+specText: string;
+```
+
+### WidgetRecord status
+
+```ts
+status: "building";
+```
+
+```ts
+status: "ready";
+```
+
+```ts
+status: "failed";
+```
+
+### WidgetRecord attempt
+
+```ts
+attempt: number;
+```
+
+### WidgetRecord startedAt
+
+```ts
+startedAt: string;
+```
+
+### WidgetRecord html
+
+```ts
+html: string;
+```
+
+### WidgetRecord builtAt
+
+```ts
+builtAt: string;
+```
+
+### WidgetRecord repairs
+
+```ts
+repairs: number;
+```
+
+### WidgetRecord error
+
+```ts
+error: string;
+```
+
+### WidgetRecord kind
+
+```ts
+kind: "invalid_spec" | "build" | "runtime";
+```
+
+### WidgetRecord failedAt
+
+```ts
+failedAt: string;
 ```

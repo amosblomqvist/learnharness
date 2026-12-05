@@ -203,7 +203,7 @@ describe("AgentSection (thin SSR)", () => {
 		assert.ok(!html.includes('data-testid="menu-default"'), "no Default row");
 		assert.equal((html.match(/>—<\/span>/g) ?? []).length, 6, "three slots × two — triggers");
 		// the per-role rows are GONE (slots-only)
-		for (const role of ["researcher", "demoBuilder", "visualMaker"]) {
+		for (const role of ["researcher", "widgetBuilder", "visualMaker"]) {
 			assert.ok(!html.includes(`data-testid="role-row-${role}"`), `${role} retired`);
 		}
 		assert.ok(html.includes('data-testid="group-models"'), "Models sub-group");
