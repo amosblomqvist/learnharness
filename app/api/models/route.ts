@@ -21,5 +21,6 @@ export async function POST() {
 	let outcome;
 	try { outcome = await refreshModelCatalog(); }
 	catch { return Response.json({ error: "Model catalog refresh failed" }, { status: 502, headers }); }
+	await refreshConnectionCatalog("antigravity", { force: true, notifyCatalogReaders: false });
 	return Response.json({ outcome, catalog: modelCatalogHttp() } satisfies ModelCatalogHttpRefreshResponse, { headers });
 }

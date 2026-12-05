@@ -324,6 +324,14 @@ export async function handleChatInput(
 			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		}
 	}
+	const savedModels = stores.settingsStore.readSettings()?.models;
+	const usesAntigravity = conversation.provider === "antigravity"
+		|| savedModels?.strong?.model?.provider === "antigravity"
+		|| savedModels?.cheap?.model?.provider === "antigravity"
+		|| savedModels?.vision?.model?.provider === "antigravity";
+	if (usesAntigravity) {
+		await refreshConnectionCatalog("antigravity");
+	}
 	if (!providerKeyPresent(conversation.provider)) {
 		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
 		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
