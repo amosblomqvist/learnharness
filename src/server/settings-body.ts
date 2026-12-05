@@ -386,6 +386,10 @@ export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphS
 		if (typeof raw.rendering !== "boolean") return { ok: false, error: "rendering must be a boolean" };
 		settings.rendering = raw.rendering;
 	}
+	if (raw.skipUnchangedImports !== undefined) {
+		if (typeof raw.skipUnchangedImports !== "boolean") return { ok: false, error: "skipUnchangedImports must be a boolean" };
+		settings.skipUnchangedImports = raw.skipUnchangedImports;
+	}
 	if (raw.extractionChunkTokens !== undefined) {
 		if (typeof raw.extractionChunkTokens !== "number" || !Number.isFinite(raw.extractionChunkTokens)) {
 			return { ok: false, error: "extractionChunkTokens must be a number" };

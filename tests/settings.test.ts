@@ -26,7 +26,7 @@ describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
 		// redesign's chunk budget (2026-09-24); doubled to 8192 with the
 		// digest-aware redesign (2026-09-30), then HALVED BACK to 4096
 		// with the message anchors (owner, 2026-10-13)
-		assert.deepEqual(FACTORY_SETTINGS.graph, { enabled: true, rendering: true, extractionChunkTokens: 4096 });
+		assert.deepEqual(FACTORY_SETTINGS.graph, { enabled: true, rendering: true, extractionChunkTokens: 4096, skipUnchangedImports: false });
 		const a = FACTORY_SETTINGS.appearance;
 		assert.equal(a.theme, "default");
 		assert.equal(a.background, null); // the theme's own background, not a factory hex
@@ -127,6 +127,8 @@ describe("sanitizeUserSettings", () => {
 		// clamp-never-reject — a finite positive value survives (fractions
 		// floor), below-floor values clamp UP to the cost floor, junk drops
 		// (the factory default resolves at read time).
+		assert.equal(sanitizeUserSettings({ version: 1, graph: { skipUnchangedImports: true } })?.graph?.skipUnchangedImports, true);
+		assert.equal(sanitizeUserSettings({ version: 1, graph: { skipUnchangedImports: "on" } })?.graph?.skipUnchangedImports, undefined, "junk drops");
 		const budget = sanitizeUserSettings({ version: 1, graph: { enabled: true, extractionChunkTokens: 2048 } });
 		assert.deepEqual(budget?.graph, { enabled: true, extractionChunkTokens: 2048 });
 		const fraction = sanitizeUserSettings({ version: 1, graph: { extractionChunkTokens: 1024.9 } });

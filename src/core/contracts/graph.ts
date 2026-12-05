@@ -86,6 +86,10 @@ export interface NotesSource {
 	 * ignored: every explicit notes import processes the whole file. New
 	 * imports do not compute or write this field. No migration is needed. */
 	contentFp?: string;
+	/** sha256 of the exact text of the last import that COMPLETED (every
+	 *  chunk merged). Written after completion, cleared when a new run
+	 *  starts; read only when graph.skipUnchangedImports is on (#410). */
+	completedHash?: string;
 	/** The run's usage log — same append-only discipline as
 	 *  ChatRecord.extractions, idempotent per startedAt. */
 	extractions?: ExtractionRunUsage[];

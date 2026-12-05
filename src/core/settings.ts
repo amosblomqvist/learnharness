@@ -510,6 +510,12 @@ export interface GraphSettings {
 	 *  delays extraction — the user's stated cost/thoroughness tradeoff,
 	 *  not a misconfiguration to police. */
 	extractionChunkTokens?: number;
+	/** OPT-IN, off by default (#410): skip a notes import whose file path
+	 *  and exact text match the last COMPLETED import of that source. The
+	 *  default keeps the rule that every explicit import processes the
+	 *  whole file. The hash is written only after every chunk merged, so a
+	 *  failed, partial or aborted run never suppresses its retry. */
+	skipUnchangedImports?: boolean;
 }
 
 /**
@@ -606,7 +612,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
+	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, skipUnchangedImports: false },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 
@@ -897,6 +903,8 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	if (enabled !== undefined) out.enabled = enabled;
 	const rendering = boolOrDrop(raw.rendering);
 	if (rendering !== undefined) out.rendering = rendering;
+	const skipUnchanged = boolOrDrop(raw.skipUnchangedImports);
+	if (skipUnchanged !== undefined) out.skipUnchangedImports = skipUnchanged;
 	const rawTokens = raw.extractionChunkTokens;
 	if (typeof rawTokens === "number" && Number.isFinite(rawTokens) && rawTokens > 0) {
 		out.extractionChunkTokens = Math.max(EXTRACTION_CHUNK_TOKENS_FLOOR, Math.floor(rawTokens));

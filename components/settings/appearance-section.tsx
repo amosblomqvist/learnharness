@@ -619,6 +619,16 @@ export function GraphSection({
 					}}
 				/>
 			</SettingsRow>
+			{/* SKIP UNCHANGED IMPORTS (#410): opt-in, off by default. On = a
+			    notes file whose text matches its last completed import is
+			    skipped with no model calls. */}
+			<SettingsRow label="Skip unchanged imports" hint="On = re-imported files that did not change are skipped" testid="graph-row-skip-unchanged">
+				<Toggle
+					checked={graph?.skipUnchangedImports ?? false}
+					label="skip unchanged imports"
+					onChange={(on) => onSectionChange({ ...graph, skipUnchangedImports: on })}
+				/>
+			</SettingsRow>
 		</>
 	);
 }
