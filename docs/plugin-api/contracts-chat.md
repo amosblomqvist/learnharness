@@ -160,7 +160,7 @@ export interface ChatRecord {
     updatedAt: string;
     messages: LhMessage[];
     imageSnapshots?: Record<string, ImageSnapshot>;
-    visualArtifacts?: Record<string, VisualArtifact>;
+    visualArtifacts?: unknown;
     kind?: ChatKind;
     teachingStyle?: TeachingStyleRef;
     notes?: string;
@@ -175,7 +175,7 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [TeachingStyleRef](contracts-chat.md#teachingstyleref), [TurnUsage](contracts-chat.md#turnusage), [VisualArtifact](contracts-visual-explanation.md#visualartifact).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionReference](contracts-chat.md#sessionreference), [SideChatThread](contracts-chat.md#sidechatthread), [SourceDocumentRef](contracts-chat.md#sourcedocumentref), [TeachingStyleRef](contracts-chat.md#teachingstyleref), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -238,10 +238,10 @@ imageSnapshots?: Record<string, ImageSnapshot>;
 
 ### ChatRecord visualArtifacts
 
-Visual explanation artifacts produced by the teaching agent (Phase 6).
+Legacy data from a removed tool; preserved on disk, never read.
 
 ```ts
-visualArtifacts?: Record<string, VisualArtifact>;
+visualArtifacts?: unknown;
 ```
 
 ### ChatRecord kind

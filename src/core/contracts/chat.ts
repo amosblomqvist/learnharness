@@ -11,7 +11,6 @@ import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
 
-import type { VisualArtifact } from "./visual-explanation.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -31,8 +30,8 @@ export interface ChatRecord {
 	messages: LhMessage[];
 	/** Session-local processed pictures; artifact records carry references only. */
 	imageSnapshots?: Record<string, ImageSnapshot>;
-	/** Visual explanation artifacts produced by the teaching agent (Phase 6). */
-	visualArtifacts?: Record<string, VisualArtifact>;
+	/** Legacy data from a removed tool; preserved on disk, never read. */
+	visualArtifacts?: unknown;
 	/** The session's kind; an absent field reads as teach. */
 	kind?: ChatKind;
 	/** The teaching style this Teach session was created with. Absent reads as

@@ -52,15 +52,6 @@ interactive renderer for each in the browser. It demonstrates separate metadata/
 and presentation lifecycles, user-driven state mutation with immediate UI updates,
 workspace storage persistence, and strict state isolation across multiple instances of the same mode.
 
-## Visual Explanation Artifact Example
-
-The declarative visual explanation example `examples/visual-explanation/binary-search.json`
-demonstrates the `learnharness.visual.svg.v1` schema. It features step-by-step educational
-visualizations using allowlisted SVG primitives (`rect`, `circle`, `ellipse`, `line`, `polyline`,
-`polygon`, `text`), button-driven step controls (`step-backward`, `step-forward`, `reset`),
-accessible descriptions for screen readers, and `prefers-reduced-motion` compliance without
-arbitrary code execution.
-
 ## Source layout and prerequisites
 
 The downloaded authoring kit preserves the repository layout:

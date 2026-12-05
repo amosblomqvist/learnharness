@@ -24,11 +24,10 @@ import { lsTool } from "./tools/ls.ts";
 import { findTool } from "./tools/find.ts";
 import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
-import { createVisualExplanationTool } from "./tools/visual-explanation.ts";
 import { healToolRecord } from "./tools/heal.ts";
 import type { GraphStore } from "../core/ports.ts";
 
-export { jobTools, createVisualExplanationTool };
+export { jobTools };
 export type { ProbeDoneContext } from "./tools/probe.ts";
 
 /**
@@ -331,8 +330,6 @@ export function createProberTools(
 				// remains available without a search-provider key.
 				...(jobs.research ? { research: jobs.research } : {}),
 				pdf: jobs.pdf!,
-				// Visual Explanation Engine: structured interactive explanations (prober + teacher)
-				visual_explanation: createVisualExplanationTool(ctx),
 				// The map reader (wave 7): present only when the settings gate
 				// opened.
 				...(ctx.graphStore
@@ -459,8 +456,6 @@ export function createTeacherTools(
 			// The learner-image display twin of read (issue #363): teacher
 			// only, always on — it shows the learner their own file.
 			show_image: createShowImageTool(ctx),
-			// Visual Explanation Engine (Phase 6): structured interactive explanations
-			visual_explanation: createVisualExplanationTool(ctx),
 			...planTools(ctx),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
 		},

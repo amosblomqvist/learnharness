@@ -10,8 +10,6 @@ import { ServerEventsProvider } from "../components/server-events.tsx";
 import { StudyHubCatalog } from "../components/study-hub-catalog.tsx";
 import { WorkspaceRow } from "../components/workspace-row.tsx";
 import { WorkspaceScreen } from "../components/workspace-screen.tsx";
-import { DeclarativeSvgRenderer } from "../components/artifacts/declarative-svg-renderer.tsx";
-import { VisualExplanationCard } from "../components/artifacts/visual-explanation-card.tsx";
 import { parseWorkspaceId, parseWorkspaceRecord, type WorkspaceRecord } from "../src/core/workspaces.ts";
 
 // ─── 1. Accessibility Checks ─────────────────────────────────────────────────
@@ -129,42 +127,6 @@ it("accessibility: Workspace screen conveys unavailable explanation with recover
 	assert.equal(titleH1.textContent, "Recall Workspace");
 });
 
-it("accessibility: Declarative SVG renderer renders accessible descriptions and reduced-motion fallbacks", () => {
-	const doc = {
-		schema: "learnharness.visual.svg.v1" as const,
-		viewBox: { x: 0, y: 0, width: 400, height: 200 },
-		steps: [
-			{
-				id: "step-1",
-				label: "Memory Block 1",
-				description: "Detailed screen reader explanation of memory block allocation.",
-				elements: [
-					{ type: "rect" as const, x: 10, y: 10, width: 100, height: 50, fill: "#3b82f6" },
-				],
-			},
-		],
-	};
-
-	const html = renderToStaticMarkup(
-		<DeclarativeSvgRenderer
-			document={doc}
-			currentStep={0}
-		/>,
-	);
-
-	const { document } = parseHTML(html);
-
-	const svg = document.querySelector("svg");
-	assert.ok(svg, "SVG element must be rendered");
-	assert.equal(svg.getAttribute("role"), "img");
-	assert.equal(svg.getAttribute("aria-label"), "Memory Block 1");
-
-	// Accessible description element
-	const desc = document.querySelector("desc");
-	assert.ok(desc, "Accessible description must be provided for screen readers");
-	assert.match(desc.textContent || "", /Detailed screen reader explanation/i);
-});
-
 // ─── 2. Performance Checks ───────────────────────────────────────────────────
 
 it("performance: sidebar WorkspaceRow renders lightweight metadata without mounting plugin components", () => {
@@ -201,74 +163,3 @@ it("performance: sidebar WorkspaceRow renders lightweight metadata without mount
 	assert.equal(document.querySelectorAll("script, iframe").length, 0, "No scripts or iframes in sidebar row");
 });
 
-it("performance: real Visual Explanation mount releases browser listeners, observer, animation timer and DOM on unmount", async () => {
-	const dom = parseHTML("<!doctype html><html><body><div id='root'></div></body></html>");
-	const container = dom.document.getElementById("root")!;
-	const original = Object.fromEntries(["window", "document", "HTMLElement", "HTMLButtonElement", "HTMLIFrameElement", "IntersectionObserver", "IS_REACT_ACT_ENVIRONMENT", "setInterval", "clearInterval"].map(key => [key, (globalThis as any)[key]]));
-	const listeners = new Map<string, Set<EventListener>>();
-	const baseAdd = dom.document.addEventListener.bind(dom.document);
-	const baseRemove = dom.document.removeEventListener.bind(dom.document);
-	dom.document.addEventListener = ((type: string, listener: EventListener, options?: any) => {
-		if (type === "visibilitychange") { const set = listeners.get(type) ?? new Set(); set.add(listener); listeners.set(type, set); }
-		return baseAdd(type, listener, options);
-	}) as any;
-	dom.document.removeEventListener = ((type: string, listener: EventListener, options?: any) => {
-		if (type === "visibilitychange") listeners.get(type)?.delete(listener);
-		return baseRemove(type, listener, options);
-	}) as any;
-	let mediaChange: EventListener | undefined;
-	let mediaRemoved = false;
-	(dom.window as any).matchMedia = () => ({ matches: false, addEventListener: (_type: string, listener: EventListener) => { mediaChange = listener; }, removeEventListener: (_type: string, listener: EventListener) => { if (listener === mediaChange) mediaRemoved = true; } });
-	let observerCallback: IntersectionObserverCallback | undefined;
-	let observerDisconnected = false;
-	class ObserverMock {
-		constructor(callback: IntersectionObserverCallback) { observerCallback = callback; }
-		observe(target: Element) { observerCallback?.([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
-		disconnect() { observerDisconnected = true; }
-		unobserve() {}
-		takeRecords() { return []; }
-	}
-	const intervalCallbacks: (() => void)[] = [];
-	let intervalCleared = false;
-	Object.assign(globalThis, {
-		window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
-		HTMLButtonElement: dom.window.HTMLButtonElement, HTMLIFrameElement: dom.window.HTMLIFrameElement,
-		IntersectionObserver: ObserverMock, IS_REACT_ACT_ENVIRONMENT: true,
-		setInterval: (callback: () => void) => { intervalCallbacks.push(callback); return 123; },
-		clearInterval: () => { intervalCleared = true; },
-	});
-	const artifact = {
-		version: 1 as const, id: "phase7-cleanup-artifact", title: "Cleanup Visual", renderer: "svg" as const,
-		source: JSON.stringify({
-			schema: "learnharness.visual.svg.v1",
-			viewBox: { width: 100, height: 100 },
-			steps: [
-				{ id: "s0", label: "Step 0", elements: [{ type: "rect", x: 0, y: 0, width: 10, height: 10 }] },
-				{ id: "s1", label: "Step 1", elements: [{ type: "circle", cx: 5, cy: 5, r: 5 }] },
-			],
-		}),
-		presentation: "inline" as const,
-		controls: [{ type: "button" as const, id: "play", label: "Play", action: "play" as const }],
-	};
-	const root = createRoot(container as unknown as HTMLElement);
-	try {
-		await act(async () => root.render(<VisualExplanationCard part={{ type: "tool-visual_explanation", state: "output-available", toolCallId: "cleanup", output: { ok: true, action: "create", artifact } } as any} />));
-		assert.equal(listeners.get("visibilitychange")?.size, 1, "Mount registers visibilitychange listener");
-		assert.equal(typeof mediaChange, "function", "Mount registers matchMedia change listener");
-		assert.ok(observerCallback, "Mount creates IntersectionObserver");
-		assert.ok(container.querySelector('[data-testid="visual-explanation-card"]'), "Real card DOM mounts");
-		await act(async () => (container.querySelector('[data-testid="visual-control-button-play"]') as HTMLButtonElement).click());
-		assert.equal(intervalCallbacks.length, 1, "Play starts animation interval");
-		await act(async () => root.unmount());
-		assert.equal(listeners.get("visibilitychange")?.size, 0, "Unmount removes visibilitychange listener");
-		assert.equal(mediaRemoved, true, "Unmount removes matchMedia listener");
-		assert.equal(observerDisconnected, true, "Unmount disconnects IntersectionObserver");
-		assert.equal(intervalCleared, true, "Unmount clears animation interval");
-		assert.equal(container.children.length, 0, "React unmount removes renderer DOM");
-		const visibleListeners = [...(listeners.get("visibilitychange") ?? [])];
-		await act(async () => { intervalCallbacks[0]?.(); for (const listener of visibleListeners) listener(new Event("visibilitychange")); });
-		assert.equal(container.children.length, 0, "No post-unmount callback remounts renderer DOM");
-	} finally {
-		for (const [key, value] of Object.entries(original)) { if (value === undefined) delete (globalThis as any)[key]; else (globalThis as any)[key] = value; }
-	}
-});

@@ -8,7 +8,6 @@ import { parseHTML } from "linkedom";
 import { parsePluginManifest } from "../src/core/plugins.ts";
 import { preparePluginMode, PLUGIN_MODE_ICONS } from "../src/core/plugin-modes.ts";
 import { parseWorkspaceId, parseWorkspaceRecord } from "../src/core/workspaces.ts";
-import { validateVisualArtifact, validateDeclarativeSvgDocument } from "../src/core/visual-explanation-validator.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-phase7-examples-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -231,50 +230,4 @@ it("multi-mode example: frontend renderer interactive state modification and DOM
 			delete (globalThis as any).document;
 		}
 	}
-});
-
-// ─── 2. Visual Artifact Example Validation ───────────────────────────────────
-
-it("visual artifact example: conforms strictly to learnharness.visual.svg.v1 declarative format", () => {
-	const examplePath = path.resolve("examples/visual-explanation/binary-search.json");
-	assert.ok(fs.existsSync(examplePath), "examples/visual-explanation/binary-search.json must exist");
-
-	const raw = JSON.parse(fs.readFileSync(examplePath, "utf8"));
-
-	// 1. Validate envelope with strictDeclarative rule
-	const res = validateVisualArtifact(raw, { strictDeclarative: true });
-	assert.equal(res.valid, true, `Validation failed: ${res.problems.join("; ")}`);
-	assert.ok(res.sanitized);
-
-	const artifact = res.sanitized!;
-	assert.equal(artifact.version, 1);
-	assert.equal(artifact.renderer, "svg");
-	assert.equal(artifact.accessibility?.reducedMotionFallback, true);
-	assert.ok(artifact.controls && artifact.controls.length >= 2);
-
-	// Controls must only be buttons with allowlisted actions
-	for (const ctrl of artifact.controls) {
-		assert.equal(ctrl.type, "button");
-		assert.ok(["play", "pause", "reset", "step-forward", "step-backward"].includes(ctrl.action as any));
-	}
-
-	// 2. Validate declarative SVG document schema
-	const parsedSource = JSON.parse(artifact.source);
-	const docRes = validateDeclarativeSvgDocument(parsedSource);
-	assert.equal(docRes.valid, true, `Declarative SVG validation failed: ${docRes.problems.join("; ")}`);
-	assert.ok(docRes.document);
-
-	const doc = docRes.document!;
-	assert.equal(doc.schema, "learnharness.visual.svg.v1");
-	assert.deepEqual(doc.viewBox, { x: 0, y: 0, width: 640, height: 260 });
-	assert.equal(doc.steps.length, 2);
-
-	// Step 1 check
-	assert.match(doc.steps[0]!.description ?? "", /Step 1/i);
-	assert.ok(doc.steps[0]!.elements.length >= 5);
-	assert.ok(doc.steps[0]!.elements.every(e => ["rect", "circle", "ellipse", "line", "polyline", "polygon", "text"].includes(e.type)));
-
-	// Step 2 check
-	assert.match(doc.steps[1]!.description ?? "", /Step 2/i);
-	assert.ok(doc.steps[1]!.elements.length >= 5);
 });
