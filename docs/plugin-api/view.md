@@ -6,6 +6,7 @@
 
 - [LhViewMessage](#lhviewmessage) — supporting declaration
 - [LhViewPart](#lhviewpart) — supporting declaration
+- [WidgetSource](#widgetsource) — supporting declaration
 
 ## LhViewMessage
 
@@ -83,12 +84,13 @@ export interface LhViewPart extends Record<string, unknown> {
     output?: unknown;
     rawInput?: unknown;
     errorText?: string;
+    widgetSource?: WidgetSource;
     result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
     data?: unknown;
 }
 ```
 
-**Related types:** [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread).
+**Related types:** [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread), [WidgetSource](view.md#widgetsource).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -105,6 +107,7 @@ export interface LhViewPart extends Record<string, unknown> {
 - [output](#lhviewpart-output)
 - [rawInput](#lhviewpart-rawinput)
 - [errorText](#lhviewpart-errortext)
+- [widgetSource](#lhviewpart-widgetsource)
 - [result](#lhviewpart-result)
 - [data](#lhviewpart-data)
 
@@ -192,6 +195,14 @@ rawInput?: unknown;
 errorText?: string;
 ```
 
+### LhViewPart widgetSource
+
+Text parts holding a ```widget-spec fence: the inputs of widgetId.
+
+```ts
+widgetSource?: WidgetSource;
+```
+
 ### LhViewPart result
 
 Native result retained for public plugin renderers and readable fallbacks.
@@ -204,4 +215,35 @@ result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
 
 ```ts
 data?: unknown;
+```
+
+## WidgetSource
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Where a text part's widget fences sit in their native message:
+`fenceOffset` widget fences precede this text (messageWidgetFences).
+
+```ts
+export interface WidgetSource {
+    messageTimestamp: number;
+    fenceOffset: number;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [messageTimestamp](#widgetsource-messagetimestamp)
+- [fenceOffset](#widgetsource-fenceoffset)
+
+### WidgetSource messageTimestamp
+
+```ts
+messageTimestamp: number;
+```
+
+### WidgetSource fenceOffset
+
+```ts
+fenceOffset: number;
 ```
