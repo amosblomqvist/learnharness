@@ -28,7 +28,7 @@ Build **on each target OS**. Next traces native binaries for its build machine; 
    This environment-prefix syntax is for a POSIX shell; CI uses Bash on every OS.
 3. `npm run build`
 4. `node scripts/smoke-provider-runtime.mjs` — check the **fresh trace before curation**, including native provider initialization and fixture payloads, not real sign-in/generation.
-5. `node scripts/build-server.mjs` — copy static assets, validate prompt assets, refuse known data/credential leaks, and remove only standalone-root old installers/development Electron.
+5. `node scripts/build-server.mjs` — copy static assets, validate prompt assets, refuse known data/credential leaks and external-module links that do not resolve to top-level packages in the standalone payload, and remove only standalone-root old installers/development Electron.
 6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, providers, gzip backpressure, and isolated standalone HTTP boot under Electron's Node.
 7. Package with Electron Builder using the appropriate local/release policy below.
 
@@ -105,6 +105,10 @@ Shell, native-module, packaging/updater, or Electron changes warrant focused pla
 
 Packaged apps check at startup and every 24 hours by default, download automatically, and install on quit or Restart. **Settings → General** provides release notes, manual checks, status, and Automatic updates. Disabling automatic checks does not cancel downloads/staged installs; manual checks still download updates. Dev builds disable the updater. Errors go to `userData/logs/main.log`; `LH_UPDATE_FEED` is a test-only generic-feed override.
 
-Sources: [`electron/main.cjs`](../electron/main.cjs), [`preload.cjs`](../electron/preload.cjs), [`update-settings.tsx`](../components/settings/update-settings.tsx).
+On Linux AppImage installs, the updater can replace a versioned filename with the new version's filename. When that happens, the old process tries to keep existing menu launchers working by replacing exact, direct references to the old executable in `Exec` and `TryExec` of regular top-level `.desktop` files in `$XDG_DATA_HOME/applications` (or `~/.local/share/applications` if unset or relative). It preserves arguments, unrelated lines and file permissions, skips symlinks and unsupported escaped or wrapped commands, and uses a same-directory temporary file plus atomic rename. Entries it cannot safely update are left alone. It does not change icons, flags, system entries or create launchers. This only prevents stale paths on future updates from a version containing the handler; it cannot repair launchers already broken or the update into the first version containing this fix. The approach was also proposed by [Owen000 in #511](https://github.com/amosblomqvist/learnharness/pull/511).
+
+Sources: [`electron/main.cjs`](../electron/main.cjs), [`desktop-entry.cjs`](../electron/desktop-entry.cjs), [`preload.cjs`](../electron/preload.cjs), [`update-settings.tsx`](../components/settings/update-settings.tsx).
 
 After stable publication, [`notify-website.yml`](../.github/workflows/notify-website.yml) dispatches the tag to the website using `WEBSITE_DISPATCH_TOKEN`. Drafts/prereleases do not trigger it. HTTP 204 means the website update was queued, not deployed or publicly verified.
+
+The separately configured [Discord public progress feed](discord-progress.md) listens for public merged-main PRs and published releases (including labeled prereleases). It does not publish releases or change this pipeline; see its owner-only setup, human-publication trigger caveat, and rerun/duplicate limitations before rollout.
