@@ -39,6 +39,8 @@ import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugi
 import { ImmutableReadCache } from "./immutable-data.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
+import { healEncodedArguments } from "./argument-heal.ts";
+import { practiceProblemInputSchema } from "./practice-problems.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import {
 	CONCLUDE_ACK_TEXT,
@@ -477,7 +479,14 @@ export function practiceProblemForCall(messages: readonly LhMessage[], occurrenc
 	const owner = messages.find(message => message.id === occurrence.messageId && message.role === "assistant") as (AssistantMessage & { id: string }) | undefined;
 	const call = owner?.content[occurrence.contentIndex];
 	if (call?.type !== "toolCall" || call.id !== occurrence.toolCallId || call.name !== occurrence.toolName) return null;
-	if (call.name === PRACTICE_PROBLEM_TOOL) return { input: call.arguments };
+	if (call.name === PRACTICE_PROBLEM_TOOL) {
+		// The display-heal mirror (the tool-parts law, 2026-12-02): the
+		// statement is learner-facing model prose and the record keeps RAW
+		// arguments — every consumer of this walk (the live dock, the
+		// thinking-submission target, the conclude fold, the reveal) reads
+		// the healed copy, like its question siblings.
+		return { input: healEncodedArguments(call.arguments, practiceProblemInputSchema) };
+	}
 	const pluginProblem = pluginProblemForCall(messages, occurrence);
 	return pluginProblem ? { input: pluginProblem.input, pluginProblem } : null;
 }
