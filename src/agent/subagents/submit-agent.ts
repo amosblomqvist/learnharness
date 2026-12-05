@@ -42,7 +42,8 @@ export async function runSubmitAgent<T>(opts: {
 	messages?: AgentMessage[];
 	engine: PiEngine;
 	signal: AbortSignal | undefined;
-	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void;
+	/** `ms`: the call's wall time, from its request to its last token. */
+	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string, ms: number) => void;
 	// A function gets the model's final text.
 	neverSubmitted: string | ((finalText: string) => string);
 	extraTools?: Record<string, AgentTool<any>>;
@@ -94,6 +95,7 @@ export async function runSubmitAgent<T>(opts: {
 					step,
 					message.stopReason,
 					message.content.filter((c) => c.type === "toolCall").map((c) => (c as { name: string }).name).join(", ") || "(none)",
+					Date.now() - message.timestamp,
 				),
 			shouldStop: (_message, toolResults) => toolResults.some((r) => r.toolName === opts.toolName && !r.isError),
 		},

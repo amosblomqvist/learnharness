@@ -5,7 +5,7 @@ import * as path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
 	VIDEO_STEPS, chaptersFrom, cloneVoiceId, deletedVoiceMessage, earlierVideos, shortRewriteTarget, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
-	type VideoRecord, type VideoScene, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary,
+	type VideoRecord, type VideoScene, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary, type VideoTiming,
 } from "../core/videos.ts";
 import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contracts/jobs.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
@@ -216,9 +216,28 @@ export function deleteVideo(id: string): boolean {
 	return deleteVideoDir(id);
 }
 
-const usageInto = (id: string, phase: keyof VideoRecord["usage"]) => (usage: Usage, model: string) => {
-	update(id, (r) => ({ ...r, usage: { ...r.usage, [phase]: accumulateJobUsage(r.usage[phase] as JobUsage | undefined, model, piUsageToStep(usage)) }, models: { ...r.models, [phase]: model } }));
+const usageInto = (id: string, phase: keyof VideoRecord["usage"], role: string = phase) => (usage: Usage, model: string, ms: number, part?: string) => {
+	const timing: VideoTiming = {
+		at: new Date().toISOString(), ms, what: role, model, ...(part ? { part } : {}),
+		tokens: { input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite },
+	};
+	update(id, (r) => ({
+		...r,
+		usage: { ...r.usage, [phase]: accumulateJobUsage(r.usage[phase] as JobUsage | undefined, model, piUsageToStep(usage)) },
+		models: { ...r.models, [phase]: model },
+		timings: [...(r.timings ?? []), timing],
+	}));
 };
+
+async function timed<T>(id: string, what: string, part: string | undefined, run: () => Promise<T>): Promise<T> {
+	const started = Date.now();
+	try {
+		return await run();
+	} finally {
+		const timing: VideoTiming = { at: new Date().toISOString(), ms: Date.now() - started, what, ...(part ? { part } : {}) };
+		update(id, (r) => ({ ...r, timings: [...(r.timings ?? []), timing] }));
+	}
+}
 
 function begin(id: string, step: VideoStep, progress?: string): VideoRecord | null {
 	return update(id, (r) => ({ ...r, step, progress, steps: { ...r.steps, [step]: { startedAt: new Date().toISOString() } } }));
@@ -271,7 +290,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 		let record = read(id)!;
 		const runPython = (paths: ProjectPaths) => async (code: string) => {
 			fs.mkdirSync(paths.intermediate, { recursive: true });
-			const r = await runSandboxed([videoPython(), "-c", code], { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 30_000, signal: ctx.signal, onChild: ctx.onChild, ...ownSandbox() });
+			const r = await timed(id, "run_python", undefined, () => runSandboxed([videoPython(), "-c", code], { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 30_000, signal: ctx.signal, onChild: ctx.onChild, ...ownSandbox() }));
 			return `${r.stdout}${r.stderr ? `\n${r.stderr.slice(-3000)}` : ""}${r.timedOut ? "\n(timed out after 30 s)" : ""}`;
 		};
 		let durations: unknown = null;
@@ -304,7 +323,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				let best = { script: next, problems: Number.POSITIVE_INFINITY };
 				for (let round = 1; round <= CLARITY_READS; round++) {
 					update(id, (r) => ({ ...r, progress: PROGRESS.clarity }));
-					const problems = await reviewClarity({ script: next, kind: record.settings.kind, engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer") });
+					const problems = await reviewClarity({ script: next, kind: record.settings.kind, engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer", "clarity") });
 					if (problems.length < best.problems) best = { script: next, problems: problems.length };
 					if (problems.length === 0 || round === CLARITY_READS) break;
 					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
@@ -374,7 +393,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				// because every scene lives in one code file.
 				let done = 0;
 				const progress = () => update(id, (r) => ({ ...r, progress: PROGRESS.render(done, scenes.length) }));
-				const renderOne = (name: string) => renderScene(name, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, own: true });
+				const renderOne = (name: string) => timed(id, "render", name, () => renderScene(name, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, own: true }));
 				const failed = new Map<string, unknown>();
 				progress();
 				seedRenderCaches(paths, scenes.map((sc) => sc.name));
@@ -467,7 +486,7 @@ function readDurations(paths: ProjectPaths): unknown {
 }
 
 async function narrate(ctx: RunCtx, r: VideoRecord, paths: ProjectPaths): Promise<unknown> {
-	const durations = await generateNarration(r.script!, paths, r.settings, { signal: ctx.signal, onChild: ctx.onChild });
+	const durations = await timed(r.id, "narration", undefined, () => generateNarration(r.script!, paths, r.settings, { signal: ctx.signal, onChild: ctx.onChild }));
 	if (!fs.existsSync(paths.durations)) writeFresh(paths.durations, JSON.stringify(durations));
 	return durations;
 }
@@ -601,7 +620,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx, p
 		},
 		validate: async () => {
 			if (!part) refreshSceneHeader(paths, record.kind);
-			const r = await sandbox([videoPython(), validator, codeFile, ...(part ? ["--media-dir", path.join("media", "parts", part.name)] : [])], 10 * 60_000);
+			const r = await timed(record.id, "validate", part?.name, () => sandbox([videoPython(), validator, codeFile, ...(part ? ["--media-dir", path.join("media", "parts", part.name)] : [])], 10 * 60_000));
 			const total = /TOTAL:\s*(\d+)\s+issues/.exec(r.stdout);
 			if (total) return { issues: Number(total[1]), report: r.stdout };
 			return { issues: 1, report: `The scene file didn't load:\n${r.stderr.slice(-4000)}` };
@@ -609,7 +628,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx, p
 		screenshots: async () => {
 			fs.rmSync(paths.review, { recursive: true, force: true });
 			refreshSceneHeader(paths, record.kind);
-			const r = await sandbox([videoPython(), validator, paths.sceneFile, "--screenshots"], 15 * 60_000);
+			const r = await timed(record.id, "screenshots", undefined, () => sandbox([videoPython(), validator, paths.sceneFile, "--screenshots"], 15 * 60_000));
 			if (r.code !== 0) return `Screenshots failed: ${r.stderr.trim().split("\n").at(-1) ?? ""}`;
 			assertPlainTree(paths.review);
 			const noted = record.script ? beatFrames(paths.review, record.script, readDurations(paths)) : [];
@@ -617,7 +636,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx, p
 			let pngs: string[] = [];
 			try { pngs = fs.readdirSync(paths.review).filter((n) => n.endsWith(".png")).sort().map((n) => path.join(paths.review, n)).filter((p) => !claimed.has(p)); } catch { /* none */ }
 			let frames: (string | { png: string; note: string })[] = [...noted, ...pngs];
-			if (frames.length === 0) frames = await cueFrames();
+			if (frames.length === 0) frames = await timed(record.id, "cue_frames", undefined, cueFrames);
 			const vision = engineFor("pdfReader");
 			if (!vision || !vision.model.input.includes("image")) return `${frames.length} screenshots captured; no Vision model that reads images is set, so nobody reviewed them.`;
 			return reviewScreenshots(frames, { engine: vision, kind: record.kind, legend: record.script?.legend, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
@@ -627,7 +646,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx, p
 			// Code runs from a file, so its traceback shows the failing lines.
 			const shared = path.join(paths.src, "parts", "shared.py");
 			if (code) writeFresh(shared, `${header}${code}`);
-			const r = await sandbox([videoPython(), ...(code ? [shared] : ["-c", header])], 2 * 60_000);
+			const r = await timed(record.id, "load_check", part?.name, () => sandbox([videoPython(), ...(code ? [shared] : ["-c", header])], 2 * 60_000));
 			if (r.code === 0) return null;
 			if (r.timedOut) return code ? "it ran past 2 minutes" : "loading the scene header timed out";
 			const lines = r.stderr.trim().split("\n");
@@ -635,7 +654,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx, p
 		},
 		renderCheck: async (scene) => {
 			try {
-				await renderScene(scene, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, quality: "-ql" });
+				await timed(record.id, "render_check", scene, () => renderScene(scene, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, quality: "-ql" }));
 				return { ok: true };
 			} catch (e) {
 				const message = e instanceof Error ? e.message : String(e);

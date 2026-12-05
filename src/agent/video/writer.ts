@@ -165,7 +165,7 @@ export async function writeScript(o: WriterInput & {
 	runPython: (code: string) => Promise<string>;
 	engine: PiEngine;
 	signal?: AbortSignal;
-	onStep?: (usage: Usage, model: string) => void;
+	onStep?: (usage: Usage, model: string, ms: number) => void;
 }): Promise<VideoScript> {
 	const known = new Set(o.sources.claims.map((c) => c.id));
 	const runPython: AgentTool<any> = {
@@ -191,7 +191,7 @@ export async function writeScript(o: WriterInput & {
 		prompt: writerPrompt(o),
 		engine: o.engine,
 		signal: o.signal,
-		onStep: (usage, model) => o.onStep?.(usage, model),
+		onStep: (usage, model, _step, _finish, _tools, ms) => o.onStep?.(usage, model, ms),
 		neverSubmitted: "The script writer never submitted a script.",
 		extraTools: { run_python: runPython },
 		maxTurns: 24,

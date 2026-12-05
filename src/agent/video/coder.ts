@@ -133,7 +133,8 @@ export const PARALLEL_SCENES = 6;
 const SCENE_TRIES = 2;
 const SCENE_MINUTES = 20;
 
-type Model = { engine: PiEngine; signal?: AbortSignal; onStep?: (usage: Usage, model: string) => void };
+/** `part`: the scene's name, or "shared" or "joined", in parallel coding. */
+type Model = { engine: PiEngine; signal?: AbortSignal; onStep?: (usage: Usage, model: string, ms: number, part?: string) => void };
 
 // A tool failure the coder can't fix stops the run at once.
 function guarded(signal?: AbortSignal) {
@@ -183,6 +184,7 @@ type CoderRun = Model & {
 	prompt: string;
 	maxTurns: number;
 	onRound?: (n: number) => void;
+	part?: string;
 };
 
 async function runCoder(o: CoderRun): Promise<{ rounds: number }> {
@@ -287,7 +289,7 @@ async function runCoder(o: CoderRun): Promise<{ rounds: number }> {
 			prompt,
 			engine: o.engine,
 			signal: g.stop.signal,
-			onStep: (usage, model) => o.onStep?.(usage, model),
+			onStep: (usage, model, _step, _finish, _tools, ms) => o.onStep?.(usage, model, ms, o.part ?? o.scene),
 			neverSubmitted: (text) => {
 				const first = text.trim().split(/\n\s*\n/)[0]?.trim();
 				return first ? `${who} stopped without submitting: ${first}` : `${who} never submitted.`;
@@ -332,7 +334,7 @@ export async function codeScenes(o: CodeOpts & { joined?: { plan: string } }): P
 	}
 	return runCoder({
 		header, tools: o.tools, checkFirst: !!o.joined, systemPrompt: coderSystem(o.record.kind, o.joined ? "The joined file" : undefined), prompt,
-		engine: o.engine, signal: o.signal, onStep: o.onStep, onRound: o.onRound, maxTurns: 80,
+		engine: o.engine, signal: o.signal, onStep: o.onStep, onRound: o.onRound, maxTurns: 80, ...(o.joined ? { part: "joined" } : {}),
 	});
 }
 
@@ -366,7 +368,7 @@ async function writeShared(o: Model & { tools: CoderTools; kind: VideoKind; prom
 			prompt: o.prompt,
 			engine: o.engine,
 			signal: g.stop.signal,
-			onStep: (usage, model) => o.onStep?.(usage, model),
+			onStep: (usage, model, _step, _finish, _tools, ms) => o.onStep?.(usage, model, ms, "shared"),
 			neverSubmitted: "The coder of the shared part never submitted.",
 			extraTools: { write_shared: write },
 			maxTurns: 12,

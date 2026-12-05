@@ -157,6 +157,19 @@ export interface VideoScript {
 	pronunciations?: { word: string; sayLike: string }[];
 }
 
+/** One model call or slow tool run, kept to measure where a video's time and tokens go. */
+export interface VideoTiming {
+	/** When it ended. */
+	at: string;
+	ms: number;
+	/** The model call's role (writer, clarity, coder, reviewer) or the tool's name. */
+	what: string;
+	model?: string;
+	/** A scene's name, or "shared" or "joined" in parallel coding. */
+	part?: string;
+	tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+}
+
 export interface VideoRecord {
 	version: 1;
 	id: string;
@@ -179,6 +192,7 @@ export interface VideoRecord {
 	/** The full video a short was made from. */
 	parent?: string;
 	layoutRounds?: number;
+	timings?: VideoTiming[];
 }
 
 /** All absolute paths. */
