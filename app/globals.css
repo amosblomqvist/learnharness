@@ -182,6 +182,13 @@
 	border-color: var(--color-border);
 }
 
+@layer base {
+	button:not(:disabled):not([aria-disabled="true"]),
+	[role="button"]:not([aria-disabled="true"]) {
+		cursor: pointer;
+	}
+}
+
 html {
 	scrollbar-gutter: stable;
 }

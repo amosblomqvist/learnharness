@@ -1619,7 +1619,7 @@ export function SessionsSidebar({
 									data-testid={`kind-filter-${f}`}
 									onClick={() => setFilter(f)}
 									className={cn(
-										"lh-pill flex-1 [--bw:0px] [--pill:1.375rem] text-[10px] font-medium uppercase tracking-wider transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+										"lh-pill flex-1 [--bw:0px] [--pill:1.375rem] text-[10px] font-medium uppercase tracking-wider transition-[color,background-color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 										kindFilter === f
 											? "bg-accent text-foreground font-semibold shadow-xs"
 											: "text-muted-foreground hover:text-foreground hover:bg-muted/30",
@@ -1826,7 +1826,7 @@ export function SessionsSidebar({
 										setIsNewMenuOpen(false);
 										void newSession();
 									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,transform] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99]"
+									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
 									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 group-hover:bg-accent-foreground/10 group-hover:border-border transition-colors">
 										<GraduationCapIcon className="size-3.5 text-foreground/80" />
@@ -1844,7 +1844,7 @@ export function SessionsSidebar({
 										setIsNewMenuOpen(false);
 										router.push("/chat/new?mode=practice");
 									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,transform] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99]"
+									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,scale] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99] motion-reduce:transition-none motion-reduce:active:scale-100"
 								>
 									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 group-hover:bg-accent-foreground/10 group-hover:border-border transition-colors">
 										<DumbbellIcon className="size-3.5 text-foreground/80" />

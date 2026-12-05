@@ -113,7 +113,7 @@ export function TopicPromptDisclosure({
 							<button
 								type="button"
 								onClick={handleClear}
-								className="text-muted-foreground transition-colors hover:text-error cursor-pointer focus:outline-none"
+								className="rounded-sm text-muted-foreground transition-colors hover:text-error cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-ring"
 							>
 								Clear directives
 							</button>
