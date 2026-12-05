@@ -27,7 +27,7 @@ import {
 	widgetThemeCss,
 } from "../components/widgets/inline-widget.tsx";
 import { createWidgetService } from "../src/server/widgets.ts";
-import { numberWidgetFences, parseWidgetSegments, projectView, widgetId, type LhMessage, type WidgetRecord } from "../src/core/index.ts";
+import { numberWidgetFences, parseWidgetSegments, MAX_WIDGET_RETRIES, projectView, widgetId, type LhMessage, type WidgetRecord } from "../src/core/index.ts";
 
 const render = (node: React.ReactNode) => renderMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
 const doc = (html: string) => parseHTML(`<!doctype html><html><body>${html}</body></html>`).document;
@@ -94,71 +94,92 @@ describe("widget-spec dispatch", () => {
 	});
 });
 
+/** Mount one InlineWidget; every fetch waits for the test to answer it. */
+async function mount(closed: boolean, run: (ctx: {
+	html: () => string;
+	close: () => Promise<void>;
+	changed: () => Promise<void>;
+	answer: (index: number, response: Response) => Promise<void>;
+	requests: () => number;
+	id: WidgetRecord["id"];
+	click: (testId: string) => Promise<void>;
+	/** Deliver a runtime error from the widget's iframe. */
+	crash: (message: string) => Promise<void>;
+}) => Promise<void>) {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const pending: Array<(response: Response) => void> = [];
+	const globals = globalThis as Record<string, unknown>;
+	const stubs = {
+		window: Object.assign(dom.window, { matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }) }),
+		document: dom.document,
+		HTMLElement: dom.window.HTMLElement,
+		MutationObserver: dom.window.MutationObserver,
+		getComputedStyle: () => ({ getPropertyValue: () => "" }),
+		IS_REACT_ACT_ENVIRONMENT: true,
+		fetch: () => new Promise<Response>((resolve) => pending.push(resolve)),
+	};
+	const previous = new Map(Object.keys(stubs).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(stubs)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	const { createRoot } = await import("react-dom/client");
+	const host = dom.document.getElementById("root")!;
+	const root = createRoot(host);
+	let emit: (data: string) => void = () => {};
+	const connect = (): NotifySource => ({
+		close() {},
+		onOpen() {},
+		onEvent(name, cb) { if (name === "widget-changed") emit = cb; },
+	});
+	const chat = { chatId: "c1", records: new Map<string, WidgetRecord>() };
+	const id = await widgetId({ chatId: "c1", messageTimestamp: 1, index: 0, specText: SPEC });
+	const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+	const show = (isClosed: boolean) => act(async () => root.render(
+		<ServerEventsProvider connect={connect}>
+			<InteractionLayersProvider>
+				<InlineWidget chat={chat} source={{ messageTimestamp: 1, fenceOffset: 0 }} fence={{ kind: "widget", index: 0, specText: SPEC, closed: isClosed }} fallback={<p>raw fence</p>} />
+			</InteractionLayersProvider>
+		</ServerEventsProvider>,
+	));
+	try {
+		await show(closed);
+		await tick();
+		await run({
+			html: () => host.innerHTML,
+			close: async () => { await show(true); await tick(); },
+			changed: async () => { await act(async () => emit(JSON.stringify({ chatId: "c1", widgetId: id }))); await tick(); },
+			answer: async (index, response) => { await act(async () => pending[index]!(response)); await tick(); },
+			requests: () => pending.length,
+			id,
+			click: async (testId) => {
+				const button = host.querySelector(`[data-testid="${testId}"]`)!;
+				const propsKey = Object.keys(button).find((key) => key.startsWith("__reactProps"))!;
+				const props = (button as unknown as Record<string, { onClick: (e: unknown) => void }>)[propsKey]!;
+				await act(async () => props.onClick({ detail: 0, currentTarget: button }));
+				await tick();
+			},
+			crash: async (message) => {
+				const frame = host.querySelector("iframe")!;
+				const source = {};
+				Object.defineProperty(frame, "contentWindow", { configurable: true, value: source });
+				await act(async () => {
+					const event = new dom.window.Event("message");
+					Object.assign(event, { source, data: { type: "demo-error", message } });
+					dom.window.dispatchEvent(event);
+				});
+				await tick();
+			},
+		});
+	} finally {
+		await act(async () => root.unmount());
+		for (const [key, descriptor] of previous) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else delete globals[key];
+		}
+	}
+}
+
 describe("widget response ordering", () => {
 	const record = (id: WidgetRecord["id"]): WidgetRecord => ({ id, specText: SPEC, status: "failed", kind: "build", error: "from the server", failedAt: "2026-01-01" });
 	const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
-
-	/** Mount one InlineWidget; every fetch waits for the test to answer it. */
-	async function mount(closed: boolean, run: (ctx: {
-		html: () => string;
-		close: () => Promise<void>;
-		changed: () => Promise<void>;
-		answer: (index: number, response: Response) => Promise<void>;
-		requests: () => number;
-		id: WidgetRecord["id"];
-	}) => Promise<void>) {
-		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-		const pending: Array<(response: Response) => void> = [];
-		const globals = globalThis as Record<string, unknown>;
-		const stubs = {
-			window: Object.assign(dom.window, { matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }) }),
-			document: dom.document,
-			HTMLElement: dom.window.HTMLElement,
-			MutationObserver: dom.window.MutationObserver,
-			getComputedStyle: () => ({ getPropertyValue: () => "" }),
-			IS_REACT_ACT_ENVIRONMENT: true,
-			fetch: () => new Promise<Response>((resolve) => pending.push(resolve)),
-		};
-		const previous = new Map(Object.keys(stubs).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-		for (const [key, value] of Object.entries(stubs)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-		const { createRoot } = await import("react-dom/client");
-		const host = dom.document.getElementById("root")!;
-		const root = createRoot(host);
-		let emit: (data: string) => void = () => {};
-		const connect = (): NotifySource => ({
-			close() {},
-			onOpen() {},
-			onEvent(name, cb) { if (name === "widget-changed") emit = cb; },
-		});
-		const chat = { chatId: "c1", records: new Map<string, WidgetRecord>() };
-		const id = await widgetId({ chatId: "c1", messageTimestamp: 1, index: 0, specText: SPEC });
-		const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-		const show = (isClosed: boolean) => act(async () => root.render(
-			<ServerEventsProvider connect={connect}>
-				<InteractionLayersProvider>
-					<InlineWidget chat={chat} source={{ messageTimestamp: 1, fenceOffset: 0 }} fence={{ kind: "widget", index: 0, specText: SPEC, closed: isClosed }} fallback={<p>raw fence</p>} />
-				</InteractionLayersProvider>
-			</ServerEventsProvider>,
-		));
-		try {
-			await show(closed);
-			await tick();
-			await run({
-				html: () => host.innerHTML,
-				close: async () => { await show(true); await tick(); },
-				changed: async () => { await act(async () => emit(JSON.stringify({ chatId: "c1", widgetId: id }))); await tick(); },
-				answer: async (index, response) => { await act(async () => pending[index]!(response)); await tick(); },
-				requests: () => pending.length,
-				id,
-			});
-		} finally {
-			await act(async () => root.unmount());
-			for (const [key, descriptor] of previous) {
-				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-				else delete globals[key];
-			}
-		}
-	}
 
 	it("a stale 404 arriving after a newer record does not replace it", async () => {
 		await mount(true, async ({ html, changed, answer, requests, id }) => {
@@ -196,6 +217,45 @@ describe("widget response ordering", () => {
 	});
 });
 
+describe("widget actions", () => {
+	const failed = (id: WidgetRecord["id"], extra: { kind?: "build" | "invalid_spec"; retries?: number } = {}): WidgetRecord => ({ id, specText: SPEC, status: "failed", kind: "build", error: "nope", failedAt: "2026-01-01", ...extra });
+
+	it("a ready widget whose repair is refused (429) stays ready with a notice", async () => {
+		await mount(true, async ({ html, answer, click, crash, id }) => {
+			await answer(0, Response.json({ id, specText: SPEC, status: "ready", html: "<p>works</p>", builtAt: "2026-01-01", repairs: 0 }));
+			await crash("boom");
+			await click("widget-fix");
+			assert.match(html(), /widget-building/);
+			await answer(1, Response.json({ error: "builder busy, retry later" }, { status: 429 }));
+			assert.match(html(), /data-testid="widget-iframe"/);
+			assert.match(html(), /widget-action-error/);
+			assert.match(html(), /builder busy, retry later/);
+			assert.doesNotMatch(html(), /widget-failed/);
+		});
+	});
+
+	it("Retry is hidden for an invalid spec and at the retry cap", async () => {
+		for (const extra of [{ kind: "invalid_spec" }, { retries: MAX_WIDGET_RETRIES }] as const) {
+			await mount(true, async ({ html, answer, id }) => {
+				await answer(0, Response.json(failed(id, extra)));
+				assert.match(html(), /widget-failed/);
+				assert.doesNotMatch(html(), /widget-retry/);
+			});
+		}
+	});
+
+	it("a retries-exhausted 429 keeps the failed card and removes Retry", async () => {
+		await mount(true, async ({ html, answer, click, id }) => {
+			await answer(0, Response.json(failed(id)));
+			await click("widget-retry");
+			await answer(1, Response.json({ error: "This widget has used all 5 retries" }, { status: 429 }));
+			assert.match(html(), /nope/);
+			assert.match(html(), /used all 5 retries/);
+			assert.doesNotMatch(html(), /widget-retry/);
+		});
+	});
+});
+
 describe("widget card", () => {
 	it("ready: sandbox is exactly allow-scripts; srcDoc carries the theme tokens and the bridge", () => {
 		const html = render(<WidgetCard state={{ kind: "ready", title: "Binary search", html: "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>" }} themeCss={THEME} />);
@@ -220,6 +280,13 @@ describe("widget card", () => {
 		assert.ok(retry?.classList.contains("lh-pill"), "Retry is a house pill");
 		assert.equal(d.querySelector('[data-testid="widget-spec-toggle"]')?.getAttribute("aria-expanded"), "false");
 		assert.equal(d.querySelector("iframe"), null);
+	});
+
+	it("failed: an invalid spec keeps the spec toggle and explains why there is no Retry", () => {
+		const d = doc(render(<WidgetCard state={{ kind: "failed", error: "Invalid JSON", specText: SPEC, invalidSpec: true }} themeCss={THEME} />));
+		assert.equal(d.querySelector('[data-testid="widget-retry"]'), null);
+		assert.match(d.querySelector('[data-testid="widget-invalid-spec"]')?.textContent ?? "", /spec was invalid/);
+		assert.ok(d.querySelector('[data-testid="widget-spec-toggle"]'));
 	});
 
 	it("widgetThemeCss maps app tokens to widget tokens and strips breakouts", () => {

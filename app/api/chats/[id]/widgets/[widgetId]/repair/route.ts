@@ -1,5 +1,7 @@
-import { isChatArchived, isWidgetId, tryEnterAdmittedWrite } from "@/src/core";
+import { isChatArchived, isWidgetId, tryEnterAdmittedWrite, utf8Bytes } from "@/src/core";
 import { assertNotRestoring, stores, widgets } from "@/src/server";
+
+const MAX_BODY_BYTES = 16 * 1024;
 
 /** Plan D8: a runtime error reported by the widget's iframe goes to the
  *  widget builder (never to the chat). Body: { error: string }. */
@@ -10,7 +12,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 		const { id, widgetId } = await params;
 		if (!isWidgetId(widgetId)) return Response.json({ error: "Not found" }, { status: 404 });
 		if (isChatArchived(stores.chatOrganizationStore.read(), id)) return Response.json({ error: "Archived conversations are read-only" }, { status: 400 });
-		const body = (await req.json().catch(() => null)) as { error?: unknown } | null;
+		const text = await req.text();
+		if (utf8Bytes(text) > MAX_BODY_BYTES) return Response.json({ error: "Body is too large" }, { status: 413 });
+		let body: { error?: unknown } | null = null;
+		try {
+			body = JSON.parse(text) as { error?: unknown } | null;
+		} catch {
+			// not JSON: the 400 below
+		}
 		const error = typeof body?.error === "string" ? body.error.trim() : "";
 		if (!error) return Response.json({ error: "Body must be { error: string }" }, { status: 400 });
 		const result = widgets.repair(id, widgetId, error);

@@ -27,6 +27,7 @@ import { messageWidgetFences } from "../core/widget-fences.ts";
 import {
 	MAX_WIDGET_ERROR_LENGTH,
 	MAX_WIDGET_HTML_BYTES,
+	MAX_WIDGET_RETRIES,
 	MAX_WIDGETS_PER_MESSAGE,
 	parseWidgetSpec,
 	utf8Bytes,
@@ -42,8 +43,6 @@ export const MAX_REPAIRS = 3;
 export const MAX_ATTEMPTS = 3;
 /** Builds waiting for a slot; further ones fail as busy. */
 export const MAX_QUEUED_BUILDS = 20;
-/** Learner retries per widget. */
-export const MAX_RETRIES = 5;
 /** Wall-clock limit of one build, from the moment it gets a slot. */
 export const BUILD_TIMEOUT_MS = 5 * 60_000;
 
@@ -69,7 +68,8 @@ export interface WidgetService {
 	/** Fresh build of a failed widget from its stored spec text; a building
 	 * one comes back as is. */
 	retry(chatId: string, id: WidgetId): WidgetActionResult;
-	/** Rebuild a ready widget with its runtime error (no-op while in flight). */
+	/** Rebuild a ready widget with its runtime error (no-op while in flight;
+	 * a full queue refuses and keeps the ready widget). */
 	repair(chatId: string, id: WidgetId, error: string): WidgetActionResult;
 	/** Resolves when every queued and running build has finished (tests). */
 	idle(): Promise<void>;
@@ -127,12 +127,13 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 	 * builder ignores the signal, so its slot is always released. */
 	async function buildWithTimeout(chatId: string, input: WidgetBuilderInput): Promise<WidgetBuildResult> {
 		const controller = new AbortController();
+		const timeoutMs = deps.buildTimeoutMs ?? BUILD_TIMEOUT_MS;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const timeout = new Promise<never>((_, reject) => {
 			timer = setTimeout(() => {
-				reject(new Error("timed out"));
+				reject(new Error(`the build took longer than ${timeoutMs / 60_000} minutes`));
 				controller.abort();
-			}, deps.buildTimeoutMs ?? BUILD_TIMEOUT_MS);
+			}, timeoutMs);
 		});
 		try {
 			return await Promise.race([deps.build(chatId, input, controller.signal), timeout]);
@@ -256,7 +257,7 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			}
 			if (record.status === "ready") return { ok: false, status: 409, error: "This widget is already built" };
 			const retries = record.retries ?? 0;
-			if (retries >= MAX_RETRIES) return { ok: false, status: 429, error: `This widget has used all ${MAX_RETRIES} retries` };
+			if (retries >= MAX_WIDGET_RETRIES) return { ok: false, status: 429, error: `This widget has used all ${MAX_WIDGET_RETRIES} retries` };
 			// A refusal for a full queue does not spend a retry.
 			return { ok: true, widget: start(chatId, { ...record, retries: busy() ? retries : retries + 1 }, 1) };
 		},
@@ -268,6 +269,8 @@ export function createWidgetService(deps: WidgetServiceDeps): WidgetService {
 			if (record.status !== "ready") return { ok: false, status: 409, error: `A ${record.status} widget cannot be repaired; retry it instead` };
 			const bounded = error.slice(0, MAX_WIDGET_ERROR_LENGTH);
 			if (record.repairs >= MAX_REPAIRS) return { ok: true, widget: fail(chatId, record, "runtime", bounded) };
+			// start() would replace the working widget with a failed record.
+			if (busy()) return { ok: false, status: 429, error: "builder busy, retry later" };
 			return { ok: true, widget: start(chatId, record, 1, { previousHtml: record.html, error: bounded, repairs: record.repairs + 1 }) };
 		},
 

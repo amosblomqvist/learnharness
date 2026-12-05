@@ -224,6 +224,13 @@ describe("widget endpoints", () => {
 		assert.equal(builds[0]?.input.repair?.error.length, 2000);
 	});
 
+	it("repair rejects a body over 16 KB before parsing it", async () => {
+		const { chatId, id } = await readyWidget();
+		assert.equal((await routes.repair(post({ error: "e".repeat(17 * 1024) }), ctx(chatId, id))).status, 413);
+		assert.equal(builds.length, 0);
+		assert.equal(chatStore.getWidget(chatId, id)?.status, "ready");
+	});
+
 	it("repair of a failed widget is a 409 (retry instead)", async () => {
 		const chatId = newChat();
 		outcome = async () => ({ ok: false, error: "nope" });
@@ -345,6 +352,26 @@ describe("limits", () => {
 		await own.idle();
 	});
 
+	it("a repair refused for a full queue leaves the ready widget untouched", async () => {
+		const { own, finish } = deferredService();
+		const chatId = newChat();
+		const ids = await Promise.all(Array.from({ length: 23 }, (_, n) => idOf(chatId, SPEC, n)));
+		const ready = ids.pop()!;
+		const record = { id: ready, specText: SPEC, status: "ready", html: "<p>works</p>", builtAt: new Date().toISOString(), repairs: 0 } as const;
+		for (const id of ids) chatStore.putWidget(chatId, { id, specText: SPEC, status: "building", attempt: 1, startedAt: new Date().toISOString() });
+		own.recover(chatId); // 2 running + 20 queued
+		chatStore.putWidget(chatId, record);
+		emitted = [];
+		assert.deepEqual(own.repair(chatId, ready, "boom"), { ok: false, status: 429, error: "builder busy, retry later" });
+		assert.deepEqual(chatStore.getWidget(chatId, ready), record);
+		assert.equal(emitted.length, 0, "nothing was written");
+		for (let done = 0; done < 22; done++) {
+			await settle();
+			finish[done]!();
+		}
+		await own.idle();
+	});
+
 	it("a build past the time limit is aborted, fails and frees its slot", async () => {
 		const chatId = newChat();
 		const { own, signals } = deferredService(10);
@@ -355,7 +382,7 @@ describe("limits", () => {
 		assert.equal(signals.length, 3, "the third got a freed slot");
 		assert.ok(signals.every((signal) => signal.aborted));
 		const id = await idOf(chatId);
-		assert.deepEqual(await failedKind(chatId, id), ["build", "timed out"]);
+		assert.deepEqual(await failedKind(chatId, id), ["build", `the build took longer than ${10 / 60_000} minutes`]);
 		const retried = own.retry(chatId, id);
 		assert.equal(retried.ok && retried.widget.status, "building", "nothing is left in flight");
 		await own.idle();

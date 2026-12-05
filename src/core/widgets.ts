@@ -12,6 +12,8 @@ export const MAX_WIDGET_HTML_BYTES = 512 * 1024;
 export const MAX_WIDGET_ERROR_LENGTH = 2000;
 /** Widget fences built per assistant message; later ones fail. */
 export const MAX_WIDGETS_PER_MESSAGE = 6;
+/** Learner retries per widget. */
+export const MAX_WIDGET_RETRIES = 5;
 
 export function utf8Bytes(text: string): number {
 	return new TextEncoder().encode(text).length;
