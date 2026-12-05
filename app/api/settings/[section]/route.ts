@@ -5,7 +5,7 @@
  * discipline, same as the per-chat and defaults routes); sections are
  * independent, so partial writes can never clobber each other.
  *
- *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation
+ *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation | appleDictation
  *   Body: the complete desired section object. Parse + validate strictly
  *   (server/settings-body.ts): a bad shape/type is a 400 carrying the
  *   supported list where one exists. The chat and models sections
@@ -30,9 +30,10 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings } from "@/src/core";
+import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type AppleDictationSettings, type ChatSettings, type ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
+	appleDictationSupports,
 	allSegmentPaths,
 	clampChatLevel,
 	clampModelsLevels,
@@ -99,6 +100,13 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 				return Response.json({ error: `unknown theme "${theme}"` }, { status: 400 });
 			}
 			appearance.theme = "default";
+		}
+	}
+	// Apple's language list is per Mac: only offer what its recognizer has.
+	if (section === "appleDictation") {
+		const locale = (parsed.settings as AppleDictationSettings).locale;
+		if (locale !== undefined && !(await appleDictationSupports(locale))) {
+			return Response.json({ error: "Apple speech recognition does not support that language on this Mac" }, { status: 400 });
 		}
 	}
 	if (section === "agent") {

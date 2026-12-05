@@ -18,6 +18,7 @@ import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type Col
 import type {
 	AgentSettings,
 	AppearanceSettings,
+	AppleDictationSettings,
 	BackgroundModelRole,
 	CompactionSettings,
 	CustomModelOverride,
@@ -32,7 +33,7 @@ import type {
 import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
-import { isDictationLanguage } from "../core/dictation.ts";
+import { isAppleLocaleId, isDictationLanguage } from "../core/dictation.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -484,6 +485,16 @@ export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<Di
 	return { ok: true, settings: { language: raw.language } };
 }
 
+/** appleDictation: { locale?: an Apple locale id }. The route checks it
+ *  against the locales this Mac supports. */
+export function parseAppleDictationSettingsBody(body: unknown): SettingsBodyResult<AppleDictationSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	if (raw.locale === undefined) return { ok: true, settings: {} };
+	if (!isAppleLocaleId(raw.locale)) return { ok: false, error: "Unsupported dictation language" };
+	return { ok: true, settings: { locale: raw.locale } };
+}
+
 /** The custom endpoint's per-model pins (PATCH /api/custom-provider): the
  *  whole desired map, replace-whole like every section. Strict write side — a
  *  token count must be a whole number at or above the floor (the read side
@@ -534,6 +545,7 @@ export const SETTINGS_SECTIONS = {
 	compaction: parseCompactionSettingsBody,
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
+	appleDictation: parseAppleDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
 } as const;
 
