@@ -28,7 +28,7 @@ Copying only `SKILL.md` breaks access to its supporting materials.
 
 The extracted examples are authoring material, not already-installed plugins.
 Hello and the focused recipes include built packages you can copy into the writable
-plugins directory. The official projects are source references; four have reserved Core
+plugins directory. The official projects are source references; five have reserved Core
 IDs and cannot be installed as unchanged Community copies. Follow the example guide;
 do not install the entire skill folder as a LearnHarness plugin.
 
@@ -58,8 +58,8 @@ forward compatibility or change the host's compatibility rules.
   installation. The authoring guide documents the explicit-path npm command.
 - `examples/plugins/`: Hello as the starter; Managed Agent and Teaching Extension as
   focused recipes with no-build distributions.
-- `plugins/`: the actual Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks and
-  UI Showcase source projects, including build configuration, tests and licenses.
+- `plugins/`: the actual Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks,
+  MCP Servers and UI Showcase source projects, including build configuration, tests and licenses.
   Generated builds, dependencies, local SDK copies and learner data are excluded.
 - `types/`: the local `learnharness-plugin-api` type-only package. It has no runtime
   exports; TypeScript projects must supply its declared peer dependencies during
