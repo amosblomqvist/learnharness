@@ -7,7 +7,7 @@ import { usePlugins } from "./plugins";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
 import { submissionImages, type BuiltinSubmissionCapture, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 import { SubmittedImages } from "./submitted-images";
-import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
+import { usePageSurfaceBoundary, useSurfaceSessionActions, SidePanelHost, SurfaceRegion } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
 import { activeProblemOccurrenceOf, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
@@ -29,7 +29,7 @@ import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { ToolPartRenderer } from "@/components/plugin-renderers";
+import { PluginSessionContext, ToolPartRenderer } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -53,6 +53,8 @@ import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	isProviderKeyRefusal,
+	isSourceCitation,
+	serializeCitation,
 	firstSourceTextParts,
 	cliContextWindowOf,
 	messageAnchorId,
@@ -66,6 +68,9 @@ import {
 	type ChatSettings,
 	type LhMessage,
 	type ModelSlotName,
+	type PluginSessionCitationInput,
+	type PluginSideQuestionInput,
+	type TutorCitation,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
@@ -86,6 +91,7 @@ import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
+import { INSERT_CITATION_EVENT, type InsertCitationDetail } from "@/components/path-input";
 import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
@@ -1076,6 +1082,21 @@ export function Chat({
 	const citationActions = useMemo<CitationActions>(() => ({
 		editComment: (citation, source) => setCitationEdit({ citation, link: source.link, start: source.start, host: source.host, input: source.host.closest<HTMLElement>("[data-file-path-input]") ?? undefined }),
 		openSource: (citation) => {
+			if (isSourceCitation(citation) && citation.sourcePath) {
+				const dot = citation.sourcePath.lastIndexOf(".");
+				const ext = dot > 0 ? citation.sourcePath.slice(dot).toLowerCase() : "";
+				const opener = ext ? pluginManager?.getFileOpener(ext) : undefined;
+				if (opener) {
+					void Promise.resolve(opener.opener.open({
+						path: citation.sourcePath,
+						sessionId: chatId,
+						surfaceTarget,
+						sourceRef: citation.sourceRef,
+						quote: citation.text,
+					})).catch(() => {});
+					return;
+				}
+			}
 			const context = scrollContextRef.current;
 			revealCitationSource({
 				transcript: transcriptElementRef.current,
@@ -1085,7 +1106,61 @@ export function Chat({
 				navigate: (href) => router.push(href),
 			});
 		},
-	}), [chatId, router]);
+	}), [chatId, router, pluginManager, surfaceTarget]);
+	const insertPluginCitation = useCallback((input: PluginSessionCitationInput): boolean => {
+		const root = citeInput();
+		if (!root) return false;
+		const citation: TutorCitation = {
+			version: 1,
+			chatId,
+			messageId: "source",
+			sourceLabel: input.sourceLabel.trim(),
+			...(input.sourcePath?.trim() ? { sourcePath: input.sourcePath.trim() } : {}),
+			...(input.sourceRef?.trim() ? { sourceRef: input.sourceRef.trim() } : {}),
+			...(input.comment?.trim() ? { comment: input.comment.trim() } : {}),
+			text: input.text,
+			start: 0,
+			end: input.text.length,
+			prefix: "",
+			suffix: "",
+		};
+		const link = serializeCitation(citation);
+		const detail: InsertCitationDetail = {
+			link,
+			onInserted: (fresh) => setCitationEdit({ citation, link, start: fresh.start, fresh, input: root }),
+		};
+		const View = root.ownerDocument.defaultView;
+		root.dispatchEvent(new (View?.CustomEvent ?? CustomEvent)(INSERT_CITATION_EVENT, { detail }));
+		return true;
+	}, [chatId, citeInput]);
+	const openPluginSideQuestion = useCallback((input: PluginSideQuestionInput): boolean => {
+		if (!sideThread.currentSegmentId) return false;
+		const validRect = input.anchorRect &&
+			Number.isFinite(input.anchorRect.left) &&
+			Number.isFinite(input.anchorRect.top) &&
+			Number.isFinite(input.anchorRect.right) &&
+			Number.isFinite(input.anchorRect.bottom)
+			? input.anchorRect
+			: undefined;
+		openSideThread({
+			anchor: validRect
+				? { kind: "rect", rect: validRect }
+				: input.anchorElement?.isConnected
+					? { kind: "element", element: input.anchorElement }
+					: { kind: "composer" },
+			passage: {
+				text: input.text,
+				...(input.sourceLabel?.trim() ? { sourceLabel: input.sourceLabel.trim() } : {}),
+				...(input.sourcePath?.trim() ? { sourcePath: input.sourcePath.trim() } : {}),
+				...(input.sourceRef?.trim() ? { sourceRef: input.sourceRef.trim() } : {}),
+			},
+		});
+		return true;
+	}, [openSideThread, sideThread.currentSegmentId]);
+	useSurfaceSessionActions(surfaceTarget, {
+		insertCitation: insertPluginCitation,
+		openSideQuestion: openPluginSideQuestion,
+	});
 	useEffect(() => {
 		if (dictation.active) {
 			dictationWasActiveRef.current = true;
@@ -1633,6 +1708,7 @@ export function Chat({
 		>
 		<JobsContext.Provider value={jobs}>
 		<CitationActionsContext.Provider value={citationActions}>
+		<PluginSessionContext.Provider value={{ sessionId: chatId, surfaceTarget }}>
 		{/* The session surface: the transcript column (header + scroller) and
 		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
 		    bottom exactly like the left sidebar, and the header (name + phase
@@ -2198,6 +2274,7 @@ export function Chat({
 						/>
 					</SideThreadPanel>
 				)}
+				<SidePanelHost target={surfaceTarget} />
 
 				{sideThread.state?.mode === "popover" && (
 					<SideThreadPopover
@@ -2252,6 +2329,7 @@ export function Chat({
 				</div>
 			</div>
 		</div>
+		</PluginSessionContext.Provider>
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>

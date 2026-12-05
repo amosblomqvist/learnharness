@@ -18,9 +18,12 @@
 - [PluginMenuProps](#pluginmenuprops)
 - [PluginModelPickerProps](#pluginmodelpickerprops)
 - [PluginModelValue](#pluginmodelvalue)
+- [PluginSessionCitationInput](#pluginsessioncitationinput)
 - [PluginSettingsRow](#pluginsettingsrow)
 - [PluginSettingsRowBase](#pluginsettingsrowbase) — supporting declaration
 - [PluginSettingsSchema](#pluginsettingsschema)
+- [PluginSidePanelProps](#pluginsidepanelprops)
+- [PluginSideQuestionInput](#pluginsidequestioninput)
 - [PluginStandardComposerProps](#pluginstandardcomposerprops)
 - [PluginSurfaceProps](#pluginsurfaceprops)
 - [PluginSurfaceTarget](#pluginsurfacetarget)
@@ -687,6 +690,70 @@ provider: string;
 id: string;
 ```
 
+## PluginSessionCitationInput
+
+Public SDK type, exported as `PluginSessionCitationInput`. Import with `import type`; the SDK has no runtime exports.
+
+External-source quote inserted as a native citation chip in the session composer.
+
+```ts
+export interface PluginSessionCitationInput {
+    text: string;
+    sourceLabel: string;
+    sourcePath?: string;
+    sourceRef?: string;
+    comment?: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [text](#pluginsessioncitationinput-text)
+- [sourceLabel](#pluginsessioncitationinput-sourcelabel)
+- [sourcePath](#pluginsessioncitationinput-sourcepath)
+- [sourceRef](#pluginsessioncitationinput-sourceref)
+- [comment](#pluginsessioncitationinput-comment)
+
+### PluginSessionCitationInput text
+
+Quoted passage text.
+
+```ts
+text: string;
+```
+
+### PluginSessionCitationInput sourceLabel
+
+Short human-readable source label (e.g., "notes.pdf, p. 4").
+
+```ts
+sourceLabel: string;
+```
+
+### PluginSessionCitationInput sourcePath
+
+Optional local file path for reopening via registered file openers.
+
+```ts
+sourcePath?: string;
+```
+
+### PluginSessionCitationInput sourceRef
+
+Optional opaque source locator passed back when reopening the source.
+
+```ts
+sourceRef?: string;
+```
+
+### PluginSessionCitationInput comment
+
+Optional initial learner comment attached to the citation chip.
+
+```ts
+comment?: string;
+```
+
 ## PluginSettingsRow
 
 Public SDK type, exported as `PluginSettingsRow`. Import with `import type`; the SDK has no runtime exports.
@@ -861,6 +928,173 @@ export interface PluginSettingsSchema {
 
 ```ts
 rows: PluginSettingsRow[];
+```
+
+## PluginSidePanelProps
+
+Public SDK type, exported as `PluginSidePanelProps`. Import with `import type`; the SDK has no runtime exports.
+
+Resizable side-by-side panel beside an active session conversation. Does not
+cover or disable the main transcript; expires on navigation or disposal.
+
+```ts
+export interface PluginSidePanelProps {
+    title: string;
+    defaultWidthPercent?: number;
+    content: PluginUiContent;
+    onClose?: () => void | Promise<void>;
+}
+```
+
+**Related types:** [PluginUiContent](plugin-ui.md#pluginuicontent).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [title](#pluginsidepanelprops-title)
+- [defaultWidthPercent](#pluginsidepanelprops-defaultwidthpercent)
+- [content](#pluginsidepanelprops-content)
+- [onClose](#pluginsidepanelprops-onclose)
+
+### PluginSidePanelProps title
+
+Accessible name for the side panel region.
+
+```ts
+title: string;
+```
+
+### PluginSidePanelProps defaultWidthPercent
+
+Initial width as a percentage of the session body (clamped 28–72, default 48).
+
+```ts
+defaultWidthPercent?: number;
+```
+
+### PluginSidePanelProps content
+
+```ts
+content: PluginUiContent;
+```
+
+### PluginSidePanelProps onClose
+
+```ts
+onClose?: () => void | Promise<void>;
+```
+
+**Returns:** `void \| Promise<void>`.
+
+## PluginSideQuestionInput
+
+Public SDK type, exported as `PluginSideQuestionInput`. Import with `import type`; the SDK has no runtime exports.
+
+Side-question request anchored to an external-source passage in the active session.
+
+```ts
+export interface PluginSideQuestionInput {
+    text: string;
+    sourceLabel?: string;
+    sourcePath?: string;
+    sourceRef?: string;
+    anchorElement?: HTMLElement;
+    anchorRect?: {
+        left: number;
+        top: number;
+        right: number;
+        bottom: number;
+    };
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [text](#pluginsidequestioninput-text)
+- [sourceLabel](#pluginsidequestioninput-sourcelabel)
+- [sourcePath](#pluginsidequestioninput-sourcepath)
+- [sourceRef](#pluginsidequestioninput-sourceref)
+- [anchorElement](#pluginsidequestioninput-anchorelement)
+- [anchorRect](#pluginsidequestioninput-anchorrect)
+- [anchorRect.left](#pluginsidequestioninput-anchorrectleft)
+- [anchorRect.top](#pluginsidequestioninput-anchorrecttop)
+- [anchorRect.right](#pluginsidequestioninput-anchorrectright)
+- [anchorRect.bottom](#pluginsidequestioninput-anchorrectbottom)
+
+### PluginSideQuestionInput text
+
+Quoted passage text.
+
+```ts
+text: string;
+```
+
+### PluginSideQuestionInput sourceLabel
+
+Optional human-readable source label (e.g., "notes.pdf, p. 4").
+
+```ts
+sourceLabel?: string;
+```
+
+### PluginSideQuestionInput sourcePath
+
+Optional local file path for reopening via registered file openers.
+
+```ts
+sourcePath?: string;
+```
+
+### PluginSideQuestionInput sourceRef
+
+Optional opaque source locator passed back when reopening the source.
+
+```ts
+sourceRef?: string;
+```
+
+### PluginSideQuestionInput anchorElement
+
+Optional element to anchor the floating side-question popover near.
+
+```ts
+anchorElement?: HTMLElement;
+```
+
+### PluginSideQuestionInput anchorRect
+
+Optional viewport bounding rectangle (e.g., from a text selection) to anchor the popover near.
+
+```ts
+anchorRect?: {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+};
+```
+
+### PluginSideQuestionInput anchorRect.left
+
+```ts
+left: number;
+```
+
+### PluginSideQuestionInput anchorRect.top
+
+```ts
+top: number;
+```
+
+### PluginSideQuestionInput anchorRect.right
+
+```ts
+right: number;
+```
+
+### PluginSideQuestionInput anchorRect.bottom
+
+```ts
+bottom: number;
 ```
 
 ## PluginStandardComposerProps
@@ -1070,10 +1304,13 @@ export interface PluginUi {
     openDialog(props: PluginDialogProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginDialogProps>;
     openSurface(props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
     openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+    openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+    insertCitation(target: PluginSurfaceTarget, citation: PluginSessionCitationInput): boolean;
+    openSideQuestion(target: PluginSurfaceTarget, input: PluginSideQuestionInput): boolean;
 }
 ```
 
-**Related types:** [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
+**Related types:** [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginSessionCitationInput](plugin-ui.md#pluginsessioncitationinput), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSideQuestionInput](plugin-ui.md#pluginsidequestioninput), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -1092,6 +1329,9 @@ export interface PluginUi {
 - [openMenu](#pluginui-openmenu)
 - [openDialog](#pluginui-opendialog)
 - [openSurface](#pluginui-opensurface) — 2 signatures/variants
+- [openSidePanel](#pluginui-opensidepanel)
+- [insertCitation](#pluginui-insertcitation)
+- [openSideQuestion](#pluginui-opensidequestion)
 
 ### PluginUi mountModelPicker
 
@@ -1375,6 +1615,55 @@ openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: Plu
 | `options` | `PluginWidgetOptions` |
 
 **Returns:** `PluginWidgetHandle<PluginSurfaceProps>`.
+
+### PluginUi openSidePanel
+
+Open a resizable side-by-side panel beside a mounted host session body without
+covering or disabling the main conversation. Expires on page leave or disposal.
+
+```ts
+openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target` | `PluginSurfaceTarget` |
+| `props` | `PluginSidePanelProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginSidePanelProps>`.
+
+### PluginUi insertCitation
+
+Insert a native source-quote citation chip into the mounted session's active composer.
+Returns true when a composer accepted the citation, or false if unavailable.
+
+```ts
+insertCitation(target: PluginSurfaceTarget, citation: PluginSessionCitationInput): boolean;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target` | `PluginSurfaceTarget` |
+| `citation` | `PluginSessionCitationInput` |
+
+**Returns:** `boolean`.
+
+### PluginUi openSideQuestion
+
+Open the native floating side-question popover for a passage in the mounted session.
+Returns true when opened, or false when the session has no active teaching segment yet.
+
+```ts
+openSideQuestion(target: PluginSurfaceTarget, input: PluginSideQuestionInput): boolean;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `target` | `PluginSurfaceTarget` |
+| `input` | `PluginSideQuestionInput` |
+
+**Returns:** `boolean`.
 
 ## PluginUiCallback
 

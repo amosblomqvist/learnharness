@@ -38,7 +38,7 @@ import {
 	userFacingTextOf,
 } from "./native-messages.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
-import { citationsToReadableText, collectCitations } from "./citations.ts";
+import { citationsToReadableText, collectCitations, isSourceCitation } from "./citations.ts";
 import { messageMarkdown } from "./session-markdown.ts";
 import { answeredOptionLetters } from "./answer-presentation.ts";
 import { displayedOptionLetter, questionDisplayOptions, type QuestionAnswerData } from "./question-core.ts";
@@ -186,7 +186,13 @@ export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "s
 		const text = !previous ? message.text : extendsPrevious ? message.text.slice(previous.text.length) : message.text;
 		const label = message.role === "user" ? "Learner" : "Helper";
 		const kind = !previous ? "" : previous.text === message.text ? " (reply status update)" : extendsPrevious ? " (continued reply)" : " (updated wording of the earlier reply)";
-		const quoted = !previous ? (message.quotes ?? []).map((quote) => `Quoted tutor passage:\n${quote}`).join("\n\n") : "";
+		const quoted = !previous ? (message.quotes ?? []).map((quote, index) => {
+			const cite = collectCitations(message.quoteCitations?.[index] ?? "")[0]?.citation;
+			if (cite && isSourceCitation(cite)) {
+				return `Quoted source passage (${cite.sourceLabel}):\n${quote}`;
+			}
+			return `Quoted tutor passage:\n${quote}`;
+		}).join("\n\n") : "";
 		const status = message.pending ? "\n[This helper reply is still generating; later text will arrive in a subsequent update.]" :
 			message.stopped ? "\n[The learner stopped this helper reply; it is incomplete.]" :
 			message.error !== undefined ? "\n[This helper reply failed or was interrupted; any recorded text is incomplete.]" :
@@ -577,8 +583,17 @@ export interface SideModelTurn {
 	text: string;
 }
 
-function quoteBlocks(quotes: readonly string[] | undefined): string {
-	return (quotes ?? []).map((q) => `<quote>\n${q}\n</quote>`).join("\n\n");
+function quoteBlocks(quotes: readonly string[] | undefined, quoteCitations?: readonly string[]): string {
+	return (quotes ?? [])
+		.map((q, index) => {
+			const citation = quoteCitations?.[index] ? collectCitations(quoteCitations[index]!)[0]?.citation : undefined;
+			if (citation && isSourceCitation(citation)) {
+				const safeSource = citation.sourceLabel.replaceAll('"', "&quot;");
+				return `<quote source="${safeSource}">\n${q}\n</quote>`;
+			}
+			return `<quote>\n${q}\n</quote>`;
+		})
+		.join("\n\n");
 }
 
 /**
@@ -598,7 +613,7 @@ export function sideChatModelTurns(thread: SideChatThread, lessonDocument: strin
 					`The learner opened this side question on the following passage of the lesson:\n\n<passage>\n${thread.anchor.blockText}\n</passage>`,
 				);
 			}
-			const quotes = quoteBlocks(message.quotes);
+			const quotes = quoteBlocks(message.quotes, message.quoteCitations);
 			if (quotes) parts.push(`The learner highlighted:\n\n${quotes}`);
 			parts.push(`Side question: ${message.text}`);
 			turns.push({ role: "user", text: parts.join("\n\n") });

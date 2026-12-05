@@ -4,7 +4,8 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { FilePathChip } from "./file-path-chip";
 import { CitationChip } from "./citation-chip";
-import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
+import { useComposerCompletion, type ComposerCompletionMatch } from "./plugin-composer-completion";
+import { actionForBinding, eventBinding, kbdEventForAction, type PluginComposerCompletionItem } from "@/src/core";
 import { cn } from "../lib/utils";
 import {
 	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
@@ -38,6 +39,7 @@ export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "childre
 type Controller = {
 	external: (value: string) => void;
 	remember: () => void;
+	applyCompletion: (match: ComposerCompletionMatch, item: PluginComposerCompletionItem) => void;
 };
 
 /**
@@ -60,6 +62,17 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion });
 	const composing = React.useRef(false);
 	const [chips, setChips] = React.useState<ChipHost[]>([]);
+	const [completionState, setCompletionState] = React.useState<{ value: string; caret: number | null; focused: boolean }>({ value: "", caret: null, focused: false });
+	const completion = useComposerCompletion({
+		anchorRef: rootRef,
+		value: completionState.value,
+		caret: completionState.caret,
+		focused: completionState.focused,
+		fileInsertion,
+		onApply: (match, item) => controllerRef.current?.applyCompletion(match, item),
+	});
+	const completionRef = React.useRef(completion);
+	completionRef.current = completion;
 	// Keep this text child immutable: SSR/hydration gets the complete draft,
 	// while subsequent React renders leave the browser-owned editable DOM alone.
 	const initial = React.useRef({ value: normalizePathInputValue(value, singleLine), autoFocus, singleLine });
@@ -81,10 +94,20 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		let mounted = true;
 		const history = new PathInputHistory();
 
+		function syncCompletion(focused = document.activeElement === root) {
+			if (!completionRef.current.hasCompleters) return;
+			const caret = focused && saved.anchor === saved.focus ? saved.focus : null;
+			setCompletionState((prev) =>
+				prev.value === current && prev.caret === caret && prev.focused === focused
+					? prev
+					: { value: current, caret, focused },
+			);
+		}
 		function remember() {
 			if (document.activeElement !== root) return;
 			const selection = readPathSelection(root);
 			if (selection) saved = selection;
+			syncCompletion(true);
 		}
 		function snapshot(): PathEditSnapshot {
 			return { value: current, selection: { ...saved } };
@@ -93,6 +116,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			setChips(renderPathInput(root, current));
 			saved = clampPathSelection(current, selection);
 			if (restore) restorePathSelection(root, saved);
+			syncCompletion(document.activeElement === root);
 		}
 		function change(next: PathEditSnapshot, record = true, before = snapshot(), notify = true) {
 			next = normalizePathEdit(next, callbacks.current.singleLine);
@@ -283,6 +307,26 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		}
 		controllerRef.current = {
 			remember,
+			applyCompletion(match, item) {
+				if (composing.current) return;
+				const before = snapshot();
+				const start = Math.max(0, Math.min(match.start, current.length));
+				const end = Math.max(start, Math.min(match.end, current.length));
+				let next: PathEditSnapshot;
+				if (item.insert.kind === "filePath") {
+					const stripped = current.slice(0, start) + current.slice(end);
+					try {
+						next = insertFilePaths(stripped, { anchor: start, focus: start }, [item.insert.path]);
+					} catch {
+						return;
+					}
+				} else {
+					next = replacePathSelection(current, { anchor: start, focus: end }, item.insert.text);
+				}
+				change(next, true, before);
+				root.focus();
+				restorePathSelection(root, saved);
+			},
 			external(next) {
 				next = normalizePathInputValue(next, callbacks.current.singleLine);
 				if (composing.current) { pendingExternal = next; return; }
@@ -350,10 +394,15 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			className={cn(pathInputClassName(singleLine), className)}
 			onKeyDown={(event) => {
 				if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
+				if (completion.onKeyDown(event)) { event.preventDefault(); event.stopPropagation(); return; }
 				onKeyDown?.(event);
 			}}
 			onFocus={(event) => { controllerRef.current?.remember(); onFocus?.(event); }}
-			onBlur={(event) => { controllerRef.current?.remember(); onBlur?.(event); }}
+			onBlur={(event) => {
+				controllerRef.current?.remember();
+				if (completion.hasCompleters) setCompletionState((prev) => prev.focused ? { ...prev, focused: false } : prev);
+				onBlur?.(event);
+			}}
 			onInput={onInput}
 			onPaste={onPaste}
 			onCopy={onCopy}
@@ -364,5 +413,6 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		{chips.map(({ host, token }) => createPortal(token.kind === "path"
 			? <FilePathChip path={token.path} contentEditable={false} />
 			: <CitationChip citation={token.citation} variant="composer" contentEditable={false} source={{ start: token.start, end: token.end, link: token.text, host }} />, host))}
+		{completion.menu}
 	</>;
 });

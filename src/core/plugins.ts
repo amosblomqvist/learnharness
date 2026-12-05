@@ -118,7 +118,7 @@ export interface PluginInference {
 	 * message is not necessarily successful. Caller/activation cancellation applies. */
 	complete(request: PluginInferenceRequest): Promise<AssistantMessage>;
 }
-export type PluginAgentKind = "prober" | "teacher" | "practice";
+export type PluginAgentKind = "prober" | "teacher" | "practice" | "side";
 /** Agent contributions are additive and apply to explicitly selected agent kinds. */
 export interface PluginInstructions {
 	agents: PluginAgentKind[];
@@ -276,6 +276,79 @@ export interface PluginToolRenderer {
 	 * Presentation alone does not create pending learner input or run a tool. */
 	mount(container: HTMLElement, tool: PluginToolRenderProps): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
+export interface PluginMarkdownLinkProps {
+	href: string;
+	text: string;
+	sessionId?: string;
+	surfaceTarget?: import("./plugin-ui.ts").PluginSurfaceTarget;
+	/** Aborted on replacement, unmount or plugin disable. */
+	signal: AbortSignal;
+}
+export interface PluginMarkdownLinkPreprocessContext {
+	sessionId?: string;
+}
+export interface PluginMarkdownLinkRenderer {
+	/** Exclusive href prefix claimed by this renderer (e.g. "#pdf-cite?"). */
+	hrefPrefix: string;
+	/** Optional pure transform applied to markdown before host parsing (e.g.
+	 *  canonicalizing shorthand or unescaped inline links). Must be synchronous. */
+	preprocess?: (markdown: string, context?: PluginMarkdownLinkPreprocessContext) => string;
+	/** Mount interactive inline link UI into `container`; return sync/async cleanup. */
+	mount(container: HTMLElement, link: PluginMarkdownLinkProps): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+export interface PluginComposerCompletionQuery {
+	/** Single-character trigger that opened the completion menu (e.g. "@"). */
+	trigger: string;
+	/** Substring typed after the trigger up to the caret. */
+	query: string;
+	/** Active session ID when typing inside a chat or side-question composer. */
+	sessionId?: string;
+	/** Aborted when the query changes, the menu closes, or the plugin disables. */
+	signal: AbortSignal;
+}
+export interface PluginComposerCompletionItem {
+	/** Stable unique identifier within the returned list. */
+	id: string;
+	/** Primary display label shown on the left (e.g., document title or filename). */
+	label: string;
+	/** Optional secondary metadata shown on the right (e.g., author/year or filename). */
+	detail?: string;
+	/** Optional tooltip describing the full target (e.g., local path). */
+	title?: string;
+	/** Optional trusted decorative SVG markup rendered before the label. */
+	icon?: string;
+	/** Replacement payload inserted in place of `<trigger><query>`:
+	 *  - `filePath`: inserts a native file-path token/chip in composers supporting file paths.
+	 *  - `text`: inserts literal text at the trigger range. */
+	insert: { kind: "filePath"; path: string } | { kind: "text"; text: string };
+}
+export interface PluginComposerCompleter {
+	/** Stable plugin-local identifier for this completer. */
+	id: string;
+	/** Single non-whitespace character that opens the menu (e.g. "@"). */
+	trigger: string;
+	/** Accessible label for the completion listbox (e.g. "PDF mentions"). */
+	label: string;
+	/** Return matching items for the active query, or an empty array to hide. */
+	items(query: PluginComposerCompletionQuery): readonly PluginComposerCompletionItem[] | Promise<readonly PluginComposerCompletionItem[]>;
+}
+export interface PluginFileOpenContext {
+	path: string;
+	sessionId?: string;
+	surfaceTarget?: import("./plugin-ui.ts").PluginSurfaceTarget;
+	/** Optional opaque source locator (e.g., page or section token from a citation). */
+	sourceRef?: string;
+	/** Optional quoted excerpt to highlight/locate after opening. */
+	quote?: string;
+}
+export interface PluginFileOpener {
+	/** Lowercase dot-prefixed extensions claimed exclusively (e.g. [".pdf"]). */
+	extensions: readonly string[];
+	/** Accessible label/tooltip describing the open action (e.g. "Open in PDF viewer"). */
+	label: string;
+	/** Invoked when the learner clicks a matching file-path chip in a session. */
+	open(context: PluginFileOpenContext): void | Promise<void>;
+}
 /** Frontend activation scope, once per enabled plugin per window. Registrations,
  * subscriptions and UI expire with this activation; backend work is server-owned. */
 export interface PluginFrontendContext {
@@ -322,6 +395,15 @@ export interface PluginFrontendContext {
 	/** Register native tool-result presentation; reserved/duplicate claims throw.
 	 * Returns unregister, which aborts existing mounts. Does not register a tool. */
 	registerToolRenderer(renderer: PluginToolRenderer): () => void;
+	/** Register an inline Markdown link renderer (and optional preprocessor) for an
+	 *  exclusive href prefix (e.g. "#pdf-cite?"). Returns unregister, aborting active mounts. */
+	registerMarkdownLink(renderer: PluginMarkdownLinkRenderer): () => void;
+	/** Register a click handler for session file-path chips matching the given extensions
+	 *  (e.g. [".pdf"]). Duplicate extensions throw; returns unregister. */
+	registerFileOpener(opener: PluginFileOpener): () => void;
+	/** Register an inline trigger-based completion provider (e.g. "@" mentions) for
+	 *  native session composers and side-question inputs. Returns unregister. */
+	registerComposerCompleter(completer: PluginComposerCompleter): () => void;
 	/** Register owner-scoped slots inside the host question card. Contract versions
 	 * must match saved/live questions; invalid/duplicate registrations throw.
 	 * Returns unregister; host question identity/acceptance remains authoritative. */

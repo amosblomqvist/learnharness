@@ -1,10 +1,11 @@
 "use client";
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square, X } from "lucide-react";
-import { actionForBinding, collectCitations, eventBinding, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
+import { ArrowRight, CornerDownLeft, FileText, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square, X } from "lucide-react";
+import { actionForBinding, collectCitations, eventBinding, isSourceCitation, quoteFilePath, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
+import { useComposerCompletion } from "./plugin-composer-completion";
 import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
 import { Button } from "./ui/button";
@@ -45,13 +46,49 @@ export interface SideThreadHandlers {
 	onClose: () => void;
 	onCurrentStep?: () => void;
 }
-function Passage({ text, chatId, sourceMessageId, selector, citation: savedCitation }: { text: string; chatId?: string; sourceMessageId?: string; selector?: Omit<TextSelector, "text">; citation?: TutorCitation }) {
+function Passage({ text, chatId, sourceMessageId, selector, sourceLabel, sourcePath, sourceRef, citation: savedCitation }: {
+	text: string;
+	chatId?: string;
+	sourceMessageId?: string;
+	selector?: Omit<TextSelector, "text">;
+	sourceLabel?: string;
+	sourcePath?: string;
+	sourceRef?: string;
+	citation?: TutorCitation;
+}) {
 	const actions = useContext(CitationActionsContext);
-	const quote = <blockquote className="line-clamp-3 border-l-2 border-border pl-2 text-xs italic text-muted-foreground">{text}</blockquote>;
-	if (!actions?.openSource || (!savedCitation && (!chatId || !sourceMessageId))) return quote;
-	const citation: TutorCitation = savedCitation ?? { version: 1, chatId: chatId!, messageId: sourceMessageId!, text,
-		...(selector ?? { start: 0, end: text.length, prefix: "", suffix: "" }) };
-	return <button type="button" data-testid="side-passage-link" aria-label="Show the quoted tutor text" title="Show in the lesson"
+	const resolvedLabel = savedCitation && isSourceCitation(savedCitation) ? savedCitation.sourceLabel : sourceLabel;
+	const resolvedPath = savedCitation && isSourceCitation(savedCitation) ? savedCitation.sourcePath : sourcePath;
+	const resolvedRef = savedCitation && isSourceCitation(savedCitation) ? savedCitation.sourceRef : sourceRef;
+	const quote = (
+		<div className="flex flex-col gap-0.5 border-l-2 border-border pl-2">
+			{resolvedLabel ? (
+				<span className="inline-flex items-center gap-1 font-ui text-[10px] text-foreground/75">
+					<FileText aria-hidden="true" className="size-2.5 shrink-0 text-[var(--lh-accent)]" />
+					<span className="truncate">{resolvedLabel}</span>
+				</span>
+			) : null}
+			<blockquote className="line-clamp-3 text-xs italic text-foreground/80">{text}</blockquote>
+		</div>
+	);
+	if (!actions?.openSource || (!savedCitation && !resolvedPath && (!chatId || !sourceMessageId))) return quote;
+	const citation: TutorCitation = savedCitation ?? (resolvedLabel
+		? {
+			version: 1,
+			chatId: chatId ?? "",
+			messageId: "source",
+			sourceLabel: resolvedLabel,
+			...(resolvedPath ? { sourcePath: resolvedPath } : {}),
+			...(resolvedRef ? { sourceRef: resolvedRef } : {}),
+			text,
+			start: 0,
+			end: text.length,
+			prefix: "",
+			suffix: "",
+		}
+		: { version: 1, chatId: chatId!, messageId: sourceMessageId!, text, ...(selector ?? { start: 0, end: text.length, prefix: "", suffix: "" }) });
+	return <button type="button" data-testid="side-passage-link" aria-label={resolvedLabel ? "Show the quoted source text" : "Show the quoted tutor text"}
+		title={resolvedLabel ? `Show in ${resolvedLabel}` : "Show in the lesson"}
 		className="cursor-pointer rounded-sm text-left hover:bg-accent/50" onClick={(event) => actions.openSource!(citation, event.currentTarget)}>{quote}</button>;
 }
 
@@ -88,6 +125,28 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	}, [draft]);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const [inputFocused, setInputFocused] = useState(false);
+	const [inputCaret, setInputCaret] = useState<number | null>(null);
+	const completion = useComposerCompletion({
+		anchorRef: inputRef,
+		value: question,
+		caret: inputCaret,
+		focused: inputFocused,
+		fileInsertion: true,
+		onApply: (match, item) => {
+			const inserted = item.insert.kind === "filePath" ? `${quoteFilePath(item.insert.path)} ` : item.insert.text;
+			const next = `${question.slice(0, match.start)}${inserted}${question.slice(match.end)}`;
+			const nextCaret = match.start + inserted.length;
+			changeDraft(next);
+			setInputCaret(nextCaret);
+			requestAnimationFrame(() => {
+				const el = inputRef.current;
+				if (!el) return;
+				el.focus({ preventScroll: true });
+				el.setSelectionRange(nextCaret, nextCaret);
+			});
+		},
+	});
 	useEffect(() => { if (isInteractionScopeEligible(inputRef.current, controller)) inputRef.current?.focus({ preventScroll: true }); }, [state.mode, controller]);
 	useEffect(() => {
 		const scroll = scrollRef.current;
@@ -117,9 +176,9 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 			}}>
 			<div className={`flex items-center gap-1.5 ${onDragStart ? "cursor-grab touch-none select-none active:cursor-grabbing" : ""}`}
 				data-testid="side-thread-header" onPointerDown={onDragStart}>
-				{onDragStart && <GripVertical aria-hidden="true" className="-ml-1 size-3.5 text-muted-foreground" />}
-				<MessageCircleQuestion aria-hidden="true" className="size-3.5 text-muted-foreground" />
-				<span className="flex-1 font-ui text-xs text-muted-foreground">Side question</span>
+				{onDragStart && <GripVertical aria-hidden="true" className="-ml-1 size-3.5 text-foreground/65" />}
+				<MessageCircleQuestion aria-hidden="true" className="size-3.5 text-foreground/75" />
+				<span className="flex-1 font-ui text-xs text-foreground/85">Side question</span>
 				<Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
 					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat}>
 					{state.mode === "popover" ? <Pin aria-hidden="true" /> : <PinOff aria-hidden="true" />}
@@ -147,30 +206,36 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				{onCurrentStep && <button type="button" data-testid="side-current-step" className="flex items-center gap-1.5 self-start font-ui text-xs text-muted-foreground hover:text-foreground" onClick={onCurrentStep}>
 					Go to current step <ArrowRight aria-hidden="true" className="size-3.5" />
 				</button>}
-				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} />}
+				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} sourceLabel={state.pendingPassage.sourceLabel} sourcePath={state.pendingPassage.sourcePath} sourceRef={state.pendingPassage.sourceRef} />}
 				{dictation?.error && <p role="alert" className="font-ui text-xs text-destructive">{dictation.error}</p>}
 				<div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
 					<Textarea ref={inputRef} aria-label="Side question" data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
-						value={question} maxLength={SIDE_QUESTION_MAX_CHARS} placeholder={sideThreadPlaceholder(state)} onChange={(event) => changeDraft(event.target.value)}
+						value={question} maxLength={SIDE_QUESTION_MAX_CHARS} placeholder={sideThreadPlaceholder(state)}
+						onFocus={(event) => { setInputFocused(true); setInputCaret(event.currentTarget.selectionStart); }}
+						onBlur={() => setInputFocused(false)}
+						onSelect={(event) => setInputCaret(event.currentTarget.selectionStart)}
+						onChange={(event) => { changeDraft(event.target.value); setInputCaret(event.currentTarget.selectionStart); }}
 						onKeyDown={(event) => {
 							if (event.nativeEvent.isComposing || !isInteractionScopeEligible(inputRef.current, controller)) return;
+							if (completion.onKeyDown(event)) { event.preventDefault(); event.stopPropagation(); return; }
 							if (event.key === "Enter" && (!event.shiftKey || event.metaKey || event.ctrlKey)) { event.preventDefault(); event.stopPropagation(); void submit(); }
 							else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
 						}} />
+					{completion.menu}
 					{dictation && <div className="absolute right-1 bottom-1 flex h-7 items-center gap-1">
 						{dictation.phase === "recording" && <SideInputMeter levelRef={dictation.levelRef} />}
 						<button type="button" data-testid="side-dictation-toggle"
 						aria-label={dictation.active ? "Stop side dictation" : "Start side dictation"} aria-pressed={dictation.active}
 						title={dictation.error ?? (dictation.active ? "Stop side dictation" : "Dictate side question")}
 						disabled={dictation.blocked || dictation.phase === "stopping"} onClick={dictation.toggle}
-						className={`flex size-7 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
+						className={`flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors disabled:cursor-default disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-foreground/15 hover:text-foreground"}`}>
 						<Mic aria-hidden="true" className="size-3.5" />
 					</button></div>}
 					</div>
 					<button type="button" aria-label={state.answering ? "Stop side answer" : "Send side question"}
 						disabled={!state.answering && !question.trim() && !dictation?.active} onClick={state.answering ? onStop : () => void submit()}
-						className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>
+						className={`flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] transition-colors disabled:cursor-default ${state.answering ? "bg-secondary text-foreground hover:bg-foreground/15" : "bg-primary text-primary-foreground hover:opacity-85 disabled:opacity-40"}`}>
 						{state.answering ? <Square aria-hidden="true" className="size-4" /> : <CornerDownLeft aria-hidden="true" className="size-5" />}
 					</button>
 				</div>
@@ -179,13 +244,24 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	);
 }
 
-function anchorRect(anchor: SideThreadAnchor, composer: () => HTMLElement | null) {
+function resolveAnchor(anchor: SideThreadAnchor, composer: () => HTMLElement | null): {
+	kind: "composer" | "rect";
+	rect: { left: number; top: number; right: number; bottom: number };
+} {
+	if (anchor.kind === "rect") return { kind: "rect", rect: anchor.rect };
 	if (anchor.kind === "range") {
 		const lines = Array.from(anchor.range.getClientRects()).filter((rect) => rect.width || rect.height);
-		if (lines.length) return lines.at(-1)!;
+		if (lines.length) return { kind: "rect", rect: lines.at(-1)! };
 	}
 	const element = anchor.kind === "element" ? anchor.element : composer()?.closest('[data-testid="composer"]')?.parentElement ?? composer();
-	return element?.isConnected ? element.getBoundingClientRect() : new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0);
+	if (element?.isConnected) {
+		return { kind: anchor.kind === "composer" ? "composer" : "rect", rect: element.getBoundingClientRect() };
+	}
+	// When no composer/anchor element is connected (e.g., while a Question Dock owns the bottom slot),
+	// place below the top bar as a normal rect rather than clamping above y=80 into a 64px top-right strip.
+	const width = Math.min(416, Math.max(240, window.innerWidth - 16));
+	const left = Math.max(8, window.innerWidth - width - 16);
+	return { kind: "rect", rect: { left, top: 68, right: left + width, bottom: 68 } };
 }
 
 function sideThreadViewport(): SideThreadViewport {
@@ -236,11 +312,11 @@ export function SideThreadPopover({ state, chatId, composer, ...handlers }: { st
 				return;
 			}
 			const current = stateRef.current;
-			const rect = anchorRect(current.anchor, composer);
+			const resolved = resolveAnchor(current.anchor, composer);
 			const content = box.firstElementChild as HTMLElement | null;
 			const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
 			const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-			setPlacement(placeSideThread({ kind: current.anchor.kind === "composer" ? "composer" : "rect", rect,
+			setPlacement(placeSideThread({ kind: resolved.kind, rect: resolved.rect,
 				viewport, contentHeight: natural + 26 }));
 		};
 		const rePlace = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(place); };
@@ -251,7 +327,7 @@ export function SideThreadPopover({ state, chatId, composer, ...handlers }: { st
 		chromeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
 		window.addEventListener("scroll", rePlace, true); window.addEventListener("resize", rePlace);
 		return () => { cancelAnimationFrame(raf); observer.disconnect(); chromeObserver.disconnect(); window.removeEventListener("scroll", rePlace, true); window.removeEventListener("resize", rePlace); };
-	}, [composer]);
+	}, [composer, state.anchor]);
 	const placed = placement !== null;
 	useEffect(() => {
 		if (placed && isInteractionScopeEligible(boxRef.current, controller)) boxRef.current?.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true });
@@ -276,7 +352,7 @@ export function SideThreadPopover({ state, chatId, composer, ...handlers }: { st
 	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
 		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
 	return <div ref={boxRef} role="dialog" aria-label="Side question" data-testid="side-thread-popover"
-		style={{ position: "fixed", zIndex: 60, ...style }} className="lh-no-drag flex flex-col overflow-hidden rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]">
+		style={{ position: "fixed", zIndex: 60, ...style }} className="lh-no-drag flex flex-col overflow-hidden rounded-xl border border-border/90 bg-popover/95 p-3 text-sm text-popover-foreground shadow-2xl backdrop-blur-md">
 		<SideThreadBody key={state.threadId} state={state} chatId={chatId} {...handlers} onDragStart={startDrag} />
 		{RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-side-resize={edge}
 			data-testid={edge === "s" ? "side-thread-resize" : `side-thread-resize-${edge}`} className={`absolute touch-none ${className}`}
