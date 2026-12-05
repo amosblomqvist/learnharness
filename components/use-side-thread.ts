@@ -7,8 +7,19 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { serializeCitation, sideSegmentId, type LhMessage, type TextSelector, type SideChatMessage, type SideChatThread } from "@/src/core";
 import { useServerEvent, useServerResync } from "./server-events";
 
-export type SideThreadAnchor = { kind: "range"; range: Range } | { kind: "element"; element: HTMLElement } | { kind: "composer" };
-export interface SidePassage { text: string; sourceMessageId: string; selector?: Omit<TextSelector, "text"> }
+export type SideThreadAnchor =
+	| { kind: "range"; range: Range }
+	| { kind: "rect"; rect: { left: number; top: number; right: number; bottom: number } }
+	| { kind: "element"; element: HTMLElement }
+	| { kind: "composer" };
+export interface SidePassage {
+	text: string;
+	sourceMessageId?: string;
+	selector?: Omit<TextSelector, "text">;
+	sourceLabel?: string;
+	sourcePath?: string;
+	sourceRef?: string;
+}
 export interface SideThreadOpenArgs {
 	anchor: SideThreadAnchor;
 	passage?: SidePassage;
@@ -41,7 +52,7 @@ export function sideThreadReducer(state: SideThreadState | null, action: SideThr
 	if (action.type === "close") return null;
 	if (action.type === "open") {
 		const threadId = action.thread?.id ?? `side_${action.segmentId}`;
-		if (state?.threadId === threadId) return { ...state, ...(action.passage ? { pendingPassage: action.passage } : {}) };
+		if (state?.threadId === threadId) return { ...state, anchor: action.anchor, ...(action.passage ? { pendingPassage: action.passage } : {}) };
 		return { threadId, segmentId: action.segmentId, messages: action.thread?.messages ?? [], answering: false, streamText: "",
 			mode: state?.mode ?? "popover", anchor: action.anchor, pendingPassage: action.passage };
 	}
@@ -150,15 +161,16 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 			.then((response) => consume(response, thread.id, token))
 			.catch((error) => { if (!controller.signal.aborted && token === connection.current?.token) dispatch({ type: "error", threadId: thread.id, error: String(error.message ?? error) }); });
 	}, [chatId, consume]);
-	const open = useCallback(({ anchor, passage, sourceMessageId, questionCallId }: SideThreadOpenArgs) => {
+	const open = useCallback(({ anchor, passage, sourceMessageId, questionCallId }: SideThreadOpenArgs): boolean => {
 		const source = sourceMessageId ?? passage?.sourceMessageId ?? (questionCallId ? messagesRef.current.find((message) => message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === questionCallId))?.id : undefined);
-		const segmentId = sideSegmentId(messagesRef.current, source);
-		if (!segmentId) return;
+		const segmentId = sideSegmentId(messagesRef.current, source) ?? sideSegmentId(messagesRef.current);
+		if (!segmentId) return false;
 		const thread = threadsRef.current.find((entry) => entry.anchor.messageId === segmentId);
 		dispatch({ type: "open", segmentId, anchor, passage, thread });
 		if (thread) attach(thread);
 		else { connection.current?.controller.abort(); connection.current = null; }
+		return true;
 	}, [attach]);
 	const close = useCallback((expectedThreadId?: string) => {
 		if (expectedThreadId && stateRef.current?.threadId !== expectedThreadId) return;
@@ -169,8 +181,31 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		const current = stateRef.current;
 		if (!current || (expectedThreadId && expectedThreadId !== current.threadId) || current.answering || (!text.trim() && !retry)) return false;
 		const passage = current.pendingPassage;
-		const quote = passage ? serializeCitation({ version: 1, chatId, messageId: passage.sourceMessageId, text: passage.text,
-			...(passage.selector ?? { start: 0, end: passage.text.length, prefix: "", suffix: "" }) }) : undefined;
+		const quote = passage
+			? (passage.sourceLabel?.trim()
+				? serializeCitation({
+					version: 1,
+					chatId,
+					messageId: "source",
+					sourceLabel: passage.sourceLabel.trim(),
+					...(passage.sourcePath?.trim() ? { sourcePath: passage.sourcePath.trim() } : {}),
+					...(passage.sourceRef?.trim() ? { sourceRef: passage.sourceRef.trim() } : {}),
+					text: passage.text,
+					start: 0,
+					end: passage.text.length,
+					prefix: "",
+					suffix: "",
+				})
+				: passage.sourceMessageId
+					? serializeCitation({
+						version: 1,
+						chatId,
+						messageId: passage.sourceMessageId,
+						text: passage.text,
+						...(passage.selector ?? { start: 0, end: passage.text.length, prefix: "", suffix: "" }),
+					})
+					: undefined)
+			: undefined;
 		const previous = uncertain.current;
 		const requestId = previous?.segmentId === current.segmentId && previous.text === text && previous.quote === quote
 			? previous.requestId : `ask_${crypto.randomUUID().replaceAll("-", "")}`;

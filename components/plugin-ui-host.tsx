@@ -1,8 +1,8 @@
 "use client";
 
-import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginSessionCitationInput, PluginSidePanelProps, PluginSideQuestionInput, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import type { Dictation } from "@/components/dictation";
 import { PluginComposer, PluginDictation, PluginStandardComposer } from "@/components/plugin-composer";
 import { PluginModelPicker, PluginThinkingPicker } from "@/components/plugin-model-picker";
@@ -15,7 +15,7 @@ import { HostMarkdown } from "@/components/host-markdown";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
 import { MenuShell } from "@/components/menu-shell";
 import { HostDialog } from "@/components/host-dialog";
-import { findCurrentSurfaceBoundary, requireSurfaceBoundary } from "./plugin-surface-targets";
+import { findCurrentSurfaceBoundary, findSurfaceBoundary, requireSidePanelBoundary, requireSurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
 import { isInteractionElementVisible, useInteractionLayers, type CloseOutcome, type CloseReason } from "@/components/interaction-layers";
 export { PluginSettingsRows } from "@/components/plugin-settings-rows";
@@ -255,6 +255,34 @@ export function createPluginUiStore() {
 						</PluginSurface>, boundary.signal, true, validateSurfaceBackground);
 					return handle;
 				},
+				openSidePanel: (target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions) => {
+					if (lifetime.aborted || options.signal.aborted) return { update() {}, dispose() {} };
+					const boundary = requireSidePanelBoundary(target);
+					return mount(
+						boundary.sidePanelHost!,
+						props,
+						options,
+						(panelProps, runtime) => <PluginSidePanel {...panelProps} pluginId={pluginId} boundaryBody={boundary.body} runtime={runtime} />,
+						boundary.signal,
+						true,
+					);
+				},
+				insertCitation: (target: PluginSurfaceTarget, citation: PluginSessionCitationInput) => {
+					if (lifetime.aborted) return false;
+					if (!citation || typeof citation.text !== "string" || !citation.text.trim() || typeof citation.sourceLabel !== "string" || !citation.sourceLabel.trim()) {
+						return false;
+					}
+					const boundary = findSurfaceBoundary(target);
+					return boundary?.sessionActions?.insertCitation?.(citation) ?? false;
+				},
+				openSideQuestion: (target: PluginSurfaceTarget, input: PluginSideQuestionInput) => {
+					if (lifetime.aborted) return false;
+					if (!input || typeof input.text !== "string" || !input.text.trim()) {
+						return false;
+					}
+					const boundary = findSurfaceBoundary(target);
+					return boundary?.sessionActions?.openSideQuestion?.(input) ?? false;
+				},
 			};
 		},
 	};
@@ -361,4 +389,65 @@ function PluginDialog({ title, content, onClose, runtime, opener }: PluginDialog
 			</svg>
 		</button>
 	</HostDialog>;
+}
+
+const MIN_SIDE_PANEL_PCT = 28;
+const MAX_SIDE_PANEL_PCT = 72;
+
+function clampSidePanelPct(value: number | undefined): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) return 48;
+	return Math.max(MIN_SIDE_PANEL_PCT, Math.min(MAX_SIDE_PANEL_PCT, Math.round(value)));
+}
+
+function PluginSidePanel({
+	title,
+	defaultWidthPercent,
+	content,
+	pluginId,
+	boundaryBody,
+	runtime,
+}: PluginSidePanelProps & { pluginId?: string; boundaryBody: HTMLElement; runtime: Runtime }) {
+	const [widthPct, setWidthPct] = useState(() => clampSidePanelPct(defaultWidthPercent));
+	const [dragging, setDragging] = useState(false);
+
+	const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+		event.preventDefault();
+		const bodyRect = boundaryBody.getBoundingClientRect();
+		if (bodyRect.width <= 0) return;
+		setDragging(true);
+		const onMove = (moveEvent: PointerEvent) => {
+			const pct = ((bodyRect.right - moveEvent.clientX) / bodyRect.width) * 100;
+			setWidthPct(clampSidePanelPct(pct));
+		};
+		const onUp = () => {
+			setDragging(false);
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onUp);
+			window.removeEventListener("pointercancel", onUp);
+		};
+		window.addEventListener("pointermove", onMove);
+		window.addEventListener("pointerup", onUp);
+		window.addEventListener("pointercancel", onUp);
+	};
+
+	return (
+		<aside
+			role="region"
+			aria-label={title}
+			data-plugin-side-panel={pluginId ?? ""}
+			style={{ width: `${widthPct}%` }}
+			className="relative flex h-full min-h-0 min-w-[280px] shrink-0 flex-col border-l border-border bg-background"
+		>
+			<div
+				role="separator"
+				aria-orientation="vertical"
+				aria-label={`Resize ${title}`}
+				data-testid="plugin-side-panel-resize"
+				onPointerDown={startResize}
+				className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize touch-none transition-colors hover:bg-[color-mix(in_oklab,var(--lh-accent)_40%,transparent)]"
+				style={dragging ? { backgroundColor: "color-mix(in oklab, var(--lh-accent) 55%, transparent)" } : undefined}
+			/>
+			<PluginContent content={content} runtime={runtime} className="flex min-h-0 flex-1 flex-col overflow-hidden" />
+		</aside>
+	);
 }

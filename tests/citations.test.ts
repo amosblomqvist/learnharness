@@ -84,6 +84,38 @@ describe("model expansion", () => {
 		const out = citationsToReadableText(`Q ${serializeCitation({ ...base, text: "l1\nl2", comment: "c" })} end`);
 		assert.equal(out, "Q \n\n> Tutor quote:\n> l1\n> l2\n\nComment: c\n\n end");
 	});
+	it("round-trips generic external-source citations and expands them cleanly for models", () => {
+		const src: TutorCitation = {
+			version: 1,
+			chatId: "chat-1",
+			messageId: "source",
+			sourceLabel: "Skript_BPM.pdf, p. 13",
+			sourcePath: "/study/Skript_BPM.pdf",
+			sourceRef: "#pdf-cite?file=Skript_BPM.pdf&page=13",
+			text: "Qualitative Ziele und messbare Key Results",
+			comment: "Explain this part",
+			start: 0,
+			end: 42,
+			prefix: "",
+			suffix: "",
+		};
+		const link = serializeCitation(src);
+		assert.ok(link.startsWith("[Source quote](lh-citation://source/chat-1?"));
+		const found = collectCitations(`Check ${link} please`);
+		assert.equal(found.length, 1);
+		assert.equal(found[0]!.citation.sourceLabel, "Skript_BPM.pdf, p. 13");
+		assert.equal(found[0]!.citation.sourcePath, "/study/Skript_BPM.pdf");
+		assert.equal(found[0]!.citation.sourceRef, "#pdf-cite?file=Skript_BPM.pdf&page=13");
+		assert.equal(found[0]!.citation.comment, "Explain this part");
+
+		const expanded = expandCitationsForModel(`Check ${link}`);
+		assert.ok(expanded.includes("Check [source-quote-1]"));
+		assert.ok(expanded.includes('"source": "Skript_BPM.pdf, p. 13"'));
+		assert.ok(expanded.includes('"path": "/study/Skript_BPM.pdf"'));
+
+		const readable = citationsToReadableText(`Check ${link}`);
+		assert.ok(readable.includes("> Source quote (Skript_BPM.pdf, p. 13):"));
+	});
 });
 
 describe("text selector", () => {

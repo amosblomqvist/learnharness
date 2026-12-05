@@ -126,6 +126,44 @@ export interface PluginSurfaceProps {
 	content: PluginUiContent;
 	onClose?: () => void | Promise<void>;
 }
+/** Resizable side-by-side panel beside an active session conversation. Does not
+ *  cover or disable the main transcript; expires on navigation or disposal. */
+export interface PluginSidePanelProps {
+	/** Accessible name for the side panel region. */
+	title: string;
+	/** Initial width as a percentage of the session body (clamped 28–72, default 48). */
+	defaultWidthPercent?: number;
+	content: PluginUiContent;
+	onClose?: () => void | Promise<void>;
+}
+/** External-source quote inserted as a native citation chip in the session composer. */
+export interface PluginSessionCitationInput {
+	/** Quoted passage text. */
+	text: string;
+	/** Short human-readable source label (e.g., "notes.pdf, p. 4"). */
+	sourceLabel: string;
+	/** Optional local file path for reopening via registered file openers. */
+	sourcePath?: string;
+	/** Optional opaque source locator passed back when reopening the source. */
+	sourceRef?: string;
+	/** Optional initial learner comment attached to the citation chip. */
+	comment?: string;
+}
+/** Side-question request anchored to an external-source passage in the active session. */
+export interface PluginSideQuestionInput {
+	/** Quoted passage text. */
+	text: string;
+	/** Optional human-readable source label (e.g., "notes.pdf, p. 4"). */
+	sourceLabel?: string;
+	/** Optional local file path for reopening via registered file openers. */
+	sourcePath?: string;
+	/** Optional opaque source locator passed back when reopening the source. */
+	sourceRef?: string;
+	/** Optional element to anchor the floating side-question popover near. */
+	anchorElement?: HTMLElement;
+	/** Optional viewport bounding rectangle (e.g., from a text selection) to anchor the popover near. */
+	anchorRect?: { left: number; top: number; right: number; bottom: number };
+}
 /** Modal content with host close/focus handling and no visible host title row.
  * User close notifies onClose, not an async veto; disposal/abort only cleans up. */
 export interface PluginDialogProps {
@@ -229,4 +267,13 @@ export interface PluginUi {
 	 * not revive on re-entry. Missing/expired targets throw unless already aborted;
 	 * covered bodies stay mounted, with host-owned stacking/interaction/focus. */
 	openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+	/** Open a resizable side-by-side panel beside a mounted host session body without
+	 *  covering or disabling the main conversation. Expires on page leave or disposal. */
+	openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+	/** Insert a native source-quote citation chip into the mounted session's active composer.
+	 *  Returns true when a composer accepted the citation, or false if unavailable. */
+	insertCitation(target: PluginSurfaceTarget, citation: PluginSessionCitationInput): boolean;
+	/** Open the native floating side-question popover for a passage in the mounted session.
+	 *  Returns true when opened, or false when the session has no active teaching segment yet. */
+	openSideQuestion(target: PluginSurfaceTarget, input: PluginSideQuestionInput): boolean;
 }

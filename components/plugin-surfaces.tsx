@@ -1,9 +1,9 @@
 "use client";
 
-import { useLayoutEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { PluginSurfaceTarget } from "@/src/core";
 import { useInteractionLayers } from "./interaction-layers";
-import { findSurfaceBoundary, registerSurfaceBoundary } from "./plugin-surface-targets";
+import { findSurfaceBoundary, registerSurfaceBoundary, type SurfaceSessionActions } from "./plugin-surface-targets";
 
 /** A re-entered (even hide-retained) view always receives a fresh target. */
 export function usePageSurfaceBoundary({ active, viewKey, bodyRef }: {
@@ -93,4 +93,40 @@ export function SurfaceRegion({ target, children }: { target: PluginSurfaceTarge
 		{children}
 		<div data-session-surface-mounts="" style={{ display: "contents" }} />
 	</div>;
+}
+
+/** Non-covering sibling mount slot for resizable plugin side panels beside a session conversation. */
+export function SidePanelHost({ target }: { target: PluginSurfaceTarget | undefined }) {
+	const [host, setHost] = useState<HTMLDivElement | null>(null);
+	useLayoutEffect(() => {
+		const boundary = findSurfaceBoundary(target);
+		if (!boundary || !host) return;
+		boundary.sidePanelHost = host;
+		return () => {
+			if (boundary.sidePanelHost === host) boundary.sidePanelHost = null;
+		};
+	}, [target, host]);
+	return <div ref={setHost} data-session-side-panel-host="" style={{ display: "contents" }} />;
+}
+
+/** Bind optional native session companion actions (composer citation insertion,
+ *  side-question popover) to a live surface target for PluginUi callers. */
+export function useSurfaceSessionActions(
+	target: PluginSurfaceTarget | undefined,
+	actions: SurfaceSessionActions,
+): void {
+	const latestRef = useRef(actions);
+	latestRef.current = actions;
+	useLayoutEffect(() => {
+		const boundary = findSurfaceBoundary(target);
+		if (!boundary) return;
+		const bridge: SurfaceSessionActions = {
+			insertCitation: (citation) => latestRef.current.insertCitation?.(citation) ?? false,
+			openSideQuestion: (input) => latestRef.current.openSideQuestion?.(input) ?? false,
+		};
+		boundary.sessionActions = bridge;
+		return () => {
+			if (boundary.sessionActions === bridge) boundary.sessionActions = undefined;
+		};
+	}, [target]);
 }
