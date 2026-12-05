@@ -3,7 +3,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
-import { ENGINE_START_TIMEOUT_MS, useDictation, type Dictation } from "../components/dictation.tsx";
+import { ENGINE_FINISH_TIMEOUT_MS, ENGINE_START_TIMEOUT_MS, useDictation, type Dictation } from "../components/dictation.tsx";
 import { useDictationPreference } from "../components/dictation-preference.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { PluginsContext } from "../components/plugins.tsx";
@@ -299,4 +299,69 @@ test("a finish() that throws still ends the run instead of wedging it in stoppin
 	// validator rejects it), so assert on whichever honest outcome we got:
 	assert.equal(run.dictation.phase, "idle");
 	if (run.dictation.error) assert.match(run.dictation.error, /usable session|did not start/);
+});
+
+/** A slow engine: its finish() legitimately outlives the 3s network net, the
+ *  way a local worker draining a backlog of audio does on the learner's CPU. */
+function slowEngine(delayMs: number) {
+	const state = { finishes: 0, transcript: undefined as ((text: string) => void) | undefined };
+	const engine: PluginDictationEngine = {
+		id: "local-test", label: "Slow local engine", languages: ["pl"],
+		open: async (options) => {
+			state.transcript = options.onTranscript;
+			return {
+				push() {},
+				async finish() {
+					state.finishes++;
+					await new Promise((resolve) => setTimeout(resolve, delayMs));
+					// The tail only exists once the drain completes: this is the
+					// text a 3s net would throw away.
+					options.onTranscript("ultima frase");
+				},
+				cancel() {},
+			};
+		},
+	};
+	return { state, engine };
+}
+
+test("a slow local finish() still delivers its tail instead of being cut off", async () => {
+	const f = slowEngine(3_600);
+	const run = await fixture(LOCAL, f.engine);
+	await act(async () => { run.dictation.toggle(); });
+	await settle();
+	assert.equal(run.dictation.phase, "recording");
+
+	const t = (await import("node:test")).mock.timers;
+	t.enable({ apis: ["setTimeout"] });
+	await act(async () => { run.dictation.stop(); });
+	// Past the old 3s network net, still inside the engine's own budget.
+	await act(async () => { t.tick(3_400); });
+	assert.equal(run.dictation.phase, "stopping", "the run must still be waiting on the drain");
+	assert.deepEqual(run.state.appends, [], "nothing is flushed yet");
+	t.tick(3_000);
+	await settle();
+	t.reset();
+
+	assert.equal(run.dictation.phase, "idle");
+	assert.deepEqual(run.state.appends, ["ultima frase"], "the drained tail reaches the input");
+});
+
+test("a finish() that never settles is still cut off on the engine budget", async () => {
+	const engine: PluginDictationEngine = {
+		id: "local-test", label: "Wedged engine", languages: ["pl"],
+		open: async () => ({ push() {}, finish: () => new Promise<void>(() => {}), cancel() {} }),
+	};
+	const run = await fixture(LOCAL, engine);
+	await act(async () => { run.dictation.toggle(); });
+	await settle();
+
+	const t = (await import("node:test")).mock.timers;
+	t.enable({ apis: ["setTimeout"] });
+	await act(async () => { run.dictation.stop(); });
+	t.tick(ENGINE_FINISH_TIMEOUT_MS);
+	await settle();
+	t.reset();
+
+	assert.equal(run.dictation.phase, "idle", "a wedged finish must not leave the user stuck in stopping");
 });

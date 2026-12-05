@@ -109,6 +109,13 @@ export const METER_CELLS = 48;
  *  enough that a hung engine is not mistaken for listening. */
 export const ENGINE_START_TIMEOUT_MS = 20_000;
 
+/** How long a plugin engine's finish() may take before the run gives up on the
+ *  tail. An engine recognises on the learner's own CPU, so its finish() drains
+ *  whatever audio is still queued — a backlog that grows with how long they
+ *  spoke. The 3s net below is tuned for Deepgram's network flush and would cut
+ *  a real local flush short, discarding the tail with no error shown. */
+export const ENGINE_FINISH_TIMEOUT_MS = 60_000;
+
 /** The three methods the transport calls on a session. A plugin is JavaScript
  *  loaded at runtime: the declared type is not evidence, and a missing method
  *  would otherwise throw per frame while the UI reports "recording". */
@@ -856,14 +863,18 @@ export function useDictation({ append, destination = "primary", disabled = false
 
 		const session = sessionRef.current;
 		if (session) {
-			// A local engine flushes its tail across its own finish() call; the
-			// safety net still ends the run if it never settles.
+			// A local engine flushes its tail across its own finish() call: it
+			// drains every frame still queued in its own worker, which on the
+			// learner's CPU can legitimately take longer than the network net
+			// below. Cutting it at 3s would discard the tail silently — the
+			// symptom is an empty input and no error. The run stays
+			// interruptible through cancel() (Esc), which aborts the session.
 			// Arm the net BEFORE calling into plugin code: a finish that throws
 			// synchronously would otherwise escape with the run wedged in
 			// "stopping", the Stop button disabled and every pending waiter hung.
 			safetyRef.current = setTimeout(() => {
 				if (gen === genRef.current) cleanup();
-			}, 3000);
+			}, ENGINE_FINISH_TIMEOUT_MS);
 			let flushing: Promise<void>;
 			try {
 				flushing = Promise.resolve(session.finish());
