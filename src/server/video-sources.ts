@@ -63,6 +63,15 @@ function capEvenly(parts: { name: string; body: string }[]): { name: string; bod
 	return parts.map((p) => (p.body.length > per ? { name: p.name, body: `${p.body.slice(0, per - marker.length)}${marker}` } : p));
 }
 
+const PAGE = /^--- Page \d+ ---$/m;
+const pageLines = (page: string) => page.split("\n").slice(1).map((l) => l.trim()).filter(Boolean);
+// A page with no text (a full-page figure) is never inside another: its marker is all that points at it.
+const linesWithin = (a: string[], b: string[]) => { if (!a.length) return false; let j = 0; for (const l of b) if (l === a[j]) j++; return j === a.length; };
+/** Slides that build up bullet by bullet export one page per step: a page whose lines all recur, in order, on the next page adds nothing. */
+function dropBuildPages(text: string): string {
+	const pages = text.split(/^(?=--- Page \d+ ---$)/m);
+	return pages.filter((p, i) => i + 1 === pages.length || !PAGE.test(p) || !linesWithin(pageLines(p), pageLines(pages[i + 1]!))).join("");
+}
 
 export async function gatherSources(r: VideoRecord): Promise<GatheredSources> {
 	let graph: GraphPart | null = null;
@@ -90,7 +99,7 @@ export async function gatherSources(r: VideoRecord): Promise<GatheredSources> {
 			const file = videoFilePath(s.file, r.id);
 			if (!file) continue;
 			if (s.file.kind === "text") text.push({ name: s.file.name, body: fs.readFileSync(file, "utf8") });
-			else if (s.file.kind === "pdf") text.push({ name: s.file.name, body: await pdfExtract(file, "all") });
+			else if (s.file.kind === "pdf") text.push({ name: s.file.name, body: dropBuildPages(await pdfExtract(file, "all")) });
 			else {
 				const out = path.join(assetDir, s.file.id);
 				text.push({ name: s.file.name, body: await extractPptx(file, out) });

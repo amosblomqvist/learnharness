@@ -6,7 +6,7 @@ import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
 import { promptFor } from "./prompt-files.ts";
 import {
-	APPROACH_IDS, LEGEND_COLORS, SCENE_PARTS, SHORT_MAX_WORDS, VIDEO_APPROACHES, allocationText, slugify, validateScript,
+	APPROACH_IDS, LEGEND_COLORS, SCENE_PARTS, SHORT_MAX_WORDS, VIDEO_APPROACHES, allocationText, scriptWords, segmentWords, slugify, validateScript,
 	type EarlierVideo, type GatheredSources, type LegendColor, type ScenePart, type VideoApproach, type VideoKind, type VideoScript, type VideoSegment, type VideoSettings,
 } from "../../core/videos.ts";
 
@@ -53,6 +53,12 @@ export function earlierText(earlier: readonly EarlierVideo[]): string {
 	].join("\n");
 }
 
+/** As submit_script counts them: a model can't count its own words reliably. */
+function wordCounts(script: Pick<VideoScript, "scenes">): string {
+	const segments = script.scenes.flatMap((sc) => sc.segments.map((sg) => `${sg.key} ${segmentWords(sg.text)} (at most ${Math.max(...sg.text.split(/\{[^{}]*\}/).map(segmentWords))} between cues)`));
+	return `Word counts: ${segments.join(", ")}; ${scriptWords(script)} in all.`;
+}
+
 export function writerPrompt(i: WriterInput): string {
 	const s = i.settings;
 	const parts: string[] = [];
@@ -69,8 +75,12 @@ export function writerPrompt(i: WriterInput): string {
 	if (i.sources.assets.length) parts.push(`Slide pictures and renders from the sources are in: ${i.sources.assets.join(", ")} (the animation can show them, attributed).`);
 	if (i.earlier?.length && !i.previous) parts.push(earlierText(i.earlier));
 	if (i.previous) {
-		const kept = i.previous.scenes.flatMap((sc) => sc.segments.filter((sg) => sg.edited).map((sg) => sg.key));
-		parts.push(`THE CURRENT SCRIPT (revise it; keep scene names and segment keys where the content stays${i.previous.approach ? ", and keep its approach unless the changes asked for need another" : ""}):\n${JSON.stringify({ title: i.previous.title, ...(i.previous.approach ? { approach: i.previous.approach } : {}), ...(i.previous.legend ? { legend: i.previous.legend } : {}), scenes: i.previous.scenes }, null, 1)}`);
+		const p = i.previous;
+		const kept = p.scenes.flatMap((sc) => sc.segments.filter((sg) => sg.edited).map((sg) => sg.key));
+		const pronunciations = p.pronunciations?.map((x) => ({ word: x.word, sounds_like: x.sayLike }));
+		parts.push(`THE CURRENT SCRIPT (revise it; keep scene names and segment keys where the content stays${p.approach ? ", and keep its approach unless the changes asked for need another" : ""}):\n${JSON.stringify({ title: p.title, ...(p.approach ? { approach: p.approach } : {}), ...(p.legend ? { legend: p.legend } : {}), scenes: p.scenes, check: p.check, claims: p.claims, ...(pronunciations?.length ? { pronunciations } : {}) })}`);
+		// Without its check, a rewrite reruns the Python only to get the same output back.
+		parts.push(`${wordCounts(p)} Its check is the Python output its numbers came from: submit it as it is while those numbers stay, and run run_python for any new or changed number.`);
 		if (kept.length) parts.push(`The learner edited these segments; keep them word for word: ${kept.join(", ")}.`);
 	}
 	if (i.feedback) parts.push(`THE LEARNER ASKS FOR THESE CHANGES\n${i.feedback}`);
@@ -171,7 +181,12 @@ export async function writeScript(o: WriterInput & {
 		toolDescription: "Submit the whole script: title, colour legend, scenes with their visual and segments (narration and beats), the Python check and the claims covered.",
 		parameters: schema,
 		fill: (r: Raw) => r,
-		validate: (r) => validateScript(toScript(r, o.previous), o.settings, known),
+		// All the counts at once, so one resubmit can fix every segment rather than one per bounce.
+		validate: (r) => {
+			const script = toScript(r, o.previous);
+			const problem = validateScript(script, o.settings, known);
+			return problem && `${problem}\n${wordCounts(script)}`;
+		},
 		systemPrompt: writerSystem(o.settings.kind),
 		prompt: writerPrompt(o),
 		engine: o.engine,

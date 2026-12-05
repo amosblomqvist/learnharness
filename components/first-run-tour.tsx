@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { driver, type DriveStep } from "driver.js";
+import type { DriveStep } from "driver.js";
 import { bindingForAction, formatBinding } from "@/src/core";
 
 // Finishing, skipping or Esc all count as seen.
@@ -53,7 +53,9 @@ export function tourSteps(doc: Document = document): DriveStep[] {
 	return steps.map((s) => (s.element ? s : { popover: s.popover }));
 }
 
-export function startTour(onDone?: () => void) {
+// Loaded on demand: only a first run or a replay shows the tour.
+export async function startTour(onDone?: () => void) {
+	const { driver } = await import("driver.js");
 	const tour = driver({
 		steps: tourSteps(),
 		showProgress: true,
@@ -87,8 +89,9 @@ export function FirstRunTour({ ready }: { ready: boolean }) {
 			if (cancelled || started.current) return;
 			started.current = true;
 			// Let home settle (fonts, the graph preview) so the highlights land.
+			import("driver.js").catch(() => {});
 			timer = window.setTimeout(() => {
-				startTour(() => { void fetch("/api/onboarding", { method: "PUT" }).catch(() => {}); });
+				void startTour(() => { void fetch("/api/onboarding", { method: "PUT" }).catch(() => {}); });
 			}, 500);
 		};
 		if (replay) {

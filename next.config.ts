@@ -4,7 +4,9 @@ import { MAX_IMPORT_BODY_BYTES } from "./lib/notes-import-limits.ts";
 const nextConfig: NextConfig = {
 	// The proxy limit is a buffer, not the real gate: the import route bounds its
 	// own reads. Without turbopackGc the Turbopack cache in .next only grows.
-	experimental: { proxyClientMaxBodySize: MAX_IMPORT_BODY_BYTES, turbopackGc: true },
+	// Preloading every route at start holds up the desktop window's first page by
+	// ~0.5 s and loads routes a session may never use; each route loads on first use instead.
+	experimental: { proxyClientMaxBodySize: MAX_IMPORT_BODY_BYTES, turbopackGc: true, preloadEntriesOnStart: false },
 	// The Electron shell spawns .next/standalone/server.js; scripts/build-server.mjs
 	// copies public/ and .next/static, which standalone output leaves out.
 	output: "standalone",

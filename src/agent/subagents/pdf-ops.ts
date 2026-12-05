@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
 
 // Text tools read pdf-markdown's Markdown, not raw pdfjs text items, so words and lines survive
@@ -36,6 +37,38 @@ export function standardFontsDir(): string {
 
 async function openDocument(filePath: string) {
 	return openPdfBytes(new Uint8Array(await fs.readFile(filePath)));
+}
+
+// The reader agents probe, triage, search and extract the same file over and over, and each pass over
+// a long PDF takes seconds. Pages convert page-locally, so a cached page equals a fresh conversion.
+type CachedPdf = { numPages: number; pages: Map<number, PdfPage>; info?: Omit<PdfInfo, "path"> };
+const pdfCache = new Map<string, CachedPdf>();
+const PDF_CACHE_FILES = 4;
+
+// The entry for this version of the file, opening it only when it isn't cached. Most recent last.
+async function cachedPdf(filePath: string): Promise<{ entry: CachedPdf; doc: () => Promise<PDFDocumentProxy>; close: () => Promise<void> }> {
+	const stat = await fs.stat(filePath);
+	const key = `${path.resolve(filePath)}\n${stat.size}\n${stat.mtimeMs}`;
+	let opened: Awaited<ReturnType<typeof openDocument>> | undefined;
+	const doc = async () => (opened ??= await openDocument(filePath)).doc;
+	let entry = pdfCache.get(key);
+	if (!entry) entry = { numPages: (await doc()).numPages, pages: new Map() };
+	pdfCache.delete(key);
+	pdfCache.set(key, entry);
+	for (const old of pdfCache.keys()) if (pdfCache.size > PDF_CACHE_FILES) pdfCache.delete(old);
+	return { entry, doc, close: async () => { await opened?.task.destroy(); } };
+}
+
+async function markdownPages(filePath: string, pageSpec: string): Promise<PdfPage[]> {
+	const { entry, doc, close } = await cachedPdf(filePath);
+	try {
+		const numbers = parsePageSpec(pageSpec, entry.numPages);
+		const missing = numbers.filter((n) => !entry.pages.has(n));
+		if (missing.length) for (const page of await documentToMarkdown(await doc(), missing)) entry.pages.set(page.number, page);
+		return numbers.map((n) => entry.pages.get(n)!);
+	} finally {
+		await close();
+	}
 }
 
 type PdfLoadingTask = Pick<import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask, "promise" | "destroy">;
@@ -110,13 +143,21 @@ function mathDensity(text: string): number {
 /** Resolves only for parseable PDFs, without walking pages; garbage files throw pdfjs's precise
  *  error. */
 export async function pdfProbe(filePath: string): Promise<void> {
-	const { task } = await openDocument(filePath);
-	await task.destroy();
+	await (await cachedPdf(filePath)).close();
 }
 
 export async function pdfInfo(filePath: string): Promise<PdfInfo> {
+	const { entry, doc, close } = await cachedPdf(filePath);
+	try {
+		entry.info ??= await scanInfo(await doc());
+		return { path: filePath, ...entry.info };
+	} finally {
+		await close();
+	}
+}
+
+async function scanInfo(doc: PDFDocumentProxy): Promise<Omit<PdfInfo, "path">> {
 	const pdfjs = await loadPdfjs(); // OPS constant for the operator-list scan
-	const { doc } = await openDocument(filePath);
 	const pages: PdfPageInfo[] = [];
 	let totalText = 0;
 	for (let i = 1; i <= doc.numPages; i++) {
@@ -137,7 +178,6 @@ export async function pdfInfo(filePath: string): Promise<PdfInfo> {
 		});
 	}
 	return {
-		path: filePath,
 		page_count: doc.numPages,
 		mean_text_length: Math.round(totalText / Math.max(doc.numPages, 1)),
 		pages,
@@ -212,10 +252,8 @@ function pageMarkdown(page: PdfPage): string {
 
 /** pdf_extract: Markdown of the requested pages, `--- Page N ---` headed. */
 export async function pdfExtract(filePath: string, pageSpec: string): Promise<string> {
-	const { doc } = await openDocument(filePath);
-	const pages = parsePageSpec(pageSpec, doc.numPages);
-	if (pages.length === 0) return "No pages selected — page spec matched nothing.";
-	const converted = await documentToMarkdown(doc, pages);
+	const converted = await markdownPages(filePath, pageSpec);
+	if (converted.length === 0) return "No pages selected — page spec matched nothing.";
 	return converted.map((page) => `--- Page ${page.number} ---\n${pageMarkdown(page)}`).join("\n");
 }
 
@@ -233,7 +271,6 @@ export async function pdfSearch(
 	opts?: { contextLines?: number; literal?: boolean },
 ): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }> {
 	const contextLines = opts?.contextLines ?? 3;
-	const { doc } = await openDocument(filePath);
 	let pattern: RegExp;
 	if (opts?.literal) {
 		pattern = new RegExp(escapeRegex(query), "i");
@@ -246,7 +283,7 @@ export async function pdfSearch(
 	}
 	const hits: PdfSearchHit[] = [];
 	const pageTexts = new Map<number, string>();
-	for (const page of await documentToMarkdown(doc)) {
+	for (const page of await markdownPages(filePath, "all")) {
 		const i = page.number;
 		const text = pageMarkdown(page);
 		pageTexts.set(i, text);

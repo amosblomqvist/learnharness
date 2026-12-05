@@ -48,8 +48,9 @@ Your three tools:
 - edit_svg({ old_text, new_text }) — a surgical exact-match replacement in the current SVG:
   old_text must appear EXACTLY ONCE; it is replaced by new_text. Call write_svg first. For anything
   beyond a one-spot fix (new elements, restructured layout), write_svg the whole document again.
-- render_svg({}) — rasterize the current SVG to a PNG. The render arrives as an image in the
-  message right after the tool result.
+- render_svg({}) — rasterize the current SVG to a PNG again.
+Every reply that changes the SVG gets it rasterized: the render arrives as an image in the message
+right after the tool results.
 
 THE ONE RULE THAT MATTERS MOST: verify by looking. You are done only when you have LOOKED at the
 rendered PNG and confirmed it is true to the brief. Rendering success only proves the SVG parsed; it
@@ -61,8 +62,8 @@ says nothing about whether the geometry is right or the picture is readable. Whe
 - Would a learner instantly read the intended idea from this picture alone?
 
 Workflow: plan the coordinate space (viewBox + margins, nothing touching the edges) → write_svg →
-render_svg → LOOK critically → fix (edit_svg for one-spot fixes, write_svg otherwise) and re-render
-until correct and clean. Never finish without having looked at a render of your FINAL SVG.
+LOOK critically at its render → fix (edit_svg for one-spot fixes, write_svg otherwise) and look at the
+new render until correct and clean. Never finish without having looked at a render of your FINAL SVG.
 
 SVG requirements:
 - A complete <svg> with explicit width/height AND a matching viewBox.
@@ -145,7 +146,7 @@ export function createVisualTools(mode: { pdf?: boolean } = {}): Record<string, 
 		},
 		render_svg: {
 			name: "render_svg",
-			description: "Render the current SVG to a PNG and show it to you for inspection. No arguments.",
+			description: "Render the current SVG to a PNG again and show it to you for inspection (write_svg and edit_svg already show theirs). No arguments.",
 			parameters: Type.Object({}),
 		},
 	};
@@ -199,7 +200,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 						`The learner's image follows: ${learnerImage.width}×${learnerImage.height} px. Place it with <image href="${LEARNER_IMAGE_HREF}" … width="${learnerImage.width}" height="${learnerImage.height}"/>.`,
 					]
 				: []),
-		"Author the SVG, render it, look at it, iterate until correct, then finish with your notes.",
+		"Author the SVG, look at its render, iterate until correct, then finish with your notes.",
 	].join("\n");
 
 	let messages: Message[] = [{ role: "user", content: prompt, timestamp: Date.now() }];
@@ -228,6 +229,21 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	};
 	let currentSvg: string | null = null;
 	let renderedSvg: string | null = null;
+	// The render for the maker to look at, or the error text.
+	const look = async (svg: string): Promise<Extract<ProcessImageResult, { ok: true }> | string> => {
+		try {
+			const png = await render(svg);
+			const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
+			opts.abortSignal?.throwIfAborted();
+			if (!image.ok) throw new Error(image.message);
+			opts.onActivity?.("render_svg: inspecting render");
+			return image;
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			opts.onActivity?.("render_svg: render error");
+			return `RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`;
+		}
+	};
 	let finalText = "";
 	let captureError: unknown;
 	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal);
@@ -288,6 +304,8 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 
 			const toolResults: ToolResultMessage[] = [];
 			let renderImage: Extract<ProcessImageResult, { ok: true }> | null = null;
+			// The result of the reply's last write_svg/edit_svg, which carries the automatic render's outcome.
+			let lastChange: number | null = null;
 			let cropImage: {
 				image: Extract<ProcessImageResult, { ok: true }>;
 				width: number;
@@ -309,7 +327,8 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					}
 					currentSvg = svg;
 					opts.onActivity?.(`write_svg: ${(svg.length / 1024).toFixed(1)} KB`);
-					toolResults.push(toolText(call.id, call.name, `Saved (${svg.length} bytes). Call render_svg to look at it.`));
+					lastChange = toolResults.length;
+					toolResults.push(toolText(call.id, call.name, `Saved (${svg.length} bytes).`));
 				} else if (call.name === "edit_svg") {
 					const edit = call.arguments as { old_text?: unknown; new_text?: unknown };
 					if (!currentSvg) {
@@ -345,26 +364,16 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					}
 					currentSvg = edited;
 					opts.onActivity?.("edit_svg: applied");
-					toolResults.push(toolText(call.id, call.name, "OK — replaced 1 occurrence. Call render_svg to look at the edited SVG."));
+					lastChange = toolResults.length;
+					toolResults.push(toolText(call.id, call.name, "OK — replaced 1 occurrence."));
 				} else if (call.name === "render_svg") {
 					if (!currentSvg) {
 						toolResults.push(toolText(call.id, call.name, "ERROR: nothing to render — call write_svg first."));
 						continue;
 					}
-					try {
-						const png = await render(currentSvg);
-						const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
-						opts.abortSignal?.throwIfAborted();
-						if (!image.ok) throw new Error(image.message);
-						renderImage = image;
-						renderedSvg = currentSvg;
-						opts.onActivity?.("render_svg: inspecting render");
-						toolResults.push(toolText(call.id, call.name, "Rendered — the PNG follows in the next message. Look at it."));
-					} catch (err) {
-						const msg = err instanceof Error ? err.message : String(err);
-						opts.onActivity?.("render_svg: render error");
-						toolResults.push(toolText(call.id, call.name, `RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`));
-					}
+					const shown = await look(currentSvg);
+					if (typeof shown !== "string") [renderImage, renderedSvg] = [shown, currentSvg];
+					toolResults.push(toolText(call.id, call.name, typeof shown === "string" ? shown : "Rendered — the PNG follows in the next message. Look at it."));
 				} else if (call.name === "crop_page" && pdf) {
 					const box = call.arguments as Record<string, unknown>;
 					const [x, y, width, height] = [box.x, box.y, box.width, box.height];
@@ -384,6 +393,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 						currentSvg = null;
 						renderedSvg = null;
 						renderImage = null; // a render from earlier in this batch shows a discarded SVG
+						lastChange = null;
 						if (cropImage) {
 							const { width, height, resultIndex, discardedSvg } = cropImage;
 							const prior = toolResults[resultIndex]!;
@@ -413,6 +423,14 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					const known = pdf ? "write_svg, edit_svg, render_svg, or crop_page" : "write_svg, edit_svg, or render_svg";
 					toolResults.push(toolText(call.id, call.name, `ERROR: unknown tool "${call.name}". Use ${known}.`));
 				}
+			}
+			// Rendering every change saves the model a turn whose only content would be calling render_svg.
+			if (lastChange !== null && currentSvg && renderedSvg !== currentSvg) {
+				const prior = toolResults[lastChange]!;
+				const shown = await look(currentSvg);
+				if (typeof shown !== "string") [renderImage, renderedSvg] = [shown, currentSvg];
+				const note = typeof shown === "string" ? shown : "Its render follows in the next message. Look at it.";
+				toolResults[lastChange] = toolText(prior.toolCallId, prior.toolName, `${(prior.content[0] as { text: string }).text} ${note}`);
 			}
 			// The images must follow the tool results.
 			for (const result of toolResults) capture?.toolResult(result);

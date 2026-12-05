@@ -2,10 +2,20 @@ import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionC
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
-	if (new URL(req.url).searchParams.get("view") === "stats") {
+	const view = new URL(req.url).searchParams.get("view");
+	if (view === "stats") {
 		const chat = getChat(id);
 		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) })
 			: Response.json({ error: "Not found" }, { status: 404 });
+	}
+	// Narrow views spare callers that need one field the whole transcript.
+	if (view === "settings") {
+		const chat = getChat(id);
+		return chat ? Response.json({ settings: chat.settings }) : Response.json({ error: "Not found" }, { status: 404 });
+	}
+	if (view === "coverage") {
+		const coverage = sessionCoverage(id);
+		return coverage ? Response.json({ coverage }) : Response.json({ error: "Not found" }, { status: 404 });
 	}
 	const chat = getChat(id);
 	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });

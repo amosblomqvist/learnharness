@@ -2,8 +2,9 @@
 // client render pass `chartMeasure`, an estimate that breaks only at spaces, so hydration matches.
 // Words never split: a word wider than the line cap widens its box.
 
-// dagre-d3-es is the fork mermaid ships, so plans are placed like mermaid graphs.
-import { graphlib } from "dagre-d3-es";
+// dagre-d3-es is the fork mermaid ships, so plans are placed like mermaid graphs. Its index also loads the
+// d3-based renderer, so only graphlib is imported.
+import { Graph } from "dagre-d3-es/src/graphlib/index.js";
 import { layout as dagreLayout } from "dagre-d3-es/src/dagre/index.js";
 // curveBasis through dagre's waypoints is mermaid's default flowchart curve.
 import { curveBasis, line } from "d3-shape";
@@ -80,7 +81,7 @@ export function blockLayout(
 	if (nodes.length === 0) return { x, y, nodeH, nodeW, lines, lineH, fontSize: measure.fontSize, edgePts, originX: 0, originY: 0, width: 0, height: 0 };
 	const ids = new Set(nodes.map((n) => n.id));
 	const routed: Array<{ from: string; to: string }> = [];
-	const g = new graphlib.Graph({ compound: false, multigraph: true });
+	const g = new Graph({ compound: false, multigraph: true });
 	// Dagre keys plain objects by node id, so ids like "constructor" or "__proto__" crash layout or vanish.
 	// Namespace the ids dagre sees; everything else uses the record's own ids.
 	const graphId = (id: string) => `node:${id}`;

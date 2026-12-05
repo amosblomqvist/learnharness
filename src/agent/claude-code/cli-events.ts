@@ -1,6 +1,6 @@
 import type { Usage } from "@earendil-works/pi-ai";
 
-export type CliUsage = Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite">>;
+export type CliUsage = Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite1h">>;
 
 export type CliBlock = { type: "text" } | { type: "thinking" } | { type: "toolUse"; id: string; name: string };
 
@@ -25,6 +25,7 @@ type RawUsage = {
 	output_tokens?: number | null;
 	cache_read_input_tokens?: number | null;
 	cache_creation_input_tokens?: number | null;
+	cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null;
 };
 
 type RawContentBlock = { type: string; id?: string; name?: string };
@@ -65,6 +66,7 @@ function toUsage(raw: RawUsage): CliUsage {
 	if (typeof raw.output_tokens === "number") usage.output = raw.output_tokens;
 	if (typeof raw.cache_read_input_tokens === "number") usage.cacheRead = raw.cache_read_input_tokens;
 	if (typeof raw.cache_creation_input_tokens === "number") usage.cacheWrite = raw.cache_creation_input_tokens;
+	if (typeof raw.cache_creation?.ephemeral_1h_input_tokens === "number") usage.cacheWrite1h = raw.cache_creation.ephemeral_1h_input_tokens;
 
 	return usage;
 }
@@ -156,14 +158,8 @@ function getResultErrorText(line: RawCliLine): string {
 	return `claude CLI failed: ${line.subtype ?? "unknown error"}`;
 }
 
-export function parseCliLine(text: string): CliEvent | null {
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(text);
-	} catch {
-		return null;
-	}
-
+/** Takes the already parsed line, so each line is parsed once. */
+export function parseCliEvent(parsed: unknown): CliEvent | null {
 	if (typeof parsed !== "object" || parsed === null) return null;
 
 	const line = parsed as RawCliLine;

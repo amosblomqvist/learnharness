@@ -4,7 +4,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "../subagents/pi-run.ts";
-import { LEGEND_HEX, type LegendEntry, type VideoKind } from "../../core/videos.ts";
+import { LEGEND_HEX, inParallel, type LegendEntry, type VideoKind } from "../../core/videos.ts";
 
 // Advisory: findings go back to the scene coder and never block the video.
 
@@ -41,9 +41,13 @@ export function reviewerSystem(kind: VideoKind, legend?: readonly LegendEntry[])
 
 export async function reviewScreenshots(frames: readonly ReviewFrame[], o: { engine: PiEngine; kind: VideoKind; legend?: readonly LegendEntry[]; signal?: AbortSignal; onStep?: (u: Usage, model: string) => void }): Promise<string> {
 	if (frames.length === 0) return "No screenshots were captured.";
+	const batches: ReviewFrame[][] = [];
+	for (let i = 0; i < frames.length; i += REVIEW_BATCH) batches.push(frames.slice(i, i + REVIEW_BATCH));
+	const systemPrompt = reviewerSystem(o.kind, o.legend);
 	const findings: string[] = [];
-	for (let i = 0; i < frames.length; i += REVIEW_BATCH) {
-		const batch = frames.slice(i, i + REVIEW_BATCH).map((f) => (typeof f === "string" ? { png: f, note: "" } : f));
+	// The batches don't depend on each other, so they're read at once; findings keep frame order.
+	await inParallel(batches, batches.length, async (group, i) => {
+		const batch = group.map((f) => (typeof f === "string" ? { png: f, note: "" } : f));
 		const messages: AgentMessage[] = [{
 			role: "user",
 			content: batch.flatMap((f) => [
@@ -53,11 +57,12 @@ export async function reviewScreenshots(frames: readonly ReviewFrame[], o: { eng
 			timestamp: Date.now(),
 		}];
 		const r = await runSubagent([], {
-			engine: o.engine, systemPrompt: reviewerSystem(o.kind, o.legend), messages, abortSignal: o.signal, maxTurns: 1,
+			engine: o.engine, systemPrompt, messages, abortSignal: o.signal, maxTurns: 1,
 			onAssistantMessage: (m) => o.onStep?.(m.usage, `${m.provider}:${m.model}`),
 		});
 		const text = r.text.trim();
-		if (text && text !== "No problems.") findings.push(text);
-	}
-	return findings.length ? findings.join("\n") : "No problems.";
+		if (text && text !== "No problems.") findings[i] = text;
+	});
+	const found = findings.filter(Boolean);
+	return found.length ? found.join("\n") : "No problems.";
 }
