@@ -8,8 +8,9 @@ Same interface and durations.json schema as tts_kokoro; the app runs it with the
 Each sentence (split as Kokoro splits) is generated with a fixed seed per sentence, then read back with
 Whisper. Its word timestamps time the script's words (Kokoro's cue helpers turn them into cue times).
 A take whose words match the script below 0.8 is generated again with the next seed, up to 3 tries;
-then the closest take is kept. Gaps between sentences and segments, and the lead kept before each
-sentence's first word, are Kokoro's for the same `short` flag.
+then the closest take is kept. Each take keeps Kokoro's lead before its first word and tail after its
+speech, and the gaps (GAP_MS) make pauses near Kokoro's own. Each take is set to one loudness and its
+background (ZONOS3 gives every take its own room sound) is brought down to one quiet level (background.py).
 
 Self-check, no model needed:  python -I tts_zonos.py --self-test
 """
@@ -28,17 +29,23 @@ import numpy as np
 
 if not __package__:  # run as a file (the self-test): import video_utils from the folder above
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from video_utils.background import even_background
 from video_utils.loudness import normalize
-from video_utils.tts_kokoro import GAP_MS, LEAD_MS, PAUSE_CUE, PAUSE_MS, SCENE_GAP_MS, _cue_time, _extract_cues, _split_at_pauses, _word_char_starts, planned_silence
+from video_utils.tts_kokoro import LEAD_MS, PAUSE_CUE, PAUSE_MS, SCENE_GAP_MS, TAIL_MS, _cue_time, _extract_cues, _split_at_pauses, _word_char_starts, planned_silence
 
 SR = 44100            # zonos3.generation.SAMPLE_RATE
 MATCH = 0.8           # a take this close to the script (difflib ratio over normalized words) is kept
 TRIES = 3
-SHORT_GAP_MS, SHORT_SCENE_GAP_MS = 250, 400   # Kokoro's short pacing (tts.py)
+# Silence between sentences, on top of the TAIL_MS each take keeps after its speech and the LEAD_MS before it:
+# a pause of about 0.3 s in a short and 0.4 s in a full video, near Kokoro's own pauses inside a run. ZONOS3
+# pauses 0.3-1.2 s between sentences when it speaks several at once, so it speaks one at a time.
+GAP_MS, SHORT_GAP_MS = 200, 100
+SHORT_SCENE_GAP_MS = 400   # between segments, as Kokoro's short pacing (tts.py)
 LOUDNESS = -18.0      # ZONOS3's loudness condition (LUFS): takes come out far closer in level (12 LU -> ~3 apart)
-# speaking_rate -> words a minute of speech, measured on a cloned voice: 8 -> 113, 10 -> 138,
-# 12 -> 162 (unset: ~200). A straight line; pace.py stretches what a voice still misses by over 8 %.
-RATE_SLOPE, RATE_AT_0 = 12.25, 15.0
+# speaking_rate -> words a minute of speech (each take from its lead to the end of its speech), measured on a
+# cloned voice: 8 -> 127, 10 -> 154, 12 -> 172, 14 -> 200. A straight line; pace.py stretches what a voice
+# still misses by over 8 %.
+RATE_SLOPE, RATE_AT_0 = 11.85, 32.9
 RATE_RANGE = (6.0, 16.0)
 
 
@@ -115,9 +122,10 @@ def _script_words(sentence: str) -> list[str]:
 
 
 def _respell(text: str, respell: dict) -> str:
-    """`text` with each respelled word swapped for its respelling ("Euler" -> "Oiler"), as the voice should say it."""
+    """`text` with each respelled word swapped for its respelling ("Euler" -> "oy ler"), as the voice should say it.
+    In lowercase: ZONOS3 reads a capitalized syllable ("HEL sin kee") as letters or garbles it."""
     for w in sorted(respell, key=len, reverse=True):
-        text = re.sub(r"(?<!\w)" + re.escape(w) + r"(?!\w)", lambda m, w=w: respell[w], text)
+        text = re.sub(r"(?<!\w)" + re.escape(w) + r"(?!\w)", lambda m, w=w: respell[w].lower(), text)
     return text
 
 
@@ -188,12 +196,23 @@ def _onset(pcm: np.ndarray) -> float:
     return float(np.argmax(loud >= peak * 0.01)) / SR if peak > 0 else 0.0
 
 
+def _speech_end(pcm: np.ndarray) -> float:
+    """Seconds to the end of the take's last 10 ms that comes within 40 dB of its loudest."""
+    n = int(SR * 0.01)
+    frames = pcm[: len(pcm) // n * n].reshape(-1, n)
+    if not len(frames):
+        return len(pcm) / SR
+    level = 20 * np.log10(np.sqrt((frames ** 2).mean(1)) + 1e-9)
+    loud = np.nonzero(level >= level.max() - 40)[0]
+    return (int(loud[-1]) + 1) * n / SR
+
+
 def _silence(ms: int) -> np.ndarray:
     return np.zeros(int(SR * ms / 1000), dtype=np.float32)
 
 
 def _sentence(text: str, tmp_wav: Path, synth, hear, respell: dict) -> tuple[np.ndarray, list[dict]]:
-    """The first take that matches the script, else the closest of TRIES; lead trimmed as Kokoro's.
+    """The first take that matches the script, else the closest of TRIES; lead and tail trimmed as Kokoro's.
     Respelled words are generated and matched respelled, and timed under the script's spelling."""
     words = _script_words(text)
     said = [_respell(w, respell) for w in words]
@@ -214,10 +233,15 @@ def _sentence(text: str, tmp_wav: Path, synth, hear, respell: dict) -> tuple[np.
     # ZONOS3 starts a take with about half a second of silence, which Whisper often gives to the first
     # word (it says 0.0), so the cut goes by the audio itself.
     cut = max(0.0, _onset(pcm) - LEAD_MS / 1000.0)
-    pcm = normalize(pcm[int(cut * SR):], SR)  # every take at one level
+    pcm = even_background(normalize(pcm[int(cut * SR):], SR), SR)  # every take at one level, over one quiet background
+    # A take runs on for up to a second after its speech; keep TAIL_MS of it, so the pauses are ours.
+    end = min(len(pcm), int((_speech_end(pcm) + TAIL_MS / 1000.0) * SR))
+    fade = min(end, int(SR * 0.02))
+    pcm = pcm[:end].copy()
+    pcm[end - fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
     for w in timed:
-        w["start"] = round(max(0.0, w["start"] - cut), 3)
-        w["end"] = round(max(0.0, w["end"] - cut), 3)
+        w["start"] = round(min(end / SR, max(0.0, w["start"] - cut)), 3)
+        w["end"] = round(min(end / SR, max(0.0, w["end"] - cut)), 3)
     return pcm, timed
 
 
@@ -294,6 +318,7 @@ def speaking_rate(scenes: dict, gap_ms: int, segment_gap_ms: int) -> float:
     segs = [t for sc in scenes.values() for t in sc["segments"].values()]
     words = sum(spoken_words(_extract_cues(t)[0]) for t in segs)
     silence = sum(planned_silence(t, gap_ms, per_sentence=True) for t in segs)
+    silence += sum(len(_split_at_pauses(*_extract_cues(t))[0]) for t in segs) * TAIL_MS / 1000.0
     silence += sum(max(0, len(sc["segments"]) - 1) for sc in scenes.values()) * segment_gap_ms / 1000.0
     speech = words * 60.0 / WPM - silence
     if words <= 0 or speech <= 0:
@@ -340,12 +365,17 @@ def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir
     return all_timing
 
 
+def _tone(seconds: float) -> np.ndarray:
+    """A stand-in take for the self-test: a steady tone, which loudness and the background cleaning keep."""
+    return (0.3 * np.sin(2 * np.pi * 220 * np.arange(int(SR * seconds)) / SR)).astype(np.float32)
+
+
 def _self_test() -> None:
     import tempfile
 
     # The first sentence uses a respelled word: generated respelled, matched and timed as the script's word.
     scenes = {"Scene1_A": {"segments": {"s1_seg1": "{START} Euler, Euler and Euler again. The second {MID} one comes out garbled."}}}
-    first, second = "Oiler, Oiler and Oiler again.", "The second one comes out garbled."
+    first, second = "oiler, oiler and oiler again.", "The second one comes out garbled."
 
     def run(garble):
         """garble(attempt) -> how many of the second sentence's words Whisper mishears on that take."""
@@ -356,7 +386,7 @@ def _self_test() -> None:
             def synth(text, seed):
                 attempt = sum(1 for t, _ in takes if t == text)
                 takes.append((text, seed))
-                return np.full(int(SR * (1.0 + 0.1 * attempt)), 0.5, dtype=np.float32)  # each take's length tells it apart
+                return _tone(1.0 + 0.1 * attempt)  # each take's length tells it apart
 
             def hear(wav_path):
                 text, _ = takes[-1]
@@ -395,7 +425,7 @@ def _self_test() -> None:
 
     def synth(text, seed):
         said.append(text)
-        return np.full(SR, 0.5, dtype=np.float32)
+        return _tone(1.0)
 
     def hear(wav_path):
         return [{"word": w, "start": 0.2 * i, "end": 0.2 * i + 0.15} for i, w in enumerate(said[-1].rstrip(".?").split())]
@@ -408,11 +438,18 @@ def _self_test() -> None:
     assert seg["cues"]["NEXT"] >= b["start"], seg
     assert abs(seg["duration"] - len(audio) / SR) < 1e-3, seg
 
-    # The speaking rate asked of the model: 30 words in two sentences (one 0.35 s gap) should take 12 s, so
-    # 11.65 s of speech, 154.5 words a minute of speech -> (154.5 - 15) / 12.25 on the measured line.
+    # The speaking rate asked of the model: 30 words in two sentences (one 0.2 s gap, two 0.15 s tails) should
+    # take 12 s, so 11.5 s of speech, 156.5 words a minute of speech -> (156.5 - 32.9) / 11.85 on the measured line.
     words = " ".join(["word"] * 14) + ". " + " ".join(["word"] * 16) + "."
     rate = speaking_rate({"S": {"segments": {"s1_seg1": words}}}, GAP_MS, SCENE_GAP_MS)
-    assert rate == round((30 / 11.65 * 60 - RATE_AT_0) / RATE_SLOPE, 1), rate
+    assert rate == round((30 / 11.5 * 60 - RATE_AT_0) / RATE_SLOPE, 1), rate
+
+    # A take that runs on after its speech keeps only TAIL_MS of it.
+    take = np.concatenate([_tone(1.0), np.zeros(SR, dtype=np.float32)])
+    with tempfile.TemporaryDirectory() as d:
+        pcm, _ = _sentence("One two three.", Path(d) / "t.wav", lambda text, seed: take,
+                           lambda p: [{"word": w, "start": 0.3 * i, "end": 0.3 * i + 0.2} for i, w in enumerate(["One", "two", "three"])], {})
+    assert abs(len(pcm) / SR - (1.0 + TAIL_MS / 1000)) < 0.02, len(pcm) / SR
     print("tts_zonos self-test: ok")
 
 

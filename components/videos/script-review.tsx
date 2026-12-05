@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatClock, scriptWords, segmentWords, wordTarget, type VideoRecord, type VideoScene } from "@/src/core";
+import { VIDEO_APPROACHES, formatClock, isApproach, scriptWords, segmentWords, wordTarget, type VideoRecord, type VideoScene } from "@/src/core";
 import { reviewLength, segmentTags } from "./video-view-model";
 import { videoActions, type VideoResponse } from "./video-api";
 
@@ -34,6 +34,18 @@ export function ScriptReview({ video, onChange }: { video: VideoRecord; onChange
 		<div className="flex min-h-0 flex-1 flex-col">
 			<div className="flex min-h-0 flex-1">
 				<nav aria-label="Outline" className="w-[18rem] shrink-0 overflow-auto border-r border-border px-2.5 py-4">
+					{video.settings.sources.length === 0 && (
+						<div data-testid="script-no-sources" className="mb-3.5 border-b border-border px-2.5 pb-3.5">
+							<div className="mb-1 font-ui text-xs text-jlt-faint">Sources</div>
+							<p className="font-ui text-[13px] text-jlt-strong">None: taught from the concept alone. Check its facts before you render.</p>
+						</div>
+					)}
+					{isApproach(script.approach) && (
+						<div data-testid="script-approach" className="border-b border-border px-2.5 pb-3.5">
+							<div className="mb-1 font-ui text-xs text-jlt-faint">Approach</div>
+							<p className="font-ui text-[13px] text-jlt-strong">{VIDEO_APPROACHES[script.approach]}</p>
+						</div>
+					)}
 					{GROUPS.filter(([part]) => script.scenes.some((s) => s.part === part)).map(([part, name]) => (
 						<div key={part} data-testid="outline-group" className="mt-3.5 first:mt-0">
 							<div className="mx-2.5 mb-1.5 font-ui text-xs text-jlt-faint">{name}</div>

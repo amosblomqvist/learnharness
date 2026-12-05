@@ -49,6 +49,26 @@ def _pipeline(voice: str):
     return _PIPELINES[lang]
 
 
+def respelled_sounds(voice: str, respell: dict) -> dict:
+    """Kokoro's sounds for the writer's respellings ({"Nakamura": "nah kah MOO rah"}), each said as one word with
+    the stress on its capitalized syllable (or its first). Capitals are never read as letters ("HEL" isn't
+    "aitch ee el"). A word Kokoro's own dictionary knows keeps the dictionary's sound: the respelling is a guess."""
+    from misaki.en import TokenContext
+
+    g2p = _pipeline(voice).g2p
+    out = {}
+    for word, spelled in respell.items():
+        if g2p.lexicon.get_word(word, "NNP" if word[:1].isupper() else "NN", None, TokenContext())[0] is not None:
+            continue
+        syllables = re.findall(r"[A-Za-z']+", spelled)
+        if not syllables:
+            continue
+        sounds = [g2p(s.lower())[0].replace(" ", "") for s in syllables]
+        main = next((i for i, s in enumerate(syllables) if s.isupper()), 0)
+        out[word] = "".join(p.replace("ˌ", "ˈ") if i == main else p.replace("ˈ", "").replace("ˌ", "") for i, p in enumerate(sounds))
+    return out
+
+
 def _gen_one(text: str, voice: str, speed: float) -> tuple[np.ndarray, list[dict]]:
     """Synthesize one sentence. Returns (float audio @24kHz, [{"text", "start", "end"}, ...])."""
     chunks, words, offset = [], [], 0.0
