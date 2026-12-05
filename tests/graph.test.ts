@@ -879,6 +879,69 @@ describe("session deletion (deleteChatTraces + deleteChatSession, wave 6)", () =
 		assert.deepEqual(deleteChatTraces(graphStore, dA.id, "delete-nodes"), { ...stats, nodesRemoved: 0, chainsRemoved: 0, coverageRemoved: 0, checkpointsRemoved: 0 } satisfies ChatDeletionStats);
 	});
 
+	it("delete-nodes: preserves positions for chains that survive via another session's link line or shared provenance", () => {
+		const { dA, dB, xId, zId } = buildTwoSessionScenario();
+		const wId = "n_surviving_third_node";
+		graphStore.appendNode({
+			id: wId,
+			name: "Surviving third",
+			statement: "Surviving third statement",
+			aliases: [],
+			createdAt: "2026-09-23T00:01:30.000Z",
+			provenance: [{ chatId: dB.id, messageId: "" }],
+		});
+		const sharedChainId = "arg_shared_link_lines";
+		const mixedChainId = "arg_mixed_provenance";
+		const deadChainId = "arg_a_only_dead";
+		graphStore.appendChain({
+			id: sharedChainId,
+			premises: [xId, zId],
+			conclusion: wId,
+			createdAt: "2026-09-23T00:02:00.000Z",
+			provenance: [{ chatId: dA.id, messageId: "" }],
+		});
+		graphStore.appendChain({
+			id: sharedChainId,
+			premises: [xId, zId],
+			conclusion: wId,
+			createdAt: "2026-09-23T00:02:05.000Z",
+			provenance: [{ chatId: dB.id, messageId: "" }],
+		});
+		graphStore.appendChain({
+			id: mixedChainId,
+			premises: [xId, wId],
+			conclusion: zId,
+			createdAt: "2026-09-23T00:02:10.000Z",
+			provenance: [{ chatId: dA.id, messageId: "" }, { chatId: dB.id, messageId: "" }],
+		});
+		graphStore.appendChain({
+			id: deadChainId,
+			premises: [zId, wId],
+			conclusion: xId,
+			createdAt: "2026-09-23T00:02:15.000Z",
+			provenance: [{ chatId: dA.id, messageId: "" }],
+		});
+		graphStore.writePositions({
+			...graphStore.readPositions(),
+			[wId]: { x: 4, y: 4 },
+			[sharedChainId]: { x: 10, y: 20 },
+			[mixedChainId]: { x: 30, y: 40 },
+			[deadChainId]: { x: 50, y: 60 },
+		});
+
+		deleteChatTraces(graphStore, dA.id, "delete-nodes");
+
+		const liveIds = new Set(getGraph(graphStore).chains.map((c) => c.id));
+		assert.equal(liveIds.has(sharedChainId), true);
+		assert.equal(liveIds.has(mixedChainId), true);
+		assert.equal(liveIds.has(deadChainId), false);
+
+		const positions = graphStore.readPositions();
+		assert.deepEqual(positions[sharedChainId], { x: 10, y: 20 }, "surviving shared-id chain keeps its position");
+		assert.deepEqual(positions[mixedChainId], { x: 30, y: 40 }, "surviving mixed-provenance chain keeps its position");
+		assert.equal(positions[deadChainId], undefined, "dead chain position is pruned");
+	});
+
 	it("preserve-graph: only the extraction bookkeeping dies — the graph ledgers are byte-identical", () => {
 		const { dA, dB, xId, yId, zId } = buildTwoSessionScenario();
 		const before = {
