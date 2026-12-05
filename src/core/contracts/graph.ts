@@ -337,6 +337,8 @@ export interface Position {
  *  place. */
 export const TITLE_MAX_CHARS = 72;
 
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** Derive a short chat title from the learner's first message (pure).
  *  Smart truncation (owner, 2026-10-06): the cut snaps to a word boundary
  *  AT OR UNDER the cap — a title never ends mid-word. The one exception
@@ -358,7 +360,17 @@ export function titleFromPrompt(prompt: string): string {
 	}
 	// One long word: no boundary exists under the cap — split it (owner's
 	// special case). This also lands correctly when the first word exactly
-	// fills the cap: cutting at the cap IS the boundary.
-	if (cut < 0) cut = TITLE_MAX_CHARS;
+	// fills the cap: cutting at the cap IS the boundary. The split keeps
+	// whole characters (an emoji, a letter with its accents), never half a
+	// surrogate pair; a first character already over the cap leaves nothing,
+	// and "" lets the caller use its default title.
+	if (cut < 0) {
+		let head = "";
+		for (const { segment } of titleGraphemes.segment(oneLine)) {
+			if (head.length + segment.length > TITLE_MAX_CHARS) break;
+			head += segment;
+		}
+		return head ? `${head}…` : "";
+	}
 	return `${oneLine.slice(0, cut)}…`;
 }
