@@ -50,22 +50,29 @@ describe("chat server render (React development build)", () => {
 		assert.match(renderChat(), /Dev render/);
 	});
 
-	it("renders one collapsed thinking block per consecutive run", () => {
+	it("keeps tool work in one collapsed thinking block until visible tutor text", () => {
 		const assistant = {
 			role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture", timestamp: 1,
 			stopReason: "stop", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 		} as const;
 		const html = renderChat([
-			{ ...assistant, id: "first", content: [
+			{ ...assistant, id: "first", stopReason: "toolUse", content: [
 				{ type: "thinking", thinking: "First segment" },
 				{ type: "thinking", thinking: "Second segment" },
+				{ type: "toolCall", id: "read-fixture", name: "read", arguments: { path: "fixture-notes.md" } },
+			] },
+			{ id: "read-result", role: "toolResult", toolCallId: "read-fixture", toolName: "read",
+				content: [{ type: "text", text: "Fixture notes" }], details: null, isError: false, timestamp: 2 },
+			{ ...assistant, id: "second", content: [
+				{ type: "thinking", thinking: "After reading" },
 				{ type: "text", text: "Visible explanation" },
 			] },
-			{ ...assistant, id: "second", content: [{ type: "thinking", thinking: "Following step" }] },
+			{ ...assistant, id: "third", content: [{ type: "thinking", thinking: "Following step" }] },
 		]);
 		const { document } = parseHTML(html);
 		const triggers = [...document.querySelectorAll("button")].filter(button => button.textContent === "AGENT’S THINKING");
 		assert.deepEqual(triggers.map(button => button.getAttribute("aria-expanded")), ["false", "false"]);
+		assert.equal(document.querySelector('[data-testid="tool-call-card"]'), null);
 		const labelPositions = [...html.matchAll(/AGENT’S THINKING/g)].map(match => match.index);
 		const explanation = html.indexOf("Visible explanation");
 		assert.ok(labelPositions[0]! < explanation && explanation < labelPositions[1]!);
