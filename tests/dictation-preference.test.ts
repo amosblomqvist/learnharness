@@ -1,22 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDictationLanguageStore } from "../components/dictation-preference.ts";
+import { createDictationPreferenceStore } from "../components/dictation-preference.ts";
 
 test("all readers immediately receive the confirmed write without another GET", async () => {
 	let reads = 0;
 	let notifications = 0;
 	let failReads = false;
-	const store = createDictationLanguageStore(async (_url, init) => {
+	const store = createDictationPreferenceStore(async (_url, init) => {
 		if (init?.method === "PUT") return Response.json({ settings: { version: 1, dictation: JSON.parse(init.body as string) } });
 		reads++;
 		return failReads ? Response.json({}, { status: 500 }) : Response.json({ settings: null });
 	}, () => { notifications++; });
-	assert.equal(await store.load(), "en");
+	assert.equal((await store.load()).language, "en");
 	const observed: string[] = [];
 	const off = store.subscribe(() => { observed.push(`${store.getSnapshot().language}:${store.getSnapshot().saving}`); });
 	failReads = true;
-	assert.equal(await store.save("multi"), true);
-	assert.equal(await store.getLanguage(), "multi");
+	assert.equal(await store.save({ language: "multi" }), true);
+	assert.equal((await store.getPreference()).language, "multi");
 	assert.equal(reads, 1);
 	assert.equal(notifications, 1);
 	assert(observed.includes("multi:true"));
@@ -26,16 +26,16 @@ test("all readers immediately receive the confirmed write without another GET", 
 
 test("ordinary loads and repeated recordings reuse the initial confirmed value", async () => {
 	let reads = 0;
-	const store = createDictationLanguageStore(async () => {
+	const store = createDictationPreferenceStore(async () => {
 		reads++;
 		if (reads > 1) throw new Error("should not reread");
 		return Response.json({ settings: { version: 1, dictation: { language: "fr" } } });
 	});
-	assert.deepEqual(await Promise.all([store.getLanguage(), store.load()]), ["fr", "fr"]);
+	assert.deepEqual((await Promise.all([store.getPreference(), store.load()])).map((p) => p.language), ["fr", "fr"]);
 	for (let i = 0; i < 3; i++) {
 		const unsubscribe = store.subscribe(() => {});
-		assert.equal(await store.getLanguage(), "fr");
-		assert.equal(await store.load(), "fr");
+		assert.equal((await store.getPreference()).language, "fr");
+		assert.equal((await store.load()).language, "fr");
 		unsubscribe();
 	}
 	assert.equal(reads, 1);
@@ -43,23 +43,23 @@ test("ordinary loads and repeated recordings reuse the initial confirmed value",
 
 test("a failed external refresh invalidates the cache until a successful retry", async () => {
 	let fail = false;
-	const store = createDictationLanguageStore(async () => fail
+	const store = createDictationPreferenceStore(async () => fail
 		? Response.json({}, { status: 500 })
 		: Response.json({ settings: { version: 1, dictation: { language: "pl" } } }));
 	await store.load();
 	fail = true;
 	await assert.rejects(store.load(true), /Could not load/);
-	await assert.rejects(store.getLanguage(), /Could not load/);
+	await assert.rejects(store.getPreference(), /Could not load/);
 	fail = false;
-	assert.equal(await store.getLanguage(), "pl");
+	assert.equal((await store.getPreference()).language, "pl");
 	assert.equal(store.getSnapshot().error, null);
 });
 
 test("stale reads cannot overwrite a newer write and subscribers see busy before transport runs", async () => {
 	let stale!: (response: Response) => void;
 	let nextRead: Promise<Response> | undefined;
-	const store = createDictationLanguageStore(async (_url, init) => {
-		if (init?.method === "PUT") return Response.json({ settings: { version: 1, dictation: { language: "multi" } } });
+	const store = createDictationPreferenceStore(async (_url, init) => {
+		if (init?.method === "PUT") return Response.json({ settings: { version: 1, dictation: JSON.parse(init.body as string) } });
 		if (nextRead) { const response = nextRead; nextRead = undefined; return response; }
 		return Response.json({ settings: { version: 1, dictation: { language: "pl" } } });
 	});
@@ -67,21 +67,21 @@ test("stale reads cannot overwrite a newer write and subscribers see busy before
 	nextRead = new Promise((resolve) => { stale = resolve; });
 	const oldRead = store.load(true);
 	await Promise.resolve();
-	let startedDuringPublish: Promise<string> | undefined;
+	let startedDuringPublish: ReturnType<typeof store.getPreference> | undefined;
 	const off = store.subscribe(() => {
-		if (store.getSnapshot().saving && !startedDuringPublish) startedDuringPublish = store.getLanguage();
+		if (store.getSnapshot().saving && !startedDuringPublish) startedDuringPublish = store.getPreference();
 	});
-	assert.equal(await store.save("multi"), true);
+	assert.equal(await store.save({ language: "multi" }), true);
 	stale(Response.json({ settings: { version: 1, dictation: { language: "pl" } } }));
-	assert.equal(await oldRead, "multi");
-	assert.equal(await startedDuringPublish, "multi");
+	assert.equal((await oldRead).language, "multi");
+	assert.equal((await startedDuringPublish!).language, "multi");
 	assert.equal(store.getSnapshot().language, "multi");
 	off();
 });
 
 for (const newestFirst of [false, true]) test(`overlapping reads keep the newest value, newest resolves first: ${newestFirst}`, async () => {
 	const responses: ((response: Response) => void)[] = [];
-	const store = createDictationLanguageStore(() => new Promise((resolve) => { responses.push(resolve); }));
+	const store = createDictationPreferenceStore(() => new Promise((resolve) => { responses.push(resolve); }));
 	const first = store.load();
 	await Promise.resolve();
 	const second = store.load(true);
@@ -90,21 +90,21 @@ for (const newestFirst of [false, true]) test(`overlapping reads keep the newest
 	const fresh = Response.json({ settings: { version: 1, dictation: { language: "multi" } } });
 	if (newestFirst) { responses[1]!(fresh); responses[0]!(old); }
 	else { responses[0]!(old); responses[1]!(fresh); }
-	assert.deepEqual(await Promise.all([first, second]), ["multi", "multi"]);
-	assert.equal(await store.getLanguage(), "multi");
+	assert.deepEqual((await Promise.all([first, second])).map((p) => p.language), ["multi", "multi"]);
+	assert.equal((await store.getPreference()).language, "multi");
 });
 
 test("capture also waits for a write initiated as a pending read publishes its result", async () => {
-	const store = createDictationLanguageStore(async (_url, init) => Response.json({ settings: {
+	const store = createDictationPreferenceStore(async (_url, init) => Response.json({ settings: {
 		version: 1, dictation: { language: init?.method === "PUT" ? "multi" : "en" },
 	} }));
 	let started = false;
 	const off = store.subscribe(() => {
 		if (!started && store.getSnapshot().language === "en") {
 			started = true;
-			void store.save("multi");
+			void store.save({ language: "multi" });
 		}
 	});
-	assert.equal(await store.getLanguage(), "multi");
+	assert.equal((await store.getPreference()).language, "multi");
 	off();
 });

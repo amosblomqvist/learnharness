@@ -88,3 +88,69 @@ export function deepgramListenUrl(language: DictationLanguage): string {
 		"&smart_format=true&punctuate=true&endpointing=300" +
 		`&language=${encodeURIComponent(language)}`;
 }
+
+/** A plugin-supplied capture engine, selectable in place of the built-in cloud
+ * engine. The host owns the microphone, the meter, the deferred transcript
+ * buffer and the settings preference; the engine owns exactly the transport
+ * from prepared PCM to committed text. */
+export interface PluginDictationEngine {
+	/** Stable id stored in DictationSettings.engine; must not collide with
+	 * "deepgram" or with another registered engine. */
+	id: string;
+	/** Selection label in Settings. */
+	label: string;
+	/** Dictation language codes this engine can transcribe. A language outside
+	 * this set cannot select the engine; the host refuses before capture. */
+	languages: readonly string[];
+	/** Whether this language can start right now, awaited before the
+	 * microphone opens. Missing preparation belongs here: download a model,
+	 * then resolve `ready: true`. Resolve `ready: false` only for a condition
+	 * a retry cannot clear, because the host refuses the recording and shows
+	 * `detail`. Abort `signal` when the learner cancels the start. Absent
+	 * means always ready. */
+	ready?(language: string, options: { signal: AbortSignal }): Promise<{ ready: true } | { ready: false; detail: string }>;
+	/** Open one streaming session. Rejects to surface a start failure; the
+	 * host treats a rejected open like a failed connection. */
+	open(options: PluginDictationOpenOptions): Promise<PluginDictationSession>;
+}
+
+export interface PluginDictationOpenOptions {
+	language: string;
+	/** Committed transcript text, in order. The host buffers it and flushes
+	 * once when the dictation ends; the engine never writes to an input. */
+	onTranscript(text: string): void;
+	/** Terminal transport failure. The host keeps the current run alive only
+	 * until finish()/cancel() settles. */
+	onError(error: Error): void;
+	/** The transport closed on its own after the last commit. */
+	onClose(): void;
+	/** Aborted when the host tears the run down; the engine must release
+	 * everything it opened and stop calling the callbacks. */
+	signal: AbortSignal;
+}
+
+export interface PluginDictationSession {
+	/** One capture frame: linear16 mono 16 kHz, exactly as the capture worklet
+	 * emits it. The engine converts to its own sample format. */
+	push(frame: ArrayBuffer): void;
+	/** Stop accepting audio, flush the tail, and resolve when no further
+	 * onTranscript can arrive. */
+	finish(): Promise<void>;
+	/** Abort and discard buffered speech. */
+	cancel(): void;
+}
+
+/** "deepgram" is the built-in cloud engine; any other value names a
+ * frontend-registered plugin engine. Kept as an open string rather than a
+ * fixed union so a record written by an installed plugin survives a downgrade
+ * and a plugin id needs no app release to exist. */
+export type DictationEngine = "deepgram" | (string & {});
+
+/** The built-in cloud engine's id. Every other engine id belongs to a plugin. */
+export const BUILTIN_DICTATION_ENGINE = "deepgram";
+
+/** Engine ids are stored in settings and compared across app versions, so the
+ * shape is constrained rather than free text. */
+export function isDictationEngine(value: unknown): value is DictationEngine {
+	return typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+}

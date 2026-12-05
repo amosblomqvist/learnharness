@@ -20,6 +20,8 @@ import type { PluginProblemTypeDefinition, PluginProblemRenderer } from "./plugi
 export type * from "./plugin-problems.ts";
 import type { PluginSubmissionInterceptor } from "./plugin-submissions.ts";
 export type * from "./plugin-submissions.ts";
+import type { PluginDictationEngine } from "./dictation.ts";
+export type * from "./dictation.ts";
 
 export const PLUGIN_API_VERSION = 1 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -302,6 +304,12 @@ export interface PluginFrontendContext {
 	 * duplicate definitions throw; returned unregister aborts its captured scope.
 	 * Acceptance, retry and draft-retention rules remain host-owned. */
 	registerSubmissionInterceptor(definition: PluginSubmissionInterceptor): () => void;
+	/** Register a dictation capture engine under this plugin's identity, making it
+	 * selectable wherever the app-wide dictation preference is. Invalid/duplicate
+	 * ids throw; returned unregister removes the selection surface and falls back
+	 * to the built-in engine. Capture ownership, the meter, deferred transcript
+	 * delivery and the Settings preference row remain host-owned. */
+	registerDictationEngine(engine: PluginDictationEngine): () => void;
 	/** Notify the host when plugin-owned pending submission input changes. */
 	refreshSubmissions(): void;
 	/** Register a lazy settings-body mount; returns unregister. Only one settings
