@@ -1,0 +1,771 @@
+/* LearnHarness PDF Viewer Plugin — self-contained scoped styles.
+   Inherits LearnHarness theme tokens (--background, --card, --popover,
+   --border, --foreground, --muted-foreground, --accent, --lh-accent,
+   --destructive, --font-ui, --font-prose) so built-in themes, imported
+   JSON themes (e.g. Anara Void), and Settings → Accent work automatically. */
+
+.lhpv-root {
+	--lhpv-accent: var(--lh-accent, #60a5fa);
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	width: 100%;
+	background: var(--background);
+	color: var(--foreground);
+	font-family: var(--font-ui, ui-monospace, monospace);
+	font-size: 12px;
+	position: relative;
+}
+
+.lhpv-root *,
+.lhpv-popover * {
+	box-sizing: border-box;
+}
+
+/* Inline clickable citation pill inside chat markdown */
+.lhpv-cite-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin: 0 2px;
+	padding: 1px 7px;
+	border-radius: 6px;
+	border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+	background: var(--card);
+	color: var(--muted-foreground);
+	font-family: var(--font-ui, ui-monospace, monospace);
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: normal;
+	line-height: 1.45;
+	vertical-align: middle;
+	cursor: pointer;
+	transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+	max-width: 18rem;
+}
+
+.lhpv-cite-pill:hover {
+	border-color: color-mix(in oklab, var(--lh-accent, #60a5fa) 60%, transparent);
+	background: color-mix(in oklab, var(--lh-accent, #60a5fa) 12%, transparent);
+	color: var(--foreground);
+}
+
+.lhpv-cite-pill[data-active="true"] {
+	border-color: color-mix(in oklab, var(--lh-accent, #60a5fa) 75%, transparent);
+	background: color-mix(in oklab, var(--lh-accent, #60a5fa) 22%, transparent);
+	color: var(--foreground);
+}
+
+.lhpv-cite-pill-icon {
+	width: 12px;
+	height: 12px;
+	flex-shrink: 0;
+	color: var(--lh-accent, #60a5fa);
+}
+
+.lhpv-cite-pill-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Citation hover preview card */
+.lhpv-cite-hover-card {
+	position: fixed;
+	z-index: 90;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 14px 16px 12px;
+	border-radius: 12px;
+	border: 1px solid color-mix(in oklab, var(--border) 92%, transparent);
+	background: color-mix(in oklab, var(--popover) 98%, var(--background));
+	color: var(--popover-foreground);
+	box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.24);
+	font-family: var(--font-prose, sans-serif);
+	pointer-events: auto;
+	animation: lhpv-hover-card-in 110ms ease-out;
+}
+
+@keyframes lhpv-hover-card-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+.lhpv-cite-hover-title {
+	font-size: 13.5px;
+	font-weight: 600;
+	line-height: 1.35;
+	color: var(--popover-foreground);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	word-break: break-word;
+}
+
+.lhpv-cite-hover-meta {
+	margin-top: -3px;
+	font-size: 11.5px;
+	line-height: 1.35;
+	color: var(--muted-foreground);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.lhpv-cite-hover-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 2px;
+}
+
+.lhpv-cite-hover-para {
+	margin: 0;
+	font-size: 12.5px;
+	line-height: 1.48;
+	color: color-mix(in oklab, var(--popover-foreground) 80%, var(--muted-foreground));
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	word-break: break-word;
+}
+
+.lhpv-cite-hover-footer {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 2px;
+}
+
+.lhpv-cite-hover-open {
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--muted-foreground);
+	font-family: var(--font-ui, var(--font-prose, sans-serif));
+	font-size: 12px;
+	font-weight: 500;
+	padding: 3px 6px;
+	margin: -3px -6px;
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.lhpv-cite-hover-open:hover {
+	background: color-mix(in oklab, var(--foreground) 12%, transparent);
+	color: var(--popover-foreground);
+}
+
+/* Top multi-PDF tab bar */
+.lhpv-tabbar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 44px;
+	padding: 0 8px;
+	border-bottom: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+	background: var(--background);
+	flex-shrink: 0;
+	position: relative;
+}
+
+.lhpv-tabs-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+}
+
+.lhpv-tabs-scroll {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	overflow-x: auto;
+	overflow-y: hidden;
+	width: 100%;
+	padding: 4px 0;
+	scrollbar-width: none;
+}
+
+.lhpv-tabs-scroll::-webkit-scrollbar {
+	display: none;
+	width: 0;
+	height: 0;
+}
+
+.lhpv-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 30px;
+	max-width: 170px;
+	padding: 0 8px 0 10px;
+	border-radius: 7px;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--muted-foreground);
+	font-size: 11.5px;
+	cursor: pointer;
+	flex-shrink: 0;
+	transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.lhpv-tab:hover {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
+.lhpv-tab[data-active="true"] {
+	background: var(--card);
+	border-color: color-mix(in oklab, var(--border) 90%, transparent);
+	color: var(--foreground);
+}
+
+.lhpv-tab-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+.lhpv-tab-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--muted-foreground);
+	cursor: pointer;
+	padding: 0;
+	flex-shrink: 0;
+}
+
+.lhpv-tab-close:hover {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
+.lhpv-tab-thumb {
+	position: absolute;
+	bottom: 2px;
+	height: 2px;
+	border-radius: 999px;
+	background: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
+	pointer-events: none;
+	transition: opacity 220ms ease;
+}
+
+/* Shared icon button */
+.lhpv-icon-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--muted-foreground);
+	cursor: pointer;
+	flex-shrink: 0;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+
+.lhpv-icon-btn:hover:not(:disabled) {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
+.lhpv-icon-btn[data-active="true"] {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
+.lhpv-icon-btn:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
+/* Top document ribbon */
+.lhpv-ribbon-wrap {
+	position: relative;
+	flex-shrink: 0;
+	border-bottom: 1px solid color-mix(in oklab, var(--border) 75%, transparent);
+	background: color-mix(in oklab, var(--card) 55%, var(--background));
+}
+
+.lhpv-ribbon {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	height: 36px;
+	padding: 0 10px;
+}
+
+.lhpv-ribbon-group {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.lhpv-ribbon-divider {
+	width: 1px;
+	height: 14px;
+	background: color-mix(in oklab, var(--border) 75%, transparent);
+	margin: 0 4px;
+}
+
+.lhpv-page-input {
+	width: 36px;
+	height: 22px;
+	border-radius: 5px;
+	border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+	background: var(--background);
+	color: var(--foreground);
+	font-family: inherit;
+	font-size: 11px;
+	text-align: center;
+	padding: 0 2px;
+}
+
+.lhpv-page-total {
+	font-size: 11px;
+	color: var(--muted-foreground);
+}
+
+.lhpv-zoom-btn {
+	border: none;
+	background: transparent;
+	color: var(--muted-foreground);
+	font-family: inherit;
+	font-size: 11px;
+	padding: 2px 5px;
+	border-radius: 5px;
+	cursor: pointer;
+	min-width: 42px;
+	text-align: center;
+}
+
+.lhpv-zoom-btn:hover {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
+.lhpv-badge-count {
+	font-size: 10px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: color-mix(in oklab, var(--lhpv-accent) 22%, transparent);
+	color: var(--foreground);
+	margin-left: 2px;
+}
+
+/* Citation highlight banner */
+.lhpv-highlight-banner {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 12px;
+	border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+	background: color-mix(in oklab, var(--lhpv-accent) 12%, transparent);
+	font-size: 11.5px;
+}
+
+.lhpv-highlight-pill {
+	flex-shrink: 0;
+	border-radius: 4px;
+	background: color-mix(in oklab, var(--lhpv-accent) 25%, transparent);
+	padding: 2px 6px;
+	font-size: 10px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--foreground);
+}
+
+.lhpv-highlight-quote {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--foreground);
+	opacity: 0.9;
+}
+
+/* Main viewport + collapsible sidebar */
+.lhpv-body {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+	position: relative;
+}
+
+.lhpv-viewport {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	position: relative;
+	background: color-mix(in oklab, var(--muted) 45%, var(--background));
+}
+
+.lhpv-pages {
+	height: 100%;
+	width: 100%;
+	padding: 12px;
+}
+
+.lhpv-sidebar {
+	width: 236px;
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	border-left: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+	background: color-mix(in oklab, var(--card) 50%, var(--background));
+}
+
+.lhpv-sidebar-search {
+	padding: 8px;
+	border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+}
+
+.lhpv-search-box {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 30px;
+	padding: 0 8px;
+	border-radius: 7px;
+	border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+	background: var(--background);
+}
+
+.lhpv-search-input {
+	flex: 1;
+	min-width: 0;
+	border: none;
+	background: transparent;
+	color: var(--foreground);
+	font-family: inherit;
+	font-size: 11.5px;
+}
+
+.lhpv-sidebar-tabs {
+	display: flex;
+	gap: 4px;
+	padding: 6px 8px;
+	border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+}
+
+.lhpv-sidebar-tab {
+	flex: 1;
+	height: 26px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--muted-foreground);
+	font-family: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.lhpv-sidebar-tab[data-active="true"] {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
+.lhpv-sidebar-content {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 8px;
+}
+
+.lhpv-search-mark {
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--lhpv-accent) 32%, transparent);
+	color: var(--foreground);
+	padding: 0 2px;
+}
+
+.lhpv-outline-btn {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 6px;
+	width: 100%;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--foreground);
+	font-family: var(--font-prose, sans-serif);
+	font-size: 12.5px;
+	padding: 5px 6px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.lhpv-outline-btn:hover {
+	background: var(--accent);
+}
+
+.lhpv-thumb-btn {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	width: 100%;
+	padding: 6px;
+	border-radius: 8px;
+	border: 1px solid transparent;
+	background: transparent;
+	cursor: pointer;
+	margin-bottom: 8px;
+}
+
+.lhpv-thumb-btn:hover {
+	background: color-mix(in oklab, var(--accent) 60%, transparent);
+}
+
+.lhpv-thumb-btn[data-active="true"] {
+	border-color: color-mix(in oklab, var(--lhpv-accent) 75%, transparent);
+	background: color-mix(in oklab, var(--lhpv-accent) 12%, transparent);
+}
+
+.lhpv-thumb-canvas {
+	width: 100%;
+	height: auto;
+	border-radius: 4px;
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+	background: #ffffff;
+	display: block;
+}
+
+.lhpv-thumb-placeholder {
+	width: 100%;
+	aspect-ratio: 1 / 1.414;
+	border-radius: 4px;
+	background: color-mix(in oklab, var(--muted) 65%, var(--background));
+	border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+}
+
+/* Floating menus & popovers */
+.lhpv-menu {
+	position: absolute;
+	top: calc(100% + 4px);
+	z-index: 60;
+	width: 224px;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 6px;
+	border-radius: 12px;
+	border: 1px solid color-mix(in oklab, var(--border) 90%, transparent);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+
+.lhpv-menu-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+	border: none;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--popover-foreground);
+	font-family: var(--font-ui, ui-monospace, monospace);
+	font-size: 12px;
+	padding: 7px 9px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.lhpv-menu-row:hover:not(:disabled) {
+	background: var(--accent);
+}
+
+.lhpv-menu-row:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+.lhpv-menu-row-danger {
+	color: var(--destructive);
+}
+
+.lhpv-menu-sep {
+	height: 1px;
+	background: color-mix(in oklab, var(--border) 70%, transparent);
+	margin: 4px 0;
+}
+
+/* Portaled floating selection toolbar & comment card */
+.lhpv-popover {
+	--lhpv-accent: var(--lh-accent, #60a5fa);
+	position: fixed;
+	z-index: 80;
+	border-radius: 14px;
+	border: 1px solid color-mix(in oklab, var(--border) 90%, transparent);
+	background: color-mix(in oklab, var(--popover) 98%, transparent);
+	color: var(--popover-foreground);
+	font-family: var(--font-ui, ui-monospace, monospace);
+	box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
+	backdrop-filter: blur(10px);
+}
+
+.lhpv-color-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 6px 8px;
+}
+
+.lhpv-swatch-btn {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	cursor: pointer;
+	padding: 0;
+	transition: transform 110ms ease;
+}
+
+.lhpv-swatch-btn:hover {
+	transform: scale(1.12);
+}
+
+.lhpv-swatch-dot {
+	width: 15px;
+	height: 15px;
+	border-radius: 999px;
+	box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+.lhpv-comment-card {
+	width: 310px;
+	padding: 10px 12px;
+	display: flex;
+	gap: 10px;
+}
+
+.lhpv-comment-bar {
+	width: 3px;
+	border-radius: 999px;
+	flex-shrink: 0;
+}
+
+.lhpv-comment-textarea {
+	width: 100%;
+	min-height: 68px;
+	resize: vertical;
+	border: none;
+	background: transparent;
+	color: var(--popover-foreground);
+	font-family: var(--font-prose, sans-serif);
+	font-size: 13.5px;
+	line-height: 1.45;
+}
+
+/* Search match snippet text */
+.lhpv-search-snippet {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	font-family: var(--font-prose, sans-serif);
+	font-size: 12px;
+	line-height: 1.4;
+	color: color-mix(in oklab, var(--foreground) 88%, transparent);
+	text-align: left;
+	word-break: break-word;
+	width: 100%;
+}
+
+/* Subtle transient notice when a native session action is unavailable */
+.lhpv-toast {
+	position: absolute;
+	left: 50%;
+	bottom: 14px;
+	transform: translateX(-50%);
+	z-index: 60;
+	padding: 6px 12px;
+	border-radius: 8px;
+	border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font-size: 11.5px;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+	pointer-events: none;
+	white-space: nowrap;
+}
+
+/* Citation passage highlight pulse on PDF canvas (flat, continuous annotation style using Settings -> Accent) */
+@keyframes lh-pdf-highlight-pulse {
+	0% {
+		background-color: color-mix(in oklab, var(--lh-accent, #60a5fa) 54%, transparent);
+	}
+	60% {
+		background-color: color-mix(in oklab, var(--lh-accent, #60a5fa) 38%, transparent);
+	}
+	100% {
+		background-color: color-mix(in oklab, var(--lh-accent, #60a5fa) 32%, transparent);
+	}
+}
+
+.lh-pdf-highlight {
+	border-radius: 1px;
+	background-color: color-mix(in oklab, var(--lh-accent, #60a5fa) 32%, transparent);
+	mix-blend-mode: multiply;
+}
+
+[data-pdf-color-scheme="dark"] .lh-pdf-highlight {
+	background-color: color-mix(in oklab, var(--lh-accent, #60a5fa) 34%, transparent);
+	mix-blend-mode: normal;
+}
+
+.lh-pdf-highlight-pulse {
+	animation: lh-pdf-highlight-pulse 1.3s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-pdf-highlight-pulse {
+		animation: none;
+	}
+}
+
+.lhpv-empty {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	padding: 24px;
+	text-align: center;
+	color: var(--muted-foreground);
+}
