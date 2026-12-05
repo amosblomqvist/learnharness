@@ -260,6 +260,9 @@ export function SetupDialog(props: SetupDialogProps) {
 function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	const controller = useInteractionLayers();
 	const { catalog, failed, refresh } = useModelCatalog();
+	const catalogFailure = failed
+		? "Model catalog could not be loaded. Check the connection and retry."
+		: catalog?.providers.find((provider) => provider.id === "chatgpt")?.catalogError;
 	const providerStageSeen = useRef(false);
 	const connectionCloseRequested = useRef(false);
 	const [picked, setPicked] = useState(() => prefillFromSlots(catalog?.models ?? [], catalog?.slots));
@@ -451,9 +454,9 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 </Hint>
 				</header>
 
-				{failed && (
+				{catalogFailure && (
 					<p role="alert" data-testid="setup-catalog-error" className="px-6 py-3 text-sm text-foreground">
-						Model catalog could not be loaded. Check the connection and retry. <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>Retry</button>
+						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>Retry</button>
 					</p>
 				)}
 				{stage === "loading" ? (

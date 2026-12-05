@@ -82,6 +82,25 @@ test("cold setup is loading, not keyless; failure/Retry does not invent a key st
 	await answer(1, empty); assert.ok(element("setup-stage-keys"));
 });
 
+test("a connected ChatGPT account can report a discovery error and recover on Retry", async () => {
+	installFetch(); await render(setup());
+	const failed = catalog(false);
+	failed.slots = { strong: null, cheap: null, vision: null };
+	failed.providers = [{ id: "chatgpt", envVar: "", keyPresent: true, catalogError: "OpenAI returned HTTP 503." }];
+	await answer(0, failed);
+	assert.match(element("setup-catalog-error").textContent ?? "", /HTTP 503/);
+	assert.equal(document.querySelector('[data-testid="setup-stage-loading"]'), null);
+	await click("setup-retry");
+	assert.equal(requests.length, 2);
+	const recovered = catalog();
+	recovered.models = recovered.models.map((model) => ({ ...model, provider: "chatgpt" }));
+	recovered.providers = [{ id: "chatgpt", envVar: "", keyPresent: true }];
+	recovered.slots = failed.slots;
+	await answer(1, recovered);
+	assert.ok(element("setup-stage-pickers"));
+	assert.equal(document.querySelector('[data-testid="setup-catalog-error"]'), null);
+});
+
 test("cached setup is immediately usable; fresh metadata/untouched slots update without wiping model or thinking edits; failed refresh still allows exact-ID Save", async () => {
 	installFetch(); await warm();
 	await render(<><Reader />{setup()}</>);

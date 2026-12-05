@@ -313,6 +313,38 @@ test("revoking catalog authority during discovery prevents a second request", as
 	assert.equal(attempts, 1);
 });
 
+test("repeated catalog failures settle without another status push, and a retry recovers", async () => {
+	let discoveryStatus = 200;
+	let catalogPushes = 0;
+	const f = await loggedIn({
+		change: () => { catalogPushes++; },
+		provider: async (target) => target.endsWith("/models") && discoveryStatus !== 200
+			? new Response(null, { status: discoveryStatus })
+			: undefined,
+	});
+	try {
+		const healthy = await f.service.models();
+		const before = catalogPushes;
+		discoveryStatus = 503;
+		const first = await f.service.models();
+		assert.deepEqual(first.models, []);
+		assert.equal(first.status.accounts[0].connected, true);
+		assert.match(first.status.catalogError, /HTTP 503/);
+		assert.ok(first.authorityRevision > healthy.authorityRevision);
+		assert.equal(catalogPushes, before + 1);
+
+		discoveryStatus = 504;
+		assert.match((await f.service.models()).status.catalogError, /HTTP 504/);
+		assert.equal(catalogPushes, before + 1);
+
+		discoveryStatus = 200;
+		const recovered = await f.service.models();
+		assert.deepEqual(recovered.models, healthy.models);
+		assert.equal(recovered.status.catalogError, null);
+		assert.equal(catalogPushes, before + 2);
+	} finally { f.service.close(); }
+});
+
 test("private JSON file round-trips global state; creation and atomic replacement are owner-only", async () => {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-chatgpt-storage-"));
 	const file = path.join(dir, "private", "chatgpt-credentials.json");
