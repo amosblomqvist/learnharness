@@ -94,3 +94,26 @@ test('malformed and unsupported stores fail closed without overwriting original 
     assert.deepEqual(fs.readdirSync(dir), ['flashcards.json']);
   }
 });
+
+test('stores without customInstructions open without revision bump and customInstructions round-trip and delete atomically', t => {
+  const dir = directory(t), file = path.join(dir, 'flashcards.json');
+  const first = openStore(dir);
+  first.change(s => { s.decks.push({ id: 'd1', name: 'Deck', propositionIds: [], newLimit: 20 }); });
+  const baselineRevision = first.get().revision;
+  const baselineBytes = fs.readFileSync(file, 'utf8');
+  assert.equal(Object.hasOwn(first.get().settings, 'customInstructions'), false);
+
+  const reopened = openStore(dir);
+  assert.equal(reopened.get().revision, baselineRevision);
+  assert.equal(fs.readFileSync(file, 'utf8'), baselineBytes);
+
+  reopened.change(s => { s.settings.customInstructions = 'Focus on mechanisms.\nKeep answers concise.'; });
+  const withInstructions = openStore(dir);
+  assert.equal(withInstructions.get().settings.customInstructions, 'Focus on mechanisms.\nKeep answers concise.');
+  assert.equal(withInstructions.get().revision, baselineRevision + 1);
+
+  withInstructions.change(s => { delete s.settings.customInstructions; });
+  const cleared = openStore(dir);
+  assert.equal(Object.hasOwn(cleared.get().settings, 'customInstructions'), false);
+  assert.equal(cleared.get().revision, baselineRevision + 2);
+});
