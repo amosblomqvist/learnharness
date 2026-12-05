@@ -1312,7 +1312,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-local"
 							onClick={() => setSourceTab("local")}
 							className={cn(
-								"lh-pill [--bw:0px] [--pill:1.375rem] text-[11px] font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "local"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
@@ -1327,7 +1327,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-store"
 							onClick={() => setSourceTab("store")}
 							className={cn(
-								"lh-pill [--bw:0px] [--pill:1.375rem] text-[11px] font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "store"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
@@ -1802,7 +1802,7 @@ export function StudyHubCatalog({
 											aria-expanded={isTopicOpen}
 											data-icon="both"
 											className={cn(
-												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs backdrop-blur-xs select-none",
+												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs select-none",
 												selectedCategory !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
 													: "border border-dashed border-border/80 bg-card/60 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
@@ -1907,7 +1907,7 @@ export function StudyHubCatalog({
 											aria-expanded={isDiffOpen}
 											data-icon="both"
 											className={cn(
-												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs backdrop-blur-xs select-none",
+												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs select-none",
 												selectedDifficulty !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
 													: "border border-dashed border-border/80 bg-card/60 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
@@ -2175,7 +2175,7 @@ export function StudyHubCatalog({
 								data-testid="study-hub-readme-launch-button"
 								data-icon="end"
 								className={cn(
-									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-xl border border-foreground/10",
+									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-md border border-foreground/10",
 									"bg-foreground text-background hover:bg-foreground/90 active:scale-[0.98]",
 									/* NON MODIFICARE QUESTA ANIMAZIONE: transition-all è necessaria qui per la fluidità e sincronia della pillola fluttuante ad auto-scomparsa (traslazione, opacità, background, pointer-events). Restringere le transizioni ha già rotto l'animazione più volte in passato. */
 									"transition-all duration-300 ease-out delay-[50ms] hover:delay-0 active:delay-0 active:duration-75 cursor-pointer select-none",
@@ -2376,7 +2376,7 @@ export function StudyHubCatalog({
 								data-testid="study-hub-store-readme-action-button"
 								data-icon="end"
 								className={cn(
-									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-xl border border-foreground/10",
+									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-md border border-foreground/10",
 									"bg-foreground text-background hover:bg-foreground/90 active:scale-[0.98]",
 									"transition-all duration-300 ease-out delay-[50ms] hover:delay-0 active:delay-0 active:duration-75 cursor-pointer select-none",
 									"disabled:opacity-50 disabled:pointer-events-none",

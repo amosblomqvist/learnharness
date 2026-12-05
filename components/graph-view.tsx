@@ -1701,7 +1701,7 @@ export function GraphView({
 				<div
 					key={run.id}
 					data-icon="start"
-					className="lh-pill flex items-center gap-2 border bg-card/85 text-xs text-muted-foreground shadow-lg backdrop-blur"
+					className="lh-pill flex items-center gap-2 border bg-card text-xs text-muted-foreground shadow-sm"
 				>
 					<Loader2Icon className="animate-spin" />
 					<span className="capitalize">{run.phase}</span>
