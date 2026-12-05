@@ -6,6 +6,7 @@
 
 export * from "./chat-handler.ts";
 export * from "./events-stream.ts";
+export { MAX_REPAIR_ERROR_LENGTH } from "./widgets.ts";
 export * from "./chats.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";

@@ -50,7 +50,7 @@ import { JobCard, PdfJobCard } from "../components/artifacts/job-card.tsx";
 import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { demoInputSchema, jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
-import { runDemoBuilder } from "../src/agent/subagents/demo-builder.ts";
+import { MAX_WRITES, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
 import { createJobRunner, demoModelOverride, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
@@ -598,88 +598,108 @@ describe("setSteerUiInverted (the persisted invert switch, 2026-10-07)", () => {
 // Generated-figure image boundaries are covered in svg-image.test.tsx.
 // There is no longer a partial regex sanitizer in the display path.
 
-// ─── 3. the demo-builder loop ────────────────────────────────────────────────
+// ─── 3. the widget-builder loop ──────────────────────────────────────────────
 
 const BROKEN_HTML = "<!doctype html><html><body>BROKEN<script>foo();</script></body></html>";
 const GOOD_HTML = "<!doctype html><html><body><canvas id=\"c\"></canvas><script>requestAnimationFrame(function step(){});</script></body></html>";
+const SPEC = { title: "T", description: "b" };
 
-describe("demo builder (fake model + fake headless)", () => {
-	it("continues past twenty-four turns and retains final verification", async () => {
-		const headless = fakeHeadless();
+describe("widget builder (fake model + fake headless)", () => {
+	it("caps the loop at generate + 2 fix rounds", async () => {
+		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const engine = scriptedModel([
-			...Array.from({ length: 25 }, (_, index) => ({ toolCalls: [{ toolCallId: `write_${index}`, toolName: "write_demo", input: { html: GOOD_HTML } }] })),
-			{ text: "Final notes after all edits." },
+			...Array.from({ length: 5 }, (_, index) => [
+				{ toolCalls: [{ toolCallId: `w${index}`, toolName: "write_widget", input: { html: BROKEN_HTML } }] },
+				{ toolCalls: [{ toolCallId: `r${index}`, toolName: "run_widget", input: {} }] },
+			]).flat(),
+			{ text: "never reached" },
 		]);
 		let calls = 0;
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine, headless, onUsage: () => calls++ });
-		assert.equal(calls, 26);
-		assert.equal(result.html, GOOD_HTML);
-		assert.equal(result.notes, "Final notes after all edits.");
-		assert.equal(headless.demoRuns.length, 1, "the completion gate still verifies the artifact");
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine, headless, onUsage: () => calls++ });
+		assert.equal(MAX_WRITES, 3);
+		assert.equal(calls, 6, "the loop stops after the third write is tested");
+		assert.equal(headless.demoRuns.length, 3, "one run per write, no extra final verification");
+		assert.equal(result.ok, false);
+		if (!result.ok) assert.match(result.error, /never passed headless verification .*ReferenceError/);
 	});
 
 	it("iterates write → run → fix → run → clean → delivers with notes", async () => {
 		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const activities: string[] = [];
 		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: BROKEN_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
-			{ toolCalls: [{ toolCallId: "w2", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r2", toolName: "run_demo", input: { probe: "typeof step === 'function'" } }] },
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: BROKEN_HTML } }] },
+			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: {} }] },
+			{ toolCalls: [{ toolCallId: "w2", toolName: "write_widget", input: { html: GOOD_HTML } }] },
+			{ toolCalls: [{ toolCallId: "r2", toolName: "run_widget", input: { probe: "typeof step === 'function'" } }] },
 			{ text: "Drag the damping slider to see the oscillation decay." },
 		]);
 
-		const result = await runDemoBuilder(
-			{ title: "Damped oscillator", brief: "A mass on a spring with a damping slider." },
+		const result = await runWidgetBuilder(
+			{ spec: { title: "Damped oscillator", description: "A mass on a spring with a damping slider." } },
 			{ engine: model, headless, onActivity: (line) => activities.push(line) },
 		);
 
-		assert.equal(result.title, "Damped oscillator");
-		assert.equal(result.html, GOOD_HTML, "delivers the FIXED html");
-		assert.equal(result.tested, true);
-		assert.equal(result.notes, "Drag the damping slider to see the oscillation decay.");
-		assert.equal(headless.demoRuns.length, 2, "ran the broken demo, then the fixed one — no extra verification needed");
-		assert.ok(activities.some((a) => a.startsWith("run_demo: 1 console error")), `activity recorded per iteration: ${activities.join(" | ")}`);
-		assert.ok(activities.includes("run_demo: clean"), "clean run recorded in activity");
+		assert.deepEqual(result, { ok: true, html: GOOD_HTML, notes: "Drag the damping slider to see the oscillation decay." });
+		assert.equal(headless.demoRuns.length, 2, "ran the broken widget, then the fixed one — no extra verification needed");
+		assert.ok(activities.some((a) => a.startsWith("run_widget: 1 console error")), `activity recorded per iteration: ${activities.join(" | ")}`);
+		assert.ok(activities.includes("run_widget: clean"), "clean run recorded in activity");
 	});
 
-	it("verifies headlessly even when the model forgets run_demo before finishing", async () => {
+	it("repair mode hands the builder the previous HTML and the runtime error", async () => {
+		const prompts: string[] = [];
+		const engine = scriptedModel([
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: GOOD_HTML } }] },
+			{ text: "Fixed." },
+		]);
+		const streamFn = engine.streamFn;
+		const spied = { ...engine, streamFn: ((model, context, options) => {
+			prompts.push(JSON.stringify(context));
+			return streamFn(model, context, options);
+		}) as typeof streamFn };
+		const result = await runWidgetBuilder(
+			{ spec: SPEC, repair: { previousHtml: BROKEN_HTML, error: "TypeError: x is undefined" } },
+			{ engine: spied, headless: fakeHeadless() },
+		);
+		assert.equal(result.ok, true);
+		assert.match(prompts[0] ?? "", /REPAIR/);
+		assert.match(prompts[0] ?? "", /TypeError: x is undefined/);
+		assert.match(prompts[0] ?? "", /BROKEN<script>/);
+	});
+
+	it("verifies headlessly even when the model forgets run_widget before finishing", async () => {
 		const headless = fakeHeadless();
 		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: GOOD_HTML } }] },
 			{ text: "Done." },
 		]);
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
-		assert.equal(result.html, GOOD_HTML);
-		assert.equal(result.tested, true, "tested by the final verification gate");
-		assert.equal(headless.demoRuns.length, 1, "the gate ran the demo once itself");
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine: model, headless });
+		assert.deepEqual(result, { ok: true, html: GOOD_HTML, notes: "Done." });
+		assert.equal(headless.demoRuns.length, 1, "the gate ran the widget once itself");
 	});
 
-	it("fails (empty html + FAILED notes) when the demo never passes verification", async () => {
+	it("fails when the widget never passes verification", async () => {
 		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const model = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: BROKEN_HTML } }] },
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: BROKEN_HTML } }] },
 			{ text: "It works, trust me." },
 		]);
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
-		assert.equal(result.html, "");
-		assert.equal(result.tested, true, "the loop ran");
-		assert.match(result.notes ?? "", /^FAILED:/);
-		assert.match(result.notes ?? "", /ReferenceError/);
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine: model, headless });
+		assert.equal(result.ok, false);
+		if (!result.ok) assert.match(result.error, /ReferenceError/);
 	});
 
 	it("fails fast with a clear message when no Chrome is available (never skips testing)", async () => {
 		const model = scriptedModel([{ text: "should never be reached" }]);
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless: noChromeHeadless() });
-		assert.equal(result.html, "");
-		assert.match(result.notes ?? "", /^FAILED: .*Chrome/);
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine: model, headless: noChromeHeadless() });
+		assert.equal(result.ok, false);
+		if (!result.ok) assert.match(result.error, /Chrome/);
 	});
 
-	it("fails when the model never writes a demo", async () => {
+	it("fails when the model never writes a widget", async () => {
 		const model = scriptedModel([{ text: "I cannot build this." }]);
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless: fakeHeadless() });
-		assert.equal(result.html, "");
-		assert.match(result.notes ?? "", /^FAILED: the builder never wrote a demo/);
+		const result = await runWidgetBuilder({ spec: SPEC }, { engine: model, headless: fakeHeadless() });
+		assert.equal(result.ok, false);
+		if (!result.ok) assert.match(result.error, /^the builder never wrote a widget/);
 	});
 });
 
@@ -883,8 +903,8 @@ describe("demo/visual job runners", () => {
 		// runJob has no headless injection point — the module override is the seam.
 		headlessOverride.current = fakeHeadless();
 		demoModelOverride.current = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: GOOD_HTML } }] },
+			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: {} }] },
 			{ text: "Sweep the rate slider." },
 		]);
 		const { steers, runner } = testRunner();
@@ -982,8 +1002,8 @@ describe("demo/visual job runners", () => {
 		// The overrides must be live BEFORE the request — dispatch fires the
 		// runner mid-stream, inside the tool execute.
 		demoModelOverride.current = scriptedModel([
-			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
-			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_widget", input: { html: GOOD_HTML } }] },
+			{ toolCalls: [{ toolCallId: "r1", toolName: "run_widget", input: {} }] },
 			{ text: "Sweep it." },
 		]);
 		headlessOverride.current = fakeHeadless();

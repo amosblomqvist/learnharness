@@ -17,6 +17,8 @@
 
 export * from "./contracts.ts";
 export * from "./notes.ts";
+export * from "./widgets.ts";
+export * from "./widget-fences.ts";
 export { embedLearnerImage } from "./learner-image-svg.ts";
 export * from "./ports.ts";
 export * from "./chains.ts";

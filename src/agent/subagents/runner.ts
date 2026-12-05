@@ -28,7 +28,7 @@ import * as path from "node:path";
 import type { ModelRole } from "../../../config.ts";
 import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMissing } from "../../core/settings.ts";
 import type { ChatStore, JobStore } from "../../core/ports.ts";
-import { runDemoBuilder } from "./demo-builder.ts";
+import { runWidgetBuilder } from "./widget-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
@@ -424,8 +424,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 		try {
 			jobStore.updateJob(jobId, { activity: "building demo" });
-			const result = await runDemoBuilder(
-				{ title, brief },
+			const built = await runWidgetBuilder(
+				{ spec: { title, description: brief.trim() || "(no brief)" } },
 				{
 					engine: model,
 					abortSignal: loop.abortSignal,
@@ -434,6 +434,9 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
 				},
 			);
+			const result: DemoResult = built.ok
+				? { title, html: built.html, tested: true, ...(built.notes ? { notes: built.notes } : {}) }
+				: { title, html: "", tested: true, notes: `FAILED: ${built.error}` };
 			if (isDemoFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.notes ?? "demo build failed" });
 			await finishJob(jobId, result);
