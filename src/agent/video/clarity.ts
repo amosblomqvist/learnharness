@@ -29,6 +29,8 @@ export function claritySystem(kind: VideoKind): string {
 		...(kind === "short" ? [shortNarrationRules(), "In this short, also report any symbol, variable name or formula read aloud, even if it was explained: the narration rules above forbid it. A short teaches one idea: report every sentence that doesn't build it (a second result, an extra case, a side fact), and every technical term after the first one, with how to say it in everyday words or cut it."] : []),
 		"Read the narration aloud in your head as that viewer. For every sentence that breaks the rule, report it: a symbol, formula or term used before it's explained in words; a number said without what it means; a sentence that doesn't follow from the one before; a missing \"why\"; a key fact asserted with no reason (\"by design\", \"it turns out\") when the reason is the idea being taught; cramming several new ideas into one sentence; a segment that starts cold; a definition or formula before a concrete case; a jump to a harder case without the simpler one first; a scene that doesn't connect back to what came before; a thing called by two different names (it sounds like two things); a pronoun (\"it\", \"this\", \"that\") whose referent a listener can't tell; a sentence over 25 words or with nested clauses, too long to hold while listening; more than one new technical term in a scene; an interesting fact, aside or joke that the idea doesn't need (these distract and lower learning); an analogy that isn't matched part to part with the real thing. Quote the sentence exactly, say why a listener would get lost, and say how to fix it in plain words.",
 		"Also listen for how it flows as speech, because a listener tunes out a narration that sounds like a template: many sentences starting with the same word (\"So…\", \"Now…\", \"Call…\"); a run of clipped fragments; a list of numbers read aloud; a question answered with a bare word or two instead of a sentence with the reason; the same question asked twice; a clunky description used as a name (\"spike start to bump end\") where a short natural name would do; a stock line (\"Here's the thing\", \"That's called X\") used again and again; steps skipped (\"we'll skip the algebra\") more than once, which means the example is too hard for the time. Report these the same way.",
+		`Mark each problem lost or polish. Lost: a newcomer hearing it once would lose the thread there or take away the wrong idea, and you can say what they'd miss (a term or symbol never explained, a pointer to something they can't find, a step that doesn't follow, a number with no meaning, the key reason missing, more than they can hold at once)${kind === "short" ? ", or it breaks the short's rules above (a symbol read aloud, a second term, a sentence that doesn't build the one idea)" : ""}. Polish: they'd still follow, and it would only sound smoother, tighter or more natural. Only lost sentences go back to the writer: a script with none is ready to record.`,
+		"Fix by rewording or cutting where you can: the script is at its word target, so every sentence a fix adds pushes another out.",
 		"Don't report mere style preferences, and don't report sentences that are already clear and flow well. If the whole script reads clearly, submit an empty list.",
 		"Submit with one submit_review call.",
 	].join("\n\n");
@@ -41,6 +43,7 @@ const schema = Type.Object({
 		key: Type.String({ description: "The segment key." }),
 		sentence: Type.String({ description: "The sentence, quoted exactly." }),
 		why: Type.String({ description: "Why a listener with no background gets lost." }),
+		severity: Type.Union([Type.Literal("lost"), Type.Literal("polish")], { description: "lost: a newcomer would lose the thread here or take away the wrong idea. polish: they'd still follow; it would only sound better." }),
 		fix: Type.String({ description: "How to say it in plain words." }),
 	})),
 });
@@ -53,10 +56,10 @@ export async function reviewClarity(o: { script: VideoScript; kind: VideoKind; e
 		`## ${s.title}`,
 		...s.segments.map((g) => (g.edited ? `${g.key} (the learner's own words: skip): ${g.text.replace(CUE, "")}` : `${g.key}: ${g.text.replace(CUE, "")}`)),
 	]);
-	const out = await runSubmitAgent<{ problems: ClarityProblem[] }>({
+	const out = await runSubmitAgent<{ problems: (ClarityProblem & { severity: "lost" | "polish" })[] }>({
 		role: "teacher",
 		toolName: "submit_review",
-		toolDescription: "Submit every sentence a listener with no background wouldn't follow (an empty list when all are clear).",
+		toolDescription: "Submit every problem a listener with no background would hear, each marked lost or polish (an empty list when all are clear).",
 		parameters: schema,
 		fill: (r) => r,
 		systemPrompt: claritySystem(o.kind),
@@ -67,7 +70,8 @@ export async function reviewClarity(o: { script: VideoScript; kind: VideoKind; e
 		neverSubmitted: "The clarity editor never submitted.",
 		maxTurns: 4,
 	});
-	const found = out.problems.filter((p) => editable.has(p.key));
+	// Only what would lose a listener earns a rewrite: polish never runs out, and every rewrite brings new problems.
+	const found = out.problems.filter((p) => p.severity === "lost" && editable.has(p.key));
 	const quoted = new Set(found.map((p) => p.sentence.trim()));
 	return [...found, ...flowProblems(o.script, o.kind).filter((p) => editable.has(p.key) && !quoted.has(p.sentence))];
 }
@@ -127,7 +131,8 @@ export function flowProblems(script: Pick<VideoScript, "scenes">, kind: VideoKin
 	if (short) for (const s of said) {
 		if (out.some((p) => p.sentence === s.text)) continue;
 		const numbers = spokenNumbers(s.text);
-		if (numbers.length >= 4) report(s, `${numbers.length} numbers in one sentence (${numbers.join(", ")}). Read aloud, a list of numbers can't be held: the listener loses what they mean.`, "Put the numbers on screen and say what they show or add up to, in words.");
+		// A number said again ("five times five is twenty-five") isn't another one to hold.
+		if (numbers.length >= 5 || new Set(numbers.map((n) => n.toLowerCase())).size >= 4) report(s, `${numbers.length} numbers in one sentence (${numbers.join(", ")}). Read aloud, a list of numbers can't be held: the listener loses what they mean.`, "Put the numbers on screen and say what they show or add up to, in words.");
 		else if (s.text.includes(";")) report(s, "A semicolon is heard as a stop in the middle of a thought, so the sentence comes out in pieces.", "Say it as one flowing sentence, or two whole ones.");
 	}
 
