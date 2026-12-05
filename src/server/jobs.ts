@@ -68,7 +68,7 @@ import {
 	type SteerMessage,
 } from "../core/contracts.ts";
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
-import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeDoneResultIds, type LhMessage } from "../core/native-messages.ts";
+import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
@@ -588,6 +588,11 @@ async function pump(chatId: string): Promise<void> {
 				return;
 			}
 
+			// An actual pending delivery is about to wake this chat. Recover
+			// a lost planning handoff first, so no job wake can plan without
+			// it. A durable job marker above would leave no wake to recover.
+			const handoff = restoreProbeHandoff(chatId, fresh.messages);
+			if (handoff) fire.unshift(handoff);
 			// Keep ownership through the wake. The flag excludes cargo from
 			// its own live-agent handoff while duplicate callers share it.
 			for (const entry of fire) entry.waking = true;
@@ -770,8 +775,6 @@ export function recoverStaleJobs(): void {
 				if (isTurnRunning(job.chatId)) continue;
 				const recovered = normalizeLegacyResult(job);
 				if (recovered.delivery?.status === "pending") {
-					// A lost handoff must start the same wake as the recovered job.
-					restoreProbeHandoff(job.chatId);
 					restorePendingDeliveries(job.chatId);
 					void pump(job.chatId);
 				} else if (job.status === "running" && !job.result) {
@@ -799,26 +802,24 @@ export function recoverStaleJobs(): void {
 
 /** The handoff has no job record. A restart between the prober's durable
  * stop and its wake loses only the in-memory queue, not the obligation.
- * Restore exactly that tail on the chat's existing mount/resync jobs read;
- * the normal registry and wake gates still own delivery. */
-function restoreProbeHandoff(chatId: string): boolean {
-	if (isTurnRunning(chatId)) return false;
-	const record = stores.chatStore.getChat(chatId);
-	const last = record?.messages.at(-1);
-	if (!record || last?.role !== "toolResult" || last.toolName !== "probe_done" || !probeDoneResultIds(record.messages).has(last.id)) return false;
+ * Recover on mount or when a genuine delivery already owes a wake. The
+ * normal registry and wake gates still own delivery. */
+function restoreProbeHandoff(chatId: string, messages: LhMessage[]): QueuedSteer | undefined {
+	if (isTurnRunning(chatId) || !probeHandoffOwed(messages)) return;
 	const steer = buildProbeHandoffSteer(chatId);
-	if (steerDelivered(record.messages, steer.id)) return false;
-	if ((state().queues.get(chatId) ?? []).some(entry => entry.steer.id === steer.id)) return false;
-	// Queue before pumping so a restored background job can share the wake,
-	// with the planning separator first. The standard queue owns idempotence.
+	if (steerDelivered(messages, steer.id)) return;
+	if ((state().queues.get(chatId) ?? []).some(entry => entry.steer.id === steer.id)) return;
+	// Queue before pumping so background jobs can share the wake, with the
+	// planning separator first. The standard queue owns idempotence.
 	const entry = queueSteer(chatId, steer, true);
 	void entry.promise.catch(error => console.error(`[chat ${chatId}] probe handoff recovery failed:`, error));
-	return true;
+	return entry;
 }
 
 /** The /api/jobs entry: job list for the client poll (+ lazy recovery). */
 export function listJobs(chatId: string): JobRecord[] {
-	if (restoreProbeHandoff(chatId)) {
+	const record = stores.chatStore.getChat(chatId);
+	if (record && restoreProbeHandoff(chatId, record.messages)) {
 		restorePendingDeliveries(chatId);
 		void pump(chatId);
 	}
