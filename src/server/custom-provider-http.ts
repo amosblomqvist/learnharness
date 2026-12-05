@@ -108,7 +108,7 @@ function commit(next: CustomProviderSettings[], endpoint: { id: string; binding?
 	try {
 		if (endpoint.clear) { persistCustomAuth(endpoint.id, undefined, undefined); published = true; }
 		else if (endpoint.binding) { persistCustomAuth(endpoint.id, endpoint.binding, endpoint.fileKey); published = true; }
-		const { customProvider: _legacy, ...rest } = latest;
+		const { customProvider: _legacy, customProviders: _previous, ...rest } = latest;
 		writeSettings(next.length ? { ...rest, customProviders: next } : rest);
 	} catch {
 		if (published) {

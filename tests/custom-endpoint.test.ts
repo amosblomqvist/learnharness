@@ -56,6 +56,17 @@ describe("customProviderUsable", () => {
 
 // ─── sanitizer ───────────────────────────────────────────────────────────────
 describe("sanitizeUserSettings — customProvider", () => {
+	it("keeps the 20-endpoint cap when migrating a legacy endpoint", () => {
+		const customProviders = Array.from({ length: 20 }, (_, i) => ({
+			id: `custom-${i.toString(16).padStart(8, "0")}`,
+			baseUrl: "https://host/v1",
+		}));
+		assert.equal(sanitizeUserSettings({ customProviders })?.customProviders?.length, 20);
+		const migrated = sanitizeUserSettings({ customProviders, customProvider: { baseUrl: "http://legacy/v1" } });
+		assert.equal(migrated?.customProviders?.length, 20);
+		assert.equal(migrated?.customProviders?.[0]?.id, "custom");
+		assert.equal(migrated?.customProviders?.[0]?.baseUrl, "http://legacy/v1");
+	});
 	it("normalizes the base URL and cleans the model list (trim, dedupe, image flag)", () => {
 		const out = sanitizeUserSettings({
 			customProvider: {
