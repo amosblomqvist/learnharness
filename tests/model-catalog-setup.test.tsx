@@ -86,9 +86,9 @@ test("a connected ChatGPT account can report a discovery error and recover on Re
 	installFetch(); await render(setup());
 	const failed = catalog(false);
 	failed.slots = { strong: null, cheap: null, vision: null };
-	failed.providers = [{ id: "chatgpt", envVar: "", keyPresent: true, catalogError: "OpenAI returned HTTP 503." }];
+	failed.providers = [{ id: "chatgpt", envVar: "", keyPresent: true, catalogError: "The ChatGPT account model catalog is unavailable." }];
 	await answer(0, failed);
-	assert.match(element("setup-catalog-error").textContent ?? "", /HTTP 503/);
+	assert.match(element("setup-catalog-error").textContent ?? "", /model catalog is unavailable/);
 	assert.equal(document.querySelector('[data-testid="setup-stage-loading"]'), null);
 	await click("setup-retry");
 	assert.equal(requests.length, 2);

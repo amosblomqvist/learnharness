@@ -10,7 +10,8 @@ const headers = { "Cache-Control": "no-store" };
  * metadata; the existing connection catalogs still refresh independently.
  */
 export async function GET() {
-	await refreshConnectionCatalog();
+	// This response already updates the picker. Its discovery must not schedule another GET.
+	await refreshConnectionCatalog(undefined, { notifyCatalogReaders: false });
 	return Response.json(modelCatalog(), { headers });
 }
 

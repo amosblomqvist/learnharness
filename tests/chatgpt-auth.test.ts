@@ -315,33 +315,36 @@ test("revoking catalog authority during discovery prevents a second request", as
 
 test("repeated catalog failures settle without another status push, and a retry recovers", async () => {
 	let discoveryStatus = 200;
-	let catalogPushes = 0;
+	const catalogPushes: boolean[] = [];
 	const f = await loggedIn({
-		change: () => { catalogPushes++; },
+		change: (packet) => { catalogPushes.push(packet.notifyCatalogReaders); },
 		provider: async (target) => target.endsWith("/models") && discoveryStatus !== 200
 			? new Response(null, { status: discoveryStatus })
 			: undefined,
 	});
 	try {
 		const healthy = await f.service.models();
-		const before = catalogPushes;
+		const before = catalogPushes.length;
 		discoveryStatus = 503;
-		const first = await f.service.models();
+		const first = await f.service.models(false);
 		assert.deepEqual(first.models, []);
 		assert.equal(first.status.accounts[0].connected, true);
-		assert.match(first.status.catalogError, /HTTP 503/);
+		assert.match(first.status.catalogError, /model catalog is unavailable/);
 		assert.ok(first.authorityRevision > healthy.authorityRevision);
-		assert.equal(catalogPushes, before + 1);
+		assert.deepEqual(catalogPushes.slice(before), [false]);
 
-		discoveryStatus = 504;
-		assert.match((await f.service.models()).status.catalogError, /HTTP 504/);
-		assert.equal(catalogPushes, before + 1);
+		assert.equal((await f.service.models(false)).status.catalogError, first.status.catalogError);
+		assert.deepEqual(catalogPushes.slice(before), [false]);
 
 		discoveryStatus = 200;
-		const recovered = await f.service.models();
+		const recovered = await f.service.models(false);
 		assert.deepEqual(recovered.models, healthy.models);
 		assert.equal(recovered.status.catalogError, null);
-		assert.equal(catalogPushes, before + 2);
+		assert.deepEqual(catalogPushes.slice(before), [false, false]);
+
+		discoveryStatus = 503;
+		await f.service.models();
+		assert.deepEqual(catalogPushes.slice(before), [false, false, true]);
 	} finally { f.service.close(); }
 });
 

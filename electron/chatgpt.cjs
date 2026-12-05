@@ -137,7 +137,10 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		return groups;
 	}
 	const backgroundAllowed = () => state?.allowBackgroundUse !== false && backgroundIntent?.enabled !== false;
-	const notify = (invalidate = "none") => { revision++; onChange({ channel: "lh:chatgpt", kind: "state", stamp: stamp(), status: snapshot(), invalidate }); };
+	const notify = (invalidate = "none", notifyCatalogReaders = true) => {
+		revision++;
+		onChange({ channel: "lh:chatgpt", kind: "state", stamp: stamp(), status: snapshot(), invalidate, notifyCatalogReaders });
+	};
 	function stop(backgroundOnly = false) {
 		if (backgroundOnly) {
 			backgroundAbort.abort();
@@ -217,7 +220,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			if (!response.ok) {
 				const body = await response.json().catch(() => ({}));
 				const oauthCode = typeof body.error === "string" ? body.error : body.error?.code;
-				throw Object.assign(fail(oauthCode === "invalid_grant" || response.status === 401 || response.status === 403 ? "expired" : "network"), { oauthCode, httpStatus: response.status, retryable: response.status >= 500 });
+				throw Object.assign(fail(oauthCode === "invalid_grant" || response.status === 401 || response.status === 403 ? "expired" : "network"), { oauthCode, retryable: response.status >= 500 });
 			}
 			return await response.json();
 		} catch (err) {
@@ -424,7 +427,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		return credential(background, expected);
 	}
 	const modelValue = () => ({ ...stamp(), status: snapshot(), accountId: active()?.id ?? null, models: catalog });
-	async function models() {
+	async function models(notifyCatalogReaders = true) {
 		const sequence = ++catalogSequence;
 		try {
 			await ready();
@@ -452,20 +455,14 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			catalog = visible;
 			if (changed) authorityRevision++;
 			const hadError = catalogError !== null; catalogError = null;
-			if (changed || hadError) notify();
+			if (changed || hadError) notify("none", notifyCatalogReaders);
 			return modelValue();
-		} catch (err) {
+		} catch {
 			if (sequence === catalogSequence) {
-				const hadModels = catalog.length > 0;
 				const firstFailure = catalogError === null;
-				if (hadModels) { catalog = []; authorityRevision++; }
+				if (catalog.length) { catalog = []; authorityRevision++; }
 				catalogError = publicError(fail("catalog"));
-				if (Number.isInteger(err?.httpStatus)) catalogError += ` OpenAI returned HTTP ${err.httpStatus}.`;
-				else if (err?.name === "TimeoutError") catalogError += " The request to OpenAI timed out.";
-				else if (err?.code === "network") catalogError += " The request to OpenAI could not be completed.";
-				// The renderer re-reads on a status change. Repeated failures must
-				// settle the read so the user can see the error and retry manually.
-				if (firstFailure || hadModels) notify();
+				if (firstFailure) notify("none", notifyCatalogReaders);
 			}
 			return modelValue();
 		}
