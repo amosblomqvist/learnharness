@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "mcp-servers",
+  "name": "MCP servers",
+  "version": "0.1.0",
+  "minAppVersion": "0.7.0",
+  "description": "Connect your own MCP servers (local commands or web URLs, with OAuth sign-in) and give their tools to the teacher and practice agents. Servers receive whatever the agent sends them; add only servers you trust.",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}
