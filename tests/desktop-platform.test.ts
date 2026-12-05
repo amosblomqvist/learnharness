@@ -75,7 +75,7 @@ describe("desktop development startup", () => {
 				return mainRequire(id);
 			},
 			process: { platform: "linux", argv: [], env: { LH_DEV_URL: devUrl }, on() {} },
-			AbortController,
+			AbortController, URL,
 			__dirname: dirname(mainFile),
 		};
 		runInNewContext(mainSource, context, { filename: mainFile });

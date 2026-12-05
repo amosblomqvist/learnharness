@@ -17,12 +17,14 @@ const mainRequire = createRequire(mainFile);
 const appUrl = "http://127.0.0.1:9000";
 
 type OpenHandler = (details: { url: string }) => { action: string };
+type PermissionHandler = (wc: unknown, permission: string, callback: (granted: boolean) => void, details: { requestingUrl?: string }) => void;
 
 function appWindow() {
 	const opened: string[] = [];
 	const logged: string[] = [];
 	let userData = "/tmp/learnharness-external-links/app-data/LearnHarness-forked";
 	let openHandler: OpenHandler | undefined;
+	let permissionHandler: PermissionHandler | undefined;
 	class FakeWebContents extends EventEmitter {
 		setWindowOpenHandler(handler: OpenHandler) { openHandler = handler; }
 		send() {}
@@ -44,7 +46,7 @@ function appWindow() {
 		app, BrowserWindow: FakeWindow,
 		Menu: { buildFromTemplate: (value: unknown) => value, setApplicationMenu() {} },
 		ipcMain: { on() {}, handle() {} },
-		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
+		session: { defaultSession: { setPermissionRequestHandler: (handler: PermissionHandler) => { permissionHandler = handler; }, setPermissionCheckHandler() {} } },
 		shell: { openExternal: async (target: string) => { opened.push(target); } },
 	};
 	const context = createContext({
@@ -64,7 +66,12 @@ function appWindow() {
 		win.webContents.emit("will-navigate", { preventDefault: () => { prevented = true; } }, target);
 		return prevented;
 	};
-	return { opened, logged, navigate, openWindow: (target: string) => openHandler!({ url: target }) };
+	const requestPermission = (permission: string, requestingUrl: string | undefined) => {
+		const answers: boolean[] = [];
+		permissionHandler!(win.webContents, permission, (granted) => answers.push(granted), { requestingUrl });
+		return answers;
+	};
+	return { opened, logged, navigate, requestPermission, openWindow: (target: string) => openHandler!({ url: target }) };
 }
 
 const allowed = ["https://en.wikipedia.org/wiki/Entropy", "http://example.com/paper", "mailto:teacher@example.com"];
@@ -87,7 +94,7 @@ describe("links leaving the app window", () => {
 
 	it("navigating away from the app is cancelled; only http, https and mailto then open outside", () => {
 		const w = appWindow();
-		for (const target of [...allowed, ...blocked.filter((target) => target !== "not a url")]) {
+		for (const target of [...allowed, ...blocked]) {
 			assert.equal(w.navigate(target), true, target);
 		}
 		assert.deepEqual(w.opened, allowed);
@@ -106,5 +113,20 @@ describe("links leaving the app window", () => {
 		assert.equal(lines.length, 1);
 		assert.match(lines[0]!, /scheme smb:/);
 		assert.ok(!lines[0]!.includes("attacker.example"));
+	});
+});
+
+describe("permission requests", () => {
+	it("grants an allowlisted permission only to the app origin, and answers exactly once", () => {
+		const w = appWindow();
+		assert.deepEqual(w.requestPermission("media", `${appUrl}/chat`), [true]);
+		assert.deepEqual(w.requestPermission("geolocation", `${appUrl}/chat`), [false]);
+		assert.deepEqual(w.requestPermission("media", "https://attacker.example/"), [false]);
+		assert.deepEqual(w.requestPermission("media", undefined), [false]);
+	});
+
+	it("denies a malformed requesting URL instead of leaving the request unanswered", () => {
+		const w = appWindow();
+		assert.deepEqual(w.requestPermission("media", "not a url"), [false]);
 	});
 });
