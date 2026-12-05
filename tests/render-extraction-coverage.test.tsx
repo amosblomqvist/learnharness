@@ -332,7 +332,7 @@ describe("CoverageMenuBlock — overlapping activity, poll and POST reads", () =
 			fetch: async (input: unknown, init?: RequestInit) => {
 				const url = String(input);
 				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
-				if (url === "/api/chats/chat_overlap") {
+				if (url === "/api/chats/chat_overlap?view=coverage") {
 					if (holdReads) return new Promise<Response>(resolve => pending.push(resolve));
 					return Response.json({ coverage: coverage() });
 				}
@@ -417,7 +417,7 @@ describe("CoverageMenuBlock — settles the click even without a running observa
 			IS_REACT_ACT_ENVIRONMENT: true,
 			fetch: async (input: unknown, init?: RequestInit) => {
 				const url = String(input);
-				if (url === "/api/chats/chat_fast_fail" && (!init?.method || init.method === "GET")) {
+				if (url === "/api/chats/chat_fast_fail?view=coverage" && (!init?.method || init.method === "GET")) {
 					coverageReads++;
 					if (coverageReads >= 2 && scenario.readFailed) return new Response(null, { status: 503 });
 					return Response.json({

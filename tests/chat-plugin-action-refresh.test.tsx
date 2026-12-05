@@ -10,7 +10,7 @@ import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 // Exercise Chat -> DockOverlay -> QuestionDock, not a test-authored notification bridge.
 for (const thinking of [false, true]) for (const overflow of [false, true]) test(`production Chat isolates ${thinking ? "thinking" : "answer"} edits with fresh ${overflow ? "overflow" : "inline"} and shortcut actions`, async () => {
-  let ownerRenders = 0, controller!: InteractionLayersController;
+  let ownerRenders = 0, statsFetches = 0, controller!: InteractionLayersController;
   // Count the actual component function without replacing its hooks or children.
   const TrackedChat = new Proxy(Chat, { apply(target, self, args) { ownerRenders++; return Reflect.apply(target, self, args); } });
   const messages: LhMessage[] = [{
@@ -22,7 +22,7 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
   }];
   function Session() {
     controller = useInteractionLayers();
-    return <><KeyboardShortcuts /><TrackedChat chatId="one" title="Synthetic lesson" initialMessages={messages} /></>;
+    return <><KeyboardShortcuts /><TrackedChat chatId="one" title="Synthetic lesson" initialMessages={messages} initialStats={{ turns: [] }} /></>;
   }
   const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
   // Fixed geometry: draft edits must not simulate legitimate dock-height updates.
@@ -55,12 +55,16 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
         if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
         if (url === "/api/settings") return Response.json({});
         if (url === "/api/chats/one") return Response.json({ id: "one", messages });
+        if (url === "/api/chats/one/settings") return Response.json({ settings: null });
+        if (url === "/api/chats/one?view=coverage") return Response.json({ coverage: null });
+        if (url === "/api/chats/one?view=stats") { statsFetches++; return Response.json({ turns: [] }); }
         if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
         if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
         assert.fail(`Unexpected fixture request: ${url}`);
       },
     });
     const mounted = fixture;
+    assert.equal(statsFetches, 0, "initial stats from the page avoid a duplicate read");
     const editor = () => mounted.document.querySelector<HTMLElement>(`[data-testid="${thinking ? "thinking" : "answer"}-field"] [data-file-path-input]`)!;
     assert.ok(editor(), "production dock must expose the real field");
     await mounted.resize(overflow ? 120 : 2400);
@@ -85,6 +89,7 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
     await mounted.render(null);
     assert.equal(mounted.owner.manager.shortcutPageContext(), undefined, "departed Chat must release its shortcut reader");
     await mounted.render(<Session />);
+    assert.equal(statsFetches, 0, "a remount with a page snapshot still avoids a duplicate read");
     assert.equal(editor().textContent, "", "re-entry must not retain the departed form's draft");
     const context = mounted.owner.manager.shortcutPageContext();
     assert.equal(context?.surface, "session");

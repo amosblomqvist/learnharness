@@ -44,6 +44,7 @@ function catalog(connected = true): ModelCatalogResponse {
 function Reader() { snapshot = useModelCatalog(); return null; }
 function setup(onClose = () => {}, onDone = (_models: ModelsSettings) => {}) { return <SetupDialog open onClose={onClose} onDone={onDone} />; }
 function installFetch() {
+	notifySettingsSaved("keys");
 	requests = []; writes = [];
 	globalThis.fetch = async (input, init) => {
 		const path = String(input);
@@ -68,6 +69,24 @@ async function warm(body = catalog()) { await render(<Reader />); await answer(0
 afterEach(async () => {
 	await act(async () => root?.unmount()); host?.remove(); root = undefined; host = undefined;
 	globalThis.fetch = originalFetch;
+});
+
+test("passive readers reuse the catalog across remounts and respect invalidation without mounted readers", async () => {
+	installFetch(); await warm();
+	await render(<><Reader key="original" /><Reader key="additional" /></>);
+	assert.equal(requests.length, 1);
+	await render(null);
+	await render(<Reader />);
+	assert.equal(requests.length, 1);
+	assert.ok(snapshot.catalog);
+	await render(null);
+	await act(async () => notifySettingsSaved("models"));
+	assert.equal(requests.length, 1);
+	await render(<Reader />);
+	assert.equal(requests.length, 2);
+	assert.equal(Boolean(snapshot.catalog), false);
+	await answer(1, catalog(false));
+	assert.equal(snapshot.catalog?.models.length, 0);
 });
 
 test("cold setup is loading, not keyless; failure/Retry does not invent a key stage", async () => {
@@ -226,8 +245,13 @@ test("blocked session recovery opens its ordinary picker, never changes Strong o
 	const requestsOnly = globalThis.fetch; const sessionWrites: unknown[] = [];
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: globals } });
-		if (input === "/api/chats/fixture") return Response.json({ settings: session });
-		if (input === "/api/chats/fixture/settings") { const next = JSON.parse(String(init?.body)); sessionWrites.push(next); return Response.json({ settings: next }); }
+		if (input === "/api/chats/fixture/settings") {
+			if ((init?.method ?? "GET") === "GET") return Response.json({ settings: session });
+			assert.equal(init?.method, "PUT");
+			const next = JSON.parse(String(init?.body));
+			sessionWrites.push(next);
+			return Response.json({ settings: next });
+		}
 		return requestsOnly(input, init);
 	};
 	await warm(body); let selected: string | undefined;
@@ -253,13 +277,19 @@ for (const result of ["override", "legacy", "http-failure", "network-failure"] a
 	let rejectSession!: (reason: Error) => void;
 	const sessionRead = new Promise<Response>((resolve, reject) => { resolveSession = resolve; rejectSession = reject; });
 	const requestsOnly = globalThis.fetch;
+	let sessionReads = 0;
 	globalThis.fetch = async (input, init) => {
 		if (input === "/api/settings") return Response.json({ settings: { models: globals } });
-		if (input === "/api/chats/fixture") return sessionRead;
+		if (input === "/api/chats/fixture/settings") {
+			assert.equal(init?.method ?? "GET", "GET");
+			sessionReads++;
+			return sessionRead;
+		}
 		return requestsOnly(input, init);
 	};
 	await warm(body); const identities: Array<string | undefined> = [];
 	await render(<><Reader /><StatsBar turns={[]} chatId="fixture" onModelChange={(id) => { identities.push(id); }} /></>);
+	assert.equal(sessionReads, 1, "the pending read belongs to the session settings endpoint");
 	assert.ok(snapshot.catalog, "catalog is already known, not the deferred unknown-catalog case");
 	assert.equal(element("stats-model").textContent, "—▾");
 	assert.equal(identities.at(-1), undefined);

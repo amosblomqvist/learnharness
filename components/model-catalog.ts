@@ -10,7 +10,7 @@ let catalogCache: ModelCatalogResponse | undefined;
 let catalogError = false;
 let catalogInflight: Promise<void> | undefined;
 let catalogGeneration = 0;
-let stopCatalogSignals: (() => void) | undefined;
+let catalogSignalsWindow: Window | undefined;
 const catalogReaders = new Set<() => void>();
 const publishCatalog = () => { for (const reader of catalogReaders) reader(); };
 
@@ -51,24 +51,26 @@ export async function refreshRemoteModelCatalog() {
 	return outcome;
 }
 
-export function useModelCatalog(): { catalog: ModelCatalogResponse | undefined; failed: boolean; refresh: () => void } {
+export function useModelCatalog(revalidateOnMount = false): { catalog: ModelCatalogResponse | undefined; failed: boolean; refresh: () => void } {
 	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: catalogError }));
 	useEffect(() => {
-		const first = catalogReaders.size === 0;
 		const read = () => setSnapshot({ catalog: catalogCache, failed: catalogError });
 		catalogReaders.add(read);
-		if (first) {
-			stopCatalogSignals = onSettingsSaved((section) => {
-				if (section === "keys" || section === "claudeCode") {
-					catalogGeneration++; catalogInflight = undefined; catalogCache = undefined;
-					fetchCatalog();
-				} else if (section === "models") fetchCatalog(true);
+		if (catalogSignalsWindow !== window) {
+			catalogSignalsWindow = window;
+			// Keep invalidation alive between readers, without fetching for an empty view.
+			onSettingsSaved((section) => {
+				const connectionChanged = section === "keys" || section === "claudeCode";
+				if (!connectionChanged && section !== "models") return;
+				if (connectionChanged || !catalogReaders.size) catalogCache = undefined;
+				if (catalogReaders.size) fetchCatalog(true);
+				else { catalogGeneration++; catalogInflight = undefined; }
 			});
-			fetchCatalog(true);
-		} else fetchCatalog();
+		}
+		if (revalidateOnMount || !catalogCache) fetchCatalog();
 		read();
-		return () => { catalogReaders.delete(read); if (!catalogReaders.size) { stopCatalogSignals?.(); stopCatalogSignals = undefined; } };
-	}, []);
+		return () => { catalogReaders.delete(read); };
+	}, [revalidateOnMount]);
 	const refresh = useCallback(() => fetchCatalog(true), []);
 	return { ...snapshot, refresh };
 }
