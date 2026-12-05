@@ -25,14 +25,16 @@ setTimeout(post,50);
 setTimeout(post,400);
 })();</script>`;
 
-/** The iframe document: `headStyle` (CSS) right after `<head>` (prepended
- * when there is no head) and the bridge before `</body>` (appended when
+/** The iframe document: `headStyle` (CSS) right after `<head>`, else after
+ * `<html>`, else after a leading doctype (anything before the doctype means
+ * quirks mode), else prepended; and the bridge before `</body>` (appended when
  * there is no body close). */
 export function buildFrameSrcDoc(html: string, headStyle?: string): string {
 	let doc = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, () => `${FRAME_BRIDGE_SCRIPT}</body>`) : `${html}${FRAME_BRIDGE_SCRIPT}`;
 	if (headStyle !== undefined) {
 		const style = `<style>${headStyle}</style>`;
-		doc = /<head(\s[^>]*)?>/i.test(doc) ? doc.replace(/<head(\s[^>]*)?>/i, (open) => `${open}${style}`) : `${style}${doc}`;
+		const anchor = [/<head(\s[^>]*)?>/i, /<html(\s[^>]*)?>/i, /^(\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i].find((pattern) => pattern.test(doc));
+		doc = anchor ? doc.replace(anchor, (open) => `${open}${style}`) : `${style}${doc}`;
 	}
 	return doc;
 }

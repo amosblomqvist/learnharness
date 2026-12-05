@@ -65,6 +65,7 @@ import {
 	type LhMessage,
 	type ModelSlotName,
 	chatHasStarted,
+	numberWidgetFences,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
@@ -2003,7 +2004,7 @@ export function Chat({
 															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
 																{part.widgetSource ? (
 																	<WidgetSourceContext.Provider value={{ ...part.widgetSource, text: part.text ?? "" }}>
-																		<MessageResponse>{part.text}</MessageResponse>
+																		<MessageResponse>{numberWidgetFences(part.text ?? "")}</MessageResponse>
 																	</WidgetSourceContext.Provider>
 																) : <MessageResponse>{part.text}</MessageResponse>}
 															</div>

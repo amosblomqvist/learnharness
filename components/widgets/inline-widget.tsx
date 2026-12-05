@@ -14,7 +14,7 @@
  */
 
 import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { MaximizeIcon, RotateCcwIcon, WrenchIcon } from "lucide-react";
+import { MaximizeIcon, RotateCcwIcon, WrenchIcon, XIcon } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { HostDialog } from "@/components/host-dialog";
 import { useOptionalServerEvent } from "@/components/server-events";
@@ -27,10 +27,9 @@ import {
 	type FrameBridgeState,
 	type HeightBounds,
 } from "@/components/artifacts/frame-bridge";
-import { parseWidgetSegments, parseWidgetSpec, widgetId, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource } from "@/src/core";
+import { MAX_WIDGET_ERROR_LENGTH, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource } from "@/src/core";
 
 export const WIDGET_HEIGHT_BOUNDS: HeightBounds = { min: 180, max: 900 };
-const MAX_REPAIR_ERROR_LENGTH = 2000;
 
 /** The chat page's widget records, seeded from the chat record and kept
  *  current by each widget (a remount reads the latest one, no refetch). */
@@ -45,17 +44,14 @@ export const WidgetSourceContext = createContext<(WidgetSource & { text: string 
 
 // ─── fence resolution + theme (pure) ─────────────────────────────────────────
 
-/** The parsed widget fence a rendered code block is, or null when the parser
- *  does not read it as one (the block then stays a plain code block). Matched
- *  by body — Streamdown flags incomplete fences only while animating — with a
- *  still-incomplete block falling back to the text's trailing open fence.
- *  Identical specs in one text resolve to the first. */
-export function resolveWidgetFence(text: string, source: string, incomplete: boolean): WidgetFence | null {
+/** The parsed widget fence a rendered code block is, found by the ordinal in
+ *  its meta (numberWidgetFences), or null when the parser does not read it as
+ *  one (the block then stays a plain code block). */
+export function resolveWidgetFence(text: string, meta: string): WidgetFence | null {
+	const index = widgetFenceIndex(meta);
+	if (index === null) return null;
 	const fences = parseWidgetSegments(text).filter((segment): segment is WidgetFence => segment.kind === "widget");
-	const match = fences.find((fence) => fence.specText.trim() === source.trim());
-	if (match) return match;
-	const last = fences.at(-1);
-	return incomplete && last && !last.closed ? last : null;
+	return fences[index] ?? null;
 }
 
 /** App theme token → widget token (the builder's theme contract). */
@@ -146,13 +142,18 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 	chat: ChatWidgets;
 	source: WidgetSource;
 	fence: WidgetFence;
-	/** Rendered when the server knows no such widget (404). */
+	/** Rendered when the server knows no such widget: a 404 for a fence that
+	 *  was already closed when this mounted. */
 	fallback: ReactNode;
 }) {
 	const { chatId, records } = chat;
 	const [id, setId] = useState<WidgetId | null>(null);
 	const [load, setLoad] = useState<WidgetLoad>({ kind: "pending" });
 	const themeCss = useWidgetThemeCss();
+	// A fence that closes while mounted is still being picked up by the server.
+	const [closedAtMount] = useState(fence.closed);
+	/** Only the response to the latest request (read or action) applies. */
+	const latestRequest = useRef(0);
 	const index = source.fenceOffset + fence.index;
 
 	useEffect(() => {
@@ -171,16 +172,18 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 	}, [records]);
 
 	const refetch = useCallback(async (target: WidgetId) => {
+		const request = ++latestRequest.current;
 		const result = await widgetRequest(`/api/chats/${encodeURIComponent(chatId)}/widgets/${target}`);
+		if (request !== latestRequest.current) return;
 		if (result.ok) accept(result.record);
-		else if (result.status === 404) setLoad({ kind: "unknown" });
-	}, [chatId, accept]);
+		else if (result.status === 404 && closedAtMount) setLoad((current) => (current.kind === "record" ? current : { kind: "unknown" }));
+	}, [chatId, accept, closedAtMount]);
 
 	useEffect(() => {
 		if (!id) return;
 		const known = records.get(id);
 		if (known) setLoad({ kind: "record", record: known });
-		// A building record may be orphaned by a restart: reading restarts it.
+		// A building record may have finished since the page was loaded.
 		if (!known || known.status === "building") void refetch(id);
 	}, [id, records, refetch]);
 
@@ -191,10 +194,13 @@ export function InlineWidget({ chat, source, fence, fallback }: {
 	const act = async (action: "retry" | "repair", error?: string) => {
 		if (!id) return;
 		if (load.kind === "record") setLoad({ kind: "record", record: { id, specText: load.record.specText, status: "building", attempt: 1, startedAt: new Date().toISOString() } });
+		const request = ++latestRequest.current;
 		const result = await widgetRequest(`/api/chats/${encodeURIComponent(chatId)}/widgets/${id}/${action}`, {
 			method: "POST",
-			...(error !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ error: error.slice(0, MAX_REPAIR_ERROR_LENGTH) }) } : {}),
+			...(error !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ error: error.slice(0, MAX_WIDGET_ERROR_LENGTH) }) } : {}),
 		});
+		// A newer read (the action's own widget-changed event) supersedes this.
+		if (request !== latestRequest.current) return;
 		if (result.ok) accept(result.record);
 		else setLoad({ kind: "error", error: result.error });
 	};
@@ -305,7 +311,12 @@ export function WidgetCard({ state, themeCss, onRetry, onRepair }: {
 				backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-black/50" }}
 				frame={<div className="flex h-[90vh] w-[calc(100vw-2rem)] max-w-6xl flex-col rounded-xl border bg-card p-4 shadow-lg" onClick={(e) => e.stopPropagation()} />}
 			>
-				<div className="mb-2 truncate text-xs font-medium text-muted-foreground">{state.title}</div>
+				<div className="mb-2 flex items-center justify-between gap-2">
+					<span className="truncate text-xs font-medium text-muted-foreground">{state.title}</span>
+					<button type="button" aria-label="Close full-screen visualization" title="Close" data-testid="widget-fullscreen-close" className={iconButton} onClick={() => setFullScreen(false)}>
+						<XIcon aria-hidden="true" className="size-3.5" />
+					</button>
+				</div>
 				<WidgetFrame title={state.title} srcDoc={srcDoc} fill />
 			</HostDialog>
 		</div>

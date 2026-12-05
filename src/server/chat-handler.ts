@@ -200,11 +200,11 @@ function retentionForSlot(slot: ModelSlotName) {
  *  route entry shares its in-flight builds (turn-liveness precedent). */
 export const widgets: WidgetService = ((globalThis as typeof globalThis & { __lhWidgets?: WidgetService }).__lhWidgets ??= createWidgetService({
 	chatStore: stores.chatStore,
-	build: async (chatId, input) => {
+	build: async (chatId, input, abortSignal) => {
 		const engine = resolveEngine("widgetBuilder");
 		if (!engine) return { ok: false, error: "No model is configured for the widget builder (Settings → Models)." };
 		if (!providerKeyPresent(engine.model.provider)) return { ok: false, error: `The ${engine.model.provider} API key for the widget builder is missing.` };
-		return runWidgetBuilder(input, { engine, chatId });
+		return runWidgetBuilder(input, { engine, chatId, abortSignal });
 	},
 }));
 

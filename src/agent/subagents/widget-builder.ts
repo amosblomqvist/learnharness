@@ -4,7 +4,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import { serverExecute } from "../tool-execute.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
-import type { WidgetSpec } from "../../core/widgets.ts";
+import { MAX_WIDGET_HTML_BYTES, utf8Bytes, type WidgetSpec } from "../../core/widgets.ts";
 import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
 import { healToolRecord } from "../tools/heal.ts";
 
@@ -76,6 +76,11 @@ Structure:
 - Smooth transitions between states (CSS transitions or requestAnimationFrame), never jarring jumps.
 - Responsive: width:100%, no fixed large heights, no horizontal scroll; let the page take its natural
   height. Canvas sizes itself from its container width (and devicePixelRatio).
+- Accessible: every icon-only control has an aria-label; every control works from the keyboard (native
+  button/input elements, or tabindex plus key handlers), with a visible focus state.
+- Honour @media (prefers-reduced-motion: reduce): disable or shorten transitions and animations, and do not
+  autoplay (also check window.matchMedia in script-driven animation).
+- The document is at most ${MAX_WIDGET_HTML_BYTES / 1024} KB.
 - Zero runtime errors. Handle edge cases (empty data, divide by zero, extreme slider values, rapid clicks).
 
 Theme — the host defines these CSS variables from the app theme (light or dark). Use ONLY them for colour
@@ -95,6 +100,15 @@ THE HOUSE RULE — never deliver untested. You have at most ${MAX_WRITES} write_
    (e.g. "typeof render === 'function' && STEPS.length === 4") to check deeper.
 3. If run_widget reports problems, fix the document (write_widget) and run it again.
 4. When run_widget reports PASSED, finish with one short sentence describing the widget — NEVER the HTML.`;
+
+/** The headless run behind the size gate: an oversize document fails like a
+ * broken one, so the fix rounds can shrink it. */
+async function testDocument(headless: HeadlessApi, html: string, opts?: { probe: string }): Promise<DemoRunResult> {
+	const bytes = utf8Bytes(html);
+	if (bytes <= MAX_WIDGET_HTML_BYTES) return headless.runDemo(html, opts);
+	const error = `document is ${Math.ceil(bytes / 1024)} KB; the limit is ${MAX_WIDGET_HTML_BYTES / 1024} KB`;
+	return { ok: false, consoleErrors: [], pageErrors: [error], failedRequests: [] };
+}
 
 interface BuilderState {
 	html: string | null;
@@ -150,7 +164,7 @@ function createWidgetBuilderTools(
 				if (!state.html) return "ERROR: nothing to run — call write_widget first.";
 				let result: DemoRunResult;
 				try {
-					result = await headless.runDemo(state.html, probe ? { probe } : undefined);
+					result = await testDocument(headless, state.html, probe ? { probe } : undefined);
 				} catch (err) {
 					const msg = err instanceof Error ? err.message : String(err);
 					onActivity?.("run_widget: browser error");
@@ -252,7 +266,7 @@ export async function runWidgetBuilder(input: WidgetBuilderInput, opts: WidgetBu
 	if (!verdict) {
 		opts.onActivity?.("final verification");
 		try {
-			verdict = await headless.runDemo(state.html);
+			verdict = await testDocument(headless, state.html);
 		} catch (err) {
 			return { ok: false, error: `final verification crashed — ${err instanceof Error ? err.message : String(err)}` };
 		}

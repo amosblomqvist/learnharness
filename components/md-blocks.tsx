@@ -262,7 +262,7 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 	// Widget fences only in a chat's assistant text; the parser, not the
 	// language tag alone, decides. Anywhere else it stays a code block.
 	if (language === "widget-spec" && chatWidgets && widgetSource && !displayOnly) {
-		const fence = resolveWidgetFence(widgetSource.text, source, incomplete);
+		const fence = resolveWidgetFence(widgetSource.text, meta);
 		if (fence) return <InlineWidget chat={chatWidgets} source={widgetSource} fence={fence} fallback={fallback} />;
 	}
 	return displayOnly ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback} />;

@@ -70,8 +70,9 @@ export interface ChatRecord {
 /** sha256 identity of one widget fence (core/widgets.ts widgetId). */
 export type WidgetId = string & { readonly __brand: "WidgetId" };
 
-/** One inline widget's build state. Times are ISO strings. */
-export type WidgetRecord = { id: WidgetId; specText: string } & (
+/** One inline widget's build state. Times are ISO strings. `retries` counts
+ * the learner's Retry builds (absent = 0). */
+export type WidgetRecord = { id: WidgetId; specText: string; retries?: number } & (
 	| { status: "building"; attempt: number; startedAt: string }
 	| { status: "ready"; html: string; builtAt: string; repairs: number }
 	| { status: "failed"; error: string; kind: "invalid_spec" | "build" | "runtime"; failedAt: string }

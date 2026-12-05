@@ -24,6 +24,28 @@ export interface WidgetFence {
 export type WidgetSegment = { kind: "markdown"; text: string } | WidgetFence;
 
 export function parseWidgetSegments(text: string): WidgetSegment[] {
+	return walk(text).segments;
+}
+
+/** The text with each widget fence's ordinal stamped on its opener line. A
+ * markdown renderer that parses block by block hands it back as that code
+ * block's meta (widgetFenceIndex), so identical specs stay distinct. */
+export function numberWidgetFences(text: string): string {
+	const lines = text.split(/\r?\n/);
+	walk(text).openers.forEach((line, index) => {
+		lines[line] = `${lines[line]!.trimEnd()} lh-widget=${index}`;
+	});
+	return lines.join("\n");
+}
+
+/** The ordinal numberWidgetFences stamped, or null for any other meta. */
+export function widgetFenceIndex(meta: string): number | null {
+	const digits = /^lh-widget=(\d+)$/.exec(meta.trim())?.[1];
+	return digits === undefined ? null : Number(digits);
+}
+
+function walk(text: string): { segments: WidgetSegment[]; openers: number[] } {
+	const openers: number[] = [];
 	const segments: WidgetSegment[] = [];
 	let markdown: string[] = [];
 	let widget: { indent: number; ticks: number; body: string[] } | null = null;
@@ -41,7 +63,7 @@ export function parseWidgetSegments(text: string): WidgetSegment[] {
 		widget = null;
 	};
 
-	for (const line of text.split(/\r?\n/)) {
+	for (const [lineNumber, line] of text.split(/\r?\n/).entries()) {
 		const [, indent = "", marker = "", info = ""] = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
 		const bare = marker !== "" && info.trim() === "";
 		if (widget) {
@@ -52,6 +74,7 @@ export function parseWidgetSegments(text: string): WidgetSegment[] {
 			if (bare && marker.startsWith(otherFence)) otherFence = null;
 		} else if (marker[0] === "`" && info.trim() === "widget-spec") {
 			flushMarkdown();
+			openers.push(lineNumber);
 			widget = { indent: indent.length, ticks: marker.length, body: [] };
 		} else {
 			markdown.push(line);
@@ -61,7 +84,7 @@ export function parseWidgetSegments(text: string): WidgetSegment[] {
 	}
 	flushWidget(false);
 	flushMarkdown();
-	return segments;
+	return { segments, openers };
 }
 
 function widgetFences(text: string): WidgetFence[] {

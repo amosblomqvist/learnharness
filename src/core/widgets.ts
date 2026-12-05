@@ -5,6 +5,18 @@
 import { z } from "zod";
 import type { WidgetId } from "./contracts/chat.ts";
 
+/** Size and count limits, enforced where data enters (UTF-8 bytes). */
+export const MAX_WIDGET_SPEC_BYTES = 16 * 1024;
+export const MAX_WIDGET_HTML_BYTES = 512 * 1024;
+/** Longest error string stored or sent to the builder. */
+export const MAX_WIDGET_ERROR_LENGTH = 2000;
+/** Widget fences built per assistant message; later ones fail. */
+export const MAX_WIDGETS_PER_MESSAGE = 6;
+
+export function utf8Bytes(text: string): number {
+	return new TextEncoder().encode(text).length;
+}
+
 /** The JSON inside a ```widget-spec fence. Unknown keys are dropped. */
 const widgetSpecSchema = z.object({
 	title: z.string().trim().min(1),
@@ -20,6 +32,7 @@ export type WidgetSpec = z.infer<typeof widgetSpecSchema>;
 export type WidgetSpecResult = { ok: true; spec: WidgetSpec } | { ok: false; error: string };
 
 export function parseWidgetSpec(text: string): WidgetSpecResult {
+	if (utf8Bytes(text) > MAX_WIDGET_SPEC_BYTES) return { ok: false, error: `Widget spec is larger than ${MAX_WIDGET_SPEC_BYTES / 1024} KB` };
 	let json: unknown;
 	try {
 		json = JSON.parse(text);

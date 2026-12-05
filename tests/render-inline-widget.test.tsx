@@ -2,28 +2,32 @@
  * Inline widgets, frontend (plan D5/D8/D10): the widget-spec dispatch in
  * MarkdownCode, the card states, the iframe document and the view's
  * widgetSource. Static HTML via react-dom/server (effects never run, so a
- * dispatched widget stays at its pending skeleton) + linkedom.
+ * dispatched widget stays at its pending skeleton) + linkedom. The response
+ * ordering tests mount InlineWidget with react-dom/client and a stubbed fetch.
  */
 
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
+import { createNotifyHub, ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { buildFrameSrcDoc, clampHeight, FRAME_BRIDGE_SCRIPT, reduceFrameBridgeState, INITIAL_FRAME_BRIDGE_STATE } from "../components/artifacts/frame-bridge.ts";
 import {
 	ChatWidgetsContext,
+	InlineWidget,
 	resolveWidgetFence,
 	WidgetCard,
 	WIDGET_HEIGHT_BOUNDS,
 	WidgetSourceContext,
 	widgetThemeCss,
 } from "../components/widgets/inline-widget.tsx";
-import { projectView, type LhMessage } from "../src/core/index.ts";
+import { createWidgetService } from "../src/server/widgets.ts";
+import { numberWidgetFences, parseWidgetSegments, projectView, widgetId, type LhMessage, type WidgetRecord } from "../src/core/index.ts";
 
 const render = (node: React.ReactNode) => renderMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
 const doc = (html: string) => parseHTML(`<!doctype html><html><body>${html}</body></html>`).document;
@@ -36,7 +40,7 @@ function inChat(text: string) {
 	return (
 		<ChatWidgetsContext.Provider value={{ chatId: "c1", records: new Map() }}>
 			<WidgetSourceContext.Provider value={{ messageTimestamp: 1, fenceOffset: 0, text }}>
-				<MessageResponse>{text}</MessageResponse>
+				<MessageResponse>{numberWidgetFences(text)}</MessageResponse>
 			</WidgetSourceContext.Provider>
 		</ChatWidgetsContext.Provider>
 	);
@@ -71,13 +75,124 @@ describe("widget-spec dispatch", () => {
 		assert.match(noSource, /data-testid="md-code"/, "side chats and other markdown in the chat page carry no widget source");
 	});
 
-	it("resolveWidgetFence decides widget-ness from the parser", () => {
-		const text = `${FENCE}\n\n\`\`\`widget-spec extra\n{}\n\`\`\`\n\n\`\`\`widget-spec\n{"title":"B"}`;
-		assert.equal(resolveWidgetFence(text, SPEC + "\n", false)?.index, 0);
-		assert.equal(resolveWidgetFence(text, "{}", false), null, "an info string other than exactly widget-spec is code");
-		assert.equal(resolveWidgetFence(text, '{"title":"B"}', false)?.index, 1, "the open trailing fence, matched by body");
-		assert.equal(resolveWidgetFence(text, '{"title":"B', true)?.index, 1, "an incomplete block falls back to the open trailing fence");
-		assert.equal(resolveWidgetFence(FENCE, '{"ti', true), null, "no open fence to stream into");
+	it("only parser-recognised fences are numbered; identical specs stay distinct", () => {
+		const text = `${FENCE}\n\n\`\`\`widget-spec extra\n{}\n\`\`\`\n\n${FENCE}\n\n\`\`\`widget-spec\n{"title":"B"}`;
+		const openers = numberWidgetFences(text).split("\n").filter((line) => line.startsWith("```widget-spec"));
+		assert.deepEqual(openers, ["```widget-spec lh-widget=0", "```widget-spec extra", "```widget-spec lh-widget=1", "```widget-spec lh-widget=2"]);
+		assert.equal(resolveWidgetFence(text, "lh-widget=0")?.index, 0);
+		assert.equal(resolveWidgetFence(text, "lh-widget=1")?.index, 1, "the second identical body is the second widget");
+		assert.equal(resolveWidgetFence(text, "lh-widget=2")?.closed, false);
+		assert.equal(resolveWidgetFence(text, "extra"), null);
+		assert.equal(resolveWidgetFence(text, ""), null);
+		assert.equal(resolveWidgetFence(text, "lh-widget=3"), null);
+	});
+
+	it("each rendered duplicate fence mounts its own widget", () => {
+		const html = render(inChat(`${FENCE}\n\nbetween\n\n${FENCE}`));
+		assert.equal(doc(html).querySelectorAll('[data-testid="widget-building"]').length, 2);
+		assert.doesNotMatch(html, /data-testid="md-code"/);
+	});
+});
+
+describe("widget response ordering", () => {
+	const record = (id: WidgetRecord["id"]): WidgetRecord => ({ id, specText: SPEC, status: "failed", kind: "build", error: "from the server", failedAt: "2026-01-01" });
+	const notFound = () => Response.json({ error: "Not found" }, { status: 404 });
+
+	/** Mount one InlineWidget; every fetch waits for the test to answer it. */
+	async function mount(closed: boolean, run: (ctx: {
+		html: () => string;
+		close: () => Promise<void>;
+		changed: () => Promise<void>;
+		answer: (index: number, response: Response) => Promise<void>;
+		requests: () => number;
+		id: WidgetRecord["id"];
+	}) => Promise<void>) {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const pending: Array<(response: Response) => void> = [];
+		const globals = globalThis as Record<string, unknown>;
+		const stubs = {
+			window: Object.assign(dom.window, { matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }) }),
+			document: dom.document,
+			HTMLElement: dom.window.HTMLElement,
+			MutationObserver: dom.window.MutationObserver,
+			getComputedStyle: () => ({ getPropertyValue: () => "" }),
+			IS_REACT_ACT_ENVIRONMENT: true,
+			fetch: () => new Promise<Response>((resolve) => pending.push(resolve)),
+		};
+		const previous = new Map(Object.keys(stubs).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		for (const [key, value] of Object.entries(stubs)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+		const { createRoot } = await import("react-dom/client");
+		const host = dom.document.getElementById("root")!;
+		const root = createRoot(host);
+		let emit: (data: string) => void = () => {};
+		const connect = (): NotifySource => ({
+			close() {},
+			onOpen() {},
+			onEvent(name, cb) { if (name === "widget-changed") emit = cb; },
+		});
+		const chat = { chatId: "c1", records: new Map<string, WidgetRecord>() };
+		const id = await widgetId({ chatId: "c1", messageTimestamp: 1, index: 0, specText: SPEC });
+		const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		const show = (isClosed: boolean) => act(async () => root.render(
+			<ServerEventsProvider connect={connect}>
+				<InteractionLayersProvider>
+					<InlineWidget chat={chat} source={{ messageTimestamp: 1, fenceOffset: 0 }} fence={{ kind: "widget", index: 0, specText: SPEC, closed: isClosed }} fallback={<p>raw fence</p>} />
+				</InteractionLayersProvider>
+			</ServerEventsProvider>,
+		));
+		try {
+			await show(closed);
+			await tick();
+			await run({
+				html: () => host.innerHTML,
+				close: async () => { await show(true); await tick(); },
+				changed: async () => { await act(async () => emit(JSON.stringify({ chatId: "c1", widgetId: id }))); await tick(); },
+				answer: async (index, response) => { await act(async () => pending[index]!(response)); await tick(); },
+				requests: () => pending.length,
+				id,
+			});
+		} finally {
+			await act(async () => root.unmount());
+			for (const [key, descriptor] of previous) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else delete globals[key];
+			}
+		}
+	}
+
+	it("a stale 404 arriving after a newer record does not replace it", async () => {
+		await mount(true, async ({ html, changed, answer, requests, id }) => {
+			await changed();
+			assert.equal(requests(), 2);
+			await answer(1, Response.json(record(id)));
+			assert.match(html(), /from the server/);
+			await answer(0, notFound());
+			assert.match(html(), /from the server/);
+			assert.doesNotMatch(html(), /raw fence/);
+			await changed();
+			await answer(2, notFound());
+			assert.match(html(), /from the server/, "even a current 404 keeps a known record");
+		});
+	});
+
+	it("a 404 for a freshly closed fence keeps the skeleton", async () => {
+		await mount(false, async ({ html, close, answer, requests }) => {
+			assert.equal(requests(), 0);
+			await close();
+			await answer(0, notFound());
+			assert.match(html(), /widget-building/);
+			assert.doesNotMatch(html(), /raw fence/);
+		});
+	});
+
+	it("a 404 for a fence settled at mount falls back to the code block until a record appears", async () => {
+		await mount(true, async ({ html, changed, answer, id }) => {
+			await answer(0, notFound());
+			assert.match(html(), /raw fence/);
+			await changed();
+			await answer(1, Response.json(record(id)));
+			assert.match(html(), /from the server/);
+		});
 	});
 });
 
@@ -127,6 +242,13 @@ describe("frame document + height", () => {
 		assert.equal(buildFrameSrcDoc("<div>b</div>"), `<div>b</div>${FRAME_BRIDGE_SCRIPT}`, "no style without one");
 	});
 
+	it("without <head> the style never precedes the doctype", () => {
+		assert.equal(buildFrameSrcDoc("<!DOCTYPE html><p>b</p>", "S"), `<!DOCTYPE html><style>S</style><p>b</p>${FRAME_BRIDGE_SCRIPT}`);
+		assert.equal(buildFrameSrcDoc('<!doctype html>\n<html lang="en"><body>b</body></html>', "S"), `<!doctype html>\n<html lang="en"><style>S</style><body>b${FRAME_BRIDGE_SCRIPT}</body></html>`);
+		assert.equal(buildFrameSrcDoc("<!-- w -->\n<!doctype html><p>b</p>", "S"), `<!-- w -->\n<!doctype html><style>S</style><p>b</p>${FRAME_BRIDGE_SCRIPT}`);
+		assert.equal(buildFrameSrcDoc("<html><body>b</body></html>", "S"), `<html><style>S</style><body>b${FRAME_BRIDGE_SCRIPT}</body></html>`);
+	});
+
 	it("widget heights clamp to 180–900", () => {
 		assert.equal(clampHeight(40, WIDGET_HEIGHT_BOUNDS), 180);
 		assert.equal(clampHeight(512.4, WIDGET_HEIGHT_BOUNDS), 512);
@@ -154,5 +276,39 @@ describe("view widgetSource", () => {
 			undefined,
 			{ messageTimestamp: 42, fenceOffset: 1 },
 		]);
+	});
+});
+
+describe("client and server widget ids", () => {
+	it("agree for text + send_to_user + text fences", async () => {
+		const content = [
+			{ type: "text", text: `a\n\n${FENCE}\n\n${FENCE}` },
+			{ type: "toolCall", id: "s1", name: "send_to_user", arguments: { message: FENCE } },
+			{ type: "text", text: `b\n\n${FENCE}` },
+		];
+		const message = { id: "a1", role: "assistant", timestamp: 42, stopReason: "stop", content } as unknown as LhMessage;
+		const stored: string[] = [];
+		const service = createWidgetService({
+			chatStore: {
+				getWidget: () => null,
+				putWidget: (_chatId, widget) => stored.push(widget.id) > 0,
+				listWidgets: () => [],
+			},
+			build: async () => ({ ok: true, html: "<p></p>" }),
+		});
+		service.observe("c1", { type: "message_end", message: message as never });
+		await service.idle();
+
+		const clientIds: string[] = [];
+		for (const part of projectView([message])[0]!.parts) {
+			if (part.type !== "text" || !part.widgetSource) continue;
+			const { messageTimestamp, fenceOffset } = part.widgetSource;
+			for (const segment of parseWidgetSegments(part.text ?? "")) {
+				if (segment.kind !== "widget") continue;
+				clientIds.push(await widgetId({ chatId: "c1", messageTimestamp, index: fenceOffset + segment.index, specText: segment.specText }));
+			}
+		}
+		assert.equal(new Set(clientIds).size, 4);
+		assert.deepEqual([...new Set(stored)].sort(), [...clientIds].sort());
 	});
 });
