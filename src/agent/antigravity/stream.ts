@@ -23,7 +23,7 @@ import { AcpClient, type AcpPromptResult, type AcpSessionUpdate } from "./acp-cl
 import { getAntigravityBinary } from "./binary.ts";
 import { AntigravityError } from "./constants.ts";
 import { toAcpModelId } from "./provider.ts";
-import { toAcpPromptBlocks } from "./transcript.ts";
+import { ensureNonEmptyAcpPrompt, toAcpPromptBlocks } from "./transcript.ts";
 
 export type RunAntigravityOptions = { cwd: string; env: NodeJS.ProcessEnv };
 export type RunAntigravity = (args: string[], options: RunAntigravityOptions) => ChildProcessWithoutNullStreams | null;
@@ -230,7 +230,7 @@ export function createAntigravityStream(runAgy: RunAntigravity = defaultRunAntig
 
 				const result = await acpClient.request<AcpPromptResult>("session/prompt", {
 					sessionId: acpSessionId,
-					prompt: toAcpPromptBlocks(context.messages),
+					prompt: ensureNonEmptyAcpPrompt(toAcpPromptBlocks(context.messages)),
 				});
 
 				if (!finished) {
