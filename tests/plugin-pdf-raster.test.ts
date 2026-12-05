@@ -44,6 +44,7 @@ function proxyMatches(pathname: string): boolean {
 async function integrationFixture(t: TestContext, converterDeps?: Parameters<typeof createPluginDocumentConverter>[0]) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-pdf-raster-"));
 	const directory = path.join(root, "plugins");
+	fs.writeFileSync(path.join(root, "plugins-state.json"), JSON.stringify({ version: 1, enabled: {}, communityEnabled: true }));
 	for (const id of ["pdf-one", "pdf-two"]) {
 		const dist = path.join(directory, id, "dist");
 		fs.mkdirSync(dist, { recursive: true });
