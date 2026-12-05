@@ -41,6 +41,45 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 	return JSON.parse(JSON.stringify(win.options));
 }
 
+/** The REAL grant handlers that createWindow installs on the session, captured
+ * with a stub Electron API. `request` is a page asking for a permission;
+ * `check` is Chromium asking whether an origin holds one. */
+function permissionGrants(appUrl: string) {
+	type Request = (webContents: unknown, permission: string, callback: (granted: boolean) => void, details: { requestingUrl?: string }) => void;
+	type Check = (webContents: unknown, permission: string, origin: string) => boolean;
+	const installed: { request?: Request; check?: Check } = {};
+	class FakeWindow {
+		webContents = { on() {}, setWindowOpenHandler() {} };
+		loadURL() {}
+		once() {}
+	}
+	const electron = {
+		app: { setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false, quit() {} },
+		BrowserWindow: FakeWindow,
+		nativeTheme: { shouldUseDarkColors: true, themeSource: "system", on() {} },
+		session: { defaultSession: {
+			setPermissionRequestHandler(handler: Request) { installed.request = handler; },
+			setPermissionCheckHandler(handler: Check) { installed.check = handler; },
+		} },
+	};
+	const context = {
+		require: (id: string) => id === "electron" ? electron : mainRequire(id),
+		process: { platform: "darwin", argv: [], env: {}, on() {} },
+		URL, __dirname: dirname(mainFile),
+	};
+	runInNewContext(mainSource, context, { filename: mainFile });
+	runInNewContext(`createWindow(${JSON.stringify(appUrl)})`, context);
+	assert.ok(installed.request && installed.check, "createWindow installs both grant handlers");
+	return {
+		request(permission: string, requestingUrl?: string) {
+			let granted: boolean | undefined;
+			installed.request!(null, permission, value => { granted = value; }, requestingUrl === undefined ? {} : { requestingUrl });
+			return granted;
+		},
+		check: (permission: string, origin: string) => installed.check!(null, permission, origin),
+	};
+}
+
 describe("desktop development startup", () => {
 	it("does not open the window until the development server responds", async () => {
 		const devUrl = "http://localhost:3000";
@@ -235,6 +274,38 @@ describe("desktop window chrome", () => {
 		(bridge.setAppearance as (a: unknown) => void)(appearance);
 		assert.deepEqual(sent, [["lh:appearance", appearance]]);
 		assert.deepEqual(Object.keys(bridge.subscriptions as object).sort(), ["cancel", "consent", "disconnect", "login", "onChange", "open", "respond", "retry", "status"]);
+	});
+});
+
+describe("desktop permission grants", () => {
+	const own = "http://127.0.0.1:9000";
+	/** Electron reports the origin of a permission check as a URL, with a trailing slash. */
+	const asReported = (origin: string) => `${origin}/`;
+	const granted = ["media", "clipboard-sanitized-write", "local-fonts"];
+
+	it("grants the listed permissions to the app's own origin and nothing else", () => {
+		const grants = permissionGrants(own);
+		for (const permission of granted) {
+			assert.equal(grants.request(permission, `${own}/chat/session-1`), true, `request: ${permission}`);
+			assert.equal(grants.check(permission, asReported(own)), true, `check: ${permission}`);
+			assert.equal(grants.check(permission, own), true, `check without the slash: ${permission}`);
+		}
+		for (const permission of ["geolocation", "midi", "clipboard-read"]) {
+			assert.equal(grants.request(permission, `${own}/`), false, `request: ${permission}`);
+			assert.equal(grants.check(permission, asReported(own)), false, `check: ${permission}`);
+		}
+	});
+
+	it("denies every permission to other origins and to requests without a usable origin", () => {
+		const grants = permissionGrants(own);
+		for (const permission of granted) {
+			assert.equal(grants.request(permission, "https://example.com/"), false, `${permission} from another site`);
+			assert.equal(grants.request(permission, "http://127.0.0.1:9001/"), false, `${permission} from another port`);
+			assert.equal(grants.request(permission), false, `${permission} with no requesting URL`);
+			assert.equal(grants.check(permission, "https://example.com/"), false, `check: ${permission} for another site`);
+			assert.equal(grants.check(permission, "http://127.0.0.1:9001/"), false, `check: ${permission} for another port`);
+			for (const origin of ["", "null", "not a url"]) assert.equal(grants.check(permission, origin), false, `check: ${permission} for ${JSON.stringify(origin)}`);
+		}
 	});
 });
 
