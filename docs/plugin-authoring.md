@@ -62,8 +62,8 @@ explains agent setup. The included SDK works without a LearnHarness checkout; pl
 build tools/dependencies are installed separately.
 
 Start with **Hello** for the smallest plugin. Then use [the example reading routes](plugin-examples.md)
-to explore **UI Showcase**, **Drawing Pad**, **Coding Questions**, **Flashcards** and
-**Rich Code Blocks**. The skill includes their actual source projects, not parallel
+to explore **UI Showcase**, **Drawing Pad**, **Coding Questions**, **Flashcards**,
+**Rich Code Blocks** and **MCP Servers**. The skill includes their actual source projects, not parallel
 example implementations. Managed Agent and Teaching Extension are focused recipes for
 capabilities the larger projects do not demonstrate as directly.
 
