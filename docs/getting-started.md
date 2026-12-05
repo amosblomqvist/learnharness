@@ -7,7 +7,8 @@ Download LearnHarness from [learnharness.ai](https://learnharness.ai) or [GitHub
 Open **Settings → Providers** and configure a connection:
 
 - **Provider API keys:** use your own account and pay that provider's rates.
-- **Subscription connections:** ChatGPT, GitHub Copilot, and Grok use their respective sign-in flows and account limits. They do not silently fall back to API-key billing.
+- **Subscription connections:** ChatGPT, GitHub Copilot, Grok, and OpenCode Go use their respective sign-in flows and account limits. They do not silently fall back to API-key billing.
+- **OpenCode Go:** choose **OpenCode Go** under Subscription connections and sign in with your OpenCode account when prompted. The device code opens an `opencode.ai` page; approve it there. Go and Go Plus plans share the same connection. You can also paste your OpenCode personal API key under provider keys: it uses the same Go allowance when the workspace has an active plan, or pay-as-you-go otherwise.
 - **[Claude Code](claude-code.md):** use a separately installed and authenticated CLI. Its own configuration controls routing and billing; this is not a subscription-only guarantee.
 - **[Custom endpoint](custom-providers.md):** connect one OpenAI-compatible server, including a local model server. LearnHarness does not install or download models.
 

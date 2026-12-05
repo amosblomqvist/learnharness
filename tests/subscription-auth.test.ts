@@ -6,23 +6,26 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { createModels, type OAuthCredential, type ProviderAuthInteraction } from "@earendil-works/pi-ai";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
+import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
 import type { NativeSubscriptionScope } from "../src/core/contracts/subscriptions.ts";
 const require = createRequire(import.meta.url);
 const { createSubscriptions, loadSubscriptionSDK, validEndpoint, publicError } = require("../electron/subscriptions.cjs");
 const { fileStore, validateState } = require("../electron/subscription-store.cjs");
 const { subscriptionControl } = require("../electron/subscription-ipc.cjs");
-const ids = ["github-copilot", "xai"] as const;
-const credential = (id: string, expires = Date.now() + 3600000): OAuthCredential => ({ type: "oauth", access: id === "xai" ? "fixture-xai-access" : "tid=fixture;proxy-ep=proxy.individual.githubcopilot.com;", refresh: "fixture-refresh", expires, ...(id === "github-copilot" ? { availableModelIds: [githubCopilotProvider().getModels()[0]!.id] } : {}) });
+const ids = ["github-copilot", "xai", "opencode-go"] as const;
+const OPENCODE_METADATA = { server: "https://opencode.ai/console", accountID: "user_fixture", email: "fixture@example.invalid", orgID: "org_fixture", orgName: "Fixture" };
+const credential = (id: string, expires = Date.now() + 3600000): OAuthCredential => ({ type: "oauth", access: id === "xai" ? "fixture-xai-access" : id === "opencode-go" ? "fixture-opencode-access" : "tid=fixture;proxy-ep=proxy.individual.githubcopilot.com;", refresh: "fixture-refresh", expires, ...(id === "github-copilot" ? { availableModelIds: [githubCopilotProvider().getModels()[0]!.id] } : {}), ...(id === "opencode-go" ? { metadata: OPENCODE_METADATA } : {}) });
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done; }); return { resolve, promise }; }
 async function fixture(options: { login?: (id: string, interaction: ProviderAuthInteraction) => Promise<OAuthCredential>; refresh?: (id: string, value: OAuthCredential, signal: AbortSignal) => Promise<OAuthCredential>; stores?: Record<string, unknown> } = {}) {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-subscription-auth-"));
 	let refreshes = 0;
 	const factory = (id: string) => {
-		const native = id === "xai" ? xaiProvider() : githubCopilotProvider();
-		return { ...native, auth: { ...native.auth, oauth: { ...native.auth.oauth!, login: (interaction: ProviderAuthInteraction) => options.login?.(id, interaction) ?? Promise.resolve(credential(id)), refresh: async (value: OAuthCredential, signal: AbortSignal) => { refreshes++; return options.refresh?.(id, value, signal) ?? { ...credential(id), refresh: "fixture-rotated" }; } } } };
+		const native = id === "xai" ? xaiProvider() : id === "opencode-go" ? opencodeGoProvider() : githubCopilotProvider();
+		const base = native.auth.oauth ?? { name: "Fixture OpenCode", toAuth: async (value: OAuthCredential) => ({ apiKey: value.access }) };
+		return { ...native, auth: { ...native.auth, oauth: { ...base, login: (interaction: ProviderAuthInteraction) => options.login?.(id, interaction) ?? Promise.resolve(credential(id)), refresh: async (value: OAuthCredential, signal: AbortSignal) => { refreshes++; return options.refresh?.(id, value, signal) ?? { ...credential(id), refresh: "fixture-rotated" }; } } } };
 	};
-	const sdk = { createModels, githubCopilotProvider: () => factory("github-copilot"), xaiProvider: () => factory("xai") };
+	const sdk = { createModels, githubCopilotProvider: () => factory("github-copilot"), xaiProvider: () => factory("xai"), opencodeGoProvider: () => factory("opencode-go") };
 	const updates: any[] = [], opened: string[] = [];
 	const controller = createSubscriptions({ directory, sdk, stores: options.stores, openExternal: async (url: string) => { opened.push(url); }, onChange: (snapshot: unknown) => updates.push(snapshot) });
 	await controller.ready;
@@ -35,9 +38,10 @@ async function fixture(options: { login?: (id: string, interaction: ProviderAuth
 test("main loader resolves Pi's import-only PUBLIC package exports and native OAuth without a CLI or network", async () => {
 	const sdk = await loadSubscriptionSDK(path.resolve(import.meta.dirname, ".."));
 	assert.equal(typeof sdk.createModels, "function");
-	for (const [id, factory] of [["github-copilot", sdk.githubCopilotProvider], ["xai", sdk.xaiProvider]] as const) {
+	for (const [id, factory] of [["github-copilot", sdk.githubCopilotProvider], ["xai", sdk.xaiProvider], ["opencode-go", sdk.opencodeGoProvider]] as const) {
 		const provider = factory(), store = new sdk.InMemoryCredentialStore(); await store.modify(id, () => credential(id));
-		const models = sdk.createModels({ credentials: store }); models.setProvider({ ...provider, auth: { oauth: provider.auth.oauth } });
+		const oauth = provider.auth.oauth ?? { name: "Fixture OpenCode", toAuth: async (value: OAuthCredential) => ({ apiKey: value.access }) };
+		const models = sdk.createModels({ credentials: store }); models.setProvider({ ...provider, auth: { oauth } });
 		const resolved = await models.getAuth(provider.getModels()[0]); assert.equal(resolved.auth.apiKey, credential(id).access);
 	}
 });
@@ -49,8 +53,9 @@ for (const id of ids) test(`${id}: independent default-ON file, restart, explici
 		const saved = JSON.parse(await fs.readFile(path.join(f.directory, `${id}-credentials.json`), "utf8"));
 		assert.equal(saved.version, 1); assert.equal(saved.credential.type, "oauth"); assert.equal(saved.allowBackgroundUse, false);
 		assert.equal((await fs.stat(path.join(f.directory, `${id}-credentials.json`))).mode & 0o777, 0o600);
-		const publicState = JSON.stringify(await f.controller.snapshot());
+		const snapshot = await f.controller.snapshot(), publicState = JSON.stringify(snapshot);
 		assert(!publicState.includes(saved.credential.access)); assert(!publicState.includes(saved.credential.refresh));
+		if (id === "opencode-go") assert.deepEqual([...new Set(snapshot.models["opencode-go"].map((model: any) => model.api))].sort(), ["anthropic-messages", "google-generative-ai", "openai-completions", "openai-responses"]);
 		const scope = await f.scope(id), result = await f.controller.lease(scope, false);
 		assert.equal(result.auth.apiKey, saved.credential.access);
 		if (id === "github-copilot") assert.equal(result.auth.baseUrl, "https://api.individual.githubcopilot.com");
@@ -205,6 +210,11 @@ test("enterprise domains are preserved; derived endpoints and control errors are
 	validateState("github-copilot", { version: 1, allowBackgroundUse: true, connectionId: "b5ac22b7-dfe3-4e52-ae0a-6da2990d4aef", credential: value });
 	assert(validEndpoint("github-copilot", { apiKey: "fixture", baseUrl: "https://copilot-api.company.ghe.com" }, value));
 	for (const baseUrl of ["http://api.individual.githubcopilot.com", "https://attacker.example/", "https://user:pass@api.individual.githubcopilot.com", "https://api.individual.githubcopilot.com/path"]) assert(!validEndpoint("github-copilot", { apiKey: "fixture", baseUrl }, value));
+	const opencode = credential("opencode-go");
+	assert(validEndpoint("opencode-go", { apiKey: "fixture" }, opencode));
+	for (const baseUrl of ["http://opencode.ai/inference/go", "https://attacker.example/inference/go", "https://opencode.ai/inference/go?x=1", "https://user:pass@opencode.ai/inference/go"]) assert(!validEndpoint("opencode-go", { apiKey: "fixture", baseUrl }, opencode));
+	validateState("opencode-go", { version: 1, allowBackgroundUse: true, connectionId: "b5ac22b7-dfe3-4e52-ae0a-6da2990d4aef", credential: opencode });
+	for (const metadata of [{ ...OPENCODE_METADATA, server: "https://attacker.example/console" }, { ...OPENCODE_METADATA, accountID: "" }, { ...OPENCODE_METADATA, email: "" }]) assert.throws(() => validateState("opencode-go", { version: 1, allowBackgroundUse: true, connectionId: "b5ac22b7-dfe3-4e52-ae0a-6da2990d4aef", credential: { ...opencode, metadata } }));
 	await assert.rejects(subscriptionControl({ op: "status" }, { status: async () => { throw new Error("private-token-response"); } }), (error: Error) => !error.message.includes("private-token-response"));
 	assert(!publicError(new Error("private-token-response")).includes("private-token-response"));
 });

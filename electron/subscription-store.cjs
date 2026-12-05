@@ -3,14 +3,27 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 
-const PROVIDERS = ["github-copilot", "xai"];
+const PROVIDERS = ["github-copilot", "xai", "opencode-go"];
 const failure = (code) => Object.assign(new Error(code), { code });
 const nonempty = (value) => typeof value === "string" && value.length > 0 && !/[\x00-\x20\x7f]/.test(value);
+function safeConsole(value) {
+	if (typeof value !== "string") return false;
+	try {
+		const url = new URL(value);
+		return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && url.origin === "https://opencode.ai" && url.pathname.replace(/\/+$/, "") === "/console";
+	} catch { return false; }
+}
 function validateCredential(providerId, credential) {
 	if (!credential || credential.type !== "oauth" || !nonempty(credential.access) || !nonempty(credential.refresh) || !Number.isFinite(credential.expires) || credential.expires < 0) throw failure("storage");
 	if (providerId === "github-copilot") {
 		if (credential.enterpriseUrl !== undefined && !safeDomain(credential.enterpriseUrl)) throw failure("storage");
 		if (credential.availableModelIds !== undefined && (!Array.isArray(credential.availableModelIds) || !credential.availableModelIds.every(nonempty))) throw failure("storage");
+	}
+	if (providerId === "opencode-go") {
+		const metadata = credential.metadata;
+		if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) || !safeConsole(metadata.server) || !nonempty(metadata.accountID) || !nonempty(metadata.email)) throw failure("storage");
+		if (metadata.orgID !== undefined && !nonempty(metadata.orgID)) throw failure("storage");
+		if (metadata.orgName !== undefined && (typeof metadata.orgName !== "string" || metadata.orgName.length > 256)) throw failure("storage");
 	}
 	return credential;
 }
@@ -61,4 +74,4 @@ function fileStore(file, providerId, io = fs) {
 		},
 	};
 }
-module.exports = { PROVIDERS, failure, validateCredential, validateState, safeDomain, safeHttps, fileStore };
+module.exports = { PROVIDERS, failure, validateCredential, validateState, safeDomain, safeHttps, safeConsole, fileStore };
