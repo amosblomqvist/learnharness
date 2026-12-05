@@ -108,7 +108,7 @@ it("a server palette refresh cannot overwrite newer live colors or mode; typogra
 	);
 	try {
 		await act(async () => render({}));
-		await act(async () => live.onAppearanceChange({ theme: dawn.id, colors: { text: "#123456" }, fontFamily: "Georgia", sessionNameSerif: false }));
+		await act(async () => live.onAppearanceChange({ theme: dawn.id, colors: { text: "#123456" }, fontFamily: "Georgia", proseFontSize: 24, sessionNameSerif: false }));
 		assert.equal(document.documentElement.style.getPropertyValue("--foreground"), "#123456");
 		// Simulate <html> rewritten by a refreshed layout before provider effects.
 		document.documentElement.className = "dark";
@@ -117,10 +117,15 @@ it("a server palette refresh cannot overwrite newer live colors or mode; typogra
 		assert.equal(document.documentElement.classList.contains("light"), true);
 		assert.equal(document.documentElement.style.getPropertyValue("--foreground"), "#123456");
 		assert.match(document.documentElement.style.getPropertyValue("--font-prose"), /Georgia/);
+		// An older layout response can now overwrite only the boot size, with the same palette.
+		document.documentElement.style.setProperty("--lh-prose-size", "20px");
+		await act(async () => render({ colors: { text: "#111111" }, proseFontSize: 20 }, { ...DEFAULT_THEME, mode: "light" }));
+		assert.equal(document.documentElement.style.getPropertyValue("--lh-prose-size"), "24px");
 		await act(async () => live.onAppearanceChange({ theme: dawn.id }));
 		assert.equal(document.documentElement.style.getPropertyValue("--foreground"), dawn.colors.text);
 		assert.equal(document.documentElement.style.getPropertyValue("--font-prose"), "");
 		assert.equal(document.documentElement.style.getPropertyValue("--font-title"), "");
+		assert.equal(document.documentElement.style.getPropertyValue("--lh-prose-size"), "16px");
 	} finally {
 		await act(async () => root.unmount());
 		for (const [key, descriptor] of saved) {
