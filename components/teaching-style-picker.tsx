@@ -289,7 +289,7 @@ function DeleteStyleDialog({ style, onClose, onDeleted }: {
 	);
 }
 
-const fieldClass = "w-full rounded-sm border border-border bg-background px-2.5 py-1.5 font-ui text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
+const fieldClass = "w-full rounded-md border border-border bg-background px-3 py-2 font-ui text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
 
 function ConfirmDialog({ label, title, message, confirmLabel, cancelLabel, onConfirm, onCancel }: {
 	label: string;
@@ -500,7 +500,7 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 						disabled={disabled}
 						spellCheck={false}
 						onChange={(e) => setBody(e.target.value)}
-						className={cn(fieldClass, "h-64 resize-y font-mono leading-relaxed")}
+						className={cn(fieldClass, "h-64 resize-y leading-relaxed")}
 					/>
 				</label>
 			</div>
@@ -508,8 +508,8 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 			<div className="mt-4 flex items-center justify-between gap-2">
 				<p className="font-ui text-xs text-muted-foreground">Changes apply to new sessions.</p>
 				<div className="flex gap-2">
-					<button type="button" data-testid="teaching-style-cancel" onClick={() => void requestClose()} disabled={busy} className="cursor-pointer rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40">Cancel</button>
-					<button type="button" data-testid="teaching-style-save" onClick={() => void save()} disabled={disabled} className="cursor-pointer rounded-sm bg-primary px-3 py-1.5 text-xs text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40">
+					<button type="button" data-testid="teaching-style-cancel" onClick={() => void requestClose()} disabled={busy} className="cursor-pointer rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40">Cancel</button>
+					<button type="button" data-testid="teaching-style-save" onClick={() => void save()} disabled={disabled} className="cursor-pointer rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40">
 						{busy ? "Saving…" : "Save"}
 					</button>
 				</div>
