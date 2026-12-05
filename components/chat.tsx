@@ -53,17 +53,15 @@ import {
 	derivePlanStatuses,
 	messageAnchorId,
 	messageIdFromHash,
-	sideEntryPoints,
-	sideSegmentId,
 	textPartMessageId,
 	kbdEventForAction as kbdEventForChat,
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
 	MODELS_NOT_CONFIGURED_CODE,
-	type ChatInput,
 	type LhMessage,
 	type ModelSlotName,
 } from "@/src/core";
+import { sideEntryPoints, sideSegmentId, type ChatInput } from "@/src/core/questions";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { OUTLINE_POPOVER_EVENT, PathProgress } from "@/components/path-progress";
 import { lessonParts, outlineEntries, pageRows, partIndexAt, type LessonPart } from "@/components/lesson-parts";
@@ -104,10 +102,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
 	activeProblemOf,
-	pendingQuestionOf,
-	malformedQuestionsOf,
 	dismissedAnswer,
-	endsInFailedTurn,
 	findPendingToolCall,
 	phaseAt3,
 	phaseTimeline,
@@ -115,6 +110,7 @@ import {
 	toolQuestionKind,
 	questionNeedsReveal,
 } from "@/src/core";
+import { pendingQuestionOf, malformedQuestionsOf, endsInFailedTurn } from "@/src/core/questions";
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 

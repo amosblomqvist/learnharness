@@ -1,6 +1,6 @@
 // Adds a message to a running turn; it never starts or extends a turn. With no
 // live turn this is a 409 and the client sends a plain message instead.
-import { ChatInputError, parseUserSteerInput } from "@/src/core";
+import { ChatInputError, parseUserSteerInput } from "@/src/core/questions";
 import { getChat, prepareAndSteerChat } from "@/src/server";
 
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {

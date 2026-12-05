@@ -3,7 +3,8 @@
 // dismissed thing never materialized, it is dropped. globalThis so the dismiss route and the chat
 // handler share one registry.
 
-import { ChatInputError, dismissAppends, emit } from "../core";
+import { emit } from "../core";
+import { ChatInputError, dismissAppends } from "../core/input-events.ts";
 import type { ChatStore } from "../core/ports.ts";
 
 export type ParkedDismissal = unknown;

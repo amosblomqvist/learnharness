@@ -1,6 +1,7 @@
 import type { AgentEvent, AgentMessage, PrepareRequestContext } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { nativeInputCause, needsContinuation, type LhMessage } from "../core/native-messages.ts";
+import { needsContinuation, type LhMessage } from "../core/native-messages.ts";
+import { nativeInputCause } from "../core/question-calls.ts";
 
 export interface AdmissionScope { accountId: string; epoch: number; authorityRevision: number; selectedModelId: string }
 export type NoDispatchKind = "background" | "all" | "other";

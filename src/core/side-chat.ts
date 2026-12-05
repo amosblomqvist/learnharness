@@ -15,9 +15,9 @@ import {
 	newMessageId,
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
-	questionCallsOf,
 	userFacingTextOf,
 } from "./native-messages.ts";
+import { questionCallsOf } from "./question-calls.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { citationsToReadableText, collectCitations } from "./citations.ts";
 import { messageMarkdown } from "./session-markdown.ts";

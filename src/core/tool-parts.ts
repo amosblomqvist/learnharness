@@ -3,9 +3,10 @@
 
 import { Value } from "typebox/value";
 import type { TSchema } from "typebox";
-import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
+import { askOptionProblems, quizInputProblems, explainInputProblems } from "./question-core.ts";
+import { quizDisplayInputSchema, askInputSchema, explainDisplayInputSchema, probeDoneInputSchema, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./tool-schemas.ts";
 import { healEncodedArguments } from "./argument-heal.ts";
-import { probeDoneInputSchema, type ProbeDoneInput } from "./contracts/probe.ts";
+import type { ProbeDoneInput } from "./contracts/probe.ts";
 
 /** Mirrors pi's boundary, which converts before checking: the record keeps raw arguments, so skipping Convert
  *  would reject input the boundary accepted (a numeric correctAnswer). Convert mutates, so clone first. */

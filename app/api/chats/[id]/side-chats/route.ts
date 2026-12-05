@@ -1,6 +1,6 @@
 // POST streams NDJSON (format in src/server/side-chat.ts); refusals are
 // plain JSON errors.
-import { parseSideAskInput, SideChatInputError } from "@/src/core";
+import { parseSideAskInput, SideChatInputError } from "@/src/core/questions";
 import { sideChats } from "@/src/server";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {

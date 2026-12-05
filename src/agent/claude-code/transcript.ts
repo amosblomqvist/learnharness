@@ -48,23 +48,31 @@ function getReplayParts(message: Message): ReplayPart[] {
 	}
 }
 
-function toContentBlocks(parts: ReplayPart[]): ClaudeContentBlock[] {
+// A block ends after each message and the tool results answering it, so every earlier replay is a
+// block-for-block prefix of the next and the prompt cache reuses it from a fresh process. Joined,
+// the blocks read exactly as the one block they replace.
+function toContentBlocks(conversation: Message[]): ClaudeContentBlock[] {
 	const blocks: ClaudeContentBlock[] = [];
 	let pendingText: string[] = [];
 
 	const flushText = () => {
-		if (pendingText.length > 0) blocks.push({ type: "text", text: pendingText.join("\n\n") });
+		if (pendingText.length === 0) return;
+		const text = pendingText.join("\n\n");
+		blocks.push({ type: "text", text: blocks.at(-1)?.type === "text" ? `\n\n${text}` : text });
 		pendingText = [];
 	};
 
-	for (const part of parts) {
-		if (typeof part === "string") {
-			pendingText.push(part);
-		} else {
-			flushText();
-			blocks.push(toImageBlock(part));
+	conversation.forEach((message, index) => {
+		for (const part of getReplayParts(message)) {
+			if (typeof part === "string") {
+				pendingText.push(part);
+			} else {
+				flushText();
+				blocks.push(toImageBlock(part));
+			}
 		}
-	}
+		if (conversation[index + 1]?.role !== "toolResult") flushText();
+	});
 
 	flushText();
 
@@ -81,7 +89,7 @@ function toUserContent(conversation: Message[]): ClaudeContentBlock[] {
 	const [first] = conversation;
 	if (conversation.length === 1 && first?.role === "user") return toUnlabelledBlocks(first.content);
 
-	return toContentBlocks(conversation.flatMap(getReplayParts));
+	return toContentBlocks(conversation);
 }
 
 export function toClaudeInput(messages: Message[]): ClaudeInput {

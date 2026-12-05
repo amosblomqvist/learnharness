@@ -1,7 +1,8 @@
 // Dismissing a pending question only writes its tool result; it starts no
 // turn. The user's next message carries the dismissal to the agent. Results
 // bind by toolCallId, so parallel questions are dismissed one at a time.
-import { ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
+import { emit } from "@/src/core";
+import { ChatInputError, dismissAppends, parseDismissInput } from "@/src/core/questions";
 import { getChat, isTurnRunning, parkDismissal, stores } from "@/src/server";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {

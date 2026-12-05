@@ -2,7 +2,7 @@
  * One durable side conversation. GET attaches to its current answer (also
  * after reload); PATCH changes window visibility. Closing never deletes it.
  */
-import { parseSideOpenInput, SideChatInputError } from "@/src/core";
+import { parseSideOpenInput, SideChatInputError } from "@/src/core/questions";
 import { sideChats } from "@/src/server";
 
 type Ctx = { params: Promise<{ id: string; threadId: string }> };

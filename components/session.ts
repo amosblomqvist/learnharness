@@ -3,7 +3,8 @@
 // A view over SessionModel: every turn runs server-side, and each send is one input event.
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
-import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
+import type { LhMessage, QuestionAnswerData } from "@/src/core";
+import type { ChatInput } from "@/src/core/questions";
 import { SessionModel, type SessionState } from "@/components/session-core";
 
 export interface UseChatSessionOptions {

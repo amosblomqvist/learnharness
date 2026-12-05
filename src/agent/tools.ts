@@ -1,16 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
-import {
-	askInputSchema,
-	askOptionProblems,
-	explainInputBase,
-	explainInputObject,
-	explainInputProblems,
-	parseOptionsIfString,
-	probeQuizInputSchema,
-	quizInputObject,
-	quizInputProblems,
-} from "../core/question-core.ts";
+import { askOptionProblems, explainInputProblems, parseOptionsIfString, quizInputProblems } from "../core/question-core.ts";
+import { askInputSchema, explainInputBase, explainInputObject, probeQuizInputSchema, quizInputObject } from "../core/tool-schemas.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import type { JobStore } from "../core/ports.ts";
