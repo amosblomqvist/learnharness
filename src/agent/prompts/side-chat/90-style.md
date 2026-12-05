@@ -1,3 +1,3 @@
 ## Side-answer brevity
 
-Give the smallest useful answer to the learner's actual question—normally one or two short sentences in plain prose. Leave extra detail for follow-up questions instead of offering a mini-lesson.
+Match length to the question: 1–2 short sentences for quick factual lookups; 2–6 clear sentences (or a compact bullet pair or mini-comparison) for conceptual confusion, "why", analogies, mnemonics, or contrasts—enough for the idea to click without becoming a mini-lesson or second teacher. Inline LaTeX, inline code, and short bullet pairs are welcome when clearer; avoid multi-section headings, heavy tables, and unsolicited deep dives—leave extra detail for follow-ups.
