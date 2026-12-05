@@ -45,8 +45,8 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 		assert.equal(cacheRow()?.textContent, "Cache hit rate90.0%");
 		assert(detail.contains(cacheRow()));
 		assert.equal(detail.parentElement, document.body);
-		await act(async () => detail.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true })));
-		assert.equal(statsDetail(), detail);
+		await act(async () => cacheRow()!.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true })));
+		assert.equal(statsDetail(), detail, "pointerdown inside the portaled panel stays open");
 		const labels = [...detail.querySelectorAll(".flex.justify-between > span:first-child")].map((el) => el.textContent);
 		assert.deepEqual(labels.slice(0, 3), ["Context (last call)", "Total cost", "Cache hit rate"]);
 		assert.equal(summary().textContent, collapsedSummary);
@@ -65,6 +65,25 @@ test("cache hit rate appears only inside expanded session stats, follows the ses
 		assert.equal(statsDetail(), null);
 		assert.equal(cacheRow(), null);
 		assert.equal(summary().textContent, collapsedSummary);
+
+		await act(async () => summary().click());
+		await act(async () => summary().dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true })));
+		assert(statsDetail(), "pointerdown on the toggle stays inside");
+		await act(async () => host.querySelector('[data-testid="stats-model"]')!.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true })));
+		assert.equal(statsDetail(), null, "the sibling model control counts as outside");
+		assert.equal(summary().getAttribute("aria-expanded"), "false");
+
+		await act(async () => summary().click());
+		await act(async () => document.body.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true })));
+		assert.equal(statsDetail(), null, "outside pointer closes the portal");
+
+		await act(async () => summary().click());
+		const escape = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.assign(escape, { key: "Escape" });
+		await act(async () => summary().dispatchEvent(escape));
+		assert.equal(statsDetail(), null, "Escape closes the portal via the interaction layer");
+		assert(escape.defaultPrevented);
+		assert.equal(summary().getAttribute("aria-expanded"), "false");
 	} finally {
 		await act(async () => root.unmount()); host.remove(); globalThis.fetch = originalFetch;
 	}
