@@ -22,7 +22,7 @@ import { ThinkingBlock } from "@/components/thinking-block";
 import { MermaidOverlay, SessionMermaidContext, chartSize } from "../components/session-overlay.tsx";
 import { renderMermaid, resolvedChartFont } from "../components/mermaid-render.ts";
 import { PlanPopup } from "../components/plan-block.tsx";
-import { MarkdownCode, codeSource } from "../components/md-blocks.tsx";
+import { MarkdownCode, MarkdownParagraph, codeSource } from "../components/md-blocks.tsx";
 
 function render(md: string): string {
 	return renderToStaticMarkup(<MessageResponse mode="static">{md}</MessageResponse>);
@@ -336,7 +336,7 @@ describe("md-blocks — key-idea callouts (GitHub alerts, owner round 2026-10-07
 		const html = render("> [!IMPORTANT]\n> First the truth.\n>\n> Then the payoff.");
 		assert.match(html, /First the truth\./);
 		assert.match(html, /Then the payoff\./);
-		assert.ok((html.match(/<p>/g) ?? []).length >= 2, "both paragraphs render inside the box");
+		assert.ok((html.match(/<p[\s>]/g) ?? []).length >= 2, "both paragraphs render inside the box");
 	});
 
 	it("plain blockquotes pass through untouched — no box for ordinary quotes", () => {
@@ -365,6 +365,64 @@ describe("md-blocks — the restored plain blockquote (owner round, 2026-10-07)"
 		assert.ok(html.includes("border-l-4"), "the left border is back");
 		assert.ok(html.includes("text-muted-foreground italic"), "muted italic — the quote register");
 		assert.ok(!html.includes("md-callout"), "a plain quote is not a callout box");
+	});
+});
+
+describe("md-blocks — reading direction (per-block dir=auto)", () => {
+	it("a Persian paragraph takes its direction from its own text", () => {
+		const html = render("من فارسی می‌نویسم.");
+		assert.match(html, /<p dir="auto"[^>]*>من فارسی می‌نویسم\.<\/p>/, "dir=auto on the paragraph — the browser right-aligns it");
+	});
+
+	it("an English paragraph keeps rendering exactly as before, plus dir", () => {
+		const html = render("Hello world.");
+		assert.match(html, /<p dir="auto"[^>]*>Hello world\.<\/p>/, "dir=auto is a no-op for LTR text");
+	});
+
+	it("list items read per-item and keep the factory look", () => {
+		const html = render("- مورد اول");
+		assert.match(html, /<li dir="auto"[^>]*data-streamdown="list-item"[^>]*>/, "dir plus the list-item hook");
+		assert.ok(html.includes("py-1"), "verbatim factory spacing survives the override");
+	});
+
+	it("table cells read per-cell and headers use text-start", () => {
+		const html = render("| داشتن | بودن |\n|---|---|\n| دارم | هستم |");
+		assert.match(html, /<td dir="auto"[^>]*data-streamdown="table-cell"[^>]*>/, "body cells take their own direction");
+		assert.match(html, /<th dir="auto"[^>]*data-streamdown="table-header-cell"[^>]*>/, "header cells too");
+		assert.match(html, /<th dir="auto" class="[^"]*text-start[^"]*"/, "start-edge alignment — left under LTR, right under RTL");
+		assert.ok(!/<th[^>]*text-left/.test(html), "the factory's physical alignment is gone from headers");
+	});
+
+	it("headings read per-heading with the factory scale intact", () => {
+		const html = render("## سلام دنیا");
+		assert.match(html, /<h2 dir="auto"[^>]*data-streamdown="heading-2"[^>]*>/, "dir plus the heading hook");
+		assert.ok(html.includes("text-2xl"), "verbatim factory scale survives the override");
+	});
+
+	it("a plain quote takes its direction from its own text", () => {
+		const html = render("> نقل قول");
+		assert.match(html, /<blockquote[^>]*dir="auto"[^>]*>/, "dir on the quote element");
+		assert.ok(html.includes("border-l-4"), "the restored quote styling is untouched");
+	});
+
+	it("a lone image still renders without a paragraph box", () => {
+		// Static render blocks remote images (a span placeholder, not an img
+		// node), so the branch is driven directly with a fabricated img node.
+		const fakeImg = React.createElement("span", { node: { tagName: "img" } } as never);
+		const html = renderToStaticMarkup(<MarkdownParagraph node={{} as never}>{fakeImg}</MarkdownParagraph>);
+		assert.ok(!/<p[\s>]/.test(html), "the Fragment special-case survives — no wrapping paragraph");
+		const text = renderToStaticMarkup(<MarkdownParagraph node={{} as never}>plain</MarkdownParagraph>);
+		assert.match(text, /<p dir="auto"[^>]*>plain<\/p>/, "ordinary text still gets the directed paragraph");
+	});
+
+	it("code fences stay direction-free", () => {
+		const html = render("```js\nconst x = 1;\n```");
+		assert.ok(!html.includes("<pre dir="), "no dir on pre — code stays LTR");
+	});
+
+	it("no hast internals leak onto the DOM", () => {
+		const html = render("متن ساده");
+		assert.ok(!/\snode=/.test(html), "the stripped node prop never reaches the DOM");
 	});
 });
 
