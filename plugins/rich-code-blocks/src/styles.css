@@ -30,3 +30,11 @@
 .rich-code-blocks--rendered[data-language="tikz"] > svg {
   max-width: none;
 }
+
+/* TikZ blue!70!black, used for highlighted paths and their labels. */
+:root:not(.light) .rich-code-blocks[data-language="tikz"] [stroke="#0000b3" i] {
+  stroke: light-dark(#0000b3, #82baff);
+}
+:root:not(.light) .rich-code-blocks[data-language="tikz"] [fill="#0000b3" i] {
+  fill: light-dark(#0000b3, #82baff);
+}
