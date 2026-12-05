@@ -33,7 +33,9 @@ Sessions are saved locally, including earlier messages when context is compacted
 
 Audio streams from your browser directly to Deepgram using a short-lived token. A `403 Insufficient permissions` error while obtaining that token can mean the key's role is insufficient.
 
-Installed plugins can offer additional engines, which then appear in the same **Engine** row. A local engine keeps audio on your machine and needs no service key; when none is installed the row is absent and Deepgram stays the only choice. An engine that cannot serve the selected language is shown disabled with the reason, so switch the language first.
+Installed plugins can offer additional engines, which then appear in the same **Engine** row. When none is installed the row is absent and Deepgram stays the only choice. An engine that cannot serve the selected language is shown disabled with the reason, so switch the language first.
+
+An installed engine receives your microphone audio directly and decides for itself what to do with it — that is what makes an offline engine possible, and it is also why the choice is entirely yours. LearnHarness does not and cannot inspect the plugin's handling: "local" here describes an engine a plugin runs on your machine, not a promise the app enforces. Deepgram is the only engine LearnHarness itself controls, and it uses your key's short-lived token. Install plugin engines you trust, as you already do for any plugin.
 
 ## Use local files in a session
 
