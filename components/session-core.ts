@@ -5,8 +5,6 @@ import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
 	needsContinuation,
-	pendingQuestionOf,
-	failedResponseAtEnd,
 	measuredContextTokens,
 	newAnswerResult,
 	newNextMessage,
@@ -14,7 +12,6 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
-	type ChatInput,
 	type LhMarkerMessage,
 	type LhMessage,
 	type LhViewMessage,
@@ -24,6 +21,7 @@ import {
 	type TurnUsage,
 	type SessionPricing,
 } from "../src/core";
+import { pendingQuestionOf, failedResponseAtEnd, type ChatInput } from "../src/core/questions";
 
 import { copyImmutableData } from "../src/core/index.ts";
 

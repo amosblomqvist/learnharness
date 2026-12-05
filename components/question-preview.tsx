@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPr
 import { Streamdown, type ExtraProps, type PluginConfig } from "streamdown";
 import { streamdownPlugins } from "@/components/ai-elements/message";
 import { MarkdownStrong } from "@/components/md-blocks";
-import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
+import { repairMathForDisplay, transformMathDelimiters } from "@/src/core/math";
 
 // Transform the parsed Markdown, not a flattened source: flattening destroys
 // code fences and significant spaces in inline code.

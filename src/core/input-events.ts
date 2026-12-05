@@ -8,16 +8,15 @@ import {
 	activeProblemOccurrenceOf,
 	concludedByDismissalPair,
 	isSideQuestionMarker,
-	danglingQuestionOf,
 	newAnswerResult,
 	newNextMessage,
 	newProblemDismissedMarker,
 	newThinkingMessage,
 	newUserMessage,
 	newMessageId,
-	questionCallsOf,
 	pendingProblemDismissalOf,
 } from "./native-messages.ts";
+import { danglingQuestionOf, questionCallsOf } from "./question-calls.ts";
 import { toolQuestionKind } from "./pending.ts";
 
 export type ChatInput =

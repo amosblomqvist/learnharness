@@ -20,23 +20,25 @@ import {
 	questionDisplayOptions,
 	resolveCorrect,
 	toolQuestionKind,
-	parseAskInput,
-	parseQuizInput,
-	parseExplainInput,
 	toggleOption,
 	toggleOther,
 	type AnswerRequest,
-	type AskToolInput,
 	type DockSelection,
-	type ExplainToolInput,
 	type QuestionAnswerData,
 	type QuestionFormDraft,
 	type QuestionData,
 	type QuestionMode,
-	type QuizToolInput,
 	type SelectMode,
 	type Phase3,
 } from "@/src/core";
+import {
+	parseAskInput,
+	parseQuizInput,
+	parseExplainInput,
+	type AskToolInput,
+	type ExplainToolInput,
+	type QuizToolInput,
+} from "@/src/core/questions";
 import { CONFIDENCE_CHOICES, CONFIDENCE_LABEL, DEFAULT_CONFIDENCE_CHOICE, confidenceValue } from "@/components/confidence-choice";
 import {
 	ANSWER_COLUMN_FRAME,

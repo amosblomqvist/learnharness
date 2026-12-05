@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -459,28 +459,39 @@ class ClaudeTurn {
 
 type TurnFiles = { cwd: string; privateDir: string; systemPromptFile: string; mcpConfigFile: string };
 
-async function createTurnFiles(systemPrompt: string, mcpConfig: string): Promise<TurnFiles> {
-	const cwd = await mkdtemp(join(tmpdir(), "claude-code-cwd-"));
-	let privateDir: string | undefined;
+// The CLI writes its working directory into every prompt (and keys a ~/.claude/projects folder on
+// it), so all children share one empty directory instead of each getting a new random path.
+let sharedCwd: Promise<string> | undefined;
+
+async function getSharedCwd(): Promise<string> {
+	sharedCwd ??= mkdtemp(join(tmpdir(), "claude-code-cwd-"));
 	try {
-		privateDir = await mkdtemp(join(tmpdir(), "claude-code-private-"));
+		const cwd = await sharedCwd;
+		await mkdir(cwd, { recursive: true, mode: 0o700 }); // a temp cleaner may have removed it
+		return cwd;
+	} catch (error) {
+		sharedCwd = undefined;
+		throw error;
+	}
+}
+
+async function createTurnFiles(systemPrompt: string, mcpConfig: string): Promise<TurnFiles> {
+	const cwd = await getSharedCwd();
+	const privateDir = await mkdtemp(join(tmpdir(), "claude-code-private-"));
+	try {
 		const systemPromptFile = join(privateDir, "system-prompt.md");
 		const mcpConfigFile = join(privateDir, "mcp.json");
 		await writeFile(systemPromptFile, systemPrompt, { mode: PRIVATE_FILE_MODE });
 		await writeFile(mcpConfigFile, mcpConfig, { mode: PRIVATE_FILE_MODE });
 		return { cwd, privateDir, systemPromptFile, mcpConfigFile };
 	} catch (error) {
-		await Promise.all([rm(cwd, { recursive: true, force: true }), ...(privateDir ? [rm(privateDir, { recursive: true, force: true })] : [])]);
+		await rm(privateDir, { recursive: true, force: true });
 		throw error;
 	}
 }
 
 async function removeTurnResources(bridge: ToolBridge, files: TurnFiles): Promise<void> {
-	await Promise.all([
-		bridge.close(),
-		rm(files.cwd, { recursive: true, force: true }),
-		rm(files.privateDir, { recursive: true, force: true }),
-	]);
+	await Promise.all([bridge.close(), rm(files.privateDir, { recursive: true, force: true })]);
 }
 
 class ClaudeProcess implements LiveProcess {

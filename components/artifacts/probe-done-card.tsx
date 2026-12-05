@@ -2,7 +2,8 @@
 
 import { ChevronRightIcon, ClipboardCheckIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
-import { parseProbeDoneInput, type ProbeDoneResult } from "@/src/core";
+import { type ProbeDoneResult } from "@/src/core";
+import { parseProbeDoneInput } from "@/src/core/questions";
 
 // The assessment is the call's input; the output is only an ack or a refusal.
 export function ProbeDoneCard({ part }: { part: { input?: unknown; output?: unknown; state?: unknown } }) {
