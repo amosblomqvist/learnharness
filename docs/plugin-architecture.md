@@ -37,6 +37,7 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Agent tool contributions | Native agent composition plus `src/agent/plugin-question-tools.ts`, `plugin-problem-tools.ts` |
 | Canonical question/problem submission | `src/server/plugin-questions.ts`, `plugin-problems.ts` |
 | Frontend submission preparation | `components/plugin-submission-runner.ts`, `plugin-submission-adapters.ts` |
+| Dictation transport selection | `components/dictation.tsx` (one sink per run), `dictation-preference.ts`, `dictation-engine.tsx` |
 | Chrome/controlled UI/settings | `components/plugin-chrome.tsx`, `plugin-ui-host.tsx`, `plugin-settings-rows.tsx` |
 | Surface identity and body coverage | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx` |
 | View-local snapshot readers | `components/chat.tsx`, `session-view-readers.ts`, native/custom dock owners |
@@ -310,6 +311,9 @@ Maintain tests at each actual boundary:
   compaction joins and no recomputation on replay.
 - Editor lease generations, async cleanup/StrictMode, draft retention, keyboard/IME,
   dictation destination, missing-renderer fallback and image placement.
+- Dictation engine selection and transport parity: one sink per run, pre-open frame
+  ordering, finish-keeps/cancel-discards transcripts, and fallback when a registered
+  engine disappears.
 - Submission interception/acknowledgment races and snapshot freshness/immutability,
   including real input owners and inline/overflow top-bar actions.
 - Durable agent/task state, accepted-result preservation and fallback delivery recovery.

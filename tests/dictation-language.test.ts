@@ -56,6 +56,25 @@ describe("Nova-3 dictation language contract", () => {
 			assert.equal(record?.general?.autoUpdate, false);
 		}
 	});
+
+	it("stores the chosen engine, defaults to the built-in one, and survives a missing plugin", () => {
+		// A record written before engines existed resolves to the cloud engine.
+		assert.equal(resolveSettings(sanitizeUserSettings({ version: 1 })).dictation.engine, "deepgram");
+		assert.deepEqual(parseDictationSettingsBody({ engine: "local-asr" }), { ok: true, settings: { engine: "local-asr" } });
+		assert.deepEqual(parseDictationSettingsBody({ language: "it", engine: "local-asr" }), {
+			ok: true, settings: { language: "it", engine: "local-asr" },
+		});
+		for (const value of [{ engine: "Not A Slug" }, { engine: "" }, { engine: 3 }, { engine: null }]) {
+			assert.equal(parseDictationSettingsBody(value).ok, false);
+		}
+		// An id no plugin currently provides is still stored: the fallback to
+		// the cloud happens at use time, not by rewriting the learner's record.
+		const stored = sanitizeUserSettings({ version: 1, dictation: { language: "it", engine: "uninstalled" } });
+		assert.equal(resolveSettings(stored).dictation.engine, "uninstalled");
+		// A malformed engine is dropped while the language survives.
+		const mixed = sanitizeUserSettings({ version: 1, dictation: { language: "it", engine: "BAD" } });
+		assert.deepEqual(resolveSettings(mixed).dictation, { language: "it", engine: "deepgram" });
+	});
 });
 
 const testData = mkdtempSync(path.join(tmpdir(), "lh-dictation-settings-"));

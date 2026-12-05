@@ -27,11 +27,13 @@ Sessions are saved locally, including earlier messages when context is compacted
 
 ## Dictation
 
-1. Create a [Deepgram API key](https://console.deepgram.com/) with the **Member role or higher**, required for [short-lived token minting](https://developers.deepgram.com/reference/auth/tokens/grant).
-2. Add it under **Settings → Providers → Dictation** and choose the language below the key. **Multilingual** supports automatic recognition and mixed-language speech.
+1. Choose an engine under **Settings → Providers → Dictation**. The built-in one is Deepgram: create a [Deepgram API key](https://console.deepgram.com/) with the **Member role or higher**, required for [short-lived token minting](https://developers.deepgram.com/reference/auth/tokens/grant), and add it there.
+2. Choose the language below the engine. **Multilingual** supports automatic recognition and mixed-language speech.
 3. Use the microphone or **Mod+D** to start and stop. Review the text before sending. **Esc cancellation discards the pending transcript**; stop normally to keep it.
 
 Audio streams from your browser directly to Deepgram using a short-lived token. A `403 Insufficient permissions` error while obtaining that token can mean the key's role is insufficient.
+
+Installed plugins can offer additional engines, which then appear in the same **Engine** row. A local engine keeps audio on your machine and needs no service key; when none is installed the row is absent and Deepgram stays the only choice. An engine that cannot serve the selected language is shown disabled with the reason, so switch the language first.
 
 ## Use local files in a session
 
@@ -67,7 +69,7 @@ Chats, graph records, settings, and credentials live on your machine. Packaged d
 
 API-key files sit beside `data`, not inside it. They are plaintext with restrictive file permissions, not an encrypted vault. Keep complete profiles private; do not share credential files or raw debug captures in bug reports.
 
-**Local storage does not mean local-only processing.** Configured models, subscription/CLI services, web research, and dictation can receive content. A local custom model is a separate setup choice, not an offline guarantee for other enabled services.
+**Local storage does not mean local-only processing.** Configured models, subscription/CLI services, web research, and cloud dictation can receive content. A local dictation engine and a local custom model are separate setup choices, not an offline guarantee for other enabled services.
 
 Click the context/cost row beneath the composer for Session stats. Dollar figures estimate known API costs; subscription, CLI, and custom-endpoint usage are not treated as free. See [context, caching, and costs](compaction-accounting.md) for the details.
 

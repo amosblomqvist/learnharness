@@ -28,6 +28,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [contracts-jobs](contracts-jobs.md)
 - [contracts-models](contracts-models.md)
 - [contracts-plan](contracts-plan.md)
+- [dictation](dictation.md)
 - [events](events.md)
 - [native-messages](native-messages.md)
 - [phases](phases.md)
@@ -52,6 +53,8 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [ChatListItem](contracts-chat.md#chatlistitem) | `contracts-chat` |
 | [ChatRecord](contracts-chat.md#chatrecord) | `contracts-chat` |
 | [CoverageEntry](contracts-graph.md#coverageentry) | `contracts-graph` |
+| [DictationEngine](dictation.md#dictationengine) | `dictation` |
+| [DictationLanguage](dictation.md#dictationlanguage) | `dictation` |
 | [GraphChain](contracts-graph.md#graphchain) | `contracts-graph` |
 | [GraphNode](contracts-graph.md#graphnode) | `contracts-graph` |
 | [GraphSnapshot](contracts-graph.md#graphsnapshot) | `contracts-graph` |
@@ -87,8 +90,11 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer) | `plugins` |
 | [PluginComposerProps](plugin-ui.md#plugincomposerprops) | `plugin-ui` |
 | [PluginDialogProps](plugin-ui.md#plugindialogprops) | `plugin-ui` |
+| [PluginDictationEngine](dictation.md#plugindictationengine) | `dictation` |
 | [PluginDictationHandle](plugin-ui.md#plugindictationhandle) | `plugin-ui` |
+| [PluginDictationOpenOptions](dictation.md#plugindictationopenoptions) | `dictation` |
 | [PluginDictationProps](plugin-ui.md#plugindictationprops) | `plugin-ui` |
+| [PluginDictationSession](dictation.md#plugindictationsession) | `dictation` |
 | [PluginFrontendContext](plugins.md#pluginfrontendcontext) | `plugins` |
 | [PluginFrontendModule](plugins.md#pluginfrontendmodule) | `plugins` |
 | [PluginGraphFileData](plugins.md#plugingraphfiledata) | `plugins` |
@@ -218,6 +224,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [PlanEdge](contracts-plan.md#planedge) — `contracts-plan`
 - [PlanNode](contracts-plan.md#plannode) — `contracts-plan`
 - [PlanTree](contracts-plan.md#plantree) — `contracts-plan`
+- [NOVA_3_LANGUAGES](dictation.md#nova_3_languages) — `dictation`
 - [ServerEvent](events.md#serverevent) — `events`
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
@@ -256,4 +263,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **140 public types**, **57 supporting declarations**, **897 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **145 public types**, **58 supporting declarations**, **911 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

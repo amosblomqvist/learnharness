@@ -4,8 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
-import { deepgramListenUrl, type DictationLanguage } from "@/src/core";
-import { useDictationLanguage } from "@/components/dictation-preference";
+import {
+	BUILTIN_DICTATION_ENGINE, deepgramListenUrl,
+	type DictationLanguage, type PluginDictationEngine, type PluginDictationSession,
+} from "@/src/core";
+import { resolveDictationEngine, useDictationPreference } from "@/components/dictation-preference";
+import { usePlugins } from "@/components/plugins";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 export { isDictationActive } from "@/components/dictation-state";
@@ -345,7 +349,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 }): Dictation {
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
-	const { getLanguage } = useDictationLanguage();
+	const { getPreference } = useDictationPreference();
+	const installedEngines = usePlugins().snapshot.dictationEngines ?? [];
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
 	const setPhase = useCallback((next: DictationPhase) => {
@@ -375,6 +380,17 @@ export function useDictation({ append, destination = "primary", disabled = false
 	// the per-run nodes disconnect on teardown; the socket is recreated per
 	// run; the AudioContext is app-lifetime (mitigation C).
 	const wsRef = useRef<WebSocket | null>(null);
+	/** A plugin engine's live session for this run; mutually exclusive with
+	 *  wsRef. Both are "the transport"; only one is opened per run. */
+	const sessionRef = useRef<PluginDictationSession | null>(null);
+	/** Set once a session has flushed its tail: cleanup must then dismantle it
+	 *  without cancelling, which would mean discarding speech it just kept. */
+	const sessionDoneRef = useRef(false);
+	/** Aborts the live plugin session; null while a cloud run owns the mic. */
+	const sessionAbortRef = useRef<AbortController | null>(null);
+	/** The live run's audio sink. One function, assigned once per run, so the
+	 *  worklet handler never branches on which engine is driving. */
+	const sendRef = useRef<(frame: ArrayBuffer) => void>(() => {});
 	const streamRef = useRef<MediaStream | null>(null);
 	/** Per-run graph nodes — the CONTEXT outlives runs (mitigation C). */
 	const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -431,6 +447,18 @@ export function useDictation({ append, destination = "primary", disabled = false
 		workletRef.current?.disconnect();
 		workletRef.current = null;
 		// The AudioContext is app-lifetime (mitigation C) — nodes die, it stays.
+		sendRef.current = () => {};
+		const session = sessionRef.current;
+		const keep = sessionDoneRef.current;
+		sessionRef.current = null;
+		sessionDoneRef.current = false;
+		sessionAbortRef.current?.abort();
+		sessionAbortRef.current = null;
+		if (session && !keep) {
+			try {
+				session.cancel();
+			} catch {}
+		}
 		const ws = wsRef.current;
 		wsRef.current = null;
 		if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -465,6 +493,23 @@ export function useDictation({ append, destination = "primary", disabled = false
 		} else complete(failure);
 	}, [flush, owner, setPhase]);
 
+	/** Pre-open queue: frames captured while the transport is still opening are
+	 *  kept in order (capped at 256 ≈ 32s) and flushed by whichever transport
+	 *  goes live. Dropping them would clip the first words of every run. */
+	const queueSink = useCallback((frame: ArrayBuffer) => {
+		pendingRef.current.push(frame);
+		if (pendingRef.current.length > 256) pendingRef.current.shift();
+	}, []);
+
+	/** The cloud transport's sink: send once the handshake lands, else queue.
+	 *  Mitigation A — a reconnect gap queues too, and the open handler flushes
+	 *  in order. */
+	const cloudSink = useCallback((frame: ArrayBuffer) => {
+		const ws = wsRef.current;
+		if (ws && ws.readyState === WebSocket.OPEN) ws.send(frame);
+		else queueSink(frame);
+	}, [queueSink]);
+
 	/** Open the Deepgram socket and wire its messages. `gen` guards staleness. */
 	const openSocket = useCallback(
 		(gen: number, token: string, language: DictationLanguage) => {
@@ -473,6 +518,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			// raw API keys only, as in the owner's pi dictate extension).
 			const ws = new WebSocket(deepgramListenUrl(language), ["bearer", token]);
 			wsRef.current = ws;
+			sendRef.current = cloudSink;
 
 			ws.addEventListener("open", () => {
 				if (gen !== genRef.current) return;
@@ -527,6 +573,54 @@ export function useDictation({ append, destination = "primary", disabled = false
 				}
 			});
 		},
+		[cleanup, cloudSink, setPhase],
+	);
+
+	/** Open a plugin engine's session and wire it like the socket: the same
+	 *  commit buffer, the same terminal cleanup. `gen` guards staleness. */
+	const openEngine = useCallback(
+		(gen: number, engine: PluginDictationEngine, language: DictationLanguage) => {
+			const abort = new AbortController();
+			sessionAbortRef.current = abort;
+			const release = () => { if (sessionAbortRef.current === abort) sessionAbortRef.current = null; };
+			void engine.open({
+				language,
+				onTranscript: (text) => {
+					if (gen !== genRef.current) return;
+					// Same deferred contract as Deepgram's finals: buffer here,
+					// reach the input once at teardown.
+					if (text) bufferRef.current.push(text);
+				},
+				onError: (error) => {
+					if (gen !== genRef.current) return;
+					setError(error.message);
+					cleanup();
+				},
+				onClose: () => {
+					if (gen !== genRef.current) return;
+					cleanup();
+				},
+				signal: abort.signal,
+			}).then((session) => {
+				if (gen !== genRef.current) {
+					release();
+					session.cancel();
+					return;
+				}
+				sessionRef.current = session;
+				// The engine owns its own transport, so frames go straight in:
+				// no handshake queue, and nothing is lost if it is already live.
+				sendRef.current = (frame) => session.push(frame);
+				for (const frame of pendingRef.current) session.push(frame);
+				pendingRef.current = [];
+				setPhase("recording");
+			}, (error: unknown) => {
+				release();
+				if (gen !== genRef.current) return;
+				setError(error instanceof Error ? error.message : `${engine.label} could not start`);
+				cleanup();
+			});
+		},
 		[cleanup, setPhase],
 	);
 
@@ -548,10 +642,35 @@ export function useDictation({ append, destination = "primary", disabled = false
 		reconnectsRef.current = 0;
 		bufferRef.current = []; // fresh run, fresh buffer (round 2)
 		pendingRef.current = []; // fresh run, fresh queue (mitigation A)
+		sessionDoneRef.current = false;
 		const gen = ++genRef.current;
 		let language: DictationLanguage;
+		let engine: PluginDictationEngine | null;
 		try {
-			language = await getLanguage();
+			const resolved = await getPreference();
+			language = resolved.language;
+			// A stored plugin engine that is gone falls back to the cloud rather
+			// than trapping dictation on an engine that cannot open.
+			const selected = resolveDictationEngine(resolved.engine, installedEngines);
+			engine = selected === BUILTIN_DICTATION_ENGINE
+				? null
+				: installedEngines.find((row) => row.engine.id === selected)?.engine ?? null;
+			if (engine && !engine.languages.includes(language)) {
+				throw new Error(`${engine.label} does not support this dictation language`);
+			}
+			if (engine?.ready) {
+				// The preflight owns slow preparation (a model download) while
+				// no capture is live; its abort reaches the same teardown as
+				// cancel, so a long download stays interruptible.
+				const preflight = new AbortController();
+				sessionAbortRef.current = preflight;
+				const status = await engine.ready(language, { signal: preflight.signal });
+				// Only release our own controller: a cancelled preflight that
+				// resolves after the learner restarted must not detach the new
+				// run's abort handle.
+				if (sessionAbortRef.current === preflight) sessionAbortRef.current = null;
+				if (!status.ready) throw new Error(status.detail);
+			}
 		} catch (e) {
 			if (gen !== genRef.current) return;
 			setError(e instanceof Error ? e.message : "Dictation language unavailable");
@@ -565,9 +684,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 		// mic is the long pole (macOS HAL + APM init) and gates everything —
 		// the token runs concurrently with it. 127.0.0.1 is a secure
 		// context, so getUserMedia works without TLS; macOS TCC prompts on
-		// first use.
-		const tokenPromise = warmTokens.mint();
-		tokenPromise.catch(() => {}); // surfaced below; no unhandled rejection
+		// first use. A local engine needs no token and no key: the mint is
+		// skipped entirely so a keyless install can still dictate offline.
+		const tokenPromise = engine ? null : warmTokens.mint();
+		tokenPromise?.catch(() => {}); // surfaced below; no unhandled rejection
 		const micPromise = navigator.mediaDevices.getUserMedia({
 			audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
 		});
@@ -589,20 +709,16 @@ export function useDictation({ append, destination = "primary", disabled = false
 
 			const worklet = new AudioWorkletNode(ctx, "pcm-capture");
 			workletRef.current = worklet;
+			// Nothing is live yet: whichever transport opens next flushes this
+			// queue in order. The cloud path swaps in cloudSink on open.
+			sendRef.current = queueSink;
 			worklet.port.onmessage = (e) => {
 				if (gen !== genRef.current) return;
 				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer };
 				if (msg.type === "level") {
 					levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
 				} else if (msg.type === "audio") {
-					const ws = wsRef.current;
-					if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg.buffer!);
-					// Mitigation A: not OPEN yet (handshake or reconnect gap) —
-					// queue, capped; the open handler flushes in order.
-					else {
-						pendingRef.current.push(msg.buffer!);
-						if (pendingRef.current.length > 256) pendingRef.current.shift();
-					}
+					sendRef.current(msg.buffer!);
 				}
 			};
 			const source = ctx.createMediaStreamSource(stream);
@@ -624,9 +740,13 @@ export function useDictation({ append, destination = "primary", disabled = false
 			return;
 		}
 		if (gen !== genRef.current) return;
+		if (engine) {
+			openEngine(gen, engine, language);
+			return;
+		}
 		let token: string;
 		try {
-			token = await tokenPromise;
+			token = await tokenPromise!;
 		} catch (e) {
 			if (gen !== genRef.current) return;
 			setError(e instanceof Error ? e.message : "token unavailable");
@@ -637,7 +757,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		// Mitigation B: the handshake fires the moment the graph is live,
 		// overlapping any remaining token wait — mic-gated, never before it.
 		openSocket(gen, token, language);
-	}, [openSocket, cleanup, getLanguage, owner, primary, setPhase]);
+	}, [openEngine, openSocket, cleanup, getPreference, installedEngines, owner, primary, setPhase]);
 
 	const stop = useCallback(() => {
 		const gen = genRef.current;
@@ -653,6 +773,24 @@ export function useDictation({ append, destination = "primary", disabled = false
 		workletRef.current?.disconnect();
 		workletRef.current = null;
 
+		const session = sessionRef.current;
+		if (session) {
+			// A local engine flushes its tail across its own finish() call; the
+			// safety net still ends the run if it never settles.
+			session.finish().then(() => {
+				// Only this run may claim the flush: a stale finish must not
+				// protect a later run's session from being cancelled.
+				if (gen !== genRef.current) return;
+				sessionDoneRef.current = true;
+				cleanup();
+			}, () => {
+				if (gen === genRef.current) cleanup();
+			});
+			safetyRef.current = setTimeout(() => {
+				if (gen === genRef.current) cleanup();
+			}, 3000);
+			return;
+		}
 		const ws = wsRef.current;
 		if (ws && ws.readyState === WebSocket.OPEN) {
 			try {

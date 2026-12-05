@@ -1,19 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { DICTATION_LANGUAGES, type DictationLanguage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
-import { useInteractionLayers } from "@/components/interaction-layers";
+import { useSettingsPopup } from "@/components/settings/popup";
 import { Hint } from "@/components/ui/hint";
 import { SettingsMenuTrigger, SettingsRow } from "@/components/settings/controls";
 import { SearchMenuList } from "@/components/settings/search-menu-list";
 import { useDictationActive } from "@/components/dictation-state";
-import { useDictationLanguage } from "@/components/dictation-preference";
+import { useDictationPreference } from "@/components/dictation-preference";
 
-type LanguagePreference = ReturnType<typeof useDictationLanguage>;
+type LanguagePreference = ReturnType<typeof useDictationPreference>;
 
 export function DictationLanguageSetting() {
-	const preference = useDictationLanguage();
+	const preference = useDictationPreference();
 	const active = useDictationActive();
 	return <SettingsRow label="Language" testid="row-dictation-language" dimmed={active}>
 		<DictationLanguagePicker preference={preference} disabled={active} />
@@ -25,30 +24,12 @@ function DictationLanguagePicker({ preference, disabled }: {
 	disabled: boolean;
 }) {
 	const { language, saving, error, load, save } = preference;
-	const [open, setOpen] = useState(false);
-	const triggerRef = useRef<HTMLButtonElement>(null);
-	const interactions = useInteractionLayers();
+	const popup = useSettingsPopup("dictation-language-menu", disabled);
+	const { open, triggerRef } = popup;
 	const label = DICTATION_LANGUAGES.find((item) => item.code === language)?.label ?? "—";
-
-	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
-	useEffect(() => {
-		if (!open) return;
-		const onPointerDown = (event: PointerEvent) => {
-			const popup = interactions.getTopLayer();
-			if (popup?.kind !== "popup" || popup.anchorRef?.current !== triggerRef.current || !interactions.isElementEligible(popup.rootRef.current)) return;
-			const target = event.target as Element;
-			if (target instanceof Element && target.closest('[data-testid="dictation-language-menu"]')) return;
-			if (!triggerRef.current?.contains(target)) setOpen(false);
-		};
-		document.addEventListener("pointerdown", onPointerDown);
-		return () => document.removeEventListener("pointerdown", onPointerDown);
-	}, [open, interactions]);
 	const pick = async (code: DictationLanguage) => {
 		if (disabled || saving || language === undefined) return;
-		if (await save(code)) {
-			setOpen(false);
-			if (interactions.isElementEligible(triggerRef.current) || interactions.isPopupOrigin(triggerRef.current)) triggerRef.current?.focus();
-		}
+		if (await save({ language: code })) popup.close();
 	};
 
 	return <>
@@ -61,7 +42,7 @@ function DictationLanguagePicker({ preference, disabled }: {
 				aria-expanded={open && !disabled}
 				disabled={disabled || saving}
 				onClick={() => {
-					setOpen((value) => !value);
+					popup.toggle();
 					if (language === undefined) void load().catch(() => {});
 				}}
 				className="min-w-20 max-w-[65%]"
@@ -70,7 +51,7 @@ function DictationLanguagePicker({ preference, disabled }: {
 		{open && !disabled && <MenuShell
 			anchorRef={triggerRef}
 			testid="dictation-language-menu"
-			onClose={(reason) => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
+			onClose={popup.onShellClose}
 			preferredSide="down"
 			menuClass="flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 		>

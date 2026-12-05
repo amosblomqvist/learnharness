@@ -669,6 +669,7 @@ export interface PluginFrontendContext {
     placeAction(placement: PluginActionPlacement): () => void;
     refreshActions(): void;
     registerSubmissionInterceptor(definition: PluginSubmissionInterceptor): () => void;
+    registerDictationEngine(engine: PluginDictationEngine): () => void;
     refreshSubmissions(): void;
     registerSettings(mount: PluginView["mount"]): () => void;
     registerSettings(schema: import("./plugin-ui.ts").PluginSettingsSchema): import("./plugin-ui.ts").PluginWidgetHandle<import("./plugin-ui.ts").PluginSettingsSchema>;
@@ -701,7 +702,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginDictationEngine](dictation.md#plugindictationengine), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -713,6 +714,7 @@ export interface PluginFrontendContext {
 - [placeAction](#pluginfrontendcontext-placeaction)
 - [refreshActions](#pluginfrontendcontext-refreshactions)
 - [registerSubmissionInterceptor](#pluginfrontendcontext-registersubmissioninterceptor)
+- [registerDictationEngine](#pluginfrontendcontext-registerdictationengine)
 - [refreshSubmissions](#pluginfrontendcontext-refreshsubmissions)
 - [registerSettings](#pluginfrontendcontext-registersettings) — 3 signatures/variants
 - [ui](#pluginfrontendcontext-ui)
@@ -832,6 +834,24 @@ registerSubmissionInterceptor(definition: PluginSubmissionInterceptor): () => vo
 | Parameter | Type |
 | --- | --- |
 | `definition` | `PluginSubmissionInterceptor` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext registerDictationEngine
+
+Register a dictation capture engine under this plugin's identity, making it
+selectable wherever the app-wide dictation preference is. Invalid/duplicate
+ids throw; returned unregister removes the selection surface and falls back
+to the built-in engine. Capture ownership, the meter, deferred transcript
+delivery and the Settings preference row remain host-owned.
+
+```ts
+registerDictationEngine(engine: PluginDictationEngine): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `engine` | `PluginDictationEngine` |
 
 **Returns:** `() => void`.
 

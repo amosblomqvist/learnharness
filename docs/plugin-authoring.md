@@ -88,6 +88,7 @@ a plugin.
 | Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
+| Transcribe speech with your own engine | `registerDictationEngine` below |
 | Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
 | Display a controlled hierarchy | `ctx.ui.mountTree`; [tree contract](plugin-tree-contract.md) |
 | Convert an uploaded PDF/text file | Frontend `ctx.documents.toMarkdown` below |
@@ -488,6 +489,58 @@ Thrown/rejected saves show errors. Validate backend inputs too.
 
 The host does not load/save plugin settings. Publish accepted rows through the handle
 only after successful persistence; mutating a schema does not create a reactive store.
+
+## Dictation engines
+
+`ctx.registerDictationEngine(engine)` offers a speech-to-text engine that the Dictation
+control can select instead of the built-in Deepgram cloud transport. The learner picks the
+engine in Settings → Keys → Dictation; the language stays a separate choice, so an engine
+declares which language codes it can serve and is only selectable while the selected
+language is one of them.
+
+```ts
+import type { PluginDictationEngine } from "learnharness-plugin-api";
+
+export function activate(ctx) {
+	ctx.registerDictationEngine({
+		id: "local-asr",           // lowercase hyphen slug; "deepgram" is reserved
+		label: "Local recogniser",
+		languages: ["en", "it"],   // codes from DictationLanguage; must be non-empty
+		ready: async (language, { signal }) => {       // optional preflight
+			await ensureModel(language, signal);         // download happens here
+			return { ready: true };
+		},
+		open: async ({ language, onTranscript, onError, onClose, signal }) => {
+			const session = await startEngine(language);
+			return {
+				push: (frame) => session.feed(frame),   // linear16 mono 16 kHz
+				finish: async () => { onTranscript(session.flush()); await session.close(); },
+				cancel: () => session.abort(),
+			};
+		},
+	});
+}
+```
+
+The host owns capture: it calls `open` once per recording, feeds every 16-bit PCM frame from
+the microphone worklet to `push`, and tears the session down through `finish` (keep the
+speech) or `cancel` (discard it). Report transcripts through `onTranscript` as they commit —
+the host buffers them and writes the joined text to the input once, exactly as it does for
+cloud finals.
+
+`ready` runs before the microphone opens, which is where slow preparation belongs: download a
+model, warm a worker, then resolve `{ready: true}`. It receives the same `signal` the host
+aborts when the learner cancels the start. Resolve `{ready: false, detail}` only for a
+condition a retry cannot clear — the host refuses the recording and shows `detail`, so a
+"not downloaded yet" answer would block the feature instead of triggering the download.
+
+Local engines need no Deepgram key: the host skips the token call entirely. `open` may be
+called while `ready` is still resolving from a previous language change, so treat `language`
+as the authority. A rejected `open`, an `onError`, or an `onClose` ends the recording and
+releases the microphone; `signal` aborts the session when the learner navigates away.
+
+The engine is only offered while its plugin is active, and a saved selection of an engine
+that disappeared falls back to the built-in transport rather than breaking dictation.
 
 ## Uploaded documents
 
