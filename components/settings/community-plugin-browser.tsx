@@ -6,10 +6,10 @@ import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type { CatalogOperation, FrontendPlugin } from "@/components/plugin-manager";
 import { usePlugins } from "@/components/plugins";
-import { PassiveMarkdown } from "@/components/passive-markdown";
+import { CatalogReadmeMarkdown } from "@/components/passive-markdown";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, communityListingReport, communitySource, type CommunityOffer, type CommunityReadme } from "@/src/core";
+import { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, communityListingReport, communityReadmeBase, communityReadmeImagePath, communitySource, type CommunityOffer, type CommunityReadme } from "@/src/core";
 import { PluginEnableControls } from "./plugin-enable-controls";
 
 export const pluginLinkClass = "underline underline-offset-2 hover:text-foreground";
@@ -170,7 +170,7 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onU
 				<a className={pluginLinkClass} href={COMMUNITY_SECURITY_URL} target="_blank" rel="noreferrer">Report security issue</a>
 			</div>
 		</header>
-		{release && <PluginReadme key={`${listing.id}/${listing.repository}/${release.sha256}`} id={listing.id} sha256={release.sha256} />}
+		{release && <PluginReadme key={`${listing.id}/${listing.repository}/${release.sha256}/${release.readme?.commit ?? "snapshot"}/${release.readme?.path ?? ""}`} id={listing.id} sha256={release.sha256} />}
 	</>;
 }
 
@@ -190,9 +190,14 @@ function PluginReadme({ id, sha256 }: { id: string; sha256: string }) {
 	if (problem) return <div className="space-y-2"><p role="alert" className="text-sm text-muted-foreground">{problem}</p><Button variant="outline" size="sm" onClick={() => { setProblem(null); retry(n => n + 1); }}>Retry README</Button></div>;
 	if (!snapshot) return <p role="status" className="text-sm text-muted-foreground">Loading README…</p>;
 	if (snapshot.markdown === null) return <p className="text-sm text-muted-foreground">No README snapshot available. See the plugin source.</p>;
-	const baseHref = `${communitySource(snapshot.repository)}/blob/${snapshot.commit}/${snapshot.path.split("/").map(encodeURIComponent).join("/")}`;
+	const source = { commit: snapshot.commit, path: snapshot.path };
+	const baseHref = communityReadmeBase(snapshot.repository, source);
+	const pinnedGithub = snapshot.images !== undefined;
 	return <div data-testid="community-plugin-readme" className="min-w-0 break-words space-y-4">
-		<PassiveMarkdown markdown={snapshot.markdown} baseHref={baseHref} />
-		<p className="text-xs text-muted-foreground"><a className={pluginLinkClass} href="https://learnharness.ai/community-plugins/README-LICENSES.txt" target="_blank" rel="noreferrer">README licenses</a></p>
+		<CatalogReadmeMarkdown markdown={snapshot.markdown} baseHref={baseHref} imageHref={value => {
+			const path = communityReadmeImagePath(snapshot.repository, source, value);
+			if (path && snapshot.images?.includes(path)) return `/api/plugin-catalog/${encodeURIComponent(id)}/image?${new URLSearchParams({ sha256, repository: snapshot.repository, commit: source.commit, readmePath: source.path, path })}`;
+		}} />
+		<p className="text-xs text-muted-foreground"><a className={pluginLinkClass} href={baseHref} target="_blank" rel="noreferrer">README source</a>{!pinnedGithub && <> · <a className={pluginLinkClass} href="https://learnharness.ai/community-plugins/README-LICENSES.txt" target="_blank" rel="noreferrer">README licenses</a></>}</p>
 	</div>;
 }

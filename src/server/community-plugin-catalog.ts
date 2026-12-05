@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
-import { COMMUNITY_FEED_LIMIT, COMMUNITY_FEED_URL, COMMUNITY_README_LIMIT, COMMUNITY_ZIP_LIMIT, communityReadmeAsset, communityReleaseAsset, compatibleCommunityRelease, parseCommunityFeed, parseCommunityReadme, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityListing, type CommunityOffer, type CommunityRelease } from "../core/community-catalog.ts";
+import { COMMUNITY_FEED_LIMIT, COMMUNITY_FEED_URL, COMMUNITY_README_IMAGE_LIMIT, COMMUNITY_README_LIMIT, COMMUNITY_README_MARKDOWN_LIMIT, COMMUNITY_ZIP_LIMIT, communityReadmeAsset, communityRepositoryFile, communityReleaseAsset, compatibleCommunityRelease, isCommunityReadmeImagePath, parseCommunityFeed, parseCommunityReadme, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityListing, type CommunityOffer, type CommunityRelease } from "../core/community-catalog.ts";
 import { PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
 import { PluginHostError } from "./plugin-host.ts";
 import { readCommunityPluginZip } from "./community-plugin-zip.ts";
+import { communityReadmeImageMime } from "./community-readme-image.ts";
+import { communityReadmeReferences } from "./community-readme-references.ts";
 
 type Host = ReturnType<typeof import("./plugin-host.ts").createPluginHost>;
 const noStore = { "Cache-Control": "no-store" };
@@ -48,6 +50,33 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 		} catch { throw new PluginHostError(503, "The community plugin catalog is unavailable. Try again later."); }
 	}
 	const releaseFor = (listing: CommunityListing) => compatibleCommunityRelease(listing, deps.appVersion, PLUGIN_API_VERSION);
+	async function selectedDocumentation(id: string, request: Request) {
+		const sha256 = new URL(request.url).searchParams.get("sha256");
+		if (id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || !sha256 || !SHA256_PATTERN.test(sha256)) throw new PluginHostError(400, "Invalid README request");
+		const host = await deps.getHost();
+		if (!host.communityEnabled()) throw new PluginHostError(409, "Community plugins are off.");
+		const listing = (await feed(request.signal)).plugins.find(plugin => plugin.id === id);
+		const release = listing ? releaseFor(listing) : null;
+		if (!listing || !release || release.sha256 !== sha256) throw new PluginHostError(409, "This release is no longer available. Refresh Browse.");
+		return { listing, release };
+	}
+	// A small immutable-commit cache avoids parsing/fetching the README again
+	// for every image. Route bundles or a restarted server can rebuild it from
+	// the same verified offer; no permission rests on the browser's image list.
+	const imageSets = new Map<string, string[]>();
+	function documentationKey(listing: CommunityListing, release: CommunityRelease) {
+		return JSON.stringify([listing.repository, release.readme?.commit, release.readme?.path]);
+	}
+	async function pinnedDocumentation(listing: CommunityListing, release: CommunityRelease, signal: AbortSignal) {
+		const source = release.readme!;
+		const bytes = await boundedBytes(fetcher, communityRepositoryFile(listing.repository, source.commit, source.path), COMMUNITY_README_MARKDOWN_LIMIT, signal);
+		const markdown = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+		const images = communityReadmeReferences(listing.repository, source, markdown);
+		const key = documentationKey(listing, release);
+		imageSets.delete(key); imageSets.set(key, images);
+		if (imageSets.size > 32) imageSets.delete(imageSets.keys().next().value!);
+		return { repository: listing.repository, ...source, markdown, images };
+	}
 	async function build(listing: CommunityListing, release: CommunityRelease, signal: AbortSignal) {
 		let zip: Buffer;
 		try { zip = await boundedBytes(fetcher, communityReleaseAsset(listing, release), COMMUNITY_ZIP_LIMIT, AbortSignal.any([signal, AbortSignal.timeout(45_000)]), true); }
@@ -87,19 +116,33 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 			return json({ offers });
 		}),
 		readme: (id: string, request: Request) => handle(async () => {
-			const sha256 = new URL(request.url).searchParams.get("sha256");
-			if (id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || !sha256 || !SHA256_PATTERN.test(sha256)) throw new PluginHostError(400, "Invalid README request");
-			const host = await deps.getHost();
-			if (!host.communityEnabled()) throw new PluginHostError(409, "Community plugins are off.");
-			const listing = (await feed(request.signal)).plugins.find(plugin => plugin.id === id);
-			const release = listing ? releaseFor(listing) : null;
-			if (!listing || !release || release.sha256 !== sha256) throw new PluginHostError(409, "This release is no longer available. Refresh Browse.");
+			const { listing, release } = await selectedDocumentation(id, request);
 			try {
-				const bytes = await boundedBytes(fetcher, communityReadmeAsset(id, sha256), COMMUNITY_README_LIMIT, AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]));
+				const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
+				if (release.readme) return json(await pinnedDocumentation(listing, release, signal));
+				// Transitional feeds may still supply the original website snapshot.
+				const bytes = await boundedBytes(fetcher, communityReadmeAsset(id, release.sha256), COMMUNITY_README_LIMIT, signal);
 				const snapshot = parseCommunityReadme(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
 				if (snapshot.repository !== listing.repository) throw new Error("README source does not match catalog");
 				return json(snapshot);
 			} catch { throw new PluginHostError(503, "The plugin README is unavailable. Try again later."); }
+		}),
+		readmeImage: (id: string, request: Request) => handle(async () => {
+			const params = new URL(request.url).searchParams;
+			const path = params.get("path");
+			if (!isCommunityReadmeImagePath(path)) throw new PluginHostError(400, "Invalid README image path");
+			const { listing, release } = await selectedDocumentation(id, request);
+			if (!release.readme) throw new PluginHostError(404, "No pinned README images available.");
+			if (params.get("repository") !== listing.repository || params.get("commit") !== release.readme.commit || params.get("readmePath") !== release.readme.path) throw new PluginHostError(409, "This README has changed. Refresh Browse.");
+			try {
+				const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
+				const images = imageSets.get(documentationKey(listing, release)) ?? (await pinnedDocumentation(listing, release, signal)).images;
+				if (!images.includes(path)) throw new Error("Image is not referenced by the pinned README");
+				const bytes = await boundedBytes(fetcher, communityRepositoryFile(listing.repository, release.readme.commit, path), COMMUNITY_README_IMAGE_LIMIT, signal);
+				const mime = communityReadmeImageMime(path, bytes);
+				if (!mime) throw new Error("Invalid or oversized raster image");
+				return new Response(new Uint8Array(bytes), { headers: { ...noStore, "Content-Type": mime, "X-Content-Type-Options": "nosniff" } });
+			} catch { throw new PluginHostError(404, "The plugin README image is unavailable."); }
 		}),
 		install: (id: string, request: Request) => handle(async () => {
 			let selection: unknown;
