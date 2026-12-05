@@ -6,7 +6,7 @@ import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
 import { promptFor } from "./prompt-files.ts";
 import {
-	APPROACH_IDS, LEGEND_COLORS, SCENE_PARTS, SHORT_MAX_WORDS, VIDEO_APPROACHES, allocationText, scriptWords, segmentWords, slugify, validateScript,
+	APPROACH_IDS, FULL_SEGMENT_WORDS, LEGEND_COLORS, SCENE_PARTS, SHORT_MAX_WORDS, VIDEO_APPROACHES, allocationText, scriptWords, segmentWords, slugify, validateScript,
 	type EarlierVideo, type GatheredSources, type LegendColor, type ScenePart, type VideoApproach, type VideoKind, type VideoScript, type VideoSegment, type VideoSettings,
 } from "../../core/videos.ts";
 
@@ -69,6 +69,10 @@ export function writerPrompt(i: WriterInput): string {
 	} else {
 		parts.push(`Write a full landscape explainer of about ${s.minutes} minutes: ${i.target} words in all (within 15 %). Pick the approach that fits its idea.`);
 		parts.push(`Time split: ~${s.minutes} min: ${allocationText(s.minutes)}.`);
+		// Without the arithmetic, a first script tends to hit the total in many short segments, fail the segment
+		// minimum, and be written out again whole.
+		const [lo, hi] = FULL_SEGMENT_WORDS;
+		parts.push(`Segment budget: every segment has ${lo}–${hi} words, so ${i.target} words make about ${Math.round(i.target / ((lo + hi) / 2))} segments in all (at least ${Math.ceil(i.target * 0.85 / hi)}, at most ${Math.floor(i.target * 1.15 / lo)}). Plan each scene's segment count to that budget before writing, and give each segment a full step of the story rather than one sentence.`);
 		parts.push("Captions will be burned in, so the picture must leave the bottom band free; mention nothing about captions.");
 	}
 	parts.push(`THE CLAIMS (from the learner's knowledge graph)\n${i.sources.claims.length ? i.sources.claims.map((c) => `[${c.id}] ${c.name}: ${c.statement}`).join("\n") : "(none: leave claims empty)"}`);
@@ -194,6 +198,8 @@ export async function writeScript(o: WriterInput & {
 	engine: PiEngine;
 	signal?: AbortSignal;
 	onStep?: (usage: Usage, model: string, ms: number) => void;
+	/** A submitted script that failed validation, with its problem. */
+	onRejected?: (problem: string) => void;
 }): Promise<VideoScript> {
 	const known = new Set(o.sources.claims.map((c) => c.id));
 	const runPython: AgentTool<any> = {
@@ -227,24 +233,39 @@ export async function writeScript(o: WriterInput & {
 				const script = applyPatch(previous, r);
 				if (typeof script === "string") return script;
 				const problem = validateScript(script, o.settings, known);
+				if (problem) o.onRejected?.(problem);
 				return problem && `${problem}\n${wordCounts(script)}`;
 			},
 		});
 		return applyPatch(previous, patch) as VideoScript;
 	}
-	const raw = await runSubmitAgent<Raw>({
+	// A script that fails validation is usually wrong in a few segments: those are fixed with a patch on it rather
+	// than by writing the whole script out again.
+	let failed: VideoScript | null = null;
+	return runSubmitAgent<VideoScript>({
 		role: "teacher",
 		toolName: "submit_script",
 		toolDescription: "Submit the whole script: title, colour legend, scenes with their visual and segments (narration and beats), the Python check and the claims covered.",
 		parameters: schema,
-		fill: (r: Raw) => r,
+		fill: (r: Raw) => toScript(r, o.previous),
 		// All the counts at once, so one resubmit can fix every segment rather than one per bounce.
-		validate: (r) => {
-			const script = toScript(r, o.previous);
+		validate: (script) => {
 			const problem = validateScript(script, o.settings, known);
-			return problem && `${problem}\n${wordCounts(script)}`;
+			if (!problem) return null;
+			failed = script;
+			o.onRejected?.(problem);
+			return `${problem}\n${wordCounts(script)}\nFix problems inside segments (word counts, cues, the pause, the total length) with submit_changes: only the segments you change, applied to the script you just submitted. Use submit_script again only to change the scenes, their number of segments, their names, the legend or the approach.`;
 		},
+		alternates: [{
+			name: "submit_changes",
+			description: "After a submit failed its checks: submit only the segments you change (each whole), applied to the script you last submitted, plus the new Python check if a number changed and pronunciations for new words.",
+			parameters: patchSchema,
+			toValue: (r: Patch) => {
+				if (!failed) return { problem: "There is no submitted script to change yet: submit the whole script with submit_script." };
+				const script = applyPatch(failed, r);
+				return typeof script === "string" ? { problem: script } : { value: script };
+			},
+		}],
 		...shared,
 	});
-	return toScript(raw, o.previous);
 }
