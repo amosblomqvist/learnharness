@@ -102,7 +102,16 @@ export function appearanceVars(
 	if (!a.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
 	// The session transcript's maximum width (rem). Absent = Full: the
 	// stylesheet's `none` returns, exactly today's full-width column.
-	if (a.transcriptMaxWidth !== null) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
+	if (a.transcriptMaxWidth !== null) {
+		vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
+		// The board's column width IS that measure (owner, 2026-11-28): the box
+		// the same text sits in when the turns read across instead of down, i.e.
+		// the setting minus the 3rem of column padding the vertical column does
+		// not have to repeat (boardColumnWidth, components/column-track.tsx —
+		// the two must agree or the switch resizes the text). Unset (Full)
+		// leaves the stylesheet's 68ch measure in place.
+		vars["--lh-column-width"] = `calc(${a.transcriptMaxWidth}rem - 2rem)`;
+	}
 	// Markdown heading weight (the emphasis inks ride the theme colors).
 	vars["--lh-heading-weight"] = String(a.mdRendering.headingWeight);
 	return vars;

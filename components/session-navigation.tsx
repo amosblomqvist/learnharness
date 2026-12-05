@@ -8,7 +8,10 @@ export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "sto
 
 /** Scroll only the session's own containers (including tall question/code
  * areas), never sidebar/chrome. Inner containers move first, then the main
- * transcript. stopScroll releases the sticky-bottom animation BEFORE jumping. */
+ * transcript. stopScroll releases the sticky-bottom animation BEFORE jumping.
+ * The board (column) layout adds the horizontal half: the
+ * passage's pane is centred in the track, so a match found in an older turn is
+ * actually visible (`block: "nearest"` leaves the vertical jump above alone). */
 export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElement, context: SessionScrollContext | null): void {
 	const node = "startContainer" in target ? target.startContainer : target;
 	const main = context?.scrollRef.current;
@@ -21,6 +24,8 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
 		const container = element.getBoundingClientRect();
 		element.scrollTo({ top: element.scrollTop + rect.top - container.top - 16, behavior: "instant" });
 	}
+	// A vertical-mode session has no pane ancestor, so this is skipped there.
+	node.parentElement?.closest(".lh-column-pane")?.scrollIntoView?.({ inline: "center", block: "nearest" });
 }
 
 /** React owns message markup; this controller adds no messages or content.

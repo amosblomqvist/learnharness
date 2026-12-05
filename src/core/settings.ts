@@ -448,8 +448,13 @@ export interface AppearanceSettings {
 	expandByDefault?: Partial<Record<DisclosureKind, boolean>>;
 }
 
-/** Transcript width bounds (rem). The minimum is the default composer
- *  width; the slider's top step before Full is the maximum. */
+/* Transcript width bounds (rem): the minimum is the measure the page shipped
+ * before the setting existed, and the slider's top step before Full is the
+ * maximum. The real transcript measure is (setting + 1)rem wide, and the
+ * ORIGINAL page's floor was 46rem of box — 736px at the root size. Settings
+ * below that were a thinner column than the page ever had, so the floor is the
+ * setting that reproduces it (owner, 2026-11-29: "we should bring back floor
+ * (minimum transcript width from original for parity (736px)"). */
 export const TRANSCRIPT_WIDTH_MIN_REM = 46;
 export const TRANSCRIPT_WIDTH_MAX_REM = 120;
 export const TRANSCRIPT_WIDTH_STEP_REM = 2;

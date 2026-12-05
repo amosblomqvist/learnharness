@@ -45,7 +45,7 @@ it("valid widths: even rem steps 46-120; writes round-trip through parse, saniti
 });
 
 it("invalid widths/toggles are rejected on save and dropped on read (= Full / on)", () => {
-	for (const value of [44, 47, 122, 64.5, 0, -46, null, "80", "Full", [], {}, Number.NaN, Infinity]) {
+	for (const value of [16, 17, 47, 122, 64.5, 0, -46, null, "80", "Full", [], {}, Number.NaN, Infinity]) {
 		assert.equal(isTranscriptMaxWidth(value), false, String(value));
 		const parsed = parseAppearanceSettingsBody({ transcriptMaxWidth: value });
 		assert.equal(parsed.ok, false, JSON.stringify(value));
@@ -64,7 +64,9 @@ it("the appearance mapping sets the transcript variable only when capped", () =>
 	const full = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
 	assert.equal("--lh-transcript-max" in full, false);
 	const capped = appearanceVars(resolveAppearance({ transcriptMaxWidth: 64 }), DEFAULT_THEME);
-	assert.deepEqual(capped, { ...full, "--lh-transcript-max": "64rem" });
+	// The board's column is that same measure (its content box): the setting
+	// defines BOTH the transcript's max width and one column of the board.
+	assert.deepEqual(capped, { ...full, "--lh-transcript-max": "64rem", "--lh-column-width": "calc(64rem - 2rem)" });
 	// The adaptive toggle is behavior, not a stylesheet variable.
 	assert.deepEqual(appearanceVars(resolveAppearance({ adaptiveQuestions: false }), DEFAULT_THEME), full);
 });
@@ -92,6 +94,7 @@ it("inline code and inline math never wrap on the session page; a span wider tha
 it("labels: px at 16px per rem, or Full", () => {
 	assert.equal(transcriptWidthLabel(null), "Full");
 	assert.equal(transcriptWidthLabel(46), "736px");
+	assert.equal(transcriptWidthLabel(46), "736px", "the narrow end is the original page's measure");
 	assert.equal(transcriptWidthLabel(120), "1920px");
 });
 
