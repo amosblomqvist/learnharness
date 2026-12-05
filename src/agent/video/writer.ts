@@ -31,6 +31,8 @@ export interface WriterInput {
 	measuredWpm?: number;
 	/** The learner's other videos, newest first, so this one takes a different route. */
 	earlier?: readonly EarlierVideo[];
+	/** With `previous`: submit only the changed segments, for a rewrite after a clarity read. */
+	patch?: boolean;
 }
 
 /** The learner's earlier videos, and how this one should differ from them. */
@@ -85,6 +87,7 @@ export function writerPrompt(i: WriterInput): string {
 	}
 	if (i.feedback) parts.push(`THE LEARNER ASKS FOR THESE CHANGES\n${i.feedback}`);
 	if (i.measuredWpm) parts.push(`The narrator actually speaks at ${Math.round(i.measuredWpm)} words per minute. Adjust the length to land on the target time.`);
+	if (i.patch && i.previous) parts.push("Submit with submit_changes, not submit_script: only the segments you change, each whole (its narration with cues, and one beat per cue). Change what the problems above need, and a neighbouring segment only where the narration would no longer flow without it. Everything you don't submit stays exactly as it is.");
 	return parts.join("\n\n");
 }
 
@@ -109,6 +112,34 @@ const segmentSchema = Type.Object({
 	text: Type.String({ description: "The narration, with {CUE} markers." }),
 	beats: Type.Array(beatSchema, { description: "One beat per {CUE} in the text, in the same order." }),
 });
+const pronunciationsSchema = Type.Optional(Type.Array(Type.Object({
+	word: Type.String({ description: "The word exactly as written in the narration." }),
+	sounds_like: Type.String({ description: "How it sounds, as plain English syllables in lowercase with the stressed one in capitals: \"nah kah MOO rah\", \"LIP shits\"." }),
+}), { description: "Names and terms a text-to-speech voice is likely to misread; never ordinary words or well-known names." }));
+
+const patchSchema = Type.Object({
+	segments: Type.Array(segmentSchema, { description: "Only the segments you change, each whole. Every key must already be in the script." }),
+	check: Type.Optional(Type.String({ description: "The new output of the Python check, only if a number changed." })),
+	pronunciations: Type.Optional(Type.Array(Type.Object({ word: Type.String(), sounds_like: Type.String() }), { description: "Pronunciations for words your changes add, in the same form as the script's." })),
+});
+
+export type Patch = { segments: Raw["scenes"][number]["segments"]; check?: string; pronunciations?: { word: string; sounds_like: string }[] };
+
+/** The previous script with the patch's segments swapped in by key, or what's wrong with the patch. */
+export function applyPatch(previous: VideoScript, patch: Patch): VideoScript | string {
+	const keys = new Set(previous.scenes.flatMap((sc) => sc.segments.map((sg) => sg.key)));
+	const unknown = patch.segments.map((sg) => sg.key.trim()).filter((k) => !keys.has(k));
+	if (unknown.length) return `These keys aren't in the script: ${unknown.join(", ")}. Submit changes to existing segments only, with their keys.`;
+	if (!patch.segments.length) return "No segments: submit the segments you changed.";
+	const changed = new Map(patch.segments.map((sg) => [sg.key.trim(), { key: sg.key.trim(), text: sg.text.trim(), beats: sg.beats.map((b) => ({ cue: cueName(b.cue), show: b.show.trim() })) } satisfies VideoSegment]));
+	const scenes = previous.scenes.map((sc) => ({ ...sc, segments: sc.segments.map((sg) => changed.get(sg.key) ?? sg) }));
+	const narration = scenes.flatMap((sc) => sc.segments.map((sg) => sg.text)).join(" ");
+	const added = (patch.pronunciations ?? []).map((x) => ({ word: x.word.trim(), sayLike: x.sounds_like.trim() })).filter((x) => x.word && x.sayLike);
+	const pronunciations = [...(previous.pronunciations ?? []).filter((x) => !added.some((a) => a.word === x.word)), ...added].filter((x) => narration.includes(x.word));
+	const { pronunciations: _old, ...rest } = previous;
+	return keepEdits({ ...rest, scenes, ...(patch.check?.trim() ? { check: patch.check.trim() } : {}), ...(pronunciations.length ? { pronunciations } : {}) }, previous);
+}
+
 const schema = Type.Object({
 	title: Type.String(),
 	approach: Type.Union(APPROACH_IDS.map((a) => Type.Literal(a)), { description: "The route this video takes to its idea (see \"Approach\"): the one that fits this idea best." }),
@@ -126,10 +157,7 @@ const schema = Type.Object({
 	})),
 	check: Type.String({ description: "The output of the Python that checked the example's numbers." }),
 	claims: Type.Array(Type.String(), { description: "Ids from THE CLAIMS that the video teaches." }),
-	pronunciations: Type.Optional(Type.Array(Type.Object({
-		word: Type.String({ description: "The word exactly as written in the narration." }),
-		sounds_like: Type.String({ description: "How it sounds, as plain English syllables in lowercase with the stressed one in capitals: \"nah kah MOO rah\", \"LIP shits\"." }),
-	}), { description: "Names and terms a text-to-speech voice is likely to misread; never ordinary words or well-known names." })),
+	pronunciations: pronunciationsSchema,
 });
 export type Raw = {
 	title: string; approach?: VideoApproach; check: string; claims: string[]; pronunciations?: { word: string; sounds_like: string }[];
@@ -175,6 +203,35 @@ export async function writeScript(o: WriterInput & {
 		parameters: Type.Object({ code: Type.String() }),
 		execute: async (_id, input: { code: string }) => toToolResult({ output: (await o.runPython(input.code)).slice(0, 8000) }),
 	};
+	const shared = {
+		systemPrompt: writerSystem(o.settings.kind),
+		prompt: writerPrompt(o),
+		engine: o.engine,
+		signal: o.signal,
+		onStep: (usage: Usage, model: string, _step: number, _finish: string, _tools: string, ms: number) => o.onStep?.(usage, model, ms),
+		neverSubmitted: "The script writer never submitted a script.",
+		extraTools: { run_python: runPython },
+		maxTurns: 24,
+	};
+	const previous = o.previous;
+	if (o.patch && previous) {
+		// Fewer output tokens than writing the whole script again; the merged script gets the same checks.
+		const patch = await runSubmitAgent<Patch>({
+			...shared,
+			role: "teacher",
+			toolName: "submit_changes",
+			toolDescription: "Submit only the segments you changed (each whole), plus the new Python check if a number changed and pronunciations for new words.",
+			parameters: patchSchema,
+			fill: (r: Patch) => r,
+			validate: (r) => {
+				const script = applyPatch(previous, r);
+				if (typeof script === "string") return script;
+				const problem = validateScript(script, o.settings, known);
+				return problem && `${problem}\n${wordCounts(script)}`;
+			},
+		});
+		return applyPatch(previous, patch) as VideoScript;
+	}
 	const raw = await runSubmitAgent<Raw>({
 		role: "teacher",
 		toolName: "submit_script",
@@ -187,14 +244,7 @@ export async function writeScript(o: WriterInput & {
 			const problem = validateScript(script, o.settings, known);
 			return problem && `${problem}\n${wordCounts(script)}`;
 		},
-		systemPrompt: writerSystem(o.settings.kind),
-		prompt: writerPrompt(o),
-		engine: o.engine,
-		signal: o.signal,
-		onStep: (usage, model, _step, _finish, _tools, ms) => o.onStep?.(usage, model, ms),
-		neverSubmitted: "The script writer never submitted a script.",
-		extraTools: { run_python: runPython },
-		maxTurns: 24,
+		...shared,
 	});
 	return toScript(raw, o.previous);
 }

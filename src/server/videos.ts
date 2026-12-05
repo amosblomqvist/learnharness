@@ -322,9 +322,9 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				pendingFeedback.delete(id);
 				// The learner's other videos, so this one takes a different route and example.
 				const earlier = earlierVideos(record, listVideos());
-				const write = async (fb: string | undefined, previous: VideoScript | undefined) => keepEdits(await writeScript({
+				const write = async (fb: string | undefined, previous: VideoScript | undefined, patch = false) => keepEdits(await writeScript({
 					settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
-					...(fb ? { feedback: fb } : {}), ...(previous ? { previous } : {}), earlier,
+					...(fb ? { feedback: fb } : {}), ...(previous ? { previous } : {}), earlier, patch,
 					runPython: runPython(projectPaths(id, "video")), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
 				}), previous);
 				let next = await write(feedback, record.script);
@@ -336,7 +336,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 					if (problems.length < best.problems) best = { script: next, problems: problems.length };
 					if (problems.length === 0 || round === CLARITY_READS) break;
 					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
-					next = await write(clarityFeedback(problems), next);
+					next = await write(clarityFeedback(problems), next, true);
 				}
 				next = best.script;
 				update(id, (r) => ({ ...r, title: next.title, script: next }));
