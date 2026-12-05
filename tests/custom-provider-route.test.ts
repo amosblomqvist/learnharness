@@ -193,8 +193,9 @@ describe("POST /api/custom-provider — typed ids and a failed probe", () => {
 		assert.equal(res.status, 200);
 		const models = [{ id: "m1" }, { id: "m2" }];
 		assert.deepEqual((await res.json()).models, models);
-		assert.deepEqual(stored().customProvider?.models, models);
-		assert.deepEqual(stored().customProvider?.manualModels, ["m1", "m2"]);
+		const cp = endpoints()[0];
+		assert.deepEqual(cp?.models, models);
+		assert.deepEqual(cp?.manualModels, ["m1", "m2"]);
 	});
 
 	it("a working probe merges the typed ids and keeps discovered metadata", async () => {
@@ -276,6 +277,30 @@ describe("custom endpoints — more than one", () => {
 
 		const get = await route.GET(new Request("http://localhost/api/custom-provider")).json();
 		assert.deepEqual(get.endpoints.map((e: { id: string }) => e.id), ["custom"]);
+	});
+
+	it("disconnecting the last endpoint removes its settings and credentials", async () => {
+		seed({ version: 1, unrelated: "keep" });
+		answerWith(200, "OK", { data: [{ id: "last-model" }] });
+		const connected = await post({ name: "Last endpoint", baseUrl: BASE, key: "fixture-last-key" }, true);
+		assert.equal(connected.status, 200);
+		const { id } = await connected.json() as { id: string };
+		const { readCustomAuth } = await import("../src/store/auth.ts");
+		const { piModels } = await import("../src/agent/models.ts");
+		assert.equal(readCustomAuth(id).fileKey(), "fixture-last-key");
+		assert.ok(piModels().getProvider(id));
+
+		const removed = await route.DELETE(new Request("http://localhost/api/custom-provider", {
+			method: "DELETE",
+			headers: { "content-type": "application/json", origin: "http://localhost", "if-match": await revision() },
+			body: JSON.stringify({ id }),
+		}));
+		assert.equal(removed.status, 200);
+		assert.deepEqual(await storedIds(), []);
+		assert.deepEqual(stored(), { version: 1, unrelated: "keep" });
+		assert.equal(readCustomAuth(id).binding, undefined);
+		assert.equal(readCustomAuth(id).fileKey(), undefined);
+		assert.equal(piModels().getProvider(id), undefined);
 	});
 
 	it("an unknown endpoint id is refused instead of silently added", async () => {
