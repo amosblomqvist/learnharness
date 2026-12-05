@@ -1038,21 +1038,35 @@ export function reconstructRequestCause(messages: readonly LhMessage[]): Reconst
 	return resolve();
 }
 
+// The trailing results batch (contiguous by construction — the agent
+// appends its batch; the question gate keeps a quiz call and its
+// learner answer adjacent).
+function trailingToolResultStart(messages: readonly LhMessage[]): number | undefined {
+	if (messages.at(-1)?.role !== "toolResult") return undefined;
+	let start = messages.length - 1;
+	while (start > 0 && messages[start - 1]?.role === "toolResult") start--;
+	return start;
+}
+
+/** A clean conclusion at the tail owes the server's handoff, not an
+ * automatic client continuation. A later learner answer still owes its
+ * reaction, and a delivered handoff or subsequent turn ends this tail. */
+export function probeHandoffOwed(record: readonly LhMessage[]): boolean {
+	const messages = tailIgnoringSideQuestions(record);
+	const start = trailingToolResultStart(messages);
+	if (start === undefined || messages[start - 1]?.role !== "assistant") return false;
+	const concludedIds = probeDoneResultIds(messages.slice(start - 1));
+	if (!concludedIds.size) return false;
+	const concludedAt = messages.findLastIndex(message => concludedIds.has(message.id));
+	return !messages.slice(concludedAt + 1).some((message, index) =>
+		nativeInputCause(message, messages.slice(0, concludedAt + 1 + index)) === "learner");
+}
+
 export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const messages = tailIgnoringSideQuestions(record);
 	if (pluginQuestionCallsOf(messages).some(call => call.status === "answerable" || call.status === "unreadable")) return false;
-	const last = messages[messages.length - 1];
-	if (!last || (last as { role?: string }).role !== "toolResult") return false;
-	// The trailing results batch (contiguous by construction — the agent
-	// appends its batch; the question gate keeps a quiz call and its
-	// learner answer adjacent).
-	let start = messages.length - 1;
-	while (
-		start > 0 &&
-		(messages[start - 1] as { role?: string } | undefined)?.role === "toolResult"
-	) {
-		start--;
-	}
+	const start = trailingToolResultStart(messages);
+	if (start === undefined) return false;
 	// The dismissal rule (A2 + owner ruling 2026-10-03, round-1 incident):
 	// the batch's LAST resolution decides. Ending on a dismissal = the
 	// user signaled STOP — no wake, no reaction owed now; the answers'
@@ -1068,6 +1082,7 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const content = (owner as { content?: unknown }).content;
 	if (!Array.isArray(content)) return false;
 	const results = messages.slice(start) as ToolResultMessage[];
+	if (probeHandoffOwed(messages)) return false;
 	// PRACTICE (owner design, 2026-10-04): a batch acking a problem POSE
 	// owes nothing — terminate:true ended that turn DELIBERATELY (the
 	// learner's next thinking submission is the next turn), and unlike a
