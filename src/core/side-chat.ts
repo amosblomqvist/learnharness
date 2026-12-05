@@ -21,8 +21,9 @@
  * Browser-safe: pure logic + types, no node builtins.
  */
 
-import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ChatRecord, SideChatAnchor, SideChatMessage, SideChatThread } from "./contracts/chat.ts";
+import { isSubagentFailure, type VisualResult } from "./contracts/jobs.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import type { LhViewMessage, LhViewPart } from "./view.ts";
 import {
@@ -78,25 +79,116 @@ function sidePluginSubmission(messages: readonly LhMessage[], index: number) {
 		submission.typeId === problem.typeId && submission.contractVersion === problem.contractVersion ? submission : null;
 }
 
+const SHOW_IMAGE_TOOL = "show_image";
+
+function isSegmentBoundaryReset(
+	messages: readonly LhMessage[],
+	index: number,
+	pluginResults: ReadonlySet<LhMessage>,
+): boolean {
+	const message = messages[index]!;
+	return message.role === "user"
+		|| pluginResults.has(message)
+		|| sidePluginSubmission(messages, index) !== null
+		|| (message.role === "toolResult" && (QUESTION_TOOLS as readonly string[]).includes(message.toolName) && !message.isError)
+		|| (message.role === "custom" && ["practice-thinking", "practice-next"].includes(message.customType));
+}
+
 function scanSideSegments(messages: readonly LhMessage[]) {
 	const pluginResults = new Set(sidePluginQuestions(messages).flatMap(question => question.result ? [question.result] : []));
 	let segment: string | null = null;
 	const byMessage = new Map<string, string | null>();
 	for (const [index, message] of messages.entries()) {
-		if (message.role === "user" || pluginResults.has(message) || sidePluginSubmission(messages, index) || (message.role === "toolResult" &&
-			(QUESTION_TOOLS as readonly string[]).includes(message.toolName) && !message.isError) ||
-			(message.role === "custom" && ["practice-thinking", "practice-next"].includes(message.customType))) {
+		if (isSegmentBoundaryReset(messages, index, pluginResults)) {
 			segment = null;
 		} else if (message.role === "assistant") {
 			segment ??= message.id;
 		}
 		byMessage.set(message.id, segment);
 	}
-	return { byMessage, current: segment };
+	return { byMessage, current: segment, pluginResults };
 }
 export function sideSegmentId(messages: readonly LhMessage[], sourceMessageId?: string): string | null {
 	const segments = scanSideSegments(messages);
 	return sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
+}
+
+/** Reference to a learner-visible image belonging to one teaching segment. */
+export type SideSegmentImageRef =
+	| { kind: "snapshot"; snapshotId: string }
+	| { kind: "visual"; svg: string; snapshotId?: string };
+
+/** At most this many segment images attach to Turn 0 of a side conversation. */
+export const SIDE_SEGMENT_IMAGES_MAX = 2;
+
+/** Collect up to `max` most recent learner-visible images (`show_image` snapshots
+ *  and `visual` subagent figures/annotations) from `segmentId`, respecting the
+ *  active compaction cut and wake-gap boundary. Deduplicates keeping the latest
+ *  chronological occurrence and returns refs in chronological order. */
+export function sideSegmentImageRefs(
+	messages: readonly LhMessage[],
+	segmentId: string,
+	max = SIDE_SEGMENT_IMAGES_MAX,
+): SideSegmentImageRef[] {
+	const limit = Math.max(0, Math.floor(max));
+	if (limit === 0) return [];
+	let start = 0;
+	const marker = activeCompactionOf(messages);
+	if (marker) {
+		const kept = keptIndexFor(messages, marker);
+		if (kept >= 0) start = kept;
+	}
+	const { byMessage, pluginResults } = scanSideSegments(messages);
+	const firstIdx = messages.findIndex((m) => m.id === segmentId);
+	const wakeGapIndices = new Set<number>();
+	if (firstIdx >= start) {
+		for (let idx = firstIdx - 1; idx >= start; idx--) {
+			const m = messages[idx]!;
+			if (byMessage.get(m.id) !== null || isSegmentBoundaryReset(messages, idx, pluginResults)) break;
+			wakeGapIndices.add(idx);
+		}
+	}
+	const deduped = new Map<string, SideSegmentImageRef>();
+	const pushRef = (key: string, ref: SideSegmentImageRef) => {
+		deduped.delete(key);
+		deduped.set(key, ref);
+	};
+	for (let idx = start; idx < messages.length; idx++) {
+		const m = messages[idx]!;
+		const inSegment = byMessage.get(m.id) === segmentId;
+		if (inSegment && m.role === "toolResult" && !m.isError && m.toolName === SHOW_IMAGE_TOOL) {
+			if (m.details && typeof m.details === "object") {
+				const rawSnapshotId = (m.details as { snapshotId?: unknown }).snapshotId;
+				if (typeof rawSnapshotId === "string" && rawSnapshotId.trim()) {
+					pushRef(`snapshot:${rawSnapshotId}`, { kind: "snapshot", snapshotId: rawSnapshotId });
+				}
+			}
+		} else if ((inSegment || wakeGapIndices.has(idx)) && m.role === "custom" && m.customType === "subagent-steer") {
+			const details = m.details as { kind?: unknown; aborted?: unknown; failure?: unknown; result?: unknown } | null | undefined;
+			if (
+				details && typeof details === "object"
+				&& details.kind === "visual"
+				&& !details.aborted
+				&& !details.failure
+				&& details.result && typeof details.result === "object"
+				&& !isSubagentFailure("visual", details.result as VisualResult)
+			) {
+				const res = details.result as Partial<VisualResult>;
+				const svg = typeof res.svg === "string" ? res.svg.trim() : "";
+				if (svg) {
+					const rawSnapshotId = res.image && typeof res.image === "object"
+						? (res.image as { snapshotId?: unknown }).snapshotId
+						: undefined;
+					const snapshotId = typeof rawSnapshotId === "string" && rawSnapshotId.trim() ? rawSnapshotId : undefined;
+					pushRef(
+						`visual:${snapshotId ?? ""}:${svg}`,
+						{ kind: "visual", svg, ...(snapshotId ? { snapshotId } : {}) },
+					);
+				}
+			}
+		}
+	}
+	return Array.from(deduped.values()).slice(-limit);
 }
 
 /** Native answer results do not break the continuous assistant view group.
@@ -570,11 +662,12 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 
 // ─── the model turns ─────────────────────────────────────────────────────────
 
-/** One text turn for the side model (the agent layer maps these onto
- *  native user/assistant messages). */
+/** One turn for the side model (the agent layer maps these onto
+ *  native user/assistant messages; Turn 0 may carry segment images). */
 export interface SideModelTurn {
 	role: "user" | "assistant";
 	text: string;
+	images?: ImageContent[];
 }
 
 function quoteBlocks(quotes: readonly string[] | undefined): string {
@@ -587,7 +680,11 @@ function quoteBlocks(quotes: readonly string[] | undefined): string {
  * user turn; earlier answers replay as assistant turns (a failed or
  * stopped answer keeps its partial text plus a note, so roles alternate).
  */
-export function sideChatModelTurns(thread: SideChatThread, lessonDocument: string): SideModelTurn[] {
+export function sideChatModelTurns(
+	thread: SideChatThread,
+	lessonDocument: string,
+	segmentImages?: readonly ImageContent[],
+): SideModelTurn[] {
 	const turns: SideModelTurn[] = [];
 	thread.messages.forEach((message, i) => {
 		if (message.role === "user") {
@@ -601,7 +698,8 @@ export function sideChatModelTurns(thread: SideChatThread, lessonDocument: strin
 			const quotes = quoteBlocks(message.quotes);
 			if (quotes) parts.push(`The learner highlighted:\n\n${quotes}`);
 			parts.push(`Side question: ${message.text}`);
-			turns.push({ role: "user", text: parts.join("\n\n") });
+			const attachedImages = i === 0 && segmentImages && segmentImages.length > 0 ? [...segmentImages] : undefined;
+			turns.push({ role: "user", text: parts.join("\n\n"), ...(attachedImages ? { images: attachedImages } : {}) });
 		} else {
 			const notes: string[] = [];
 			if (message.stopped) notes.push("(The learner stopped this answer here.)");
