@@ -265,20 +265,22 @@ describe("practice display surfaces", () => {
 		assert.equal(proseParsed.document.querySelectorAll(".katex-newline").length, 0);
 		assertMath(proseHtml, expectedAnnotations, ["S/m", "m", "mm"]);
 
+		const input = {
+			type: "check" as const,
+			question: unitQuestion,
+			options: [
+				{ value: "a", label: String.raw`$R = 0.5\\ \\Omega$` },
+				{ value: "d", label: String.raw`$R = 2\\ \\Omega$` },
+			],
+			explanation: String.raw`$R = \rho\frac{l}{A} = 2\\ \\Omega$`,
+			correctAnswer: "d",
+		};
+		const before = structuredClone(input);
 		const quizHtml = renderToStaticMarkup(
 			<QuestionDock
 				toolName="quiz"
 				toolCallId="quiz_units"
-				input={{
-					type: "check",
-					question: unitQuestion,
-					options: [
-						{ value: "a", label: String.raw`$R = 0.5\\ \\Omega$` },
-						{ value: "d", label: String.raw`$R = 2\\ \\Omega$` },
-					],
-					explanation: String.raw`$R = \rho\frac{l}{A} = 2\\ \\Omega$`,
-					correctAnswer: "d",
-				}}
+				input={input}
 				expanded
 				onExpand={() => {}}
 				onSubmit={() => {}}
@@ -293,5 +295,11 @@ describe("practice display surfaces", () => {
 		}
 		assert.ok(quizMath.glyphs.includes("S/m"));
 		assert.ok(quizMath.glyphs.includes("Ω"));
+		assert.deepEqual(input, before, "display never rewrites question or option source");
+		const parsed = parseQuizInput(input)!;
+		assert.equal(parsed.question, before.question);
+		assert.deepEqual(parsed.options, before.options);
+		assert.equal(parsed.correctAnswer, before.correctAnswer);
+		assert.equal(parsed.explanation, before.explanation);
 	});
 });

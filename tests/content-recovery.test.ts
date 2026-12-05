@@ -153,3 +153,25 @@ test("over-escaped control spaces before units recover while genuine row breaks 
 		"$$\n" + math`\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}` + "\n$$",
 	);
 });
+
+test("control-space recovery requires unit-like evidence and keeps genuine rows and comments", () => {
+	for (const [source, expected] of [
+		[math`$a \\ \\frac{b}{c}$`, math`$a \\ \frac{b}{c}$`],
+		[math`$2\\ \\alpha$`, math`$2\\ \alpha$`],
+		[math`$2\\ \\;$`, math`$2\\ \;$`],
+		[math`$\\sigma = 2\\ x=3$`, math`$\sigma = 2\\ x=3$`],
+		[math`$\\sigma = 2\\\\ m$`, math`$\sigma = 2\\\\ m$`],
+		[math`$\\begin{aligned} x &= 1\\\\ \\text{m} &= 2\\end{aligned}$`, math`$\begin{aligned} x &= 1\\ \text{m} &= 2\end{aligned}$`],
+	] as const) {
+		assert.equal(repairMathForDisplay(source), expected);
+		assert.equal(repairMathForDisplay(expected), expected);
+	}
+	for (const source of [
+		math`$2\\ m$`,
+		math`$2\\ \text{m}$`,
+		math`$\begin{aligned} x &= 1\\ \text{m} &= 2\end{aligned}$`,
+		math`$\substack{1\\ \text{m}}$`,
+		"$$\nx % " + math`2\\ \\text{m}` + "\ny\n$$",
+		"`" + math`$2\\ \\text{m}$` + "`",
+	]) assert.equal(repairMathForDisplay(source), source);
+});
