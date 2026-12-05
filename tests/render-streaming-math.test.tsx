@@ -152,16 +152,22 @@ describe("finished text is rendered as written", () => {
 		reasoning: (source: string) => <Reasoning open><ReasoningContent>{source}</ReasoningContent></Reasoning>,
 	};
 
-	for (const [name, surface] of Object.entries(finished)) it(`${name}: an interval adds no link marker`, () => {
-		const document = documentFor(surface(interval));
+	for (const [name, surface] of Object.entries(finished)) it(`${name}: complete intervals and genuine links retain their content`, () => {
+		const plain = "(-∞, -2) ∪ [3, ∞)";
+		assert.equal(documentFor(surface(plain)).body.textContent, plain);
+		const document = documentFor(surface(`See [schedule](https://example.org/schedule). ${interval}`));
 		assert.ok(!document.body.textContent.includes("incomplete-link"), document.body.textContent);
 		assert.ok(!document.body.textContent.includes("[blocked]"));
-		assert.ok(document.body.textContent.includes("tell me what to change."));
+		assert.ok(document.body.textContent.endsWith("Accept the plan or tell me what to change."));
 		assert.deepEqual(annotations(document.body), ["[n,\\infty)"]);
+		assert.deepEqual([...document.querySelectorAll('[data-streamdown="link"]')].map(link => [link.textContent, link.getAttribute("data-incomplete")]), [["schedule", "false"]]);
 	});
 
-	it("unfinished Markdown in finished text is not repaired", () => {
-		assert.equal(documentFor(finished.message("a **bold")).querySelectorAll("strong").length, 0);
+	it("unfinished Markdown in finished text is not repaired, including explicit native mode selection", () => {
+		const source = "a **bold";
+		for (const surface of Object.values(finished)) assert.equal(documentFor(surface(source)).body.textContent, source);
+		assert.equal(documentFor(<MessageResponse mode="streaming">{source}</MessageResponse>).querySelector("strong")?.textContent, "bold");
+		assert.equal(documentFor(<MessageResponse streaming mode="static">{source}</MessageResponse>).body.textContent, source);
 	});
 
 	it("clears the incomplete-link marker when a mounted surface stops streaming", async () => {
@@ -183,6 +189,7 @@ describe("finished text is rendered as written", () => {
 				const root = createRoot(host);
 				try {
 					await act(async () => root.render(render(true)));
+					assert.match(host.textContent ?? "", /incomplete-link|\[blocked\]/, `${name}: the live repair must actually run`);
 					await act(async () => root.render(render(false)));
 					assert.ok(!host.textContent?.includes("incomplete-link"), `${name}: ${host.textContent}`);
 					assert.ok(!host.textContent?.includes("[blocked]"), `${name}: ${host.textContent}`);
@@ -192,6 +199,22 @@ describe("finished text is rendered as written", () => {
 					await act(async () => root.unmount());
 					host.remove();
 				}
+			}
+			const source = "a **bold";
+			const host = document.createElement("div"); document.body.append(host);
+			const root = createRoot(host);
+			try {
+				await act(async () => root.render(<MessageResponse mode="streaming">{source}</MessageResponse>));
+				assert.equal(host.querySelector("strong")?.textContent, "bold");
+				await act(async () => root.render(<MessageResponse mode="streaming" parseIncompleteMarkdown={false}>{source}</MessageResponse>));
+				assert.equal(host.textContent, source, "explicit same-mode repair override must not be memoized away");
+				await act(async () => root.render(<MessageResponse mode="streaming" parseIncompleteMarkdown>{source}</MessageResponse>));
+				assert.equal(host.querySelector("strong")?.textContent, "bold");
+				await act(async () => root.render(<MessageResponse mode="static">{source}</MessageResponse>));
+				assert.equal(host.textContent, source);
+			} finally {
+				await act(async () => root.unmount());
+				host.remove();
 			}
 		} finally {
 			for (const key of Object.keys(globals)) {
