@@ -1312,7 +1312,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-local"
 							onClick={() => setSourceTab("local")}
 							className={cn(
-								"lh-pill [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "local"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
@@ -1327,7 +1327,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-store"
 							onClick={() => setSourceTab("store")}
 							className={cn(
-								"lh-pill [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "store"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"

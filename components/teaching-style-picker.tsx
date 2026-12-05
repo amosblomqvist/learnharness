@@ -112,7 +112,7 @@ export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
 	};
 
 	return (
-		<div data-testid="teaching-style-picker" className="mb-2 flex gap-2 overflow-x-auto pb-1">
+		<div data-testid="teaching-style-picker" className="-mx-1 -mt-1 mb-2 flex gap-2 overflow-x-auto p-1">
 			<div ref={groupRef} role="radiogroup" aria-label="Teaching style" onKeyDown={move} className="flex gap-2">
 				{styles.map((style) => (
 					<StyleCard
@@ -130,7 +130,7 @@ export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
 				type="button"
 				data-testid="teaching-style-new"
 				onClick={() => setEditor({ mode: "create" })}
-				className="flex h-14 w-32 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-card/60 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+				className="flex h-14 w-32 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-card/60 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
 				<Plus aria-hidden="true" className="size-4" />New style
 			</button>
@@ -203,7 +203,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				data-testid={`teaching-style-${style.id}`}
 				onClick={onSelect}
 				className={cn(
-					"flex h-14 w-full cursor-pointer flex-col justify-center gap-0.5 rounded-xl border bg-card py-2 pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+					"flex h-14 w-full cursor-pointer flex-col justify-center gap-0.5 rounded-xl border bg-card py-2 pr-8 pl-3 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none",
 					selected ? "border-primary bg-accent" : "border-border hover:bg-accent/60",
 				)}
 			>
@@ -211,7 +211,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 					<Icon aria-hidden="true" className={cn("size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
 					<span className="truncate">{style.name}</span>
 				</span>
-				<span title={style.description} className="truncate font-ui text-xs text-muted-foreground">{style.description}</span>
+				<span title={style.description} className="truncate font-ui text-xs text-foreground/70">{style.description}</span>
 			</button>
 			<button
 				ref={triggerRef}
@@ -221,7 +221,7 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 				aria-expanded={menuOpen}
 				data-testid={`teaching-style-actions-${style.id}`}
 				onClick={() => setMenuOpen((open) => !open)}
-				className="absolute top-1.5 right-1.5 flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+				className="absolute top-1.5 right-1.5 flex size-6 cursor-pointer after:absolute after:-inset-2.5 after:content-[''] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none"
 			>
 				<MoreHorizontal aria-hidden="true" className="size-4" />
 			</button>
@@ -289,7 +289,7 @@ function DeleteStyleDialog({ style, onClose, onDeleted }: {
 	);
 }
 
-const fieldClass = "w-full rounded-md border border-border bg-background px-3 py-2 font-ui text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
+const fieldClass = "w-full rounded-md border border-border bg-background px-3 py-2 font-ui text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-foreground/40 disabled:opacity-50";
 
 function ConfirmDialog({ label, title, message, confirmLabel, cancelLabel, onConfirm, onCancel }: {
 	label: string;
@@ -469,7 +469,7 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 									disabled={disabled}
 									onClick={() => setIcon(name)}
 									className={cn(
-										"flex size-8 cursor-pointer items-center justify-center rounded-md border transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50",
+										"relative flex size-8 cursor-pointer items-center justify-center rounded-md border transition-colors motion-reduce:transition-none after:absolute after:-inset-1.5 after:content-[''] focus-visible:ring-1 focus-visible:ring-foreground/40 focus-visible:outline-none disabled:opacity-50",
 										selected ? "border-primary bg-accent text-foreground" : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
 									)}
 								>
@@ -500,12 +500,12 @@ function StyleEditorDialog({ editor, styles, onClose, onSaved }: {
 						disabled={disabled}
 						spellCheck={false}
 						onChange={(e) => setBody(e.target.value)}
-						className={cn(fieldClass, "h-64 resize-y leading-relaxed")}
+						className={cn(fieldClass, "h-44 resize-none leading-relaxed")}
 					/>
 				</label>
 			</div>
 			{error && <p role="alert" data-testid="teaching-style-error" className="mt-3 text-xs text-destructive">{error}</p>}
-			<div className="mt-4 flex items-center justify-between gap-2">
+			<div className="sticky bottom-0 mt-4 flex items-center justify-between gap-2 bg-card pt-3">
 				<p className="font-ui text-xs text-muted-foreground">Changes apply to new sessions.</p>
 				<div className="flex gap-2">
 					<button type="button" data-testid="teaching-style-cancel" onClick={() => void requestClose()} disabled={busy} className="cursor-pointer rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40">Cancel</button>
