@@ -25,7 +25,7 @@ import type { AnthropicEffort } from "@earendil-works/pi-ai/api/anthropic-messag
 import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 
 import { externalCliEnv } from "../../core/auth-env.ts";
-import type { LhMessage } from "../../core/native-messages.ts";
+import { SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliStopDetails, type CliUsage } from "./cli-events.ts";
@@ -33,6 +33,7 @@ import { ClaudeCodeError } from "./constants.ts";
 import { ContextWindowProbe } from "./context-window.ts";
 import { addLiveProcess, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
+import { markRejectedSendToUser } from "./rejected-output.ts";
 import { BRIDGE_SERVER_NAME, createToolBridge, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
 import { toClaudeInput, toStreamJsonLine } from "./transcript.ts";
 
@@ -159,7 +160,11 @@ class ClaudeTurn {
 	private readonly toolBlocks = new Map<number, ToolCall>();
 	private readonly intents: ToolCall[] = [];
 	/** Where the current CLI message began, so an abandoned attempt can be rolled back. */
-	private messageStart: { content: number; intents: number; stopReason: StopReason } = { content: 0, intents: 0, stopReason: "pending" };
+	private messageStart: { content: number; intents: number; stopReason: StopReason; rejectedSendToUser: boolean } = {
+		content: 0, intents: 0, stopReason: "pending", rejectedSendToUser: false,
+	};
+	/** Lost learner-facing output in this Pi response, including bare-only CLI retries. */
+	private rejectedSendToUser = false;
 	private refusalDetails: CliStopDetails | undefined;
 	private messageOpen = false;
 	private assistantRefused = false;
@@ -194,7 +199,10 @@ class ClaudeTurn {
 				this.skippedBareCall = false;
 				this.awaitingRetry = false;
 				this.refusalDetails = undefined;
-				this.messageStart = { content: this.output.content.length, intents: this.intents.length, stopReason: this.output.stopReason };
+				this.messageStart = {
+					content: this.output.content.length, intents: this.intents.length,
+					stopReason: this.output.stopReason, rejectedSendToUser: this.rejectedSendToUser,
+				};
 				this.updateUsage(event.usage);
 				this.start();
 				return;
@@ -305,6 +313,7 @@ class ClaudeTurn {
 			this.stream.push({ type: "toolcall_end", contentIndex, toolCall: call, partial: this.output });
 		}
 		this.output.stopReason = "toolUse";
+		if (this.rejectedSendToUser) markRejectedSendToUser(this.output);
 		this.finish();
 	}
 
@@ -324,6 +333,7 @@ class ClaudeTurn {
 		this.output.content.splice(this.messageStart.content);
 		this.intents.splice(this.messageStart.intents);
 		this.output.stopReason = this.messageStart.stopReason;
+		this.rejectedSendToUser = this.messageStart.rejectedSendToUser;
 		delete this.output.errorMessage;
 		this.refusalDetails = undefined;
 		this.contentIndexes.clear();
@@ -370,6 +380,7 @@ class ClaudeTurn {
 					// tool, answers it with an error result and the model retries under the MCP name.
 					if (this.harnessToolNames.has(block.name)) {
 						this.skippedBareCall = true;
+						if (block.name === SEND_TO_USER_TOOL) this.rejectedSendToUser = true;
 						return;
 					}
 					this.fail("claude CLI emitted an unsupported native tool call", "error");
