@@ -61,7 +61,7 @@ Build quality:
 - The demo must directly serve the brief: every control named in the brief must exist and do the thing.
 - Controls need labels; sliders/inputs need current-value readouts. A learner should operate it unguided.
 - Smooth enough interaction; requestAnimationFrame for animation, not setInterval when it matters.
-- Dark-mode neutral: pick a clean light background for the demo area so it reads on any card.
+- Always author the entire demo in dark mode, with dark backgrounds, high-contrast foregrounds, and CSS color-scheme: dark for native controls, regardless of the app or system theme.
 
 THE HOUSE RULE — never deliver untested:
 1. Call write_demo with the complete HTML document.
