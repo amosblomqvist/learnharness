@@ -96,7 +96,11 @@ export async function streamSideAnswer(opts: {
 	const now = Date.now();
 	const messages: Message[] = opts.turns.map((turn) =>
 		turn.role === "user"
-			? { role: "user", content: turn.text, timestamp: now }
+			? {
+					role: "user",
+					content: turn.images?.length ? [{ type: "text", text: turn.text }, ...turn.images] : turn.text,
+					timestamp: now,
+				}
 			: ({
 					role: "assistant",
 					content: [{ type: "text", text: turn.text }],

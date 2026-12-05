@@ -4,6 +4,7 @@
  * the store seam, and the server service end to end on pi's faux provider.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -16,10 +17,11 @@ process.env.LH_DATA_DIR = TMP_DATA;
 const { chatStore } = await import("../src/store/chats.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
 const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
+const { detectSupportedImageMimeType } = await import("../src/agent/image-processing/index.ts");
 const { subscribe } = await import("../src/core/events.ts");
 const core = await import("../src/core/index.ts");
-import { createFauxCore, fauxAssistantMessage, type AssistantMessage, type ToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
-import type { LhMessage, SideChatAnchor, SideChatThread, QuestionAnswerData } from "../src/core/index.ts";
+import { createFauxCore, fauxAssistantMessage, type AssistantMessage, type ImageContent, type ToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
+import type { ImageSnapshot, LhMessage, SideChatAnchor, SideChatThread, QuestionAnswerData } from "../src/core/index.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 
 const {
@@ -28,6 +30,8 @@ const {
 	SideChatInputError,
 	sideChatLessonDocument,
 	sideChatModelTurns,
+	sideSegmentImageRefs,
+	SIDE_SEGMENT_IMAGES_MAX,
 	anchorPointsAtProse,
 	newCompactionMarker,
 	newUserMessage,
@@ -323,7 +327,7 @@ describe("side instructions", () => {
 		assert.match(prompt, /## Formatting/);
 		assert.match(prompt, /normally one or two short sentences in plain prose/);
 		assert.ok(prompt.indexOf("## Side-answer brevity") > prompt.indexOf("## Formatting"), "side-specific brevity wins over the shared appendix");
-		assert.match(prompt, /Use the supplied context; don't claim to have inspected files or images that weren't provided/);
+		assert.match(prompt, /Use the supplied context\. When images from this passage are attached, inspect them directly to answer visual questions\. When no image is attached, never guess visual details—state clearly that you only see the text\/caption and cannot inspect the image pixels\. Don't claim to have inspected files or images that weren't provided\./);
 		assert.doesNotMatch(prompt, /one to three|You have no tools/);
 		assert.doesNotMatch(prompt, /probe_done|plan_init/, "no teaching base or tool doctrine");
 	});
@@ -581,5 +585,461 @@ describe("side chat provider routing", () => {
 		const lines = await readAll(await service.ask(chat.id, { anchor, text: "why?", quotes: [] }));
 		assert.equal(lines.at(-1)!.type, "done");
 		assert.equal(seen, chat.id);
+	});
+});
+
+// ── segment image attachment ────────────────────────────────────────────────
+
+// Valid 1x1 red PNG (IHDR + IDAT + IEND) for real image-processing & resvg E2E tests.
+const VALID_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const VALID_PNG_SNAPSHOT: ImageSnapshot = { mimeType: "image/png", data: VALID_PNG_BASE64, width: 1, height: 1 };
+const snapshotIdFor = (base64: string) => createHash("sha256").update(Buffer.from(base64, "base64")).digest("hex");
+const VALID_PNG_ID = snapshotIdFor(VALID_PNG_BASE64);
+const SIMPLE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40" viewBox="0 0 60 40"><rect width="60" height="40" fill="#fff"/><circle cx="30" cy="20" r="10" fill="#2563eb"/></svg>';
+const ANNOTATED_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" viewBox="0 0 1 1"><image href="learner-image" width="1" height="1"/><circle cx="0.5" cy="0.5" r="0.3" stroke="#ef4444" fill="none"/></svg>';
+
+function visualSteer(
+	id: string,
+	details: unknown,
+	customType: "subagent-steer" | "subagent-abort" = "subagent-steer",
+): LhMessage {
+	return {
+		id,
+		role: "custom",
+		customType,
+		content: "Visual steer",
+		details,
+		display: true,
+		timestamp: Date.now(),
+	};
+}
+
+describe("side segment image attachment", () => {
+	it("S1: scopes image refs to segment + wake-gap, excludes resets/compaction/errors, deduplicates, and caps at 2", () => {
+		assert.equal(SIDE_SEGMENT_IMAGES_MAX, 2);
+
+		const oldBeforeCut = assistant([text("Pre-compaction step.")]);
+		const preCutImg = result("i_old", "show_image", { path: "/no/old.png", snapshotId: "snap_old" });
+		const preTurnVisual = visualSteer("sv_before_user", {
+			jobId: "j0", kind: "visual", toolCallId: "t0", result: { svg: "<svg>BEFORE-USER</svg>" },
+		});
+		const startUser = newUserMessage("Start topic");
+		const seg1 = assistant([text("Segment one.")]);
+		const seg1Img = result("i_seg1", "show_image", { path: "/no/seg1.png", snapshotId: "snap_seg1" });
+		const seg1Vis = visualSteer("sv_seg1", {
+			jobId: "j1", kind: "visual", toolCallId: "t1", result: { svg: "<svg>SEG1-VIS</svg>" },
+		});
+		const seg1Quiz = result("q_seg1", "quiz", answeredQuiz());
+		// Wake-gap visual arrives right after the quiz reset, before seg2's first assistant message.
+		const wakeGapVis = visualSteer("sv_wake", {
+			jobId: "j2", kind: "visual", toolCallId: "t2", result: { svg: "  <svg>WAKE-VIS</svg>  " },
+		});
+		const seg2 = assistant([text("Segment two.")]);
+		const seg2ImgA = result("i_a", "show_image", { path: "/no/a.png", snapshotId: "snap_a" });
+		const seg2ImgErr = result("i_err", "show_image", { path: "/no/err.png", snapshotId: "snap_err" }, true);
+		const seg2ImgBlank = result("i_blank", "show_image", { path: "/no/blank.png", snapshotId: "   " });
+		const seg2Aborted = visualSteer("sv_abort", {
+			jobId: "j3", kind: "visual", toolCallId: "t3", aborted: true, result: { svg: "<svg>ABORT</svg>" },
+		});
+		const seg2Failure = visualSteer("sv_fail", {
+			jobId: "j4", kind: "visual", toolCallId: "t4", failure: "boom", result: { svg: "<svg>FAIL</svg>" },
+		});
+		const seg2EmptySvg = visualSteer("sv_empty", {
+			jobId: "j5", kind: "visual", toolCallId: "t5", result: { svg: "   " },
+		});
+		const seg2AbortType = visualSteer("sv_atype", {
+			jobId: "j6", kind: "visual", toolCallId: "t6", result: { svg: "<svg>ATYPE</svg>" },
+		}, "subagent-abort");
+		const seg2Demo = visualSteer("sv_demo", {
+			jobId: "j7", kind: "demo", toolCallId: "t7", result: { title: "D", html: "<p>x</p>", tested: true },
+		});
+		const seg2Malformed = visualSteer("sv_bad", { jobId: "j8", kind: "visual", toolCallId: "t8", result: null });
+		const seg2NullDetails = visualSteer("sv_null", null);
+		const seg2VisAnn = visualSteer("sv_ann", {
+			jobId: "j9", kind: "visual", toolCallId: "t9",
+			result: { svg: "<svg>ANN</svg>", image: { path: "/no/p.png", snapshotId: "snap_ann" } },
+		});
+		// Duplicate snap_a later moves it to the latest chronological slot.
+		const seg2ImgADup = result("i_a2", "show_image", { path: "/no/a.png", snapshotId: "snap_a" });
+		const nextUser = newUserMessage("Next");
+		const seg3 = assistant([text("Segment three.")]);
+		const seg3Img = result("i_seg3", "show_image", { path: "/no/seg3.png", snapshotId: "snap_seg3" });
+
+		const messages: LhMessage[] = [
+			oldBeforeCut, preCutImg, preTurnVisual, startUser, seg1, seg1Img, seg1Vis, seg1Quiz,
+			wakeGapVis, seg2, seg2ImgA, seg2ImgErr, seg2ImgBlank, seg2Aborted, seg2Failure,
+			seg2EmptySvg, seg2AbortType, seg2Demo, seg2Malformed, seg2NullDetails, seg2VisAnn,
+			seg2ImgADup, nextUser, seg3, seg3Img,
+		];
+
+		// Default max=2 returns the 2 most recent chronologically after dedup: [seg2VisAnn, snap_a].
+		assert.deepEqual(sideSegmentImageRefs(messages, seg2.id), [
+			{ kind: "visual", svg: "<svg>ANN</svg>", snapshotId: "snap_ann" },
+			{ kind: "snapshot", snapshotId: "snap_a" },
+		]);
+
+		// With max=5 we see the wake-gap visual too, in exact chronological order, without any excluded items.
+		assert.deepEqual(sideSegmentImageRefs(messages, seg2.id, 5), [
+			{ kind: "visual", svg: "<svg>WAKE-VIS</svg>" },
+			{ kind: "visual", svg: "<svg>ANN</svg>", snapshotId: "snap_ann" },
+			{ kind: "snapshot", snapshotId: "snap_a" },
+		]);
+
+		// Pre-turn visual before startUser must NOT leak into seg1.
+		assert.deepEqual(sideSegmentImageRefs(messages, seg1.id, 5), [
+			{ kind: "snapshot", snapshotId: "snap_seg1" },
+			{ kind: "visual", svg: "<svg>SEG1-VIS</svg>" },
+		]);
+
+		// Compaction cut at seg2 excludes the pre-cut wake-gap visual.
+		const cut = newCompactionMarker("PRIVATE", { firstKeptMessageId: seg2.id, tokensBefore: 1, at: "2026-11-05T00:00:00Z" });
+		assert.deepEqual(sideSegmentImageRefs([...messages, cut], seg2.id, 5), [
+			{ kind: "visual", svg: "<svg>ANN</svg>", snapshotId: "snap_ann" },
+			{ kind: "snapshot", snapshotId: "snap_a" },
+		]);
+
+		// Collision-free dedup: same SVG with different snapshotId stays distinct.
+		const sameSvgA = visualSteer("sv_same_a", {
+			jobId: "ja", kind: "visual", toolCallId: "ta",
+			result: { svg: "<svg>SAME</svg>", image: { path: "/x", snapshotId: "s1" } },
+		});
+		const sameSvgB = visualSteer("sv_same_b", {
+			jobId: "jb", kind: "visual", toolCallId: "tb",
+			result: { svg: "<svg>SAME</svg>", image: { path: "/y", snapshotId: "s2" } },
+		});
+		const segCol = assistant([text("Collision check.")]);
+		assert.deepEqual(sideSegmentImageRefs([segCol, sameSvgA, sameSvgB], segCol.id, 5), [
+			{ kind: "visual", svg: "<svg>SAME</svg>", snapshotId: "s1" },
+			{ kind: "visual", svg: "<svg>SAME</svg>", snapshotId: "s2" },
+		]);
+
+		// max=0 returns empty array cleanly.
+		assert.deepEqual(sideSegmentImageRefs(messages, seg2.id, 0), []);
+
+		// sideChatModelTurns attaches segmentImages ONLY on Turn 0.
+		const sampleImg: ImageContent = { type: "image", data: VALID_PNG_BASE64, mimeType: "image/png" };
+		const thread: SideChatThread = {
+			id: "side_img",
+			anchor: { messageId: seg2.id, partId: `${seg2.id}-t0`, blockIndex: 0, blockText: "Segment two." },
+			open: true,
+			createdAt: "",
+			messages: [
+				{ id: "u1", role: "user", text: "Q1?", at: "" },
+				{ id: "a1", role: "assistant", text: "A1.", at: "" },
+				{ id: "u2", role: "user", text: "Q2?", at: "" },
+			],
+		};
+		const turnsWithImg = sideChatModelTurns(thread, "DOC", [sampleImg]);
+		assert.deepEqual(turnsWithImg[0]!.images, [sampleImg]);
+		assert.equal(turnsWithImg[1]!.images, undefined);
+		assert.equal(turnsWithImg[2]!.images, undefined);
+		const turnsNoImg = sideChatModelTurns(thread, "DOC", []);
+		assert.equal("images" in turnsNoImg[0]!, false);
+	});
+
+	it("S2: gates image resolution and attachment on model vision capability", async () => {
+		const faux = createFauxCore({});
+		const contexts: TranscriptContext[] = [];
+		let modelInput: ("text" | "image")[] = ["text"];
+		let resolveCalls = 0;
+		const stubImage: ImageContent = { type: "image", data: VALID_PNG_BASE64, mimeType: "image/png" };
+
+		const service = createSideChatService({
+			chatStore,
+			engineFor: async () => ({
+				model: { ...faux.getModel(), input: modelInput },
+				streamFn: faux.streamSimple,
+			}),
+			instructions: () => "SIDE-INSTRUCTIONS",
+			resolveSegmentImages: async () => {
+				resolveCalls++;
+				return [stubImage];
+			},
+		});
+
+		const chat = chatStore.createChat("vision-gating");
+		const seg = assistant([text("Inspect the graph.")]);
+		const imgRes = result("i_vis", "show_image", { path: "/nonexistent/graph.png", snapshotId: VALID_PNG_ID });
+		chatStore.saveMessages(chat.id, [newUserMessage("start"), seg, imgRes]);
+		chatStore.saveImageSnapshot(chat.id, VALID_PNG_ID, VALID_PNG_SNAPSHOT);
+		const anchor: SideChatAnchor = { messageId: seg.id, partId: `${seg.id}-t0`, blockIndex: 0, blockText: "Inspect the graph." };
+
+		// Text-only model: resolver must NOT run and Turn 0 content is a plain string.
+		faux.appendResponses([(ctx) => { contexts.push(ctx); return fauxAssistantMessage("Text-only reply."); }]);
+		const textThread = (await readAll(await service.ask(chat.id, { anchor, text: "What color is the line?", quotes: [] }))).at(-1)!.thread!;
+		assert.equal(resolveCalls, 0);
+		const textTurn0 = contexts[0]!.messages.find((m) => m.role === "user")!;
+		assert.equal(typeof textTurn0.content, "string");
+
+		// Vision-capable model: resolver runs and Turn 0 content is [text, image].
+		modelInput = ["text", "image"];
+		faux.appendResponses([(ctx) => { contexts.push(ctx); return fauxAssistantMessage("Vision reply."); }]);
+		await readAll(await service.ask(chat.id, { threadId: textThread.id, text: "Look again?", quotes: [] }));
+		assert.equal(resolveCalls, 1);
+		const visionTurn0 = contexts[1]!.messages.find((m) => m.role === "user")!;
+		assert.ok(Array.isArray(visionTurn0.content));
+		assert.equal(visionTurn0.content[0]!.type, "text");
+		assert.deepEqual(visionTurn0.content[1], stubImage);
+	});
+
+	it("S3: drops corrupt snapshots, bad SVGs, and missing/placeholder annotation snapshots without failing the ask", async () => {
+		const faux = createFauxCore({});
+		const contexts: TranscriptContext[] = [];
+		const service = createSideChatService({
+			chatStore,
+			engineFor: async () => ({
+				model: { ...faux.getModel(), input: ["text", "image"] },
+				streamFn: faux.streamSimple,
+			}),
+			instructions: () => "SIDE-INSTRUCTIONS",
+		});
+
+		const runCase = async (name: string, segmentMessages: LhMessage[], snapshots: Record<string, ImageSnapshot>) => {
+			const chat = chatStore.createChat(name);
+			const seg = assistant([text(`Segment ${name}.`)]);
+			chatStore.saveMessages(chat.id, [newUserMessage("start"), seg, ...segmentMessages]);
+			for (const [sid, snap] of Object.entries(snapshots)) chatStore.saveImageSnapshot(chat.id, sid, snap);
+			faux.appendResponses([(ctx) => { contexts.push(ctx); return fauxAssistantMessage("ok"); }]);
+			const lines = await readAll(await service.ask(chat.id, {
+				anchor: { messageId: seg.id, partId: `${seg.id}-t0`, blockIndex: 0, blockText: `Segment ${name}.` },
+				text: "Explain?",
+				quotes: [],
+			}));
+			assert.equal(lines.at(-1)!.type, "done");
+			return contexts.at(-1)!.messages.find((m) => m.role === "user")!;
+		};
+
+		// 1) Corrupt show_image bytes + valid PNG -> only valid image attaches.
+		const badSnap: ImageSnapshot = { mimeType: "image/png", data: Buffer.from("corrupt-not-png").toString("base64"), width: 1, height: 1 };
+		const badSnapId = snapshotIdFor(badSnap.data);
+		const turnCorruptSnap = await runCase("corrupt-snap", [
+			result("i1", "show_image", { path: "/missing/bad.png", snapshotId: badSnapId }),
+			result("i2", "show_image", { path: "/missing/good.png", snapshotId: VALID_PNG_ID }),
+		], { [badSnapId]: badSnap, [VALID_PNG_ID]: VALID_PNG_SNAPSHOT });
+		assert.ok(Array.isArray(turnCorruptSnap.content));
+		assert.equal(turnCorruptSnap.content.filter((b) => b.type === "image").length, 1);
+
+		// 2) Corrupt annotated-visual snapshot bytes (non-PNG/JPEG) + valid SVG -> only valid SVG attaches.
+		const gifSnap: ImageSnapshot = { mimeType: "image/png", data: Buffer.from("GIF89a1234567890").toString("base64"), width: 1, height: 1 };
+		const gifSnapId = snapshotIdFor(gifSnap.data);
+		const turnCorruptAnn = await runCase("corrupt-ann", [
+			visualSteer("sv_bad_ann", {
+				jobId: "j1", kind: "visual", toolCallId: "t1",
+				result: { svg: ANNOTATED_SVG, image: { path: "/missing/gif.png", snapshotId: gifSnapId } },
+			}),
+			visualSteer("sv_ok", {
+				jobId: "j2", kind: "visual", toolCallId: "t2",
+				result: { svg: SIMPLE_SVG },
+			}),
+		], { [gifSnapId]: gifSnap });
+		assert.ok(Array.isArray(turnCorruptAnn.content));
+		assert.equal(turnCorruptAnn.content.filter((b) => b.type === "image").length, 1);
+
+		// 3) Unrenderable SVG + valid show_image -> only valid show_image attaches.
+		const turnBadSvg = await runCase("bad-svg", [
+			visualSteer("sv_broken", {
+				jobId: "j3", kind: "visual", toolCallId: "t3",
+				result: { svg: "<svg><unclosed" },
+			}),
+			result("i3", "show_image", { path: "/missing/good2.png", snapshotId: VALID_PNG_ID }),
+		], { [VALID_PNG_ID]: VALID_PNG_SNAPSHOT });
+		assert.ok(Array.isArray(turnBadSvg.content));
+		assert.equal(turnBadSvg.content.filter((b) => b.type === "image").length, 1);
+
+		// 4) Annotated visual whose snapshotId is missing from record.imageSnapshots -> dropped (plain string Turn 0).
+		const turnMissingSnap = await runCase("missing-snap", [
+			visualSteer("sv_missing", {
+				jobId: "j4", kind: "visual", toolCallId: "t4",
+				result: { svg: ANNOTATED_SVG, image: { path: "/missing/gone.png", snapshotId: "snap_absent" } },
+			}),
+		], {});
+		assert.equal(typeof turnMissingSnap.content, "string");
+
+		// 5) Visual referencing href="learner-image" WITHOUT image.snapshotId -> dropped (plain string Turn 0).
+		const turnUnboundPlaceholder = await runCase("unbound-placeholder", [
+			visualSteer("sv_placeholder", {
+				jobId: "j5", kind: "visual", toolCallId: "t5",
+				result: { svg: ANNOTATED_SVG },
+			}),
+		], {});
+		assert.equal(typeof turnUnboundPlaceholder.content, "string");
+	});
+
+	it("S4: aborting during image resolution skips model call and settles cleanly as stopped (even if resolver throws)", async () => {
+		const faux = createFauxCore({});
+		let modelCalls = 0;
+
+		const runAbortCase = async (rejectOnAbort: boolean) => {
+			let resolveStarted!: () => void;
+			const started = new Promise<void>((r) => { resolveStarted = r; });
+			let release!: () => void;
+			const gate = new Promise<void>((r) => { release = r; });
+
+			const service = createSideChatService({
+				chatStore,
+				engineFor: async () => ({
+					model: { ...faux.getModel(), input: ["text", "image"] },
+					streamFn: (model, context, options) => {
+						modelCalls++;
+						return faux.streamSimple(model, context, options);
+					},
+				}),
+				instructions: () => "SIDE-INSTRUCTIONS",
+				resolveSegmentImages: async () => {
+					resolveStarted();
+					await gate;
+					if (rejectOnAbort) throw new Error("resolver aborted");
+					return [{ type: "image", data: VALID_PNG_BASE64, mimeType: "image/png" }];
+				},
+			});
+
+			const chat = chatStore.createChat(rejectOnAbort ? "abort-reject" : "abort-resolve");
+			const seg = assistant([text("Abort test.")]);
+			const imgRes = result("i_ab", "show_image", { path: "/missing/a.png", snapshotId: VALID_PNG_ID });
+			chatStore.saveMessages(chat.id, [newUserMessage("start"), seg, imgRes]);
+			chatStore.saveImageSnapshot(chat.id, VALID_PNG_ID, VALID_PNG_SNAPSHOT);
+
+			const res = await service.ask(chat.id, {
+				anchor: { messageId: seg.id, partId: `${seg.id}-t0`, blockIndex: 0, blockText: "Abort test." },
+				text: "Why?",
+				quotes: [],
+			});
+			await started;
+			const threadId = chatStore.getChat(chat.id)!.sideChats![0]!.id;
+			assert.equal(service.stop(chat.id, threadId), true);
+			release();
+			const lines = await readAll(res);
+			await service.settled(chat.id, threadId);
+
+			assert.equal(lines.at(-1)!.type, "done", "must not hit persistence error fallback");
+			const last = chatStore.getChat(chat.id)!.sideChats![0]!.messages.at(-1)!;
+			assert.equal(last.role, "assistant");
+			assert.equal(last.stopped, true);
+			assert.equal(last.error, undefined);
+		};
+
+		await runAbortCase(false);
+		await runAbortCase(true);
+		assert.equal(modelCalls, 0, "provider must never be called when aborted during image resolution");
+
+		// Non-aborted resolver throw degrades gracefully to text-only answer.
+		const degradedService = createSideChatService({
+			chatStore,
+			engineFor: async () => ({
+				model: { ...faux.getModel(), input: ["text", "image"] },
+				streamFn: faux.streamSimple,
+			}),
+			instructions: () => "SIDE-INSTRUCTIONS",
+			resolveSegmentImages: async () => { throw new Error("transient failure"); },
+		});
+		const chat = chatStore.createChat("resolver-throw");
+		const seg = assistant([text("Degrade test.")]);
+		chatStore.saveMessages(chat.id, [newUserMessage("start"), seg, result("i_deg", "show_image", { path: "/missing/d.png", snapshotId: VALID_PNG_ID })]);
+		chatStore.saveImageSnapshot(chat.id, VALID_PNG_ID, VALID_PNG_SNAPSHOT);
+		faux.appendResponses([fauxAssistantMessage("Degraded ok.")]);
+		const lines = await readAll(await degradedService.ask(chat.id, {
+			anchor: { messageId: seg.id, partId: `${seg.id}-t0`, blockIndex: 0, blockText: "Degrade test." },
+			text: "Still works?",
+			quotes: [],
+		}));
+		assert.equal(lines.at(-1)!.type, "done");
+		assert.equal(lines.at(-1)!.thread!.messages.at(-1)!.text, "Degraded ok.");
+	});
+
+	it("S5: keeps Turn 0 byte-identical across Q1 -> Q2 -> Q3 with attached images and never duplicates images on follow-ups", async () => {
+		const faux = createFauxCore({});
+		const contexts: TranscriptContext[] = [];
+		const service = createSideChatService({
+			chatStore,
+			engineFor: async () => ({
+				model: { ...faux.getModel(), input: ["text", "image"] },
+				streamFn: faux.streamSimple,
+			}),
+			instructions: () => "SIDE-INSTRUCTIONS",
+		});
+
+		const chat = chatStore.createChat("cache-stability");
+		const seg = assistant([text("Look at the diagram.")]);
+		const imgRes = result("i_cache", "show_image", { path: "/nonexistent/cache.png", snapshotId: VALID_PNG_ID });
+		chatStore.saveMessages(chat.id, [newUserMessage("start"), seg, imgRes]);
+		chatStore.saveImageSnapshot(chat.id, VALID_PNG_ID, VALID_PNG_SNAPSHOT);
+		const anchor: SideChatAnchor = { messageId: seg.id, partId: `${seg.id}-t0`, blockIndex: 0, blockText: "Look at the diagram." };
+
+		const replyWith = (reply: string) =>
+			faux.appendResponses([(ctx) => { contexts.push(ctx); return fauxAssistantMessage(reply); }]);
+
+		replyWith("A1");
+		const t1 = (await readAll(await service.ask(chat.id, { anchor, text: "Q1?", quotes: [] }))).at(-1)!.thread!;
+		replyWith("A2");
+		await readAll(await service.ask(chat.id, { threadId: t1.id, text: "Q2?", quotes: [] }));
+		replyWith("A3");
+		await readAll(await service.ask(chat.id, { threadId: t1.id, text: "Q3?", quotes: [] }));
+
+		const userMsgs = (ctx: TranscriptContext) => ctx.messages.filter((m) => m.role === "user");
+		const q1Turn0 = JSON.stringify(userMsgs(contexts[0]!)[0]!.content);
+		const q2Turn0 = JSON.stringify(userMsgs(contexts[1]!)[0]!.content);
+		const q3Turn0 = JSON.stringify(userMsgs(contexts[2]!)[0]!.content);
+		assert.equal(q2Turn0, q1Turn0, "Turn 0 must stay byte-identical on Q2");
+		assert.equal(q3Turn0, q1Turn0, "Turn 0 must stay byte-identical on Q3");
+
+		// Turn 0 has the image block; follow-up user turns (index 1 and 2 in userMsgs) are plain strings without images.
+		const q3Users = userMsgs(contexts[2]!);
+		assert.equal(q3Users.length, 3);
+		assert.ok(Array.isArray(q3Users[0]!.content));
+		assert.equal(q3Users[0]!.content.filter((b) => b.type === "image").length, 1);
+		assert.equal(typeof q3Users[1]!.content, "string");
+		assert.equal(typeof q3Users[2]!.content, "string");
+	});
+
+	it("S6: real E2E attaches show_image snapshot + real resvg-rasterized annotated visual without reading disk paths", async () => {
+		const faux = createFauxCore({});
+		const contexts: TranscriptContext[] = [];
+		const service = createSideChatService({
+			chatStore,
+			engineFor: async () => ({
+				model: { ...faux.getModel(), input: ["text", "image"] },
+				streamFn: faux.streamSimple,
+			}),
+			instructions: () => "SIDE-INSTRUCTIONS",
+		});
+
+		const chat = chatStore.createChat("real-e2e-images");
+		const seg = assistant([text("Compare the original photo and the annotated figure.")]);
+		const showImg = result("i_real", "show_image", {
+			path: "/nonexistent/must-never-be-read/photo.png",
+			caption: "Original photo",
+			snapshotId: VALID_PNG_ID,
+		});
+		const annVis = visualSteer("sv_real_ann", {
+			jobId: "j_real",
+			kind: "visual",
+			toolCallId: "t_real",
+			result: {
+				svg: ANNOTATED_SVG,
+				notes: "Red circle marks the region.",
+				image: { path: "/nonexistent/must-never-be-read/photo.png", snapshotId: VALID_PNG_ID },
+			},
+		});
+		chatStore.saveMessages(chat.id, [newUserMessage("start"), seg, showImg, annVis]);
+		chatStore.saveImageSnapshot(chat.id, VALID_PNG_ID, VALID_PNG_SNAPSHOT);
+
+		faux.appendResponses([(ctx) => { contexts.push(ctx); return fauxAssistantMessage("I see both images."); }]);
+		const lines = await readAll(await service.ask(chat.id, {
+			anchor: { messageId: seg.id, partId: `${seg.id}-t0`, blockIndex: 0, blockText: "Compare the original photo and the annotated figure." },
+			text: "What does the red circle highlight?",
+			quotes: [],
+		}));
+		assert.equal(lines.at(-1)!.type, "done");
+
+		const turn0 = contexts[0]!.messages.find((m) => m.role === "user")!;
+		assert.ok(Array.isArray(turn0.content), "Turn 0 must be a multimodal content array");
+		const imageBlocks = turn0.content.filter((b): b is ImageContent => b.type === "image");
+		assert.equal(imageBlocks.length, 2, "must attach both show_image snapshot and rasterized annotated visual");
+		for (const block of imageBlocks) {
+			const bytes = Buffer.from(block.data, "base64");
+			const detected = detectSupportedImageMimeType(bytes);
+			assert.ok(detected === "image/png" || detected === "image/jpeg" || detected === "image/webp" || detected === "image/gif");
+			assert.equal(block.mimeType, detected);
+		}
 	});
 });
