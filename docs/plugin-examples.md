@@ -15,6 +15,7 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 | [Coding questions](../plugins/coding-questions/README.md) | Core source reference | Teaching questions and repeated practice submissions, controlled editors, processing observations and saved-result rendering |
 | [Drawing Pad](../plugins/drawing-pad/README.md) | Core source reference | Session-context actions, shortcuts, surfaces, learner-submission image attachment and acknowledgment-aware draft consumption |
 | [Rich code blocks](../plugins/rich-code-blocks/README.md) | Core source reference | Conditional fence renderers, additive instructions, settings synchronization, local assets and bounded rendering |
+| [MCP servers](../plugins/mcp-servers/README.md) | Core source reference | Per-turn agent tools from external MCP servers, per-agent instructions, a tool renderer, settings dialogs and secret storage |
 
 Hello is the smallest place to begin. The official source projects are the primary
 substantial examples; read a route below for the extension point you need rather than
@@ -24,8 +25,8 @@ of replacing these primary examples.
 
 ## Core references are not Community packages
 
-The four IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`** and
-**`rich-code-blocks`** are reserved for app-shipped Core plugins, even when a Core
+The five IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`**,
+**`rich-code-blocks`** and **`mcp-servers`** are reserved for app-shipped Core plugins, even when a Core
 package is disabled, broken or missing. Their sources are included for study and
 adaptation, not installation as Community duplicates. Enable the app-supplied features
 in **Settings → Core plugins**. App updates supply Core code; writable records live
@@ -60,6 +61,7 @@ The downloaded authoring kit preserves the repository layout:
     coding-questions/
     drawing-pad/
     rich-code-blocks/
+    mcp-servers/
     ui-showcase/
 ```
 
@@ -73,7 +75,7 @@ install the whole kit as a plugin.
 
 ### TypeScript projects
 
-For Coding questions, Drawing Pad, Rich code blocks and UI Showcase, copy the extracted
+For Coding questions, Drawing Pad, Rich code blocks, MCP servers and UI Showcase, copy the extracted
 kit's `types/` **contents** into that project's `.sdk/` **before npm dependency setup**.
 From the project's `plugins/<id>/` directory in the extracted kit:
 
@@ -108,7 +110,7 @@ and copies required assets/notices. Build cleanup refuses symlinked `dist/` and
 misplaced `dist/data/` and preserves sibling `data/`. It does not start/build the host,
 install/enable a plugin, call a model or update Core code. For a newly identified
 Community fork or UI Showcase, follow the [Community installation guide](plugin-authoring.md#package-and-installation);
-do not install the four reserved-ID references.
+do not install the reserved-ID references.
 
 ## Reading routes
 
@@ -226,6 +228,32 @@ transparent appearance and the distinction between static drawing and simulation
 
 Rendering makes no model request. TeX Worker bounds and SVG sanitization are local
 feature safeguards, not a sandbox for arbitrary plugin JavaScript.
+
+### MCP servers: agent tools from external servers
+
+Read the [README](../plugins/mcp-servers/README.md) for transports, sign-in, limits and
+the files it stores.
+
+1. [`src/backend.ts`](../plugins/mcp-servers/src/backend.ts): `registerTools` with a
+   per-turn `create`, per-agent `registerInstructions`, settings operations through
+   `handle` and state notifications through `events`.
+2. [`src/tools.ts`](../plugins/mcp-servers/src/tools.ts),
+   [`src/naming.ts`](../plugins/mcp-servers/src/naming.ts) and
+   [`src/results.ts`](../plugins/mcp-servers/src/results.ts): tool naming and collisions,
+   read-only selection and bounded tool results.
+3. [`src/connection.ts`](../plugins/mcp-servers/src/connection.ts) and
+   [`src/oauth.ts`](../plugins/mcp-servers/src/oauth.ts): MCP SDK clients over stdio
+   and streamable HTTP, reconnects and user-started OAuth sign-in.
+4. [`src/config.ts`](../plugins/mcp-servers/src/config.ts),
+   [`src/credentials.ts`](../plugins/mcp-servers/src/credentials.ts) and
+   [`src/storage.ts`](../plugins/mcp-servers/src/storage.ts): validated settings,
+   secrets kept out of `servers.json` and atomic owner-only writes.
+5. [`src/main.ts`](../plugins/mcp-servers/src/main.ts): the settings page, dialogs and
+   the `registerToolRenderer` sign-in card. [`tests/`](../plugins/mcp-servers/tests/)
+   runs fake stdio and HTTP + OAuth servers.
+
+Servers receive what the agent sends them, and local servers run unsandboxed with the
+learner's permissions; the plugin adds no isolation beyond a minimal environment.
 
 ### UI Showcase: all 15 UI methods
 
