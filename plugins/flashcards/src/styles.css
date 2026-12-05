@@ -99,4 +99,8 @@
 .fc-root .fc-model-settings { display: grid; gap: 16px; margin-top: 18px; }
 .fc-root .fc-model-overrides { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; }
 .fc-root .fc-model-row, .fc-root .fc-thinking-row { display: inline-flex; }
+.fc-root .fc-instructions-settings { margin-top: 18px; }
+.fc-root .fc-instructions-hint { margin: 0 0 8px; }
+.fc-root textarea.fc-instructions-input { min-height: 88px; }
+.fc-root .fc-instructions-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 @media (max-width: 600px) { .fc-library { padding: 10px; } .fc-root.fc-review-surface { padding: 40px 12px 24px; } .fc-root .fc-review-card { padding: 20px; } }

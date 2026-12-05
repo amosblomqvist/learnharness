@@ -356,10 +356,14 @@ export function activate(ctx) {
 
   function mountSettings(container, hostSignal) {
     const scope = lifetime(hostSignal, ctx.signal), signal = scope.signal;
-    const root = el('div', 'fc-root fc-settings'), error = el('p', 'fc-error'), fields = el('div'), modelArea = el('div', 'fc-model-settings');
-    error.setAttribute('role', 'alert'); root.append(fields, modelArea, error); container.append(root);
+    const root = el('div', 'fc-root fc-settings'), error = el('p', 'fc-error'), fields = el('div'), modelArea = el('div', 'fc-model-settings'), instructionsArea = el('div', 'fc-instructions-settings');
+    error.setAttribute('role', 'alert'); root.append(fields, modelArea, instructionsArea, error); container.append(root);
     let initialized = false, rows, followRows, modelPicker, thinkingPicker, modelPickers, modelRow, thinkingRow, catalog = null;
     let overrideDraft = false, modelBusy = false;
+    let instructionsInput, instructionsCount, saveInstructionsButton, savedInstructions = '', instructionsBusy = false;
+    const MAX_CUSTOM_INSTRUCTIONS = 1000;
+    const savedValue = settings => typeof settings.customInstructions === 'string' ? settings.customInstructions : '';
+    const normalizeInstructions = value => String(value ?? '').replace(/\r\n?/g, '\n').trim();
     const followingCheap = settings => !overrideDraft && !settings.modelOverride && settings.thinkingOverride == null;
     const showError = cause => { if (!signal.aborted) error.textContent = message(cause); };
     const save = async patch => {
@@ -399,6 +403,13 @@ export function activate(ctx) {
       modelPicker?.update({ value: model, disabled: following || modelBusy });
       thinkingPicker?.update({ model, value: settings.thinkingOverride ?? (settings.modelOverride ? undefined : catalog?.slots?.cheap?.thinkingLevel), disabled: following || modelBusy || !model });
     };
+    const updateInstructions = () => {
+      if (!instructionsInput) return;
+      const normalized = normalizeInstructions(instructionsInput.value);
+      const dirty = normalized !== savedInstructions;
+      instructionsCount.textContent = `${normalized.length.toLocaleString('en-US')} / ${MAX_CUSTOM_INSTRUCTIONS.toLocaleString('en-US')}`;
+      saveInstructionsButton.update({ disabled: instructionsBusy || !dirty });
+    };
     observe((state, loadError) => {
       if (signal.aborted) return; if (loadError) { showError(loadError); return; }
       if (!initialized) {
@@ -413,8 +424,51 @@ export function activate(ctx) {
         modelPicker = widget(ctx.ui.mountModelPicker(modelSlot, { value: state.settings.modelOverride || undefined, onChange: async value => { try { await changeModels({ modelOverride: value, thinkingOverride: null }); } catch { /* Keep error visible. */ } } }, { signal }), signal);
         thinkingPicker = widget(ctx.ui.mountThinkingPicker(thinkingSlot, { model: state.settings.modelOverride || undefined, value: state.settings.thinkingOverride ?? undefined, onChange: async value => { try { await changeModels({ thinkingOverride: value }); } catch { /* Keep error visible. */ } } }, { signal }), signal);
         updateModels(state.settings);
+        const label = el('label', 'fc-field');
+        const labelText = el('span', 'fc-label', 'Card generation instructions (optional)');
+        instructionsInput = el('textarea', 'fc-input fc-instructions-input');
+        instructionsInput.rows = 4;
+        instructionsInput.placeholder = 'e.g. Focus on mechanisms and contrasts; keep answers under 15 words.';
+        const hint = el('p', 'fc-muted fc-instructions-hint', 'Optional style or focus guidance for generated cards (up to 1,000 characters). Source grounding and output format rules still apply.');
+        hint.id = `fc-instructions-hint-${uuid()}`;
+        instructionsInput.setAttribute('aria-describedby', hint.id);
+        label.append(labelText, instructionsInput);
+        const footer = el('div', 'fc-instructions-footer');
+        instructionsCount = el('span', 'fc-muted fc-instructions-count', '0 / 1,000');
+        footer.append(instructionsCount);
+        saveInstructionsButton = button(footer, 'Save instructions', async () => {
+          const normalized = normalizeInstructions(instructionsInput.value);
+          if (normalized.length > MAX_CUSTOM_INSTRUCTIONS) {
+            showError(`Custom instructions must be at most ${MAX_CUSTOM_INSTRUCTIONS} characters.`);
+            return;
+          }
+          instructionsBusy = true; instructionsInput.disabled = true; updateInstructions();
+          try {
+            await save({ customInstructions: normalized || null });
+            if (!signal.aborted) {
+              savedInstructions = savedValue(snapshot.settings);
+              instructionsInput.value = savedInstructions;
+            }
+          } catch { /* save() already surfaced the error; retain user draft */ }
+          finally {
+            instructionsBusy = false;
+            if (!signal.aborted) { instructionsInput.disabled = false; updateInstructions(); }
+          }
+        }, signal, { disabled: true });
+        instructionsArea.append(label, hint, footer);
+        savedInstructions = savedValue(state.settings);
+        instructionsInput.value = savedInstructions;
+        instructionsInput.addEventListener('input', updateInstructions, { signal });
+        updateInstructions();
         void ctx.call('get-catalog').then(value => { if (!signal.aborted) { catalog = value; updateModels(snapshot.settings); } }).catch(showError);
-      } else { rows.update({ rows: settingsRows(state.settings) }); updateModels(state.settings); }
+      } else {
+        rows.update({ rows: settingsRows(state.settings) }); updateModels(state.settings);
+        const nextSaved = savedValue(state.settings);
+        const untouched = !instructionsBusy && instructionsInput.value === savedInstructions;
+        savedInstructions = nextSaved;
+        if (untouched) instructionsInput.value = savedInstructions;
+        updateInstructions();
+      }
     }, signal);
     return () => { scope.abort(); root.remove(); };
   }
