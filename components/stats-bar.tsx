@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
@@ -50,6 +50,7 @@ export function StatsBar({
 	chatId,
 	leadingSlot,
 	onModelChange,
+	portalHostRef,
 }: {
 	turns: TurnUsage[];
 	contextTokens?: number | null;
@@ -62,6 +63,9 @@ export function StatsBar({
 	chatId?: string;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
+	/** In a session, the unclipped page body keeps the panel in the same
+	 * paint and interaction stratum as the dock and newer session views. */
+	portalHostRef?: RefObject<HTMLElement | null>;
 	/** The dictation strip (STT wave, 2026-09-17): the row's middle is dead
 	 *  space between the session data and the model control — the mic
 	 *  button lives there, and while recording the meter unfurls to fill
@@ -85,7 +89,7 @@ export function StatsBar({
 	const controller = useInteractionLayers();
 	const popupLayer = usePopoverDismiss(barRef, open && !!(chatId || turns.length), () => setOpen(false), { layerRootRef: panelRef, insideRef: panelRef });
 	const anchorName = `--lh-stats-${popupLayer.id.replace(/[^a-zA-Z0-9-]/g, "")}`;
-	const portal = open ? controller.getPortalContainer(barRef.current) : null;
+	const portal = open ? (portalHostRef ? portalHostRef.current : controller.getPortalContainer(barRef.current)) : null;
 	// The picker reports its effective selection. CLI windows are session-
 	// scoped; unknown metadata always means usage-only, never a guessed maximum.
 	const { catalog } = useModelCatalog();
