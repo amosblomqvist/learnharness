@@ -229,3 +229,88 @@ test("phaseAt3 + phaseAt3Lh: a tagged explain CALL is the plan→teach seam too"
 		"the two folds agree on the explain mechanic",
 	);
 });
+
+import {
+	hasProbeDone,
+	newGraphContextMessage,
+	newProbeSkippedMessage,
+	newUserMessage,
+	reconstructRequestCause,
+	skipProbingAnchorId,
+	toLlmMessages,
+} from "../src/core/native-messages.ts";
+import { SKIP_PROBING_MID_TEXT, SKIP_PROBING_START_TEXT } from "../src/core/contracts/chat.ts";
+import { sideSegmentId } from "../src/core/side-chat.ts";
+import { projectView } from "../src/core/view.ts";
+
+test("probe-skipped marker: pre-start and mid-probe parity across native fold, view fold, timeline, agent seam, and request cause", () => {
+	const startMarker = newProbeSkippedMessage(true);
+	const opening = newUserMessage("Teach me TCP congestion control");
+	const startRecord: LhMessage[] = [startMarker, opening];
+	const startView = projectView(startRecord);
+
+	assert.equal(hasProbeDone(startRecord), true);
+	assert.equal(phaseAt3Lh(startRecord), "plan");
+	assert.equal(phaseAt3(startView), "plan");
+	assert.deepEqual(phaseTimeline(startView), ["plan", "plan"]);
+	assert.equal(reconstructRequestCause(startRecord), "foreground");
+	assert.equal(toLlmMessages(startRecord).length, 2, "pre-start marker flattens ahead of the opening user message");
+
+	const midMarker = newProbeSkippedMessage(false);
+	const midRecord: LhMessage[] = [opening, midMarker];
+	const midView = projectView(midRecord);
+
+	assert.equal(hasProbeDone(midRecord), true);
+	assert.equal(phaseAt3Lh(midRecord), "plan");
+	assert.equal(phaseAt3(midView), "plan");
+	assert.deepEqual(phaseTimeline(midView), ["probe", "plan"]);
+	assert.equal(reconstructRequestCause(midRecord), "foreground");
+
+	const tagged = assistantQuizCall({ question: "q", nodeId: "n1", correctAnswer: "a" });
+	const compacted: LhMessage = {
+		id: "cmp_1",
+		role: "custom",
+		customType: "compaction",
+		content: "summary",
+		display: true,
+		details: { firstKeptMessageId: tagged.id, tokensBefore: 1000 },
+		timestamp: Date.now(),
+	};
+	assert.equal(skipProbingAnchorId([opening, compacted]), opening.id, "anchor ignores trailing compaction markers");
+	assert.equal(hasProbeDone([startMarker, opening, tagged, compacted]), true, "probe-skipped survives compaction");
+	assert.equal(phaseAt3Lh([startMarker, opening, tagged, compacted]), "teach");
+
+	const sideMarker: LhMessage = {
+		id: "sq_1",
+		role: "custom",
+		customType: "side-question",
+		content: "side note",
+		display: false,
+		details: {},
+		timestamp: Date.now(),
+	};
+	assert.equal(skipProbingAnchorId([opening, sideMarker, compacted]), opening.id, "anchor ignores trailing side-question and compaction markers");
+	assert.equal(skipProbingAnchorId([]), null);
+	const gc = newGraphContextMessage([{ id: "n1", name: "Packets", statement: "Data travels in packets." }], []);
+	assert.equal(skipProbingAnchorId([gc]), null, "graph-context alone without a learner message has no skip anchor");
+
+	// Side-chat segment resets at probe-skipped after a prose-only prober reply.
+	const proseProber = {
+		id: "a_prose",
+		role: "assistant",
+		api: "openai-completions",
+		provider: "fixture",
+		model: "fixture",
+		stopReason: "stop",
+		timestamp: 1,
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		content: [{ type: "text", text: "What do you know about TCP?" }],
+	} as unknown as LhMessage;
+	const planReply = { ...proseProber, id: "a_plan", content: [{ type: "text", text: "Here is your plan." }] } as unknown as LhMessage;
+	assert.equal(sideSegmentId([opening, proseProber, midMarker, planReply], "a_plan"), "a_plan");
+	assert.equal(sideSegmentId([opening, proseProber, midMarker, planReply], "a_prose"), "a_prose");
+
+	// Reasoning-first planning pace is preserved on both skip-probing directives.
+	assert.match(SKIP_PROBING_START_TEXT, /Take your time here and really think this through\./);
+	assert.match(SKIP_PROBING_MID_TEXT, /Take your time here and really think this through\./);
+});
