@@ -396,7 +396,7 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	}
 	if (typeof answer.confidence === "number") lines.push(`The learner's stated confidence: ${answer.confidence}%.`);
 	const thinking = answer.thinking ?? answer.note;
-	if (typeof thinking === "string" && thinking.trim()) lines.push(`*The learner's thinking:* ${thinking.trim()}`);
+	if (typeof thinking === "string" && thinking.trim()) lines.push(`*The learner's notes:* ${thinking.trim()}`);
 	if (answer.explanation) lines.push(`**Explanation shown to the learner:** ${answer.explanation}`);
 	if (answer.committed) lines.push(`**The teacher's committed answer, shown to the learner:** ${answer.committed}`);
 	return lines.join("\n\n");
@@ -438,7 +438,7 @@ function sidePluginQuestionMarkdown(question: ReturnType<typeof sidePluginQuesti
 	} else {
 		const answer = readPluginQuestionAnswer(question.result.role === "toolResult" ? question.result.details : undefined, snapshot);
 		if (answer?.readingThinking?.trim()) lines.push(`*The learner's notes while reading, before this question:* ${answer.readingThinking.trim()}`);
-		if (answer?.thinking?.trim()) lines.push(`*The learner's thinking:* ${answer.thinking.trim()}`);
+		if (answer?.thinking?.trim()) lines.push(`*The learner's notes:* ${answer.thinking.trim()}`);
 	}
 	return lines.join("\n\n");
 }
@@ -563,10 +563,10 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 			const marker = m as LhMarkerMessage;
 			if (marker.customType === "plugin-problem-submission") {
 				const submission = sidePluginSubmission(messages, start + offset);
-				if (submission?.thinking.trim()) blocks.push(`### Learner (thinking on the problem)\n\n${submission.thinking.trim()}`);
+				if (submission?.thinking.trim()) blocks.push(`### Learner (notes on the problem)\n\n${submission.thinking.trim()}`);
 			} else if (marker.customType === "practice-thinking") {
 				const text = (marker.details as { text?: unknown } | null)?.text;
-				if (typeof text === "string" && text.trim()) blocks.push(`### Learner (thinking on the problem)\n\n${text.trim()}`);
+				if (typeof text === "string" && text.trim()) blocks.push(`### Learner (notes on the problem)\n\n${text.trim()}`);
 			}
 		}
 	}

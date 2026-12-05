@@ -1,4 +1,10 @@
-import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
+import {
+	abortExtraction,
+	clearExtractionError,
+	extractionError,
+	extractionStatuses,
+	isChatExtractionRunning,
+} from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageBasisOf, coveredSet, summarizeCoverage, type CoverageBasis } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -178,6 +184,7 @@ function finishChatRecordDeletion(chatId: string): number {
 	if (stores.chatStore.deleteChat(chatId)) {
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
+		clearExtractionError(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
 	}
 	return jobsRemoved;
@@ -205,7 +212,8 @@ export function sessionCoverage(chatId: string, basis: CoverageBasis | undefined
 	return {
 		totalMessages: basis.totalMessages,
 		...summarizeCoverage(basis.slots, coveredSet(entries, chatId)),
-		running: extractionStatuses().some((run) => run.kind === "chat" && run.chatId === chatId),
+		running: isChatExtractionRunning(chatId),
 		lastFoldedAt,
+		lastError: extractionError(chatId),
 	};
 }

@@ -50,8 +50,11 @@ export interface SessionCoverage {
 	uncoveredCount: number;
 	coveredTokens: number;
 	uncoveredTokens: number;
+	/** True while extraction is registered or starting for this session. */
 	running: boolean;
 	lastFoldedAt: string | null;
+	/** Last sanitized extraction failure, or null when clear. */
+	lastError?: string | null;
 }
 
 /** One persisted native session under data/chats/<id>.json. Messages retain

@@ -110,6 +110,7 @@ test("a warm preview carries earlier phase, plan progress, side badges, and exac
 	assert.deepEqual(sessionCoverage(chat.id), {
 		totalMessages: history.length, coveredCount: expected.coveredCount, uncoveredCount: expected.uncoveredCount,
 		coveredTokens: expected.coveredTokens, uncoveredTokens: expected.uncoveredTokens, running: false, lastFoldedAt: entry.foldedAt,
+		lastError: null,
 	});
 });
 
