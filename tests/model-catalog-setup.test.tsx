@@ -13,7 +13,7 @@ import { useModelCatalog } from "../components/model-catalog.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, openModelPicker } from "../components/setup-cta.tsx";
 import { StatsBar } from "../components/stats-bar.tsx";
-import type { ModelCatalogEntry, ModelCatalogResponse, ModelsSettings } from "../src/core/index.ts";
+import type { ModelCatalogEntry, ModelCatalogHttpResponse, ModelsSettings } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
@@ -33,7 +33,7 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 const provider = { id: "fixture", envVar: "FIXTURE_KEY", label: "Fixture" };
 const a: ModelCatalogEntry = { id: "vendor/model:free", name: "Model free", provider: provider.id, input: ["text", "image"], reasoning: true, supportedLevels: ["off", "low", "high"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 };
 const b: ModelCatalogEntry = { ...a, id: "claude-opus-5-5", name: "Claude Opus 5.5", supportedLevels: ["off", "medium"] };
-function catalog(connected = true): ModelCatalogResponse {
+function catalog(connected = true): ModelCatalogHttpResponse {
 	return {
 		models: connected ? [a, b] : [], defaults: null,
 		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
@@ -59,7 +59,7 @@ async function render(children: React.ReactNode) {
 	if (!root) { host = document.createElement("div"); document.body.append(host); root = createRoot(host); }
 	await act(async () => root!.render(<InteractionLayersProvider>{children}</InteractionLayersProvider>));
 }
-async function answer(index: number, body: ModelCatalogResponse | null) { await act(async () => requests[index]!.resolve(body ? Response.json(body) : new Response("unavailable", { status: 503 }))); }
+async function answer(index: number, body: ModelCatalogHttpResponse | null) { await act(async () => requests[index]!.resolve(body ? Response.json(body) : new Response("unavailable", { status: 503 }))); }
 function element(testid: string) { const e = document.querySelector<HTMLElement>(`[data-testid="${testid}"]`); assert.ok(e, testid); return e; }
 async function click(testid: string) { await act(async () => element(testid).click()); }
 function levels() { return [...document.querySelectorAll('[data-testid^="thinking-option-"]')].map((e) => e.textContent); }

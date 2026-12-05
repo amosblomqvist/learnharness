@@ -80,5 +80,4 @@ export interface CatalogProvider {
 	/** Host credential/connection availability flag, not a remote health check.
 	 * Custom keyless connections can be available without an API key. */
 	keyPresent: boolean;
-	catalogError?: string;
 }

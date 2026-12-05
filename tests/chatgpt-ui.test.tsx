@@ -78,6 +78,14 @@ test("root-lifetime safe bridge publishes with Connections unmounted; commands/p
  await act(async () => root!.render(<InteractionLayersProvider><SidebarProvider><Reader id="root" /><ChatGPTUIProvider><ChatGPTConnection /></ChatGPTUIProvider></SidebarProvider></InteractionLayersProvider>));
  assert.equal(subscriptions, 2);
  const mounted = fetches;
+ safe.catalogError = "The ChatGPT account model catalog is unavailable.";
+ await act(async () => { for (const callback of pushes) callback(false); });
+ assert.equal(fetches, mounted, "status-only pushes must not replace the catalog request");
+ assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /model catalog is unavailable/);
+ safe.catalogError = null;
+ await act(async () => { for (const callback of pushes) callback(false); });
+ assert.equal(fetches, mounted);
+ assert.equal(document.querySelector('[role="alert"]'), null, "Connections still receives status recovery");
  await act(async () => { for (const callback of pushes) callback(); });
  assert.equal(fetches, mounted + 1, "one global publisher even when panel also reads pushed status");
  await act(async () => root!.render(<InteractionLayersProvider><SidebarProvider><Reader id="root" /></SidebarProvider></InteractionLayersProvider>));

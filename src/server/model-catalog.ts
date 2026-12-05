@@ -50,6 +50,7 @@ import type {
 	RolePins,
 	SlotPins,
 } from "../core/contracts/models.ts";
+import type { ModelCatalogHttpResponse } from "../core/contracts/model-catalog-http.ts";
 import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolution.ts";
 import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
@@ -150,15 +151,12 @@ export function catalogSlots(): SlotPins {
  *  saving a key immediately federates the provider into the picker. */
 export function catalogProviders(): CatalogProvider[] {
 	piModels();
-	return AUTH_PROVIDER_KEYS.map<CatalogProvider>((p) => ({
+	return AUTH_PROVIDER_KEYS.map((p) => ({
 		id: p.id,
 		envVar: p.envVar,
 		keyPresent: providerKeyPresent(p.id),
 	})).concat([
-		{
-			id: "chatgpt", envVar: "", keyPresent: chatGPTConnected(),
-			catalogError: chatGPTStatus().catalogError ?? undefined,
-		},
+		{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected() },
 		{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
 		...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),
 		// The custom endpoint: a row only when usable (base URL set). keyPresent
@@ -236,6 +234,18 @@ export function modelCatalog(): ModelCatalogResponse {
 		rolePins: catalogRolePins(),
 		slots: catalogSlots(),
 		providers: catalogProviders(),
+	};
+}
+
+/** App-only projection. Plugin inference keeps the last-known catalog's public shape. */
+export function modelCatalogHttp(): ModelCatalogHttpResponse {
+	const catalog = modelCatalog();
+	const catalogError = chatGPTStatus().catalogError;
+	return {
+		...catalog,
+		providers: catalog.providers.map((provider) => provider.id === "chatgpt" && catalogError
+			? { ...provider, catalogError }
+			: provider),
 	};
 }
 
