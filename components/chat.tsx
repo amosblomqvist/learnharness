@@ -69,10 +69,11 @@ import {
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
+import { ChatWidgetsContext, WidgetSourceContext } from "@/components/widgets/inline-widget";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArchiveIcon, ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
-import type { SessionReference, SourceDocumentRef } from "@/src/core";
+import type { SessionReference, SourceDocumentRef, WidgetRecord } from "@/src/core";
 import { SourcesChip } from "@/components/sources-panel";
 import { NotesChip, NotesPanel } from "@/components/notes-panel";
 import { NotesController, NotesProvider } from "@/components/notes-state";
@@ -296,10 +297,13 @@ export function Chat({
 	initialNotes = "",
 	initialReferences = [],
 	sourceDocuments,
+	initialWidgets,
 }: {
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
+	/** The record's inline widgets: old chats render them without a fetch. */
+	initialWidgets?: Record<string, WidgetRecord>;
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
@@ -402,6 +406,7 @@ export function Chat({
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
+	const [chatWidgets] = useState(() => ({ chatId, records: new Map(Object.entries(initialWidgets ?? {})) }));
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 
@@ -1670,6 +1675,7 @@ export function Chat({
 				openSetup: () => setSetupOpen(true),
 			}}
 		>
+		<ChatWidgetsContext.Provider value={chatWidgets}>
 		<SessionMermaidContext.Provider
 			value={{
 				openMermaid: setMermaidFocus,
@@ -1995,7 +2001,11 @@ export function Chat({
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														return (
 															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse>{part.text}</MessageResponse>
+																{part.widgetSource ? (
+																	<WidgetSourceContext.Provider value={{ ...part.widgetSource, text: part.text ?? "" }}>
+																		<MessageResponse>{part.text}</MessageResponse>
+																	</WidgetSourceContext.Provider>
+																) : <MessageResponse>{part.text}</MessageResponse>}
 															</div>
 														);
 													}
@@ -2309,6 +2319,7 @@ export function Chat({
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>
+		</ChatWidgetsContext.Provider>
 		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
 		    persistent CTA, the refused-send interception, and the job cards'
 		    deep-link. Save keeps the draft in the composer — it never sends

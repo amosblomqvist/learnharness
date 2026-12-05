@@ -33,14 +33,15 @@ import { Value } from "typebox/value";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PATHS } from "../config.ts";
+import { DemoCard, DemoErrorChip } from "../components/artifacts/demo-card.tsx";
 import {
-	buildDemoSrcDoc,
-	DEMO_BRIDGE_SCRIPT,
-	DemoCard,
-	DemoErrorChip,
-	INITIAL_DEMO_BRIDGE_STATE,
-	reduceDemoBridgeState,
-} from "../components/artifacts/demo-card.tsx";
+	buildFrameSrcDoc as buildDemoSrcDoc,
+	FRAME_BRIDGE_SCRIPT as DEMO_BRIDGE_SCRIPT,
+	INITIAL_FRAME_BRIDGE_STATE as INITIAL_DEMO_BRIDGE_STATE,
+	reduceFrameBridgeState,
+} from "../components/artifacts/frame-bridge.ts";
+
+const reduceDemoBridgeState = (state: typeof INITIAL_DEMO_BRIDGE_STATE, data: unknown) => reduceFrameBridgeState(state, data, { min: 80, max: 2400 });
 import { svgNaturalWidth, VisualCard, VisualOutputCard } from "../components/artifacts/visual-card.tsx";
 import { slugFilename } from "../components/artifacts/download.ts";
 import { chartSize } from "../components/session-overlay.tsx";
