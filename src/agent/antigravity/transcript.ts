@@ -56,18 +56,33 @@ function appendToolResult(blocks: AcpContentBlock[], message: ToolResultMessage)
  * labelled transcript sections so fresh/replayed ACP sessions preserve context
  * and attached images.
  */
+export function hasAcpPromptContent(blocks: readonly AcpContentBlock[]): boolean {
+	return blocks.some((block) => block.type === "image" || (block.type === "text" && block.text.trim().length > 0));
+}
+
+export function ensureNonEmptyAcpPrompt(blocks: readonly AcpContentBlock[]): AcpContentBlock[] {
+	return hasAcpPromptContent(blocks) ? [...blocks] : [{ type: "text", text: "Continue." }];
+}
+
 export function toAcpPromptBlocks(messages: readonly Message[]): AcpContentBlock[] {
 	if (messages.length === 1 && messages[0]?.role === "user") {
 		const blocks: AcpContentBlock[] = [];
 		appendUserContent(blocks, messages[0].content);
-		return blocks.length > 0 ? blocks : [{ type: "text", text: "" }];
+		return hasAcpPromptContent(blocks) ? blocks : [];
 	}
 
 	const blocks: AcpContentBlock[] = [];
 	for (const message of messages) {
 		if (message.role === "user") {
-			pushText(blocks, (blocks.length > 0 ? "\n\n" : "") + "User:\n");
-			appendUserContent(blocks, message.content);
+			const userBlocks: AcpContentBlock[] = [];
+			appendUserContent(userBlocks, message.content);
+			if (hasAcpPromptContent(userBlocks)) {
+				pushText(blocks, (blocks.length > 0 ? "\n\n" : "") + "User:\n");
+				for (const block of userBlocks) {
+					if (block.type === "text") pushText(blocks, block.text);
+					else blocks.push(block);
+				}
+			}
 		} else if (message.role === "assistant") {
 			const text = formatAssistantMessage(message);
 			if (text) {
@@ -79,5 +94,5 @@ export function toAcpPromptBlocks(messages: readonly Message[]): AcpContentBlock
 		}
 	}
 
-	return blocks.length > 0 ? blocks : [{ type: "text", text: "" }];
+	return hasAcpPromptContent(blocks) ? blocks : [];
 }
