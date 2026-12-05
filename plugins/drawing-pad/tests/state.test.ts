@@ -118,6 +118,15 @@ it("explicit Clear is undoable while open and retains the displayed reference", 
   sheets.undo(state); assert.deepEqual(state.draft!.strokes, [a, b]); assert.equal(state.draft!.hasInk, true);
   assert.equal(sheets.signature(state), sent, "Undo of Clear restores the same drawing");
 });
+it("Clear sends no image and Undo recovers the correct practice resend state", () => {
+  const { sheets, state } = fixture("practice"); const a = stroke(), b = stroke(80);
+  sheets.update(state, [a]); sheets.accepted(sheets.capture(state)!);
+  sheets.clear(state); assert.equal(sheets.capture(state)!.sendImage, false);
+  sheets.undo(state); assert.equal(sheets.pending(state), false); assert.equal(sheets.capture(state)!.sendImage, false);
+  sheets.update(state, [a, b]); const changed = sheets.signature(state);
+  sheets.clear(state); assert.equal(sheets.pending(state), false);
+  sheets.undo(state); assert.equal(sheets.signature(state), changed); assert.equal(sheets.capture(state)!.sendImage, true);
+});
 it("Clear does nothing on an empty history or right after a Clear", () => {
   const { sheets, state } = fixture(); let ink = 0; sheets.onChange(reason => { if (reason === "ink") ink++; });
   assert.equal(sheets.canClear(state), false); sheets.clear(state); assert.equal(ink, 0);
