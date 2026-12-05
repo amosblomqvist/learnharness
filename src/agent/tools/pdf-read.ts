@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
-import { pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../subagents/pdf-ops.ts";
+import { pdfExtract, pdfInfo, pdfSearch, type PdfOutlineEntry } from "../subagents/pdf-ops.ts";
 import { safeFetch } from "./safe-fetch.ts";
 
 /**
@@ -36,10 +36,10 @@ function sizeClass(pageCount: number): "short" | "medium" | "long" {
 	return "long";
 }
 
-/** Pages worth a look before any extraction — math- or image-heavy. */
+/** Pages worth a look before any extraction — math-, image-, or vector-figure-heavy. */
 function flaggedPages(info: Awaited<ReturnType<typeof pdfInfo>>): number[] {
 	return info.pages
-		.filter((p) => p.math_density >= 0.03 || p.image_count > 0)
+		.filter((p) => p.math_density >= 0.03 || p.image_count > 0 || p.has_vector_figures)
 		.slice(0, 30)
 		.map((p) => p.page);
 }
@@ -74,6 +74,7 @@ export interface PdfFetchSummary {
 	size_class: "short" | "medium" | "long";
 	mean_text_length: number;
 	flagged_pages: number[];
+	outline?: PdfOutlineEntry[];
 }
 
 export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> {
@@ -100,7 +101,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 			label: "web_fetch_pdf",
 			description:
 				"Download a PDF from the web and triage it: returns its local path, page count, size class " +
-				"(short ≤10 pages, medium ≤40, long), and flagged (math/image-heavy) pages. " +
+				"(short ≤10 pages, medium ≤40, long), outline (TOC) when present, and flagged (math/image/vector-figure) pages. " +
 				"Then read it with pdf_extract / pdf_search. Use when web_fetch reports a URL is a PDF.",
 			parameters: pdfFetchInput,
 			execute: serverExecute("web_fetch_pdf", pdfFetchInput, async ({ url }): Promise<PdfFetchSummary | string> => {
@@ -131,13 +132,13 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 					if (bytes.length > MAX_PDF_BYTES) throw new Error("PDF too large (over 25 MB)");
 					const filePath = path.join(dir, pdfFileName(url));
 					await fs.writeFile(filePath, bytes);
+					let info: Awaited<ReturnType<typeof pdfInfo>>;
 					try {
-						await pdfProbe(filePath);
+						info = await pdfInfo(filePath);
 					} catch {
 						await fs.rm(filePath, { force: true });
 						throw new Error("The download is not a readable PDF");
 					}
-					const info = await pdfInfo(filePath);
 					const summary: PdfFetchSummary = {
 						path: filePath,
 						url,
@@ -145,6 +146,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 						size_class: sizeClass(info.page_count),
 						mean_text_length: info.mean_text_length,
 						flagged_pages: flaggedPages(info),
+						...(info.outline.length > 0 ? { outline: info.outline } : {}),
 					};
 					return summary;
 				} catch (err) {
@@ -157,7 +159,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 			name: "pdf_info",
 			label: "pdf_info",
 			description:
-				"Triage a downloaded PDF: page count plus per-page signals (text_length, image_count, math_density).",
+				"Triage a downloaded PDF: page count, outline (TOC), and per-page signals (text_length, image_count, vector_ops, math_density).",
 			parameters: pdfPathInput,
 			execute: serverExecute("pdf_info", pdfPathInput, async ({ path: filePath }) => {
 				const scoped = scopedPath(dir, filePath);
@@ -168,6 +170,8 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 						page_count: info.page_count,
 						mean_text_length: info.mean_text_length,
 						size_class: sizeClass(info.page_count),
+						outline: info.outline,
+						...(info.outline_truncated ? { outline_truncated: true } : {}),
 						pages: info.pages,
 					};
 				} catch (err) {
