@@ -18,20 +18,37 @@
  */
 
 import { clampThinkingLevel, getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
+import { initializeModelCatalog } from "./remote-model-catalog.ts";
 import { customProviderAvailable } from "./custom-provider.ts";
 import { chatGPTConnected, chatGPTModel, chatGPTModels, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
 
 export async function refreshConnectionCatalog(provider?: string): Promise<void> {
+	if (!provider || provider === "chatgpt") initializeModelCatalog();
 	await Promise.all([
-		// The subscription bridge still trusts only the bundled OpenAI catalog.
-		!provider || provider === "chatgpt" ? refreshChatGPTModels(getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses")) : Promise.resolve(),
+		// Validated pi.dev overlay entries share the bundled OpenAI Responses
+		// schema/route checks while the active account's live offer still governs eligibility.
+		!provider || provider === "chatgpt" ? refreshChatGPTModels(piModels().getModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses")) : Promise.resolve(),
 		!provider || nativeSubscriptionId(provider) ? refreshSubscriptionModels() : Promise.resolve(),
 	]);
+}
+
+const SYNC_KEY = Symbol.for("lh.chatgpt-catalog-sync");
+const syncGlobal = globalThis as typeof globalThis & { [SYNC_KEY]?: Promise<boolean> };
+
+/** Re-match the ChatGPT account catalog against the current OpenAI catalog
+ *  after a manual pi.dev refresh; returns true when visible IDs changed. */
+export function syncChatGPTCatalogAfterRefresh(): Promise<boolean> {
+	if (!chatGPTConnected()) return Promise.resolve(false);
+	return syncGlobal[SYNC_KEY] ??= (async () => {
+		const before = chatGPTModels().map((m) => m.id);
+		await refreshConnectionCatalog("chatgpt");
+		const after = chatGPTModels().map((m) => m.id);
+		return before.length > 0 && after.length > 0 && (before.length !== after.length || before.some((id, i) => id !== after[i]));
+	})().finally(() => { syncGlobal[SYNC_KEY] = undefined; });
 }
 function connectionModel(provider: string, id: string): Model<Api> | undefined {
 	if (provider === CLAUDE_CODE_PROVIDER && !claudeCodeAvailable()) return undefined;
