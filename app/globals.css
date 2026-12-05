@@ -115,6 +115,22 @@
 	font-display: swap;
 }
 
+@font-face {
+	font-family: "Vazirmatn";
+	src: url("/fonts/vazirmatn-regular.ttf") format("truetype");
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Vazirmatn";
+	src: url("/fonts/vazirmatn-bold.ttf") format("truetype");
+	font-weight: 700;
+	font-style: normal;
+	font-display: swap;
+}
+
 @theme inline {
 	/* Chrome/code = JetBrains Mono; sans surfaces follow the reading font
 	   (Source Sans 3 by default). The loading-face variables attach in
@@ -438,6 +454,37 @@ body {
 .katex-display {
 	overflow-x: auto;
 	overflow-y: hidden;
+}
+
+/* Formula structure stays LTR; embedded Persian text runs shape RTL. */
+.katex,
+.katex-display,
+[data-testid="md-math"],
+math {
+	direction: ltr;
+	unicode-bidi: isolate;
+}
+
+.katex .text[dir="rtl"],
+.katex math mtext[dir="rtl"] {
+	direction: rtl;
+	font-family: "Vazirmatn", "Segoe UI", sans-serif !important;
+	unicode-bidi: isolate;
+}
+
+.katex .text[dir="rtl"] * {
+	font-family: "Vazirmatn", "Segoe UI", sans-serif !important;
+}
+
+.katex .text[dir="rtl"] .Vazirmatn-Regular,
+.katex .text[dir="rtl"] .Vazirmatn-Bold {
+	display: inline-block;
+}
+
+.katex .mord:has(> .text[dir="rtl"] + .mathnormal) {
+	display: inline-block;
+	direction: rtl;
+	unicode-bidi: isolate;
 }
 
 /* Inline code and inline math never wrap on the session page (owner,
