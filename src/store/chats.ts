@@ -129,13 +129,14 @@ function listChats(): ChatSummary[] {
 /** Persist the full native message list (the record IS the agent state —
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[]): void {
+function saveMessages(id: string, messages: LhMessage[], usage?: TurnUsage): void {
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Side-delivery watermarks are part of the appended native entries,
 	// so input + updates commit together without mutating thread history.
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
+	if (usage) addTurnUsage(record, usage);
 	writeChat(record);
 }
 
@@ -160,10 +161,12 @@ function saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot)
 function appendTurnUsage(id: string, entry: TurnUsage): void {
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
-	record.turns = record.turns?.some((t) => t.id === entry.id)
-		? record.turns
-		: [...(record.turns ?? []), entry];
+	addTurnUsage(record, entry);
 	writeChat(record);
+}
+
+function addTurnUsage(record: ChatRecord, entry: TurnUsage): void {
+	if (!record.turns?.some((turn) => turn.id === entry.id)) record.turns = [...(record.turns ?? []), entry];
 }
 
 /** Append one extraction-run usage entry to the record's extractions

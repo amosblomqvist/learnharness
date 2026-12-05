@@ -14,6 +14,7 @@ export interface SideThreadOpenArgs {
 	passage?: SidePassage;
 	sourceMessageId?: string;
 	questionCallId?: string;
+	draft?: string;
 }
 export interface SideThreadState {
 	threadId: string;
@@ -37,10 +38,14 @@ export type SideThreadAction =
 	| { type: "done"; thread: SideChatThread }
 	| { type: "mode"; mode: "popover" | "panel" }
 	| { type: "close" };
+function sideThreadId(segmentId: string, thread?: SideChatThread): string {
+	return thread?.id ?? `side_${segmentId}`;
+}
+
 export function sideThreadReducer(state: SideThreadState | null, action: SideThreadAction): SideThreadState | null {
 	if (action.type === "close") return null;
 	if (action.type === "open") {
-		const threadId = action.thread?.id ?? `side_${action.segmentId}`;
+		const threadId = sideThreadId(action.segmentId, action.thread);
 		if (state?.threadId === threadId) return { ...state, ...(action.passage ? { pendingPassage: action.passage } : {}) };
 		return { threadId, segmentId: action.segmentId, messages: action.thread?.messages ?? [], answering: false, streamText: "",
 			mode: state?.mode ?? "popover", anchor: action.anchor, pendingPassage: action.passage };
@@ -150,16 +155,21 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 			.then((response) => consume(response, thread.id, token))
 			.catch((error) => { if (!controller.signal.aborted && token === connection.current?.token) dispatch({ type: "error", threadId: thread.id, error: String(error.message ?? error) }); });
 	}, [chatId, consume]);
-	const open = useCallback(({ anchor, passage, sourceMessageId, questionCallId }: SideThreadOpenArgs) => {
+	const open = useCallback(({ anchor, passage, sourceMessageId, questionCallId, draft }: SideThreadOpenArgs) => {
 		const source = sourceMessageId ?? passage?.sourceMessageId ?? (questionCallId ? messagesRef.current.find((message) => message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === questionCallId))?.id : undefined);
 		const segmentId = sideSegmentId(messagesRef.current, source);
 		if (!segmentId) return;
 		const thread = threadsRef.current.find((entry) => entry.anchor.messageId === segmentId);
+		if (draft) {
+			const threadId = sideThreadId(segmentId, thread);
+			const previous = draftFor(threadId);
+			saveDraft(threadId, previous ? `${previous}\n\n${draft}` : draft);
+		}
 		dispatch({ type: "open", segmentId, anchor, passage, thread });
 		if (thread) attach(thread);
 		else { connection.current?.controller.abort(); connection.current = null; }
-	}, [attach]);
+	}, [attach, draftFor, saveDraft]);
 	const close = useCallback((expectedThreadId?: string) => {
 		if (expectedThreadId && stateRef.current?.threadId !== expectedThreadId) return;
 		connection.current?.controller.abort(); connection.current = null;

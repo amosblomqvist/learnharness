@@ -45,6 +45,7 @@ import {
 	graphToolsEnabled,
 	resolveConversationSpec,
 	resolveRoleSpec,
+	type EffectiveSettings,
 } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
@@ -58,7 +59,7 @@ import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-ser
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
-import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
+import { compactManually, ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
@@ -76,7 +77,7 @@ import {
 	type TurnInput,
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
-import type {CallUsage} from "../core/contracts.ts";
+import type { CallUsage, ChatRecord } from "../core/contracts.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -191,6 +192,78 @@ function retentionForSlot(slot: ModelSlotName) {
 	return () => stores.settingsStore.readSettings()?.models?.[slot]?.cacheRetention;
 }
 
+/** Resolve the conversation model and refuse unavailable providers before any chat write. */
+async function conversationModelAccess(chatId: string, record: ChatRecord, effective: EffectiveSettings, backgroundWake = false) {
+	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
+	if (!conversation) {
+		const envelope = modelsNotConfigured(["strong"]);
+		console.info(`[chat ${chatId}] conversation request refused: ${JSON.stringify(envelope)}`);
+		return { response: Response.json(envelope, { status: 503 }) };
+	}
+	if (isSubscriptionProvider(conversation.provider)) {
+		await refreshConnectionCatalog(conversation.provider);
+		if (backgroundWake && !connectionBackgroundAllowed(conversation.provider)) {
+			return { response: Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 }) };
+		}
+	}
+	if (!providerKeyPresent(conversation.provider)) {
+		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
+		console.info(`[chat ${chatId}] conversation request refused: ${JSON.stringify(envelope)}`);
+		return { response: Response.json(envelope, { status: 503 }) };
+	}
+	return { conversation };
+}
+
+function conversationModelUnavailable(provider: string): Response {
+	const error = provider === "chatgpt" ? chatGPTStreamError("model catalog")
+		: isSubscriptionProvider(provider) ? nativeSubscriptionError(provider, "model catalog")
+			: "The selected model is unavailable.";
+	return Response.json({ error }, { status: 503 });
+}
+
+export async function handleManualCompaction(chatId: string): Promise<Response> {
+	const notFound = () => Response.json({ error: "Unknown chat" }, { status: 404 });
+	const busy = () => isTurnRunning(chatId) || compactionInFlight(chatId);
+	const busyResponse = () => Response.json({ error: "This session already has a turn or compaction in progress." }, { status: 409 });
+	const changed = () => Response.json({ error: "The session or selected model changed. Try compacting again." }, { status: 409 });
+	const initial = stores.chatStore.getChat(chatId);
+	if (!initial) return notFound();
+	if (busy()) return busyResponse();
+	const access = await conversationModelAccess(chatId, initial, effectiveSettings());
+	if (access.response) return access.response;
+	if (busy()) return busyResponse();
+	const record = stores.chatStore.getChat(chatId);
+	if (!record) return notFound();
+	const effective = effectiveSettings();
+	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
+	const capturedConversation = JSON.stringify(access.conversation);
+	if (record.createdAt !== initial.createdAt || record.kind !== initial.kind ||
+		!conversation || JSON.stringify(conversation) !== capturedConversation) return changed();
+
+	let engine: PiEngine;
+	try { engine = piEngineForSpec(conversation, false, undefined, retentionForSlot("strong")); }
+	catch { return conversationModelUnavailable(conversation.provider); }
+	const modelId = `${engine.model.provider}:${engine.model.id}`;
+	const result = await compactManually({
+		chatStore: stores.chatStore,
+		engine,
+		canStart: () => {
+			const current = stores.chatStore.getChat(chatId);
+			return current?.createdAt === record.createdAt && current.kind === record.kind &&
+				JSON.stringify(resolveConversationSpec(current.settings, effectiveSettings().models.strong)) === capturedConversation;
+		},
+		modelId,
+		kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
+		includeReasoning: effective.compaction.includeReasoning,
+		thresholdTokens: effectiveThresholdTokens(effective.compaction.thresholdTokens, catalogContextLimits().get(modelId)),
+		systemPromptTokens: Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4),
+	}, chatId);
+	if (result === "not-found") return notFound();
+	if (result === "busy") return busy() ? busyResponse() : changed();
+	if (result === "failed") return Response.json({ error: "Context compaction failed. Try again." }, { status: 502 });
+	return Response.json({ ok: true, status: result });
+}
+
 setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 // The learner-filesystem policy (file-access wave): every tool registry is
 // built in this composition root, so the seam is installed here — the
@@ -302,33 +375,9 @@ export async function handleChatInput(
 	// write-ahead persist (nothing durable changes), and every downstream
 	// resolution (jobs/extraction gate per-need on their own tiers).
 	const effective = effectiveSettings();
-	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
-	if (!conversation) {
-		const envelope = modelsNotConfigured(["strong"]);
-		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
-		return Response.json(envelope, { status: 503 });
-	}
-
-	// THE KEY-PRESENCE GATE (provider-key interlude, owner, 2026-09-25): a
-	// pinned model is not enough — its PROVIDER's key must be present, or
-	// the turn dies mid-stream masked to a generic error. Truth is env-first
-	// (providerKeyPresent reads what pi-ai would read at request time), so
-	// an env-shadowed key passes. Same placement discipline as the models
-	// gate: BEFORE beginTurn (no liveness effects) and the write-ahead
-	// persist (nothing durable changes); wake-pipeline turns ride the same
-	// path. The affected tier is strong — the conversation chain's own tier
-	// (a chat.model override still resolves through it).
-	if (isSubscriptionProvider(conversation.provider)) {
-		await refreshConnectionCatalog(conversation.provider);
-		if (input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
-			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
-		}
-	}
-	if (!providerKeyPresent(conversation.provider)) {
-		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
-		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
-		return Response.json(envelope, { status: 503 });
-	}
+	const access = await conversationModelAccess(chatId, record, effective, input.type === "steers");
+	if (access.response) return access.response;
+	const conversation = access.conversation;
 
 	// THE COMPACTION GATE (owner round 14, 2026-10-05 — the structural
 	// ruling: NOTHING model-facing for this chat interleaves with a
@@ -356,7 +405,7 @@ export async function handleChatInput(
 		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
 		compactionEngine = piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
 	}
-	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
+	catch { return conversationModelUnavailable(conversation.provider); }
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
 	const capturedConversation = JSON.stringify(conversation);
 	try {
