@@ -2,17 +2,23 @@ import { Type } from "typebox";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { PiEngine } from "../models.ts";
-import { promptFor } from "./prompt-files.ts";
+import { promptFor, readPrompt } from "./prompt-files.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
-import { LAYOUT_ROUNDS, PAUSE_CUE, PAUSE_SECONDS, VIDEO_FPS, segmentCues, type ProjectPaths, type VideoKind, type VideoRecord, type VideoSegment } from "../../core/videos.ts";
+import { LAYOUT_ROUNDS, PAUSE_CUE, PAUSE_SECONDS, VIDEO_FPS, inParallel, segmentCues, type ProjectPaths, type VideoKind, type VideoRecord, type VideoScene, type VideoSegment } from "../../core/videos.ts";
 
-export function coderSystem(kind: VideoKind): string {
-	return promptFor("coder.md", kind);
+type ParallelRole = "The shared part" | "One scene" | "The joined file";
+
+// Parallel runs add their role's section of coder-parallel.md.
+export function coderSystem(kind: VideoKind, role?: ParallelRole): string {
+	const base = promptFor("coder.md", kind);
+	if (!role) return base;
+	const section = readPrompt("coder-parallel.md").split(/^# /m).find((s) => s.startsWith(`${role}\n`))!;
+	return `${base}\n\n${section.slice(role.length + 1).trim()}`;
 }
 
 export class LayoutCapError extends Error {
-	constructor(rounds: number) { super(`The layout check still found overlaps after ${rounds} rounds.`); }
+	constructor(rounds: number, scene?: string) { super(`${scene ? `${scene}: ` : ""}The layout check still found overlaps after ${rounds} rounds.`); }
 }
 
 /** A tool failure the coder can't fix (the sandbox refused something): stops the run at once. */
@@ -28,8 +34,16 @@ export interface CoderTools {
 	/** Runs the validator's --screenshots and returns the reviewer's findings. */
 	screenshots(): Promise<string>;
 	renderCheck(scene: string): Promise<{ ok: boolean; error?: string }>;
-	// null when the header loads, else the Python error.
-	loadCheck(): Promise<string | null>;
+	// null when the header (and `code` after it) runs, else the Python error.
+	loadCheck(code?: string): Promise<string | null>;
+}
+
+/** Parallel scenes: each scene has its own file until all are joined. */
+export interface SceneCoderTools {
+	/** Tools on one scene's file (the header, the shared part and that scene), checked alone; `signal` stops its runs. */
+	scene(name: string, signal: AbortSignal): CoderTools;
+	/** Writes the joined scene file and keeps what the scenes' checks compiled. */
+	join(code: string): Promise<void>;
 }
 
 // The beat API's names win over the helpers'.
@@ -114,23 +128,65 @@ export function coderPrompt(o: { record: VideoRecord; durations: unknown; repair
 
 /** Screenshot reviews per coding run; changes after the last one need only a clean validate(). */
 export const SCREENSHOT_ROUNDS = 2;
+/** Parallel scenes: coder runs at once, tries per scene, and how long one try may take. */
+export const PARALLEL_SCENES = 6;
+const SCENE_TRIES = 2;
+const SCENE_MINUTES = 20;
 
-export async function codeScenes(o: {
-	record: VideoRecord;
-	paths: ProjectPaths;
-	durations: unknown;
-	repair?: { scene: string; error: string };
+type Model = { engine: PiEngine; signal?: AbortSignal; onStep?: (usage: Usage, model: string) => void };
+
+// A tool failure the coder can't fix stops the run at once.
+function guarded(signal?: AbortSignal) {
+	const stop = new AbortController();
+	const onAbort = () => stop.abort();
+	signal?.addEventListener("abort", onAbort, { once: true });
+	if (signal?.aborted) stop.abort();
+	const g = {
+		stop,
+		fatal: null as Error | null,
+		release: () => signal?.removeEventListener("abort", onAbort),
+		tool: (name: string, description: string, parameters: ReturnType<typeof Type.Object>, run: (input: any) => Promise<unknown>): AgentTool<any> => ({
+			name, label: name, description, parameters,
+			execute: async (_id, input) => {
+				try {
+					return toToolResult(await run(input));
+				} catch (e) {
+					if (e instanceof FatalToolError) { g.fatal = e; stop.abort(); }
+					throw e;
+				}
+			},
+		}),
+	};
+	return g;
+}
+
+/** null when `body` holds the scene's class and nothing else but imports: the joined file's top level is every scene's. */
+export function sceneShape(body: string, scene: string): string | null {
+	const own = new RegExp(`^class ${scene}\\b`);
+	const lines = body.split("\n");
+	if (!lines.some((l) => own.test(l))) return `Your code has no class ${scene}.`;
+	const outside = lines.find((l) => /^[^\s#@)\]}]/.test(l) && !own.test(l) && !/^(import|from)\s/.test(l));
+	return outside ? `Keep everything inside class ${scene} (helpers as methods, constants as class attributes; only imports may stand outside it): \`${outside.trim()}\` is outside it, where it would clash with the other scenes' code.` : null;
+}
+
+type Checked = { issues: number; report: string; review?: string; reviewsLeft?: number };
+const shownCheck = (c: Checked) => `validate(): ${c.issues} issues${c.issues ? `\n${c.report}` : ""}${c.review ? `\n\nscreenshots() review (${c.reviewsLeft} left):\n${c.review}` : ""}`;
+
+type CoderRun = Model & {
+	header: string;
 	tools: CoderTools;
-	toolsRoot: string;
-	engine: PiEngine;
-	signal?: AbortSignal;
-	onStep?: (usage: Usage, model: string) => void;
+	/** One scene written on its own: its class only, checked alone, without screenshots or render_check. */
+	scene?: string;
+	/** The file is written already: check it before the model's first turn. */
+	checkFirst?: boolean;
+	systemPrompt: string;
+	prompt: string;
+	maxTurns: number;
 	onRound?: (n: number) => void;
-}): Promise<{ rounds: number }> {
-	const header = sceneHeader({ toolsRoot: o.toolsRoot, durations: o.paths.durations, kind: o.record.kind });
-	// A header that can't load fails every check before the model's code runs: stop before spending a model run.
-	const loadError = await o.tools.loadCheck();
-	if (loadError) throw new FatalToolError(`The video tools can't load in the sandbox: ${loadError}`);
+};
+
+async function runCoder(o: CoderRun): Promise<{ rounds: number }> {
+	const reviews = o.scene ? 0 : SCREENSHOT_ROUNDS;
 	let lastClean = false;
 	// Each review finds new small things, so after SCREENSHOT_ROUNDS reviews a change needs only a clean validate().
 	let reviewed = true;
@@ -140,7 +196,7 @@ export async function codeScenes(o: {
 	const changed = () => {
 		lastClean = false;
 		version++;
-		if (shots < SCREENSHOT_ROUNDS) reviewed = false;
+		if (shots < reviews) reviewed = false;
 	};
 	const review = async () => {
 		reviewed = true;
@@ -150,74 +206,74 @@ export async function codeScenes(o: {
 	};
 	let failing = 0;
 	let capped = false;
-	let fatal: Error | null = null;
-	const stop = new AbortController();
-	const onOuterAbort = () => stop.abort();
-	o.signal?.addEventListener("abort", onOuterAbort, { once: true });
-	const tool = (name: string, description: string, parameters: ReturnType<typeof Type.Object>, run: (input: any) => Promise<unknown>): AgentTool<any> => ({
-		name, label: name, description, parameters,
-		execute: async (_id, input) => {
-			try {
-				return toToolResult(await run(input));
-			} catch (e) {
-				if (e instanceof FatalToolError) { fatal = e; stop.abort(); }
-				throw e;
-			}
-		},
-	});
+	const g = guarded(o.signal);
 	const check = async () => {
 		const r = await o.tools.validate();
 		lastClean = r.issues === 0;
 		if (!lastClean) {
 			failing++;
 			o.onRound?.(failing);
-			if (failing >= LAYOUT_ROUNDS) { capped = true; stop.abort(); }
+			if (failing >= LAYOUT_ROUNDS) { capped = true; g.stop.abort(); }
 		}
 		const result = { issues: r.issues, report: r.report.slice(-6000), roundsLeft: Math.max(0, LAYOUT_ROUNDS - failing) };
 		// The review submit needs comes now, without a model turn spent asking for it.
 		return lastClean && !reviewed ? { ...result, ...await review() } : result;
 	};
+	const shape = (body: string) => (o.scene ? sceneShape(body, o.scene) : null);
 	// A change and its check in one call save the model a turn.
 	const VALIDATE_AFTER = Type.Optional(Type.Boolean({ description: "true: run validate() right after this change and return its result too. Use it when the change is ready to check." }));
 	const tools: Record<string, AgentTool<any>> = {
-		write_scene_file: tool("write_scene_file", "Write every scene class (the header is added for you). Replaces the whole file.", Type.Object({ code: Type.String(), validate: VALIDATE_AFTER }), async ({ code, validate }: { code: string; validate?: boolean }) => {
-			await o.tools.writeSceneFile(`${header}${code.replace(/^\s+/, "")}\n`);
+		write_scene_file: g.tool("write_scene_file", o.scene ? "Write your scene's class (the header and the shared part are added above it). Replaces it." : "Write every scene class (the header is added for you). Replaces the whole file.", Type.Object({ code: Type.String(), validate: VALIDATE_AFTER }), async ({ code, validate }: { code: string; validate?: boolean }) => {
+			const body = code.replace(/^\s+/, "");
+			const problem = shape(body);
+			if (problem) return { error: `${problem} Nothing was written.` };
+			await o.tools.writeSceneFile(`${o.header}${body}\n`);
 			changed();
 			return validate ? { written: true, validate: await check() } : { written: true };
 		}),
-		edit_scene_file: tool("edit_scene_file", "Change part of your scene code: each edit replaces `old` (copied exactly from your code; it must occur exactly once) with `new`. Use it for every fix instead of rewriting the file.", Type.Object({
+		edit_scene_file: g.tool("edit_scene_file", "Change part of your scene code: each edit replaces `old` (copied exactly from your code; it must occur exactly once) with `new`. Use it for every fix instead of rewriting the file.", Type.Object({
 			edits: Type.Array(Type.Object({ old: Type.String(), new: Type.String() }), { minItems: 1 }),
 			validate: VALIDATE_AFTER,
 		}), async ({ edits, validate }: { edits: { old: string; new: string }[]; validate?: boolean }) => {
 			const file = await o.tools.readSceneFile();
 			if (file === null) return { error: "There's no scene file yet: write it with write_scene_file first." };
-			const hasHeader = file.startsWith(header);
-			let body = hasHeader ? file.slice(header.length) : file;
+			const hasHeader = file.startsWith(o.header);
+			let body = hasHeader ? file.slice(o.header.length) : file;
 			for (const [i, e] of edits.entries()) {
 				const n = e.old ? body.split(e.old).length - 1 : 0;
 				if (n !== 1) return { error: `Edit ${i + 1}: its old text occurs ${n} times in your code; copy it exactly, with enough lines around it to occur once. Nothing was changed.` };
 				body = body.replace(e.old, () => e.new);
 			}
-			await o.tools.writeSceneFile(hasHeader ? `${header}${body}` : body);
+			const problem = shape(body);
+			if (problem) return { error: `${problem} Nothing was changed.` };
+			await o.tools.writeSceneFile(hasHeader ? `${o.header}${body}` : body);
 			changed();
 			return validate ? { edited: edits.length, validate: await check() } : { edited: edits.length };
 		}),
-		validate: tool("validate", "Run the fast check: layout (overlaps, overflow, line-cross, out of bounds), each beat against its cue time, and mid-scene clears. While reviews are left, a check of changed code that finds 0 issues also runs screenshots() and returns its review.", Type.Object({}), check),
-		screenshots: tool("screenshots", `Capture each beat's resting frame with the narration spoken over it, and get a reviewer's notes on layout, sync and clarity (${SCREENSHOT_ROUNDS} reviews at most; a validate() with 0 issues runs it for you).`, Type.Object({}), async () => {
-			if (shots >= SCREENSHOT_ROUNDS) {
-				reviewed = true;
-				return { review: `The ${SCREENSHOT_ROUNDS} screenshot reviews are used up. Fix what the last one found, validate() until it reports 0 issues, then submit.` };
-			}
-			if (reviewedVersion === version) return { review: "This version of the scene file was reviewed already. Change it before asking for another review." };
-			return review();
-		}),
-		render_check: tool("render_check", "Render one scene at low resolution to catch runtime errors.", Type.Object({ scene: Type.String() }), async ({ scene }: { scene: string }) => o.tools.renderCheck(scene)),
-		list_assets: tool("list_assets", "List the images available to ImageMobject (paths relative to the src folder).", Type.Object({}), async () => ({ assets: await o.tools.listAssets() })),
-		crop_pdf_figure: tool("crop_pdf_figure", "Render part of a source PDF page into the assets folder (clip as fractions of the page).", Type.Object({
+		validate: g.tool("validate", `Run the fast check${o.scene ? " on your scene" : ""}: layout (overlaps, overflow, line-cross, out of bounds), each beat against its cue time, and mid-scene clears.${reviews ? " While reviews are left, a check of changed code that finds 0 issues also runs screenshots() and returns its review." : ""}`, Type.Object({}), check),
+		...(reviews ? {
+			screenshots: g.tool("screenshots", `Capture each beat's resting frame with the narration spoken over it, and get a reviewer's notes on layout, sync and clarity (${SCREENSHOT_ROUNDS} reviews at most; a validate() with 0 issues runs it for you).`, Type.Object({}), async () => {
+				if (shots >= SCREENSHOT_ROUNDS) {
+					reviewed = true;
+					return { review: `The ${SCREENSHOT_ROUNDS} screenshot reviews are used up. Fix what the last one found, validate() until it reports 0 issues, then submit.` };
+				}
+				if (reviewedVersion === version) return { review: "This version of the scene file was reviewed already. Change it before asking for another review." };
+				return review();
+			}),
+		} : {}),
+		...(o.scene ? {} : { render_check: g.tool("render_check", "Render one scene at low resolution to catch runtime errors.", Type.Object({ scene: Type.String() }), async ({ scene }: { scene: string }) => o.tools.renderCheck(scene)) }),
+		list_assets: g.tool("list_assets", "List the images available to ImageMobject (paths relative to the src folder).", Type.Object({}), async () => ({ assets: await o.tools.listAssets() })),
+		crop_pdf_figure: g.tool("crop_pdf_figure", "Render part of a source PDF page into the assets folder (clip as fractions of the page).", Type.Object({
 			file: Type.String(), page: Type.Number(), clip: Type.Object({ x: Type.Number(), y: Type.Number(), width: Type.Number(), height: Type.Number() }),
 		}), async ({ file, page, clip }: { file: string; page: number; clip: { x: number; y: number; width: number; height: number } }) => ({ path: await o.tools.cropPdfFigure(file, page, clip) })),
 	};
+	const who = o.scene ? `The coder of ${o.scene}` : "The scene coder";
 	try {
+		let prompt = o.prompt;
+		if (o.checkFirst) {
+			changed();
+			prompt += `\n\nITS FIRST CHECK\n${shownCheck(await check())}`;
+		}
 		await runSubmitAgent<Record<string, never>>({
 			role: "teacher",
 			toolName: "submit",
@@ -227,24 +283,169 @@ export async function codeScenes(o: {
 			validate: () => (!lastClean
 				? "validate() has not reported 0 issues since your last change. Run it, fix every issue, then submit."
 				: !reviewed ? "screenshots() hasn't reviewed the latest scene file. Run it, fix what it finds (then validate again), then submit." : null),
-			systemPrompt: coderSystem(o.record.kind),
-			prompt: coderPrompt(o),
+			systemPrompt: o.systemPrompt,
+			prompt,
 			engine: o.engine,
-			signal: stop.signal,
+			signal: g.stop.signal,
 			onStep: (usage, model) => o.onStep?.(usage, model),
 			neverSubmitted: (text) => {
 				const first = text.trim().split(/\n\s*\n/)[0]?.trim();
-				return first ? `The scene coder stopped without submitting: ${first}` : "The scene coder never submitted.";
+				return first ? `${who} stopped without submitting: ${first}` : `${who} never submitted.`;
 			},
 			extraTools: tools,
-			maxTurns: 80,
+			maxTurns: o.maxTurns,
 		});
 	} catch (error) {
-		if (fatal) throw fatal;
-		if (capped) throw new LayoutCapError(failing);
+		if (g.fatal) throw g.fatal;
+		if (capped) throw new LayoutCapError(failing, o.scene);
 		throw error;
 	} finally {
-		o.signal?.removeEventListener("abort", onOuterAbort);
+		g.release();
 	}
 	return { rounds: failing };
+}
+
+type CodeOpts = Model & {
+	record: VideoRecord;
+	paths: ProjectPaths;
+	durations: unknown;
+	repair?: { scene: string; error: string };
+	tools: CoderTools;
+	toolsRoot: string;
+	onRound?: (n: number) => void;
+};
+
+async function loadHeader(o: CodeOpts): Promise<string> {
+	// A header that can't load fails every check before the model's code runs: stop before spending a model run.
+	const loadError = await o.tools.loadCheck();
+	if (loadError) throw new FatalToolError(`The video tools can't load in the sandbox: ${loadError}`);
+	return sceneHeader({ toolsRoot: o.toolsRoot, durations: o.paths.durations, kind: o.record.kind });
+}
+
+/** `joined`: the scene file was written scene by scene in parallel and joined; check, review and fix it. */
+export async function codeScenes(o: CodeOpts & { joined?: { plan: string } }): Promise<{ rounds: number }> {
+	const header = o.joined ? sceneHeader({ toolsRoot: o.toolsRoot, durations: o.paths.durations, kind: o.record.kind }) : await loadHeader(o);
+	let prompt = coderPrompt(o);
+	if (o.joined) {
+		const file = (await o.tools.readSceneFile()) ?? "";
+		prompt += `\n\nTHE PLAN\n${o.joined.plan}\n\nTHE SCENE FILE (below the header)\n\`\`\`python\n${file.startsWith(header) ? file.slice(header.length) : file}\`\`\``;
+	}
+	return runCoder({
+		header, tools: o.tools, checkFirst: !!o.joined, systemPrompt: coderSystem(o.record.kind, o.joined ? "The joined file" : undefined), prompt,
+		engine: o.engine, signal: o.signal, onStep: o.onStep, onRound: o.onRound, maxTurns: 80,
+	});
+}
+
+type Shared = { code: string; plan: string };
+
+async function writeShared(o: Model & { tools: CoderTools; kind: VideoKind; prompt: string }): Promise<Shared> {
+	let last = null as Shared | null;
+	const g = guarded(o.signal);
+	const write = g.tool("write_shared", "Write the code every scene shares (it goes right under the header) and the plan for the scene coders, then run the code with `test` after it. Replaces both.", Type.Object({
+		code: Type.String(),
+		plan: Type.String(),
+		test: Type.Optional(Type.String({ description: "A few lines, run after the code, that build each helper's objects once." })),
+	}), async ({ code, plan, test }: { code: string; plan: string; test?: string }) => {
+		last = null;
+		const body = code.trim();
+		if (/^class\s+\w+\s*\([^)]*Scene[^)]*\)/m.test(body)) return { error: "The shared part has no Scene classes: each scene's coder writes its own." };
+		const error = await o.tools.loadCheck(`${body}\n\n${test ?? ""}\n`);
+		if (error) return { error: `It didn't run:\n${error}` };
+		last = { code: body, plan: plan.trim() };
+		return { ok: true };
+	});
+	try {
+		await runSubmitAgent<Record<string, never>>({
+			role: "teacher",
+			toolName: "submit",
+			toolDescription: "Submit the shared part and the plan. Only after write_shared ran cleanly.",
+			parameters: Type.Object({}),
+			fill: (r) => r,
+			validate: () => (last ? null : "write_shared hasn't run cleanly since your last change. Fix what it reported, write again, then submit."),
+			systemPrompt: coderSystem(o.kind, "The shared part"),
+			prompt: o.prompt,
+			engine: o.engine,
+			signal: g.stop.signal,
+			onStep: (usage, model) => o.onStep?.(usage, model),
+			neverSubmitted: "The coder of the shared part never submitted.",
+			extraTools: { write_shared: write },
+			maxTurns: 12,
+		});
+	} catch (error) {
+		throw g.fatal ?? error;
+	} finally {
+		g.release();
+	}
+	return last!;
+}
+
+// A try that fails or runs too long is tried again from where it stopped; the scene's own file keeps its code.
+async function codeOneScene(o: Model & { kind: VideoKind; header: string; parts: SceneCoderTools; prompt: string; scene: VideoScene }): Promise<string> {
+	const { name } = o.scene;
+	let failed: string | null = null;
+	for (let attempt = 1; ; attempt++) {
+		const run = new AbortController();
+		const onAbort = () => run.abort();
+		o.signal?.addEventListener("abort", onAbort, { once: true });
+		if (o.signal?.aborted) run.abort();
+		let slow = false;
+		const timer = setTimeout(() => { slow = true; run.abort(); }, SCENE_MINUTES * 60_000);
+		const tools = o.parts.scene(name, run.signal);
+		try {
+			const before = failed ? await tools.readSceneFile() : null;
+			const again = failed ? `\n\nAN EARLIER TRY AT THIS SCENE FAILED: ${failed}${before?.startsWith(o.header) ? `\nIts code is in your file: fix it, or write the scene again.\n\`\`\`python\n${before.slice(o.header.length).trim()}\n\`\`\`` : ""}` : "";
+			await runCoder({
+				header: o.header, tools, scene: name, systemPrompt: coderSystem(o.kind, "One scene"),
+				prompt: `${o.prompt}\n\nYOUR SCENE: class ${name} — "${o.scene.title}". Write this class only.${again}`,
+				engine: o.engine, signal: run.signal, onStep: o.onStep, maxTurns: 40,
+			});
+			const file = await tools.readSceneFile();
+			if (!file?.startsWith(o.header)) throw new Error(`${name}'s file lost its shared part.`);
+			return file.slice(o.header.length).trim();
+		} catch (e) {
+			const error = slow ? new Error(`${name} took longer than ${SCENE_MINUTES} minutes.`) : e;
+			if (o.signal?.aborted || e instanceof FatalToolError || attempt >= SCENE_TRIES) throw error;
+			failed = error instanceof Error ? error.message : String(error);
+		} finally {
+			clearTimeout(timer);
+			o.signal?.removeEventListener("abort", onAbort);
+		}
+	}
+}
+
+/**
+ * Full videos, when the setting is on: the code every scene shares and a plan first, then each scene by its own coder
+ * at once, then the joined file through the usual checks, reviews and fixes.
+ */
+export async function codeScenesInParallel(o: CodeOpts & { parts: SceneCoderTools; onStage?: (stage: "shared" | "joined" | number) => void }): Promise<{ rounds: number }> {
+	const header = await loadHeader(o);
+	const scenes = o.record.script!.scenes;
+	const base = coderPrompt(o);
+	o.onStage?.("shared");
+	const shared = await writeShared({ tools: o.tools, kind: o.record.kind, prompt: base, engine: o.engine, signal: o.signal, onStep: o.onStep });
+	// The same opening for every scene, so the provider's cache serves them all.
+	const prompt = `${base}\n\nTHE SHARED PART (between the header and your class)\n\`\`\`python\n${shared.code}\n\`\`\`\n\nTHE PLAN\n${shared.plan}`;
+	const partHeader = `${header}${shared.code}\n\n\n`;
+	// A scene that fails for good stops the others at once.
+	const all = new AbortController();
+	const onAbort = () => all.abort();
+	o.signal?.addEventListener("abort", onAbort, { once: true });
+	const bodies = new Map<string, string>();
+	o.onStage?.(0);
+	try {
+		await inParallel(scenes, PARALLEL_SCENES, async (scene) => {
+			try {
+				bodies.set(scene.name, await codeOneScene({ kind: o.record.kind, header: partHeader, parts: o.parts, prompt, scene, engine: o.engine, signal: all.signal, onStep: o.onStep }));
+			} catch (e) {
+				all.abort();
+				throw e;
+			}
+			o.onStage?.(bodies.size);
+		});
+	} finally {
+		o.signal?.removeEventListener("abort", onAbort);
+	}
+	await o.parts.join(`${partHeader}${scenes.map((sc) => bodies.get(sc.name)!).join("\n\n\n")}\n`);
+	o.onStage?.("joined");
+	return codeScenes({ ...o, joined: shared });
 }

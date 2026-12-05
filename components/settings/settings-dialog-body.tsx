@@ -19,7 +19,7 @@ import {
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
-import { SettingsGroup, SettingsSection } from "./controls.tsx";
+import { SettingsGroup, SettingsRow, SettingsSection, Toggle } from "./controls.tsx";
 import { UsagePage } from "./usage-page.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
@@ -176,7 +176,7 @@ export function SettingsDialogBody({
 	/** PUTs the whole section and keeps the record mirror in sync; route errors show inline. */
 	const write = useCallback(
 		async (
-			section: "agent" | "models" | "appearance" | "graph" | "compaction",
+			section: "agent" | "models" | "appearance" | "graph" | "compaction" | "videos",
 			body: object,
 			confirms?: (stored: UserSettings) => boolean,
 		): Promise<boolean> => {
@@ -345,6 +345,11 @@ export function SettingsDialogBody({
 										onSectionChange={(next, confirms) => write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))}
 										onDeletePromptOverride={deletePromptOverride}
 										onCompactionChange={(next: CompactionSettings) => write("compaction", next)} />
+									<SettingsGroup label="Videos" testid="group-videos">
+										<SettingsRow label="Write scenes in parallel" hint="New. A full video's scenes get their animation code at the same time, which is faster." testid="videos-row-parallel">
+											<Toggle checked={record.videos?.parallelScenes ?? false} label="Write scenes in parallel" onChange={(on) => void write("videos", { ...record.videos, parallelScenes: on })} />
+										</SettingsRow>
+									</SettingsGroup>
 								</SettingsSection>
 							)}
 							{active === "keys" && (

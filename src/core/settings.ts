@@ -338,6 +338,11 @@ export interface CompactionSettings {
 	includeReasoning?: boolean;
 }
 
+export interface VideosSettings {
+	/** Full videos write each scene's animation code at once. Absent = off. */
+	parallelScenes?: boolean;
+}
+
 export interface UserSettings {
 	version: number;
 	dictation?: DictationSettings;
@@ -351,6 +356,7 @@ export interface UserSettings {
 	appearance?: AppearanceSettings;
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
+	videos?: VideosSettings;
 	[key: string]: unknown;
 }
 
@@ -675,6 +681,10 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.compaction !== undefined && r.compaction !== null && typeof r.compaction === "object") {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
+	}
+	if (r.videos !== null && typeof r.videos === "object" && !Array.isArray(r.videos)) {
+		const parallelScenes = boolOrDrop((r.videos as Record<string, unknown>).parallelScenes);
+		out.videos = parallelScenes === undefined ? {} : { parallelScenes };
 	}
 	// The retired `chat` section is stripped so a stale copy on disk can't resurface.
 	for (const [key, value] of Object.entries(r)) {
