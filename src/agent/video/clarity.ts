@@ -50,7 +50,7 @@ const schema = Type.Object({
 
 const CUE = /\{[A-Z0-9_]+\}\s*/g;
 
-export async function reviewClarity(o: { script: VideoScript; kind: VideoKind; engine: PiEngine; signal?: AbortSignal; onStep?: (u: Usage, model: string) => void }): Promise<ClarityProblem[]> {
+export async function reviewClarity(o: { script: VideoScript; kind: VideoKind; engine: PiEngine; signal?: AbortSignal; onStep?: (u: Usage, model: string, ms: number) => void }): Promise<ClarityProblem[]> {
 	const editable = new Set(o.script.scenes.flatMap((s) => s.segments.filter((g) => !g.edited).map((g) => g.key)));
 	const lines = o.script.scenes.flatMap((s) => [
 		`## ${s.title}`,
@@ -66,7 +66,7 @@ export async function reviewClarity(o: { script: VideoScript; kind: VideoKind; e
 		prompt: `THE SCRIPT: "${o.script.title}"\n\n${lines.join("\n")}`,
 		engine: o.engine,
 		signal: o.signal,
-		onStep: (usage, model) => o.onStep?.(usage, model),
+		onStep: (usage, model, _step, _finish, _tools, ms) => o.onStep?.(usage, model, ms),
 		neverSubmitted: "The clarity editor never submitted.",
 		maxTurns: 4,
 	});

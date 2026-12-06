@@ -39,7 +39,7 @@ export function reviewerSystem(kind: VideoKind, legend?: readonly LegendEntry[])
 	].join("\n\n");
 }
 
-export async function reviewScreenshots(frames: readonly ReviewFrame[], o: { engine: PiEngine; kind: VideoKind; legend?: readonly LegendEntry[]; signal?: AbortSignal; onStep?: (u: Usage, model: string) => void }): Promise<string> {
+export async function reviewScreenshots(frames: readonly ReviewFrame[], o: { engine: PiEngine; kind: VideoKind; legend?: readonly LegendEntry[]; signal?: AbortSignal; onStep?: (u: Usage, model: string, ms: number) => void }): Promise<string> {
 	if (frames.length === 0) return "No screenshots were captured.";
 	const batches: ReviewFrame[][] = [];
 	for (let i = 0; i < frames.length; i += REVIEW_BATCH) batches.push(frames.slice(i, i + REVIEW_BATCH));
@@ -58,7 +58,7 @@ export async function reviewScreenshots(frames: readonly ReviewFrame[], o: { eng
 		}];
 		const r = await runSubagent([], {
 			engine: o.engine, systemPrompt, messages, abortSignal: o.signal, maxTurns: 1,
-			onAssistantMessage: (m) => o.onStep?.(m.usage, `${m.provider}:${m.model}`),
+			onAssistantMessage: (m) => o.onStep?.(m.usage, `${m.provider}:${m.model}`, Date.now() - m.timestamp),
 		});
 		const text = r.text.trim();
 		if (text && text !== "No problems.") findings[i] = text;
