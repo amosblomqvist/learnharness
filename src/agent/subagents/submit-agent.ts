@@ -54,6 +54,8 @@ export async function runSubmitAgent<T>(opts: {
 	prepareArguments?: (args: unknown) => unknown;
 	// Checks beyond the schema; a problem string goes back to the model as an error. null = accept.
 	validate?: (value: T) => string | null;
+	/** Other tools that also deliver the value: `toValue` builds it from their input, or names the problem. `validate` still applies. */
+	alternates?: { name: string; description: string; parameters: TSchema; toValue: (input: any) => { value: T } | { problem: string } }[];
 }): Promise<T> {
 	let submitted: T | undefined;
 	const result = await runSubagent(
@@ -78,6 +80,21 @@ export async function runSubmitAgent<T>(opts: {
 					return toToolResult(submitted);
 				},
 			} satisfies AgentTool<any>,
+			...(opts.alternates ?? []).map((a) => ({
+				name: a.name,
+				label: a.name,
+				description: a.description,
+				parameters: a.parameters,
+				prepareArguments: (args: unknown) => healEncodedArguments(args, a.parameters) as never,
+				execute: async (_toolCallId: string, input: unknown) => {
+					const built = a.toValue(input);
+					if ("problem" in built) return invalidInputResult(a.name, [built.problem]);
+					const problem = opts.validate?.(built.value) ?? null;
+					if (problem) return invalidInputResult(a.name, [problem]);
+					submitted = built.value;
+					return toToolResult(submitted);
+				},
+			}) satisfies AgentTool<any>),
 		],
 		{
 			role: opts.role,
@@ -97,7 +114,7 @@ export async function runSubmitAgent<T>(opts: {
 					message.content.filter((c) => c.type === "toolCall").map((c) => (c as { name: string }).name).join(", ") || "(none)",
 					Date.now() - message.timestamp,
 				),
-			shouldStop: (_message, toolResults) => toolResults.some((r) => r.toolName === opts.toolName && !r.isError),
+			shouldStop: (_message, toolResults) => toolResults.some((r) => (r.toolName === opts.toolName || opts.alternates?.some((a) => a.name === r.toolName)) && !r.isError),
 		},
 	);
 	if (!submitted) throw new Error(typeof opts.neverSubmitted === "function" ? opts.neverSubmitted(result.text) : opts.neverSubmitted);

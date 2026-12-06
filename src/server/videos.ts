@@ -230,6 +230,11 @@ const usageInto = (id: string, phase: keyof VideoRecord["usage"], role: string =
 	}));
 };
 
+const rejectedInto = (id: string) => (problem: string) => {
+	const timing: VideoTiming = { at: new Date().toISOString(), ms: 0, what: "script_rejected", error: problem.slice(-1000) };
+	update(id, (r) => ({ ...r, timings: [...(r.timings ?? []), timing] }));
+};
+
 async function timed<T>(id: string, what: string, part: string | undefined, run: () => Promise<T>): Promise<T> {
 	const started = Date.now();
 	let error: string | undefined;
@@ -322,10 +327,10 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				pendingFeedback.delete(id);
 				// The learner's other videos, so this one takes a different route and example.
 				const earlier = earlierVideos(record, listVideos());
-				const write = async (fb: string | undefined, previous: VideoScript | undefined) => keepEdits(await writeScript({
+				const write = async (fb: string | undefined, previous: VideoScript | undefined, patch = false) => keepEdits(await writeScript({
 					settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
-					...(fb ? { feedback: fb } : {}), ...(previous ? { previous } : {}), earlier,
-					runPython: runPython(projectPaths(id, "video")), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
+					...(fb ? { feedback: fb } : {}), ...(previous ? { previous } : {}), earlier, patch,
+					runPython: runPython(projectPaths(id, "video")), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"), onRejected: rejectedInto(id),
 				}), previous);
 				let next = await write(feedback, record.script);
 				// A rewrite can come out worse, so the clearest version read so far is the one that goes on.
@@ -336,7 +341,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 					if (problems.length < best.problems) best = { script: next, problems: problems.length };
 					if (problems.length === 0 || round === CLARITY_READS) break;
 					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
-					next = await write(clarityFeedback(problems), next);
+					next = await write(clarityFeedback(problems), next, true);
 				}
 				next = best.script;
 				update(id, (r) => ({ ...r, title: next.title, script: next }));
