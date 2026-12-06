@@ -25,6 +25,7 @@ export function createCiteAction({ chatId, composer, openEditor }: {
 }): SelectionAction {
 	return {
 		id: "cite",
+		owner: "core",
 		label: "Cite",
 		ariaLabel: "Cite selection in your input",
 		icon: Quote,

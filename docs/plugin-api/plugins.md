@@ -32,6 +32,9 @@
 - [PluginRecordKindDefinition](#pluginrecordkinddefinition)
 - [PluginRecordKindSummary](#pluginrecordkindsummary)
 - [PluginRecordView](#pluginrecordview)
+- [PluginSelection](#pluginselection)
+- [PluginSelectionAction](#pluginselectionaction)
+- [PluginSelectionSource](#pluginselectionsource)
 - [PluginSessionKindDefinition](#pluginsessionkinddefinition)
 - [PluginSessionKindPrompt](#pluginsessionkindprompt)
 - [PluginSessionKindSummary](#pluginsessionkindsummary)
@@ -762,6 +765,7 @@ export interface PluginFrontendContext {
     registerAction(action: PluginAction): () => void;
     placeAction(placement: PluginActionPlacement): () => void;
     refreshActions(): void;
+    registerSelectionAction(action: PluginSelectionAction): () => void;
     registerSubmissionInterceptor(definition: PluginSubmissionInterceptor): () => void;
     refreshSubmissions(): void;
     registerSettings(mount: PluginView["mount"]): () => void;
@@ -795,7 +799,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -807,6 +811,7 @@ export interface PluginFrontendContext {
 - [registerAction](#pluginfrontendcontext-registeraction)
 - [placeAction](#pluginfrontendcontext-placeaction)
 - [refreshActions](#pluginfrontendcontext-refreshactions)
+- [registerSelectionAction](#pluginfrontendcontext-registerselectionaction)
 - [registerSubmissionInterceptor](#pluginfrontendcontext-registersubmissioninterceptor)
 - [refreshSubmissions](#pluginfrontendcontext-refreshsubmissions)
 - [registerSettings](#pluginfrontendcontext-registersettings) — 3 signatures/variants
@@ -928,6 +933,21 @@ refreshActions(): void;
 ```
 
 **Returns:** `void`.
+
+### PluginFrontendContext registerSelectionAction
+
+Add a button to the selection toolbar over selected tutor text (teaching and
+practice transcripts). Invalid/duplicate IDs throw. Returns unregister.
+
+```ts
+registerSelectionAction(action: PluginSelectionAction): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `action` | `PluginSelectionAction` |
+
+**Returns:** `() => void`.
 
 ### PluginFrontendContext registerSubmissionInterceptor
 
@@ -2246,6 +2266,205 @@ mount(container: HTMLElement, signal: AbortSignal): void | PluginCleanup | Promi
 | `signal` | `AbortSignal` |
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginSelection
+
+Public SDK type, exported as `PluginSelection`. Import with `import type`; the SDK has no runtime exports.
+
+Frozen copy of the learner's selected tutor text. Never contains page nodes.
+
+```ts
+export interface PluginSelection {
+    readonly text: string;
+    readonly source: Readonly<PluginSelectionSource>;
+    readonly selector: Readonly<{
+        start: number;
+        end: number;
+        prefix: string;
+        suffix: string;
+    }>;
+    readonly sessionId: string;
+    readonly kind: "teaching" | "practice";
+}
+```
+
+**Related types:** [PluginSelectionSource](plugins.md#pluginselectionsource).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [text](#pluginselection-text)
+- [source](#pluginselection-source)
+- [selector](#pluginselection-selector)
+- [sessionId](#pluginselection-sessionid)
+- [kind](#pluginselection-kind)
+
+### PluginSelection text
+
+```ts
+readonly text: string;
+```
+
+### PluginSelection source
+
+```ts
+readonly source: Readonly<PluginSelectionSource>;
+```
+
+### PluginSelection selector
+
+```ts
+readonly selector: Readonly<{
+    start: number;
+    end: number;
+    prefix: string;
+    suffix: string;
+}>;
+```
+
+### PluginSelection sessionId
+
+```ts
+readonly sessionId: string;
+```
+
+### PluginSelection kind
+
+```ts
+readonly kind: "teaching" | "practice";
+```
+
+## PluginSelectionAction
+
+Public SDK type, exported as `PluginSelectionAction`. Import with `import type`; the SDK has no runtime exports.
+
+One plugin button on the selection toolbar over selected tutor text.
+
+```ts
+export interface PluginSelectionAction {
+    id: string;
+    label: string;
+    ariaLabel?: string;
+    icon?: string;
+    visible?: (selection: PluginSelection) => boolean;
+    disabledLabel?: (selection: PluginSelection) => string | null;
+    run(selection: PluginSelection): void | boolean | Promise<void>;
+}
+```
+
+**Related types:** [PluginSelection](plugins.md#pluginselection).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginselectionaction-id)
+- [label](#pluginselectionaction-label)
+- [ariaLabel](#pluginselectionaction-arialabel)
+- [icon](#pluginselectionaction-icon)
+- [visible](#pluginselectionaction-visible)
+- [disabledLabel](#pluginselectionaction-disabledlabel)
+- [run](#pluginselectionaction-run)
+
+### PluginSelectionAction id
+
+```ts
+id: string;
+```
+
+### PluginSelectionAction label
+
+```ts
+label: string;
+```
+
+### PluginSelectionAction ariaLabel
+
+Defaults to `label`.
+
+```ts
+ariaLabel?: string;
+```
+
+### PluginSelectionAction icon
+
+Trusted plugin SVG markup, like PluginAction.icon. Falls back to the puzzle icon.
+
+```ts
+icon?: string;
+```
+
+### PluginSelectionAction visible
+
+Sync. Default: always shown. A throw hides the button.
+
+```ts
+visible?: (selection: PluginSelection) => boolean;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `selection` | `PluginSelection` |
+
+**Returns:** `boolean`.
+
+### PluginSelectionAction disabledLabel
+
+Sync. A non-null string replaces the label and disables the button
+(e.g. "Shorten selection"). A throw hides the button.
+
+```ts
+disabledLabel?: (selection: PluginSelection) => string | null;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `selection` | `PluginSelection` |
+
+**Returns:** `string \| null`.
+
+### PluginSelectionAction run
+
+Returning exactly `false` synchronously keeps the toolbar open (not handled).
+Anything else, including a promise, closes it at once. Throws and
+rejections are reported like action errors.
+
+```ts
+run(selection: PluginSelection): void | boolean | Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `selection` | `PluginSelection` |
+
+**Returns:** `void \| boolean \| Promise<void>`.
+
+## PluginSelectionSource
+
+Public SDK type, exported as `PluginSelectionSource`. Import with `import type`; the SDK has no runtime exports.
+
+Where a selection came from. Only tutor messages today; more kinds may be added.
+
+```ts
+export type PluginSelectionSource = {
+    kind: "message";
+    messageId: string;
+};
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [kind](#pluginselectionsource-kind)
+- [messageId](#pluginselectionsource-messageid)
+
+### PluginSelectionSource kind
+
+```ts
+kind: "message";
+```
+
+### PluginSelectionSource messageId
+
+```ts
+messageId: string;
+```
 
 ## PluginSessionKindDefinition
 

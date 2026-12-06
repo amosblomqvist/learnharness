@@ -2,6 +2,7 @@ import type {
 	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
 	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
 	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut,
+	PluginSelection, PluginSelectionAction,
 } from "@/src/core";
 
 import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, isSessionKindId, PLUGIN_KIND_LOCAL_ID_PATTERN, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
@@ -31,6 +32,8 @@ export interface FrontendPlugin {
 	shortcuts?: readonly { actionId: string; shortcut: PluginActionShortcut }[];
 	placements: PluginActionPlacement[];
 	actionBusy: string[];
+	/** Selection-toolbar buttons, in registration order. */
+	selectionActions: PluginSelectionAction[];
 	settings?: PluginSettingsRegistration;
 	busy: boolean;
 }
@@ -61,6 +64,7 @@ interface Lifecycle {
 	shortcuts: Map<string, PluginActionShortcut>;
 	placements: Map<string, PluginActionPlacement>;
 	actionBusy: Set<string>;
+	selectionActions: Map<string, PluginSelectionAction>;
 	codeBlocks: Map<string, CodeBlockRegistration>;
 	toolRenderers: Map<string, ToolRendererRegistration>;
 	questionRenderers: Map<string, QuestionRendererRegistration>;
@@ -160,7 +164,7 @@ export class PluginFrontendManager {
 				info, phase: life?.phase ?? (info.enabled ? (info.status === "error" ? "error" : "active") : "disabled"),
 				error: life?.error ?? this.cleanupErrors.get(info.id) ?? info.error, views: [...(life?.views.values() ?? [])],
 				actions: [...(life?.actions.values() ?? [])], shortcuts: [...(life?.shortcuts ?? [])].map(([actionId, shortcut]) => ({ actionId, shortcut })), placements: [...(life?.placements.values() ?? [])],
-				actionBusy: [...(life?.actionBusy ?? [])], settings: life?.settings, busy: this.pending.has(info.id),
+				actionBusy: [...(life?.actionBusy ?? [])], selectionActions: [...(life?.selectionActions.values() ?? [])], settings: life?.settings, busy: this.pending.has(info.id),
 			};
 		}) };
 		for (const listener of [...this.listeners]) listener();
@@ -177,6 +181,29 @@ export class PluginFrontendManager {
 		if (!this.current(life)) return;
 		life.error = message(error);
 		this.publish();
+	}
+	private registerSelectionAction(life: Lifecycle, action: PluginSelectionAction): () => void {
+		if (!this.current(life)) return () => {};
+		if (!action || typeof action.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(action.id)) {
+			throw new Error("Plugin selection action id must be a route-safe string of 1–128 characters, starting with a letter or number");
+		}
+		if (typeof action.label !== "string" || !action.label.trim()) throw new Error("Plugin selection action label must be a nonempty string");
+		if (action.ariaLabel !== undefined && typeof action.ariaLabel !== "string") throw new Error("Plugin selection action ariaLabel must be a string");
+		if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin selection action icon must be SVG markup");
+		if (action.visible !== undefined && typeof action.visible !== "function") throw new Error("Plugin selection action visible must be a function");
+		if (action.disabledLabel !== undefined && typeof action.disabledLabel !== "function") throw new Error("Plugin selection action disabledLabel must be a function");
+		if (typeof action.run !== "function") throw new Error("Plugin selection action run must be a function");
+		if (life.selectionActions.has(action.id)) throw new Error(`Duplicate plugin selection action: ${action.id}`);
+		const owned: PluginSelectionAction = Object.freeze({
+			id: action.id, label: action.label,
+			...(action.ariaLabel?.trim() ? { ariaLabel: action.ariaLabel } : {}),
+			...(action.icon !== undefined ? { icon: action.icon } : {}),
+			...(action.visible ? { visible: action.visible.bind(action) } : {}),
+			...(action.disabledLabel ? { disabledLabel: action.disabledLabel.bind(action) } : {}),
+			run: action.run.bind(action),
+		});
+		life.selectionActions.set(owned.id, owned); this.publish();
+		return () => { if (life.selectionActions.get(owned.id) === owned) { life.selectionActions.delete(owned.id); this.publish(); } };
 	}
 	private disposeCallback(life: Lifecycle, cleanup: PluginCleanup) {
 		const failed = (error: unknown) => {
@@ -210,7 +237,7 @@ export class PluginFrontendManager {
 		if (this.lives.get(life.id) === life) this.lives.delete(life.id);
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
-		life.views.clear(); life.actions.clear(); life.placements.clear(); life.actionBusy.clear(); life.settings = undefined;
+		life.views.clear(); life.actions.clear(); life.placements.clear(); life.actionBusy.clear(); life.selectionActions.clear(); life.settings = undefined;
 		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.recordViews.clear(); life.submissionInterceptors.clear();
 		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
 		const cleanups = [...life.cleanups].reverse();
@@ -261,7 +288,7 @@ export class PluginFrontendManager {
 			const life: Lifecycle = {
 				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 				activation: Promise.resolve(), tasks: new Set(),
-				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), recordViews: new Map(), submissionInterceptors: new Map(),
+				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), selectionActions: new Map(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), recordViews: new Map(), submissionInterceptors: new Map(),
 				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 			};
 			this.cleanupErrors.delete(info.id);
@@ -399,6 +426,7 @@ export class PluginFrontendManager {
 				return () => { if (life.placements.get(owned.id) === owned) { life.placements.delete(owned.id); this.publish(); } };
 			},
 			refreshActions: () => { if (this.current(life)) this.publish(); },
+			registerSelectionAction: action => this.registerSelectionAction(life, action),
 			refreshSubmissions: () => { if (this.current(life)) this.publish(); },
 			registerSubmissionInterceptor: (definition: PluginSubmissionInterceptor) => {
 				if (!this.current(life)) return () => {};
@@ -596,6 +624,22 @@ export class PluginFrontendManager {
 				finally { if (life.actionBusy.delete(action.id) && this.current(life)) this.publish(); }
 			})();
 		} catch (error) { this.report(life, error); }
+	}
+	/** Run a selection action from the toolbar. Returns false only when the
+	 *  action asks to keep the toolbar open. Like startAction, a stale plugin or
+	 *  action never runs, and errors are reported to the activation that ran it. */
+	runSelectionAction(id: string, action: PluginSelectionAction, selection: PluginSelection): boolean {
+		const life = this.lives.get(id);
+		if (!life || !this.current(life) || life.selectionActions.get(action.id) !== action) return true;
+		try {
+			const result: unknown = action.run(selection);
+			if (result === false) return false;
+			// A throwing `then` getter rejects here instead of escaping the click.
+			if (result !== null && (typeof result === "object" || typeof result === "function")) {
+				Promise.resolve(result).catch(error => this.report(life, error));
+			}
+		} catch (error) { this.report(life, error); }
+		return true;
 	}
 	captureSubmissionInterceptors(): readonly SubmissionInterceptorRegistration[] {
 		return Object.freeze([...this.lives.values()].filter(life => this.current(life)).flatMap(life => [...life.submissionInterceptors.values()]).sort(orderSubmissionInterceptors));

@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { LucideIcon } from "lucide-react";
+import type { ComponentType } from "react";
 import { Button } from "./ui/button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -12,18 +12,29 @@ import {
 	type RectLike, type SelectionActionPoint,
 } from "./selection-actions";
 
-/** One button on the toolbar. Cite is the first; side questions adds more. */
+export type SelectionActionIcon = ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
+
+/** Who added a selection action: the host (Cite, Ask) or a plugin. */
+export type SelectionActionOwner = "core" | { pluginId: string };
+
+/** One button on the toolbar. Cite and Ask come first; plugins may add more. */
 export interface SelectionAction {
 	id: string;
+	owner: SelectionActionOwner;
 	label: string;
 	ariaLabel: string;
-	icon: LucideIcon;
+	icon: SelectionActionIcon;
 	/** A reason the action can't run for this selection (e.g. "Shorten
 	 *  selection"): shown instead of the label, button disabled. */
 	disabledLabel?: (capture: CapturedSelection) => string | null;
 	visible: (capture: CapturedSelection) => boolean;
 	/** Return true when handled: the selection clears and the toolbar closes. */
 	onSelect: (capture: CapturedSelection) => boolean;
+}
+
+/** A key unique across owners: a plugin action may reuse a core id. */
+export function selectionActionKey(action: SelectionAction): string {
+	return action.owner === "core" ? `core/${action.id}` : `plugin/${action.owner.pluginId}/${action.id}`;
 }
 
 export function runSelectionAction(action: SelectionAction, capture: CapturedSelection): boolean {
@@ -43,7 +54,7 @@ export function SelectionToolbarButtons({ capture, actions, onDone }: {
 				const Icon = action.icon;
 				return (
 					<Button
-						key={action.id}
+						key={selectionActionKey(action)}
 						type="button"
 						size="xs"
 						variant="outline"
@@ -186,7 +197,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 			role="toolbar"
 			aria-label="Selection actions"
 			data-testid="selection-toolbar"
-			className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
+			className="fixed z-50 flex max-w-[calc(100vw-1rem)] flex-wrap gap-1"
 			style={{ left: state.position.x, top: state.position.y }}
 			onKeyDown={(event) => {
 				event.stopPropagation();

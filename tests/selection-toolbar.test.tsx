@@ -5,12 +5,13 @@ import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { Quote } from "lucide-react";
-import { SelectionToolbarButtons, runSelectionAction, type SelectionAction } from "../components/selection-toolbar.tsx";
+import { SelectionToolbarButtons, runSelectionAction, selectionActionKey, type SelectionAction } from "../components/selection-toolbar.tsx";
 import type { CapturedSelection } from "../components/selection-text.ts";
+import { selectionActionsFor } from "../components/selection-action-registry.tsx";
 
 const capture = { messageId: "m", range: {} as Range, selector: { text: "x", start: 0, end: 1, prefix: "", suffix: "" } } satisfies CapturedSelection;
 const action = (over: Partial<SelectionAction>): SelectionAction => ({
-	id: "a", label: "A", ariaLabel: "Do A", icon: Quote, visible: () => true, onSelect: () => true, ...over,
+	id: "a", owner: "core", label: "A", ariaLabel: "Do A", icon: Quote, visible: () => true, onSelect: () => true, ...over,
 });
 const documentFor = (node: React.ReactNode) => parseHTML(`<html><body>${renderToStaticMarkup(node)}</body></html>`).document;
 
@@ -43,5 +44,30 @@ describe("runSelectionAction", () => {
 		assert.equal(runSelectionAction(action({ onSelect: () => true }), capture), true);
 		assert.equal(runSelectionAction(action({ onSelect: () => false }), capture), false);
 		assert.equal(runSelectionAction(action({ disabledLabel: () => "no", onSelect: () => assert.fail("disabled") }), capture), false);
+	});
+});
+
+describe("selectionActionKey", () => {
+	it("qualifies ids by owner so a plugin action can share a core id", () => {
+		assert.equal(selectionActionKey(action({ id: "cite" })), "core/cite");
+		assert.equal(selectionActionKey(action({ id: "cite", owner: { pluginId: "core" } })), "plugin/core/cite");
+	});
+});
+
+describe("plugin selection action buttons", () => {
+	const pluginEntry = (icon?: string) => selectionActionsFor({
+		core: [], sessionId: "s", kind: "teaching", run: () => true,
+		plugins: [{ info: { id: "p", origin: "community", enabled: true, status: "active", revision: "1" }, phase: "active",
+			views: [], actions: [], placements: [], actionBusy: [], busy: false,
+			selectionActions: [{ id: "read", label: "Read aloud", ...(icon ? { icon } : {}), run() {} }] }],
+	});
+	it("renders the plugin's SVG icon", () => {
+		const document = documentFor(<SelectionToolbarButtons capture={capture} actions={pluginEntry('<svg data-plugin-icon="yes"></svg>')} onDone={() => {}} />);
+		assert.ok(document.querySelector("button [data-plugin-icon]"));
+		assert.equal(document.querySelector("button")!.textContent, "Read aloud");
+	});
+	it("falls back to the puzzle icon", () => {
+		const document = documentFor(<SelectionToolbarButtons capture={capture} actions={pluginEntry()} onDone={() => {}} />);
+		assert.ok(document.querySelector("button svg.lucide-puzzle"), document.toString());
 	});
 });

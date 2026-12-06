@@ -740,3 +740,136 @@ describe("plugin frontend surface and native importer", () => {
 		assert.doesNotMatch(provider, /new EventSource|setInterval/);
 	});
 });
+
+describe("plugin selection actions", () => {
+	const read = { id: "read", label: "Read", run() {} };
+	it("registers a valid action into the snapshot; unregister is idempotent", async () => {
+		let ctx!: PluginFrontendContext;
+		const f = fixture({ activate(context) { ctx = context; } });
+		f.manager.reconcile([info()]); await tick();
+		const off = ctx.registerSelectionAction({ ...read, ariaLabel: "Read it", icon: "<svg></svg>", visible: () => true, disabledLabel: () => null });
+		const listed = f.manager.getSnapshot().plugins[0]!.selectionActions;
+		assert.deepEqual(listed.map(action => action.id), ["read"]);
+		assert.ok(Object.isFrozen(listed[0]));
+		off(); off();
+		assert.deepEqual(f.manager.getSnapshot().plugins[0]!.selectionActions, []);
+		f.manager.dispose();
+	});
+
+	it("rejects invalid and duplicate registrations", async () => {
+		let ctx!: PluginFrontendContext;
+		const f = fixture({ activate(context) { ctx = context; } });
+		f.manager.reconcile([info()]); await tick();
+		const bad = (value: unknown) => assert.throws(() => ctx.registerSelectionAction(value as Parameters<PluginFrontendContext["registerSelectionAction"]>[0]));
+		bad({ ...read, id: "-bad" });
+		bad({ ...read, id: 7 });
+		bad({ ...read, label: " " });
+		bad({ ...read, label: 3 });
+		bad({ ...read, ariaLabel: 3 });
+		bad({ ...read, icon: {} });
+		bad({ ...read, visible: true });
+		bad({ ...read, disabledLabel: "no" });
+		bad({ ...read, run: undefined });
+		bad(null);
+		ctx.registerSelectionAction(read);
+		assert.throws(() => ctx.registerSelectionAction(read), /Duplicate plugin selection action: read/);
+		f.manager.dispose();
+	});
+
+	it("drops actions when the plugin is disabled, and late registration is a no-op", async () => {
+		let ctx!: PluginFrontendContext;
+		const f = fixture({ activate(context) { ctx = context; context.registerSelectionAction(read); } });
+		f.manager.reconcile([info()]); await tick();
+		assert.equal(f.manager.getSnapshot().plugins[0]!.selectionActions.length, 1);
+		f.manager.reconcile([info("fixture", { enabled: false, status: "disabled" })]);
+		assert.deepEqual(f.manager.getSnapshot().plugins[0]!.selectionActions, []);
+		const off = ctx.registerSelectionAction({ ...read, id: "late" });
+		off();
+		assert.deepEqual(f.manager.getSnapshot().plugins[0]!.selectionActions, []);
+		f.manager.dispose();
+	});
+
+	const selection = Object.freeze({ text: "x", source: Object.freeze({ kind: "message" as const, messageId: "m" }),
+		selector: Object.freeze({ start: 0, end: 1, prefix: "", suffix: "" }), sessionId: "s", kind: "teaching" as const });
+	const activeWith = async (run: (selection: unknown) => unknown) => {
+		const f = fixture({ activate(ctx) { ctx.registerSelectionAction({ id: "read", label: "Read", run: run as () => void }); } });
+		f.manager.reconcile([info()]); await tick();
+		return { f, registered: () => f.manager.getSnapshot().plugins[0]!.selectionActions[0]! };
+	};
+
+	it("runSelectionAction: exactly false keeps the toolbar open; anything else closes it", async () => {
+		for (const [result, closes] of [[false, false], [undefined, true], [true, true], [Promise.resolve(), true]] as const) {
+			const { f, registered } = await activeWith(() => result);
+			assert.equal(f.manager.runSelectionAction("fixture", registered(), selection), closes);
+			f.manager.dispose();
+		}
+	});
+
+	it("runSelectionAction reports sync throws, rejections and rejecting thenables as the plugin error", async () => {
+		const cases: Array<() => unknown> = [
+			() => { throw new Error("sync boom"); },
+			async () => { throw new Error("async boom"); },
+			() => ({ then: (_: unknown, reject: (error: unknown) => void) => reject(new Error("thenable boom")) }),
+		];
+		for (const [index, run] of cases.entries()) {
+			const { f, registered } = await activeWith(run);
+			assert.equal(f.manager.runSelectionAction("fixture", registered(), selection), true);
+			await tick();
+			assert.equal(f.manager.getSnapshot().plugins[0]!.error, ["sync boom", "async boom", "thenable boom"][index]);
+			f.manager.dispose();
+		}
+	});
+
+	it("a late rejection from an old revision never marks the new revision", async () => {
+		const pending = deferred<void>();
+		let calls = 0;
+		const f = fixture({ activate(ctx) { ctx.registerSelectionAction({ id: "read", label: "Read", run: () => { calls++; return calls === 1 ? pending.promise : undefined; } }); } });
+		f.manager.reconcile([info()]); await tick();
+		f.manager.runSelectionAction("fixture", f.manager.getSnapshot().plugins[0]!.selectionActions[0]!, selection);
+		f.manager.reconcile([info("fixture", { revision: "restart-2" })]); await tick();
+		pending.reject(new Error("stale failure")); await tick();
+		assert.equal(f.manager.getSnapshot().plugins[0]!.error, undefined);
+		f.manager.dispose();
+	});
+
+	it("does not run an action that is no longer registered or whose plugin is disabled", async () => {
+		let calls = 0;
+		const { f, registered } = await activeWith(() => { calls++; });
+		const stale = registered();
+		f.manager.reconcile([info("fixture", { enabled: false, status: "disabled" })]);
+		assert.equal(f.manager.runSelectionAction("fixture", stale, selection), true);
+		assert.equal(calls, 0);
+		f.manager.dispose();
+	});
+
+	it("a failed activation drops its selection actions, like its ordinary actions", async () => {
+		const f = fixture({ activate(ctx) {
+			ctx.registerAction({ id: "sync", name: "Sync", run() {} });
+			ctx.registerSelectionAction(read);
+			throw new Error("activation failed");
+		} });
+		f.manager.reconcile([info()]); await tick();
+		const failed = f.manager.getSnapshot().plugins[0]!;
+		assert.equal(failed.phase, "error");
+		assert.deepEqual(failed.actions, []);
+		assert.deepEqual(failed.selectionActions, []);
+		f.manager.dispose();
+	});
+
+	it("a result whose then getter throws becomes the plugin error, not a click-handler throw", async () => {
+		const { f, registered } = await activeWith(() => ({ get then() { throw new Error("then getter boom"); } }));
+		assert.equal(f.manager.runSelectionAction("fixture", registered(), selection), true);
+		await tick();
+		assert.equal(f.manager.getSnapshot().plugins[0]!.error, "then getter boom");
+		f.manager.dispose();
+	});
+
+	it("a blank ariaLabel falls back to the label", async () => {
+		let ctx!: PluginFrontendContext;
+		const f = fixture({ activate(context) { ctx = context; } });
+		f.manager.reconcile([info()]); await tick();
+		ctx.registerSelectionAction({ ...read, ariaLabel: "  " });
+		assert.equal(f.manager.getSnapshot().plugins[0]!.selectionActions[0]!.ariaLabel, undefined);
+		f.manager.dispose();
+	});
+});

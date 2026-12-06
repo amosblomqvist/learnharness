@@ -81,6 +81,7 @@ a plugin.
 | Goal | API / reference |
 | --- | --- |
 | Own screen and controls | `registerView`, actions, `ctx.ui` below |
+| Act on selected tutor text | `registerSelectionAction` below |
 | Dedicated plugin settings | `registerSettings` below |
 | Inspect the current session, including unsent input | Session top-bar `context.view`; [view context](plugin-view-context.md) |
 | Add instructions or tools to existing agents | `registerInstructions`, `registerTools` below |
@@ -347,6 +348,44 @@ plugin assignments without changing saved bindings. Conflicts use declared scope
 not transient disabled/busy/focus state. Nonoverlapping scopes may share a chord. If
 saved assignments conflict after scope changes or manual storage edits, affected
 bindings fail closed and Settings explains the conflict. Clickable actions still work.
+
+### Selection actions
+
+When the learner selects tutor text in a teaching or practice session, the selection
+toolbar shows **Cite** and **Ask**. A plugin can add its own buttons after them:
+
+```ts
+ctx.registerSelectionAction({
+  id: "look-up", label: "Look up",
+  ariaLabel: "Look up the selected words", // defaults to label
+  icon: "<svg viewBox=\"0 0 24 24\">…</svg>", // trusted SVG; defaults to a puzzle icon
+  disabledLabel: selection => (selection.text.length > 200 ? "Shorten selection" : null),
+  async run(selection) {
+    await ctx.call("look-up", { text: selection.text, sessionId: selection.sessionId });
+  },
+});
+```
+
+The toolbar shows only over the main session transcript, where Cite and Ask show. Plugin
+buttons follow Cite and Ask in plugin order, then each plugin's registration order, and
+the toolbar wraps onto more rows when they don't fit. Registration returns unregister;
+invalid or duplicate IDs throw.
+
+Each callback receives a frozen `PluginSelection`: the selected `text`, its `source`
+(`{ kind: "message", messageId }` today; more kinds may be added), the text `selector`
+(`start`, `end`, `prefix`, `suffix`), `sessionId` and `kind` (`"teaching"` or
+`"practice"`). It contains no page nodes.
+
+- `visible` and `disabledLabel` are optional and synchronous; the host calls them often
+  (on every selection change and render), so keep them cheap. A nonempty string from `disabledLabel` replaces the label and
+  disables the button. If either one throws, the button is hidden and the error is logged.
+- A click closes the toolbar at once, like Cite and Ask. Return exactly `false` from
+  `run` to keep it open. A returned promise closes it too, and `run` keeps going.
+- A throw or rejection from `run` becomes the plugin's error, shown on its settings and
+  view pages, not in the chat. Use `disabledLabel` for failures you can predict.
+- The host sets no length limit on the selected text. There are no keyboard shortcuts
+  for selection actions.
+- Set the manifest's `minAppVersion` to an app version that has this API.
 
 ### Controlled host UI
 

@@ -90,6 +90,11 @@ The included no-build examples can be copied directly; they do not need npm setu
   invocation and an optional default chord; the existing Keyboard page handles rebinding.
   Accept `placement: "keyboard"` when opting in. Use `refreshActions()` for plugin-owned
   dynamic predicates; shortcut scope/default are captured at registration.
+- `registerSelectionAction` adds a button after Cite/Ask on selected tutor text in the
+  session transcript. It receives a frozen selection (text, source message, selector,
+  session id/kind) and no DOM. `visible`/`disabledLabel` are sync and a throw hides the
+  button; a click closes the toolbar unless `run` returns exactly `false`; `run` errors
+  become the plugin error. Gate with `minAppVersion`.
 - Use controlled `ctx.ui` helpers, not private imports or DOM-dependent styling. Feed
   accepted values back through shallow handle updates; replace whole nested props.
   Model/thinking controls do not write core settings. Keep host keyboard/IME/focus,

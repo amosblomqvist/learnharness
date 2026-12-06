@@ -378,6 +378,34 @@ export interface PluginAction {
 	 * is captured once before invocation and remains detached across awaits. */
 	run(context: PluginActionContext): void | Promise<void>;
 }
+/** Where a selection came from. Only tutor messages today; more kinds may be added. */
+export type PluginSelectionSource = { kind: "message"; messageId: string };
+/** Frozen copy of the learner's selected tutor text. Never contains page nodes. */
+export interface PluginSelection {
+	readonly text: string;
+	readonly source: Readonly<PluginSelectionSource>;
+	readonly selector: Readonly<{ start: number; end: number; prefix: string; suffix: string }>;
+	readonly sessionId: string;
+	readonly kind: "teaching" | "practice";
+}
+/** One plugin button on the selection toolbar over selected tutor text. */
+export interface PluginSelectionAction {
+	id: string;
+	label: string;
+	/** Defaults to `label`. */
+	ariaLabel?: string;
+	/** Trusted plugin SVG markup, like PluginAction.icon. Falls back to the puzzle icon. */
+	icon?: string;
+	/** Sync. Default: always shown. A throw hides the button. */
+	visible?: (selection: PluginSelection) => boolean;
+	/** Sync. A non-null string replaces the label and disables the button
+	 * (e.g. "Shorten selection"). A throw hides the button. */
+	disabledLabel?: (selection: PluginSelection) => string | null;
+	/** Returning exactly `false` synchronously keeps the toolbar open (not handled).
+	 * Anything else, including a promise, closes it at once. Throws and
+	 * rejections are reported like action errors. */
+	run(selection: PluginSelection): void | boolean | Promise<void>;
+}
 /** Registration alone never creates chrome. Each placement is explicit. */
 export type PluginActionPlacement =
 	| { id: string; actionId: string; location: "sidebar" | "graph" }
@@ -447,6 +475,9 @@ export interface PluginFrontendContext {
 	placeAction(placement: PluginActionPlacement): () => void;
 	/** Explicitly notify the host when dynamic action enabled state changes. */
 	refreshActions(): void;
+	/** Add a button to the selection toolbar over selected tutor text (teaching and
+	 * practice transcripts). Invalid/duplicate IDs throw. Returns unregister. */
+	registerSelectionAction(action: PluginSelectionAction): () => void;
 	/** Register learner-input preparation under this plugin's identity. Invalid or
 	 * duplicate definitions throw; returned unregister aborts its captured scope.
 	 * Acceptance, retry and draft-retention rules remain host-owned. */
