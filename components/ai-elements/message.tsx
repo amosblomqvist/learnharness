@@ -435,7 +435,7 @@ MessageResponse.displayName = "MessageResponse";
  * without applying tool-specific source recovery to ordinary prose. */
 export function ToolContentResponse({ children, ...props }: MessageResponseProps) {
   return (
-    <MessageResponse {...props}>
+    <MessageResponse mode="static" {...props}>
       {typeof children === "string" ? repairMathForDisplay(children) : children}
     </MessageResponse>
   );
