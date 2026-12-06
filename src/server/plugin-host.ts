@@ -14,7 +14,7 @@ import type { NativePluginQuestionDefinition } from "../agent/plugin-question-to
 import { allSegmentPaths } from "../agent/prompt-segments.ts";
 import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../core/plugin-problems.ts";
 import type { NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
-import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginRecordKindSummary, PluginSessionKindSummary, PluginManifest, PluginNotification, PluginToolContext, PluginToolField, PluginToolFieldContext, PluginToolFields, PluginTools } from "../core/plugins.ts";
+import type { PluginExtractNowResult, PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginRecordKindSummary, PluginSessionKindSummary, PluginManifest, PluginNotification, PluginToolContext, PluginToolField, PluginToolFieldContext, PluginToolFields, PluginTools } from "../core/plugins.ts";
 import type { PluginToolFieldContribution } from "../agent/tools/plugin-fields.ts";
 import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
@@ -53,6 +53,9 @@ export interface PluginHostDependencies {
 	onChange?: () => void;
 	onNotification?: (notification: PluginNotification) => void;
 	subscribeEvents?: (listener: (event: ServerEvent) => void) => () => void;
+	/** ctx.records.extractNow: the host's record extraction for one chat, scoped to
+	 *  the calling plugin's own records. Absent (tests): every call is refused. */
+	extractRecordNow?: (pluginId: string, chatId: string) => Promise<PluginExtractNowResult>;
 	/** Startup installation/recovery failures, including failures before a package directory exists. */
 	installationErrors?: Record<string, string>;
 }
@@ -378,6 +381,14 @@ export function createPluginHost(deps: PluginHostDependencies) {
 							if (activation.ready && live(pkg, activation)) change();
 						};
 					},
+					records: Object.freeze({
+						async extractNow(chatId: string): Promise<PluginExtractNowResult> {
+							requireLive();
+							if (typeof chatId !== "string" || !/^[A-Za-z0-9_-]+$/.test(chatId)) throw new Error("Invalid chat id");
+							if (!deps.extractRecordNow) return { status: "refused", reason: "unavailable" };
+							return deps.extractRecordNow(manifest.id, chatId);
+						},
+					}),
 					handle(name, handler) {
 						requireLive();
 						if (!operationId.test(name) || typeof handler !== "function") throw new Error("Invalid plugin operation id or handler");

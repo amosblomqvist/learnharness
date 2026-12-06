@@ -85,6 +85,8 @@ function runtime(): Runtime {
 			};
 		},
 		subscribeEvents: subscribe,
+		// Loaded on first call: record extraction resolves kinds through this host.
+		extractRecordNow: async (pluginId, chatId) => (await import("./record-extraction.ts")).extractRecordNow({ chatStore: stores.chatStore }, pluginId, chatId),
 		onChange: () => emit("plugins-changed", {}),
 		onNotification: (notification) => emit("plugin-message", notification),
 	});

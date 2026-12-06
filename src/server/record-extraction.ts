@@ -20,8 +20,10 @@
 import { batchRuns, batchTag, coverageOf, rawCoverageSlots } from "../core/coverage.ts";
 import type { ChatStore } from "../core/ports.ts";
 import { claimExtraction, extractionRunSignal, finishExtractionRun, releaseExtraction, setExtractionPhase } from "../agent/subagents/extraction.ts";
-import type { ChatRecordTarget } from "./record-kinds.ts";
-import { withRecordLock } from "./record-lock.ts";
+import { parsePluginKindId } from "../core/session-kinds.ts";
+import type { PluginExtractNowResult } from "../core/plugins.ts";
+import { pluginRecordExtractionEnabled, resolveChatRecord, type ChatRecordTarget } from "./record-kinds.ts";
+import { insideRecordHook, runRecordHook, withRecordLock } from "./record-lock.ts";
 
 type PluginTarget = Extract<ChatRecordTarget, { status: "plugin" }>;
 
@@ -65,14 +67,14 @@ export async function runRecordExtraction(
 					if (!deps.chatStore.getChat(chatId)) return false;
 					target.requireActive();
 					setExtractionPhase(jobKey, "extracting", "chat");
-					await target.definition.extract(Object.freeze({
+					await runRecordHook(() => target.definition.extract(Object.freeze({
 						recordKindId: target.recordKindId,
 						chatId,
 						sessionKindId: target.sessionKindId,
 						batchId: batchTag(batch),
 						messages: Object.freeze(batch.map((slot) => slot.message)),
 						signal,
-					}));
+					})));
 					// Coverage is written only for a live, unaborted success —
 					// a deactivation or cancellation during extract leaves the
 					// batch uncovered for redelivery.
@@ -107,4 +109,31 @@ export function triggerRecordExtraction(deps: { chatStore: ChatStore }, chatId: 
 	void runRecordExtraction(deps, chatId, target, "trigger").catch((err) => {
 		console.error(`[chat ${chatId}] record extraction trigger failed:`, err);
 	});
+}
+
+/**
+ * A plugin's "extract this chat now" (ctx.records.extractNow): everything
+ * uncovered, below the chunk budget too, but only into the CALLING plugin's
+ * own record and only while the record's host-owned extraction switch is on.
+ * Refused from inside the plugin's own extract or purge hooks: the record
+ * queue those hooks hold would never admit the run (deadlock). A chat that is
+ * already extracting reports busy rather than waiting.
+ */
+export async function extractRecordNow(deps: { chatStore: ChatStore; now?: () => Date }, pluginId: string, chatId: string): Promise<PluginExtractNowResult> {
+	if (typeof chatId !== "string" || !/^[A-Za-z0-9_-]+$/.test(chatId)) throw new Error("Invalid chat id");
+	if (insideRecordHook()) return { status: "refused", reason: "re-entry" };
+	const chat = deps.chatStore.getChat(chatId);
+	if (!chat) return { status: "missing" };
+	const target = await resolveChatRecord(chat.kind);
+	const owner = target.status === "plugin" || target.status === "unavailable" ? parsePluginKindId(target.recordKindId)?.pluginId : undefined;
+	if (target.status === "unavailable" && (owner === pluginId || target.recordKindId === null)) return { status: "refused", reason: "unavailable" };
+	if (target.status !== "plugin" || owner !== pluginId) return { status: "refused", reason: "not-own-record" };
+	if (!pluginRecordExtractionEnabled(target.recordKindId)) return { status: "refused", reason: "extraction-off" };
+	const outcome = await runRecordExtraction(deps, chatId, target, "manual");
+	switch (outcome.status) {
+		case "done": return { status: "done", batches: outcome.batches };
+		case "failed": case "aborted": return { status: outcome.status, batches: outcome.batches, error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error) };
+		case "below-threshold": return { status: "nothing" }; // Unreachable in manual mode.
+		default: return { status: outcome.status };
+	}
 }

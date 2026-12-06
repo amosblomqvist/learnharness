@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 /** Process-wide FIFO for writes to one plugin record kind. Extraction batches
  * and deletion hooks share this queue even across Next route modules. */
 interface RecordLocks { __lhRecordWriteLocks?: Map<string, Promise<void>> }
@@ -26,4 +28,23 @@ export async function withRecordLock<T>(recordKindId: string, signal: AbortSigna
 	} finally {
 		slot.resolve();
 	}
+}
+
+/** Marks the plugin's own record hooks (extract, purge) while they run, so a
+ * host call made from inside one can refuse instead of waiting on the queue
+ * the hook already holds. Process-wide like the locks. A flag, not presence:
+ * work the hook schedules for later inherits the async context but runs
+ * normally once the hook has settled. */
+interface RecordHooks { __lhRecordHookScope?: AsyncLocalStorage<{ active: boolean }> }
+function hookScope(): AsyncLocalStorage<{ active: boolean }> {
+	const g = globalThis as typeof globalThis & RecordHooks;
+	return (g.__lhRecordHookScope ??= new AsyncLocalStorage());
+}
+export async function runRecordHook<T>(hook: () => T | Promise<T>): Promise<Awaited<T>> {
+	const state = { active: true };
+	try { return await hookScope().run(state, hook); }
+	finally { state.active = false; }
+}
+export function insideRecordHook(): boolean {
+	return hookScope().getStore()?.active === true;
 }

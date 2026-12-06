@@ -5,7 +5,7 @@ import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from ".
 import { titleFromPrompt } from "../core/contracts.ts";
 import { graphRevision } from "./graph.ts";
 import { pluginRecordExtractionEnabled, purgePluginRecordCoverage, resolveChatRecord } from "./record-kinds.ts";
-import { withRecordLock } from "./record-lock.ts";
+import { runRecordHook, withRecordLock } from "./record-lock.ts";
 import { pluginDataRoots } from "./plugins.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -134,7 +134,7 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 				const before = deletionBlocker(chatId);
 				if (before) return before;
 				record.requireActive();
-				await purge(chatId, record.signal);
+				await runRecordHook(() => purge(chatId, record.signal));
 				record.signal.throwIfAborted();
 				record.requireActive();
 				hookCompleted = true;

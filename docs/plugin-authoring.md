@@ -716,6 +716,18 @@ refused manual extract (`409`, code `record-extraction-disabled`). The coverage 
 session's top bar measures against the record's own `chunkTokens` and goes inert while the
 record's plugin is unavailable.
 
+A backend can ask for one chat to be extracted now with `ctx.records.extractNow(chatId)`,
+for example at the end of a session or after a quiet period. It extracts everything
+uncovered, even below `chunkTokens`, through the same queue, batching and coverage as
+the turn trigger, and resolves when the run ends. It works only for a chat that records
+into one of the calling plugin's own record kinds. Expected outcomes are results, not
+errors: `done` (with `batches`), `nothing` (all covered), `busy` (the chat is extracting
+now), `missing` (no such chat), `failed` or `aborted` (with `batches` and `error`), or
+`refused` with a `reason`: `not-own-record`, `extraction-off` (the learner's switch above
+is off), `unavailable`, or `re-entry`. Never await it from inside `extract` or `purge`:
+those hooks hold the record's queue, so the host refuses the call there. Work a hook
+schedules for later runs normally once the hook has returned. An invalid chat id throws.
+
 A frontend shows a record on the home screen with
 `ctx.registerRecordView({ recordKind, mount(container, signal) })`, where `recordKind` is
 one of the plugin's own local record kind ids. The body is entirely the plugin's; the host

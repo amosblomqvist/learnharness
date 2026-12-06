@@ -13,6 +13,7 @@
 - [PluginCleanup](#plugincleanup)
 - [PluginCodeBlockProps](#plugincodeblockprops)
 - [PluginCodeBlockRenderer](#plugincodeblockrenderer)
+- [PluginExtractNowResult](#pluginextractnowresult)
 - [PluginFieldToolName](#pluginfieldtoolname)
 - [PluginFrontendContext](#pluginfrontendcontext)
 - [PluginFrontendModule](#pluginfrontendmodule)
@@ -32,6 +33,7 @@
 - [PluginRecordBatch](#pluginrecordbatch)
 - [PluginRecordKindDefinition](#pluginrecordkinddefinition)
 - [PluginRecordKindSummary](#pluginrecordkindsummary)
+- [PluginRecords](#pluginrecords)
 - [PluginRecordView](#pluginrecordview)
 - [PluginSelection](#pluginselection)
 - [PluginSelectionAction](#pluginselectionaction)
@@ -301,6 +303,7 @@ export interface PluginBackendContext {
     handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): () => void;
     registerSessionKind(definition: PluginSessionKindDefinition): () => void;
     registerRecordKind(definition: PluginRecordKindDefinition): () => void;
+    records: PluginRecords;
     events: {
         on(listener: (event: ServerEvent) => void): () => void;
         emit(topic: string, data?: unknown): void;
@@ -308,7 +311,7 @@ export interface PluginBackendContext {
 }
 ```
 
-**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition), [PluginSessionKindDefinition](plugins.md#pluginsessionkinddefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginToolFields](plugins.md#plugintoolfields), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition), [PluginRecords](plugins.md#pluginrecords), [PluginSessionKindDefinition](plugins.md#pluginsessionkinddefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginToolFields](plugins.md#plugintoolfields), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -330,6 +333,7 @@ export interface PluginBackendContext {
 - [handle](#pluginbackendcontext-handle)
 - [registerSessionKind](#pluginbackendcontext-registersessionkind)
 - [registerRecordKind](#pluginbackendcontext-registerrecordkind)
+- [records](#pluginbackendcontext-records)
 - [events](#pluginbackendcontext-events)
 - [events.on](#pluginbackendcontext-eventson)
 - [events.emit](#pluginbackendcontext-eventsemit)
@@ -561,6 +565,14 @@ registerRecordKind(definition: PluginRecordKindDefinition): () => void;
 
 **Returns:** `() => void`.
 
+### PluginBackendContext records
+
+Host calls on this plugin's record kinds.
+
+```ts
+records: PluginRecords;
+```
+
 ### PluginBackendContext events
 
 Live app hints and plugin-scoped notifications, not a durable event log.
@@ -741,6 +753,88 @@ mount(container: HTMLElement, block: PluginCodeBlockProps): void | PluginCleanup
 | `block` | `PluginCodeBlockProps` |
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginExtractNowResult
+
+Public SDK type, exported as `PluginExtractNowResult`. Import with `import type`; the SDK has no runtime exports.
+
+What `ctx.records.extractNow(chatId)` did. Refusals and busy are ordinary
+results: nothing was extracted and nothing is queued.
+
+```ts
+export type PluginExtractNowResult = {
+    status: "done";
+    batches: number;
+} | {
+    status: "nothing";
+} | {
+    status: "busy";
+} | {
+    status: "missing";
+} | {
+    status: "refused";
+    reason: "not-own-record" | "extraction-off" | "re-entry" | "unavailable";
+} | {
+    status: "failed" | "aborted";
+    batches: number;
+    error: string;
+};
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [status](#pluginextractnowresult-status) — 6 signatures/variants
+- [batches](#pluginextractnowresult-batches) — 2 signatures/variants
+- [reason](#pluginextractnowresult-reason)
+- [error](#pluginextractnowresult-error)
+
+### PluginExtractNowResult status
+
+```ts
+status: "done";
+```
+
+```ts
+status: "nothing";
+```
+
+```ts
+status: "busy";
+```
+
+```ts
+status: "missing";
+```
+
+```ts
+status: "refused";
+```
+
+```ts
+status: "failed" | "aborted";
+```
+
+### PluginExtractNowResult batches
+
+```ts
+batches: number;
+```
+
+```ts
+batches: number;
+```
+
+### PluginExtractNowResult reason
+
+```ts
+reason: "not-own-record" | "extraction-off" | "re-entry" | "unavailable";
+```
+
+### PluginExtractNowResult error
+
+```ts
+error: string;
+```
 
 ## PluginFieldToolName
 
@@ -2290,6 +2384,42 @@ Whether the record can remove one session's traces (offered on deletion).
 ```ts
 purge: boolean;
 ```
+
+## PluginRecords
+
+Public SDK type, exported as `PluginRecords`. Import with `import type`; the SDK has no runtime exports.
+
+Host calls on the plugin's own record kinds.
+
+```ts
+export interface PluginRecords {
+    extractNow(chatId: string): Promise<PluginExtractNowResult>;
+}
+```
+
+**Related types:** [PluginExtractNowResult](plugins.md#pluginextractnowresult).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [extractNow](#pluginrecords-extractnow)
+
+### PluginRecords extractNow
+
+Extract everything uncovered in one chat into this plugin's record now, below
+the record's chunkTokens too. Runs through the same queue, batching, coverage
+and at-least-once delivery as the turn trigger, and resolves when the run ends.
+Never await it from inside extract or purge (it refuses: `re-entry`).
+Invalid chat ids throw.
+
+```ts
+extractNow(chatId: string): Promise<PluginExtractNowResult>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `chatId` | `string` |
+
+**Returns:** `Promise<PluginExtractNowResult>`.
 
 ## PluginRecordView
 

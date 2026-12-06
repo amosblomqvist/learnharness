@@ -306,3 +306,82 @@ describe("C4 — purge on deletion (owner q52)", () => {
 		assert.equal((await control()).purged.length, before, "graph records never reach a plugin purge");
 	});
 });
+
+describe("ctx.records.extractNow(chatId)", () => {
+	/** A chat well under the notebook's 500-token budget. */
+	function smallChat(title: string, kind = LESSON) {
+		const chat = chatStore.createChat(title, kind as `${string}:${string}`);
+		chatStore.saveMessages(chat.id, [user(`${chat.id}-u1`, "hi"), assistant(`${chat.id}-a1`, "hello")]);
+		return chatStore.getChat(chat.id)!;
+	}
+	/** Fail instead of hanging if a call would deadlock. */
+	const within = <T,>(promise: Promise<T>, ms = 2000) => Promise.race([promise, new Promise<never>((_, reject) => setTimeout(() => reject(Error("timed out: deadlock")), ms))]);
+
+	it("extracts a below-threshold chat into the plugin's own record, then reports nothing left", async () => {
+		const chat = smallChat("Extract now");
+		const target = await resolveChatRecord(chat.kind);
+		if (target.status !== "plugin") throw Error("expected plugin record");
+		assert.deepEqual(await runRecordExtraction({ chatStore }, chat.id, target, "trigger"), { status: "below-threshold" }, "the turn trigger would wait");
+		const ctx = await context();
+		assert.deepEqual(await ctx.records.extractNow(chat.id), { status: "done", batches: 1 });
+		assert.ok((await notebook()).some((row) => row.chatId === chat.id));
+		assert.deepEqual(await ctx.records.extractNow(chat.id), { status: "nothing" });
+		assert.deepEqual(await ctx.records.extractNow("chat_absent"), { status: "missing" });
+		await assert.rejects(async () => ctx.records.extractNow("../escape"), /chat id/);
+	});
+
+	it("refuses a chat whose record is not the plugin's own", async () => {
+		const ctx = await context();
+		assert.deepEqual(await ctx.records.extractNow(smallChat("Graph lesson", GRAPH_LESSON).id), { status: "refused", reason: "not-own-record" });
+		const native = chatStore.createChat("Native teach");
+		assert.deepEqual(await ctx.records.extractNow(native.id), { status: "refused", reason: "not-own-record" });
+		assert.ok(!(await notebook()).some((row) => row.chatId === native.id));
+	});
+
+	it("respects the host's extraction switch for the record", async () => {
+		const chat = smallChat("Switch off");
+		assert.equal((await putRecords({ [NOTEBOOK]: { extraction: false } })).status, 200);
+		try {
+			assert.deepEqual(await (await context()).records.extractNow(chat.id), { status: "refused", reason: "extraction-off" });
+			assert.ok(!(await notebook()).some((row) => row.chatId === chat.id));
+		} finally { assert.equal((await putRecords({})).status, 200); }
+		assert.equal((await (await context()).records.extractNow(chat.id)).status, "done");
+	});
+
+	it("surfaces busy while the chat is already extracting", async () => {
+		const chat = smallChat("Busy");
+		const live = await control();
+		let release!: () => void, entered!: () => void;
+		const started = new Promise<void>((resolve) => { entered = resolve; });
+		live.gate = (batch) => batch.chatId === chat.id ? (entered(), new Promise<void>((resolve) => { release = resolve; })) : Promise.resolve();
+		try {
+			const ctx = await context();
+			const first = ctx.records.extractNow(chat.id);
+			await started;
+			assert.deepEqual(await ctx.records.extractNow(chat.id), { status: "busy" });
+			release();
+			assert.deepEqual(await first, { status: "done", batches: 1 });
+		} finally { live.gate = undefined; }
+	});
+
+	it("refuses re-entry from inside extract and purge instead of deadlocking on the record queue", async () => {
+		const ctx = await context();
+		const outer = smallChat("Outer"), other = smallChat("Other");
+		const live = await control();
+		let inner: unknown;
+		live.gate = async (batch) => { if (batch.chatId === outer.id) inner = await ctx.records.extractNow(other.id); };
+		try { assert.deepEqual(await within(ctx.records.extractNow(outer.id)), { status: "done", batches: 1 }); }
+		finally { live.gate = undefined; }
+		assert.deepEqual(inner, { status: "refused", reason: "re-entry" });
+		inner = undefined;
+		live.purgeGate = async () => { inner = await ctx.records.extractNow(other.id); };
+		try { assert.equal((await within(deleteChatSession(outer.id, "purge"))).ok, true); }
+		finally { live.purgeGate = undefined; }
+		assert.deepEqual(inner, { status: "refused", reason: "re-entry" });
+		let later: Promise<unknown> | undefined;
+		live.gate = async (batch) => { if (batch.chatId === other.id) later = new Promise((resolve) => setTimeout(() => resolve(ctx.records.extractNow(other.id)), 0)); };
+		try { assert.equal((await ctx.records.extractNow(other.id)).status, "done"); }
+		finally { live.gate = undefined; }
+		assert.deepEqual(await within(later!), { status: "nothing" }, "work scheduled from extract runs normally once extract has settled");
+	});
+});

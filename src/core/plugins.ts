@@ -272,6 +272,35 @@ export interface PluginRecordKindDefinition {
 	 * writes. Without purge, deletion keeps the plugin's record data untouched. */
 	purge?(chatId: string, signal: AbortSignal): void | Promise<void>;
 }
+/** What `ctx.records.extractNow(chatId)` did. Refusals and busy are ordinary
+ * results: nothing was extracted and nothing is queued. */
+export type PluginExtractNowResult =
+	/** Every uncovered message was delivered in `batches` batches and is covered now. */
+	| { status: "done"; batches: number }
+	/** Nothing uncovered: the chat's whole transcript is already covered. */
+	| { status: "nothing" }
+	/** The chat is extracting right now (a turn trigger, the Extract item or another call). */
+	| { status: "busy" }
+	/** No saved chat has this id. */
+	| { status: "missing" }
+	/** `not-own-record`: the chat extracts into the graph, another plugin's record or
+	 * nothing. `extraction-off`: the learner turned this record's extraction off.
+	 * `re-entry`: called from inside this plugin's extract or purge, which hold the
+	 * record's queue. `unavailable`: the chat's session kind or record is not
+	 * registered right now. */
+	| { status: "refused"; reason: "not-own-record" | "extraction-off" | "re-entry" | "unavailable" }
+	/** A batch rejected or was cancelled; batches before it stay covered and the rest
+	 * stays uncovered for a later run. */
+	| { status: "failed" | "aborted"; batches: number; error: string };
+/** Host calls on the plugin's own record kinds. */
+export interface PluginRecords {
+	/** Extract everything uncovered in one chat into this plugin's record now, below
+	 * the record's chunkTokens too. Runs through the same queue, batching, coverage
+	 * and at-least-once delivery as the turn trigger, and resolves when the run ends.
+	 * Never await it from inside extract or purge (it refuses: `re-entry`).
+	 * Invalid chat ids throw. */
+	extractNow(chatId: string): Promise<PluginExtractNowResult>;
+}
 /** Backend activation scope, once per enabled plugin per server, not per window.
  * Trusted Node code must cooperate with cancellation; no forced process isolation. */
 export interface PluginBackendContext {
@@ -333,6 +362,8 @@ export interface PluginBackendContext {
 	 * dataDirectory/records/<id>/ (reserved). Invalid or duplicate definitions throw;
 	 * unregister pauses its extraction (retried later), not saved records. */
 	registerRecordKind(definition: PluginRecordKindDefinition): () => void;
+	/** Host calls on this plugin's record kinds. */
+	records: PluginRecords;
 	/** Live app hints and plugin-scoped notifications, not a durable event log. */
 	events: {
 		/** Observe supported app events until unsubscribe or activation cleanup.

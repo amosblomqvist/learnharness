@@ -91,6 +91,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginDialogProps](plugin-ui.md#plugindialogprops) | `plugin-ui` |
 | [PluginDictationHandle](plugin-ui.md#plugindictationhandle) | `plugin-ui` |
 | [PluginDictationProps](plugin-ui.md#plugindictationprops) | `plugin-ui` |
+| [PluginExtractNowResult](plugins.md#pluginextractnowresult) | `plugins` |
 | [PluginFieldToolName](plugins.md#pluginfieldtoolname) | `plugins` |
 | [PluginFrontendContext](plugins.md#pluginfrontendcontext) | `plugins` |
 | [PluginFrontendModule](plugins.md#pluginfrontendmodule) | `plugins` |
@@ -157,6 +158,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginRecordBatch](plugins.md#pluginrecordbatch) | `plugins` |
 | [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition) | `plugins` |
 | [PluginRecordKindSummary](plugins.md#pluginrecordkindsummary) | `plugins` |
+| [PluginRecords](plugins.md#pluginrecords) | `plugins` |
 | [PluginRecordView](plugins.md#pluginrecordview) | `plugins` |
 | [PluginSelection](plugins.md#pluginselection) | `plugins` |
 | [PluginSelectionAction](plugins.md#pluginselectionaction) | `plugins` |
@@ -281,4 +283,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **166 public types**, **56 supporting declarations**, **979 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **168 public types**, **56 supporting declarations**, **991 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
