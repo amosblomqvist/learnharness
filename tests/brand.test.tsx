@@ -129,6 +129,9 @@ describe("brand generation", () => {
 		assert.match(text(generate.GENERATED.core), /"id": "northfield"/);
 		assert.match(text(generate.GENERATED.core), /"logoSrc": "\/brand\/logo\.svg"/);
 		assert.match(text(generate.GENERATED.fonts), /import \{ Libre_Baskerville, Inter, IBM_Plex_Mono \} from "next\/font\/google"/);
+		// next/font's compiler rejects quoted keys ("Unexpected object key type").
+		assert.match(text(generate.GENERATED.fonts), /= Libre_Baskerville\(\{ subsets: \["latin"\], variable: "--font-brand-0", display: "swap"/);
+		assert.doesNotMatch(text(generate.GENERATED.fonts), /\(\{\s*"/);
 		const css = text(generate.GENERATED.css);
 		assert.match(css, /:root\.light \{[^}]*--background: #f5f6f9;/);
 		assert.match(css, /:root\.dark \{[^}]*--background: #0f1626;/);

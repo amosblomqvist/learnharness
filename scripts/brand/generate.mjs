@@ -90,6 +90,12 @@ export function fontLoaders(brand, data = googleFontData()) {
 	});
 }
 
+/** next/font's compiler accepts only a plain object literal with IDENTIFIER
+ *  keys: JSON's quoted keys fail the build ("Unexpected object key type"). */
+export function fontOptionsLiteral(options) {
+	return `{ ${Object.entries(options).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join(", ")} }`;
+}
+
 function cssBlock(selector, vars) {
 	return `${selector} {\n${Object.entries(vars).map(([k, v]) => `\t${k}: ${v};`).join("\n")}\n}\n`;
 }
@@ -125,7 +131,7 @@ export function buildBrandOutputs(selection, root = ROOT) {
 			`// STUDY_BRAND=${brand.id}: ${loaders.map((l) => l.family).join(", ")}`,
 			`import { ${loaders.map((l) => l.loader).join(", ")} } from "next/font/google";`,
 			"",
-			...loaders.map((l, i) => `const font${i} = ${l.loader}(${JSON.stringify(l.options)});`),
+			...loaders.map((l, i) => `const font${i} = ${l.loader}(${fontOptionsLiteral(l.options)});`),
 			"",
 			`export const brandFontVariables = [${loaders.map((_, i) => `font${i}.variable`).join(", ")}].join(" ");`,
 			"",
