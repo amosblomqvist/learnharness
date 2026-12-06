@@ -9,7 +9,7 @@ import type { SideThreadState } from "../components/use-side-thread.ts";
 let dispose: (() => Promise<void>) | undefined;
 afterEach(async () => { await dispose?.(); dispose = undefined; });
 
-async function fixture(recording: boolean, mode: "popover" | "panel" = "popover") {
+async function fixture(recording: boolean, mode: "popover" | "panel" = "popover", draft = "") {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	// Linkedom has no native oninput property; advertise modern input
 	// support so React does not select its legacy IE value-change polyfill.
@@ -23,7 +23,7 @@ async function fixture(recording: boolean, mode: "popover" | "panel" = "popover"
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(document.getElementById("root")!);
 	const sent: string[] = [];
-	let saved = ""; let toggles = 0; let finishes = 0; let mainSubmits = 0;
+	let saved = draft; let toggles = 0; let finishes = 0; let mainSubmits = 0;
 	const levelRef = { current: 0 };
 	const state: SideThreadState = { threadId: "side_lesson", segmentId: "lesson", messages: [], answering: false,
 		streamText: "", mode, anchor: { kind: "composer" } };
@@ -71,6 +71,32 @@ test("the dictate chord in the side composer is consumed locally, not also sent 
 	assert.equal(f.toggles(), 1);
 	assert.equal(chord.defaultPrevented, true);
 	assert.equal(reachedWindow, 0);
+});
+
+test("Shift+Enter at the end of a side-question list item starts the next item instead of sending", async () => {
+	const f = await fixture(false, "popover", "1. eggs");
+	const field = document.querySelector("textarea")!;
+	field.value = "1. eggs"; // the DOM's live value, as after typing
+	const shiftEnter = Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), {
+		key: "Enter", shiftKey: true, ctrlKey: false, metaKey: false, altKey: false,
+	});
+	await act(async () => { field.dispatchEvent(shiftEnter); });
+	assert.equal(shiftEnter.defaultPrevented, true);
+	assert.equal(f.saved(), "1. eggs\n2. ");
+	assert.deepEqual(f.sent, []);
+});
+
+test("a side-question line break that would pass the box's length limit is skipped", async () => {
+	const f = await fixture(false, "popover", "1. eggs");
+	const field = document.querySelector("textarea")!;
+	field.value = "1. eggs";
+	field.maxLength = 9;
+	const shiftEnter = Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), {
+		key: "Enter", shiftKey: true, ctrlKey: false, metaKey: false, altKey: false,
+	});
+	await act(async () => { field.dispatchEvent(shiftEnter); });
+	assert.equal(f.saved(), "1. eggs");
+	assert.deepEqual(f.sent, []);
 });
 
 test("docked side-control Enter stays native and cannot submit the main question", async () => {

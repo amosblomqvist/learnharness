@@ -86,8 +86,9 @@ fallback Esc cancellation.
   hidden answer. In **Thinking while reading**, Enter / Mod+Enter opens that
   waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
-- In the chat composer, the question and practice fields, and **Thinking while
-  reading**, a newline typed in a list item starts the next one: `1.` becomes
+- In the chat composer, the question and practice fields, the side-question box
+  and **Thinking while reading**, a newline typed in a list item starts the next
+  one: `1.` becomes
   `2.`, `1)` becomes `2)`, and `-`, `*` and `•` repeat, keeping the item's
   indentation. A newline in the middle of an item moves the rest of the line
   into the new item. A newline on an item that holds only its marker removes the
