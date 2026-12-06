@@ -101,7 +101,6 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 		const offs = SERVER_EVENT_TYPES.map(type => hub.subscribe(type, payload => {
 			if (type === "plugin-message") manager.notify(payload as Parameters<typeof manager.notify>[0]);
 			else manager.appEvent({ type, ...payload } as ServerEvent);
-			if (type === "plugins-changed") void manager.reload();
 		}));
 		offs.push(hub.onResync(() => manager.resync()));
 		return () => { for (const off of offs) off(); };
