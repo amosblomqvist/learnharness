@@ -22,7 +22,7 @@ import type { LhMessage } from "../../core/native-messages.ts";
 import { AcpClient, type AcpPromptResult, type AcpSessionUpdate } from "./acp-client.ts";
 import { ACP_SETUP_TIMEOUT_MS, AntigravityError } from "./constants.ts";
 import { antigravityLaunch, spawnSignedInAgy } from "./profile.ts";
-import { toAcpModelId } from "./provider.ts";
+import { applyAcpModel, sessionModelState, type AcpSessionSetup } from "./session-models.ts";
 import { ensureNonEmptyAcpPrompt, toAcpPromptBlocks } from "./transcript.ts";
 
 export type RunAntigravityOptions = { cwd: string; env: NodeJS.ProcessEnv };
@@ -71,7 +71,7 @@ export function createAntigravityStream(runAgy: RunAntigravity = defaultRunAntig
 		const output = createOutput(model);
 		const tools = getCurrentTools(context.messages);
 		const systemPrompt = getCurrentSystemPrompt(context.messages) ?? "";
-		const acpModelId = toAcpModelId(model.id, options?.reasoning);
+		const level = options?.reasoning;
 
 		let started = false;
 		let finished = false;
@@ -207,15 +207,9 @@ export function createAntigravityStream(runAgy: RunAntigravity = defaultRunAntig
 					sessionParams._meta = { antigravity: { systemPrompt: { append: systemPrompt } } };
 				}
 
-				const created = await acpClient.request<{
-					sessionId: string;
-					models?: { currentModelId?: string };
-				}>("session/new", sessionParams, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
+				const created = await acpClient.request<AcpSessionSetup>("session/new", sessionParams, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
 				acpSessionId = created.sessionId;
-
-				if (created.models?.currentModelId !== acpModelId) {
-					await acpClient.request("session/set_model", { sessionId: acpSessionId, modelId: acpModelId });
-				}
+				await applyAcpModel(acpClient, acpSessionId, sessionModelState(created), model, level);
 
 				const result = await acpClient.request<AcpPromptResult>("session/prompt", {
 					sessionId: acpSessionId,

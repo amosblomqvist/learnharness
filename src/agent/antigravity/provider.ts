@@ -2,7 +2,8 @@ import { createProvider, type Api, type Model, type Provider, type SimpleStreamO
 
 import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "./constants.ts";
 
-const SHARED_MODEL_FIELDS = {
+/** What every Antigravity model shares; also the shape of a model agy reports for the account. */
+export const ANTIGRAVITY_MODEL_FIELDS = {
 	api: ANTIGRAVITY_API,
 	provider: ANTIGRAVITY_PROVIDER,
 	baseUrl: "",
@@ -46,14 +47,14 @@ const FIXED_THINKING = {
 } as const;
 
 export const ANTIGRAVITY_MODELS: readonly Model<Api>[] = [
-	{ ...SHARED_MODEL_FIELDS, id: "gemini-4-neon", name: "Gemini 4 Neon", thinkingLevelMap: FOUR_TIER_THINKING },
-	{ ...SHARED_MODEL_FIELDS, id: "gemini-4-carbon", name: "Gemini 4 Carbon", thinkingLevelMap: THREE_TIER_THINKING },
-	{ ...SHARED_MODEL_FIELDS, id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", thinkingLevelMap: FOUR_TIER_THINKING },
-	{ ...SHARED_MODEL_FIELDS, id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", thinkingLevelMap: FIXED_THINKING },
-	{ ...SHARED_MODEL_FIELDS, id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", thinkingLevelMap: FIXED_THINKING },
-	{ ...SHARED_MODEL_FIELDS, id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", thinkingLevelMap: FIXED_THINKING },
-	{ ...SHARED_MODEL_FIELDS, id: "claude-opus-5-5", name: "Claude Opus 5.5", thinkingLevelMap: THREE_TIER_THINKING, contextWindow: 1_000_000 },
-	{ ...SHARED_MODEL_FIELDS, id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", thinkingLevelMap: THREE_TIER_THINKING, contextWindow: 1_000_000 },
+	{ ...ANTIGRAVITY_MODEL_FIELDS, id: "gemini-4-neon", name: "Gemini 4 Neon", thinkingLevelMap: FOUR_TIER_THINKING },
+	{ ...ANTIGRAVITY_MODEL_FIELDS, id: "gemini-4-carbon", name: "Gemini 4 Carbon", thinkingLevelMap: THREE_TIER_THINKING },
+	{ ...ANTIGRAVITY_MODEL_FIELDS, id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", thinkingLevelMap: FOUR_TIER_THINKING },
+	{ ...ANTIGRAVITY_MODEL_FIELDS, id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", thinkingLevelMap: FIXED_THINKING },
+	{ ...ANTIGRAVITY_MODEL_FIELDS, id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", thinkingLevelMap: FIXED_THINKING },
+	{ ...ANTIGRAVITY_MODEL_FIELDS, id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", thinkingLevelMap: FIXED_THINKING },
+	{ ...ANTIGRAVITY_MODEL_FIELDS, id: "claude-opus-5-5", name: "Claude Opus 5.5", thinkingLevelMap: THREE_TIER_THINKING, contextWindow: 1_000_000 },
+	{ ...ANTIGRAVITY_MODEL_FIELDS, id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", thinkingLevelMap: THREE_TIER_THINKING, contextWindow: 1_000_000 },
 ];
 
 const TIERED_MODEL_IDS = new Set([
@@ -79,12 +80,17 @@ export function toAcpModelId(modelId: string, level: ThinkingLevel | undefined):
 	return `${modelId}-${suffix}`;
 }
 
-export function createAntigravityProvider(streamSimple: StreamFunction<Api, SimpleStreamOptions>): Provider {
-	return createProvider({
+/** `models` is read on every lookup (pi's hot path), so it must not do I/O each time. */
+export function createAntigravityProvider(
+	streamSimple: StreamFunction<Api, SimpleStreamOptions>,
+	models: () => readonly Model<Api>[] = () => ANTIGRAVITY_MODELS,
+): Provider {
+	const provider = createProvider({
 		id: ANTIGRAVITY_PROVIDER,
 		name: "Antigravity (ACP)",
 		auth: { apiKey: { name: "Antigravity CLI (ACP)", resolve: async () => ({ auth: {}, source: "agy acp" }) } },
 		models: ANTIGRAVITY_MODELS,
 		api: { stream: streamSimple, streamSimple },
 	});
+	return { ...provider, getModels: models, getAllModels: models };
 }

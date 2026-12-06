@@ -14,7 +14,7 @@ import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpSessionU
 import { ACP_SETUP_TIMEOUT_MS, AntigravityError } from "./constants.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { antigravityLaunch, spawnSignedInAgy } from "./profile.ts";
-import { toAcpModelId } from "./provider.ts";
+import { applyAcpModel, sessionModelState, type AcpModelState, type AcpSessionSetup } from "./session-models.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 
 export type RunAcpBinaryOptions = { cwd: string; env: NodeJS.ProcessEnv };
@@ -97,7 +97,9 @@ interface LiveAcpChatSession {
 	sessionId: string;
 	mcpServer: DirectMcpServer | null;
 	tempDir: string;
-	acpModelId: string;
+	/** The model and thinking level this session is on, and agy's options as last reported. */
+	selection: string;
+	modelState: AcpModelState;
 	systemPrompt: string;
 	toolSignature: string;
 	/** The LearnHarness tool names agy may be approved to call; refreshed every turn. */
@@ -220,7 +222,8 @@ export function createAcpFrontendAgent(
 					aborted = false;
 					const state = target.state;
 					const model = state.model as Model<Api>;
-					const acpModelId = toAcpModelId(model.id, state.thinkingLevel === "off" ? undefined : state.thinkingLevel);
+					const level = state.thinkingLevel === "off" ? undefined : state.thinkingLevel;
+					const selection = `${model.id}|${level ?? "off"}`;
 					const tools = state.tools ?? [];
 					const toolSignature = tools.map((t) => t.name).sort().join(",");
 					const systemPrompt = state.systemPrompt ?? "";
@@ -412,18 +415,9 @@ export function createAcpFrontendAgent(
 									};
 								}
 
-								const created = await client.request<{
-									sessionId: string;
-									models?: { currentModelId?: string };
-								}>("session/new", sessionParams, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
-
-								// Skip redundant session/set_model if session/new already started on acpModelId.
-								if (created.models?.currentModelId !== acpModelId) {
-									await client.request("session/set_model", {
-										sessionId: created.sessionId,
-										modelId: acpModelId,
-									});
-								}
+								const created = await client.request<AcpSessionSetup>("session/new", sessionParams, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
+								// agy 1.4+ takes the model and thinking level as session options; older agy a model id.
+								const modelState = await applyAcpModel(client, created.sessionId, sessionModelState(created), model, level);
 
 								liveSession = {
 									chatId: chatId ?? "",
@@ -431,7 +425,8 @@ export function createAcpFrontendAgent(
 									sessionId: created.sessionId,
 									mcpServer,
 									tempDir,
-									acpModelId,
+									selection,
+									modelState,
 									systemPrompt,
 									toolSignature,
 									offeredTools,
@@ -444,13 +439,10 @@ export function createAcpFrontendAgent(
 								await cleanup();
 								throw setupError;
 							}
-						} else if (liveSession.acpModelId !== acpModelId) {
-							// Model or thinking tier changed on a warm session: switch in place.
-							await liveSession.client.request("session/set_model", {
-								sessionId: liveSession.sessionId,
-								modelId: acpModelId,
-							});
-							liveSession.acpModelId = acpModelId;
+						} else if (liveSession.selection !== selection) {
+							// Model or thinking level changed on a warm session: switch in place.
+							liveSession.modelState = await applyAcpModel(liveSession.client, liveSession.sessionId, liveSession.modelState, model, level);
+							liveSession.selection = selection;
 						}
 
 						activeClient = liveSession.client;

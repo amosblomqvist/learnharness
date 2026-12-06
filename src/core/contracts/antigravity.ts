@@ -19,6 +19,8 @@ export interface AntigravitySignInState {
 	error?: string;
 	/** A sign-in token file exists on the profile (never read). */
 	signedIn: boolean;
+	/** How many models agy has reported for this account; 0 or absent while the built-in list is offered. */
+	accountModelCount?: number;
 }
 
 // `agy acp` with HTTP MCP server support and session/set_model.

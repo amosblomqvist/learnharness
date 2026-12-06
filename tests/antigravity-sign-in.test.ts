@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createAntigravitySignIn, type SignInStatus } from "../src/agent/antigravity/sign-in.ts";
+import { createAntigravitySignIn, type SignInDependencies, type SignInStatus } from "../src/agent/antigravity/sign-in.ts";
 
 const FAKE_AGY = path.resolve("tests/fixtures/fake-agy-login.mjs");
 
-function signInFixture(env: Record<string, string> = {}) {
+function signInFixture(env: Record<string, string> = {}, extra: Partial<SignInDependencies> = {}) {
 	const root = mkdtempSync(path.join(tmpdir(), "lh-agy-sign-in-"));
 	const profileDirectory = path.join(root, "antigravity-profile");
 	const launched: string[][] = [];
@@ -19,6 +19,7 @@ function signInFixture(env: Record<string, string> = {}) {
 		findBinary: () => "agy",
 		// Run the fake under Node with the same arguments the app would pass to agy.
 		spawnAgy: (args, options) => { launched.push(args); return spawn(process.execPath, [FAKE_AGY, ...args], options); },
+		...extra,
 	});
 	return { signIn, profileDirectory, launched, dispose: () => { signIn.cancel(); rmSync(root, { recursive: true, force: true }); } };
 }
@@ -89,6 +90,32 @@ test("a link that does not go to Google's Antigravity sign-in is refused", async
 	const failed = await until(f.signIn.status, (s) => s.phase === "idle" && !!s.error);
 	assert.equal(failed.browserAction, undefined);
 	assert.equal(failed.signedIn, false);
+});
+
+test("after Google sign-in, the account's models are read before sign-in reports done", async (t) => {
+	let release!: () => void;
+	let reads = 0;
+	const f = signInFixture({}, { discoverModels: () => { reads++; return new Promise<void>((resolve) => { release = resolve; }); } });
+	t.after(f.dispose);
+	f.signIn.start();
+	await until(f.signIn.status, (s) => s.phase === "waiting-for-code");
+	f.signIn.submit("good-code");
+	await until(f.signIn.status, () => reads === 1);
+	assert.equal(f.signIn.status().phase, "finishing");
+	release();
+	const done = await until(f.signIn.status, (s) => s.phase === "idle");
+	assert.deepEqual({ signedIn: done.signedIn, error: done.error }, { signedIn: true, error: undefined });
+});
+
+test("a model list that cannot be read leaves the learner signed in on the built-in list, with a note", async (t) => {
+	const f = signInFixture({}, { discoverModels: async () => { throw new Error("agy hung"); } });
+	t.after(f.dispose);
+	f.signIn.start();
+	await until(f.signIn.status, (s) => s.phase === "waiting-for-code");
+	f.signIn.submit("good-code");
+	const done = await until(f.signIn.status, (s) => s.phase === "idle");
+	assert.equal(done.signedIn, true);
+	assert.match(done.error!, /built-in/);
 });
 
 test("an agy that cannot be launched leaves sign-in idle with an error, and it can be started again", async (t) => {

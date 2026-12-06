@@ -1,6 +1,6 @@
 # Third-party notices
 
-Parts of `profile.ts`, `sign-in.ts` and the permission matching in `acp-agent.ts` are adapted from T3 Code's Antigravity provider (https://github.com/pingdotgg/t3code, `apps/server/src/provider/antigravityAuthSupport.ts`, `apps/server/src/provider/Drivers/AntigravityDriver.ts` and `apps/server/src/provider/acp/AntigravityAcpSupport.ts`). The adapted code is distributed in LearnHarness under AGPL-3.0-only; the original is under the following license.
+Parts of `profile.ts`, `sign-in.ts`, `session-models.ts` and the permission matching in `acp-agent.ts` are adapted from T3 Code's Antigravity provider (https://github.com/pingdotgg/t3code, `apps/server/src/provider/antigravityAuthSupport.ts`, `apps/server/src/provider/Drivers/AntigravityDriver.ts`, `apps/server/src/provider/AntigravityProvider.ts` and `apps/server/src/provider/acp/AntigravityAcpSupport.ts`). The adapted code is distributed in LearnHarness under AGPL-3.0-only; the original is under the following license.
 
 ```text
 MIT License

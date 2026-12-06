@@ -92,6 +92,17 @@ test("in the desktop app the sign-in link is opened by the main process, not by 
 	assert.equal(click.defaultPrevented, true);
 });
 
+test("a signed-in learner sees whether the model list is the account's or the built-in one", async () => {
+	fixture({ phase: "idle", signedIn: true, accountModelCount: 3 });
+	await mount();
+	assert.match(byTestId("antigravity-models")!.textContent ?? "", /3 models from your Antigravity account/);
+	await act(async () => root!.unmount());
+	host!.remove();
+	fixture({ phase: "idle", signedIn: true });
+	await mount();
+	assert.match(byTestId("antigravity-models")!.textContent ?? "", /built-in list/);
+});
+
 test("a signed-in learner can sign out and turn off background use", async () => {
 	const f = fixture({ phase: "idle", signedIn: true });
 	await mount();

@@ -1,6 +1,7 @@
 import { closeAllLiveAcpSessions } from "../agent/antigravity/acp-agent.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
 import { createAntigravitySignIn, type SignInStatus } from "../agent/antigravity/sign-in.ts";
+import { discoverAntigravityModels } from "../agent/antigravity/session-models.ts";
 import { externalCliEnv } from "../core/auth-env.ts";
 import { initAuthEnv } from "./keys.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
@@ -29,6 +30,7 @@ export function antigravitySignIn(): AntigravitySignInService {
 	return global[SIGN_IN_KEY] ??= createAntigravitySignIn({
 		baseEnv: () => { initAuthEnv(); return externalCliEnv(); },
 		closeLiveSessions: closeAllLiveAcpSessions,
+		discoverModels: () => { initAuthEnv(); return discoverAntigravityModels({ baseEnv: externalCliEnv() }); },
 	});
 }
 

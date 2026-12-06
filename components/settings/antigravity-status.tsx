@@ -25,7 +25,13 @@ function readSignIn(value: unknown): AntigravitySignInState | null {
 	if (!v || typeof v !== "object" || !PHASES.has(v.phase as string) || typeof v.signedIn !== "boolean") return null;
 	if (v.browserAction !== undefined && (typeof v.browserAction !== "string" || !BROWSER_ACTION.test(v.browserAction))) return null;
 	if (v.error !== undefined && typeof v.error !== "string") return null;
-	return { phase: v.phase!, signedIn: v.signedIn, ...(v.browserAction ? { browserAction: v.browserAction } : {}), ...(v.error ? { error: v.error } : {}) };
+	if (v.accountModelCount !== undefined && (!Number.isSafeInteger(v.accountModelCount) || v.accountModelCount < 0)) return null;
+	return {
+		phase: v.phase!, signedIn: v.signedIn,
+		...(v.browserAction ? { browserAction: v.browserAction } : {}),
+		...(v.error ? { error: v.error } : {}),
+		...(v.accountModelCount ? { accountModelCount: v.accountModelCount } : {}),
+	};
 }
 
 
@@ -211,6 +217,11 @@ export function AntigravityInstallationStatus({ pollMs = 1500 }: { pollMs?: numb
 					<span className="text-xs text-foreground" data-testid="antigravity-signed-in">Signed in with Google on LearnHarness&apos;s own Antigravity profile.</span>
 					<Button type="button" size="xs" variant="ghost" disabled={acting} onClick={() => void send({ op: "sign-out" })} data-testid="antigravity-sign-out">Sign out</Button>
 				</div>}
+				{signIn.phase === "idle" && signIn.signedIn && <p className="text-xs text-muted-foreground" data-testid="antigravity-models">
+					{signIn.accountModelCount
+						? `${signIn.accountModelCount} models from your Antigravity account.`
+						: "Showing LearnHarness's built-in list of Antigravity models until Antigravity reports yours."}
+				</p>}
 				{signIn.phase === "idle" && !signIn.signedIn && <Button type="button" size="xs" variant="outline" disabled={acting || !installed} onClick={() => void send({ op: "start" })} data-testid="antigravity-sign-in">Sign in with Google</Button>}
 				{signIn.phase === "starting" && <p role="status" className="text-xs text-muted-foreground">Starting Antigravity… This can take up to a minute on Windows.</p>}
 				{signIn.phase === "waiting-for-code" && signIn.browserAction && <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); submitCode(); }}>
@@ -224,7 +235,7 @@ export function AntigravityInstallationStatus({ pollMs = 1500 }: { pollMs?: numb
 						<Button type="button" size="xs" variant="outline" disabled={acting} onClick={submitCode} data-testid="antigravity-sign-in-submit">Finish sign-in</Button>
 					</div>
 				</form>}
-				{signIn.phase === "finishing" && <p role="status" className="text-xs text-muted-foreground">Finishing sign-in…</p>}
+				{signIn.phase === "finishing" && <p role="status" className="text-xs text-muted-foreground">Finishing sign-in and reading your Antigravity models…</p>}
 				{inFlight && <Button type="button" size="xs" variant="ghost" disabled={acting} onClick={() => void send({ op: "cancel" })} data-testid="antigravity-sign-in-cancel">Cancel</Button>}
 				{signIn.error && <p role="alert" className="text-xs text-error">{signIn.error}</p>}
 			</div>}

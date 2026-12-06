@@ -21,6 +21,7 @@ import { ACP_AUTH_LINK_PREFIX, ANTIGRAVITY_BROWSER_MARKER } from "./constants.ts
 import { getAntigravityBinary } from "./binary.ts";
 import { killProcessTree } from "./process-tree.ts";
 import { antigravityLaunch, antigravityProfileDirectory, antigravitySignedIn, prepareAntigravityProfile } from "./profile.ts";
+import { discoveredModelCount, forgetDiscoveredModels } from "./session-models.ts";
 
 /** Where `agy acp --login` sends Google; the page shows a code to paste back. */
 const CODE_REDIRECT_URI = "https://antigravity.google/oauth-callback";
@@ -71,6 +72,8 @@ export interface SignInDependencies {
 	spawnAgy?: SpawnAgy;
 	/** Ends running agy sessions so none keeps using the profile after sign-out. */
 	closeLiveSessions?: () => Promise<void>;
+	/** Reads the account's models after sign-in (see session-models.ts). Absent: the built-in list stays. */
+	discoverModels?: () => Promise<unknown>;
 }
 
 export function createAntigravitySignIn(deps: SignInDependencies) {
@@ -83,15 +86,19 @@ export function createAntigravitySignIn(deps: SignInDependencies) {
 	let error: string | undefined;
 	let child: ChildProcessWithoutNullStreams | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	// Bumped by every finish, so a model read that outlives its sign-in reports nothing.
+	let attempt = 0;
 
 	const status = (): SignInStatus => ({
 		phase,
 		...(phase === "waiting-for-code" && pending && browserId ? { browserAction: `/api/antigravity/browser?id=${browserId}` } : {}),
 		...(error ? { error } : {}),
 		signedIn: antigravitySignedIn(profileDirectory),
+		accountModelCount: discoveredModelCount(profileDirectory),
 	});
 
 	const finish = (failure?: string) => {
+		attempt++;
 		if (timer) clearTimeout(timer);
 		timer = undefined;
 		if (child) killProcessTree(child);
@@ -100,6 +107,19 @@ export function createAntigravitySignIn(deps: SignInDependencies) {
 		browserId = undefined;
 		phase = "idle";
 		error = failure;
+	};
+
+	/** Read the account's models before reporting the sign-in done; the built-in list stays if that fails. */
+	const readModels = () => {
+		const discover = deps.discoverModels;
+		if (!discover) { finish(); return; }
+		const current = attempt;
+		child = undefined;
+		phase = "finishing";
+		discover().then(
+			() => { if (attempt === current) finish(); },
+			() => { if (attempt === current) finish(MODELS_UNREAD); },
+		);
 	};
 
 	const offerLink = (line: string) => {
@@ -163,7 +183,7 @@ export function createAntigravitySignIn(deps: SignInDependencies) {
 			started.on("exit", (code) => {
 				removeCwd();
 				if (child !== started) return;
-				if (code === 0 && antigravitySignedIn(profileDirectory)) finish();
+				if (code === 0 && antigravitySignedIn(profileDirectory)) readModels();
 				else finish(phase === "starting"
 					? "Antigravity stopped before showing a Google sign-in link. Check that agy is up to date, then try again."
 					: "Antigravity could not finish Google sign-in. Start sign-in again.");
@@ -193,11 +213,14 @@ export function createAntigravitySignIn(deps: SignInDependencies) {
 			if (phase !== "idle") finish();
 			await deps.closeLiveSessions?.();
 			await rm(profileDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+			forgetDiscoveredModels(profileDirectory);
 			error = undefined;
 			return status();
 		},
 	};
 }
+
+const MODELS_UNREAD = "Signed in, but Antigravity's model list could not be read, so the built-in list is shown. It updates after your first Antigravity session.";
 
 function safeJsonString(text: string): string | undefined {
 	try {
