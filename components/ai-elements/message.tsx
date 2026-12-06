@@ -38,6 +38,7 @@ import {
 import { mdComponents } from "@/components/md-blocks";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
 import { rehypeGluePunctuation } from "@/components/md-nobreak";
+import { gapBlanksHandler } from "@/components/md-gap-blanks";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: LhViewMessage["role"];
@@ -362,7 +363,9 @@ export const streamdownPlugins = {
 // partial tag and deletes the remaining source before math can tokenize.
 // Preserve that text (unfinished prose HTML may show literally); Streamdown's
 // separate sanitization/hardening and all other Markdown repairs stay enabled.
-export const streamdownRemend = { htmlTags: false };
+// A gap written as underscores ("茶 ___ 水") is escaped first, so the repair
+// does not close it as emphasis (components/md-gap-blanks.ts).
+export const streamdownRemend = { htmlTags: false, handlers: [gapBlanksHandler] };
 
 // Model output must not load remote images: a rendered
 // ![x](https://host/?d=...) sends data out with no click. Streamdown's

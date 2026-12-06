@@ -444,3 +444,67 @@ describe("over-escaped command heal — doubled backslashes in tool args (owner 
 	});
 });
 
+
+// ─── a gap written as underscores ─────
+//
+// Remend, Streamdown's repair for markdown cut off mid-stream, reads a gap such
+// as `茶 ___ 水` as an unclosed `__` and appends `__` to the text, which then
+// showed as a stray "__" at the end of a finished drill statement.
+describe("render — a gap written as underscores", () => {
+	const live = (md: string) => renderToStaticMarkup(<MessageResponse>{md}</MessageResponse>);
+	it("adds no closing underscores after a gap", () => {
+		const html = live("Complete: 茶 ___ 水？\n\nWrite the whole question.");
+		assert.ok(html.includes("___"), "the gap is shown");
+		assert.ok(!html.includes("question.__"), "nothing is appended after the last sentence");
+		assert.ok(!live("Fill the gap: ___.").includes(".__"));
+	});
+	it("still closes bold cut off mid-stream, and leaves underscores in code alone", () => {
+		assert.ok(live("plain **bold").includes("<strong"), "the repair still runs");
+		assert.ok(live("a `x ___ y` b").includes("x ___ y"), "inline code is untouched");
+		assert.ok(live("snake___case").includes("snake___case"), "underscores inside a word are untouched");
+	});
+	it("leaves a thematic break of underscores as a rule, with nothing appended after it", () => {
+		for (const md of ["a\n\n___\n\nb", "a\n\n _ _ _ \n\nb", "a\n\n_ _ _\n\nb", "a\n\n   _____\n\nb"]) {
+			const html = live(md);
+			assert.ok(html.includes("<hr"), JSON.stringify(md));
+			assert.ok(html.includes("<p>b</p>"), `${JSON.stringify(md)}: ${html}`);
+		}
+	});
+	it("takes four leading spaces as indented code, never as a rule line", () => {
+		const html = live("a\n\n    ___\n\nb");
+		assert.ok(!html.includes("<hr"), html);
+		assert.ok(html.includes("___") && !html.includes("\\_"), html);
+	});
+	const noEscape = (md: string, kept: string) => {
+		const html = live(md);
+		assert.ok(html.includes(kept), `${JSON.stringify(md)}: ${html}`);
+		assert.ok(!html.includes("\\_"), `${JSON.stringify(md)}: no escape shows: ${html}`);
+		return html;
+	};
+	it("adds nothing after a gap that follows a fenced block with no blank line after it", () => {
+		const html = noEscape("```\nlet a = `b\n```\nFill: 茶 ___ 水。\n\nNext.", "茶 ___ 水");
+		assert.ok(!html.includes("Next.__"), html);
+	});
+	it("keeps ___ inside a double-backtick code span, an indented code block, a tilde fence and a fence still streaming", () => {
+		noEscape("a ``x ___ y`` b", "x ___ y");
+		noEscape("intro\n\n    x ___ y\n", "x ___ y");
+		noEscape("intro\n\n\tx ___ y\n", "x ___ y");
+		noEscape("~~~\nx ___ y\n~~~\n", "x ___ y");
+		noEscape("```\nx ___ y", "x ___ y");
+		noEscape("````\nx ___ y\n```\nstill ___ code\n````\n", "still ___ code");
+	});
+	it("escapes a gap after a closed code span and in a line indented inside a paragraph", () => {
+		assert.ok(!live("a `code` then 茶 ___ 水.\n\nNext.").includes("Next.__"));
+		assert.ok(!live("a ``x`` b `y` c ___ d.\n\nNext.").includes("Next.__"));
+		assert.ok(!live("first line\n    茶 ___ 水.\n\nNext.").includes("Next.__"), "a paragraph's continuation line is no code block");
+	});
+	it("keeps emphasis around a word: ___x___ is still bold italic", () => {
+		const html = live("say ___x___ now");
+		assert.ok(html.includes("<em>") && html.includes("<strong"), html);
+	});
+	it("keeps ___ inside a code span that runs across lines", () => {
+		const html = live("a `x\n___ y` b");
+		assert.ok(html.includes("___ y"), html);
+		assert.ok(!html.includes("\\_"), "no escape shows in the code span");
+	});
+});
