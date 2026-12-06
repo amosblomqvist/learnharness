@@ -127,3 +127,51 @@ test("recovery converges after one pass, including multiple debris characters", 
 		assert.equal(repairMathForDisplay(once), once);
 	}
 });
+test("over-escaped control spaces before units recover while genuine row breaks stay intact", () => {
+	const unitQuestion = math`某材料电导率 $\\sigma = 10^{6}\\ \\text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\\ \\text{m}$、横截面积 $A = 10^{-6}\\ \\text{m}^2$（$1\\ \\text{mm}^2$）的导线，电阻 $R$ 是多少？`;
+	const expectedQuestion = math`某材料电导率 $\sigma = 10^{6}\ \text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\ \text{m}$、横截面积 $A = 10^{-6}\ \text{m}^2$（$1\ \text{mm}^2$）的导线，电阻 $R$ 是多少？`;
+	assert.equal(repairMathForDisplay(unitQuestion), expectedQuestion);
+	assert.equal(repairMathForDisplay(expectedQuestion), expectedQuestion);
+
+	for (const [source, expected] of [
+		[math`$R = 2\\times10^{12}\\ \\Omega$`, math`$R = 2\times10^{12}\ \Omega$`],
+		[math`$\\lambda = 1.55\\ \\mu\\text{m}$`, math`$\lambda = 1.55\ \mu\text{m}$`],
+		["$$\n" + math`p = \\frac{10^{20}}{10^{16}} = 10^{4}\\ \\text{cm}^{-3}` + "\n$$", "$$\n" + math`p = \frac{10^{20}}{10^{16}} = 10^{4}\ \text{cm}^{-3}` + "\n$$"],
+		[math`$l = 2\\\\ \\\\text{m}$`, math`$l = 2\ \text{m}$`],
+		[math`$\\begin{aligned} l &= 2\\ \\text{m} \\\\ A &= 10^{-6}\\ \\text{m}^2 \\end{aligned}$`, math`$\begin{aligned} l &= 2\ \text{m} \\ A &= 10^{-6}\ \text{m}^2 \end{aligned}$`],
+		[math`$\\sigma = 10^{6}\\ S/m$`, math`$\sigma = 10^{6}\ S/m$`],
+	] as const) {
+		const repaired = repairMathForDisplay(source);
+		assert.equal(repaired, expected);
+		assert.equal(repairMathForDisplay(repaired), repaired);
+	}
+
+	assert.equal(repairMathForDisplay(math`$a \\ \text{where } b$`), math`$a \\ \text{where } b$`);
+	assert.equal(repairMathForDisplay(math`$a \\ 2$`), math`$a \\ 2$`);
+	assert.equal(
+		repairMathForDisplay("$$\n" + math`\\begin{pmatrix}1 & 2 \\ 3 & 4\\end{pmatrix}` + "\n$$"),
+		"$$\n" + math`\begin{pmatrix}1 & 2 \\ 3 & 4\end{pmatrix}` + "\n$$",
+	);
+});
+
+test("control-space recovery requires unit-like evidence and keeps genuine rows and comments", () => {
+	for (const [source, expected] of [
+		[math`$a \\ \\frac{b}{c}$`, math`$a \\ \frac{b}{c}$`],
+		[math`$2\\ \\alpha$`, math`$2\\ \alpha$`],
+		[math`$2\\ \\;$`, math`$2\\ \;$`],
+		[math`$\\sigma = 2\\ x=3$`, math`$\sigma = 2\\ x=3$`],
+		[math`$\\sigma = 2\\\\ m$`, math`$\sigma = 2\\\\ m$`],
+		[math`$\\begin{aligned} x &= 1\\\\ \\text{m} &= 2\\end{aligned}$`, math`$\begin{aligned} x &= 1\\ \text{m} &= 2\end{aligned}$`],
+	] as const) {
+		assert.equal(repairMathForDisplay(source), expected);
+		assert.equal(repairMathForDisplay(expected), expected);
+	}
+	for (const source of [
+		math`$2\\ m$`,
+		math`$2\\ \text{m}$`,
+		math`$\begin{aligned} x &= 1\\ \text{m} &= 2\end{aligned}$`,
+		math`$\substack{1\\ \text{m}}$`,
+		"$$\nx % " + math`2\\ \\text{m}` + "\ny\n$$",
+		"`" + math`$2\\ \\text{m}$` + "`",
+	]) assert.equal(repairMathForDisplay(source), source);
+});

@@ -8,7 +8,7 @@ import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
 import {
 	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
-	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readPathInput, readPathSelection, renderPathInput,
+	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readNativePathInputChips, readPathInput, readPathSelection, renderPathInput,
 	replacePathSelection, restorePathSelection,
 	type ChipHost, type PathEditSnapshot, type TextSelection,
 } from "./path-input-dom";
@@ -79,6 +79,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		let pendingPaste: string[] = [];
 		let pendingCitations: InsertCitationDetail[] = [];
 		let mounted = true;
+		let currentChips: ChipHost[] = [];
 		const history = new PathInputHistory();
 
 		function remember() {
@@ -90,17 +91,32 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			return { value: current, selection: { ...saved } };
 		}
 		function paint(selection: TextSelection, restore: boolean) {
-			setChips(renderPathInput(root, current));
+			currentChips = renderPathInput(root, current);
+			setChips(currentChips);
 			saved = clampPathSelection(current, selection);
 			if (restore) restorePathSelection(root, saved);
 		}
-		function change(next: PathEditSnapshot, record = true, before = snapshot(), notify = true) {
+		function change(next: PathEditSnapshot, {
+			record = true, before = snapshot(), notify = true, native = false,
+		}: { record?: boolean; before?: PathEditSnapshot; notify?: boolean; native?: boolean } = {}) {
+			const rawValue = next.value;
 			next = normalizePathEdit(next, callbacks.current.singleLine);
-			if (next.value === current) { paint(next.selection, document.activeElement === root); return; }
-			if (record) history.push(before);
+			const changed = next.value !== current;
+			if (changed && record) history.push(before);
 			current = next.value;
-			paint(next.selection, document.activeElement === root);
-			if (notify) callbacks.current.onValueChange(current);
+			const nativeChips = native && current === rawValue ? readNativePathInputChips(root, current, currentChips) : null;
+			if (nativeChips) {
+				if (nativeChips !== currentChips) {
+					currentChips = nativeChips;
+					setChips(currentChips);
+				}
+				saved = next.selection;
+				const empty = current.length === 0 ? "true" : "false";
+				if (root.dataset.empty !== empty) root.dataset.empty = empty;
+			} else {
+				paint(next.selection, document.activeElement === root);
+			}
+			if (changed && notify) callbacks.current.onValueChange(current);
 		}
 		function replace(text: string) {
 			remember();
@@ -109,7 +125,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		function travel(direction: "undo" | "redo") {
 			remember();
 			const next = history[direction](snapshot());
-			if (next) change(next, false);
+			if (next) change(next, { record: false });
 		}
 		function stage(paths: string[]) {
 			if (composing.current) { pendingPaths.push(...paths); return; }
@@ -198,10 +214,10 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				return;
 			}
 			const nextValue = readPathInput(root);
-			const selection = readPathSelection(root) ?? saved;
+			const selection = readPathSelection(root);
 			const previous = beforeEdit ?? snapshot();
 			beforeEdit = null;
-			change({ value: nextValue, selection }, true, previous);
+			change({ value: nextValue, selection: selection ?? saved }, { before: previous, native: selection !== null });
 		}
 		function keyDown(event: KeyboardEvent) {
 			if (composing.current || event.isComposing || event.keyCode === 229) return;
@@ -275,7 +291,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				beforeEdit = null;
 				composing.current = false;
 				if (reset) history.reset();
-				change({ value: nextValue, selection }, !reset, previous, notify);
+				change({ value: nextValue, selection }, { record: !reset, before: previous, notify });
 				if (pendingPaste.length) { const text = pendingPaste.join(""); pendingPaste = []; replace(text); }
 				if (pendingPaths.length) { const paths = pendingPaths; pendingPaths = []; stage(paths); }
 				if (pendingCitations.length) { const citations = pendingCitations; pendingCitations = []; citations.forEach(cite); }

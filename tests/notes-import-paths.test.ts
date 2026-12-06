@@ -10,16 +10,18 @@ process.env.LH_DATA_DIR = root; process.env.LH_AUTH_FILE = path.join(root, "auth
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const { POST } = await import("../app/api/graph/import/route.ts");
 const { extraction, stores } = await import("../src/server/index.ts");
-const { createExtractionPipeline, NotesImportError } = await import("../src/agent/subagents/extraction.ts");
+const { createExtractionPipeline, NotesImportError, extractionStatuses } = await import("../src/agent/subagents/extraction.ts");
+const { DELETE: deleteSources } = await import("../app/api/graph/sources/route.ts");
+const { POST: abortActivity } = await import("../app/api/activity/abort/route.ts");
 const { providerKeyMissing } = await import("../src/core/settings.ts");
 const original = extraction.importNotes;
 after(() => { extraction.importNotes = original; });
 function sourceId(filePath: string) {
 	return `src_${createHash("sha256").update(filePath).digest("hex").slice(0, 12)}`;
 }
-function request(names: string[], paths?: unknown[]) {
+function request(names: string[], paths?: unknown[], text = "notes") {
 	const form = new FormData();
-	for (const name of names) form.append("files", new File(["notes"], name));
+	for (const name of names) form.append("files", new File([text], name));
 	for (const p of paths ?? []) form.append("paths", typeof p === "string" ? p : new Blob(["not a path"]));
 	return new Request("http://localhost/api/graph/import", { method: "POST", body: form });
 }
@@ -137,6 +139,96 @@ for (const viaRoute of [true, false]) it(`busy import is write-free while a ${vi
 		release();
 		await first;
 	}
+});
+
+for (const outcome of ["aborted", "aborted-rejected", "refused", "failed", "completed"] as const) it(`async catalog preparation: ${outcome}, with one source claim and no pre-admission writes`, async () => {
+	const filePath = `Preflight/${outcome}/notes.md`;
+	const id = sourceId(filePath);
+	const cancel = outcome === "aborted" || outcome === "aborted-rejected";
+	if (cancel) {
+		// A re-import of an existing source must also be visible to deletion guards.
+		stores.graphStore.upsertSource({ id, filePath, importedAt: "2026-10-30T00:00:00Z" });
+	}
+	const beforeSources = stores.graphStore.readSources();
+	const beforeOrg = stores.sourceOrganizationStore.read();
+	const beforeCoverage = stores.graphStore.readCoverage();
+	let release!: () => void;
+	let reject!: (error: Error) => void;
+	const gate = new Promise<void>((resolve, fail) => { release = resolve; reject = fail; });
+	let entered!: () => void;
+	const started = new Promise<void>(resolve => { entered = resolve; });
+	let prepares = 0, resolves = 0, calls = 0;
+	let configured = outcome !== "refused";
+	let firstStageRun: ReturnType<typeof extractionStatuses>[number] | undefined;
+	const stages = fauxStages(() => {
+		calls++;
+		firstStageRun ??= extractionStatuses().find(run => run.chatId === id);
+	});
+	const pipeline = createExtractionPipeline({ chatStore: stores.chatStore, graphStore: stores.graphStore,
+		getChunkTokens: () => 2,
+		prepareStages: () => { if (++prepares === 1) { entered(); return gate; } return Promise.resolve(); },
+		stageProvider: () => configured ? "synthetic-notes-provider" : undefined,
+		engineFor: role => { resolves++; return stages(role); },
+	});
+	extraction.importNotes = pipeline.importNotes;
+	const text = "first chunk\nsecond chunk";
+	const first = POST(request(["notes.md"], [filePath], text)).then(async response => (await response.json()).results[0]);
+	let queued: ReturnType<typeof extractionStatuses>[number] | undefined;
+	try {
+		await Promise.race([started, first.then(() => { throw new Error("Import settled before entering preparation"); })]);
+		queued = extractionStatuses().find(run => run.chatId === id);
+		assert.ok(queued);
+		assert.equal(queued.phase, "queued");
+		assert.equal(queued.kind, "notes");
+		assert.equal(queued.label, filePath);
+		assert.equal(resolves, 0, "readiness waits for preparation");
+		assert.equal(calls, 0);
+		assert.deepEqual(stores.graphStore.readSources(), beforeSources);
+		assert.deepEqual(stores.sourceOrganizationStore.read(), beforeOrg);
+		const duplicate = await POST(request(["notes.md"], [filePath]));
+		assert.equal((await duplicate.json()).results[0].outcome, "busy");
+		assert.equal(prepares, 1, "the duplicate cannot enter its own preparation");
+		if (cancel) {
+			const deletion = await deleteSources(new Request("http://localhost/api/graph/sources", { method: "DELETE",
+				body: JSON.stringify({ sourceIds: [id], folderIds: [], deleteSessions: false }) }));
+			assert.equal(deletion.status, 409);
+			assert.equal((await deletion.json()).code, "extraction_running");
+			const abort = await abortActivity(new Request("http://localhost/api/activity/abort", { method: "POST",
+				body: JSON.stringify({ kind: "extraction", id }) }));
+			assert.equal(abort.status, 200);
+			assert.equal(queued.controller.signal.aborted, true);
+			assert.ok(extractionStatuses().some(run => run.chatId === id), "claim remains visible until preparation settles");
+		}
+		assert.deepEqual(stores.graphStore.readSources(), beforeSources);
+		assert.deepEqual(stores.sourceOrganizationStore.read(), beforeOrg);
+	} finally {
+		if (outcome === "failed" || outcome === "aborted-rejected") reject(new Error("synthetic private catalog detail"));
+		else release();
+		await first;
+	}
+	const result = await first;
+	assert.equal(extractionStatuses().some(run => run.chatId === id), false);
+	if (outcome === "completed") {
+		assert.equal(result.outcome, "completed");
+		assert.equal(firstStageRun?.startedAt, queued?.startedAt);
+		assert.equal(firstStageRun?.controller, queued?.controller);
+		assert.deepEqual(firstStageRun?.part, { i: 1, n: 2 });
+		assert.equal(stores.graphStore.readSources().find(source => source.id === id)?.extractions?.length, 2, "only actual chunks have usage records");
+		assert.ok(stores.sourceOrganizationStore.read().placements[id]);
+		return;
+	}
+	assert.equal(result.outcome, cancel ? "aborted" : "failed");
+	if (outcome === "refused") assert.equal(result.code, "models_not_configured");
+	else assert.deepEqual(result.stats, { nodes: 0, chains: 0 });
+	assert.doesNotMatch(result.error, /synthetic private catalog detail/);
+	assert.equal(resolves, 0);
+	assert.equal(calls, 0);
+	assert.deepEqual(stores.graphStore.readSources(), beforeSources);
+	assert.deepEqual(stores.sourceOrganizationStore.read(), beforeOrg);
+	assert.deepEqual(stores.graphStore.readCoverage(), beforeCoverage);
+	configured = true;
+	const retry = await POST(request(["notes.md"], [filePath]));
+	assert.equal((await retry.json()).results[0].outcome, "completed", "claim and preparation row were released");
 });
 
 it("organization failure returns per-file failures before source writes or model calls, and allows retry", async () => {
