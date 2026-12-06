@@ -108,10 +108,10 @@ test("a successful pose stops a mixed batch despite a failed sibling; ordinary r
 	persistTurn(store as any, "fixture", 1, canonical, false);
 	assert(record.messages.some(message => message.role === "toolResult" && message.toolCallId === "bad"));
 	assert(pendingPluginQuestionOf(record.messages));
-	const failed = projectView(canonical).flatMap(message => message.parts).find(part => part.pluginQuestion?.status === "attempt")!;
-	assert(failed, "failed native authoring remains classified before generic tool rendering");
-	assert.equal(failed.errorText, undefined);
-	assert.equal(failed.input, undefined, "the view never provides authored private payload to the generic raw trace");
+	// The failed attempt is retried by the posed call of the same tool in the same turn, so the view hides it.
+	const parts = projectView(canonical).flatMap(message => message.parts);
+	assert.equal(parts.some(part => part.toolCallId === "bad"), false, "neither a plugin part nor a generic raw trace for the failed attempt");
+	assert.deepEqual(parts.filter(part => part.pluginQuestion).map(part => [part.toolCallId, part.pluginQuestion!.status]), [["call~2", "posed"]], "only the posed call, its id made unique");
 });
 
 test("native validated-call object binding distinguishes identical IDs within one message and replay remains visibility-only", async () => {

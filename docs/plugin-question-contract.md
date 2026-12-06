@@ -99,6 +99,8 @@ interrupted attempts and missing renderers. Decorate outgoing assistant snapshot
 at message start/update/end after subscription admission and ID remapping, before renderer
 selection; never mutate shared native objects. Persist unsuccessful attempt classification
 separately. Failed attempts show safe host status, not raw errors quoting private payloads.
+A failed attempt is not shown at all when a posed call of the same tool follows it in the
+same turn. The model still sees the attempt and its error.
 Fallback uses common `question`, not a payload dump. This presentation boundary is not an
 OS/browser sandbox or a promise that authored prose cannot contain an answer.
 

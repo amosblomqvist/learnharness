@@ -137,10 +137,50 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
 	return idx;
 }
 
+/** The refused plugin question calls (attempts, never posed) that a
+ *  posed call of the same tool follows in the same turn, by occurrence
+ *  ("<messageId> <contentIndex>"), and their error results. The turn ends at
+ *  a user or marker message, after an assistant message that stops without a
+ *  tool call, and after one that poses a question. An attempt in a message
+ *  still streaming is not refused yet. Presentation only: toLlmMessages keeps
+ *  both the call and its error. */
+function retriedPluginAttempts(messages: readonly LhMessage[], live?: LiveTurnState): { calls: Set<string>; results: Set<LhMessage> } {
+	const calls = new Set<string>(), results = new Set<LhMessage>();
+	const failed = new Set<string>();
+	for (const m of messages) if (m.role === "toolResult" && m.isError) failed.add(m.toolCallId);
+	// The turn's refused attempts not yet retried, by tool name.
+	let open = new Map<string, { key: string; callId: string; index: number }[]>();
+	messages.forEach((m, index) => {
+		if (m.role !== "assistant") {
+			if (m.role !== "toolResult") open = new Map();
+			return;
+		}
+		let posesQuestion = false;
+		for (const [contentIndex, block] of m.content.entries()) {
+			if (block.type !== "toolCall") continue;
+			const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
+			if (annotation.status === "attempt" && live?.streamingIds.has(m.id) !== true) {
+				open.set(block.name, [...open.get(block.name) ?? [], { key: `${m.id} ${contentIndex}`, callId: block.id, index }]);
+			} else if (annotation.status === "posed") {
+				posesQuestion = true;
+				for (const attempt of open.get(block.name) ?? []) {
+					calls.add(attempt.key);
+					const result = messages.slice(attempt.index + 1).find((r) => r.role === "toolResult" && r.isError && r.toolCallId === attempt.callId && r.toolName === block.name);
+					if (result) results.add(result);
+				}
+				open.delete(block.name);
+			} else if (annotation.status === "absent" && (QUESTION_TOOLS as readonly string[]).includes(block.name) && !failed.has(block.id)) posesQuestion = true;
+		}
+		if (posesQuestion || m.stopReason !== "toolUse") open = new Map();
+	});
+	return { calls, results };
+}
+
 /** Project the native record (+ live turn working list) into the client's
  *  view messages. Pure: the same input always projects to the same list. */
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
 	const out: LhViewMessage[] = [];
+	const retried = retriedPluginAttempts(messages, live);
 	// Output calls become text rather than tool parts, so read settled
 	// failures up front: a failed call must retain the normal error path.
 	const outputErrors = new Map<string, ToolResultMessage>();
@@ -218,6 +258,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "toolResult") {
+			if (retried.results.has(m)) continue;
 			applyResultTo(findToolPart(m as LhMessage & ToolResultMessage), m as ToolResultMessage);
 			continue;
 		}
@@ -251,6 +292,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				} else if (block.type === "toolCall") {
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 					if (annotation.status !== "absent") {
+						if (annotation.status === "attempt" && retried.calls.has(`${m.id} ${contentIndex}`)) continue;
 						// Source position, not reasoning-partitioned/grouped view index.
 						rest.push({ type: `tool-${block.name}`, toolCallId: block.id,
 							sourceMessageId: m.id, sourceContentIndex: contentIndex, pluginQuestion: annotation,
