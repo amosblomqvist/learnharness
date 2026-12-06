@@ -9,10 +9,16 @@ import { setModelCatalogOverlay } from "../agent/models.ts";
 import { AUTH_PROVIDER_KEYS } from "../core/auth-keys.ts";
 import type { ModelCatalogRefreshOutcome } from "../core/contracts/models.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { readSettings } from "../store/settings.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { readBoundedJson } from "./custom-provider-body.ts";
 
 const FILE = path.join(/* turbopackIgnore: true */ PATHS.data, "model-catalog.json");
+// Last successful pi.dev check (manual or automatic). Kept apart from the
+// snapshot so an "unchanged" refresh never rewrites catalog data.
+const CHECK_FILE = path.join(/* turbopackIgnore: true */ PATHS.data, "model-catalog-check.json");
+const AUTO_REFRESH_INTERVAL_MS = 24 * 3600 * 1000;
+const AUTO_REFRESH_TICK_MS = 3600 * 1000;
 const MAX_SHARD_BYTES = 2 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const MAX_SHARD_ROWS = 2000;
@@ -247,9 +253,50 @@ async function refresh(state: State): Promise<ModelCatalogRefreshOutcome> {
 	} finally { controller.abort(); }
 }
 
-/** Called exclusively by the manual POST. Concurrent clicks share one fetch. */
+function lastCheckedAt(): number | undefined {
+	try {
+		const saved: unknown = JSON.parse(fs.readFileSync(CHECK_FILE, "utf-8"));
+		return record(saved) && typeof saved.checkedAt === "number" && Number.isFinite(saved.checkedAt) ? saved.checkedAt : undefined;
+	} catch { return undefined; }
+}
+
+/** The manual POST and the opt-in daily check. Concurrent callers share one fetch. */
 export function refreshModelCatalog(): Promise<ModelCatalogRefreshOutcome> {
 	initializeModelCatalog();
 	const state = catalogGlobal[STATE_KEY]!;
-	return state.refreshing ??= refresh(state).finally(() => { state.refreshing = undefined; });
+	return state.refreshing ??= refresh(state).then((outcome) => {
+		// "no-providers" made no request: a key added later should still check promptly.
+		if (outcome !== "no-providers") {
+			fs.mkdirSync(PATHS.data, { recursive: true });
+			writeFileAtomicSync(CHECK_FILE, JSON.stringify({ checkedAt: Date.now() }));
+		}
+		return outcome;
+	}).finally(() => { state.refreshing = undefined; });
+}
+
+/** One opt-in check: refreshes only when agent.modelCatalog.autoRefresh is on
+ *  and no successful check happened in the last 24h. Failures wait for the
+ *  next hourly tick; the current catalog stays usable. Exported for tests. */
+export async function autoRefreshModelCatalogIfDue(now = Date.now()): Promise<ModelCatalogRefreshOutcome | "off" | "not-due"> {
+	if (readSettings()?.agent?.modelCatalog?.autoRefresh !== true) return "off";
+	const checked = lastCheckedAt();
+	if (checked !== undefined && checked <= now && now - checked < AUTO_REFRESH_INTERVAL_MS) return "not-due";
+	return refreshModelCatalog();
+}
+
+const SCHEDULER_KEY = Symbol.for("lh.remote-model-catalog.scheduler");
+const schedulerGlobal = globalThis as typeof globalThis & { [SCHEDULER_KEY]?: NodeJS.Timeout };
+
+/** Server startup: a launch check plus an hourly due-check, both no-ops
+ *  unless the user opted in. Timers never keep the process alive. */
+export function startModelCatalogAutoRefresh(): void {
+	if (schedulerGlobal[SCHEDULER_KEY]) return;
+	const tick = () => {
+		autoRefreshModelCatalogIfDue().catch((error) => {
+			console.warn("[model-catalog] automatic check failed; will retry within the hour:", error instanceof Error ? error.message : error);
+		});
+	};
+	schedulerGlobal[SCHEDULER_KEY] = setInterval(tick, AUTO_REFRESH_TICK_MS);
+	schedulerGlobal[SCHEDULER_KEY].unref();
+	setTimeout(tick, 0).unref();
 }

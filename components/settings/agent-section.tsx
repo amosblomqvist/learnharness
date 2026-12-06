@@ -94,7 +94,16 @@ const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
  *  changing — the Teacher stream settled this 2026-09-19). */
 export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
 
-function ModelCatalogRefreshRow() {
+/** Compose the opt-in daily pi.dev catalog check (#1041): its own agent
+ *  subsection. Absent = OFF. Pure — exported for tests. */
+export function composeModelCatalogAutoRefresh(agent: AgentSettings | undefined, on: boolean): AgentSettings {
+	return { ...agent, modelCatalog: { autoRefresh: on } };
+}
+
+function ModelCatalogRefreshRow({ agent, onSectionChange }: {
+	agent: AgentSettings | undefined;
+	onSectionChange: (next: AgentSettings) => boolean | Promise<boolean>;
+}) {
 	const [state, setState] = useState<keyof typeof CATALOG_REFRESH_MESSAGES>();
 	const pending = state === "pending";
 	async function refresh() {
@@ -102,16 +111,27 @@ function ModelCatalogRefreshRow() {
 		try { setState(await refreshRemoteModelCatalog()); }
 		catch { setState("failed"); }
 	}
-	return <SettingsRow label="Model catalog" testid="model-catalog-refresh-row" hint={
-		<span role="status" className={state === "failed" ? "text-destructive" : undefined}>
-			{state ? CATALOG_REFRESH_MESSAGES[state] : "Check Pi for new models"}
-		</span>
-	}>
-		<Button type="button" variant="outline" size="icon-sm" aria-label="Refresh model catalog" title="Refresh model catalog" aria-busy={pending}
-			disabled={pending} onClick={() => void refresh()}>
-			<RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} />
-		</Button>
-	</SettingsRow>;
+	// Turning the daily check on also checks now, once the setting is saved.
+	async function toggleDaily(on: boolean) {
+		if (await onSectionChange(composeModelCatalogAutoRefresh(agent, on)) && on && !pending) await refresh();
+	}
+	return <>
+		<SettingsRow label="Model catalog" testid="model-catalog-refresh-row" hint={
+			<span role="status" className={state === "failed" ? "text-destructive" : undefined}>
+				{state ? CATALOG_REFRESH_MESSAGES[state] : "Check Pi for new models"}
+			</span>
+		}>
+			<Button type="button" variant="outline" size="icon-sm" aria-label="Refresh model catalog" title="Refresh model catalog" aria-busy={pending}
+				disabled={pending} onClick={() => void refresh()}>
+				<RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} />
+			</Button>
+		</SettingsRow>
+		<SettingsRow label="Check for new models daily" testid="model-catalog-auto-refresh-row"
+			hint="When on, LearnHarness asks pi.dev for new models at launch and once a day">
+			<Toggle checked={agent?.modelCatalog?.autoRefresh === true} label="check for new models daily"
+				onChange={(on) => void toggleDaily(on)} />
+		</SettingsRow>
+	</>;
 }
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -730,7 +750,7 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})}
-				<ModelCatalogRefreshRow />
+				<ModelCatalogRefreshRow agent={agent} onSectionChange={onSectionChange} />
 				<SettingsRow
 					label="Concurrent worker requests"
 					hint="Maximum simultaneous background-worker model requests. Direct conversations are not limited."
