@@ -35,7 +35,7 @@ import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { pluginRecordExtractionEnabled, resolveChatRecord } from "./record-kinds.ts";
 import { triggerRecordExtraction } from "./record-extraction.ts";
-import { resolveChatSessionKind, sessionKindUnavailableResponse, type ChatSessionKind } from "./session-kinds.ts";
+import { resolveChatSessionKind, sessionKindUnavailableResponse, sessionShape, turnPhaseOf, type ChatSessionKind } from "./session-kinds.ts";
 import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
 import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
@@ -186,7 +186,7 @@ setFileAccessPolicy(fileAccessPolicy);
 /** The route-facing entry: parse {chatId, input} and run one turn. */
 export async function handleChatRequest(
 	req: Request,
-	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
+	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean; phase: "practice" | "teach" | "probe" }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 ): Promise<Response> {
 	let body: { chatId?: unknown; input?: unknown };
@@ -216,9 +216,12 @@ export async function handleChatRequest(
  */
 /** The session's composed system prompt size (compaction's estimate). */
 function sessionPromptTokens(kind: ChatSessionKind, switches: Record<string, boolean>): number {
-	const prompt = kind.status === "plugin"
-		? composeSessionKindInstructions("teacher", kind.definition.prompts.teacher, switches)
-		: composeInstructions(kind.id === "practice" ? "practice" : "teacher");
+	const definition = kind.status === "plugin" ? kind.definition : undefined;
+	const prompt = definition?.shape === "practice"
+		? composeSessionKindInstructions("practice", definition.prompts.practice, switches)
+		: definition?.shape === "teaching"
+			? composeSessionKindInstructions("teacher", definition.prompts.teacher, switches)
+			: composeInstructions(sessionShape(kind) === "practice" ? "practice" : "teacher");
 	return Math.ceil(prompt.length / 4);
 }
 
@@ -232,7 +235,7 @@ function agentSessionKind(kind: ChatSessionKind): AgentSessionKind {
 export async function handleChatInput(
 	chatId: string,
 	input: TurnInput,
-	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
+	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean; phase: "practice" | "teach" | "probe" }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 ): Promise<Response> {
 	// READ-ONLY SESSIONS (stage B, owner P5 2026-11-17): a plugin session kind
@@ -240,6 +243,9 @@ export async function handleChatInput(
 	// model work here, before any effect (no reconciliation write, no claim).
 	const sessionKind = await resolveChatSessionKind(stores.chatStore.getChat(chatId)?.kind);
 	if (sessionKind.status === "unavailable") return sessionKindUnavailableResponse(sessionKind);
+	// The kind's lifecycle shape (fixed at creation): practice builds the
+	// practitioner from turn 1; teaching runs prober → probe_done → teacher.
+	const shape = sessionShape(sessionKind);
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) {
@@ -252,7 +258,7 @@ export async function handleChatInput(
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input);
 		if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
-		if (input.type === "plugin-problem-submission") requirePluginProblemTarget(record, input);
+		if (input.type === "plugin-problem-submission") requirePluginProblemTarget({ ...record, shape }, input);
 		if (input.type === "plugin-question-answer") {
 			const pending = pendingPluginQuestionOf(record.messages);
 			if (!pending || pending.questionId !== input.questionId || !samePluginQuestionOccurrence(pending.occurrence, input.occurrence))
@@ -412,7 +418,7 @@ export async function handleChatInput(
 			engine: compactionEngine,
 			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
 			modelId: modelIdForCompaction,
-			kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
+			kind: turnPhaseOf(shape, record.messages),
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
 			systemPromptTokens,
@@ -428,13 +434,13 @@ export async function handleChatInput(
 							if (questionCallsOf(current.messages).length || pluginQuestionCallsOf(current.messages).some(call =>
 								(call.status === "answerable" || call.status === "unreadable") && !samePluginQuestionOccurrence(call.occurrence, pending.occurrence))) return current.messages;
 						} else {
-							requirePluginProblemTarget(current, input);
+							requirePluginProblemTarget({ ...current, shape }, input);
 							if (hasUnresolvedQuestion(current.messages)) return current.messages;
 						}
 						const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) });
 						return updates.length ? [...current.messages, ...updates] : current.messages;
 					}
-					const next = input.type === "steers" ? input.steers.filter((entry) => !steerDelivered(current.messages, entry.id)) : inputAppends(current, input);
+					const next = input.type === "steers" ? input.steers.filter((entry) => !steerDelivered(current.messages, entry.id)) : inputAppends({ ...current, shape }, input);
 					const after = [...current.messages, ...next];
 					if (hasUnresolvedQuestion(after)) return current.messages;
 					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after);
@@ -477,7 +483,7 @@ export async function handleChatInput(
 			}
 			assertPluginQuestionInputAllowed(record.messages, input);
 			if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
-			if (input.type === "plugin-problem-submission") requirePluginProblemTarget(record, input);
+			if (input.type === "plugin-problem-submission") requirePluginProblemTarget({ ...record, shape }, input);
 			if (input.type === "plugin-question-answer") {
 				const pending = pendingPluginQuestionOf(record.messages);
 				if (!pending || pending.questionId !== input.questionId || !samePluginQuestionOccurrence(pending.occurrence, input.occurrence)) return false;
@@ -529,7 +535,7 @@ export async function handleChatInput(
 			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") {
 			const questionSubmission = input.type === "plugin-question-answer" ? preparePluginQuestionSubmission({ id: chatId, messages: record.messages }, input, questionResolver!) : undefined;
-			const problemSubmission = input.type === "plugin-problem-submission" ? preparePluginProblemSubmission(record, input, problemResolver!) : undefined;
+			const problemSubmission = input.type === "plugin-problem-submission" ? preparePluginProblemSubmission({ ...record, shape }, input, problemResolver!) : undefined;
 			const submission = questionSubmission ?? problemSubmission!;
 			const work = questionSubmission?.grade ?? problemSubmission?.process;
 			if (work) {
@@ -546,11 +552,11 @@ export async function handleChatInput(
 				// changes apply to the next request, not to this accepted work.
 				if (!submissionIsCurrent(false)) return staleSubmission();
 				preparation.signal.throwIfAborted();
-				appends = submission.finish({ id: chatId, kind: record.kind, messages: record.messages }, outcome);
-			} else appends = submission.finish({ id: chatId, kind: record.kind, messages: record.messages });
+				appends = submission.finish({ id: chatId, kind: record.kind, shape, messages: record.messages }, outcome);
+			} else appends = submission.finish({ id: chatId, kind: record.kind, shape, messages: record.messages });
 		} else appends = input.type === "steers"
 			? input.steers.filter((s) => !steerDelivered(record.messages, s.id))
-			: inputAppends(record, input);
+			: inputAppends({ ...record, shape }, input);
 	} catch (err) {
 		if (err instanceof ChatInputError) {
 			return Response.json({ error: err.message }, { status: 400 });
@@ -664,6 +670,7 @@ export async function handleChatInput(
 	// Both share this whole composition (write-ahead persist, liveness,
 	// steers, usage, extraction) — only the agent differs.
 	const teaching = hasProbeDone(agentMessages);
+	const phase = turnPhaseOf(shape, agentMessages);
 	// BYOK (owner, 2026-09-22): the conversation chain was resolved by the
 	// turn gate above (chat.model override → strong slot → refused) — the
 	// engine build is pure from here; thinking levels clamp natively.
@@ -752,14 +759,14 @@ export async function handleChatInput(
 		// and native tool delta; every plugin contribution sees the exact id.
 		sessionKind: agentSessionKind(sessionKind),
 	};
-	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
-	// session builds the practitioner from turn 1 — no prober→teacher
-	// split, no plan/question/job tools; the whole registry is
-	// problem + conclude. buildAgent stays honored (the test seam is
-	// uniform across kinds).
+	// PRACTICE BRANCH (owner design, 2026-10-04): a practice-shaped
+	// session (native practice or a practice-shaped plugin kind) builds
+	// the practitioner from turn 1 — no prober→teacher split, no
+	// plan/question/job tools; the whole registry is problem + conclude.
+	// buildAgent stays honored (the test seam is uniform across kinds).
 	const constructed: TeachingAgent = buildAgent
-		? buildAgent({ ...agentOpts, teaching })
-		: record.kind === "practice"
+		? buildAgent({ ...agentOpts, teaching, phase })
+		: phase === "practice"
 			? createPracticeAgent(
 					{
 						chatId,
@@ -783,7 +790,7 @@ export async function handleChatInput(
 					},
 					agentOpts,
 				)
-			: teaching
+			: phase === "teach"
 			? createTeacherAgent(
 					{
 						chatId,
@@ -974,7 +981,7 @@ export async function handleChatInput(
 							engine: kickEngine,
 							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
 							modelId: kickModelId,
-							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
+							kind: turnPhaseOf(shape, freshRecord.messages),
 							includeReasoning: fresh.compaction.includeReasoning,
 							thresholdTokens: effectiveThresholdTokens(
 								fresh.compaction?.thresholdTokens,

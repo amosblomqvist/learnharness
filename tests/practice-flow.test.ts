@@ -31,6 +31,7 @@ import { handleChatRequest } from "../src/server/chat-handler.ts";
 import { runningTurn } from "../src/server/turn-runs.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { activeProblemOf, needsContinuation } from "../src/core/index.ts";
+import { inputAppends } from "../src/core/input-events.ts";
 import { PATHS } from "../config.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -221,5 +222,15 @@ describe("practice flow (scripted model)", () => {
 			"the pair carries the shared conclude ack text",
 		);
 		assert.ok(lastSaw(calls, "dismissed"), "the model saw the dismissed outcome");
+	});
+});
+
+describe("the between-problems Next signal follows the session's shape", () => {
+	it("is accepted in a practice-shaped plugin kind and refused in a teaching-shaped one", () => {
+		const appended = inputAppends({ messages: [], kind: "drills:drill", shape: "practice" }, { type: "next" });
+		assert.equal(appended.length, 1);
+		assert.throws(() => inputAppends({ messages: [], kind: "drills:lesson", shape: "teaching" }, { type: "next" }), /practice-session affordance/);
+		assert.throws(() => inputAppends({ messages: [], kind: "drills:drill" }, { type: "next" }), /practice-session affordance/, "no shape: the native kind mapping decides");
+		assert.equal(inputAppends({ messages: [], kind: "practice" }, { type: "next" }).length, 1, "native practice unchanged");
 	});
 });

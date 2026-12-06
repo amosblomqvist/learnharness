@@ -10,6 +10,9 @@ This describes the matching source/build. Match the target app using the downloa
 
 - A backend registers one posing tool per problem type. It is contributed to **practice
   agents only**, subject to the existing package-atomic tool-name collision admission.
+  An optional `sessionKinds` list (`"practice"` or full plugin kind ids) offers the tool
+  only in those session kinds; absent means every practice-shaped session. Problems
+  already posed stay answerable regardless.
   Plugin-registered problem types don't receive plugin fields (`registerToolFields`).
 - Native and plugin poses share the same synchronous one-active-problem gate and graph
   target validation. Failed/dangling poses do not activate a problem. An acknowledged

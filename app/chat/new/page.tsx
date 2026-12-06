@@ -33,7 +33,7 @@ export default async function NewSessionPage({
 			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
 			mode={pluginKind ?? (mode === "practice" ? "practice" : "teach")}
 			initialKind={resolved?.status === "plugin"
-				? { label: resolved.definition.label, pluginName: resolved.pluginName, available: true }
+				? { label: resolved.definition.label, pluginName: resolved.pluginName, available: true, shape: resolved.definition.shape, record: resolved.definition.record }
 				: resolved?.status === "unavailable" ? { label: null, pluginName: resolved.pluginName, available: false } : undefined}
 		/>
 	);

@@ -708,13 +708,14 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
     };
     problemSchema: Q;
     submissionSchema: S;
+    sessionKinds?: ChatKind[];
     validateProblem?: (context: PluginProblemValidationContext<Static<Q>>) => undefined | string[];
     validateSubmission?: (context: PluginProblemSubmissionValidationContext<Static<Q>, Static<S>>) => undefined | string[];
     processSubmission?: (context: PluginProblemProcessingContext<Static<Q>, Static<S>>) => JsonValue | Promise<JsonValue>;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginProblemProcessingContext](plugin-problems.md#pluginproblemprocessingcontext), [PluginProblemSubmissionValidationContext](plugin-problems.md#pluginproblemsubmissionvalidationcontext), [PluginProblemValidationContext](plugin-problems.md#pluginproblemvalidationcontext).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [JsonValue](plugin-questions.md#jsonvalue), [PluginProblemProcessingContext](plugin-problems.md#pluginproblemprocessingcontext), [PluginProblemSubmissionValidationContext](plugin-problems.md#pluginproblemsubmissionvalidationcontext), [PluginProblemValidationContext](plugin-problems.md#pluginproblemvalidationcontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -727,6 +728,7 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
 - [tool.description](#pluginproblemtypedefinition-tooldescription)
 - [problemSchema](#pluginproblemtypedefinition-problemschema)
 - [submissionSchema](#pluginproblemtypedefinition-submissionschema)
+- [sessionKinds](#pluginproblemtypedefinition-sessionkinds)
 - [validateProblem](#pluginproblemtypedefinition-validateproblem)
 - [validateSubmission](#pluginproblemtypedefinition-validatesubmission)
 - [processSubmission](#pluginproblemtypedefinition-processsubmission)
@@ -786,6 +788,15 @@ problemSchema: Q;
 
 ```ts
 submissionSchema: S;
+```
+
+### PluginProblemTypeDefinition sessionKinds
+
+Optional session-kind filter for offering the tool; absent offers it in every
+session kind. Already-posed problems stay answerable regardless.
+
+```ts
+sessionKinds?: ChatKind[];
 ```
 
 ### PluginProblemTypeDefinition validateProblem

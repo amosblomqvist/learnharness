@@ -27,6 +27,7 @@
 - [PluginManifest](#pluginmanifest)
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
+- [PluginPracticeSessionKindDefinition](#pluginpracticesessionkinddefinition)
 - [PluginPromptPart](#pluginpromptpart)
 - [PluginRecordBatch](#pluginrecordbatch)
 - [PluginRecordKindDefinition](#pluginrecordkinddefinition)
@@ -36,10 +37,13 @@
 - [PluginSelectionAction](#pluginselectionaction)
 - [PluginSelectionSource](#pluginselectionsource)
 - [PluginSessionKindDefinition](#pluginsessionkinddefinition)
+- [PluginSessionKindDefinitionBase](#pluginsessionkinddefinitionbase) — supporting declaration
 - [PluginSessionKindPrompt](#pluginsessionkindprompt)
 - [PluginSessionKindSummary](#pluginsessionkindsummary)
 - [PluginSessionKindToolDelta](#pluginsessionkindtooldelta)
+- [PluginSessionShape](#pluginsessionshape)
 - [PluginSettingsRegistration](#pluginsettingsregistration)
+- [PluginTeachingSessionKindDefinition](#pluginteachingsessionkinddefinition)
 - [PluginToolContext](#plugintoolcontext)
 - [PluginToolField](#plugintoolfield)
 - [PluginToolFieldContext](#plugintoolfieldcontext)
@@ -528,7 +532,7 @@ handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): (
 
 ### PluginBackendContext registerSessionKind
 
-Register a teaching-shaped session kind. Invalid or duplicate definitions throw.
+Register a teaching- or practice-shaped session kind. Invalid or duplicate definitions throw.
 Unregister makes its saved sessions read-only until it is registered again.
 
 ```ts
@@ -2001,6 +2005,70 @@ viewId: string;
 pathname: string;
 ```
 
+## PluginPracticeSessionKindDefinition
+
+Public SDK type, exported as `PluginPracticeSessionKindDefinition`. Import with `import type`; the SDK has no runtime exports.
+
+A practice-shaped session kind: one practice phase. `conclude` is always kept.
+
+```ts
+export interface PluginPracticeSessionKindDefinition extends PluginSessionKindDefinitionBase {
+    shape: "practice";
+    prompts: {
+        practice: PluginSessionKindPrompt;
+    };
+    tools?: {
+        practice?: PluginSessionKindToolDelta;
+    };
+}
+```
+
+**Related types:** [PluginSessionKindDefinitionBase](plugins.md#pluginsessionkinddefinitionbase), [PluginSessionKindPrompt](plugins.md#pluginsessionkindprompt), [PluginSessionKindToolDelta](plugins.md#pluginsessionkindtooldelta).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [shape](#pluginpracticesessionkinddefinition-shape)
+- [prompts](#pluginpracticesessionkinddefinition-prompts)
+- [prompts.practice](#pluginpracticesessionkinddefinition-promptspractice)
+- [tools](#pluginpracticesessionkinddefinition-tools)
+- [tools.practice](#pluginpracticesessionkinddefinition-toolspractice)
+
+### PluginPracticeSessionKindDefinition shape
+
+```ts
+shape: "practice";
+```
+
+### PluginPracticeSessionKindDefinition prompts
+
+This kind's job and method for the practice phase.
+
+```ts
+prompts: {
+    practice: PluginSessionKindPrompt;
+};
+```
+
+### PluginPracticeSessionKindDefinition prompts.practice
+
+```ts
+practice: PluginSessionKindPrompt;
+```
+
+### PluginPracticeSessionKindDefinition tools
+
+```ts
+tools?: {
+    practice?: PluginSessionKindToolDelta;
+};
+```
+
+### PluginPracticeSessionKindDefinition tools.practice
+
+```ts
+practice?: PluginSessionKindToolDelta;
+```
+
 ## PluginPromptPart
 
 Public SDK type, exported as `PluginPromptPart`. Import with `import type`; the SDK has no runtime exports.
@@ -2470,42 +2538,35 @@ messageId: string;
 
 Public SDK type, exported as `PluginSessionKindDefinition`. Import with `import type`; the SDK has no runtime exports.
 
-A teaching-shaped session kind (prober → probe_done → teacher). Other
-plugins' matching instruction contributions still apply additively.
+Other plugins' matching instruction contributions still apply additively.
 
 ```ts
-export interface PluginSessionKindDefinition {
+export type PluginSessionKindDefinition = PluginTeachingSessionKindDefinition | PluginPracticeSessionKindDefinition;
+```
+
+**Related types:** [PluginPracticeSessionKindDefinition](plugins.md#pluginpracticesessionkinddefinition), [PluginTeachingSessionKindDefinition](plugins.md#pluginteachingsessionkinddefinition).
+
+## PluginSessionKindDefinitionBase
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+interface PluginSessionKindDefinitionBase {
     id: string;
     label: string;
     record: string;
-    prompts: {
-        prober: PluginSessionKindPrompt;
-        teacher: PluginSessionKindPrompt;
-    };
-    tools?: {
-        prober?: PluginSessionKindToolDelta;
-        teacher?: PluginSessionKindToolDelta;
-    };
     icon?: string;
 }
 ```
 
-**Related types:** [PluginSessionKindPrompt](plugins.md#pluginsessionkindprompt), [PluginSessionKindToolDelta](plugins.md#pluginsessionkindtooldelta).
-
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [id](#pluginsessionkinddefinition-id)
-- [label](#pluginsessionkinddefinition-label)
-- [record](#pluginsessionkinddefinition-record)
-- [prompts](#pluginsessionkinddefinition-prompts)
-- [prompts.prober](#pluginsessionkinddefinition-promptsprober)
-- [prompts.teacher](#pluginsessionkinddefinition-promptsteacher)
-- [tools](#pluginsessionkinddefinition-tools)
-- [tools.prober](#pluginsessionkinddefinition-toolsprober)
-- [tools.teacher](#pluginsessionkinddefinition-toolsteacher)
-- [icon](#pluginsessionkinddefinition-icon)
+- [id](#pluginsessionkinddefinitionbase-id)
+- [label](#pluginsessionkinddefinitionbase-label)
+- [record](#pluginsessionkinddefinitionbase-record)
+- [icon](#pluginsessionkinddefinitionbase-icon)
 
-### PluginSessionKindDefinition id
+### PluginSessionKindDefinitionBase id
 
 Local id (lowercase words joined by hyphens); the full id is "<pluginId>:<id>".
 
@@ -2513,13 +2574,13 @@ Local id (lowercase words joined by hyphens); the full id is "<pluginId>:<id>".
 id: string;
 ```
 
-### PluginSessionKindDefinition label
+### PluginSessionKindDefinitionBase label
 
 ```ts
 label: string;
 ```
 
-### PluginSessionKindDefinition record
+### PluginSessionKindDefinitionBase record
 
 The record this kind extracts into: "graph" or any plugin's full record kind id.
 
@@ -2527,51 +2588,7 @@ The record this kind extracts into: "graph" or any plugin's full record kind id.
 record: string;
 ```
 
-### PluginSessionKindDefinition prompts
-
-This kind's job and method for each phase.
-
-```ts
-prompts: {
-    prober: PluginSessionKindPrompt;
-    teacher: PluginSessionKindPrompt;
-};
-```
-
-### PluginSessionKindDefinition prompts.prober
-
-```ts
-prober: PluginSessionKindPrompt;
-```
-
-### PluginSessionKindDefinition prompts.teacher
-
-```ts
-teacher: PluginSessionKindPrompt;
-```
-
-### PluginSessionKindDefinition tools
-
-```ts
-tools?: {
-    prober?: PluginSessionKindToolDelta;
-    teacher?: PluginSessionKindToolDelta;
-};
-```
-
-### PluginSessionKindDefinition tools.prober
-
-```ts
-prober?: PluginSessionKindToolDelta;
-```
-
-### PluginSessionKindDefinition tools.teacher
-
-```ts
-teacher?: PluginSessionKindToolDelta;
-```
-
-### PluginSessionKindDefinition icon
+### PluginSessionKindDefinitionBase icon
 
 Trusted SVG markup for the host's doors, mode switch and session rows.
 
@@ -2604,15 +2621,17 @@ Host-derived summary of a registered session kind.
 ```ts
 export interface PluginSessionKindSummary extends PluginKindSummary {
     record: string;
+    shape?: PluginSessionShape;
     icon?: string;
 }
 ```
 
-**Related types:** [PluginKindSummary](plugins.md#pluginkindsummary).
+**Related types:** [PluginKindSummary](plugins.md#pluginkindsummary), [PluginSessionShape](plugins.md#pluginsessionshape).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [record](#pluginsessionkindsummary-record)
+- [shape](#pluginsessionkindsummary-shape)
 - [icon](#pluginsessionkindsummary-icon)
 
 ### PluginSessionKindSummary record
@@ -2621,6 +2640,14 @@ The record it extracts into: "graph" or a full record kind id.
 
 ```ts
 record: string;
+```
+
+### PluginSessionKindSummary shape
+
+The lifecycle it runs. The host always sets it; read an absent value as "teaching".
+
+```ts
+shape?: PluginSessionShape;
 ```
 
 ### PluginSessionKindSummary icon
@@ -2643,6 +2670,17 @@ Per-phase native tool delta, in the shape of the user's tool toggles:
 export type PluginSessionKindToolDelta = Record<string, boolean>;
 ```
 
+## PluginSessionShape
+
+Public SDK type, exported as `PluginSessionShape`. Import with `import type`; the SDK has no runtime exports.
+
+The lifecycle a session kind runs: "teaching" (prober → probe_done → teacher)
+or "practice" (the practice agent from the first turn: problem + conclude).
+
+```ts
+export type PluginSessionShape = "teaching" | "practice";
+```
+
 ## PluginSettingsRegistration
 
 Public SDK type, exported as `PluginSettingsRegistration`. Import with `import type`; the SDK has no runtime exports.
@@ -2652,6 +2690,89 @@ export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-
 ```
 
 **Related types:** [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginView](plugins.md#pluginview).
+
+## PluginTeachingSessionKindDefinition
+
+Public SDK type, exported as `PluginTeachingSessionKindDefinition`. Import with `import type`; the SDK has no runtime exports.
+
+A teaching-shaped session kind (prober → probe_done → teacher); the default
+when `shape` is absent.
+
+```ts
+export interface PluginTeachingSessionKindDefinition extends PluginSessionKindDefinitionBase {
+    shape?: "teaching";
+    prompts: {
+        prober: PluginSessionKindPrompt;
+        teacher: PluginSessionKindPrompt;
+    };
+    tools?: {
+        prober?: PluginSessionKindToolDelta;
+        teacher?: PluginSessionKindToolDelta;
+    };
+}
+```
+
+**Related types:** [PluginSessionKindDefinitionBase](plugins.md#pluginsessionkinddefinitionbase), [PluginSessionKindPrompt](plugins.md#pluginsessionkindprompt), [PluginSessionKindToolDelta](plugins.md#pluginsessionkindtooldelta).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [shape](#pluginteachingsessionkinddefinition-shape)
+- [prompts](#pluginteachingsessionkinddefinition-prompts)
+- [prompts.prober](#pluginteachingsessionkinddefinition-promptsprober)
+- [prompts.teacher](#pluginteachingsessionkinddefinition-promptsteacher)
+- [tools](#pluginteachingsessionkinddefinition-tools)
+- [tools.prober](#pluginteachingsessionkinddefinition-toolsprober)
+- [tools.teacher](#pluginteachingsessionkinddefinition-toolsteacher)
+
+### PluginTeachingSessionKindDefinition shape
+
+```ts
+shape?: "teaching";
+```
+
+### PluginTeachingSessionKindDefinition prompts
+
+This kind's job and method for each phase.
+
+```ts
+prompts: {
+    prober: PluginSessionKindPrompt;
+    teacher: PluginSessionKindPrompt;
+};
+```
+
+### PluginTeachingSessionKindDefinition prompts.prober
+
+```ts
+prober: PluginSessionKindPrompt;
+```
+
+### PluginTeachingSessionKindDefinition prompts.teacher
+
+```ts
+teacher: PluginSessionKindPrompt;
+```
+
+### PluginTeachingSessionKindDefinition tools
+
+```ts
+tools?: {
+    prober?: PluginSessionKindToolDelta;
+    teacher?: PluginSessionKindToolDelta;
+};
+```
+
+### PluginTeachingSessionKindDefinition tools.prober
+
+```ts
+prober?: PluginSessionKindToolDelta;
+```
+
+### PluginTeachingSessionKindDefinition tools.teacher
+
+```ts
+teacher?: PluginSessionKindToolDelta;
+```
 
 ## PluginToolContext
 

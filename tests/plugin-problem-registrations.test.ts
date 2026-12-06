@@ -73,3 +73,16 @@ test("bad plugin authoring or graph targets never claim the shared problem gate"
   const prepared = tool.prepareArguments!({ ...input, target: ["Node"] });
   assert.deepEqual((prepared as { target: string[] }).target, ["n"]);
 });
+
+test("a sessionKinds filter offers a problem type only in its kinds; posed problems stay resolvable", async t => {
+  const { host, ctx } = await fixture(t);
+  assert.throws(() => ctx.registerProblemType({ ...definition(), sessionKinds: [] }), /sessionKinds/);
+  assert.throws(() => ctx.registerProblemType({ ...definition(), sessionKinds: ["Drill"] as never }), /sessionKinds/);
+  ctx.registerProblemType({ ...definition(), sessionKinds: ["example:drill"] });
+  ctx.registerProblemType({ ...definition(), id: "everywhere", tool: { toolName: "everywhere_problem", description: "Pose anywhere" } });
+  const offered = (sessionKindId: "practice" | `${string}:${string}`) => host.agentContributions({ chatId: "chat", agent: "practice", sessionKindId }, ["problem", "conclude"]).problemTypes?.map(type => type.definition.id) ?? [];
+  assert.deepEqual(offered("practice"), ["everywhere"], "filtered type absent outside its kinds");
+  assert.deepEqual(offered("example:other"), ["everywhere"]);
+  assert.deepEqual(offered("example:drill"), ["code", "everywhere"]);
+  assert.equal(host.resolveProblemType("example", "code", 1).status, "available", "an already-posed problem still resolves");
+});

@@ -15,7 +15,7 @@
  * nothing.
  */
 
-import type { PluginPromptPart, PluginRecordKindDefinition, PluginSessionKindDefinition, PluginSessionKindPrompt } from "./plugins.ts";
+import type { PluginPromptPart, PluginRecordKindDefinition, PluginSessionKindDefinition, PluginSessionKindPrompt, PluginSessionShape } from "./plugins.ts";
 import { PLUGIN_KIND_LOCAL_ID_PATTERN, isRecordKindRef } from "./session-kinds.ts";
 import type { PluginSessionKindId } from "./contracts/chat.ts";
 
@@ -25,10 +25,17 @@ export const RECORD_CHUNK_TOKENS_DEFAULT = 4096;
 export const RECORD_CHUNK_TOKENS_MIN = 500;
 
 /** Native tools a session kind can never remove (lockout-critical: the
- *  phase seam and the plan the teacher's questions validate against). */
-export const FORCED_SESSION_KIND_TOOLS = Object.freeze({ prober: Object.freeze(["probe_done"]), teacher: Object.freeze(["plan_init"]) });
+ *  phase seam, the plan the teacher's questions validate against, and the
+ *  practice problem's only close). */
+export const FORCED_SESSION_KIND_TOOLS = Object.freeze({ prober: Object.freeze(["probe_done"]), teacher: Object.freeze(["plan_init"]), practice: Object.freeze(["conclude"]) });
 
-export interface PreparedPluginSessionKind {
+/** A phase a plugin session kind can prompt and narrow. */
+export type SessionKindPhase = keyof typeof FORCED_SESSION_KIND_TOOLS;
+/** The phases each shape runs. */
+const SESSION_SHAPE_PHASES = Object.freeze({ teaching: Object.freeze(["prober", "teacher"] as const), practice: Object.freeze(["practice"] as const) });
+
+type ToolDelta = Readonly<Record<string, boolean>>;
+interface PreparedPluginSessionKindBase {
 	/** Full id "<pluginId>:<localId>". */
 	readonly id: PluginSessionKindId;
 	readonly localId: string;
@@ -36,10 +43,12 @@ export interface PreparedPluginSessionKind {
 	readonly label: string;
 	/** "graph" or a full plugin record kind id. */
 	readonly record: string;
-	readonly prompts: { readonly prober: PluginSessionKindPrompt; readonly teacher: PluginSessionKindPrompt };
-	readonly tools: { readonly prober: Readonly<Record<string, boolean>>; readonly teacher: Readonly<Record<string, boolean>> };
 	readonly icon?: string;
 }
+export type PreparedPluginSessionKind = PreparedPluginSessionKindBase & (
+	| { readonly shape: "teaching"; readonly prompts: { readonly prober: PluginSessionKindPrompt; readonly teacher: PluginSessionKindPrompt }; readonly tools: { readonly prober: ToolDelta; readonly teacher: ToolDelta } }
+	| { readonly shape: "practice"; readonly prompts: { readonly practice: PluginSessionKindPrompt }; readonly tools: { readonly practice: ToolDelta } }
+);
 
 export interface PreparedPluginRecordKind {
 	readonly id: PluginSessionKindId;
@@ -61,7 +70,7 @@ function localIdOf(value: unknown, what: string): string {
 	return value;
 }
 
-function toolDelta(value: unknown, phase: "prober" | "teacher"): Readonly<Record<string, boolean>> {
+function toolDelta(value: unknown, phase: SessionKindPhase): Readonly<Record<string, boolean>> {
 	if (value === undefined) return Object.freeze({});
 	if (!object(value)) throw new Error(`Plugin session kind tools.${phase} must be a map of native tool names to booleans`);
 	const delta: Record<string, boolean> = {};
@@ -72,7 +81,7 @@ function toolDelta(value: unknown, phase: "prober" | "teacher"): Readonly<Record
 	return Object.freeze(delta);
 }
 
-function preparePhasePrompt(value: unknown, phase: "prober" | "teacher", knownSegments: ReadonlySet<string>): PluginSessionKindPrompt {
+function preparePhasePrompt(value: unknown, phase: SessionKindPhase, knownSegments: ReadonlySet<string>): PluginSessionKindPrompt {
 	if (typeof value === "string" && text(value)) return value;
 	if (!Array.isArray(value) || value.length === 0) throw new Error(`Plugin session kind prompts.${phase} requires nonempty text or an ordered prompt list`);
 	return Object.freeze(Array.from(value, (part: unknown, index): PluginPromptPart => {
@@ -92,21 +101,32 @@ export function preparePluginSessionKind(pluginId: string, definition: PluginSes
 	const localId = localIdOf(definition.id, "session kind");
 	if (!text(definition.label)) throw new Error("Plugin session kind requires a nonempty label");
 	if (!isRecordKindRef(definition.record)) throw new Error('Plugin session kind record must be "graph" or a "<pluginId>:<recordKindId>" id');
+	const shape: unknown = definition.shape ?? "teaching";
+	if (shape !== "teaching" && shape !== "practice") throw new Error('Plugin session kind shape must be "teaching" or "practice"');
+	const phases: readonly SessionKindPhase[] = SESSION_SHAPE_PHASES[shape as PluginSessionShape];
 	const prompts = definition.prompts as unknown;
-	if (!object(prompts)) throw new Error("Plugin session kind requires prompts.prober and prompts.teacher");
+	if (!object(prompts)) throw new Error(shape === "practice" ? "Plugin session kind requires prompts.practice" : "Plugin session kind requires prompts.prober and prompts.teacher");
 	const tools = definition.tools as unknown;
 	if (tools !== undefined && !object(tools)) throw new Error("Plugin session kind tools must be an object keyed by phase");
+	// A phase the shape does not run would be silently ignored: refuse it.
+	for (const phase of Object.keys(FORCED_SESSION_KIND_TOOLS) as SessionKindPhase[]) {
+		if (phases.includes(phase)) continue;
+		if (prompts[phase] !== undefined) throw new Error(`Plugin session kind prompts.${phase} does not apply to a ${shape}-shaped kind`);
+		if (tools?.[phase] !== undefined) throw new Error(`Plugin session kind tools.${phase} does not apply to a ${shape}-shaped kind`);
+	}
 	if (definition.icon !== undefined && !text(definition.icon)) throw new Error("Plugin session kind icon must be nonempty SVG markup");
+	const phased = <T>(make: (phase: SessionKindPhase) => T) => Object.freeze(Object.fromEntries(phases.map((phase) => [phase, make(phase)])));
 	return Object.freeze({
 		id: `${pluginId}:${localId}` as PluginSessionKindId,
 		localId,
 		pluginId,
 		label: definition.label,
 		record: definition.record,
-		prompts: Object.freeze({ prober: preparePhasePrompt(prompts.prober, "prober", knownSegments), teacher: preparePhasePrompt(prompts.teacher, "teacher", knownSegments) }),
-		tools: Object.freeze({ prober: toolDelta(tools?.prober, "prober"), teacher: toolDelta(tools?.teacher, "teacher") }),
+		shape,
+		prompts: phased((phase) => preparePhasePrompt(prompts[phase], phase, knownSegments)),
+		tools: phased((phase) => toolDelta(tools?.[phase], phase)),
 		...(definition.icon !== undefined ? { icon: definition.icon } : {}),
-	});
+	}) as PreparedPluginSessionKind;
 }
 
 export function preparePluginRecordKind(pluginId: string, definition: PluginRecordKindDefinition): PreparedPluginRecordKind {
@@ -130,7 +150,7 @@ export function preparePluginRecordKind(pluginId: string, definition: PluginReco
 
 /** Apply a session kind's phase delta to a native tool set: false removes,
  *  forced tools always stay. User toggles were applied before (false wins). */
-export function applySessionKindToolDelta<T extends { name: string }>(tools: readonly T[], delta: Readonly<Record<string, boolean>>, phase: "prober" | "teacher"): T[] {
+export function applySessionKindToolDelta<T extends { name: string }>(tools: readonly T[], delta: Readonly<Record<string, boolean>>, phase: SessionKindPhase): T[] {
 	const forced: readonly string[] = FORCED_SESSION_KIND_TOOLS[phase];
 	return tools.filter((tool) => delta[tool.name] !== false || forced.includes(tool.name));
 }

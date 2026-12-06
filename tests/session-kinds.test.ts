@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
-import { createFauxCore, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { PluginBackendContext, PluginRecordBatch } from "../src/core/plugins.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 
@@ -32,14 +32,14 @@ const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
-const { createProberAgent, createTeacherAgent, composeInstructions, composeSessionKindInstructions } = await import("../src/agent/teacher-agent.ts");
+const { createProberAgent, createTeacherAgent, createPracticeAgent, composeInstructions, composeSessionKindInstructions } = await import("../src/agent/teacher-agent.ts");
 const { resolveChatRecord, pluginRecordCoverageFiles } = await import("../src/server/record-kinds.ts");
 const { runRecordExtraction } = await import("../src/server/record-extraction.ts");
-const { resolveChatSessionKind } = await import("../src/server/session-kinds.ts");
+const { resolveChatSessionKind, sessionShape, sessionKindStatus, turnPhaseOf } = await import("../src/server/session-kinds.ts");
 const { sessionCoverage, deleteChatSession } = await import("../src/server/chats.ts");
 const { sideChats } = await import("../src/server/side-chat.ts");
 const { rawCoverageSlots, coverageSlots } = await import("../src/core/coverage.ts");
-const { preparePluginRecordKind, preparePluginSessionKind } = await import("../src/core/plugin-session-kinds.ts");
+const { preparePluginRecordKind, preparePluginSessionKind, applySessionKindToolDelta } = await import("../src/core/plugin-session-kinds.ts");
 const { newUserMessage } = await import("../src/core/native-messages.ts");
 const { POST: createChatRoute } = await import("../app/api/chats/route.ts");
 const { GET: getChatRoute } = await import("../app/api/chats/[id]/route.ts");
@@ -112,6 +112,85 @@ describe("P1 — registration at activation", () => {
 	});
 });
 
+describe("a session kind declares its shape", () => {
+	const practice = (extra: Record<string, unknown> = {}) => ({ id: "drill", label: "Drill", record: "graph", shape: "practice", prompts: { practice: "PRACTICE KIND TEXT" }, ...extra }) as never;
+
+	it("defaults to teaching, accepts practice with prompts.practice and tools.practice, and refuses mixed phases", () => {
+		assert.equal(preparePluginSessionKind(PLUGIN, { id: "ok", label: "x", record: "graph", prompts: { prober: "a", teacher: "b" } }).shape, "teaching", "absent shape reads as teaching");
+		assert.equal(preparePluginSessionKind(PLUGIN, { id: "ok", label: "x", record: "graph", shape: "teaching", prompts: { prober: "a", teacher: "b" } }).shape, "teaching");
+		const prepared = preparePluginSessionKind(PLUGIN, practice({ tools: { practice: { problem: false, research: false } } }));
+		assert.equal(prepared.shape, "practice");
+		assert.deepEqual(prepared.prompts, { practice: "PRACTICE KIND TEXT" });
+		assert.deepEqual(prepared.tools, { practice: { problem: false, research: false } });
+		assert.ok(Object.isFrozen(prepared.prompts) && Object.isFrozen(prepared.tools.practice));
+		assert.deepEqual(preparePluginSessionKind(PLUGIN, practice({ prompts: { practice: [{ segment: "practice/10-doctrine.md" }] } }), new Set(["practice/10-doctrine.md"])).prompts, { practice: [{ segment: "practice/10-doctrine.md" }] }, "ordered list form");
+		assert.throws(() => preparePluginSessionKind(PLUGIN, practice({ shape: "drill" })), /shape/);
+		assert.throws(() => preparePluginSessionKind(PLUGIN, practice({ prompts: {} })), /prompts\.practice/);
+		assert.throws(() => preparePluginSessionKind(PLUGIN, practice({ prompts: { practice: " " } })), /prompts\.practice/);
+		assert.throws(() => preparePluginSessionKind(PLUGIN, practice({ prompts: { practice: "p", teacher: "t" } })), /prompts\.teacher/);
+		assert.throws(() => preparePluginSessionKind(PLUGIN, practice({ tools: { practice: { conclude: "no" } } })), /tools\.practice/);
+		assert.throws(() => preparePluginSessionKind(PLUGIN, practice({ tools: { teacher: { demo: false } } })), /tools\.teacher/);
+		assert.throws(() => preparePluginSessionKind(PLUGIN, { id: "ok", label: "x", record: "graph", prompts: { prober: "a", teacher: "b", practice: "c" } } as never), /prompts\.practice/);
+		assert.throws(() => preparePluginSessionKind(PLUGIN, { id: "ok", label: "x", record: "graph", prompts: { prober: "a", teacher: "b" }, tools: { practice: { problem: false } } } as never), /tools\.practice/);
+	});
+
+	it("conclude is never removed from a practice kind's tools", () => {
+		const tools = [{ name: "problem" }, { name: "conclude" }, { name: "research" }];
+		assert.deepEqual(applySessionKindToolDelta(tools, { problem: false, conclude: false }, "practice").map((tool) => tool.name), ["conclude", "research"]);
+	});
+
+	it("the live summary carries the shape", async () => {
+		const off = (await freshContext()).registerSessionKind(practice());
+		try {
+			const kinds = host.list().find((plugin) => plugin.id === PLUGIN)!.sessionKinds!;
+			assert.deepEqual(kinds.map(({ id, shape }) => ({ id, shape })), [{ id: LESSON, shape: "teaching" }, { id: GRAPH_LESSON, shape: "teaching" }, { id: `${PLUGIN}:drill`, shape: "practice" }]);
+		} finally { off(); }
+	});
+});
+
+describe("one shape resolution drives the turn", () => {
+	const DRILL = `${PLUGIN}:drill`;
+	const registerDrill = async () => (await freshContext()).registerSessionKind({ id: "drill", label: "Drill", record: "graph", shape: "practice", prompts: { practice: "FIXTURE PRACTICE PHASE" } });
+
+	it("resolves the shape of native, plugin and unavailable kinds, and the turn phase from it", async () => {
+		const off = await registerDrill();
+		try {
+			assert.equal(sessionShape(await resolveChatSessionKind(undefined)), "teaching");
+			assert.equal(sessionShape(await resolveChatSessionKind("practice")), "practice");
+			assert.equal(sessionShape(await resolveChatSessionKind(LESSON)), "teaching");
+			assert.equal(sessionShape(await resolveChatSessionKind(DRILL)), "practice");
+			const probeDone = [{ ...fauxAssistantMessage([fauxToolCall("probe_done", {}, { id: "c" })], { stopReason: "toolUse" }), id: "a1" } as unknown as LhMessage, { role: "toolResult", toolName: "probe_done", toolCallId: "c", content: [], isError: false, id: "t1", timestamp: 0 } as unknown as LhMessage];
+			assert.equal(turnPhaseOf("practice", probeDone), "practice", "a practice shape never hands off");
+			assert.equal(turnPhaseOf("teaching", []), "probe");
+			assert.equal(turnPhaseOf("teaching", probeDone), "teach");
+			assert.deepEqual(sessionKindStatus(await resolveChatSessionKind(DRILL)), { id: DRILL, available: true, shape: "practice", label: "Drill", pluginId: PLUGIN, pluginName: "Session kinds fixture" });
+			assert.equal(sessionKindStatus(await resolveChatSessionKind("practice")).shape, "practice");
+			assert.equal(sessionKindStatus(await resolveChatSessionKind(LESSON)).shape, "teaching");
+		} finally { off(); }
+		assert.equal(sessionKindStatus(await resolveChatSessionKind(DRILL)).shape, undefined, "an unavailable kind has no known shape");
+	});
+
+	it("a practice-shaped plugin chat's turn builds the practice phase", { timeout: 10000 }, async () => {
+		const off = await registerDrill();
+		try {
+			const chat = chatStore.createChat("Drill turn", DRILL);
+			chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+			const faux = createFauxCore({});
+			faux.setResponses([fauxAssistantMessage("First drill.")]);
+			let phase: unknown;
+			const response = await handleChatRequest(new Request("http://fixture/api/chat", { method: "POST", body: JSON.stringify({ chatId: chat.id, input: { type: "text", text: "Go" } }) }), (options) => {
+				phase = options.phase;
+				return createPracticeAgent({ chatId: chat.id, chatStore }, { ...options, engine: { model: faux.getModel(), streamFn: faux.streamSimple } });
+			});
+			assert.equal(response.status, 200, await response.clone().text());
+			const turn = runningTurn(chat.id);
+			if (turn) await new Response(turn.subscribe()).text();
+			assert.equal(phase, "practice");
+			assert.ok(chatStore.getChat(chat.id)!.messages.some((message) => JSON.stringify(message).includes("First drill.")));
+		} finally { off(); }
+	});
+});
+
 describe("P2 — the session kind replaces only its phase text and narrows native tools", () => {
 	const engine = () => { const faux = createFauxCore({}); return { model: faux.getModel(), streamFn: faux.streamSimple }; };
 	const kind = () => {
@@ -142,7 +221,7 @@ describe("P2 — the session kind replaces only its phase text and narrows nativ
 		const override = path.join(data, "prompts", segment);
 		try {
 			const resolved = host.resolveSessionKind(`${PLUGIN}:custom-prompt`);
-			if (resolved.status !== "available") throw Error("unavailable");
+			if (resolved.status !== "available" || resolved.definition.shape !== "teaching") throw Error("unavailable");
 			definition.prompts.teacher[0]!.text = "Mutation";
 			const { prober, teacher } = resolved.definition.prompts;
 			assert.equal(composeSessionKindInstructions("prober", prober), "Only this.");

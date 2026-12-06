@@ -9,7 +9,7 @@
  * its plugin also registered a record view (C1: the body is plugin-owned).
  */
 
-import type { ChatKind, PluginRecordKindSummary, PluginSessionKindSummary } from "@/src/core";
+import type { ChatKind, PluginRecordKindSummary, PluginSessionKindSummary, PluginSessionShape } from "@/src/core";
 import type { PluginMount, PluginSnapshot } from "./plugin-manager.ts";
 
 export const GRAPH_RECORD_ID = "graph";
@@ -31,6 +31,8 @@ export type HomeRecord =
 export interface HomeKind {
 	id: ChatKind;
 	label: string;
+	/** The lifecycle the kind runs (practice: problems from turn 1). */
+	shape: PluginSessionShape;
 	icon?: string;
 }
 
@@ -66,14 +68,22 @@ export function kindCatalog(snapshot: Pick<PluginSnapshot, "plugins" | "recordVi
 export function kindsForRecord(catalog: KindCatalog, recordId: string): HomeKind[] {
 	const plugin = catalog.sessionKinds
 		.filter((kind) => kind.record === recordId)
-		.map((kind) => ({ id: kind.id as ChatKind, label: kind.label, ...(kind.icon ? { icon: kind.icon } : {}) }));
+		.map((kind) => ({ id: kind.id as ChatKind, label: kind.label, shape: kind.shape ?? "teaching", ...(kind.icon ? { icon: kind.icon } : {}) }));
 	return recordId === GRAPH_RECORD_ID
-		? [{ id: "teach", label: "Teach" }, { id: "practice", label: "Practice" }, ...plugin]
+		? [{ id: "teach", label: "Teach", shape: "teaching" }, { id: "practice", label: "Practice", shape: "practice" }, ...plugin]
 		: plugin;
 }
 
 export function sessionKindOf(catalog: KindCatalog, kind: ChatKind | undefined): CatalogSessionKind | undefined {
 	return catalog.sessionKinds.find((entry) => entry.id === kind);
+}
+
+/** Whether a new session of this kind can start from knowledge-graph picks:
+ *  native practice, and practice-shaped plugin kinds that record to the graph.
+ *  `summary` is the plugin kind's listing (live catalog or first-paint). */
+export function graphPicksFor(kind: ChatKind | undefined, summary: { shape?: PluginSessionShape; record?: string } | undefined): boolean {
+	if (kind === "practice") return true;
+	return summary?.shape === "practice" && summary.record === GRAPH_RECORD_ID;
 }
 
 /** What a chat of this kind extracts into, as the client can know it now. */

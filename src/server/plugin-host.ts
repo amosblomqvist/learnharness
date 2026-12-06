@@ -560,6 +560,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				}
 				const problemTypes: NativePluginProblemContribution[] = [];
 				if (turn.agent === "practice") for (const definition of problems) {
+					if (!inSessionKind(definition.sessionKinds, turn.sessionKindId)) continue;
 					const tool = definition.tool;
 					if (names.has(tool.toolName) || packageNames.has(tool.toolName)) throw new Error(`Plugin tool name collision: ${tool.toolName}`);
 					validatePluginSchema(createPluginProblemParameters(definition));
@@ -693,7 +694,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const sessionSummaries = (pkg: Package): PluginSessionKindSummary[] | undefined => {
 				const activation = liveActivation(pkg);
 				if (!activation?.sessionKinds.size) return undefined;
-				return [...activation.sessionKinds.values()].map(kind => ({ id: kind.id, label: kind.label, record: kind.record, ...(kind.icon ? { icon: kind.icon } : {}) }));
+				return [...activation.sessionKinds.values()].map(kind => ({ id: kind.id, label: kind.label, record: kind.record, shape: kind.shape, ...(kind.icon ? { icon: kind.icon } : {}) }));
 			};
 			const recordSummaries = (pkg: Package): PluginRecordKindSummary[] | undefined => {
 				const activation = liveActivation(pkg);

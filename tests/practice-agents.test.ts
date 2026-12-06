@@ -20,7 +20,7 @@ import {
 } from "../src/core/native-messages.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
 import { concludeInputObject, concludeTool, createPracticeGate, problemTool, practiceTools } from "../src/agent/tools/practice.ts";
-import { composeInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
+import { composeInstructions, composeSessionKindInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
 import { allSegmentPaths } from "../src/agent/prompt-segments.ts";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
@@ -426,5 +426,43 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 	it("the segment registry knows practice (override paths resolve)", () => {
 		assert.ok(allSegmentPaths().includes("practice/00-base.md"));
 		assert.ok(allSegmentPaths().includes("practice/10-doctrine.md"));
+	});
+});
+
+describe("a practice-shaped plugin kind's prompt and tool delta", () => {
+	const engine = {
+		model: { api: "faux", provider: "faux", id: "faux-model", contextWindow: 8192 } as never,
+		streamFn: (async () => { throw new Error("not streamed in this test"); }) as never,
+	};
+	const SEP = "\n\n---\n\n";
+	const segments = (agent: "practice") => composeInstructions(agent).split(SEP);
+	const sharedPractice = () => allSegmentPaths().filter((p) => p.startsWith("shared/"));
+
+	it("a string replaces the practice fragments and keeps the shared practice appendix", () => {
+		const composed = composeSessionKindInstructions("practice", "KIND PRACTICE TEXT").split(SEP);
+		assert.equal(composed[0], "KIND PRACTICE TEXT", "practice has no shared base: the kind text leads");
+		const native = segments("practice");
+		assert.deepEqual(composed.slice(1), native.slice(native.length - (composed.length - 1)), "the shared appendix closes");
+		assert.ok(!composed.join(SEP).includes("You run practice sessions."), "the native practice doctrine is replaced");
+		assert.ok(sharedPractice().length > 0);
+	});
+
+	it("an ordered list defines the whole practice prompt", () => {
+		const doctrine = readFileSync(new URL("../src/agent/prompts/practice/10-doctrine.md", import.meta.url), "utf8").trim();
+		assert.equal(composeSessionKindInstructions("practice", [{ text: "Lead" }, { segment: "practice/10-doctrine.md" }]), ["Lead", doctrine].join(SEP));
+	});
+
+	it("the practice agent applies the kind's prompt and delta; conclude survives {conclude:false}", () => {
+		const tools = (agent: ReturnType<typeof createPracticeAgent>) => agent.state.tools.map((tool) => tool.name).sort();
+		const native = createPracticeAgent(ctxOf([]), { engine });
+		const sessionKind = { id: "drills:drill" as const, prompts: { practice: "KIND PRACTICE TEXT" }, tools: { practice: { problem: false, conclude: false, grep: false } } };
+		const kind = createPracticeAgent(ctxOf([]), { engine, sessionKind });
+		assert.ok(kind.state.systemPrompt.startsWith("KIND PRACTICE TEXT"));
+		assert.ok(!kind.state.systemPrompt.includes("You run practice sessions."));
+		assert.ok(native.state.systemPrompt.includes("You run practice sessions."), "native practice unchanged");
+		assert.deepEqual(tools(native), ["conclude", "find", "grep", "ls", "problem", "read"]);
+		assert.deepEqual(tools(kind), ["conclude", "find", "ls", "read"]);
+		const listed = createPracticeAgent(ctxOf([]), { engine, sessionKind: { ...sessionKind, prompts: { practice: [{ text: "ONLY THIS" }] } } });
+		assert.equal(listed.state.systemPrompt, "ONLY THIS");
 	});
 });

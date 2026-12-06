@@ -23,9 +23,9 @@ import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE }
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
-import type { PluginSessionKindDefinition, PluginSessionKindPrompt, PluginToolContext } from "../core/plugins.ts";
+import type { PluginSessionKindPrompt, PluginToolContext } from "../core/plugins.ts";
 import type { ChatKind } from "../core/contracts/chat.ts";
-import { applySessionKindToolDelta } from "../core/plugin-session-kinds.ts";
+import { applySessionKindToolDelta, type SessionKindPhase } from "../core/plugin-session-kinds.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
@@ -97,13 +97,17 @@ export function composeInstructions(kind: AgentKind, switches?: Record<string, b
 }
 
 /** A string replaces the native phase fragments. An ordered recipe replaces
- * the whole phase prompt, including the shared base and appendix. */
-export function composeSessionKindInstructions(phase: "prober" | "teacher", prompt: PluginSessionKindPrompt, switches: Record<string, boolean> = {}): string {
+ * the whole phase prompt, including the shared base and appendix. Practice
+ * composes no shared base, so its string form is the kind text followed by
+ * the practice phase's shared appendix. */
+export function composeSessionKindInstructions(phase: SessionKindPhase, prompt: PluginSessionKindPrompt, switches: Record<string, boolean> = {}): string {
 	let texts: string[];
 	if (typeof prompt === "string") {
-		const [base = "", ...appendix] = effectivePromptSegments(phase, switches).filter((s) => s.shared)
-			.map((s) => s.enabled ? s.overrideText! : s.sourceText);
-		texts = [base, prompt, ...appendix];
+		const shared = effectivePromptSegments(phase, switches).filter((s) => s.shared);
+		const textOf = (s: (typeof shared)[number]) => s.enabled ? s.overrideText! : s.sourceText;
+		const base = shared.filter((s) => s.path === "system-prompt.md").map(textOf);
+		const appendix = shared.filter((s) => s.path !== "system-prompt.md").map(textOf);
+		texts = [...base, prompt, ...appendix];
 	} else {
 		const referenced = referencedPromptTexts(prompt.flatMap((part) => "segment" in part ? [part.segment] : []), switches);
 		texts = prompt.map((part) => "segment" in part ? referenced.get(part.segment)! : part.text);
@@ -115,10 +119,11 @@ export function composeSessionKindInstructions(phase: "prober" | "teacher", prom
 export interface AgentSessionKind {
 	/** Exact kind id: "teach", "practice" or "<pluginId>:<localId>". */
 	id: ChatKind;
-	/** Plugin kinds only: per-phase prompt text or full ordered recipes. */
-	prompts?: PluginSessionKindDefinition["prompts"];
+	/** Plugin kinds only: per-phase prompt text or full ordered recipes, for
+	 *  the phases the kind's shape runs. */
+	prompts?: Readonly<Partial<Record<SessionKindPhase, PluginSessionKindPrompt>>>;
 	/** Plugin kinds only: per-phase native tool delta (false removes; forced tools stay). */
-	tools?: { prober: Readonly<Record<string, boolean>>; teacher: Readonly<Record<string, boolean>> };
+	tools?: Readonly<Partial<Record<SessionKindPhase, Readonly<Record<string, boolean>>>>>;
 }
 
 // The switch-free source composition, cached per kind (module-load once).
@@ -244,17 +249,16 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
 	const sessionKindId: ChatKind = opts.sessionKind?.id ?? (kind === "practice" ? "practice" : "teach");
-	const kindPhase = kind === "practice" ? undefined : kind;
-	const kindPrompt = kindPhase ? opts.sessionKind?.prompts?.[kindPhase] : undefined;
+	const kindPrompt = opts.sessionKind?.prompts?.[kind];
 	const composedPrompt = kindPrompt !== undefined
-		? composeSessionKindInstructions(kindPhase!, kindPrompt, opts.promptSwitches)
+		? composeSessionKindInstructions(kind, kindPrompt, opts.promptSwitches)
 		: opts.promptSwitches
 			? composeInstructions(kind, opts.promptSwitches)
 			: composedInstructions[kind]!;
 	// A session kind's tool delta narrows the NATIVE phase tools only (user
 	// toggles already applied — false wins either way; forced tools stay).
-	const kindTools = kindPhase && opts.tools === undefined ? opts.sessionKind?.tools?.[kindPhase] : undefined;
-	const phaseTools = kindTools ? applySessionKindToolDelta(tools, kindTools, kindPhase!) : tools;
+	const kindTools = opts.tools === undefined ? opts.sessionKind?.tools?.[kind] : undefined;
+	const phaseTools = kindTools ? applySessionKindToolDelta(tools, kindTools, kind) : tools;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.

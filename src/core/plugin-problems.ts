@@ -2,9 +2,10 @@
 import type { Static, TSchema } from "typebox";
 import type { PluginCleanup } from "./plugins.ts";
 import type { LhMessage } from "./native-messages.ts";
+import type { ChatKind } from "./contracts/chat.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
 import {
-  clonePluginQuestionJson, freezePluginQuestionValue, preparePluginQuestionType, preparePluginQuestionSchema, createPluginQuestionParameters,
+  clonePluginQuestionJson, freezePluginQuestionValue, preparePluginQuestionType, preparePluginQuestionSchema, createPluginQuestionParameters, prepareSessionKindFilter,
   type JsonValue, type PluginQuestionEditorKey, type PluginQuestionOccurrence, type PluginQuestionValidationResult,
 } from "./plugin-questions.ts";
 import { checkPluginSchema, preparePluginSchema } from "./plugin-validation.ts";
@@ -42,6 +43,9 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
   tool: { toolName: string; description: string };
   problemSchema: Q;
   submissionSchema: S;
+  /** Optional session-kind filter for offering the tool; absent offers it in every
+   * session kind. Already-posed problems stay answerable regardless. */
+  sessionKinds?: ChatKind[];
   validateProblem?: (context: PluginProblemValidationContext<Static<Q>>) => undefined | string[];
   validateSubmission?: (context: PluginProblemSubmissionValidationContext<Static<Q>, Static<S>>) => undefined | string[];
   processSubmission?: (context: PluginProblemProcessingContext<Static<Q>, Static<S>>) => JsonValue | Promise<JsonValue>;
@@ -120,6 +124,7 @@ export function preparePluginProblemType<Q extends TSchema, S extends TSchema>(d
   return freezePluginQuestionValue({ id: prepared.id, label: prepared.label, contractVersion: prepared.contractVersion,
     ...(prepared.incompatibleContractVersions ? { incompatibleContractVersions: prepared.incompatibleContractVersions } : {}),
     tool: prepared.probe!, problemSchema: prepared.questionSchema as Q, submissionSchema: prepared.answerSchema as S,
+    ...(definition.sessionKinds !== undefined ? { sessionKinds: prepareSessionKindFilter(definition.sessionKinds) } : {}),
     ...(definition.validateProblem ? { validateProblem: definition.validateProblem } : {}),
     ...(definition.validateSubmission ? { validateSubmission: definition.validateSubmission } : {}),
     ...(definition.processSubmission ? { processSubmission: definition.processSubmission } : {}) });

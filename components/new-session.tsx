@@ -17,9 +17,9 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
-import type { ChatKind, ChatSettings, GraphSnapshot, PluginSessionKindId } from "@/src/core";
+import type { ChatKind, ChatSettings, GraphSnapshot, PluginSessionKindId, PluginSessionShape } from "@/src/core";
 import { isPluginSessionKindId } from "@/src/core";
-import { sessionKindOf } from "@/components/session-kind-catalog";
+import { graphPicksFor, sessionKindOf } from "@/components/session-kind-catalog";
 import { useKindCatalog } from "@/components/session-kind-icon";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
@@ -53,6 +53,9 @@ export async function startDraftSession(
 	picks?: readonly DraftPick[],
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
+	/** Whether the picks ride the create: native practice always; a plugin
+	 *  kind only when it offers graph picks (graphPicksFor). */
+	graphPicks = mode === "practice",
 ): Promise<string | null> {
 	const t = text.trim();
 	if (!t) return null;
@@ -60,10 +63,9 @@ export async function startDraftSession(
 	// from the pick bar creates its session WITH the graph context — the
 	// same contract as the home screen's practice send (the marker with
 	// [id] name: statement lines, target validation's truth set).
+	// A practice-shaped plugin kind that records to the graph takes the same picks.
 	return starter.start(
-		mode === "practice"
-			? { title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: mode ? { title: t, kind: mode } : { title: t },
+		mode ? { title: t, kind: mode, ...(graphPicks && picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) } : { title: t },
 		fetchLike,
 		settingsIdentity,
 	);
@@ -87,20 +89,23 @@ export function DraftShell({
 	onClearPicks,
 	overlay,
 	pluginKind,
+	graphPicks = mode === "practice" && !pluginKind,
 }: {
 	busy: boolean;
 	text: string;
 	onChange: (v: string) => void;
 	onSend: () => void;
 	startError?: boolean;
-	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
-	 *  created session carries kind:"practice" and the copy changes
-	 *  (the practice agent opens; no probing). */
+	/** The practice draft (owner, 2026-10-04): ?mode=practice, or a
+	 *  practice-shaped plugin kind — the copy changes (the practice agent
+	 *  opens; no probing). */
 	mode?: "teach" | "practice";
+	/** Whether the draft offers knowledge-graph picks: native practice, and
+	 *  practice-shaped plugin kinds that record to the graph (graphPicksFor). */
+	graphPicks?: boolean;
 	/** A plugin session kind's draft (stage C, owner C3): titled "New
 	 *  <label> session" while available; read-only with the stage-B notice
-	 *  while its plugin is disabled or missing. The draft is teaching-shaped
-	 *  (plugin kinds open with the prober, P1). */
+	 *  while its plugin is disabled or missing. Its shape arrives as `mode`. */
 	pluginKind?: { label: string | null; pluginName: string; available: boolean };
 	/** The first-run CTA (fix wave chunk B): the same "Set up your models"
 	 *  affordance home carries, rendered above the draft shell — passed by
@@ -189,9 +194,11 @@ export function DraftShell({
 								<ConversationEmptyState
 									title={pluginKind ? (pluginKind.available && pluginKind.label ? `New ${pluginKind.label} session` : "New session") : mode === "practice" ? "New practice session" : "New session"}
 									description={
-										mode === "practice"
-											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-											: "The teacher will open by probing what you already know."
+										mode !== "practice"
+											? "The teacher will open by probing what you already know."
+											: graphPicks
+												? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
+												: "Describe what you want to practice, or bring your own problem."
 									}
 								/>
 							</ConversationContent>
@@ -200,7 +207,7 @@ export function DraftShell({
 						<div className="bg-background pb-4">
 							<div className={DOCK}>
 								<ComposerActions
-									picker={(picks.length > 0 || mode === "practice") && (
+									picker={(picks.length > 0 || graphPicks) && (
 										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
 									)}
 									setup={setupCta}
@@ -254,11 +261,14 @@ export function DraftShell({
 	);
 }
 
+/** A plugin kind's draft facts: label and availability, plus its shape and
+ *  record while available. */
+export interface DraftKind { label: string | null; pluginName: string; available: boolean; shape?: PluginSessionShape; record?: string }
 export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	initialConfigured: boolean;
 	mode?: ChatKind;
 	/** Plugin kinds: the server's first-paint resolution (page.tsx). */
-	initialKind?: { label: string | null; pluginName: string; available: boolean };
+	initialKind?: DraftKind;
 }) {
 	const router = useRouter();
 	const kindCatalog = useKindCatalog();
@@ -266,10 +276,14 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	// The live catalog wins once it has loaded (plugins-changed reloads it);
 	// before that, the server's resolution paints the first frame.
 	const liveKind = pluginKindId ? sessionKindOf(kindCatalog, pluginKindId) : undefined;
-	const pluginKind = !pluginKindId ? undefined
+	const pluginKind: DraftKind | undefined = !pluginKindId ? undefined
 		: !kindCatalog.ready ? initialKind ?? { label: null, pluginName: pluginKindId.split(":")[0]!, available: false }
-		: liveKind ? { label: liveKind.label, pluginName: liveKind.pluginName, available: true }
+		: liveKind ? { label: liveKind.label, pluginName: liveKind.pluginName, available: true, shape: liveKind.shape ?? "teaching", record: liveKind.record }
 		: { label: null, pluginName: initialKind?.pluginName ?? pluginKindId.split(":")[0]!, available: false };
+	// The draft's shape and pick offer: native practice, or the plugin kind's
+	// listing (an unavailable kind reads as teaching).
+	const practiceShaped = mode === "practice" || (pluginKind?.available === true && pluginKind.shape === "practice");
+	const graphPicks = graphPicksFor(mode, pluginKind?.available ? pluginKind : undefined);
 	const [text, setText] = useState("");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
 	 * finish-first send calls THIS send after the dictation flush — which
@@ -345,8 +359,8 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 		startingRef.current = true;
 		setBusy(true);
 		setStartError(false);
-		void startDraftSession(draft, fetch, mode === "practice" || pluginKindId ? (pluginKindId ?? "practice") : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong))
+		void startDraftSession(draft, fetch, mode === "practice" || pluginKindId ? (pluginKindId ?? "practice") : undefined, graphPicks ? picksRef.current : undefined,
+			starterRef.current, JSON.stringify(catalog?.slots.strong), graphPicks)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }
@@ -356,7 +370,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 				setBusy(false);
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode, pluginKindId, kindAvailable]);
+	}, [router, configured, zeroKeys, catalog, mode, pluginKindId, kindAvailable, graphPicks]);
 
 	return (
 		<>
@@ -366,7 +380,8 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 				text={text}
 				onChange={applyText}
 				onSend={send}
-				mode={mode === "practice" ? "practice" : "teach"}
+				mode={practiceShaped ? "practice" : "teach"}
+				graphPicks={graphPicks}
 				pluginKind={pluginKind}
 				picks={picks}
 				onOpenPicker={openPicker}

@@ -92,7 +92,7 @@ import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-th
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDock, type PluginProblemDockProps } from "./plugin-problem-dock";
-import { practiceProblemForCall } from "@/src/core";
+import { nextProblemReady } from "@/components/practice-pause";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
@@ -102,7 +102,7 @@ import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
-import type { ChatKind, JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
+import type { ChatKind, PluginSessionShape, JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
@@ -275,6 +275,7 @@ export function Chat({
 	initiallyCompacting = false,
 	initialConfigured = false,
 	kind = "teach",
+	initialShape,
 	initialKindUnavailable,
 }: {
 	chatId: string;
@@ -286,6 +287,9 @@ export function Chat({
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
 	 *  tag rides the header instead. */
 	kind?: ChatKind;
+	/** Plugin session kinds only: the kind's lifecycle shape as the server
+	 *  resolved it for the first paint (absent or unavailable: teaching). */
+	initialShape?: PluginSessionShape;
 	/** Plugin session kinds only (stage B, owner P5): the declaring plugin's
 	 *  name while the kind is unavailable — the session opens read-only. */
 	initialKindUnavailable?: string;
@@ -322,6 +326,10 @@ export function Chat({
 	const pathname = usePathname();
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef });
 	const { manager: pluginManager, snapshot: pluginSnapshot } = usePlugins();
+	// The session's lifecycle shape: native practice, or a plugin kind's
+	// declared shape (re-read with its availability below). Practice-shaped
+	// sessions get the practice tag, the Next pause and practice contexts.
+	const [shape, setShape] = useState<PluginSessionShape>(kind === "practice" ? "practice" : initialShape ?? "teaching");
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
 	const [submissionRunner] = useState(() => new PluginSubmissionRunner(() => submissionChanged(n => n + 1)));
@@ -356,7 +364,7 @@ export function Chat({
 			return false;
 		}
 	};
-	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", sessionKindId: kind, surfaceTarget, channels: ["content"] } : undefined;
+	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: shape, sessionKindId: kind, surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
@@ -586,9 +594,10 @@ export function Chat({
 		if (!pluginSessionKind) return;
 		void fetch(`/api/chats/${encodeURIComponent(chatId)}`, { cache: "no-store" })
 			.then((res) => (res.ok ? res.json() : null))
-			.then((body: { sessionKind?: { available: boolean; pluginId?: string; pluginName?: string } } | null) => {
+			.then((body: { sessionKind?: { available: boolean; shape?: PluginSessionShape; pluginId?: string; pluginName?: string } } | null) => {
 				const next = body?.sessionKind;
 				if (next) setKindUnavailable(next.available ? null : next.pluginName || next.pluginId || String(kind));
+				if (next) setShape(next.available ? next.shape ?? "teaching" : "teaching");
 			})
 			.catch(() => {});
 	};
@@ -742,7 +751,7 @@ export function Chat({
 
 	const builtinTarget = (question: QuestionData): Extract<PluginSubmissionTarget, { type: "answer" }> | undefined => {
 		if (!surfaceTarget || !pending) return;
-		return { type: "answer", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", sessionKindId: kind, surfaceTarget,
+		return { type: "answer", sessionId: chatId, sessionKind: shape, sessionKindId: kind, surfaceTarget,
 			channels: ["answer", "thinking", ...(requiresReveal ? ["readingThinking" as const] : [])],
 			question: { ...toClientQuestion(question), occurrence: { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool }, ...(question.questionType ? { questionType: question.questionType } : {}) },
 		};
@@ -775,7 +784,7 @@ export function Chat({
 	const thinkingTarget = (): Extract<PluginSubmissionTarget, { type: "thinking" }> | undefined => {
 		const occurrence = activeProblemOccurrenceOf(nativeMessages);
 		if (!surfaceTarget || !activeProblem || activeProblem.pluginProblem || !occurrence) return;
-		return { type: "thinking", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", sessionKindId: kind, surfaceTarget, channels: ["content"], problem: { occurrence, statement: (activeProblem.input as { statement: string }).statement } };
+		return { type: "thinking", sessionId: chatId, sessionKind: shape, sessionKindId: kind, surfaceTarget, channels: ["content"], problem: { occurrence, statement: (activeProblem.input as { statement: string }).statement } };
 	};
 	const prepareThinking: PrepareThinkingSubmission = (capture, clear) => {
 		const target = thinkingTarget();
@@ -812,7 +821,7 @@ export function Chat({
 	const pluginQuestionTarget = (): Extract<PluginSubmissionTarget, { type: "plugin-question-answer" }> | undefined => {
 		if (!surfaceTarget || !pendingPlugin) return;
 		const original = pendingPlugin;
-		return { type: "plugin-question-answer", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", sessionKindId: kind, surfaceTarget,
+		return { type: "plugin-question-answer", sessionId: chatId, sessionKind: shape, sessionKindId: kind, surfaceTarget,
 			channels: ["answer", ...(original.showThinking ? ["thinking" as const] : []), ...(requiresReveal ? ["readingThinking" as const] : [])],
 			question: { questionId: original.questionId, occurrence: original.occurrence, pluginId: original.pluginId, typeId: original.typeId, contractVersion: original.contractVersion, label: original.label, variant: original.variant, showThinking: original.showThinking },
 		};
@@ -1089,9 +1098,9 @@ export function Chat({
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
 	const selectionActions = useMemo(() => selectionActionsFor({
-		core: [citeAction, ...sideActions], plugins: pluginSnapshot.plugins, sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching",
+		core: [citeAction, ...sideActions], plugins: pluginSnapshot.plugins, sessionId: chatId, kind: shape,
 		run: (pluginId, action, selection) => pluginManager?.runSelectionAction(pluginId, action, selection) ?? true,
-	}), [citeAction, sideActions, pluginSnapshot.plugins, chatId, kind, pluginManager]);
+	}), [citeAction, sideActions, pluginSnapshot.plugins, chatId, shape, pluginManager]);
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
@@ -1150,22 +1159,12 @@ export function Chat({
 	const pendingThinkingTarget = thinkingTarget();
 	const pendingThinkingInput = !!pendingThinkingTarget && !!pluginManager?.hasPendingSubmissionInput(pendingThinkingTarget);
 
-	/* THE PRACTICE PAUSE (owner round 16): between problems — practice
-	 * kind, nothing active, nothing in flight, and at least one problem
-	 * has ever been posed (the fresh session's opening turn is owed, not
-	 * the move-on). Enter-on-empty and the Next chip both key on it. */
-	const nextReady =
-		kind === "practice" &&
-		!pending &&
-		!pluginOwnsDock &&
-		!activeProblem &&
-		!compacting &&
-		!busy &&
-		nativeMessages.some(
-			(m) => m.role === "assistant" && m.content.some(
-					(b, contentIndex) => b.type === "toolCall" && !!practiceProblemForCall(nativeMessages, { messageId: m.id, contentIndex, toolCallId: b.id, toolName: b.name }),
-				),
-		);
+	/* THE PRACTICE PAUSE (owner round 16; components/practice-pause.ts). */
+	const nextReady = nextProblemReady({
+		shape,
+		idle: !pending && !pluginOwnsDock && !activeProblem && !compacting && !busy,
+		messages: nativeMessages,
+	});
 	const sendNext = useCallback(() => {
 		if (!nextReady || submissionRunner.occupied) return;
 		if (pendingTextInput) { void prepareText(); return; }
@@ -1618,12 +1617,12 @@ export function Chat({
 		if (current && current.type !== "text" && expected && occurrence && pluginQuestionOccurrenceKey(expected) === pluginQuestionOccurrenceKey(occurrence)) return current;
 		return { type: "unavailable", ...(expected ? { occurrence: expected } : {}), expanded: false, revealed: false };
 	};
-	const actionContext = () => surfaceTarget ? createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", sessionKindId: kind, surfaceTarget }, () => {
+	const actionContext = () => surfaceTarget ? createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: chatId, kind: shape, sessionKindId: kind, surfaceTarget }, () => {
 		if (!submissionMounted.current || submissionLive.current.surfaceTarget !== surfaceTarget) throw new Error("This session view is no longer active.");
 		return {
-			sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", sessionKindId: kind, title: titleText,
+			sessionId: chatId, kind: shape, sessionKindId: kind, title: titleText,
 			messages: nativeMessages, transcript: messages, status, reconciliation, busy, compacting,
-			phase: kind === "practice" ? "practice" : phases.at(-1) ?? "probe", contextTokens,
+			phase: shape === "practice" ? "practice" : phases.at(-1) ?? "probe", contextTokens,
 			queuedSteers: visibleQueuedSteers(steerQueue, nativeMessages), composer: { text: textRef.current },
 			input: readViewInput(),
 		};
@@ -1771,7 +1770,7 @@ export function Chat({
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 					{/* Practice sessions: no phase arc — a quiet Practice tag
 					    instead of the phase chip. */}
-					{kind === "practice" ? (
+					{shape === "practice" ? (
 						<span
 							data-testid="phase-chip"
 							data-phase="practice"

@@ -86,7 +86,7 @@ a plugin.
 | Inspect the current session, including unsent input | Session top-bar `context.view`; [view context](plugin-view-context.md) |
 | Add instructions or tools to existing agents | `registerInstructions`, `registerTools` below |
 | Add a checked argument to the host question and problem tools | `registerToolFields`; [plugin fields](#plugin-fields-on-the-host-question-tools) below |
-| A new kind of teaching session, or a record sessions extract into | Backend `registerSessionKind`, `registerRecordKind`; frontend `registerRecordView` below |
+| A new kind of teaching or practice session, or a record sessions extract into | Backend `registerSessionKind`, `registerRecordKind`; frontend `registerRecordView` below |
 | Custom teaching question and editor | `registerQuestionType` + `registerQuestionRenderer`; [question contract](plugin-question-contract.md) |
 | Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
@@ -643,11 +643,15 @@ the native kinds. Both calls return an idempotent unregister; invalid or duplica
 definitions throw. Active registrations appear on the plugin's `sessionKinds` /
 `recordKinds` summaries.
 
-A session kind is teaching-shaped: a prober phase that ends with `probe_done`, then a
-teacher phase. Set `prompts.prober` and `prompts.teacher` independently:
+A session kind has a `shape`. The default, `"teaching"`, runs a prober phase that ends
+with `probe_done`, then a teacher phase; set `prompts.prober` and `prompts.teacher`.
+`shape: "practice"` runs the practice agent from the first turn, like native Practice
+sessions; set `prompts.practice`. A prompt or tool delta for a phase the shape does not
+run fails registration. Each phase prompt takes one of two forms:
 
 - A **string** replaces the native phase fragments between the shared base prompt and
-  the shared appendix.
+  the shared appendix. Practice has no shared base: its string is followed by the
+  practice appendix only.
 - A **nonempty ordered list** defines the entire phase prompt. Each `{ text: "…" }`
   inserts plugin text; each `{ segment: "shared/15-accuracy.md" }` inserts that shipped
   host segment, honoring its enabled learner override. Use the same paths shown in the
@@ -658,11 +662,12 @@ Neither form makes plugin text user-overridable. Matching plugin instructions an
 model-specific delivery rules still apply separately. See the [Takeaway Notebook
 example](../examples/plugins/takeaway-notebook/README.md) for two short ordered recipes.
 
-`tools.prober` / `tools.teacher` are deltas in
+`tools.prober`, `tools.teacher` and `tools.practice` are deltas in
 the shape of the learner's tool toggles: `false` removes a native tool, absent keeps it,
-and the learner's own `false` still wins. `probe_done` and `plan_init` are always kept.
-Other plugins' instructions, tools and question types still apply additively unless
-they narrow themselves with `sessionKinds`. `record` names where the session extracts:
+and the learner's own `false` still wins. `probe_done`, `plan_init` and `conclude` are
+always kept. A practice kind can remove `problem` and pose only its own problem types.
+Other plugins' instructions, tools, question types and problem types still apply
+additively unless they narrow themselves with `sessionKinds`. `record` names where the session extracts:
 `"graph"` for the native graph, or any plugin's full record kind id. An optional `icon`
 (trusted SVG markup, like action icons) marks the kind in the app; without one the host
 shows its generic plugin icon.
@@ -670,6 +675,10 @@ shows its generic plugin icon.
 Every active session kind gets a door: a sidebar button after Teaching and Practice that
 opens a draft at `/chat/new?kind=<pluginId>:<localId>`, titled "New <label> session", and
 its own segment in the sidebar's session filter. Session rows show the kind's icon.
+
+A practice-shaped kind's sessions get the practice surface: the problem dock, the Next
+pause between problems and the Practice tag. Its draft offers graph node picks only when
+the kind records into `"graph"`.
 
 A record kind owns extraction and storage; the host owns chunking, triggering and
 coverage bookkeeping. After a turn, once a session's uncovered raw-transcript tokens
@@ -722,7 +731,8 @@ it), its saved sessions open read-only: turns and side questions are refused wit
 and code `session-kind-unavailable`, naming the plugin; rename, export and delete stay
 available. When only the record kind is unavailable, sessions continue and extraction is
 skipped until it returns. Session action contexts, placements and submission targets
-carry `sessionKindId` alongside the shape `kind` (`"teaching"` for plugin kinds);
+carry `sessionKindId` alongside the shape `kind` (the kind's declared shape; an
+unavailable kind reads as `"teaching"`);
 top-bar placements can target exact kinds with `sessionKindIds`.
 
 ## Teaching questions, practice problems and learner submissions

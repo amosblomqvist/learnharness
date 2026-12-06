@@ -25,10 +25,10 @@ const ctx = await host.call("problem-fixture", "context") as PluginBackendContex
 after(async () => { await host.dispose(); globalThis.fetch = realFetch; fs.rmSync(root, { recursive: true, force: true }); });
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { resolve, promise }; };
 let serial = 0;
-async function fixture(t: TestContext, processSubmission: (context: PluginProblemProcessingContext<object, string>) => JsonValue | Promise<JsonValue>, conclude = false) {
+async function fixture(t: TestContext, processSubmission: (context: PluginProblemProcessingContext<object, string>) => JsonValue | Promise<JsonValue>, conclude = false, kind: "practice" | `${string}:${string}` = "practice") {
   const id = `code${++serial}`, toolName = `problem_${id}`;
   const off = ctx.registerProblemType({ id, label: "Code", contractVersion: 1, tool: { toolName, description: "Pose code" }, problemSchema: Type.Object({}), submissionSchema: Type.String({ minLength: 1 }), processSubmission }); t.after(off);
-  const chat = chatStore.createChat("Isolated plugin problem", "practice");
+  const chat = chatStore.createChat("Isolated plugin problem", kind);
   chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
   const input = { statement: "Implement f", mode: "composition", modelSolution: "The committed solution", payload: {} };
   const occurrence = { messageId: `${id}-pose`, contentIndex: 0, toolCallId: `${id}-call`, toolName };
@@ -89,4 +89,17 @@ test("invalid submissions never process; ordinary processing failure remains acc
   assert.equal((await f.post("")).status, 400); assert.equal(calls, 0); assert.equal(f.submissions().length, 0);
   await f.settle(await f.post()); assert.equal(calls, 1);
   assert.deepEqual((f.submissions()[0] as { details: { processing: unknown } }).details.processing, { error: "Tests failed to launch" });
+});
+
+test("a plugin problem submission is accepted in a practice-shaped kind and refused in a teaching-shaped one", { timeout: 10000 }, async t => {
+  const offDrill = ctx.registerSessionKind({ id: "drill", label: "Drill", record: "graph", shape: "practice", prompts: { practice: "Drill." } }); t.after(offDrill);
+  const offLesson = ctx.registerSessionKind({ id: "lesson", label: "Lesson", record: "graph", prompts: { prober: "Probe.", teacher: "Teach." } }); t.after(offLesson);
+  let calls = 0;
+  const practice = await fixture(t, () => { calls++; return true; }, false, "problem-fixture:drill");
+  await practice.settle(await practice.post());
+  assert.equal(calls, 1); assert.equal(practice.submissions().length, 1); assert.equal(practice.factories(), 1);
+  const teaching = await fixture(t, () => { calls++; return true; }, false, "problem-fixture:lesson");
+  const refused = await teaching.post();
+  assert.equal(refused.status, 400); assert.match(await refused.text(), /no longer active/);
+  assert.equal(calls, 1); assert.equal(teaching.submissions().length, 0); assert.equal(teaching.factories(), 0);
 });

@@ -13,6 +13,8 @@
 
 import type { ChatKind } from "../core/contracts/chat.ts";
 import type { PreparedPluginSessionKind } from "../core/plugin-session-kinds.ts";
+import type { PluginSessionShape } from "../core/plugins.ts";
+import { hasProbeDone, type LhMessage } from "../core/native-messages.ts";
 import { parsePluginKindId } from "../core/session-kinds.ts";
 import type { PluginSessionKindResolution } from "./plugin-host.ts";
 import { getPluginHost } from "./plugins.ts";
@@ -47,6 +49,22 @@ export async function resolveChatSessionKind(kind: ChatKind | undefined): Promis
 	return classifySessionKind(kind, lookup);
 }
 
+/** The lifecycle shape a resolved session kind runs: native practice and
+ *  practice-shaped plugin kinds are practice; everything else is teaching
+ *  (an unavailable kind cannot run a turn, and reads as teaching). */
+export function sessionShape(kind: ChatSessionKind): PluginSessionShape {
+	if (kind.status === "native") return kind.id === "practice" ? "practice" : "teaching";
+	if (kind.status === "plugin") return kind.definition.shape;
+	return "teaching";
+}
+
+/** The phase a turn runs: practice from turn 1 for the practice shape; probe
+ *  until probe_done, then teach, for the teaching shape. */
+export function turnPhaseOf(shape: PluginSessionShape, messages: readonly LhMessage[]): "practice" | "teach" | "probe" {
+	if (shape === "practice") return "practice";
+	return hasProbeDone(messages) ? "teach" : "probe";
+}
+
 /** The read-only refusal (P5) — the same envelope for turns and side chats. */
 export function sessionKindUnavailableResponse(kind: Extract<ChatSessionKind, { status: "unavailable" }>): Response {
 	return Response.json({
@@ -62,6 +80,8 @@ export function sessionKindUnavailableResponse(kind: Extract<ChatSessionKind, { 
 export interface SessionKindStatus {
 	id: ChatKind;
 	available: boolean;
+	/** Available kinds only: the lifecycle the kind runs. */
+	shape?: PluginSessionShape;
 	/** Plugin kinds only: the kind's label while available. */
 	label?: string;
 	pluginId?: string;
@@ -69,7 +89,7 @@ export interface SessionKindStatus {
 }
 
 export function sessionKindStatus(kind: ChatSessionKind): SessionKindStatus {
-	if (kind.status === "native") return { id: kind.id, available: true };
-	if (kind.status === "plugin") return { id: kind.id, available: true, label: kind.definition.label, pluginId: kind.pluginId, pluginName: kind.pluginName };
+	if (kind.status === "native") return { id: kind.id, available: true, shape: sessionShape(kind) };
+	if (kind.status === "plugin") return { id: kind.id, available: true, shape: kind.definition.shape, label: kind.definition.label, pluginId: kind.pluginId, pluginName: kind.pluginName };
 	return { id: kind.id, available: false, pluginId: kind.pluginId, pluginName: kind.pluginName };
 }

@@ -66,6 +66,8 @@ export interface PluginKindSummary {
 export interface PluginSessionKindSummary extends PluginKindSummary {
 	/** The record it extracts into: "graph" or a full record kind id. */
 	record: string;
+	/** The lifecycle it runs. The host always sets it; read an absent value as "teaching". */
+	shape?: PluginSessionShape;
 	/** Trusted SVG markup, when the definition supplies one. */
 	icon?: string;
 }
@@ -206,20 +208,35 @@ export type PluginSessionKindToolDelta = Record<string, boolean>;
 export type PluginSessionKindPrompt = string | readonly PluginPromptPart[];
 export type PluginPromptPart = { readonly text: string } | { readonly segment: string };
 
-/** A teaching-shaped session kind (prober → probe_done → teacher). Other
- * plugins' matching instruction contributions still apply additively. */
-export interface PluginSessionKindDefinition {
+/** The lifecycle a session kind runs: "teaching" (prober → probe_done → teacher)
+ * or "practice" (the practice agent from the first turn: problem + conclude). */
+export type PluginSessionShape = "teaching" | "practice";
+interface PluginSessionKindDefinitionBase {
 	/** Local id (lowercase words joined by hyphens); the full id is "<pluginId>:<id>". */
 	id: string;
 	label: string;
 	/** The record this kind extracts into: "graph" or any plugin's full record kind id. */
 	record: string;
-	/** This kind's job and method for each phase. */
-	prompts: { prober: PluginSessionKindPrompt; teacher: PluginSessionKindPrompt };
-	tools?: { prober?: PluginSessionKindToolDelta; teacher?: PluginSessionKindToolDelta };
 	/** Trusted SVG markup for the host's doors, mode switch and session rows. */
 	icon?: string;
 }
+/** A teaching-shaped session kind (prober → probe_done → teacher); the default
+ * when `shape` is absent. */
+export interface PluginTeachingSessionKindDefinition extends PluginSessionKindDefinitionBase {
+	shape?: "teaching";
+	/** This kind's job and method for each phase. */
+	prompts: { prober: PluginSessionKindPrompt; teacher: PluginSessionKindPrompt };
+	tools?: { prober?: PluginSessionKindToolDelta; teacher?: PluginSessionKindToolDelta };
+}
+/** A practice-shaped session kind: one practice phase. `conclude` is always kept. */
+export interface PluginPracticeSessionKindDefinition extends PluginSessionKindDefinitionBase {
+	shape: "practice";
+	/** This kind's job and method for the practice phase. */
+	prompts: { practice: PluginSessionKindPrompt };
+	tools?: { practice?: PluginSessionKindToolDelta };
+}
+/** Other plugins' matching instruction contributions still apply additively. */
+export type PluginSessionKindDefinition = PluginTeachingSessionKindDefinition | PluginPracticeSessionKindDefinition;
 /** One host-chunked batch of a session's raw saved transcript. */
 export interface PluginRecordBatch {
 	/** Full record kind id. */
@@ -309,7 +326,7 @@ export interface PluginBackendContext {
 	 * results must be JSON-compatible; validate input in the handler. Invalid or
 	 * duplicate names throw. Returns unregister; this is not an arbitrary HTTP API. */
 	handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): () => void;
-	/** Register a teaching-shaped session kind. Invalid or duplicate definitions throw.
+	/** Register a teaching- or practice-shaped session kind. Invalid or duplicate definitions throw.
 	 * Unregister makes its saved sessions read-only until it is registered again. */
 	registerSessionKind(definition: PluginSessionKindDefinition): () => void;
 	/** Register a record kind whose coverage the host keeps under

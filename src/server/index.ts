@@ -60,7 +60,7 @@ export { sessionCost } from "./pricing.ts";
 export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport } from "./plugins.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 // Session/record kinds (stage B): kind resolution for routes and pages.
-export { resolveChatSessionKind, sessionKindStatus, sessionKindUnavailableResponse, type ChatSessionKind, type SessionKindStatus } from "./session-kinds.ts";
+export { resolveChatSessionKind, sessionKindStatus, sessionKindUnavailableResponse, sessionShape, type ChatSessionKind, type SessionKindStatus } from "./session-kinds.ts";
 export { pluginRecordExtractionEnabled, resolveChatRecord, type ChatRecordTarget } from "./record-kinds.ts";
 export { runRecordExtraction } from "./record-extraction.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";

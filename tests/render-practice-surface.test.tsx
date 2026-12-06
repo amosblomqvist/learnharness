@@ -18,6 +18,9 @@ import { renderWithInteractionLayers as renderToStaticMarkup } from "./interacti
 import { describe, it } from "node:test";
 
 import { PracticeDock } from "../components/practice-dock.tsx";
+import { nextProblemReady } from "../components/practice-pause.ts";
+import { DraftShell, startDraftSession } from "../components/new-session.tsx";
+import { SessionRow } from "../components/sidebar.tsx";
 import { ConcludeCard, ProblemCard, ThinkingCard } from "../components/practice-cards.tsx";
 import { GraphContextCard } from "../components/graph-context-card.tsx";
 import { newGraphContextMessage } from "../src/core/native-messages.ts";
@@ -260,5 +263,54 @@ describe("GraphContextCard", () => {
 			[{ id: "n1", name: "A", statement: "S." }], [],
 		) as unknown as LhMessage]);
 		assert.equal((view[0]!.parts[0] as { type: string }).type, "data-graph-context");
+	});
+});
+
+// ── The practice surface in a practice-shaped plugin kind ────────────────
+
+describe("the practice surface follows the session's shape", () => {
+	const posed = (): LhMessage[] => [
+		{ id: "a1", role: "assistant", content: [{ type: "toolCall", id: "call_p1", name: PRACTICE_PROBLEM_TOOL, arguments: { statement: "Show…" } }], timestamp: 1 } as unknown as LhMessage,
+		{ id: "r1", role: "toolResult", toolCallId: "call_p1", toolName: PRACTICE_PROBLEM_TOOL, content: [{ type: "text", text: "Problem posed" }], isError: false, timestamp: 2 } as unknown as LhMessage,
+		{ id: "a2", role: "assistant", content: [{ type: "toolCall", id: "call_c1", name: "conclude", arguments: { outcome: "solved", verdict: "ok", rung: null, missClass: null, retest: false } }], timestamp: 3 } as unknown as LhMessage,
+		{ id: "r2", role: "toolResult", toolCallId: "call_c1", toolName: "conclude", content: [{ type: "text", text: "Concluded" }], isError: false, timestamp: 4 } as unknown as LhMessage,
+	];
+
+	it("Next is ready between problems in any practice-shaped session, never in a teaching one", () => {
+		assert.equal(nextProblemReady({ shape: "practice", idle: true, messages: posed() }), true, "a plugin practice kind gets Next");
+		assert.equal(nextProblemReady({ shape: "teaching", idle: true, messages: posed() }), false);
+		assert.equal(nextProblemReady({ shape: "practice", idle: false, messages: posed() }), false, "busy or mid-problem: no Next");
+		assert.equal(nextProblemReady({ shape: "practice", idle: true, messages: [] }), false, "the opening turn is owed, not the move-on");
+	});
+
+	it("the draft of a practice-shaped kind reads as practice; graph picks only where the kind records to the graph", () => {
+		const graphDrill = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" graphPicks={true} pluginKind={{ label: "Graph drill", pluginName: "Lang", available: true }} />);
+		assert.match(graphDrill, /New Graph drill session/);
+		assert.match(graphDrill, /What do you want to practice\?/);
+		assert.match(graphDrill, /data-testid="practice-props-chip"/);
+		const recordDrill = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" graphPicks={false} pluginKind={{ label: "Drill", pluginName: "Lang", available: true }} />);
+		assert.match(recordDrill, /What do you want to practice\?/);
+		assert.doesNotMatch(recordDrill, /practice-props-chip/, "no graph picks for a plugin record");
+		assert.doesNotMatch(recordDrill, /knowledge graph/);
+		assert.doesNotMatch(recordDrill, /probing/);
+		const native = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" />);
+		assert.match(native, /practice-props-chip/, "native practice unchanged");
+		assert.match(native, /Pick nodes from your knowledge graph/);
+	});
+
+	it("a plugin practice draft carries its picks into the create", async () => {
+		const bodies: unknown[] = [];
+		const fetchLike = (async (_url: string, init?: RequestInit) => { bodies.push(JSON.parse(String(init?.body))); return Response.json({ id: "chat_1", title: "t" }); }) as typeof fetch;
+		const picks = [{ id: "n_1", name: "Parity", statement: "Odd + odd = even." }];
+		await startDraftSession("drill me", fetchLike, "lang:graph-drill", picks, undefined, undefined, true);
+		await startDraftSession("drill me", fetchLike, "lang:lesson", picks);
+		assert.deepEqual(bodies, [{ title: "drill me", kind: "lang:graph-drill", graphContext: { propositions: picks } }, { title: "drill me", kind: "lang:lesson" }]);
+	});
+
+	it("the sidebar row shows a waiting problem for a practice-shaped plugin kind", () => {
+		const chat = { id: "c1", title: "Drill", createdAt: "2026-11-22T00:00:00.000Z", updatedAt: new Date().toISOString(), messageCount: 2, phase: "probe", pendingQuestion: false, pendingProblem: true, busy: false, compacting: false, kind: "lang:drill" } as never;
+		const kind = { id: "lang:drill", label: "Drill", record: "lang:vocab", shape: "practice", pluginId: "lang", pluginName: "Lang" } as const;
+		assert.match(renderToStaticMarkup(<SessionRow chat={chat} kind={kind} active={false} onOpen={() => {}} />), /Problem waiting/);
+		assert.doesNotMatch(renderToStaticMarkup(<SessionRow chat={chat} kind={{ ...kind, shape: "teaching" }} active={false} onOpen={() => {}} />), /Problem waiting/);
 	});
 });

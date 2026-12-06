@@ -48,10 +48,22 @@ export function sessionKindIdOf(kind: ChatKind | undefined): ChatKind {
 	return kind ?? "teach";
 }
 
-/** The lifecycle SHAPE a session kind runs (owner ruling q55: plugin kinds
- *  are teaching-shaped; the plugin-contract unions keep this as their shape). */
+/** The lifecycle SHAPE of a session kind id, by the native mapping only. A
+ *  plugin kind's own shape lives in its definition (server/session-kinds.ts
+ *  sessionShape); without it a plugin kind id reads as teaching. */
 export function sessionShapeOf(kind: ChatKind | undefined): "teaching" | "practice" {
 	return kind === "practice" ? "practice" : "teaching";
+}
+
+/** A record as a gate sees it: `shape` is the server-resolved shape of its
+ *  kind (plugin kinds carry their declared shape); absent, the native
+ *  mapping above decides, so an unresolved plugin kind reads as teaching. */
+export interface ShapedRecord {
+	kind?: string;
+	shape?: "teaching" | "practice";
+}
+export function shapeOfRecord(record: ShapedRecord): "teaching" | "practice" {
+	return record.shape ?? sessionShapeOf(record.kind as ChatKind | undefined);
 }
 
 /** The record kind a chat of a NATIVE session kind extracts into; null when

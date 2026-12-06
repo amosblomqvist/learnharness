@@ -35,7 +35,7 @@ const { PUT: putSettingsSection } = await import("../app/api/settings/[section]/
 const { POST: extractRoute } = await import("../app/api/graph/coverage/extract/route.ts");
 const { DELETE: deleteChatRoute } = await import("../app/api/chats/[id]/route.ts");
 const { PluginFrontendManager } = await import("../components/plugin-manager.ts");
-const { kindCatalog, kindsForRecord, recordOfKind, sessionFilters, matchesSessionFilter } = await import("../components/session-kind-catalog.ts");
+const { kindCatalog, kindsForRecord, recordOfKind, sessionFilters, matchesSessionFilter, graphPicksFor, sessionKindOf } = await import("../components/session-kind-catalog.ts");
 
 const host = await getPluginHost();
 await host.setEnabled(PLUGIN, true);
@@ -125,6 +125,33 @@ describe("C2/C3 — the client catalog", () => {
 		assert.equal(matchesSessionFilter(undefined, "teach"), true);
 		assert.equal(matchesSessionFilter("off:x", "all"), true);
 		assert.equal(matchesSessionFilter("off:x", "teach"), false);
+	});
+});
+
+describe("the client reads each kind's shape", () => {
+	const plugin = (id: string, extra: Partial<PluginInfo>) => ({ info: { id, origin: "community" as const, enabled: true, status: "active" as const, revision: "1", manifest: { apiVersion: 1 as const, id, name: `${id} name`, version: "1.0.0", minAppVersion: "0.4.1" }, ...extra } }) as never;
+	const catalog = kindCatalog({ plugins: [plugin("lang", { sessionKinds: [
+		{ id: "lang:lesson", label: "Lesson", record: "lang:vocab", shape: "teaching" },
+		{ id: "lang:drill", label: "Drill", record: "lang:vocab", shape: "practice" },
+		{ id: "lang:graph-drill", label: "Graph drill", record: "graph", shape: "practice" },
+		{ id: "lang:older", label: "Older", record: "graph" },
+	], recordKinds: [{ id: "lang:vocab", label: "Vocabulary", chunkTokens: 800, purge: true }] })], recordViews: [] });
+
+	it("the mode switch carries each kind's shape", () => {
+		assert.deepEqual(kindsForRecord(catalog, "graph").map(({ id, shape }) => ({ id, shape })), [
+			{ id: "teach", shape: "teaching" }, { id: "practice", shape: "practice" }, { id: "lang:graph-drill", shape: "practice" }, { id: "lang:older", shape: "teaching" },
+		]);
+		assert.deepEqual(kindsForRecord(catalog, "lang:vocab").map(({ id, shape }) => ({ id, shape })), [{ id: "lang:lesson", shape: "teaching" }, { id: "lang:drill", shape: "practice" }]);
+	});
+
+	it("graph picks are offered for native practice and practice-shaped kinds that record to the graph only", () => {
+		const picks = (kind: Parameters<typeof sessionKindOf>[1]) => graphPicksFor(kind, sessionKindOf(catalog, kind));
+		assert.equal(picks("practice"), true, "native unchanged");
+		assert.equal(picks("teach"), false);
+		assert.equal(picks("lang:graph-drill"), true);
+		assert.equal(picks("lang:drill"), false, "a plugin record: no graph picks");
+		assert.equal(picks("lang:older"), false);
+		assert.equal(picks("lang:gone"), false);
 	});
 });
 
