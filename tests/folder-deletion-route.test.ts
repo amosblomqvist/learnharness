@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, beforeEach, it } from "node:test";
+import { after, beforeEach, describe, it } from "node:test";
 import { folderDeletionScope, type GraphNode } from "../src/core/index.ts";
+import type { PluginBackendContext } from "../src/core/plugins.ts";
 
 // The sidebar's folder Delete (owner, 2026-11-18): the folder, its
 // subfolders and every session inside go; imported notes inside move to the
@@ -11,13 +12,25 @@ import { folderDeletionScope, type GraphNode } from "../src/core/index.ts";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-folder-deletion-"));
 process.env.LH_DATA_DIR = root; process.env.LH_AUTH_FILE = path.join(root, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}\n");
+const realFetch = globalThis.fetch;
+globalThis.fetch = async () => { throw Error("Unexpected external network"); };
+// The stage-B fixture plugin gives the plugin-record cases a record kind
+// that declares purge. Its install and enable state survive the per-test wipe.
+const PLUGIN = "kinds-fixture", LESSON = "kinds-fixture:lesson";
+const fixtureDist = path.join(root, "plugins", PLUGIN, "dist");
+fs.cpSync(path.resolve("tests/fixtures/session-kinds-plugin"), fixtureDist, { recursive: true });
+const KEEP = new Set(["plugins", "plugins-state.json"]);
 const { DELETE } = await import("../app/api/graph/sources/folders/[id]/route.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { sourceDirectory } = await import("../src/server/source-organization.ts");
 const { deleteFolderWithSessions } = await import("../src/server/source-deletion.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
-beforeEach(() => { fs.rmSync(root, { recursive: true, force: true }); fs.mkdirSync(root); fs.writeFileSync(process.env.LH_AUTH_FILE!, "{}\n"); });
-after(() => fs.rmSync(root, { recursive: true, force: true }));
+const { getPluginHost } = await import("../src/server/plugins.ts");
+beforeEach(() => {
+	for (const entry of fs.readdirSync(root)) if (!KEEP.has(entry)) fs.rmSync(path.join(root, entry), { recursive: true, force: true });
+	fs.writeFileSync(process.env.LH_AUTH_FILE!, "{}\n");
+});
+after(async () => { await (await getPluginHost()).dispose(); globalThis.fetch = realFetch; fs.rmSync(root, { recursive: true, force: true }); });
 
 const scopeOf = (id: string) => folderDeletionScope(sourceDirectory.read(), id);
 const remove = (id: string, mode: string | null, scope: unknown = scopeOf(id)) => DELETE(
@@ -140,4 +153,110 @@ it("rechecks after yielding for extraction wind-down, before starting destructiv
 	await assert.rejects(pending, { status: 409, code: "folder_scope_changed" });
 	assert.ok([teach, practice, kept].every((chat) => stores.chatStore.getChat(chat.id)));
 	assert.equal(stores.graphStore.readNodes().length, 3);
+});
+
+// Plugin records: all or nothing, as for one session.
+// Traces go only if every session in the folder can be cleaned: the graph,
+// or a plugin record that is available and declares purge. Sessions with no
+// record (practice) never block. Otherwise a purge request is refused (409)
+// with nothing deleted, and the folder can still go with its traces kept.
+describe("folder deletion with plugin records", () => {
+	type Control = { purgeGate?: ((chatId: string) => Promise<void>) | null; purgeFail: boolean; purged: string[] };
+	const host = async () => { const h = await getPluginHost(); await h.setEnabled(PLUGIN, true); return h; };
+	const control = async () => await (await host()).call(PLUGIN, "control") as Control;
+	const context = async () => await (await host()).call(PLUGIN, "context") as PluginBackendContext;
+	const notebookRows = async (chatId: string) => (await (await host()).call(PLUGIN, "notebook") as Array<{ chatId: string }>).filter((row) => row.chatId === chatId).length;
+	const seedNotebook = async (chatId: string) => {
+		fs.appendFileSync(path.join((await context()).dataDirectory, "notebook.jsonl"), JSON.stringify({ batchId: `seed-${chatId}`, chatId, messages: [] }) + "\n");
+	};
+	const purgedCount = async (chatId: string) => (await control()).purged.filter((id) => id === chatId).length;
+
+	async function pluginSetup(kind: string = LESSON) {
+		const base = setup();
+		const lessonA = stores.chatStore.createChat("Lesson A", kind as `${string}:${string}`);
+		const lessonB = stores.chatStore.createChat("Lesson B", kind as `${string}:${string}`);
+		const state = sourceDirectory.read().organization;
+		state.placements[lessonA.id] = { folderId: "inner" };
+		state.placements[lessonB.id] = { folderId: "outer" };
+		stores.sourceOrganizationStore.write(state);
+		await seedNotebook(lessonA.id); await seedNotebook(lessonB.id);
+		return { ...base, lessonA, lessonB };
+	}
+	const allKept = (...ids: string[]) => ids.every((id) => stores.chatStore.getChat(id));
+
+	it("purges every plugin-record session once, removes the graph traces, and the practice session does not block", async () => {
+		const { teach, practice, lessonA, lessonB } = await pluginSetup();
+		const response = await remove("outer", "purge");
+		assert.equal(response.status, 200);
+		assert.deepEqual(new Set((await response.json() as { deletedChatIds: string[] }).deletedChatIds), new Set([teach.id, practice.id, lessonA.id, lessonB.id]));
+		assert.equal(await purgedCount(lessonA.id), 1);
+		assert.equal(await purgedCount(lessonB.id), 1);
+		assert.equal(await notebookRows(lessonA.id) + await notebookRows(lessonB.id), 0, "the plugin removed their rows");
+		assert.deepEqual(stores.graphStore.readNodes().map((n) => n.id).sort(), ["book_only", "shared"]);
+	});
+
+	it("preserve never calls a plugin purge", async () => {
+		const { lessonA, lessonB } = await pluginSetup();
+		assert.equal((await remove("outer", "preserve")).status, 200);
+		assert.equal(await purgedCount(lessonA.id) + await purgedCount(lessonB.id), 0);
+		assert.equal(await notebookRows(lessonA.id), 1, "record data kept");
+		assert.equal(stores.graphStore.readNodes().length, 3);
+	});
+
+	it("an unavailable record refuses purge with nothing deleted; preserve still works", async () => {
+		const { teach, practice, lessonA, lessonB } = await pluginSetup();
+		const before = structuredClone(sourceDirectory.read().organization);
+		await (await getPluginHost()).setEnabled(PLUGIN, false);
+		try {
+			const response = await remove("outer", "purge");
+			assert.equal(response.status, 409);
+			const body = await response.json() as { code: string; error: string };
+			assert.equal(body.code, "record-kind-unavailable");
+			assert.match(body.error, /Lesson [AB]/);
+			assert.ok(allKept(teach.id, practice.id, lessonA.id, lessonB.id));
+			assert.deepEqual(sourceDirectory.read().organization, before);
+			assert.equal(stores.graphStore.readNodes().length, 3, "graph traces untouched");
+			assert.equal((await remove("outer", "preserve")).status, 200);
+			assert.equal(stores.chatStore.getChat(lessonA.id), null);
+		} finally { await (await getPluginHost()).setEnabled(PLUGIN, true); }
+		assert.equal(await notebookRows(lessonA.id), 1, "preserve kept the record data");
+	});
+
+	it("a record without purge refuses purge; preserve still works", async () => {
+		const ctx = await context();
+		const offRecord = ctx.registerRecordKind({ id: "plain", label: "Plain", extract() {} });
+		const offKind = ctx.registerSessionKind({ id: "plain-lesson", label: "Plain lesson", record: `${PLUGIN}:plain`, prompts: { prober: "a", teacher: "b" } });
+		try {
+			const { teach, lessonA, lessonB } = await pluginSetup(`${PLUGIN}:plain-lesson`);
+			const response = await remove("outer", "purge");
+			assert.equal(response.status, 409);
+			const body = await response.json() as { code: string; error: string };
+			assert.equal(body.code, "purge-unsupported");
+			assert.match(body.error, /^Plain cannot remove the traces of “Lesson [AB]”$/);
+			assert.ok(allKept(teach.id, lessonA.id, lessonB.id));
+			assert.equal(stores.graphStore.readNodes().length, 3);
+			assert.equal((await remove("outer", "preserve")).status, 200);
+		} finally { offKind(); offRecord(); }
+	});
+
+	it("a failing purge keeps the folder, every session and the graph traces; a retry finishes", async () => {
+		const { teach, practice, lessonA, lessonB } = await pluginSetup();
+		const before = structuredClone(sourceDirectory.read().organization);
+		const live = await control();
+		live.purgeGate = async (chatId) => { if (chatId === lessonB.id) throw new Error("fixture purge failure"); };
+		try {
+			const response = await remove("outer", "purge");
+			assert.equal(response.status, 500);
+			const body = await response.json() as { code: string; error: string };
+			assert.equal(body.code, "purge_failed");
+			assert.equal(body.error, "Fixture notebook could not remove the traces of “Lesson B” — the folder was kept; try again");
+		} finally { live.purgeGate = null; }
+		assert.ok(allKept(teach.id, practice.id, lessonA.id, lessonB.id), "no session was deleted");
+		assert.deepEqual(sourceDirectory.read().organization, before, "the folder is unchanged");
+		assert.equal(stores.graphStore.readNodes().length, 3, "graph traces untouched");
+		assert.equal(await notebookRows(lessonB.id), 1, "the failed session's record data is kept");
+		assert.equal((await remove("outer", "purge")).status, 200, "retry succeeds");
+		assert.equal(await notebookRows(lessonA.id) + await notebookRows(lessonB.id), 0);
+		assert.equal(stores.graphStore.readNodes().length, 2);
+	});
 });

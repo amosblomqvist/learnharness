@@ -4,8 +4,10 @@ import { folderDeletionScope, type FolderDeletionScope } from "../core/session-f
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { sourceDirectory } from "./source-organization.ts";
-import { deleteIdleChatRecord, runningWorkBlocker, settleChatsForDeletion } from "./chats.ts";
+import { deleteIdleChatRecord, deletionBlocker, runningWorkBlocker, settleChatsForDeletion } from "./chats.ts";
 import { graphRevision } from "./graph.ts";
+import { resolveChatRecord, type ChatRecordTarget } from "./record-kinds.ts";
+import { runRecordHook, withRecordLock } from "./record-lock.ts";
 
 export class SourceDeletionError extends Error {
 	constructor(message: string, public status = 400, public code = "invalid_source_deletion") { super(message); }
@@ -100,6 +102,44 @@ function blockedIn(title: string | null, code: string, error: string): SourceDel
 	return new SourceDeletionError(message, code === "extraction_winding_down" ? 503 : 409, code);
 }
 
+type PluginPurgeTarget = Extract<ChatRecordTarget, { status: "plugin" }>;
+
+/** Purge asked for a folder: all or nothing, as for one session. Every
+ *  session's record must be the graph or an available plugin record that
+ *  declares purge; sessions with no record (practice) never block. Any
+ *  other record refuses with 409 before anything is touched. */
+async function folderPurgeTargets(directory: SourceDirectory, chatIds: readonly string[]): Promise<Array<{ chatId: string; title: string | null; record: PluginPurgeTarget }>> {
+	const labels = new Map(directory.sources.map((source) => [source.id, source.label]));
+	const targets: Array<{ chatId: string; title: string | null; record: PluginPurgeTarget }> = [];
+	for (const chatId of chatIds) {
+		const chat = stores.chatStore.getChat(chatId);
+		if (!chat) continue; // the scope re-check reports a vanished session
+		const record = await resolveChatRecord(chat.kind);
+		const name = `“${labels.get(chatId) ?? "Untitled"}”`;
+		if (record.status === "unavailable") {
+			throw new SourceDeletionError(`The record of ${name} belongs to a plugin that is disabled or not installed — delete the folder without removing its traces, or enable the plugin first`, 409, "record-kind-unavailable");
+		}
+		if (record.status !== "plugin") continue;
+		if (!record.definition.purge) throw new SourceDeletionError(`${record.label} cannot remove the traces of ${name}`, 409, "purge-unsupported");
+		targets.push({ chatId, title: labels.get(chatId) ?? null, record });
+	}
+	return targets;
+}
+
+/** Holds every distinct record kind's lock (in id order, one at a time —
+ *  nothing else holds two) around `body`, like the single-session delete
+ *  holds its record's lock around the purge and the deletion. */
+async function withRecordLocks<T>(records: readonly PluginPurgeTarget[], body: () => Promise<T>): Promise<T> {
+	const byKind = new Map<string, PluginPurgeTarget>();
+	for (const record of records) if (!byKind.has(record.recordKindId)) byKind.set(record.recordKindId, record);
+	const kinds = [...byKind.values()].sort((a, b) => a.recordKindId.localeCompare(b.recordKindId));
+	const enter = (index: number): Promise<T> => {
+		const record = kinds[index];
+		return record ? withRecordLock(record.recordKindId, record.signal, () => enter(index + 1)) : body();
+	};
+	return enter(0);
+}
+
 /**
  * The sidebar's folder Delete (owner, 2026-11-18): the folder, every
  * subfolder, and every session inside (practice included) go; imported
@@ -109,24 +149,71 @@ function blockedIn(title: string | null, code: string, error: string): SourceDel
  * session: preserve keeps their graph contributions, purge
  * removes their traces. The single-session choreography, batched: gates
  * (409, nothing touched) → the sessions' extraction runs cancelled and
- * awaited (503 on timeout) → one synchronous block (one ledger rewrite,
- * the session records, then the organization). Chains' source deletion is
- * unchanged.
+ * awaited (503 on timeout) → the plugin records' purges → one synchronous
+ * block (one ledger rewrite, the session records, then the organization).
+ * Chains' source deletion is unchanged.
+ *
+ * Plugin records: a purge is all or nothing. If any session's record is
+ * unavailable or declares no purge, the request is refused (409) before
+ * anything is touched. Otherwise every plugin-record session's purge runs
+ * first, under its record's lock, and the sync block runs while those
+ * locks are still held. If a purge fails (500 purge_failed), nothing of
+ * the host's is deleted: the folder, every session, the graph traces and
+ * the coverage rows stay. Sessions whose purge already finished have lost
+ * their plugin record data; purge is idempotent, so a retry finishes the
+ * deletion.
  */
 export async function deleteFolderWithSessions(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[] }> {
 	if (mode !== "preserve" && mode !== "purge") throw new SourceDeletionError('mode must be "preserve" or "purge"', 400, "bad_mode");
 	const expected = parseFolderDeletionScope(rawScope);
 	const initial = sourceDirectory.read();
 	const before = requireFolderDeletionScope(initial, folderId, expected);
+	// Only a requested purge resolves the plugin records. Plain deletion can
+	// still run with a plugin unavailable.
+	const purges = mode === "purge" ? await folderPurgeTargets(initial, before.chatIds) : [];
 	const settled = await settleChatsForDeletion(before.chatIds);
 	if (settled) {
 		const title = initial.sources.find((c) => c.id === settled.chatId)?.label ?? null;
 		throw blockedIn(title, settled.failure.code, settled.failure.error);
 	}
+	if (!purges.length) return finishFolderDeletion(folderId, mode, expected);
 
-	// THE SYNC BLOCK — no awaits below. Re-read: the folder's contents may
-	// have changed during the wind-down; every target is checked before any
-	// write, so a refusal still touches nothing.
+	let hooksCompleted = false;
+	let current = purges[0]!;
+	try {
+		return await withRecordLocks(purges.map((target) => target.record), async () => {
+			// Other chats' extracts may have kept these purges queued. Check
+			// again after admission, as the single-session delete does.
+			const directory = sourceDirectory.read();
+			const targets = requireFolderDeletionScope(directory, folderId, expected);
+			const labels = new Map(directory.sources.map((source) => [source.id, source.label]));
+			for (const id of targets.chatIds) {
+				const blocker = deletionBlocker(id);
+				if (blocker) throw blockedIn(labels.get(id) ?? null, blocker.code, blocker.error);
+			}
+			for (const target of purges) {
+				current = target;
+				const { record } = target;
+				const purge = record.definition.purge!;
+				record.requireActive();
+				await runRecordHook(() => purge(target.chatId, record.signal));
+				record.signal.throwIfAborted();
+				record.requireActive();
+			}
+			hooksCompleted = true;
+			return finishFolderDeletion(folderId, mode, expected);
+		});
+	} catch (error) {
+		if (hooksCompleted || error instanceof SourceDeletionError) throw error; // Don't misreport a host deletion failure as a purge failure.
+		console.error(`[folder ${folderId}] ${current.record.recordKindId} purge of ${current.chatId} failed:`, error);
+		throw new SourceDeletionError(`${current.record.label} could not remove the traces of “${current.title ?? "Untitled"}” — the folder was kept; try again`, 500, "purge_failed");
+	}
+}
+
+/** THE SYNC BLOCK — no awaits. Re-read: the folder's contents may have
+ *  changed during the wind-down or the purges; every target is checked
+ *  before any write, so a refusal still touches nothing. */
+function finishFolderDeletion(folderId: string, mode: ChatDeleteMode, expected: FolderDeletionScope): SourceDirectory & { graphRevision: number; deletedChatIds: string[] } {
 	const directory = sourceDirectory.read();
 	const targets = requireFolderDeletionScope(directory, folderId, expected);
 	const running = new Set(extractionStatuses().map((run) => run.chatId));

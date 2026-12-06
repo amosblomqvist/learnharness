@@ -150,7 +150,9 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 	return deletionBlocker(chatId) ?? finishChatDeletion(chatId, mode);
 }
 
-function deletionBlocker(chatId: string): Extract<ChatDeleteOutcome, { ok: false }> | null {
+/** Re-checked under the record lock, before and after a purge hook: the chat
+ *  is gone, work started, or an extraction is queued (aborted, retryable). */
+export function deletionBlocker(chatId: string): Extract<ChatDeleteOutcome, { ok: false }> | null {
 	if (!stores.chatStore.getChat(chatId)) return { ok: false, status: 404, code: "not_found", error: "No such session" };
 	const work = runningWorkBlocker(chatId);
 	if (work) return work;

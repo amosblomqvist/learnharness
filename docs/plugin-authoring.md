@@ -709,6 +709,14 @@ make `purge` idempotent: a refused deletion is retried with the same call. Witho
 choice is shown disabled. The session `DELETE` route takes `mode=preserve` or
 `mode=purge`.
 
+Deleting a folder applies the same rule to every session inside, all or nothing. Its
+traces box is offered only when every session's record can remove its traces (the graph,
+or a record that declares `purge`); one session whose record is unavailable or has no
+`purge` disables the box for the whole folder. The host calls `purge` once per session,
+under the record's lock, before it deletes anything. If one rejects, the folder and all
+its sessions are kept; sessions purged before it have already left your record, so a
+retry calls `purge` for them again.
+
 The host also owns the record's lifecycle controls. The plugin's settings page shows an
 "Extraction into <label>" switch per record kind (on by default; stored in the app's
 settings, not the plugin's): off means no post-turn trigger, no coverage ring and a

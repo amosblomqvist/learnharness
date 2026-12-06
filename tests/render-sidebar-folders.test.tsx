@@ -52,3 +52,32 @@ it("the folder Delete reuses the session dialog's surface with plural wording", 
 	assert.match(one.body, /the 1 session inside/);
 	assert.match(one.body, /1 imported notes file inside moves to “Top”\./);
 });
+
+it("the folder Delete offers traces only when every session's record can remove them", async () => {
+	const { DeleteSessionBody, folderDeleteCopy, folderDeletionChoice } = await import("../components/delete-session-dialog.tsx");
+	const input = { sessions: 3, subfolders: 1, notes: 2, parentName: null };
+	const copy = folderDeleteCopy(input);
+	const vocab = { id: "lang:vocab", label: "Vocabulary", chunkTokens: 800, purge: true, pluginId: "lang", pluginName: "Lang" };
+	const render = (choice: ReturnType<typeof folderDeletionChoice>) => renderToStaticMarkup(<DeleteSessionBody chat={{ id: "f1", title: "Physics" }} copy={copy} choice={choice}
+		traces={false} busy={false} failure={null} onTraces={() => {}} onClose={() => {}} onRun={() => {}} />);
+
+	// Graph and practice sessions only: unchanged wording, box enabled.
+	const graph = folderDeletionChoice(input, [{ status: "graph" }, { status: "none" }]);
+	assert.deepEqual(graph, { intro: copy.body, traces: { ...copy.traces, disabled: false } });
+
+	// A plugin record that declares purge joins the graph in the same box.
+	const mixed = folderDeletionChoice(input, [{ status: "graph" }, { status: "plugin", record: vocab }, { status: "none" }]);
+	assert.equal(mixed.intro, "This permanently removes the folder and the 3 sessions and 1 subfolder inside — the sessions’ messages, background jobs, and extraction records. Everything they added to the graph and Vocabulary stays unless you check below. 2 imported notes files inside move to the top level. This cannot be undone.");
+	assert.deepEqual(mixed.traces, { title: "Also remove their traces", body: `${copy.traces.body} Lang removes what these sessions added to Vocabulary.`, disabled: false });
+	assert.doesNotMatch(render(mixed), /disabled=""/);
+	const pluginOnly = folderDeletionChoice(input, [{ status: "plugin", record: vocab }]);
+	assert.deepEqual(pluginOnly.traces, { title: "Also remove their Vocabulary traces", body: "Lang removes what these sessions added to Vocabulary.", disabled: false });
+
+	// One session whose record cannot be cleaned disables the box for all.
+	const unavailable = folderDeletionChoice(input, [{ status: "graph" }, { status: "unavailable", label: null }]);
+	assert.match(unavailable.intro, /extraction records\. Everything they added stays\. 2 imported notes files/);
+	assert.deepEqual(unavailable.traces, { title: "Also remove their traces", body: "Unavailable while the plugin that owns a session's record is disabled or not installed.", disabled: true });
+	assert.match(render(unavailable), /data-testid="delete-traces-checkbox"[^>]*disabled=""/);
+	const noPurge = folderDeletionChoice(input, [{ status: "graph" }, { status: "plugin", record: { ...vocab, purge: false } }]);
+	assert.deepEqual(noPurge.traces, { title: "Also remove their traces", body: "Unavailable because Vocabulary cannot remove a session's traces.", disabled: true });
+});

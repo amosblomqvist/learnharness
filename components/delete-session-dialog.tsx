@@ -53,6 +53,42 @@ export function folderDeleteCopy(input: { sessions: number; subfolders: number; 
 	};
 }
 
+/** What the folder Delete offers for its sessions' records: all or
+ *  nothing, as for one session. The box removes the traces only when every
+ *  session's record can: the graph, or a plugin record that declares purge.
+ *  Sessions with no record (practice) never block. One unavailable record,
+ *  or one without purge, shows the box disabled with the reason. A folder
+ *  of graph (and practice) sessions keeps folderDeleteCopy's wording. Pure,
+ *  for render pins. */
+export function folderDeletionChoice(input: Parameters<typeof folderDeleteCopy>[0], records: readonly ChatRecordView[]): DeletionChoice {
+	const copy = folderDeleteCopy(input);
+	const plugins = new Map<string, Extract<ChatRecordView, { status: "plugin" }>["record"]>();
+	for (const record of records) if (record.status === "plugin" && !plugins.has(record.record.id)) plugins.set(record.record.id, record.record);
+	const unavailable = records.some((record) => record.status === "unavailable");
+	const noPurge = [...plugins.values()].find((record) => !record.purge);
+	const [removes, rest] = copy.body.split(" Everything they added to the graph stays unless you check below.");
+	if (unavailable || noPurge) {
+		return { intro: `${removes} Everything they added stays.${rest}`, traces: {
+			title: "Also remove their traces",
+			body: unavailable ? "Unavailable while the plugin that owns a session's record is disabled or not installed." : `Unavailable because ${noPurge!.label} cannot remove a session's traces.`,
+			disabled: true,
+		} };
+	}
+	if (!plugins.size) return { intro: copy.body, traces: { ...copy.traces, disabled: false } };
+	const graph = records.some((record) => record.status === "graph");
+	const labels = [...(graph ? ["the graph"] : []), ...[...plugins.values()].map((record) => record.label)];
+	const where = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}` : labels[0];
+	const pluginLines = [...plugins.values()].map((record) => `${record.pluginName} removes what these sessions added to ${record.label}.`);
+	return {
+		intro: `${removes} Everything they added to ${where} stays unless you check below.${rest}`,
+		traces: {
+			title: labels.length === 1 ? `Also remove their ${labels[0]} traces` : "Also remove their traces",
+			body: [...(graph ? [copy.traces.body] : []), ...pluginLines].join(" "),
+			disabled: false,
+		},
+	};
+}
+
 /** What the dialog offers for a session's record (stage C, owner C4/q52):
  *  the graph keeps its exact copy; a plugin record that declares purge gets
  *  the same checkbox in its own words; an unavailable record shows it
@@ -293,14 +329,15 @@ export function DeleteSessionBody({
 	return renderFrame ? renderFrame(frame) : frame;
 }
 /** The sidebar's folder Delete, on the session dialog's surface: the same
- *  unchecked traces box, the same retryable-failure line. */
+ *  unchecked traces box (from folderDeletionChoice), the same
+ *  retryable-failure line. */
 export function DeleteFolderDialog({
 	folder,
 	onClose,
 	onDeleted,
 	onStale,
 }: {
-	folder: { id: string; name: string; copy: DeleteDialogCopy; scope: FolderDeletionScope } | null;
+	folder: { id: string; name: string; copy: DeleteDialogCopy; choice: DeletionChoice; scope: FolderDeletionScope } | null;
 	onStale: (message: string) => void;
 	onClose: () => void;
 	onDeleted: (result: { deletedChatIds: string[]; graphRevision: number }) => void;
@@ -318,7 +355,7 @@ export function DeleteFolderDialog({
 
 	const run = async () => {
 		if (!folder || busy) return;
-		const mode: ChatDeleteMode = traces ? "purge" : "preserve";
+		const mode: ChatDeleteMode = traces && folder.choice.traces && !folder.choice.traces.disabled ? "purge" : "preserve";
 		setBusy(true);
 		setFailure(null);
 		try {
@@ -348,6 +385,7 @@ export function DeleteFolderDialog({
 	return <DeleteSessionBody
 				chat={{ id: folder.id, title: folder.name }}
 				copy={folder.copy}
+				choice={folder.choice}
 				traces={traces}
 				busy={busy}
 				failure={failure}

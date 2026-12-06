@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
-import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
+import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, folderDeletionChoice, type DeleteDialogCopy, type DeletionChoice } from "@/components/delete-session-dialog";
 import { SessionKindIcon, useKindCatalog } from "@/components/session-kind-icon";
 import { isPluginSessionKindId } from "@/src/core";
 import { matchesSessionFilter, recordOfKind, sessionFilters, sessionKindOf, type CatalogSessionKind, type SessionFilter } from "@/components/session-kind-catalog";
@@ -711,7 +711,7 @@ function SessionsSidebar() {
 	const [creatingFolder, setCreatingFolder] = useState<{ parentId: string | null } | null>(null);
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [ctxFolderId, setCtxFolderId] = useState<string | null>(null);
-	const [deletingFolder, setDeletingFolder] = useState<{ id: string; name: string; copy: DeleteDialogCopy; scope: FolderDeletionScope } | null>(null);
+	const [deletingFolder, setDeletingFolder] = useState<{ id: string; name: string; copy: DeleteDialogCopy; choice: DeletionChoice; scope: FolderDeletionScope } | null>(null);
 	const folderAnchorRef = useRef<HTMLElement | null>(null);
 	const openFolderContext = (e: React.MouseEvent<HTMLButtonElement>, id: string) => {
 		e.preventDefault();
@@ -763,13 +763,16 @@ function SessionsSidebar() {
 				.catch(() => reportFolderFailure("Could not delete the folder — network error."));
 			return;
 		}
-		const copy = folderDeleteCopy({
+		const input = {
 			sessions: scope.chatIds.length,
 			subfolders: scope.folderIds.length - 1,
 			notes: scope.noteIds.length,
 			parentName: folder.parentId === null ? null : organization.folders.find((f) => f.id === folder.parentId)?.name ?? null,
-		});
-		setDeletingFolder({ id, name: folder.name, copy, scope });
+		};
+		// Each session's record, as the session Delete reads it; the server
+		// re-checks and refuses a purge it cannot finish.
+		const records = scope.chatIds.map((chatId) => recordOfKind(catalog, chats?.find((c) => c.id === chatId)?.kind));
+		setDeletingFolder({ id, name: folder.name, copy: folderDeleteCopy(input), choice: folderDeletionChoice(input, records), scope });
 	};
 
 	const renderTree = (nodes: SessionTreeNode<ChatListItem>[], depth: number): React.ReactNode => nodes.map((node, index) => {
