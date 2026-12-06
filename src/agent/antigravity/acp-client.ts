@@ -184,10 +184,10 @@ export class AcpClient {
 			const params = msg.params ?? {};
 			const allowed = this.allowPermission ? this.allowPermission(params) : false;
 			const options = (params.options as Array<{ optionId?: string; kind?: string }> | undefined) ?? [];
-			// Approve once, never for the rest of the session; reject anything else.
-			const chosen = allowed
-				? options.find((opt) => opt.kind === "allow_once") ?? options.find((opt) => opt.kind === "allow_always")
-				: options.find((opt) => opt.kind === "reject_once") ?? options.find((opt) => opt.kind === "reject_always");
+			// Approve once, never for the rest of the session; reject anything else,
+			// including an allowed tool that agy offers only "always" for.
+			const once = allowed ? options.find((opt) => opt.kind === "allow_once") : undefined;
+			const chosen = once ?? options.find((opt) => opt.kind === "reject_once") ?? options.find((opt) => opt.kind === "reject_always");
 			const response = chosen?.optionId
 				? { outcome: { outcome: "selected", optionId: chosen.optionId } }
 				: { outcome: { outcome: "cancelled" } };

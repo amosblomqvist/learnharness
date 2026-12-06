@@ -134,17 +134,33 @@ test("AcpClient approves once, rejects other permission requests, and refuses cl
 
 	stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "fs/read_text_file", params: { path: "C:/secret.txt" } })}\n`);
 
+	// An offered tool that can only be allowed for the rest of the session is refused.
+	stdout.write(`${JSON.stringify({
+		jsonrpc: "2.0",
+		id: 4,
+		method: "session/request_permission",
+		params: {
+			toolCall: { title: "Run mcp_learnharness_ask_user_question" },
+			options: [
+				{ optionId: "always", kind: "allow_always" },
+				{ optionId: "deny", kind: "reject_once" },
+			],
+		},
+	})}\n`);
+
 	await new Promise((resolve) => setTimeout(resolve, 25));
 	client.close();
 
 	const replies = written.join("").trim().split("\n").map((line) => JSON.parse(line) as { id: string | number; result?: { outcome: { outcome: string; optionId?: string } }; error?: { code: number } });
-	assert.equal(replies.length, 3);
+	assert.equal(replies.length, 4);
 	assert.strictEqual(replies[0]?.id, "1");
 	assert.deepEqual(replies[0]?.result?.outcome, { outcome: "selected", optionId: "once" });
 	assert.strictEqual(replies[1]?.id, 2);
 	assert.deepEqual(replies[1]?.result?.outcome, { outcome: "selected", optionId: "deny" });
 	assert.strictEqual(replies[2]?.id, 3);
 	assert.equal(replies[2]?.error?.code, -32601);
+	assert.strictEqual(replies[3]?.id, 4);
+	assert.deepEqual(replies[3]?.result?.outcome, { outcome: "selected", optionId: "deny" });
 });
 
 test("AcpClient turns agy's sign-in prompts into the not-signed-in error", async () => {
