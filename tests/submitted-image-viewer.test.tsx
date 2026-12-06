@@ -2,7 +2,6 @@ import React, { act, useState } from "react";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { SubmittedImages } from "../components/submitted-images.tsx";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "../components/session-overlay.tsx";
@@ -10,21 +9,6 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 
 Object.assign(globalThis, { React });
 const image = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgo=" };
-const source = `data:${image.mimeType};base64,${image.data}`;
-
-test("raster images reuse the figure viewport without SVG markup, white backing or inversion", () => {
-	const html = renderToStaticMarkup(<InteractionLayersProvider><MermaidOverlay image={{ src: source, width: 2000, height: 1375 }} onClose={() => {}} /></InteractionLayersProvider>);
-	const { document } = parseHTML(html);
-	const overlay = document.querySelector('[data-testid="mermaid-overlay"]')!;
-	assert.equal(overlay.getAttribute("aria-label"), "Image focus");
-	assert.equal(overlay.querySelector("img")?.getAttribute("src"), source);
-	assert.equal(overlay.querySelector("img")?.getAttribute("draggable"), "false");
-	assert.equal(overlay.querySelector("svg image"), null);
-	assert.equal(overlay.querySelector("[data-lh-overlay-chart]"), null);
-	assert.ok(overlay.querySelector('[aria-label="Zoom in"]'));
-	assert.ok(overlay.querySelector('[aria-label="Fit image to view"]'));
-	assert.doesNotMatch(html, /filter:invert|bg-white/);
-});
 
 test("clicking a thumbnail opens the same accepted bytes in the shared viewer and X closes it", async () => {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");

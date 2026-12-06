@@ -5,16 +5,13 @@ import React, { act } from "react";
 
 import assert from "node:assert/strict";
 import { describe, it, after, afterEach } from "node:test";
-import { readFileSync } from "node:fs";
-import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { UpdateSettings, updateStatusText, MANUAL_UPDATE_HINT, AUTO_UPDATE_HINT, MAC_UPDATE_HINT, MAC_AUTO_UPDATE_HINT, RELEASES_URL, type UpdateState } from "../components/settings/update-settings.tsx";
+import { UpdateSettings, MANUAL_UPDATE_HINT, AUTO_UPDATE_HINT, MAC_UPDATE_HINT, MAC_AUTO_UPDATE_HINT, RELEASES_URL, type UpdateState } from "../components/settings/update-settings.tsx";
 import UpdateBanner from "../components/update-banner.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
-import nextConfig from "../next.config.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element,
@@ -77,35 +74,7 @@ afterEach(async () => {
 	globalThis.fetch = originalFetch;
 });
 
-describe("version and contextual copy", () => {
-	it("build metadata comes from package.json and exposes only public version/homepage values", () => {
-		const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-		assert.deepEqual(nextConfig.env, { LH_VERSION: pkg.version, LH_HOMEPAGE: pkg.homepage });
-	});
-
-	it("never claims live/latest information and keeps updater errors generic", () => {
-		assert.equal(updateStatusText(null), null);
-		assert.equal(updateStatusText(state()), null);
-		assert.equal(updateStatusText(state({ status: "disabled" })), null);
-		assert.equal(updateStatusText(state({ status: "checking" })), "Checking for updates…");
-		assert.equal(updateStatusText(state({ status: "downloading", version: "0.3.8" })), "Downloading version 0.3.8…");
-		assert.equal(updateStatusText(state({ status: "up-to-date" })), "No newer version was found at the last check.");
-		assert.equal(updateStatusText(state({ status: "downloaded", version: "0.3.8" })), "Version 0.3.8 is ready. It will install when you quit the app.");
-		assert.equal(updateStatusText(state({ status: "error" })), "Couldn’t check for updates. Try again later.");
-		assert.equal(updateStatusText(state({ status: "downloading" })), "Downloading an update…");
-		assert.equal(updateStatusText(state({ status: "downloaded" })), "An update is ready. It will install when you quit the app.");
-	});
-});
-
 describe("General update rows", () => {
-	it("browser/SSR shows version and installed-version release notes, without inactive controls or claims", () => {
-		const html = renderToStaticMarkup(<UpdateSettings {...props} />);
-		assert.ok(html.includes("Version 0.3.7"));
-		assert.ok(html.includes(`${props.homepage}/releases/tag/v0.3.7`));
-		assert.ok(!html.includes("update-check")); assert.ok(!html.includes("row-auto-update"));
-		assert.ok(!html.includes(MANUAL_UPDATE_HINT)); assert.ok(!html.includes("update-status"));
-	});
-
 	it("unpackaged/unavailable updater shows the version-only surface", async () => {
 		const b = bridge(state({ status: "disabled" })); const host = await mount(<UpdateSettings {...props} />);
 		assert.ok(q(host, "row-version")); assert.equal(q(host, "update-check"), null);

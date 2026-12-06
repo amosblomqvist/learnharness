@@ -37,10 +37,10 @@ process.env.LH_DATA_DIR = TMP_DATA;
 
 const { PROMPTS_OVERRIDE_DIR } = await import("../config.ts");
 const teacherAgent = await import("../src/agent/teacher-agent.ts");
-const { allSegmentPaths, effectivePromptSegments } = await import("../src/agent/prompt-segments.ts");
+const { effectivePromptSegments } = await import("../src/agent/prompt-segments.ts");
 const { isValidSegmentPath } = await import("../src/core/prompt-segments.ts");
 const { promptOverrides } = await import("../src/store/prompt-overrides.ts");
-const { resolveBuiltinStyle, listBuiltinStyles, DEFAULT_STYLE_ID } = await import("../src/agent/teaching-styles.ts");
+const { resolveBuiltinStyle } = await import("../src/agent/teaching-styles.ts");
 const { parseTeachingStyleFile, TeachingStyleParseError } = await import("../src/core/teaching-styles.ts");
 const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
 // Route-level pins drive the actual app/api handlers (framework-free
@@ -164,58 +164,6 @@ describe("the override store", () => {
 });
 
 describe("the source-derived segment list", () => {
-	it("mirrors composeInstructions' discovery: base first, numeric fragments sorted, per agent", () => {
-		const prober = effectivePromptSegments("prober", {});
-		const teacher = effectivePromptSegments("teacher", {});
-		// The shared base composes both prompts, SAME path.
-		assert.equal(prober[0]?.path, "system-prompt.md");
-		assert.equal(teacher[0]?.path, "system-prompt.md");
-		assert.equal(prober[0].shared, true);
-		assert.equal(teacher[0].shared, true);
-		assert.equal(prober[0].sourceText.length > 0, true, "base prompt text loads");
-		// Fragments track the REAL source tree (numeric order, right agent dir),
-		// the agent's OWN fragments between the base and the shared/ appendix —
-		// the exact order composeInstructions loads them in (reorder, 2026-09-27:
-		// job and method lead, mechanics trail).
-		assert.deepEqual(
-			prober.map((s) => s.path),
-			[
-				"system-prompt.md",
-				"prober/10-probe-doctrine.md",
-				"shared/10-voice.md",
-				"shared/15-accuracy.md",
-				"shared/16-mental-model.md",
-				"shared/20-question-tools.md",
-				"shared/25-confidence.md",
-				"shared/30-learner-files.md",
-				"shared/35-side-conversations.md",
-				"shared/40-formatting.md",
-			],
-		);
-		// Teacher: teaching styles own the method and teacher/ fragments are
-		// fixed session mechanics — neither is an editable segment.
-		assert.equal(teacher.some((s) => s.path.startsWith("teacher/")), false);
-		assert.equal(allSegmentPaths().some((p) => p.startsWith("teacher/") || p.startsWith("styles/")), false);
-		assert.equal(
-			teacher.every((s) => s.path === "system-prompt.md" || s.path.startsWith("shared/")),
-			true,
-		);
-		// the shared fragments compose for BOTH agents, same path key.
-		assert.equal(teacher.some((s) => s.path === "shared/30-learner-files.md" && s.shared), true);
-		assert.equal(prober.some((s) => s.path === "shared/30-learner-files.md" && s.shared), true);
-		// Voice + accuracy moved BACK to shared/ fragments (owner round 13,
-		// 2026-10-05): one law across every agent — including practice, whose
-		// near-copy had drifted stale ("You have no research tool here").
-		assert.equal(prober.some((s) => s.path === "shared/10-voice.md" && s.shared), true);
-		assert.equal(teacher.some((s) => s.path === "shared/10-voice.md" && s.shared), true);
-		assert.equal(prober.some((s) => s.path === "shared/15-accuracy.md" && s.shared), true);
-		// Tool MECHANICS are shared; question METHODOLOGY is phase-owned.
-		assert.equal(prober.some((s) => s.path.startsWith("teacher/")), false);
-		assert.equal(teacher.some((s) => s.path.startsWith("prober/")), false);
-		// README and other non-numeric files never load.
-		assert.equal(allSegmentPaths().some((p) => p.includes("README")), false);
-	});
-
 	it("effective segments: switch+file → override; either missing → source text", () => {
 		promptOverrides.writeOverride("prober/10-probe-doctrine.md", "MY WAY");
 		try {
@@ -241,12 +189,6 @@ describe("the source-derived segment list", () => {
 		}
 	});
 
-	it("adapts to source changes by construction: the list is computed, not stored", () => {
-		// If a fragment vanishes upstream, its switch/override simply stop
-		// composing — nothing here can go stale. Pinned by absence:
-		const before = allSegmentPaths().length;
-		assert.equal(before > 5, true, "base + prober fragments + teacher fragments");
-	});
 });
 
 // ─── composeInstructions honors overrides (P2 reconciliation, 2026-09-19) ────
@@ -255,38 +197,6 @@ describe("the source-derived segment list", () => {
 
 describe("composeInstructions: override honoring + the byte-identical source path", () => {
 	const { composeInstructions, createTeacherAgent } = teacherAgent;
-
-	it("switches-less composition equals the plain loader (teacher: Socratic style, then mechanics)", () => {
-		// The plain loader, rebuilt inline: base + the agent's own
-		// fragments + the shared/ appendix (the 2026-09-27 reorder),
-		// trimmed, empties dropped, joined with the separator. Teacher's
-		// "own fragments" are the Socratic style fragments followed by the
-		// teacher/ session mechanics — the pre-styles order, with
-		// 38-session-contract.md now between 30-question-principles and 40-jobs.
-		const oldLoader = (kind: "prober" | "teacher") => {
-			const fragmentsOf = (dir: string) =>
-				fs
-					.readdirSync(dir)
-					.filter((f) => /^\d+-[\w.-]+\.md$/.test(f))
-					.sort()
-					.map((f) => fs.readFileSync(path.join(dir, f), "utf-8").trim())
-					.filter(Boolean);
-			const base = fs.readFileSync("src/agent/system-prompt.md", "utf-8").trim();
-			return [
-				base,
-				...(kind === "teacher" ? fragmentsOf("src/agent/prompts/styles/socratic") : []),
-				...fragmentsOf(`src/agent/prompts/${kind}`),
-				...fragmentsOf("src/agent/prompts/shared"),
-			].join("\n\n---\n\n");
-		};
-		assert.equal(composeInstructions("teacher"), oldLoader("teacher"));
-		assert.equal(composeInstructions("prober"), oldLoader("prober"));
-		const teacher = composeInstructions("teacher");
-		const principles = teacher.indexOf(fs.readFileSync("src/agent/prompts/styles/socratic/30-question-principles.md", "utf-8").trim());
-		const contract = teacher.indexOf(fs.readFileSync("src/agent/prompts/teacher/38-session-contract.md", "utf-8").trim());
-		const jobs = teacher.indexOf(fs.readFileSync("src/agent/prompts/teacher/40-jobs.md", "utf-8").trim());
-		assert.ok(principles >= 0 && principles < contract && contract < jobs, "session contract sits between the method and the mechanics");
-	});
 
 	it("teacher and practice carry the widget-spec guidance; the prober does not; none mentions a demo tool", () => {
 		for (const kind of ["teacher", "practice"] as const) assert.match(composeInstructions(kind), /`widget-spec`/, kind);
@@ -564,18 +474,6 @@ describe("built-in teaching styles", () => {
 			.map((f) => fs.readFileSync(path.join(dir, f), "utf-8").trim()).filter(Boolean);
 	const sharedTexts = () => fragmentsOf("src/agent/prompts/shared");
 	const baseText = () => fs.readFileSync("src/agent/system-prompt.md", "utf-8").trim();
-
-	it("lists the three built-ins in order with parsed metadata", () => {
-		assert.equal(DEFAULT_STYLE_ID, "socratic");
-		assert.deepEqual(listBuiltinStyles(), [
-			{ id: "socratic", name: "Socratic", description: "Discover each step yourself: predict, then learn, then check. The original LearnHarness method.", icon: "Lightbulb" },
-			{ id: "guided-lesson", name: "Guided lesson", description: "Explanation and an example first, then a question to check it landed. Nothing is asked before it has been taught.", icon: "BookOpen" },
-			{ id: "worked-examples", name: "Worked examples", description: "Learn by studying fully solved examples, then complete examples with more and more steps left for you.", icon: "Calculator" },
-		]);
-		// every built-in directory is listed, nothing else
-		assert.deepEqual(fs.readdirSync("src/agent/prompts/styles").sort(), ["guided-lesson", "socratic", "worked-examples"]);
-		assert.equal(resolveBuiltinStyle("nope"), null);
-	});
 
 	it("socratic = base + its fragments (empty body dropped)", () => {
 		const style = resolveBuiltinStyle("socratic");

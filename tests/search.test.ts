@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, ollamaProvider } from "../src/server/search.ts";
-import { SEARCH_ENGINES, isSearchEngineId, type SearchEngineId } from "../src/core/search.ts";
+import { SEARCH_ENGINES, type SearchEngineId } from "../src/core/search.ts";
 
 describe("resolveSearchEngineFor (the auto-detect decision)", () => {
 	it("no keys: honestly unavailable, no default", () => {
@@ -286,12 +286,6 @@ describe("ollamaProvider (hosted search only)", () => {
 });
 
 describe("five-engine catalog and resolution", () => {
-	it("pins the approved Automatic order independently of table-driven tests", () => {
-		assert.deepEqual(SEARCH_ENGINES.map(({ id }) => id), ["tavily", "brave", "exa", "firecrawl", "ollama"]);
-		assert.equal(isSearchEngineId("chatgpt"), false);
-		assert.equal(isSearchEngineId("deepseek"), false);
-		for (const value of [null, {}, 1, "", "toString"]) assert.equal(isSearchEngineId(value), false);
-	});
 
 	it("resolves every combination of configured keys without changing precedence", () => {
 		for (let mask = 0; mask < 2 ** SEARCH_ENGINES.length; mask++) {

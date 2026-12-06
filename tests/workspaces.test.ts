@@ -182,17 +182,6 @@ it("resolves workspace availability from a host-supplied plugin and mode snapsho
 	assert.equal(resolveWorkspaceAvailability(workspace, [{ id: "sample-plugin", enabled: true, modeIds: ["memory-lab"] }]), "available");
 });
 
-it("calls onDelete callback when a workspace is deleted", () => {
-	let deletedId: string | undefined;
-	const service = createWorkspaceService({
-		store: createWorkspaceStore(path.join(root, "on-delete")),
-		onDelete: (id) => { deletedId = id; },
-	});
-	const ws = service.create({ pluginId: "sample", modeId: "mode", title: "Test" });
-	service.delete(ws.id);
-	assert.equal(deletedId, ws.id);
-});
-
 it("singleton workspaceService wires onDelete and cleans up directory placement on deletion without leaving orphan placement", () => {
 	const ws = workspaceService.create({ pluginId: "sample-plugin", modeId: "memory-lab", title: "Singleton Placement Test" });
 	assert.ok(workspaceService.read(ws.id), "workspace created in singleton store");

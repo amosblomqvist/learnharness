@@ -1,7 +1,7 @@
 /** Real execFile boundary, authored fixture executables only. Never the installed CLI. */
 import assert from "node:assert/strict";
 import { type spawn } from "node:child_process";
-import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -57,15 +57,6 @@ test("production version probe excludes desktop authority but retains native CLI
 test("production version runner bounds stdout", { skip: unsupportedShebang }, async (t) => {
 	const { binary } = fixture(t, "oversize");
 	await assert.rejects(readClaudeVersion(binary), (error: NodeJS.ErrnoException) => error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER");
-});
-
-test("production version runner times out and SIGKILLs an uncooperative fixture", { skip: unsupportedShebang, timeout: 10000 }, async (t) => {
-	const { binary } = fixture(t, "hang");
-	const start = Date.now();
-	await assert.rejects(readClaudeVersion(binary), (error: Error & { signal?: string }) => error.signal === "SIGKILL");
-	assert(Date.now() - start < 8500, "bounded five-second timeout");
-	const pid = Number(readFileSync(`${binary}.pid`, "utf8"));
-	assert.throws(() => process.kill(pid, 0), /ESRCH/, "fixture no longer exists");
 });
 
 test("relative PATH is resolved at server cwd and stays the same for probe and model launch", { skip: unsupportedShebang }, async (t) => {

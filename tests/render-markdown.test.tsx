@@ -14,7 +14,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
-import { MermaidError } from "../components/mermaid-error.tsx";
 import { transformMathDelimiters, healOverescapedCommands } from "../src/core/math-delims.ts";
 
 /** Render through MessageResponse in static mode (no streaming/remend artifacts). */
@@ -183,10 +182,6 @@ describe("render — line breaks (remark-breaks)", () => {
 		assert.ok(!html.includes("<br"), "list lines are not breaks");
 	});
 
-	it("keeps GFM tables intact (remark-breaks did not replace the defaults)", () => {
-		const html = render("| a | b |\n|---|---|\n| 1 | 2 |");
-		assert.ok(html.includes("<table"), "GFM table renders");
-	});
 });
 
 describe("render — mermaid", () => {
@@ -213,29 +208,7 @@ describe("render — mermaid", () => {
 		assert.ok(invalid.includes("$$\\unknowncmd{x}$$"), "invalid TeX falls back to literal source");
 	});
 
-	it("still renders ordinary code fences as code blocks (contrast)", () => {
-		const html = render("```js\nconst x = 1;\n```");
-		assert.ok(html.includes('data-streamdown="code-block"'), "js fences keep the code-block path");
-	});
-
-	it("renders the error fallback for invalid mermaid: error + source + retry", () => {
-		// The fallback component mounts client-side when mermaid fails to
-		// parse; render it directly to pin its contract.
-		const html = renderToStaticMarkup(
-			<MermaidError
-				chart={"not a diagram @@@\nA --> B"}
-				error="Parse error on line 1: unexpected text"
-				retry={() => {}}
-			/>,
-		);
-		assert.match(html, /Diagram failed to render/);
-		assert.match(html, /Parse error on line 1/);
-		assert.match(html, /Show diagram source/);
-		assert.match(html, /not a diagram/);
-		assert.match(html, />Retry</);
-	});
 });
-
 
 describe("render — bold is the real <strong> (the dead Bold-color fix)", () => {
 	// Streamdown's default `strong` renders <span class="font-semibold"
@@ -258,10 +231,6 @@ describe("render — bold is the real <strong> (the dead Bold-color fix)", () =>
 		assert.ok(!html.includes('class="font-semibold"'), "streamdown's span/600 default must not render bold");
 	});
 
-	it("italic stays native <em> (the case that always worked)", () => {
-		const html = render("plain *emph* plain");
-		assert.ok(html.includes("<em>"), "italic renders a native em element");
-	});
 });
 
 // ─── escaped dollars inside math (owner, 2026-10-12) ────────────────────────

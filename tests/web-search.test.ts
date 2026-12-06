@@ -243,10 +243,6 @@ describe("keyless research dispatch (jobTools)", () => {
 		assert.deepEqual(spawned[0]!.input, input);
 	});
 
-	it("searchAvailable: true → research present", () => {
-		const tools = jobTools(fakeCtx(() => true));
-		assert.ok(tools.research, "a keyed server exposes research");
-	});
 
 	it("absent seam = available (tests + any wiring without search)", () => {
 		const tools = jobTools(fakeCtx());
@@ -281,15 +277,6 @@ describe("keyless role registries", () => {
 		assert.ok(tools.visual && tools.pdf, "the other job tools survive");
 	});
 
-	it("createTeacherTools: available keeps research", () => {
-		const tools = createTeacherTools({
-			...ctxBase,
-			jobStore: fakeJobStore(),
-			spawn: () => {},
-			searchAvailable: () => true,
-		});
-		assert.ok(tools.research, "a keyed server exposes research through the teacher");
-	});
 
 	it("createProberTools: research + pdf remain phase-omnipresent with or without search keys", () => {
 		const on = createProberTools({

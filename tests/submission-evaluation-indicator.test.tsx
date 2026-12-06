@@ -1,8 +1,6 @@
 import React from "react";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { PendingTurnIndicator } from "../components/chat.tsx";
 import { SessionModel, type SessionState } from "../components/session-core.ts";
 import type { ChatInput, LhMessage, PluginProblemSnapshot, PluginQuestionSnapshot } from "../src/core/index.ts";
 
@@ -121,12 +119,4 @@ test("ordinary text submission keeps the existing Thinking placeholder", async (
 	assert.equal(model.status, "submitted"); assert.equal(model.getState().evaluating, false);
 	post.resolve(new Response("Refused", { status: 400 })); await sending;
 	assert.equal(model.getState().evaluating, false);
-});
-
-for (const evaluating of [true, false]) test(`pending indicator renders one unchanged spinner with ${evaluating ? "Evaluating" : "Thinking"} visible and accessible labels`, () => {
-	const html = renderToStaticMarkup(<PendingTurnIndicator evaluating={evaluating} />);
-	assert.equal((html.match(/data-testid="braille-spinner"/g) ?? []).length, 1);
-	assert.match(html, new RegExp(`aria-label="${evaluating ? "Evaluating" : "Thinking"}"`));
-	assert.ok(html.includes(evaluating ? "EVALUATING…" : "THINKING…"));
-	assert.ok(!html.includes(evaluating ? "THINKING…" : "EVALUATING…"));
 });

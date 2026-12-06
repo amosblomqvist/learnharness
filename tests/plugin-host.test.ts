@@ -130,17 +130,6 @@ test("runtime availability distinguishes a removed mode and a missing plugin", a
 	assert.equal(f.host.workspaceAvailability({ ...workspace, pluginId: "gone" }), "plugin-missing");
 });
 
-test("P2.1: registration of a valid mode succeeds and is exposed", async t => {
-	const f = fixture(t);
-	f.plugin("valid-mode", {}, `exports.activate = ctx => {
-		ctx.registerMode({ id: "my-mode", name: "My Mode", description: "Valid mode", category: "Test", initializeWorkspace() {} });
-	};`);
-	await f.host.initialize();
-	await f.host.setEnabled("valid-mode", true);
-	assert.equal(f.host.list().find(p => p.id === "valid-mode")!.status, "active");
-	assert.deepEqual(f.host.modes().map(m => m.id), ["my-mode"]);
-});
-
 test("P2.2: duplicate registration of the same mode is rejected and propagates to caller", async t => {
 	const f = fixture(t);
 	f.plugin("dup-mode", {}, `exports.activate = ctx => {

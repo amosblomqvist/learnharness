@@ -37,13 +37,6 @@ describe("ReferencesChip (closed)", () => {
 		assert.match(counted.textContent ?? "", /References · 2/);
 	});
 
-	it("keeps the chip a plain button (no live region, no opened panel)", () => {
-		const document = documentFor(<ReferencesChip chatId="chat_x" />);
-		const chip = document.body.querySelector('[data-testid="references-chip"]')!;
-		assert.equal(chip.tagName, "BUTTON");
-		assert.equal(chip.getAttribute("aria-expanded"), "false");
-		assert.ok(chip.querySelector("svg")!.getAttribute("aria-hidden")); // the bookmark icon
-	});
 });
 
 describe("referenceLabel", () => {

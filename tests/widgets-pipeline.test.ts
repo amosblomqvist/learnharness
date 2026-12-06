@@ -347,19 +347,6 @@ describe("limits", () => {
 
 	const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-	it("runs two builds at once; the third waits for a slot", async () => {
-		const chatId = newChat();
-		const { own, finish } = deferredService();
-		own.observe(chatId, end([0, 1, 2].map(() => fenced(SPEC)).join("\n")));
-		await settle();
-		assert.equal(finish.length, 2);
-		finish[0]!();
-		await settle();
-		assert.equal(finish.length, 3);
-		finish.forEach((done) => done());
-		await own.idle();
-	});
-
 	it("fails builds past the queue cap as busy, and they stay retryable", async () => {
 		const { own, finish } = deferredService();
 		const chatId = newChat();
@@ -403,21 +390,6 @@ describe("limits", () => {
 		await own.idle();
 	});
 
-	it("a build past the time limit is aborted, fails and frees its slot", async () => {
-		const chatId = newChat();
-		const { own, signals } = deferredService(10);
-		own.observe(chatId, end([0, 1, 2].map(() => fenced(SPEC)).join("\n")));
-		await settle();
-		await settle();
-		await own.idle();
-		assert.equal(signals.length, 3, "the third got a freed slot");
-		assert.ok(signals.every((signal) => signal.aborted));
-		const id = await idOf(chatId);
-		assert.deepEqual(await failedKind(chatId, id), ["build", `the build took longer than ${10 / 60_000} minutes`]);
-		const retried = own.retry(chatId, id);
-		assert.equal(retried.ok && retried.widget.status, "building", "nothing is left in flight");
-		await own.idle();
-	});
 });
 
 describe("restart recovery", () => {

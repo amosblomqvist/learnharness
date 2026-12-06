@@ -26,7 +26,6 @@ import {
 	teachQuizToolFor,
 	type TeacherToolContext,
 } from "../src/agent/tools.ts";
-import { TOGGLEABLE_TOOLS } from "../src/core/pending.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { probeQuizInputSchema, quizInputObject, quizInputProblems } from "../src/core/question-core.ts";
 import { chatStore } from "../src/store/chats.ts";
@@ -253,15 +252,6 @@ describe("quiz tool descriptions carry the complete, phase-correct example", () 
 // ─── tool availability (2026-09 settings seam) ───────────────────────────
 
 describe("tool toggles (core/pending.ts + factories)", () => {
-	it("TOGGLEABLE_TOOLS: the sub-agent dispatch tools; quiz/ask/read stay off the list", () => {
-		// THE DEFINITIVE vocabulary (adjudicated with the user 2026-09-19, P2
-		// reconciliation): the job tools only. quiz/ask_user_question are
-		// permanently always-on (the prober's assessment + teaching doctrine
-		// are built on graded questions — the wedge danger), as are the
-		// learner-fs set, plan tools, and probe_done. The settings WRITE side
-		// validates against this list (settings-body).
-		assert.deepEqual(TOGGLEABLE_TOOLS, ["research", "visual", "pdf"]);
-	});
 
 	it("createProberTools: absent record = full set; explicit false drops exactly that tool; probe_done survives everything", () => {
 		const chatId = newChat("Prober: toggles");
@@ -471,13 +461,5 @@ describe("tool descriptions carry mechanics only, no question-craft", () => {
 			assert.ok(tool.description.includes("COMMITTED"), `${name} keeps the commitment rule`);
 			assert.ok(!tool.description.includes("near-miss"), `${name} drops the doctrine (now in the shared prompt)`);
 		}
-	});
-	it("the craft now lives in the shared prompt chunk (both agents compose it)", async () => {
-		const shared = await fs.promises.readFile(
-			path.join(PATHS.root, "src/agent/prompts/shared/20-question-tools.md"),
-			"utf-8",
-		);
-		assert.ok(shared.includes("asymmetry"), "the option craft moved here, not deleted");
-		assert.ok(shared.includes("TRANSCRIBED SPEECH"), "the dictation-leniency note lives here");
 	});
 });

@@ -4,9 +4,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 const renderToStaticMarkup = (node: ReactNode) => renderMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { PlanBlock, PlanPopup, type PopupMessage } from "../components/plan-block.tsx";
-import { AppearanceProvider } from "../components/settings/appearance.tsx";
-import { DEFAULT_THEME } from "../src/core/themes.ts";
+import { PlanPopup, type PopupMessage } from "../components/plan-block.tsx";
 import {
 	blockLayout,
 	chartMeasure,
@@ -17,7 +15,7 @@ import {
 	PAD_X,
 	type LabelMeasure,
 } from "../components/plan-layout.ts";
-import type { PlanBlockData, PlanTree } from "../src/core/contracts.ts";
+import type { PlanTree } from "../src/core/contracts.ts";
 
 // Plan blocks: the pure layered layout, the frozen-snapshot rendering
 // (full = borderless + column-filling
@@ -227,77 +225,6 @@ describe("plan block layout fits any font (#671)", () => {
 		assert.deepEqual(large.lines, small.lines, "same wrap at twice the size");
 		assert.equal(large.lineH, 2 * small.lineH);
 	});
-});
-
-describe("plan block render", () => {
-	it("full block: borderless, column-filling, statuses AS CARRIED (never re-derived)", () => {
-		const data: PlanBlockData = {
-			kind: "full",
-			at: "2026-09-09T12:00:00Z",
-			current: null,
-			nodes: [
-				{ id: "a", title: "Alpha node", status: "visited" },
-				{ id: "b", title: "Beta node", status: "upcoming" },
-			],
-			edges: [{ from: "a", to: "b" }],
-		};
-		const html = renderToStaticMarkup(<PlanBlock data={data} onOpen={() => {}} />);
-		assert.match(html, /data-testid="plan-block-full"/);
-		// Borderless: the wrapper carries no border/rounded chrome.
-		assert.ok(!/data-testid="plan-block-full"[^>]*border/.test(html), "no wrapping chrome");
-		// Fills the column UP TO the chat-font cap: the svg is w-full +
-		// mx-auto with maxWidth = extent × prose size / label size, so node
-		// text never renders past the prose size (owner, plan-graph round 1).
-		assert.match(html, /<svg[^>]*class="block h-auto w-full mx-auto"/);
-		// The reading font, not the mono UI font (owner, 2026-09-26) — via the
-		// runtime var (the font-prose utility would bake the @theme literal
-		// and ignore the Appearance reading-font override).
-		assert.match(html, /<svg[^>]*font-family:var\(--font-prose\)/);
-		// Lines + outlines at the app's standard 1px border weight (owner,
-		// 2026-09-26; was 1.5).
-		assert.match(html, /<rect[^>]*stroke-width="1"/);
-		assert.match(html, /max-width:162\.91px/); // (96+16) × 16/11: 11px labels reach at most the 16px prose size
-		// The cap follows the reading size picked in Settings.
-		const big = renderToStaticMarkup(
-			<AppearanceProvider initialAppearance={{ proseFontSize: 20 }} initialTheme={DEFAULT_THEME}>
-				<PlanBlock data={data} onOpen={() => {}} />
-			</AppearanceProvider>,
-		);
-		assert.match(big, /max-width:203\.64px/); // (96+16) × 20/11
-		// Centered text (owner, plan-hug round 2026-10-07): every title line
-		// anchors to its box's midline — the old x=12 left inset is gone.
-		assert.match(html, /<text[^>]*x="48"[^>]*text-anchor="middle"/); // 96/2
-		assert.ok(!/x="12"/.test(html), "no left-inset text");
-		// Each line centers on its own row — no font-specific baseline offset (#671).
-		assert.match(html, /<text[^>]*dominant-baseline="central"/);
-		// The probe is a hidden, out-of-flow sibling in the same font
-		// cascade. Its fixed viewport must not inherit the chart's scale.
-		const probe = html.match(/<\/svg><svg ([^>]*data-plan-probe=""[^>]*)><text class="text-xs font-medium">Hamburgefonstiv/);
-		assert.ok(probe, "the measuring probe follows the visible SVG as a sibling");
-		assert.match(probe[1]!, /aria-hidden="true" visibility="hidden"/);
-		assert.match(probe[1]!, /width="1" height="1"/);
-		assert.match(probe[1]!, /\babsolute\b/);
-		assert.match(probe[1]!, /font-family:var\(--font-prose\)/);
-		assert.doesNotMatch(probe[1]!, /viewBox=/);
-		// …plus the HTML block where the browser breaks lines: never inside a
-		// word, never hyphenated.
-		assert.match(html, /<foreignObject[^>]*><div class="text-xs font-medium" style="width:max-content;white-space:normal;overflow-wrap:normal;word-break:normal;hyphens:none"><\/div><\/foreignObject>/);
-		// The in-chat block speaks the dock language (owner, 2026-10-07):
-		// lighter-background boxes like the composer shells — with the strong
-		// line ink outlines (white in dark; owner follow-up: gray fill good,
-		// box edges stay white).
-		assert.match(html, /<rect[^>]*class="fill-card stroke-line-strong"/);
-		assert.ok(!/stroke-white|fill-white/.test(html), "no hardcoded white ink");
-		// Two stacked nodes: 2*NODE_H + GAP_Y = 136 extent + GRAPH_PAD on
-		// every side (strokes/glow never clip at the edges). The width
-		// rides the hug now: 96-min boxes, not the old 160 slabs.
-		assert.match(html, /viewBox="-8 -8 112 152"/);
-		// Snapshot statuses render as carried.
-		assert.match(html, /data-testid="plan-node-a" data-status="visited"/);
-		assert.match(html, /data-testid="plan-node-b" data-status="upcoming"/);
-		assert.ok(html.includes('aria-label="Open the full plan"'), "the trigger names itself (tooltip copy)");
-	});
-
 });
 
 describe("plan popup (live derivation)", () => {

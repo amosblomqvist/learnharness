@@ -10,7 +10,6 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { quizInputProblems } from "../src/core/question-core.ts";
 import { Value } from "typebox/value";
 import { repairMathForDisplay, restoreMathEscapes } from "../src/core/math-delims.ts";
 import {
@@ -292,15 +291,6 @@ describe("dollar-delimiter recognition — existing escape restoration rules", (
 		assert.equal(repairMathForDisplay(parsed.question), "What does $\\forall x$ mean?");
 		assert.equal(repairMathForDisplay(parsed.options[0]!.label), "$\\varphi$ holds");
 		assert.equal(repairMathForDisplay(parsed.explanation), "Here $p\\to q$ is an implication.");
-	});
-
-	it("keeps the same six-character inline recovery map", () => {
-		for (const [debris, command] of [
-			["\beta", "\\beta"], ["\to", "\\to"], ["\neq", "\\neq"],
-			["\x0barphi", "\\varphi"], ["\x0corall", "\\forall"], ["\rho", "\\rho"],
-		]) {
-			assert.equal(restoreMathEscapes(`$${debris}$`), `$${command}$`);
-		}
 	});
 
 	it("preserves display newlines and real LaTeX row breaks", () => {

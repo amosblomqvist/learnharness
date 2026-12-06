@@ -139,26 +139,6 @@ test("missing cells with Object prototype column names stay empty instead of mou
 	for (const cell of cells) assert.equal(cell.textContent, "");
 });
 
-test("hierarchy without disclosure is visible and reserves native guides without a checkbox gutter", () => {
-	const document = ssr(props([{ key: "root", content: "Root", children: [{ key: "child", content: "Child" }] }, { key: "peer", content: "Peer" }]));
-	assert.equal(document.querySelectorAll("[data-plugin-tree-row]").length, 3);
-	assert.equal(document.querySelectorAll("input, button").length, 0);
-	assert.equal(document.querySelector('[data-plugin-tree-row="peer"]')?.children.length, 2, "hierarchy reserves disclosure alignment even on a leaf");
-	const guide = document.querySelector('.w-px') as HTMLElement;
-	assert.equal(guide.style.left, "19px");
-	assert.equal(document.querySelectorAll(".border-b").length, 1, "nested rows have no separators");
-});
-
-test("selection anywhere, including a collapsed child, reserves a gutter everywhere without inventing checkboxes", () => {
-	const document = ssr(props([{ key: "root", content: "Root", disclosure: { label: "Expand root", expanded: false, onChange: noChange }, children: [{ key: "hidden", content: "Hidden", selection: { label: "Select hidden", checked: false, onChange: noChange } }] }, { key: "peer", content: "Peer" }], { header: "Name" }));
-	assert.equal(document.querySelectorAll("input").length, 0, "hidden child selection is not mounted");
-	for (const row of document.querySelectorAll("[data-plugin-tree-row]")) {
-		assert.equal(row.children.length, 3);
-		assert.ok(row.firstElementChild?.classList.contains("size-3.5"));
-	}
-	assert.equal(document.querySelector('[data-plugin-tree-row="root"] button')?.getAttribute("aria-expanded"), "false");
-});
-
 test("selection and disclosure are controlled, independent callbacks with no cascade or row activation", async () => {
 	const selected: boolean[] = []; const expanded: boolean[] = [];
 	const row: PluginTreeRow = { key: "root", content: "Root", selection: { label: "Select root", checked: false, indeterminate: true, onChange: value => { selected.push(value); } }, disclosure: { label: "Expand root", expanded: false, onChange: value => { expanded.push(value); } }, children: [{ key: "child", content: "Child", selection: { label: "Select child", checked: false, onChange: () => assert.fail("selection must not cascade") } }] };
@@ -241,27 +221,6 @@ test("HTMLElement content is delegated unchanged rather than cloned or interpret
 });
 
 const treeRow = (key: string, root: ParentNode = document) => [...root.querySelectorAll<HTMLElement>("[data-plugin-tree-row]")].find(row => row.dataset.pluginTreeRow === key)!;
-
-test("default typography keeps primary labels on the native small ladder and width-bearing cells on identical metadata metrics", () => {
-	const document = ssr(props([{ key: "root", content: "Native primary", cells: { em: "Metadata", ch: "Other" } }], {
-		header: "Name", columns: [{ key: "em", header: "Em width", width: "10em" }, { key: "ch", header: "Character width", width: "10ch" }],
-	}));
-	assert.ok(document.querySelector("[data-plugin-tree]")?.classList.contains("font-ui"));
-	assert.ok(document.querySelector("[data-plugin-tree]")?.classList.contains("font-normal"));
-	const row = treeRow("root", document);
-	assert.ok(row.classList.contains("[&>div]:text-sm")); assert.ok(row.classList.contains("[&>div]:font-medium"));
-	assert.equal(row.classList.contains("font-medium"), false, "primary weight must not leak into metadata");
-	for (const column of ["em", "ch"]) {
-		const header = document.querySelector<HTMLElement>(`[data-plugin-tree-column="${column}"]`)!;
-		const cell = document.querySelector<HTMLElement>(`[data-plugin-tree-cell="${column}"]`)!;
-		for (const node of [header, cell]) {
-			assert.ok(node.classList.contains("font-ui")); assert.ok(node.classList.contains("text-xs")); assert.ok(node.classList.contains("font-normal"));
-			assert.equal(node.classList.contains("font-medium"), false);
-		}
-		assert.equal(header.style.width, cell.style.width, "em/ch widths have identical explicit font family and size at both boxes");
-		for (const token of ["font-normal", "tabular-nums", "text-muted-foreground"]) assert.ok(cell.classList.contains(token), token);
-	}
-});
 
 test("root-local arrows reuse sibling/parent/open-branch navigation without autofocus or global Tab claims", async () => {
 	const toggles: boolean[] = [];

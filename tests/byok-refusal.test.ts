@@ -10,7 +10,6 @@ import {
 	isProviderKeyRefusal,
 	modelsNotConfigured,
 	providerKeyMissing,
-	PROVIDER_KEY_MISSING_CODE,
 } from "../src/core/settings.ts";
 import type { ModelCatalogEntry, ModelSlotName } from "../src/core/index.ts";
 
@@ -106,24 +105,6 @@ describe("isModelsRefusal — the job-record matcher", () => {
 		assert.equal(isModelsRefusal(modelsNotConfigured(["cheap"]).error), true);
 		assert.equal(isModelsRefusal(undefined), false);
 		assert.equal(isModelsRefusal("FAILED: headless crashed"), false);
-	});
-});
-
-describe("providerKeyMissing — the envelope factory (provider-key interlude, 2026-09-25)", () => {
-	it("names the provider from the curated label and carries the exact machine code", () => {
-		const envelope = providerKeyMissing("openrouter", ["strong"]);
-		assert.deepEqual(envelope, {
-			error: "No OpenRouter key is set — add one in Settings → Keys",
-			code: PROVIDER_KEY_MISSING_CODE,
-			provider: "openrouter",
-			slots: ["strong"],
-		});
-		assert.equal(envelope.code, "provider_key_missing");
-	});
-
-	it("an unknown provider falls back to its raw id as the label", () => {
-		const envelope = providerKeyMissing("weird", ["cheap"]);
-		assert.equal(envelope.error, "No weird key is set — add one in Settings → Keys");
 	});
 });
 

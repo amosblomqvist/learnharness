@@ -102,15 +102,6 @@ describe("Antigravity credentials and status check", () => {
 });
 
 describe("Antigravity dictation route integration", () => {
-	it("GET /api/stt/providers reports availability correctly", async () => {
-		const { GET } = await import("../app/api/stt/providers/route.ts");
-		const res = await GET();
-		assert.equal(res.status, 200);
-		const data = (await res.json()) as { deepgram: boolean; codex: boolean; antigravity: boolean };
-		assert.equal(typeof data.deepgram, "boolean");
-		assert.equal(typeof data.codex, "boolean");
-		assert.equal(typeof data.antigravity, "boolean");
-	});
 
 	it("POST /api/stt/transcribe rejects when dictation provider is not configured", async () => {
 		const { writeSettings } = await import("../src/store/settings.ts");

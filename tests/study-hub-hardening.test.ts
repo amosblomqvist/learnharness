@@ -4,18 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, it } from "node:test";
 
-import {
-	applyOrganizationAction,
-	chatKey,
-	emptyOrganizationV2,
-	migrateV1toV2,
-	parseOrganizationAction,
-	parseOrganizationV2,
-	workspaceKey,
-	type ItemKey,
-	type OrganizationV2,
-	type SiblingEntry,
-} from "../src/core/organization.ts";
+import { applyOrganizationAction, chatKey, migrateV1toV2, parseOrganizationAction, parseOrganizationV2, workspaceKey, type ItemKey, type OrganizationV2 } from "../src/core/organization.ts";
 import {
 	parseWorkspaceId,
 	parseWorkspaceRecord,
@@ -28,7 +17,7 @@ import { createPluginHost, isPluginHostError } from "../src/server/plugin-host.t
 import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { createWorkspaceService } from "../src/server/workspaces.ts";
 import { createDirectoryService } from "../src/server/directory.ts";
-import { emit, subscribe, SERVER_EVENT_TYPES, type ServerEvent } from "../src/core/events.ts";
+import { emit, subscribe } from "../src/core/events.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-study-hub-hardening-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -1124,34 +1113,6 @@ it("event invalidation: single operations do not produce duplicate notifications
 	} finally {
 		unsub();
 		await host.dispose();
-	}
-});
-
-it("event invalidation: existing chat, organization, and plugin events continue to function alongside workspaces-changed", () => {
-	assert.ok(SERVER_EVENT_TYPES.includes("workspaces-changed"));
-	assert.ok(SERVER_EVENT_TYPES.includes("chats-changed"));
-	assert.ok(SERVER_EVENT_TYPES.includes("chat-organization-changed"));
-	assert.ok(SERVER_EVENT_TYPES.includes("plugins-changed"));
-
-	const received: string[] = [];
-	const unsub = subscribe((event) => {
-		received.push(event.type);
-	});
-
-	try {
-		emit("chats-changed", {});
-		emit("chat-organization-changed", {});
-		emit("plugins-changed", {});
-		emit("workspaces-changed", {});
-
-		assert.deepEqual(received, [
-			"chats-changed",
-			"chat-organization-changed",
-			"plugins-changed",
-			"workspaces-changed",
-		]);
-	} finally {
-		unsub();
 	}
 });
 

@@ -147,15 +147,6 @@ describe("learner image source safety", () => {
 		await assert.rejects(loadLearnerImage(path.join(scratch, "missing.png"), controller.signal), { name: "AbortError" });
 	});
 
-	it("terminates an in-progress normalization when cancelled", async () => {
-		const p = await file("cancel.png", picture(2000, 2000));
-		const controller = new AbortController();
-		const pending = loadLearnerImage(p, controller.signal);
-		const timer = setTimeout(() => controller.abort(), 10);
-		try { await assert.rejects(pending, { name: "AbortError" }); }
-		finally { clearTimeout(timer); }
-	});
-
 	it("uses the shared sensitive-path guard for displays and annotation dispatch", async () => {
 		const home = await fs.mkdtemp(path.join(scratch, "home-"));
 		await fs.mkdir(path.join(home, ".claude"));

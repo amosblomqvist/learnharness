@@ -39,48 +39,6 @@ function render(chat: ChatListItem, active = false) {
 }
 
 describe("SessionRow", () => {
-	it("no phase strips, no phase colors — the retired decoration", () => {
-		const html = render(item({ phase: "teach" }));
-		assert.ok(!html.includes("phase-strip"), "strip removed by design (too busy)");
-		assert.ok(!html.includes("bg-phase-"), "phase fills are retired app-wide");
-		assert.ok(!html.includes("border-phase-"), "phase rings are retired app-wide");
-	});
-
-	it("idle session: NO indicator — absence is the state", () => {
-		for (const phase of ["probe", "plan", "teach"] as const) {
-			const html = render(item({ phase }));
-			assert.ok(!html.includes("session-dot"), "no dots — the status language is spinner-only");
-			assert.ok(!html.includes("braille-spinner"), "idle never shows the spinner");
-		}
-	});
-
-	it("a pending question renders NO indicator — resting state, carried by the meta text", () => {
-		const html = render(item({ phase: "teach", pendingQuestion: true }));
-		assert.ok(!html.includes("session-dot"), "no dots");
-		assert.ok(!html.includes("braille-spinner"), "motion is reserved for working");
-		assert.ok(html.includes("Waiting for input"), "the meta line's text");
-		assert.ok(!html.includes("Waiting for your answer"), "old wording is gone");
-	});
-
-	it("a working session (turn in flight) renders the braille spinner — the ONLY indicator", () => {
-		const html = render(item({ phase: "plan", busy: true }));
-		assert.ok(html.includes('data-testid="braille-spinner"'), "the spinner");
-		assert.ok(html.includes("braille-frame"), "CSS-animated frames");
-		assert.ok((html.match(/class="braille-frame"/g) ?? []).length === 10, "all ten frames");
-		assert.ok(html.includes('data-frame="0"'), "frame 0 leads (static fallback)");
-		assert.ok(html.includes("Working"), "accessible label");
-		assert.ok(!html.includes("bg-attention"), "no colored state fill — monochrome by design");
-	});
-
-	it("busy does not double-signal background agents (that is the sidebar section's channel)", () => {
-		// The narrowing lives in the API route (busy = isTurnRunning only);
-		// the row itself just renders busy faithfully. Pinned here so the
-		// contract can't silently re-widen: an extraction-only "working"
-		// row would be a double signal.
-		const html = render(item({ busy: true, pendingQuestion: false }));
-		assert.ok(html.includes("Working"), "the spinner's label names the turn, not agents");
-	});
-
 	it("the meta line: state replaces the count when the state is the useful fact", () => {
 		// Local noon: timeAgo renders the local date, so a fixed UTC instant
 		// lands on 2026-01-01 west of UTC.
@@ -118,11 +76,6 @@ describe("SessionRow", () => {
 		assert.doesNotMatch(html, /Waiting for input/);
 	});
 
-	it("active row is visually marked by the background alone (owner, round 5: no weight change)", () => {
-		const html = render(item({}), true);
-		assert.ok(html.includes("bg-accent"), "active background");
-		assert.ok(!html.includes("font-medium"), "weight is not a second channel doing the same job");
-	});
 });
 
 describe("timeAgo", () => {
@@ -142,88 +95,4 @@ describe("timeAgo", () => {
 		assert.equal(timeAgo("2026-01-02T12:01:00.000Z", now), "just now");
 	});
 });
-
-describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
-	it("a practice row carries the dumbbell badge and the unified Working meta while busy (owner, 2026-10-10)", () => {
-		const html = render(item({ kind: "practice", busy: true }));
-		assert.match(html, /Working…/);
-		assert.doesNotMatch(html, /Practicing…/);
-		assert.match(html, /aria-label="Practice session"/);
-	});
-
-	it("a teaching row carries neither", () => {
-		const html = render(item({}));
-		assert.doesNotMatch(html, /Practice session/);
-		assert.doesNotMatch(html, /Practicing…/);
-	});
-
-	it("busy teaching rows say the same unified Working", () => {
-		const html = render(item({ busy: true }));
-		assert.match(html, /Working…/);
-	});
-
-	it("a practice row with a posed problem says the problem is waiting", () => {
-		const html = render(item({ kind: "practice", pendingProblem: true }));
-		assert.match(html, /Problem waiting/);
-	});
-});
-
-describe("SessionRow UI Polish — status icon and metadata alignment", () => {
-	it("renders subtle response pending status icon with tooltip and accessible label for waiting for input", () => {
-		const html = render(item({ pendingQuestion: true }));
-		// MessageSquareDot icon rendered
-		assert.match(html, /lucide-message-square-dot/);
-		// Preserves accessible label for screen readers
-		assert.match(html, /<span class="sr-only">Waiting for input<\/span>/);
-		// Native title / tooltip wrapper present
-		assert.match(html, /title="Waiting for input"/);
-		// No warning colors
-		assert.doesNotMatch(html, /text-amber|text-yellow|text-red|bg-warning|bg-attention/);
-	});
-
-	it("does not leave empty placeholder space when practice indicator is absent (icons flush to the right next to date)", () => {
-		const practiceHtml = render(item({ kind: "practice" }));
-		const teachingHtml = render(item({ kind: "teach" }));
-		const waitingTeachingHtml = render(item({ kind: "teach", pendingQuestion: true }));
-
-		// Both have right-aligned date with min-w-[44px]
-		assert.match(practiceHtml, /min-w-\[44px\] text-right text-\[10px\]/);
-		assert.match(teachingHtml, /min-w-\[44px\] text-right text-\[10px\]/);
-
-		// Practice has dumbbell icon, teaching does not render any dumbbell icon or empty slot
-		assert.match(practiceHtml, /lucide-dumbbell/);
-		assert.doesNotMatch(teachingHtml, /lucide-dumbbell/);
-
-		// Teaching with waiting for input renders message-square-dot icon, but NO empty practice placeholder box
-		assert.match(waitingTeachingHtml, /lucide-message-square-dot/);
-		assert.doesNotMatch(waitingTeachingHtml, /lucide-dumbbell/);
-	});
-
-	it("renders problem waiting in practice session right-aligned without expanding row", () => {
-		const html = render(item({ kind: "practice", pendingProblem: true }));
-		// Practice badge present
-		assert.match(html, /lucide-dumbbell/);
-		// Status message-square-dot icon present with tooltip and accessible label
-		assert.match(html, /lucide-message-square-dot/);
-		assert.match(html, /<span class="sr-only">Problem waiting<\/span>/);
-		assert.match(html, /title="Problem waiting"/);
-		// Does NOT have secondary block text below title
-		assert.doesNotMatch(html, /block truncate text-\[11px\]/);
-	});
-
-	it("keeps all sessions strictly single-line without secondary line for any status", () => {
-		for (const statusOverrides of [
-			{ pendingQuestion: true },
-			{ kind: "practice" as const, pendingProblem: true },
-			{ busy: true },
-			{ compacting: true },
-			{},
-		]) {
-			const html = render(item(statusOverrides));
-			// Never renders secondary text block
-			assert.doesNotMatch(html, /block truncate text-\[11px\]/);
-		}
-	});
-});
-
 

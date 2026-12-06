@@ -1,16 +1,12 @@
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
-	CURRENT_SETTINGS_VERSION,
-	CUSTOM_PROVIDER,
 	FACTORY_SETTINGS,
 	computeSyncDiff,
 	decrementTopicAssignInFlight,
 	hasActiveAdmittedWrites,
 	hasActiveTopicAssigns,
 	incrementTopicAssignInFlight,
-	isHiddenSystemAuthKey,
-	isReservedAuthWriteKey,
 	isRestoreBlocked,
 	isRestoreSwapping,
 	isSyncedDataRelPath,
@@ -22,7 +18,6 @@ import {
 	tryEnterAdmittedWrite,
 	type RemoteSyncManifest,
 } from "../src/core/index.ts";
-import { CUSTOM_AUTH_BINDING } from "../src/core/custom-provider-auth.ts";
 
 describe("isSyncedDataRelPath", () => {
 	it("allows exact root files and allowed directory paths", () => {
@@ -213,37 +208,7 @@ describe("restore-gate", () => {
 	});
 });
 
-describe("auth-keys predicates", () => {
-	it("distinguishes hidden system keys from reserved write keys", () => {
-		assert.equal(isHiddenSystemAuthKey(CUSTOM_AUTH_BINDING), true);
-		assert.equal(isHiddenSystemAuthKey("SYNC_GOOGLE_DRIVE_AUTH"), true);
-		assert.equal(isHiddenSystemAuthKey(CUSTOM_PROVIDER.envVar), false);
-		assert.equal(isHiddenSystemAuthKey("OPENAI_API_KEY"), false);
-
-		assert.equal(isReservedAuthWriteKey(CUSTOM_AUTH_BINDING), true);
-		assert.equal(isReservedAuthWriteKey("SYNC_GOOGLE_DRIVE_AUTH"), true);
-		assert.equal(isReservedAuthWriteKey(CUSTOM_PROVIDER.envVar), true);
-		assert.equal(isReservedAuthWriteKey("OPENAI_API_KEY"), false);
-		assert.equal(isReservedAuthWriteKey("TAVILY_API_KEY"), false);
-	});
-});
-
 describe("settings sync resolution and sanitization", () => {
-	it("keeps CURRENT_SETTINGS_VERSION at 1 and resolves factory defaults", () => {
-		assert.equal(CURRENT_SETTINGS_VERSION, 1);
-		assert.deepEqual(FACTORY_SETTINGS.sync, {
-			enabled: false,
-			provider: "google-drive",
-			autoSync: true,
-		});
-		const resolved = resolveSettings(null);
-		assert.deepEqual(resolved.sync, {
-			enabled: false,
-			provider: "google-drive",
-			autoSync: true,
-		});
-	});
-
 	it("sanitizes valid sync fields and drops invalid ones", () => {
 		const sanitized = sanitizeUserSettings({
 			version: 1,

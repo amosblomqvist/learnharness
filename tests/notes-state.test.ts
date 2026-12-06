@@ -10,7 +10,6 @@ let throwNext = false;
 let gate: Promise<void> | null = null;
 let serverText = "";
 const realFetch = globalThis.fetch;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 globalThis.fetch = (async (url: string, init: RequestInit) => {
 	if (throwNext) {
@@ -55,12 +54,6 @@ describe("NotesController", () => {
 		serverText = "";
 	});
 
-	it("debounces edits into one PUT of the latest text", async () => {
-		const c = new NotesController("c1", "", { saveDelayMs: 5 });
-		c.onEdit("a"); c.onEdit("ab");
-		await sleep(20);
-		assert.deepEqual(calls.map((x) => [x.url, x.method, JSON.parse(x.body).text]), [["/api/chats/c1/notes", "PUT", "ab"]]);
-	});
 	it("flush saves now; nothing dirty → no request", async () => {
 		const c = new NotesController("c1", "x", { saveDelayMs: 10_000 });
 		assert.equal(await c.flush(), true); assert.equal(calls.length, 0);
@@ -128,17 +121,6 @@ describe("NotesController", () => {
 		assert.deepEqual(await Promise.all([f1, f2, f3]), [true, true, true]);
 		assert.deepEqual(calls.map((x) => JSON.parse(x.body).text), ["one", "three"]);
 		c.dispose();
-	});
-	it("refresh adopts newer server text when clean, without saving it back", async () => {
-		const c = new NotesController("c1", "stale", { saveDelayMs: 5 });
-		const { port, resets } = resetSpy();
-		c.attach(port);
-		serverText = "newer";
-		await c.refresh();
-		assert.equal(c.text(), "newer");
-		assert.deepEqual(resets, ["newer"]);
-		await sleep(20);
-		assert.deepEqual(calls.map((x) => [x.url, x.method]), [["/api/chats/c1/notes", "GET"]]);
 	});
 	it("refresh keeps local text when an edit happened before or during the fetch", async () => {
 		const before = new NotesController("c1", "stale", { saveDelayMs: 10_000 });

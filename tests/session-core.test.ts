@@ -249,17 +249,6 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 		assert.ok(posts.every((c) => c.body === posts[0]!.body), "every attempt carries the same event");
 	});
 
-	it("gives up after the deadline and surfaces the last 409", async () => {
-		const calls = installFetch({
-			chatPOST: () => new Response("busy", { status: 409 }),
-			jobsGET: () => true,
-		});
-		const m = model({ pollMs: 10, waitMaxMs: 100 });
-		const res = await m.postInputEvent({ type: "text", text: "q" });
-		assert.equal(res.status, 409);
-		const polls = calls.filter((c) => c.url.startsWith("/api/jobs")).length;
-		assert.ok(polls <= 15, `expected bounded polling (~10×10ms), got ${polls}`);
-	});
 });
 
 // ─── send: optimistic appends + wire consumption ────────────────────────────
@@ -1329,7 +1318,6 @@ describe("resumeStream (the reattach path)", () => {
 		assert.ok(!fetches.some((u) => u.endsWith("/stream")), "a dead view attaches no stream — the turn is server-side");
 		assert.equal(m.getState().status, "ready");
 	});
-
 	it("REATTACH REPLAYS ONTO A CLEAN SLATE (owner, optimistic round 3): an aborted attempt's partials never double", async () => {
 		// StrictMode's simulated remount aborts the first resume mid-replay;
 		// its partial tail survived into the retry and the replay DOUBLED

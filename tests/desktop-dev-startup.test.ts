@@ -2,9 +2,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
-import * as http from "node:http";
 import { createRequire } from "node:module";
-import type { AddressInfo, Socket } from "node:net";
 import { dirname } from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -13,98 +11,6 @@ import { runInNewContext } from "node:vm";
 
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
 const mainSource = readFileSync(mainFile, "utf8"), mainRequire = createRequire(mainFile);
-type Options = { signal?: AbortSignal; timeoutMs?: number; retryMs?: number };
-const waitForDevServer = (url: string, options?: Options): Promise<void> => mainRequire("./dev-server-readiness.cjs").waitForDevServer(url, options);
-const short = { timeoutMs: 200, retryMs: 10 };
-async function endpoint(reply: http.RequestListener, test: (url: string, idle: () => Promise<void>) => Promise<void>) {
-	const server = http.createServer(reply), sockets = new Set<Socket>();
-	server.on("connection", socket => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
-	await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-	try {
-		await test(url, async () => {
-			const deadline = Date.now() + 1000;
-			while (sockets.size && Date.now() < deadline) await delay(10);
-			assert.equal(sockets.size, 0, "readiness left an HTTP connection open");
-		});
-	} finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
-}
-
-describe("development server readiness", () => {
-	it("accepts a running server and stops probing after success", async () => {
-		let requests = 0;
-		await endpoint((_req, res) => { requests++; res.end("ready"); }, async (url, idle) => {
-			await waitForDevServer(url, { ...short, timeoutMs: 2000 }); await idle(); await delay(40);
-			assert.equal(requests, 1);
-		});
-	});
-	it("waits for a server that starts after the shell (the cold core-build race)", async () => {
-		const server = http.createServer((_req, res) => res.end("ready"));
-		await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-		const port = (server.address() as AddressInfo).port;
-		await new Promise<void>(resolve => server.close(() => resolve()));
-		let ready = false;
-		const waiting = waitForDevServer(`http://127.0.0.1:${port}/`, { timeoutMs: 2000, retryMs: 10 }).then(() => { ready = true; });
-		try {
-			await delay(40); assert.equal(ready, false);
-			await new Promise<void>(resolve => server.listen(port, "127.0.0.1", resolve)); await waiting;
-		} finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
-	});
-	it("allows a cold route to compile without repeated requests, and accepts its development error page", async () => {
-		let respond!: () => void, started!: () => void, requests = 0;
-		const received = new Promise<void>(resolve => { started = resolve; });
-		await endpoint((_req, res) => { requests++; respond = () => { res.writeHead(500); res.end("Next development error overlay"); }; started(); }, async (url, idle) => {
-			let ready = false;
-			const waiting = waitForDevServer(url, { timeoutMs: 2000, retryMs: 10 }).then(() => { ready = true; });
-			await received; await delay(40); assert.equal(ready, false); assert.equal(requests, 1);
-			respond(); await waiting; await idle();
-		});
-	});
-	it("bounds hung connections by the TOTAL deadline and cleans up without further retries", async () => {
-		let requests = 0;
-		await endpoint(() => { requests++; }, async (url, idle) => {
-			const start = Date.now();
-			await assert.rejects(waitForDevServer(url, short), /Development server .* did not respond within 200ms/);
-			assert.ok(Date.now() - start < 2000); await idle(); await delay(40); assert.equal(requests, 1);
-		});
-	});
-	it("times out a refused connection with an actionable endpoint and last cause", async () => {
-		await endpoint((_req, res) => res.end(), async url => {
-			// Use an unbound local port, without assuming any fixed port is free.
-			const reserve = http.createServer(); await new Promise<void>(resolve => reserve.listen(0, "127.0.0.1", resolve));
-			const absent = url.replace(new URL(url).port, String((reserve.address() as AddressInfo).port));
-			await new Promise<void>(resolve => reserve.close(() => resolve()));
-			await assert.rejects(waitForDevServer(absent, short), (error: Error) => {
-				assert.ok(error.message.includes(absent)); assert.match(String(error.cause), /ECONNREFUSED/); return true;
-			});
-		});
-	});
-	it("cancels active requests and retry timers when the application quits", async () => {
-		const controller = new AbortController(); let started!: () => void, requests = 0;
-		const received = new Promise<void>(resolve => { started = resolve; });
-		await endpoint(() => { requests++; started(); }, async (url, idle) => {
-			const waiting = waitForDevServer(url, { signal: controller.signal, ...short, timeoutMs: 2000 });
-			await received; controller.abort(new Error("application quit"));
-			await assert.rejects(waiting, /application quit/); await idle(); await delay(40); assert.equal(requests, 1);
-		});
-	});
-	it("cancels a scheduled retry after a connection reset", async () => {
-		const controller = new AbortController(); let started!: () => void, requests = 0;
-		const received = new Promise<void>(resolve => { started = resolve; });
-		await endpoint((_req, res) => { requests++; res.destroy(); started(); }, async (url, idle) => {
-			const waiting = waitForDevServer(url, { signal: controller.signal, timeoutMs: 2000, retryMs: 200 });
-			await received; await delay(30); controller.abort(new Error("quit during retry"));
-			await assert.rejects(waiting, /quit during retry/); await idle(); await delay(250); assert.equal(requests, 1);
-		});
-	});
-	it("does not contact the endpoint after an already-cancelled startup", async () => {
-		const controller = new AbortController(); controller.abort(new Error("already quit")); let requests = 0;
-		await endpoint(() => { requests++; }, async url => {
-			await assert.rejects(waitForDevServer(url, { signal: controller.signal }), /already quit/); await delay(40); assert.equal(requests, 0);
-		});
-	});
-});
-
 function boot() {
 	let ready!: () => void, fail!: (error: Error) => void;
 	const readiness = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });

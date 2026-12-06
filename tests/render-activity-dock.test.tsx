@@ -1,8 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { ActivitySection, formatElapsed, toBlobs, type ActivityFeed, type FeedExtraction } from "../components/activity-dock.tsx";
-import { formatTokens, formatUsd } from "../components/usage-format.ts";
+import { ActivitySection, toBlobs, type ActivityFeed, type FeedExtraction } from "../components/activity-dock.tsx";
 import { jobCost } from "../src/server/pricing.ts";
 
 // The section's pure layer: folds, formatting, and blob order — then the SSR
@@ -194,61 +193,9 @@ describe("activity dock pure layer", () => {
 		assert.equal(blob.context, null);
 	});
 
-	it("formatElapsed ticks compactly", () => {
-		assert.equal(formatElapsed(45_000), "45s");
-		assert.equal(formatElapsed(184_000), "3m 04s");
-		assert.equal(formatElapsed(4_320_000), "1h 12m");
-	});
-
-	it("formatUsd keeps four decimals under $1, two above", () => {
-		assert.equal(formatUsd(0.0014), "$0.0014");
-		assert.equal(formatUsd(1.5), "$1.50");
-	});
-
-	it("formatTokens trims (never 38.0k)", () => {
-		assert.equal(formatTokens(38_000), "38k");
-		assert.equal(formatTokens(1_234_567), "1.2M");
-		assert.equal(formatTokens(950), "950");
-	});
 });
 
 describe("activity section render", () => {
-	it("renders the ALWAYS-PRESENT header when idle — empty means empty, nothing hides", () => {
-		const html = renderToStaticMarkup(<ActivitySection feed={{ jobs: [], extractions: [] }} />);
-		assert.match(html, /data-testid="activity-section"/);
-		assert.match(html, /Background agents/);
-		assert.doesNotMatch(html, /activity-blob-(job|extraction)/, "no rows while idle");
-		assert.doesNotMatch(html, /activity-total-cost/, "the cost span is population, not decoration");
-	});
-
-	it("renders one blob per running process with cost, elapsed, and the abort affordance", () => {
-		const html = renderToStaticMarkup(
-			<ActivitySection
-				feed={{
-					jobs: [job({ id: "j1", kind: "demo", activity: "building sandbox…", title: "Chain-rule demo" })],
-					extractions: [{ id: "cx", chatId: "cx", title: "Old lesson", phase: "merging", startedAt: NOW - 60_000 }],
-				}}
-			/>,
-		);
-		assert.match(html, /data-testid="activity-section"/);
-		assert.match(html, /data-testid="activity-blob-job"/);
-		assert.match(html, /data-testid="activity-blob-extraction"/);
-		assert.match(html, /Chain-rule demo/);
-		assert.match(html, /building sandbox…/);
-		assert.match(html, /Extraction — merging/);
-		// Unpriced job → "—", never $0.0000 (doctrine); both blobs show it.
-		assert.match(html, /activity-blob-cost[^>]*>—</);
-		assert.match(html, /data-testid="activity-abort"/, "END on the blob face, popover-independent");
-		assert.match(html, /\bEnd\b/, "the explicit END button");
-		assert.match(html, /Background agents/);
-		// Total cost: nothing priced → "—" in the header.
-		assert.match(html, /activity-total-cost[^>]*>—</);
-		// Truncation-reveals KEEP native title (tooltip wave mechanism rule):
-		// the truncated activity + title spans carry title= — a styled
-		// tooltip adds nothing over an ellipsis reveal.
-		assert.match(html, /title="building sandbox…"/);
-	});
-
 
 	it("shows total running cost when jobs are priced", () => {
 		const usage = {

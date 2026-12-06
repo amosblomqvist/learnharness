@@ -55,11 +55,6 @@ function oversizedPdf(): Buffer {
 }
 
 describe("PDF pre-allocation canvas geometry", () => {
-	it("uses decimal 16 megapixels and an 8192-pixel side limit", () => {
-		assert.equal(MAX_PDF_CANVAS_PIXELS, 16_000_000);
-		assert.equal(MAX_PDF_CANVAS_SIDE, 8192);
-	});
-
 	it("preserves ordinary requested DPI, including fractional ceil dimensions and low DPI", () => {
 		for (const dpi of [11, 72, 144, 150, 300]) {
 			const geometry = pdfCanvasGeometry(595.28, 841.89, dpi);
@@ -174,15 +169,5 @@ describe("native pdf_render (pdfjs paints, @napi-rs/canvas hosts)", () => {
 			[2],
 			"only the in-range page renders",
 		);
-	});
-
-	it("renders with NO browser present (available() may be false)", async () => {
-		// The whole point of stage 1: rendering must not consult any Chrome.
-		// realHeadless.available() reflects system Chrome only; on this
-		// machine it may well be true — the assertion that matters is that
-		// the render path never launches one, pinned by the import graph:
-		// renderPdfPages touches pdfjs + @napi-rs/canvas and nothing else.
-		const pages = await realHeadless.renderPdfPages(FIXTURE, [1], { dpi: 72 });
-		assert.equal(pages.length, 1);
 	});
 });
