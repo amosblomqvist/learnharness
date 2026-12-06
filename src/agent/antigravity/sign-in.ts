@@ -9,6 +9,7 @@
  * Copyright (c) 2026 T3 Tools Inc.; https://github.com/pingdotgg/t3code).
  */
 import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -77,13 +78,15 @@ export function createAntigravitySignIn(deps: SignInDependencies) {
 	const findBinary = deps.findBinary ?? getAntigravityBinary;
 	let phase: SignInPhase = "idle";
 	let pending: PendingLink | undefined;
+	// One-use: a new id is issued each time the page is opened, so it can be opened again.
+	let browserId: string | undefined;
 	let error: string | undefined;
 	let child: ChildProcessWithoutNullStreams | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	const status = (): SignInStatus => ({
 		phase,
-		...(phase === "waiting-for-code" && pending ? { url: pending.url } : {}),
+		...(phase === "waiting-for-code" && pending && browserId ? { browserAction: `/api/antigravity/browser?id=${browserId}` } : {}),
 		...(error ? { error } : {}),
 		signedIn: antigravitySignedIn(profileDirectory),
 	});
@@ -94,6 +97,7 @@ export function createAntigravitySignIn(deps: SignInDependencies) {
 		if (child) killProcessTree(child);
 		child = undefined;
 		pending = undefined;
+		browserId = undefined;
 		phase = "idle";
 		error = failure;
 	};
@@ -112,11 +116,18 @@ export function createAntigravitySignIn(deps: SignInDependencies) {
 			return;
 		}
 		pending = link;
+		browserId = randomUUID();
 		phase = "waiting-for-code";
 	};
 
 	return {
 		status,
+		/** The Google page for this sign-in, once per issued id. */
+		takeBrowserLink(id: string): string | undefined {
+			if (phase !== "waiting-for-code" || !pending || !browserId || id !== browserId) return undefined;
+			browserId = randomUUID();
+			return pending.url;
+		},
 		start(): SignInStatus {
 			if (phase !== "idle") return status();
 			const binary = findBinary();

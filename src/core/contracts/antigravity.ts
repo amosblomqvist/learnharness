@@ -12,8 +12,9 @@ export type AntigravitySignInPhase = "idle" | "starting" | "waiting-for-code" | 
 /** The in-app Google sign-in on the LearnHarness-owned agy profile. */
 export interface AntigravitySignInState {
 	phase: AntigravitySignInPhase;
-	/** The Google sign-in link to open, while waiting for the code. */
-	url?: string;
+	/** While waiting for the code: a one-use same-origin path that redirects to
+	 *  Google. The Google link itself never leaves the server. */
+	browserAction?: string;
 	/** The last attempt's failure, in words the learner can act on. */
 	error?: string;
 	/** A sign-in token file exists on the profile (never read). */

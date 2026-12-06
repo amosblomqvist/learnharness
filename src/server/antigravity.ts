@@ -18,6 +18,7 @@ export interface AntigravitySignInService {
 	submit(code: string): SignInStatus;
 	cancel(): SignInStatus;
 	signOut(): Promise<SignInStatus>;
+	takeBrowserLink(id: string): string | undefined;
 }
 
 const SIGN_IN_KEY = Symbol.for("lh.antigravity.sign-in");
@@ -33,9 +34,30 @@ export function antigravitySignIn(): AntigravitySignInService {
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const MAX_BODY_BYTES = 16_384;
+const LINK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function error(message: string, status: number): Response {
 	return Response.json({ error: message }, { status, headers: HEADERS });
+}
+
+/** One-use same-origin navigation to Google's sign-in page, as for the
+ *  subscription sign-ins: the link goes only to a top-level redirect, never to
+ *  status JSON or application JS. GET is the app's own tab; POST is the
+ *  desktop app's main process, which opens the page in the system browser. */
+export async function antigravityBrowserResponse(
+	request: Request,
+	signIn: Pick<AntigravitySignInService, "takeBrowserLink"> = antigravitySignIn(),
+	enabled = antigravityEnabled,
+): Promise<Response> {
+	const headers = { ...HEADERS, "Referrer-Policy": "no-referrer" };
+	const allowed = request.method === "POST"
+		? sameOriginRefusal(request) === null
+		: request.method === "GET" && subscriptionRequestOrigin(request) !== undefined && request.headers.get("sec-fetch-site") === "same-origin";
+	if (!allowed || !enabled()) return Response.json({ error: "Open Antigravity sign-in from LearnHarness." }, { status: 403, headers });
+	const id = new URL(request.url).searchParams.get("id") ?? "";
+	const target = LINK_ID.test(id) ? signIn.takeBrowserLink(id) : undefined;
+	if (!target) return Response.json({ error: "This sign-in link is no longer available. Open it again from Settings." }, { status: 410, headers });
+	return new Response(null, { status: 303, headers: { ...headers, Location: target } });
 }
 
 /** Same-origin browser intent, not user authentication. No CORS grants.

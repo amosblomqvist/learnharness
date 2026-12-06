@@ -38,12 +38,33 @@ test("sign-in shows Google's link, passes the pasted code to agy, and ends signe
 	assert.equal(f.signIn.status().signedIn, false);
 	f.signIn.start();
 	const waiting = await until(f.signIn.status, (s) => s.phase === "waiting-for-code");
-	assert.match(waiting.url!, /^https:\/\/accounts\.google\.com\/o\/oauth2\/auth\?/);
 	assert.ok(f.launched[0]!.includes("--login"));
 	assert.ok(f.launched[0]!.includes(f.profileDirectory));
 	f.signIn.submit("good-code");
 	const done = await until(f.signIn.status, (s) => s.phase === "idle");
 	assert.deepEqual({ signedIn: done.signedIn, error: done.error }, { signedIn: true, error: undefined });
+	assert.equal(waiting.phase, "waiting-for-code");
+});
+
+test("the Google link stays on the server: status carries a one-use same-origin action instead", async (t) => {
+	const f = signInFixture();
+	t.after(f.dispose);
+	f.signIn.start();
+	const waiting = await until(f.signIn.status, (s) => s.phase === "waiting-for-code");
+	assert.equal(JSON.stringify(waiting).includes("accounts.google.com"), false);
+	const action = waiting.browserAction!;
+	assert.match(action, /^\/api\/antigravity\/browser\?id=[0-9a-f-]{36}$/);
+	const id = new URL(action, "http://x").searchParams.get("id")!;
+	assert.match(f.signIn.takeBrowserLink(id)!, /^https:\/\/accounts\.google\.com\/o\/oauth2\/auth\?/);
+	assert.equal(f.signIn.takeBrowserLink(id), undefined);
+	// A fresh action lets the learner open the page again.
+	const next = f.signIn.status().browserAction!;
+	assert.notEqual(next, action);
+	assert.ok(f.signIn.takeBrowserLink(new URL(next, "http://x").searchParams.get("id")!));
+	const pending = f.signIn.status().browserAction!;
+	f.signIn.cancel();
+	assert.equal(f.signIn.status().browserAction, undefined);
+	assert.equal(f.signIn.takeBrowserLink(new URL(pending, "http://x").searchParams.get("id")!), undefined);
 });
 
 test("a pasted value that is not a code or this sign-in's callback never reaches agy", async (t) => {
@@ -66,7 +87,7 @@ test("a link that does not go to Google's Antigravity sign-in is refused", async
 	t.after(f.dispose);
 	f.signIn.start();
 	const failed = await until(f.signIn.status, (s) => s.phase === "idle" && !!s.error);
-	assert.equal(failed.url, undefined);
+	assert.equal(failed.browserAction, undefined);
 	assert.equal(failed.signedIn, false);
 });
 

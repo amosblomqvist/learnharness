@@ -80,6 +80,8 @@ declare global {
 			/** External Next desktop-dev uses the server's web connections. */
 			subscriptionTransport?: "desktop" | "web";
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
+			/** Opens Antigravity's Google sign-in in the system browser from the server's one-use action. */
+			openAntigravitySignIn?: (action: string) => Promise<void>;
 			chatgpt?: ChatGPTControlBridge;
 			subscriptions?: NativeSubscriptionControlBridge;
 			expandWindow: () => void;

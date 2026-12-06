@@ -17,14 +17,17 @@ export function antigravityStatusLabel(status: AntigravityStatus | null): string
 const PHASES = new Set(["idle", "starting", "waiting-for-code", "finishing"]);
 const HEADERS = { "x-learnharness-antigravity": "1" };
 
-/** Accept only the shape the server sends; a Google link must be a Google link. */
+const BROWSER_ACTION = /^\/api\/antigravity\/browser\?id=[0-9a-f-]{36}$/;
+
+/** Accept only the shape the server sends; the sign-in link is this app's own one-use action. */
 function readSignIn(value: unknown): AntigravitySignInState | null {
 	const v = value as Partial<AntigravitySignInState> | null;
 	if (!v || typeof v !== "object" || !PHASES.has(v.phase as string) || typeof v.signedIn !== "boolean") return null;
-	if (v.url !== undefined && (typeof v.url !== "string" || !v.url.startsWith("https://accounts.google.com/"))) return null;
+	if (v.browserAction !== undefined && (typeof v.browserAction !== "string" || !BROWSER_ACTION.test(v.browserAction))) return null;
 	if (v.error !== undefined && typeof v.error !== "string") return null;
-	return { phase: v.phase!, signedIn: v.signedIn, ...(v.url ? { url: v.url } : {}), ...(v.error ? { error: v.error } : {}) };
+	return { phase: v.phase!, signedIn: v.signedIn, ...(v.browserAction ? { browserAction: v.browserAction } : {}), ...(v.error ? { error: v.error } : {}) };
 }
+
 
 function readStatus(value: unknown): AntigravityStatus | null {
 	const v = value as AntigravityStatus | null;
@@ -182,6 +185,13 @@ export function AntigravityInstallationStatus({ pollMs = 1500 }: { pollMs?: numb
 		const code = codeRef.current?.value.trim() ?? "";
 		if (code) void send({ op: "submit", code });
 	};
+	/** A browser tab follows the link; the desktop window has no tabs, so its main process opens the page. */
+	const openSignInPage = (event: { preventDefault(): void }, action: string) => {
+		const open = window.lh?.openAntigravitySignIn;
+		if (!open) return;
+		event.preventDefault();
+		open(action).catch(() => setSignIn((current) => current && { ...current, error: "Could not open Google sign-in. Try the link again." }));
+	};
 
 	const installed = status?.state === "meets-minimum" || status?.state === "version-unchecked";
 
@@ -203,9 +213,9 @@ export function AntigravityInstallationStatus({ pollMs = 1500 }: { pollMs?: numb
 				</div>}
 				{signIn.phase === "idle" && !signIn.signedIn && <Button type="button" size="xs" variant="outline" disabled={acting || !installed} onClick={() => void send({ op: "start" })} data-testid="antigravity-sign-in">Sign in with Google</Button>}
 				{signIn.phase === "starting" && <p role="status" className="text-xs text-muted-foreground">Starting Antigravity… This can take up to a minute on Windows.</p>}
-				{signIn.phase === "waiting-for-code" && signIn.url && <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); submitCode(); }}>
+				{signIn.phase === "waiting-for-code" && signIn.browserAction && <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); submitCode(); }}>
 					<p className="text-xs leading-relaxed text-muted-foreground">
-						1. <a href={signIn.url} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground" data-testid="antigravity-sign-in-link">Open Google sign-in ↗</a> and sign in.
+						1. <a href={signIn.browserAction} target="_blank" rel="noopener noreferrer" onClick={(event) => openSignInPage(event, signIn.browserAction!)} className="underline underline-offset-2 hover:text-foreground" data-testid="antigravity-sign-in-link">Open Google sign-in ↗</a> and sign in.
 						{" "}2. Copy the code Google&apos;s Antigravity page shows and paste it here.
 					</p>
 					<div className="flex items-center gap-2">
