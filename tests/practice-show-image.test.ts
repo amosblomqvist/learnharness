@@ -23,6 +23,7 @@ await fs.writeFile(authFile, JSON.stringify({ synthetic: "token" }));
 
 const { setFileAccessPolicy } = await import("../src/agent/tools/file-access.ts");
 const { practiceTools } = await import("../src/agent/tools/practice.ts");
+const { createShowImageTool } = await import("../src/agent/tools/show-image.ts");
 
 let policy: FileAccessPolicy = { restricted: false, folders: [] };
 beforeEach(() => {
@@ -104,5 +105,27 @@ describe("practice show_image tool", () => {
 			},
 		});
 		assert.equal("show_image" in tools, false);
+	});
+
+	it("omits dead visual reference in Practice show_image while keeping it in Teacher show_image", () => {
+		const teacherTool = createShowImageTool({
+			chatId: "c1",
+			chatStore: { saveImageSnapshot: () => {} },
+		});
+		assert.match(teacherTool.description, /To draw marks on the image, call visual with its path instead\./);
+		assert.match(teacherTool.description, /Visual results display automatically/);
+
+		const practiceToolSet = practiceTools({
+			chatId: "c1",
+			chatStore: {
+				getChat: () => ({ messages: [], kind: "practice" }),
+				saveImageSnapshot: () => {},
+			},
+		});
+		const practiceDesc = practiceToolSet.show_image!.description;
+		assert.doesNotMatch(practiceDesc, /\bvisual\b/i);
+		assert.doesNotMatch(practiceDesc, /To draw marks on the image/);
+		assert.match(practiceDesc, /Show one of the learner's image files/);
+		assert.match(practiceDesc, /use read to look at it/);
 	});
 });
