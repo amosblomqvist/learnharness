@@ -64,3 +64,12 @@ test("posing a quiz ends agy's turn with session/cancel, and the quiz call is th
 	assert.equal(assistant.content.at(-1)?.type, "toolCall");
 	assert.equal(assistant.content.at(-1)?.name, "quiz");
 });
+
+test("a turn aborted by a denied non-LearnHarness tool with no output surfaces stopReason error", { timeout: 20_000 }, async () => {
+	const { events, messages } = await runTurn("denied-only", [tool("echo", () => "ok")]);
+	const last = messages.at(-1) as { role: string; stopReason?: string; errorMessage?: string; content: Array<{ type: string; text?: string }> };
+	assert.equal(last.role, "assistant");
+	assert.equal(last.stopReason, "error");
+	assert.ok(last.errorMessage && last.errorMessage.includes("Run shell"), `Expected errorMessage naming Run shell, got: ${last.errorMessage}`);
+	assert.ok(events.some((event) => event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error"));
+});

@@ -4,7 +4,10 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
-import { buildAcpPromptBlocks, learnHarnessToolPermitted } from "../src/agent/antigravity/acp-agent.ts";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+
+import { buildAcpPromptBlocks, buildAcpSystemPrompt, learnHarnessToolPermitted } from "../src/agent/antigravity/acp-agent.ts";
+import { createDirectMcpServer, unwrapMcpArguments } from "../src/agent/antigravity/mcp-server.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { ANTIGRAVITY_BROWSER_MARKER, AntigravityError } from "../src/agent/antigravity/constants.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
@@ -310,4 +313,188 @@ test("runVisualMaker routes Antigravity provider through ACP MCP tools instead o
 	assert.equal(result.svg, sampleSvg);
 	assert.equal(result.notes, "Verified circle diagram.");
 	assert.equal(renderCalls, 1);
+});
+
+async function postMcp(url: string, auth: string, method: string, params?: Record<string, unknown>) {
+	const response = await fetch(url, {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Authorization: auth,
+		},
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+	});
+	return (await response.json()) as {
+		result?: Record<string, any>;
+		error?: { code: number; message: string };
+	};
+}
+
+test("createDirectMcpServer publishes compact declarations, unwraps args/toolSummary, heals, and validates before onToolStart", async () => {
+	const events: string[] = [];
+	const executed: unknown[] = [];
+
+	const verboseQuestionTool: AgentTool<any> = {
+		name: "ask_user_question",
+		label: "Ask user question",
+		description: "A".repeat(450),
+		parameters: {
+			type: "object",
+			properties: {
+				questions: {
+					type: "array",
+					description: "Multiple choice or open-ended questions for the learner",
+					items: {
+						type: "object",
+						properties: {
+							question: { type: "string", description: "Question text to display" },
+							options: { type: "array", items: { type: "string" } },
+						},
+						required: ["question"],
+						additionalProperties: false,
+					},
+				},
+			},
+			required: ["questions"],
+			additionalProperties: false,
+		} as never,
+		prepareArguments: (args) => {
+			if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+			const copy = { ...(args as Record<string, unknown>) };
+			if (typeof copy.questions === "string") {
+				copy.questions = JSON.parse(copy.questions);
+			}
+			return copy;
+		},
+		execute: async (_id, args) => {
+			events.push("execute");
+			executed.push(args);
+			return { content: [{ type: "text", text: JSON.stringify(args) }], details: {} };
+		},
+	};
+
+	const zeroPropTool: AgentTool<any> = {
+		name: "list_sessions",
+		label: "List sessions",
+		description: "List active sessions in this workspace.",
+		parameters: { type: "object", properties: {} } as never,
+		execute: async (_id, args) => {
+			events.push("execute_zero");
+			executed.push(args);
+			return { content: [{ type: "text", text: "ok" }], details: {} };
+		},
+	};
+
+	const server = await createDirectMcpServer([verboseQuestionTool, zeroPropTool], {
+		onToolStart: (_id, name, args) => events.push(`start:${name}:${JSON.stringify(args)}`),
+		onToolEnd: (_id, name, _res, isError) => events.push(`end:${name}:${isError}`),
+	});
+
+	try {
+		const auth = server.mcpServer.headers.find((h) => h.name === "Authorization")!.value;
+		const listed = await postMcp(server.mcpServer.url, auth, "tools/list");
+		const mcpTools = listed.result?.tools as Array<{ name: string; description?: string; inputSchema: Record<string, unknown> }>;
+		assert.equal(mcpTools.length, 2);
+		for (const entry of mcpTools) {
+			assert.ok(
+				JSON.stringify(entry).length <= 300,
+				`${entry.name} declaration too large: ${JSON.stringify(entry).length} bytes`,
+			);
+		}
+		const askEntry = mcpTools.find((t) => t.name === "ask_user_question")!;
+		assert.deepEqual(askEntry.inputSchema, {
+			type: "object",
+			properties: { args: { type: "object" } },
+			required: ["args"],
+		});
+		const zeroEntry = mcpTools.find((t) => t.name === "list_sessions")!;
+		assert.deepEqual(zeroEntry.inputSchema, {
+			type: "object",
+			properties: {},
+		});
+
+		// 1. Wrapped { args, toolSummary } with stringified array healed via prepareArguments
+		const wrapped = await postMcp(server.mcpServer.url, auth, "tools/call", {
+			name: "ask_user_question",
+			arguments: {
+				args: { questions: JSON.stringify([{ question: "Apa itu PID?" }]) },
+				toolSummary: "Ask learner about PID",
+			},
+		});
+		assert.equal(wrapped.result?.isError, false);
+		assert.deepEqual(executed.at(-1), { questions: [{ question: "Apa itu PID?" }] });
+
+		// 2. Stringified top-level args object
+		const stringifiedArgs = await postMcp(server.mcpServer.url, auth, "tools/call", {
+			name: "ask_user_question",
+			arguments: {
+				args: JSON.stringify({ questions: [{ question: "Mengapa butuh bagian I?" }] }),
+				toolSummary: "Ask follow-up",
+			},
+		});
+		assert.equal(stringifiedArgs.result?.isError, false);
+		assert.deepEqual(executed.at(-1), { questions: [{ question: "Mengapa butuh bagian I?" }] });
+
+		// 3. Direct unwrapped backwards-compatible arguments (with injected toolSummary stripped)
+		const direct = await postMcp(server.mcpServer.url, auth, "tools/call", {
+			name: "ask_user_question",
+			arguments: {
+				questions: [{ question: "Langsung?" }],
+				toolSummary: "Direct call",
+			},
+		});
+		assert.equal(direct.result?.isError, false);
+		assert.deepEqual(executed.at(-1), { questions: [{ question: "Langsung?" }] });
+
+		// 4. Zero-prop tool with injected toolSummary only
+		const zero = await postMcp(server.mcpServer.url, auth, "tools/call", {
+			name: "list_sessions",
+			arguments: { toolSummary: "List sessions" },
+		});
+		assert.equal(zero.result?.isError, false);
+		assert.deepEqual(executed.at(-1), {});
+
+		// 5. Invalid arguments return isError: true WITHOUT firing onToolStart or execute
+		const beforeEvents = events.length;
+		const invalid = await postMcp(server.mcpServer.url, auth, "tools/call", {
+			name: "ask_user_question",
+			arguments: { args: { wrong: true }, toolSummary: "Bad call" },
+		});
+		assert.equal(invalid.result?.isError, true);
+		assert.equal(events.length, beforeEvents);
+
+		// Helper unit check
+		assert.deepEqual(unwrapMcpArguments({ args: { a: 1 }, toolSummary: "x" }), { a: 1 });
+		assert.deepEqual(unwrapMcpArguments({ a: 1, toolSummary: "x" }), { a: 1 });
+	} finally {
+		await server.close();
+	}
+});
+
+test("buildAcpSystemPrompt preserves empty tool lists and appends LearnHarness schemas + args instructions when tools exist", () => {
+	assert.equal(buildAcpSystemPrompt("Base tutor prompt.", []), "Base tutor prompt.");
+	assert.equal(buildAcpSystemPrompt("", []), "");
+
+	const sampleTool: AgentTool<any> = {
+		name: "probe",
+		label: "Probe",
+		description: "Ask a recall probe.",
+		parameters: {
+			type: "object",
+			properties: { topic: { type: "string" } },
+			required: ["topic"],
+		} as never,
+		execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+	};
+
+	const augmented = buildAcpSystemPrompt("Base tutor prompt.", [sampleTool]);
+	assert.ok(augmented.startsWith("Base tutor prompt."));
+	assert.ok(augmented.includes("mcp_learnharness_probe"));
+	assert.ok(augmented.includes('"topic"'));
+	assert.ok(augmented.includes("args"));
+	assert.match(augmented, /built-in|native/i);
+
+	const withoutBase = buildAcpSystemPrompt("", [sampleTool]);
+	assert.ok(!withoutBase.startsWith("\n"));
+	assert.ok(withoutBase.includes("probe"));
 });

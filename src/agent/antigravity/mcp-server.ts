@@ -3,7 +3,7 @@ import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import type { ImageContent, JsonObject, TextContent } from "@earendil-works/pi-ai";
+import { validateToolArguments, type ImageContent, type JsonObject, type TextContent } from "@earendil-works/pi-ai";
 import type { CallToolResult, Tool as McpTool } from "@modelcontextprotocol/sdk/types.js";
 
 export const ACP_MCP_SERVER_NAME = "learnharness";
@@ -38,11 +38,70 @@ function toMcpContent(block: TextContent | ImageContent): CallToolResult["conten
 	}
 }
 
+function isPlainObject(value: unknown): value is JsonObject {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function toolHasParameters(tool: AgentTool<any, any>): boolean {
+	const schema = tool.parameters as { properties?: Record<string, unknown>; anyOf?: unknown[]; oneOf?: unknown[] } | undefined;
+	const props = schema?.properties;
+	return (props !== undefined && Object.keys(props).length > 0)
+		|| Array.isArray(schema?.anyOf)
+		|| Array.isArray(schema?.oneOf);
+}
+
+function toolHasRequiredParameters(tool: AgentTool<any, any>): boolean {
+	const schema = tool.parameters as { required?: unknown[] } | undefined;
+	return Array.isArray(schema?.required) && schema.required.length > 0;
+}
+
+/**
+ * Unwrap Antigravity's `{ args, toolSummary }` MCP call envelope while keeping
+ * direct unwrapped payloads working for backwards compatibility.
+ */
+export function unwrapMcpArguments(raw: unknown): unknown {
+	if (!isPlainObject(raw)) return raw ?? {};
+	if (Object.hasOwn(raw, "args")) {
+		const wrapped = raw.args;
+		if (isPlainObject(wrapped)) return { ...wrapped };
+		if (typeof wrapped === "string") {
+			try {
+				const parsed = JSON.parse(wrapped) as unknown;
+				if (isPlainObject(parsed)) return parsed;
+			} catch {
+				// Fall through so schema validation reports the malformed string payload.
+			}
+			return wrapped;
+		}
+		if (wrapped !== undefined && wrapped !== null) return wrapped;
+	}
+	const rest = { ...raw };
+	delete rest.toolSummary;
+	delete rest.args;
+	return rest;
+}
+
+/**
+ * Keep MCP declarations under agy 1.5.x's ~335-byte per-tool filter threshold so
+ * every LearnHarness tool loads eagerly, while conveying full schemas in the
+ * system prompt. Parameterized tools accept their payload under `args`.
+ */
 function toMcpTool(tool: AgentTool<any, any>): McpTool {
+	if (!toolHasParameters(tool)) {
+		return {
+			name: tool.name,
+			description: `LearnHarness ${tool.name} tool.`,
+			inputSchema: { type: "object", properties: {} },
+		};
+	}
 	return {
 		name: tool.name,
-		description: tool.description,
-		inputSchema: tool.parameters as McpTool["inputSchema"],
+		description: `LearnHarness ${tool.name} tool; pass parameters in args per prompt.`,
+		inputSchema: {
+			type: "object",
+			properties: { args: { type: "object" } },
+			...(toolHasRequiredParameters(tool) ? { required: ["args"] } : {}),
+		},
 	};
 }
 
@@ -160,11 +219,34 @@ export async function createDirectMcpServer(
 			}
 
 			const toolCallId = `agy_${randomUUID()}`;
-			const args = (params?.arguments ?? {}) as JsonObject;
 			const controller = new AbortController();
 			res.on("close", () => {
 				if (!res.writableEnded) controller.abort();
 			});
+
+			let args: JsonObject;
+			try {
+				const unwrapped = unwrapMcpArguments(params?.arguments);
+				const prepared = tool.prepareArguments ? tool.prepareArguments(unwrapped) : unwrapped;
+				args = validateToolArguments(tool, {
+					type: "toolCall",
+					id: toolCallId,
+					name,
+					arguments: isPlainObject(prepared) ? prepared : {},
+					...(isPlainObject(prepared) ? {} : { argumentsError: 'Expected a JSON object under "args"' }),
+				}) as JsonObject;
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				sendJson(res, 200, {
+					jsonrpc: "2.0",
+					id,
+					result: {
+						content: [{ type: "text", text: message }],
+						isError: true,
+					} satisfies CallToolResult,
+				});
+				return;
+			}
 
 			activeCallbacks?.onToolStart?.(toolCallId, name, args);
 

@@ -3,6 +3,8 @@
 //   "permissions": ask to run a shell command and to call the `echo` tool, call
 //                  `echo`, then report both permission outcomes as text.
 //   "quiz":        call the `quiz` tool and wait; the client should cancel.
+//   "denied-only": ask to run a shell command, get rejected, and end the turn
+//                  with zero text or LearnHarness tool calls.
 import { createInterface } from "node:readline";
 
 const scenario = process.env.FAKE_AGY_SCENARIO ?? "permissions";
@@ -59,6 +61,11 @@ rl.on("line", async (line) => {
 			pendingPrompt = message.id;
 			await callTool("quiz", { question: "2 + 2?" });
 			return; // agy would keep going; the client must cancel after a question.
+		}
+		if (scenario === "denied-only") {
+			await ask("session/request_permission", { sessionId, toolCall: { toolCallId: "t1", title: "Run shell", rawInput: { CommandLine: "Get-ChildItem mcp" } }, options });
+			send({ jsonrpc: "2.0", id: message.id, result: { stopReason: "end_turn", usage: { inputTokens: 2, outputTokens: 0 } } });
+			return;
 		}
 		const shell = await ask("session/request_permission", { sessionId, toolCall: { toolCallId: "t1", title: "Run shell", rawInput: { CommandLine: "del C:\\notes.txt" } }, options });
 		const tool = await ask("session/request_permission", { sessionId, toolCall: { toolCallId: "t2", title: "Run mcp_learnharness_echo" }, options });

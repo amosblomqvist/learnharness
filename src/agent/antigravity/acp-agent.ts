@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Agent, AgentEvent, AgentMessage, AgentToolResult } from "@earendil-works/pi-agent-core";
+import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, JsonObject, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 
 import packageMetadata from "../../../package.json" with { type: "json" };
@@ -91,6 +91,44 @@ export function learnHarnessToolPermitted(params: Record<string, unknown>, offer
 	return tool !== undefined && offered.has(tool);
 }
 
+/**
+ * Append full LearnHarness MCP tool schemas and calling conventions to the ACP
+ * system prompt because `tools/list` declarations are kept compact (<335 bytes)
+ * so agy 1.5.x loads them eagerly instead of silently dropping them.
+ */
+export function buildAcpSystemPrompt(
+	basePrompt: string,
+	tools: readonly AgentTool<any, any>[],
+): string {
+	if (tools.length === 0) return basePrompt;
+	const lines = [
+		"## LearnHarness MCP Tools",
+		"IMPORTANT: Use ONLY the `mcp_learnharness_*` tools listed below. NEVER call Antigravity's built-in tools (such as shell, file, search, browser, or research tools) — they are blocked in this session and will abort your turn.",
+		"Because Antigravity drops large MCP schemas, every parameterized `mcp_learnharness_<name>` tool declares a compact `{ args }` inputSchema (tools with no parameters take no `args`). Pass all parameters from the schemas below inside `args`.",
+		"",
+	];
+	for (const tool of tools) {
+		lines.push(`### mcp_learnharness_${tool.name} (MCP tool name: \`${tool.name}\`)`);
+		if (tool.description) lines.push(tool.description.trim());
+		lines.push(`Parameters for \`args\`: ${JSON.stringify(tool.parameters)}`);
+		lines.push("");
+	}
+	const guide = lines.join("\n").trimEnd();
+	return basePrompt ? `${basePrompt}\n\n${guide}` : guide;
+}
+
+function describePermissionTool(params: Record<string, unknown>): string {
+	const toolCall = params.toolCall as { title?: unknown; toolCallId?: unknown } | undefined;
+	const title = typeof toolCall?.title === "string" ? toolCall.title.trim() : "";
+	if (title) return title;
+	const id = typeof toolCall?.toolCallId === "string" ? toolCall.toolCallId.trim() : "";
+	return id || "non-LearnHarness tool";
+}
+
+interface AcpSessionHooks {
+	onPermissionDenied?: (toolLabel: string) => void;
+}
+
 interface LiveAcpChatSession {
 	chatId: string;
 	client: AcpClient;
@@ -104,6 +142,7 @@ interface LiveAcpChatSession {
 	toolSignature: string;
 	/** The LearnHarness tool names agy may be approved to call; refreshed every turn. */
 	offeredTools: Set<string>;
+	hooks: AcpSessionHooks;
 	syncedMessageCount: number;
 	latestContextWindow: number | undefined;
 	idleTimer: ReturnType<typeof setTimeout> | null;
@@ -234,6 +273,9 @@ export function createAcpFrontendAgent(
 					let textIndex: number | null = null;
 					let latestContextWindow: number | undefined;
 					let stoppedForQuestion = false;
+					let receivedText = false;
+					let receivedToolCall = false;
+					const deniedTools: string[] = [];
 					let unsubscribeUpdate: (() => void) | null = null;
 					let liveSession: LiveAcpChatSession | null = null;
 					let promptBlocks: AcpContentBlock[] | null = null;
@@ -285,6 +327,7 @@ export function createAcpFrontendAgent(
 						onToolStart: (toolCallId: string, toolName: string, args: JsonObject) => {
 							if (stoppedForQuestion) return;
 							const msg = ensureAssistantMessage();
+							receivedToolCall = true;
 							const call: ToolCall = {
 								type: "toolCall",
 								id: toolCallId,
@@ -351,6 +394,7 @@ export function createAcpFrontendAgent(
 								if (compatible) {
 									clearSessionIdleTimer(existing);
 									liveSession = existing;
+									liveSession.hooks.onPermissionDenied = (label) => { deniedTools.push(label); };
 									promptBlocks = deltaBlocks;
 									latestContextWindow = existing.latestContextWindow;
 									existing.mcpServer?.updateHandlers(tools, mcpCallbacks);
@@ -394,7 +438,16 @@ export function createAcpFrontendAgent(
 								}
 
 								const offeredTools = new Set(tools.map((tool) => tool.name));
-								client = new AcpClient(child, (params) => learnHarnessToolPermitted(params, offeredTools));
+								const hooks: AcpSessionHooks = {
+									onPermissionDenied: (label) => { deniedTools.push(label); },
+								};
+								client = new AcpClient(child, (params) => {
+									const permitted = learnHarnessToolPermitted(params, offeredTools);
+									if (!permitted) {
+										hooks.onPermissionDenied?.(describePermissionTool(params));
+									}
+									return permitted;
+								});
 
 								await client.request("initialize", {
 									protocolVersion: 1,
@@ -407,10 +460,11 @@ export function createAcpFrontendAgent(
 									cwd: tempDir,
 									mcpServers: mcpServer ? [mcpServer.mcpServer] : [],
 								};
-								if (systemPrompt) {
+								const effectiveSystemPrompt = buildAcpSystemPrompt(systemPrompt, tools);
+								if (effectiveSystemPrompt) {
 									sessionParams._meta = {
 										antigravity: {
-											systemPrompt: { append: systemPrompt },
+											systemPrompt: { append: effectiveSystemPrompt },
 										},
 									};
 								}
@@ -430,6 +484,7 @@ export function createAcpFrontendAgent(
 									systemPrompt,
 									toolSignature,
 									offeredTools,
+									hooks,
 									syncedMessageCount: 0,
 									latestContextWindow: undefined,
 									idleTimer: null,
@@ -496,6 +551,7 @@ export function createAcpFrontendAgent(
 								}
 								const block = msg.content[textIndex];
 								if (block?.type === "text") {
+									receivedText = true;
 									block.text += text;
 									emit({ type: "message_update", message: msg, assistantMessageEvent: { type: "text_delta", contentIndex: textIndex, delta: text, partial: msg } });
 								}
@@ -518,7 +574,21 @@ export function createAcpFrontendAgent(
 								? "aborted"
 								: (result?.stopReason && STOP_REASONS[result.stopReason]) || "stop";
 
-						if (currentAssistant && !stoppedForQuestion) {
+						const blockedToolError = !stoppedForQuestion
+							&& !aborted
+							&& !receivedText
+							&& !receivedToolCall
+							&& deniedTools.length > 0;
+
+						if (blockedToolError) {
+							const blockedList = [...new Set(deniedTools)].join(", ");
+							ensureAssistantMessage();
+							flushAssistantMessage(
+								"error",
+								result?.usage,
+								`Antigravity tried to run blocked non-LearnHarness tool(s) (${blockedList}) instead of LearnHarness MCP tools and ended the turn without a response.`,
+							);
+						} else if (currentAssistant && !stoppedForQuestion) {
 							flushAssistantMessage(reason, result?.usage);
 						} else if (result?.usage) {
 							const lastAssistant = [...state.messages]
@@ -542,7 +612,7 @@ export function createAcpFrontendAgent(
 							}
 						}
 
-						if (chatId && !aborted && !liveSession.client.isClosed) {
+						if (chatId && !aborted && !blockedToolError && !liveSession.client.isClosed) {
 							liveSession.syncedMessageCount = state.messages.length;
 							liveChatSessions.set(chatId, liveSession);
 							scheduleSessionIdleExpiry(liveSession);
@@ -575,6 +645,7 @@ export function createAcpFrontendAgent(
 						}
 					} finally {
 						unsubscribeUpdate?.();
+						if (liveSession) liveSession.hooks.onPermissionDenied = undefined;
 						activeClient = null;
 						activeSessionId = null;
 						if (liveSession && !shouldKeepAlive) {
