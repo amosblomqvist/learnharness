@@ -108,7 +108,6 @@ export function SourcesChip({
 			if (e.key === "Escape") {
 				e.stopPropagation();
 				setOpen(false);
-				buttonRef.current?.focus();
 			}
 		};
 		document.addEventListener("pointerdown", onPointerDown);
@@ -185,7 +184,7 @@ export function SourcesChip({
 							: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")
 					}
 				>
-					<BookOpenIcon className="text-muted-foreground/80" aria-hidden="true" />
+					<BookOpenIcon className="text-muted-foreground" aria-hidden="true" />
 					<span>
 						{label}
 						{totalCount > 0 ? ` · ${totalCount}` : ""}
@@ -198,46 +197,37 @@ export function SourcesChip({
 					testid="sources-panel"
 					preferredSide="down"
 					align="right"
-					menuClass="flex w-[420px] sm:w-[450px] max-w-[calc(100vw-24px)] flex-col rounded-xl border border-border bg-card text-xs shadow-2xl"
+					menuClass="flex w-[420px] sm:w-[450px] max-w-[calc(100vw-24px)] flex-col rounded-xl border border-border bg-card text-xs shadow-lg"
 				>
 					{/* Dual testid container so legacy references-panel assertions resolve */}
-					<div data-testid="references-panel" className="flex flex-col flex-1 min-h-0 overflow-hidden">
-						{/* 1. Fixed Header */}
-						<div className="flex shrink-0 items-center justify-between border-b border-border/40 px-4 py-3">
-							<div className="flex flex-col gap-0.5">
-								<span className="font-semibold text-foreground text-sm tracking-tight">Sources</span>
-								<p className="text-muted-foreground text-[11px] leading-snug">
-									Materials associated with this session
-								</p>
-							</div>
-						</div>
-
-						{/* 2. Scrollable Content Area */}
-						<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 flex flex-col gap-3.5">
+					<div data-testid="references-panel" className="flex min-h-[264px] flex-1 min-w-0 flex-col overflow-hidden">
+						{/* Scrollable Content Area */}
+						<div className="flex flex-1 min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-4">
 							{/* Total Empty State (when 0 sources and 0 references) */}
 							{totalCount === 0 && (
 								<div
 									data-testid="sources-empty-all"
-									className="py-3 px-1 text-center text-xs text-muted-foreground/80"
+									aria-label="No sources attached"
+									className="flex flex-1 flex-col items-center justify-center gap-2 py-6 text-center"
 								>
-									<p className="font-medium text-foreground">No sources attached</p>
-									<p className="text-[11px] text-muted-foreground/60 mt-0.5">
-										Add files or links below to ground tutor answers.
-									</p>
+									<div className="flex size-10 items-center justify-center rounded-full border border-border/60 bg-muted/40 text-muted-foreground">
+										<BookOpenIcon className="size-4" aria-hidden="true" />
+									</div>
+									<p className="text-xs text-muted-foreground">Add files or links below</p>
 								</div>
 							)}
 
 							{/* Section A: Session Source Documents (Creation-time, Read-only Curriculum) */}
 							{sourceDocuments.length > 0 && (
-								<div className="flex flex-col gap-1.5" data-testid="session-documents-section">
-									<div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-muted-foreground/80">
-										<span>Session Documents · {sourceDocuments.length}</span>
+								<div className="flex flex-col gap-2" data-testid="session-documents-section">
+									<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+										<span>Session documents · {sourceDocuments.length}</span>
 										<Hint label="Curriculum documents are read-only" side="left">
 											<span
-												className="flex items-center text-muted-foreground/60 cursor-default"
+												className="flex cursor-default items-center text-muted-foreground"
 												aria-label="Curriculum · Read-only"
 											>
-												<LockIcon className="size-3" aria-hidden="true" />
+												<LockIcon className="size-3.5" aria-hidden="true" />
 												<span className="sr-only">Curriculum · Read-only</span>
 											</span>
 										</Hint>
@@ -257,14 +247,14 @@ export function SourcesChip({
 													key={doc.sourceId}
 													data-testid={`session-doc-${doc.sourceId}`}
 													title={doc.name}
-													className="flex h-10 min-h-[40px] items-center gap-2.5 rounded-md px-2.5 transition-colors hover:bg-muted/40"
+													className="flex h-10 min-h-[40px] items-center gap-2 rounded-md px-2 transition-colors hover:bg-muted/40"
 												>
 													{isCodeOrMd ? (
-														<FileCodeIcon className="size-4 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+														<FileCodeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 													) : (
-														<FileTextIcon className="size-4 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+														<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 													)}
-													<span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs">
+													<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
 														{doc.name}
 													</span>
 												</li>
@@ -280,79 +270,78 @@ export function SourcesChip({
 							)}
 
 							{/* Section B: Additional References (Mutable session grounding shelf) */}
-							<div className="flex flex-col gap-1.5" data-testid="additional-references-section">
-								<div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-muted-foreground/80">
-									<span>Additional References{references.length > 0 ? ` · ${references.length}` : ""}</span>
-								</div>
-								{references.length === 0 ? (
-									<div
-										data-testid="references-empty"
-										className="py-2 px-1 text-xs text-muted-foreground/80"
-									>
-										<p className="font-normal text-muted-foreground">No additional references yet.</p>
-										<p className="text-[11px] text-muted-foreground/60 mt-0.5">
-											Add files or links to provide extra context.
-										</p>
+							{totalCount > 0 && (
+								<div className="flex flex-col gap-2" data-testid="additional-references-section">
+									<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+										<span>Additional references{references.length > 0 ? ` · ${references.length}` : ""}</span>
 									</div>
-								) : (
-									<ul className="flex flex-col gap-1" data-testid="references-list">
-										{references.map((reference) => {
-											const labelText = referenceLabel(reference);
-											const domain = reference.kind === "url" ? urlDomain(reference.value) : "";
-											return (
-												<li
-													key={reference.id}
-													data-testid={`reference-item-${reference.id}`}
-													className="flex h-10 min-h-[40px] items-center gap-2.5 rounded-md px-2.5 transition-colors hover:bg-accent/40"
-												>
-													{reference.kind === "file" ? (
-														<FileTextIcon className="size-4 shrink-0 text-muted-foreground/80" aria-hidden="true" />
-													) : (
-														<GlobeIcon className="size-4 shrink-0 text-muted-foreground/80" aria-hidden="true" />
-													)}
-													<div className="min-w-0 flex-1 flex flex-col justify-center">
-														<span className="truncate text-foreground font-medium text-xs" title={reference.value}>
-															{labelText}
-														</span>
-														{domain && (
-															<span className="truncate text-[10px] text-muted-foreground/70 font-mono">
-																{domain}
-															</span>
-														)}
-													</div>
-													<button
-														type="button"
-														data-testid={`references-remove-${reference.id}`}
-														aria-label={`Remove ${labelText}`}
-														onClick={() => remove(reference.id)}
-														className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
+									{references.length === 0 ? (
+										<div
+											data-testid="references-empty"
+											className="px-2 py-2 text-xs text-muted-foreground"
+										>
+											<p>No additional references yet</p>
+										</div>
+									) : (
+										<ul className="flex flex-col gap-1" data-testid="references-list">
+											{references.map((reference) => {
+												const labelText = referenceLabel(reference);
+												const domain = reference.kind === "url" ? urlDomain(reference.value) : "";
+												return (
+													<li
+														key={reference.id}
+														data-testid={`reference-item-${reference.id}`}
+														className="flex h-10 min-h-[40px] items-center gap-2 rounded-md px-2 transition-colors hover:bg-accent/40"
 													>
-														<XIcon className="size-3.5" aria-hidden="true" />
-													</button>
-												</li>
-											);
-										})}
-									</ul>
-								)}
-							</div>
+														{reference.kind === "file" ? (
+															<FileTextIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+														) : (
+															<GlobeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+														)}
+														<div className="flex min-w-0 flex-1 flex-col justify-center">
+															<span className="truncate text-xs font-medium text-foreground" title={reference.value}>
+																{labelText}
+															</span>
+															{domain && (
+																<span className="truncate font-mono text-xs text-muted-foreground">
+																	{domain}
+																</span>
+															)}
+														</div>
+														<button
+															type="button"
+															data-testid={`references-remove-${reference.id}`}
+															aria-label={`Remove ${labelText}`}
+															onClick={() => remove(reference.id)}
+															className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+														>
+															<XIcon className="size-3.5" aria-hidden="true" />
+														</button>
+													</li>
+												);
+											})}
+										</ul>
+									)}
+								</div>
+							)}
 						</div>
 
-						{/* 3. Fixed Footer: Add reference actions */}
-						<div className="shrink-0 border-t border-border/40 bg-card px-4 py-2.5 flex flex-col gap-2">
-							<div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-muted-foreground/80">
-								<span>Add Reference</span>
+						{/* Fixed Footer: Add reference actions */}
+						<div className="flex shrink-0 flex-col gap-2 border-t border-border/40 bg-card px-4 py-3">
+							<div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+								<span>Add reference</span>
 							</div>
 							<div className="flex items-center gap-2">
 								<button
 									type="button"
 									data-testid="references-add-file"
 									onClick={() => pickerRef.current?.click()}
-									className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/70 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/60"
+									className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border/70 bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60"
 								>
 									<PlusIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
 									<span>Add file…</span>
 								</button>
-								<div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-border/70 bg-background/50 focus-within:border-border focus-within:bg-background transition-colors">
+								<div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-border/70 bg-background/50 transition-colors focus-within:border-border focus-within:bg-background">
 									<input
 										data-testid="references-url-input"
 										value={urlDraft}
@@ -365,21 +354,21 @@ export function SourcesChip({
 										}}
 										placeholder="https://… (article, docs)"
 										spellCheck={false}
-										className="min-w-0 flex-1 bg-transparent px-2.5 text-xs outline-none placeholder:text-muted-foreground/50"
+										className="min-w-0 flex-1 bg-transparent px-3 text-xs outline-none placeholder:text-muted-foreground/60"
 									/>
 									<button
 										type="button"
 										data-testid="references-add-url"
 										disabled={urlDraft.trim() === ""}
 										onClick={addUrl}
-										className="flex h-full shrink-0 cursor-pointer items-center px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30 rounded-r-md border-l border-border/50"
+										className="flex h-full shrink-0 cursor-pointer items-center rounded-r-md border-l border-border/50 px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 disabled:cursor-default disabled:opacity-30"
 									>
 										Add URL
 									</button>
 								</div>
 							</div>
 							{error && (
-								<p data-testid="references-error" role="alert" className="text-destructive text-[11px] leading-tight">
+								<p data-testid="references-error" role="alert" className="text-xs leading-tight text-destructive">
 									{error}
 								</p>
 							)}

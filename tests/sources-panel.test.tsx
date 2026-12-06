@@ -147,7 +147,7 @@ describe("Sources Panel: Interactive DOM & Semantic Structure", () => {
 		assert.equal(error.textContent, BROWSER_NOTICE);
 	});
 
-	it("closes on Escape key and restores focus to the trigger button", async () => {
+	it("closes on Escape key without focusing the trigger button", async () => {
 		await act(async () => {
 			root!.render(<InteractionLayersProvider><SourcesChip chatId="chat_1" sourceDocuments={SAMPLE_DOCS} /></InteractionLayersProvider>);
 		});
@@ -171,6 +171,23 @@ describe("Sources Panel: Interactive DOM & Semantic Structure", () => {
 		});
 
 		assert.equal(dom.document.querySelector('[data-testid="sources-panel"]'), null, "Panel must be closed on Escape");
-		assert.equal(focusedElement, chip, "Focus must be restored to the trigger button");
+		assert.equal(focusedElement, null, "Trigger button must not receive focus on Escape");
+	});
+
+	it("renders icon-led empty state without header when no sources are attached", async () => {
+		await act(async () => {
+			root!.render(<InteractionLayersProvider><SourcesChip chatId="chat_1" /></InteractionLayersProvider>);
+		});
+
+		const chip = dom.document.querySelector('[data-testid="sources-chip"]') as HTMLElement;
+		await act(async () => {
+			chip.click();
+		});
+
+		const panel = dom.document.querySelector('[data-testid="sources-panel"]')!;
+		assert.ok(!panel.textContent?.includes("Materials associated with this session"));
+		assert.ok(!panel.textContent?.includes("No sources attached"));
+		const empty = dom.document.querySelector('[data-testid="sources-empty-all"]')!;
+		assert.ok(empty.querySelector("svg"));
 	});
 });
