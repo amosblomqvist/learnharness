@@ -36,6 +36,8 @@ import {
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
+	PROSE_FONT_MAX,
+	PROSE_FONT_MIN,
 	TRANSCRIPT_WIDTH_MAX_REM,
 	TRANSCRIPT_WIDTH_MIN_REM,
 	TRANSCRIPT_WIDTH_STEP_REM,
@@ -441,9 +443,18 @@ export function AppearanceSection({
 					)}
 				</span>
 			</SettingsRow>
-			<SettingsRow label="Reading font size" hint={`${resolved.proseFontSize}px`} testid="row-prose-size">
+			<SettingsRow
+				label="Reading font size"
+				hint={`${resolved.proseFontSize}px · ${PROSE_FONT_MIN}–${PROSE_FONT_MAX}`}
+				testid="row-prose-size"
+			>
 				<CommitInput
 					type="number"
+					// The bounds stop the +/- arrows at the clamp, so a value past
+					// it can no longer look accepted and then snap back (#977).
+					min={PROSE_FONT_MIN}
+					max={PROSE_FONT_MAX}
+					step={1}
 					value={String(appearance?.proseFontSize ?? "")}
 					placeholder="16"
 					ariaLabel="prose font size"
@@ -457,7 +468,7 @@ export function AppearanceSection({
 						}
 						const n = Number(v);
 						if (!Number.isFinite(n)) return false; // bad input: no write, factory stays
-						return onSectionChange({ ...appearance, proseFontSize: Math.min(24, Math.max(12, Math.round(n))) });
+						return onSectionChange({ ...appearance, proseFontSize: Math.min(PROSE_FONT_MAX, Math.max(PROSE_FONT_MIN, Math.round(n))) });
 					}}
 				/>
 			</SettingsRow>
