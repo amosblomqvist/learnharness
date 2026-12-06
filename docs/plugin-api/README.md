@@ -91,6 +91,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginDialogProps](plugin-ui.md#plugindialogprops) | `plugin-ui` |
 | [PluginDictationHandle](plugin-ui.md#plugindictationhandle) | `plugin-ui` |
 | [PluginDictationProps](plugin-ui.md#plugindictationprops) | `plugin-ui` |
+| [PluginFieldToolName](plugins.md#pluginfieldtoolname) | `plugins` |
 | [PluginFrontendContext](plugins.md#pluginfrontendcontext) | `plugins` |
 | [PluginFrontendModule](plugins.md#pluginfrontendmodule) | `plugins` |
 | [PluginGraphFileData](plugins.md#plugingraphfiledata) | `plugins` |
@@ -182,6 +183,9 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginTaskStatus](plugin-workers.md#plugintaskstatus) | `plugin-workers` |
 | [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops) | `plugin-ui` |
 | [PluginToolContext](plugins.md#plugintoolcontext) | `plugins` |
+| [PluginToolField](plugins.md#plugintoolfield) | `plugins` |
+| [PluginToolFieldContext](plugins.md#plugintoolfieldcontext) | `plugins` |
+| [PluginToolFields](plugins.md#plugintoolfields) | `plugins` |
 | [PluginToolRenderer](plugins.md#plugintoolrenderer) | `plugins` |
 | [PluginToolRenderProps](plugins.md#plugintoolrenderprops) | `plugins` |
 | [PluginTools](plugins.md#plugintools) | `plugins` |
@@ -267,4 +271,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **153 public types**, **55 supporting declarations**, **938 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **157 public types**, **55 supporting declarations**, **946 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

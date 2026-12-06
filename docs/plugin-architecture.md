@@ -149,7 +149,9 @@ as a package-atomic loadout. Core names remain reserved. Sorted package admissio
 overwrites collisions; a bad package contributes nothing for that turn and gets a
 visible warning without losing its unrelated backend/view. Captured tool executions
 are revocable; unregister affects future loadouts. Native calls/results use the existing
-runner/history, not a plugin-specific conversation framework.
+runner/history, not a plugin-specific conversation framework. Plugin fields join the
+same loadout: each adds a required, checked argument to the host `quiz`, `explain`,
+`probe`, `recall` and `problem` tools for the chats the plugin picks.
 
 Teaching questions and practice problems deliberately use different native authorities:
 

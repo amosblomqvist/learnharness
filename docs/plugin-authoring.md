@@ -84,6 +84,7 @@ a plugin.
 | Dedicated plugin settings | `registerSettings` below |
 | Inspect the current session, including unsent input | Session top-bar `context.view`; [view context](plugin-view-context.md) |
 | Add instructions or tools to existing agents | `registerInstructions`, `registerTools` below |
+| Add a checked argument to the host question and problem tools | `registerToolFields`; [plugin fields](#plugin-fields-on-the-host-question-tools) below |
 | A new kind of teaching session, or a record sessions extract into | Backend `registerSessionKind`, `registerRecordKind`; frontend `registerRecordView` below |
 | Custom teaching question and editor | `registerQuestionType` + `registerQuestionRenderer`; [question contract](plugin-question-contract.md) |
 | Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
@@ -564,6 +565,35 @@ Built-in Mermaid/dedicated/hidden tool claims stay reserved; collisions report e
 Producer identity is metadata, not a sandbox preventing cross-plugin tool presentation.
 Use safe text/trusted assets, never unsanitized model HTML. A renderer does not create
 pending learner input: use the dedicated question/problem APIs for that.
+
+### Plugin fields on the host question tools
+
+`registerToolFields({agents, create(context)})` adds one argument to the host tools that
+pose a question or a problem: `quiz` and `explain` for the teacher, `probe` and `recall`
+for the prober, `problem` for practice. It does not reach `ask_user_question` or
+question and problem types that plugins register.
+
+`create` runs once per turn with frozen `{chatId, agent, sessionKindId}`. Return nothing for a chat the
+plugin doesn't care about: its tools stay exactly as the host built them. Otherwise
+return `{name, schema, validate?, replace?}`:
+
+- `name`: a lowercase letter, then up to 31 letters, digits or underscores.
+- `schema`: the value's schema. It needs a nonempty `description`, which is what the
+  model reads. The field is always required, so don't wrap it in `Type.Optional`. It
+  leads the tool's argument order.
+- `validate(value, {chatId, agent, sessionKindId, tool})`: runs when the model calls the tool, before
+  the host poses anything. Return a list of problems to refuse the call. The model sees
+  them as an invalid-input result and can call again in the same turn. Return `[]` to
+  accept. If `validate` throws, the question is posed anyway and the package gets a
+  warning. The host's own checks run after yours, so a call wrong in both ways takes
+  two retries.
+- `replace: true`: take the place of a host argument with the same name (today only
+  `target` on `problem`). The host then never sees the value and skips its own handling
+  of that argument. Without `replace`, a name the tool already has is a collision.
+
+A collision, a name another package took this turn, or an invalid field omits the
+package's whole contribution for that turn, with a package warning, as for tools.
+The value is saved with the call in the chat record and sent to the browser.
 
 ## Session kinds and records
 

@@ -13,6 +13,7 @@
 - [PluginCleanup](#plugincleanup)
 - [PluginCodeBlockProps](#plugincodeblockprops)
 - [PluginCodeBlockRenderer](#plugincodeblockrenderer)
+- [PluginFieldToolName](#pluginfieldtoolname)
 - [PluginFrontendContext](#pluginfrontendcontext)
 - [PluginFrontendModule](#pluginfrontendmodule)
 - [PluginGraphFileData](#plugingraphfiledata)
@@ -37,6 +38,9 @@
 - [PluginSessionKindToolDelta](#pluginsessionkindtooldelta)
 - [PluginSettingsRegistration](#pluginsettingsregistration)
 - [PluginToolContext](#plugintoolcontext)
+- [PluginToolField](#plugintoolfield)
+- [PluginToolFieldContext](#plugintoolfieldcontext)
+- [PluginToolFields](#plugintoolfields)
 - [PluginToolRenderer](#plugintoolrenderer)
 - [PluginToolRenderProps](#plugintoolrenderprops)
 - [PluginTools](#plugintools)
@@ -284,6 +288,7 @@ export interface PluginBackendContext {
     createBackgroundTool<T extends TSchema>(context: PluginToolContext, definition: PluginBackgroundTool<T>): AgentTool<T>;
     registerInstructions(contribution: PluginInstructions): () => void;
     registerTools(contribution: PluginTools): () => void;
+    registerToolFields(contribution: PluginToolFields): () => void;
     registerQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): () => void;
     registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): () => void;
     handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): () => void;
@@ -296,7 +301,7 @@ export interface PluginBackendContext {
 }
 ```
 
-**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition), [PluginSessionKindDefinition](plugins.md#pluginsessionkinddefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition), [PluginSessionKindDefinition](plugins.md#pluginsessionkinddefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginToolFields](plugins.md#plugintoolfields), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -312,6 +317,7 @@ export interface PluginBackendContext {
 - [createBackgroundTool](#pluginbackendcontext-createbackgroundtool)
 - [registerInstructions](#pluginbackendcontext-registerinstructions)
 - [registerTools](#pluginbackendcontext-registertools)
+- [registerToolFields](#pluginbackendcontext-registertoolfields)
 - [registerQuestionType](#pluginbackendcontext-registerquestiontype)
 - [registerProblemType](#pluginbackendcontext-registerproblemtype)
 - [handle](#pluginbackendcontext-handle)
@@ -445,6 +451,26 @@ registerTools(contribution: PluginTools): () => void;
 | Parameter | Type |
 | --- | --- |
 | `contribution` | `PluginTools` |
+
+**Returns:** `() => void`.
+
+### PluginBackendContext registerToolFields
+
+Add a required argument to the host question and problem tools for selected agent
+kinds: teacher quiz and explain, prober probe and recall, practice problem. The field
+leads the argument order. Invalid registration throws; a per-turn factory or name
+error omits this plugin's contribution for that turn. Returned unregister affects
+future turns. Not applied to ask_user_question or to question and problem types
+registered by plugins. A field with `replace: true` takes the place of a host
+argument of the same name.
+
+```ts
+registerToolFields(contribution: PluginToolFields): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `contribution` | `PluginToolFields` |
 
 **Returns:** `() => void`.
 
@@ -708,6 +734,16 @@ mount(container: HTMLElement, block: PluginCodeBlockProps): void | PluginCleanup
 | `block` | `PluginCodeBlockProps` |
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginFieldToolName
+
+Public SDK type, exported as `PluginFieldToolName`. Import with `import type`; the SDK has no runtime exports.
+
+The host tools that pose a question or a practice problem.
+
+```ts
+export type PluginFieldToolName = "quiz" | "probe" | "explain" | "recall" | "problem";
+```
 
 ## PluginFrontendContext
 
@@ -2437,6 +2473,141 @@ The running session's exact kind: "teach", "practice" or a plugin kind id.
 ```ts
 readonly sessionKindId: ChatKind;
 ```
+
+## PluginToolField
+
+Public SDK type, exported as `PluginToolField`. Import with `import type`; the SDK has no runtime exports.
+
+One extra argument on the host's question and problem tools. Always required.
+
+```ts
+export interface PluginToolField<T extends TSchema = TSchema> {
+    name: string;
+    replace?: boolean;
+    schema: T;
+    validate?(value: Static<T>, context: PluginToolFieldContext): string[] | Promise<string[]>;
+}
+```
+
+**Related types:** [PluginToolFieldContext](plugins.md#plugintoolfieldcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [name](#plugintoolfield-name)
+- [replace](#plugintoolfield-replace)
+- [schema](#plugintoolfield-schema)
+- [validate](#plugintoolfield-validate)
+
+### PluginToolField name
+
+Argument name: a lowercase letter, then up to 31 letters, digits or underscores.
+
+```ts
+name: string;
+```
+
+### PluginToolField replace
+
+Set to true to take the place of a host argument with the same name on the tools
+that have one (today: `target` on `problem`). The host then never sees the value:
+its own handling and checks for that argument are skipped, as if it was left out.
+Without this flag, a name the tool already has omits this plugin's contribution.
+
+```ts
+replace?: boolean;
+```
+
+### PluginToolField schema
+
+Schema of the value, with a nonempty description. The description is what the
+model reads. Do not wrap it in Type.Optional: the field is always required.
+
+```ts
+schema: T;
+```
+
+### PluginToolField validate
+
+Runs when the model calls the tool, before the host poses anything.
+Return the problems to refuse the call; the model sees them and can call again
+in the same turn. Return an empty list to accept. If it throws, the call goes
+ahead and the plugin gets a warning.
+
+```ts
+validate?(value: Static<T>, context: PluginToolFieldContext): string[] | Promise<string[]>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `value` | `Static<T>` |
+| `context` | `PluginToolFieldContext` |
+
+**Returns:** `string[] \| Promise<string[]>`.
+
+## PluginToolFieldContext
+
+Public SDK type, exported as `PluginToolFieldContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginToolFieldContext extends PluginToolContext {
+    readonly tool: PluginFieldToolName;
+}
+```
+
+**Related types:** [PluginFieldToolName](plugins.md#pluginfieldtoolname), [PluginToolContext](plugins.md#plugintoolcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [tool](#plugintoolfieldcontext-tool)
+
+### PluginToolFieldContext tool
+
+The host tool being called.
+
+```ts
+readonly tool: PluginFieldToolName;
+```
+
+## PluginToolFields
+
+Public SDK type, exported as `PluginToolFields`. Import with `import type`; the SDK has no runtime exports.
+
+Adds a field to quiz, probe, explain, recall and problem, for the chats the plugin picks.
+
+```ts
+export interface PluginToolFields {
+    agents: PluginAgentKind[];
+    create(context: PluginToolContext): PluginToolField | null | undefined;
+}
+```
+
+**Related types:** [PluginAgentKind](plugins.md#pluginagentkind), [PluginToolContext](plugins.md#plugintoolcontext), [PluginToolField](plugins.md#plugintoolfield).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [agents](#plugintoolfields-agents)
+- [create](#plugintoolfields-create)
+
+### PluginToolFields agents
+
+```ts
+agents: PluginAgentKind[];
+```
+
+### PluginToolFields create
+
+Called once per turn with the frozen chat and agent. Return nothing for a chat
+the plugin doesn't care about: that chat's tools stay exactly as the host built them.
+
+```ts
+create(context: PluginToolContext): PluginToolField | null | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginToolContext` |
+
+**Returns:** `PluginToolField \| null \| undefined`.
 
 ## PluginToolRenderer
 

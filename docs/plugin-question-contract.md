@@ -17,6 +17,7 @@ instructions for using its format, and optional generic grading/result presentat
 This is not a generic pending-input/forms framework, host code-editor catalogue,
 persistent editor-draft format, core chat migration hook or replacement for builtin
 question grading. The ordinary teacher reviews the saved answer and any observations.
+Plugin-registered question types don't receive plugin fields (`registerToolFields`).
 
 ## 2. Backend registration
 

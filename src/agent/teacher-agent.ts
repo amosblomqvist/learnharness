@@ -17,6 +17,7 @@ import {
 import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
 import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution } from "./plugin-problem-tools.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
+import { PLUGIN_FIELD_TOOLS, withPluginFields, type PluginToolFieldContribution } from "./tools/plugin-fields.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
@@ -157,11 +158,12 @@ export interface AgentBuildOptions {
 	tools?: Record<string, AgentTool<any>>;
 	/** Server-owned per-turn resolver. Additive only; explicit tools test overrides
 	 * bypass contributions entirely. No conversation identity means no factory call. */
-	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[]) => {
+	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[], fieldToolProperties?: Readonly<Record<string, readonly string[]>>) => {
 		instructions: readonly string[];
 		tools: readonly AgentTool<any>[];
 		questionTypes?: readonly NativePluginQuestionContribution[];
 		problemTypes?: readonly NativePluginProblemContribution[];
+		toolFields?: readonly PluginToolFieldContribution[];
 	};
 	/** The resolved per-user tool toggles (core/pending EnabledTools — the
 	 *  2026-09-19 P2 bridge: Platform's chat-handler passes
@@ -264,9 +266,18 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			? [withArgumentHeal(sendToUserTool)]
 			: []),
 	];
+	// The host tools that take plugin fields this turn, with their own argument names.
+	const fieldTools: readonly string[] = PLUGIN_FIELD_TOOLS[kind];
+	const fieldToolProperties = Object.fromEntries(builtinTools.filter(tool => fieldTools.includes(tool.name))
+		.map(tool => [tool.name, Object.keys((tool.parameters as { properties?: object }).properties ?? {})]));
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
-		? opts.pluginContributions({ chatId: opts.chatId, agent: kind, sessionKindId }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
+		? opts.pluginContributions({ chatId: opts.chatId, agent: kind, sessionKindId }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)], fieldToolProperties)
 		: undefined;
+	// No field this turn: the very same host tool objects.
+	const toolFields = contributions?.toolFields;
+	const hostTools = toolFields?.length && opts.chatId
+		? builtinTools.map(tool => fieldTools.includes(tool.name) ? withPluginFields(tool, toolFields, { chatId: opts.chatId!, agent: kind, sessionKindId }) : tool)
+		: builtinTools;
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
 	const problemTools = kind === "practice" && practice && opts.chatId
@@ -287,7 +298,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
+			tools: contributions ? [...hostTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
 		streamFn: engine.streamFn,

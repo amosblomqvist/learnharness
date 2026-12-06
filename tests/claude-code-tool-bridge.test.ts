@@ -62,6 +62,23 @@ test("lists exactly the given tools with their JSON schemas", async (t) => {
 	assert.deepEqual(bridge.allowedTools, ["mcp__learnharness__read", "mcp__learnharness__screenshot"]);
 });
 
+test("lists a plugin field first and required in the merged tool's input schema", async (t) => {
+	const { withPluginFields } = await import("../src/agent/tools/plugin-fields.ts");
+	const quiz = withPluginFields(
+		{ name: "quiz", label: "quiz", description: "Ask a question", parameters: Type.Object({ question: Type.String() }), execute: async () => ({ content: [], details: undefined }) },
+		[{ pluginId: "example", name: "items", schema: Type.Array(Type.Integer(), { description: "Tested items." }), replace: false, live: () => true, warn() {} }],
+		{ chatId: "chat", agent: "teacher", sessionKindId: "teach" },
+	);
+	const bridge = await createToolBridge([{ name: quiz.name, description: quiz.description, parameters: quiz.parameters }]);
+	t.after(() => bridge.close());
+	const client = await connectClient(bridge);
+	t.after(() => client.close());
+
+	const [listed] = (await client.listTools()).tools;
+	assert.deepEqual(Object.keys(listed!.inputSchema.properties ?? {}), ["items", "question"]);
+	assert.deepEqual(listed!.inputSchema.required, ["items", "question"]);
+});
+
 test("rejects requests without the bearer token", async (t) => {
 	const bridge = await createToolBridge([READ_TOOL]);
 	t.after(() => bridge.close());

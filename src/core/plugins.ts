@@ -3,7 +3,7 @@
  * runtime imports of these source helpers/constants or private host modules. */
 import type { AssistantMessage, AssistantMessageEvent, Context, SimpleStreamOptions, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { TSchema } from "typebox";
+import type { Static, TSchema } from "typebox";
 import type { ChatRecord, ChatListItem, ChatKind } from "./contracts/chat.ts";
 import type { LhMessage } from "./native-messages.ts";
 import type { ModelCatalogResponse } from "./contracts/models.ts";
@@ -163,6 +163,37 @@ export interface PluginTools {
 	 * than replacing host tools. Honor each tool execution's cancellation signal. */
 	create(context: PluginToolContext): AgentTool<any>[];
 }
+/** The host tools that pose a question or a practice problem. */
+export type PluginFieldToolName = "quiz" | "probe" | "explain" | "recall" | "problem";
+export interface PluginToolFieldContext extends PluginToolContext {
+	/** The host tool being called. */
+	readonly tool: PluginFieldToolName;
+}
+/** One extra argument on the host's question and problem tools. Always required. */
+export interface PluginToolField<T extends TSchema = TSchema> {
+	/** Argument name: a lowercase letter, then up to 31 letters, digits or underscores. */
+	name: string;
+	/** Set to true to take the place of a host argument with the same name on the tools
+	 * that have one (today: `target` on `problem`). The host then never sees the value:
+	 * its own handling and checks for that argument are skipped, as if it was left out.
+	 * Without this flag, a name the tool already has omits this plugin's contribution. */
+	replace?: boolean;
+	/** Schema of the value, with a nonempty description. The description is what the
+	 * model reads. Do not wrap it in Type.Optional: the field is always required. */
+	schema: T;
+	/** Runs when the model calls the tool, before the host poses anything.
+	 * Return the problems to refuse the call; the model sees them and can call again
+	 * in the same turn. Return an empty list to accept. If it throws, the call goes
+	 * ahead and the plugin gets a warning. */
+	validate?(value: Static<T>, context: PluginToolFieldContext): string[] | Promise<string[]>;
+}
+/** Adds a field to quiz, probe, explain, recall and problem, for the chats the plugin picks. */
+export interface PluginToolFields {
+	agents: PluginAgentKind[];
+	/** Called once per turn with the frozen chat and agent. Return nothing for a chat
+	 * the plugin doesn't care about: that chat's tools stay exactly as the host built them. */
+	create(context: PluginToolContext): PluginToolField | null | undefined;
+}
 /** Per-phase native tool delta, in the shape of the user's tool toggles:
  * `false` removes that native tool; absent or `true` keeps it. A user's own
  * `false` still wins. probe_done (prober) and plan_init (teacher) are always kept. */
@@ -258,6 +289,14 @@ export interface PluginBackendContext {
 	 * Invalid registration throws; per-turn factory/collision errors omit this
 	 * plugin's contribution. Returned unregister affects future turns. */
 	registerTools(contribution: PluginTools): () => void;
+	/** Add a required argument to the host question and problem tools for selected agent
+	 * kinds: teacher quiz and explain, prober probe and recall, practice problem. The field
+	 * leads the argument order. Invalid registration throws; a per-turn factory or name
+	 * error omits this plugin's contribution for that turn. Returned unregister affects
+	 * future turns. Not applied to ask_user_question or to question and problem types
+	 * registered by plugins. A field with `replace: true` takes the place of a host
+	 * argument of the same name. */
+	registerToolFields(contribution: PluginToolFields): () => void;
 	/** Register a type in the host-owned native probe/teach lifecycle with optional
 	 * plugin validation/grading. Invalid/duplicate definitions throw; returned
 	 * unregister removes availability and aborts this definition's scope. */
