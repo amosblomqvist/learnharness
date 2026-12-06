@@ -18,6 +18,7 @@ export const WRITER_SYSTEM = [
 	"Every problem gets a worked solution as steps: one move per step, complete enough to grade a learner's work against it step by step.",
 	"claims: the ids of claims from THE CLAIMS that the problem tests (only ids from that list; omit when none apply).",
 	"title: 2 to 5 words naming the problem (\"Minibatch variance\"). The set's title names the subject, like \"Practice exam: Stochastic gradient descent\" or \"Quiz: Bayes' rule\".",
+	"keywords: 1 to 3 short topic keywords (1–3 words each, lowercase unless a proper noun, e.g. \"chain rule\", \"Bayes' rule\") naming the skills the problem tests. When problems test the same skill, use the exact same keyword so results group by it.",
 	MATH_TEXT_RULE,
 	"Submit everything with one submit_practice call.",
 ].join("\n\n");
@@ -32,6 +33,7 @@ const problemSchema = Type.Object({
 	answer_text: Type.Optional(Type.String({ description: "short and free: the expected answer, in math text." })),
 	solution: Type.Array(Type.String(), { description: "The worked solution, one step per entry, in math text." }),
 	claims: Type.Optional(Type.Array(Type.String(), { description: "Ids from THE CLAIMS that this problem tests." })),
+	keywords: Type.Array(Type.String(), { description: "1 to 3 short topic keywords." }),
 });
 
 const schema = Type.Object({
@@ -39,7 +41,7 @@ const schema = Type.Object({
 	problems: Type.Array(problemSchema),
 });
 
-type RawProblem = { type: QuestionType; title: string; points: number; statement: string; choices?: string[]; answer_choices?: number[]; answer_text?: string; solution: string[]; claims?: string[] };
+type RawProblem = { type: QuestionType; title: string; points: number; statement: string; choices?: string[]; answer_choices?: number[]; answer_text?: string; solution: string[]; claims?: string[]; keywords?: string[] };
 type Raw = { title: string; problems: RawProblem[] };
 
 export type WriterClaim = { id: string; name: string; statement: string };
@@ -98,7 +100,19 @@ export function toProblems(raw: Raw): PracticeProblem[] {
 		},
 		solution: p.solution.map((s) => s.trim()).filter(Boolean),
 		claims: [...new Set(p.claims ?? [])],
+		keywords: uniqueKeywords(p.keywords ?? []),
 	}));
+}
+
+/** Trimmed, non-empty, first spelling kept when two differ only in case. */
+function uniqueKeywords(raw: readonly string[]): string[] {
+	const seen = new Set<string>();
+	return raw.map((k) => k.trim()).filter((k) => {
+		const key = k.toLowerCase();
+		if (!k || seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
 }
 
 export async function writePractice(opts: WriterInput & {
