@@ -29,6 +29,33 @@ function minutesLabel(n: number): string {
 	return n === 1 ? "1 minute" : `${n} minutes`;
 }
 
+function groupPerChat(
+	perChat: readonly { chatId: string; ms: number }[],
+	titles: ReadonlyMap<string, string>,
+): { key: string; label: string; ms: number }[] {
+	const rows: { key: string; label: string; ms: number }[] = [];
+	let deletedMs = 0;
+	let deletedCount = 0;
+	for (const c of perChat) {
+		const title = titles.get(c.chatId);
+		if (title !== undefined) {
+			rows.push({ key: `chat:${c.chatId}`, label: title, ms: c.ms });
+		} else {
+			deletedMs += c.ms;
+			deletedCount++;
+		}
+	}
+	if (deletedCount > 0) {
+		rows.push({
+			key: "deleted",
+			label: deletedCount === 1 ? "deleted chat" : "deleted chats",
+			ms: deletedMs,
+		});
+		rows.sort((a, b) => b.ms - a.ms);
+	}
+	return rows;
+}
+
 const dayLabel = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const monthLabel = new Intl.DateTimeFormat(undefined, { month: "short", timeZone: "UTC" });
 const weekdayLabel = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
@@ -122,7 +149,7 @@ export function StudyTimeBody({
 			</p>
 		);
 	} else {
-		const perChat = summary.range.perChat;
+		const perChat = groupPerChat(summary.range.perChat, titles);
 		const maxChat = Math.max(0, ...perChat.map((c) => c.ms));
 		const hours = summary.range.hours;
 		const maxHour = Math.max(0, ...hours);
@@ -169,12 +196,12 @@ export function StudyTimeBody({
 					) : (
 						<div data-testid="study-per-chat" className="flex flex-col gap-1.5">
 							{perChat.map((c) => (
-								<div key={c.chatId} className="flex items-center gap-3 text-xs">
-									<span className="w-48 shrink-0 truncate" title={titles.get(c.chatId) ?? "deleted chat"}>
-										{titles.get(c.chatId) ?? "deleted chat"}
+								<div key={c.key} className="flex items-center gap-3 text-xs">
+									<span className="w-48 shrink-0 truncate" title={c.label}>
+										{c.label}
 									</span>
 									<div className="h-3 min-w-0 flex-1 rounded-sm bg-muted">
-										<div className="h-full rounded-sm bg-primary" style={{ width: `${(c.ms / maxChat) * 100}%` }} />
+										<div className="h-full rounded-sm bg-primary" style={{ width: `${maxChat > 0 ? (c.ms / maxChat) * 100 : 0}%` }} />
 									</div>
 									<span className="w-16 shrink-0 text-right tabular-nums text-muted-foreground">{formatStudyDuration(c.ms)}</span>
 								</div>

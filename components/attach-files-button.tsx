@@ -4,6 +4,7 @@ import { cloneElement, useEffect, useLayoutEffect, useRef, useState, useSyncExte
 import { createPortal } from "react-dom";
 import { PaperclipIcon } from "lucide-react";
 import { directoryReferencePath, quoteFilePath } from "@/src/core";
+import { IMPORT_ACCEPT } from "@/lib/notes-import-limits";
 import { Hint } from "@/components/ui/hint";
 import { INSERT_FILE_PATHS_EVENT } from "@/components/path-input";
 import { BROWSER_NOTICE } from "@/components/file-path-drop-zone";
@@ -72,19 +73,29 @@ function AttachmentPopup({ anchorRef, rootRef, open, close, children }: {
 	</InteractionLayerOwner.Provider>, portal);
 }
 
+export interface SourceDocumentsConfig {
+	documents: readonly File[];
+	onFiles: (files: File[]) => void;
+}
+
 /**
  * The attach button (issue #285): the picker's twin of a file drop — files
  * stay where they are and only their quoted paths enter the draft, at the
  * caret of `editorRef` (a PathInput root). Any file type; the agent reads
- * what it can. Desktop only: a browser File has no local path, so there the
- * button explains instead (the drop zone's notice). The separate native
- * folder choice returns the directory itself, including an empty directory.
- * aria-disabled, not disabled, so the tooltip still shows.
+ * what it can. Desktop only for local paths: a browser File has no local
+ * path, so there the button explains instead (the drop zone's notice) unless
+ * `sourceDocuments` is provided (new Teach session), in which case lesson
+ * document upload remains enabled in both desktop and browser. The separate
+ * native folder choice returns the directory itself, including an empty
+ * directory. aria-disabled, not disabled, so the tooltip still shows.
  */
-export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HTMLDivElement | null> }) {
+export function AttachFilesButton({ editorRef, sourceDocuments }: { editorRef: React.RefObject<HTMLDivElement | null>; sourceDocuments?: SourceDocumentsConfig }) {
 	const controller = useOptionalInteractionLayers();
 	const pickerRef = useRef<HTMLInputElement>(null);
+	const docsPickerRef = useRef<HTMLInputElement>(null);
 	const desktop = useDesktopPaths();
+	const hasDocsOption = sourceDocuments !== undefined;
+	const canOpenMenu = desktop || hasDocsOption;
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
 	const choosingFolder = useRef(false);
@@ -113,7 +124,8 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 		window.addEventListener("resize", place);
 		return () => { observer?.disconnect(); window.removeEventListener("scroll", place, true); window.removeEventListener("resize", place); };
 	}, [open, notice]);
-	useEffect(() => { if (open && positioned && isInteractionScopeEligible(popupRef.current, controller)) popupRef.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [open, positioned, controller]);
+	useEffect(() => { if (!canOpenMenu) setOpen(false); }, [canOpenMenu]);
+	useEffect(() => { if (open && positioned && isInteractionScopeEligible(popupRef.current, controller)) popupRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, [open, positioned, controller]);
 	useEffect(() => {
 		if (!open && !notice) return;
 		const dismissOutside = (event: PointerEvent) => {
@@ -156,38 +168,65 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 					e.currentTarget.value = ""; // allow re-picking the same file
 				}}
 			/>
-			<Hint label={desktop ? "Attach files or a folder" : BROWSER_NOTICE}>
+			{hasDocsOption && (
+				<input
+					ref={docsPickerRef}
+					type="file"
+					multiple
+					accept={IMPORT_ACCEPT}
+					hidden
+					data-testid="attach-documents-input"
+					onChange={(e) => {
+						const picked = Array.from(e.currentTarget.files ?? []);
+						// Same-name files are one source (the identity rule); a re-pick of an
+						// already-chosen name replaces nothing — the first stays.
+						const names = new Set(sourceDocuments.documents.map((f) => f.name));
+						const added = picked.filter((f) => !names.has(f.name) && names.add(f.name));
+						if (added.length > 0) sourceDocuments.onFiles([...sourceDocuments.documents, ...added]);
+						e.currentTarget.value = "";
+					}}
+				/>
+			)}
+			<Hint label={hasDocsOption ? (desktop ? "Attach documents, files, or a folder" : "Add lesson documents") : (desktop ? "Attach files or a folder" : BROWSER_NOTICE)}>
 				<button
 					ref={buttonRef}
 					type="button"
 					aria-label="Attach files"
-					aria-disabled={!desktop}
+					aria-disabled={!canOpenMenu}
 					aria-haspopup="menu"
 					aria-expanded={open}
 					data-testid="attach-files"
-					onClick={() => { if (desktop) { setNotice(""); setOpen(!open); } }}
+					onClick={() => { if (canOpenMenu) { setNotice(""); setOpen(!open); } }}
 					className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
 				>
 					<PaperclipIcon className="size-4" />
 				</button>
 			</Hint>
 			{(open || notice) && <AttachmentPopup anchorRef={buttonRef} rootRef={popupRef} open={open} close={() => setOpen(false)}><div ref={popupRef} role={open ? "menu" : "status"}
-				aria-label={open ? "Attach files or a folder" : undefined}
+				aria-label={open ? (hasDocsOption ? "Attach documents, files, or a folder" : "Attach files or a folder") : undefined}
 				data-testid="attachment-popup"
 				style={{ position: "fixed", zIndex: 60, ...(placement ?? { left: 0, top: 0, visibility: "hidden" }), overflowY: "auto" }}
 				className={open ? "w-max rounded-lg border bg-card p-1 shadow-lg" : "w-64 rounded-lg border bg-card p-2 text-xs text-muted-foreground shadow-lg"}
 				onKeyDown={(event) => {
-					const buttons = Array.from(popupRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+					const buttons = Array.from(popupRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+					if (buttons.length === 0) return;
 					const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
 					const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : event.key === "ArrowDown" ? (index + 1) % buttons.length : event.key === "ArrowUp" ? (index - 1 + buttons.length) % buttons.length : -1;
 					if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
 				}}>
-				{open ? <>
+				{open ? (hasDocsOption ? <>
+					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+						onClick={() => { setOpen(false); docsPickerRef.current?.click(); }}>Lesson documents</button>
+					<button type="button" role="menuitem" disabled={!desktop} className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent"
+						onClick={() => { setOpen(false); pickerRef.current?.click(); }}>Reference files{!desktop ? <span className="ml-1.5 text-muted-foreground">(desktop only)</span> : null}</button>
+					<button type="button" role="menuitem" disabled={!desktop} className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent"
+						onClick={() => { void chooseFolder(); }}>Reference folder{!desktop ? <span className="ml-1.5 text-muted-foreground">(desktop only)</span> : null}</button>
+				</> : <>
 					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
 						onClick={() => { setOpen(false); pickerRef.current?.click(); }}>Files</button>
 					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
 						onClick={() => { void chooseFolder(); }}>Folder</button>
-				</> : notice}
+				</>) : notice}
 			</div></AttachmentPopup>}
 		</div>
 	);

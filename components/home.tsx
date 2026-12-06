@@ -18,7 +18,7 @@ import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
-import { SourceDocumentsPicker } from "@/components/session-documents";
+import { ChosenDocumentsList } from "@/components/session-documents";
 import { cn } from "@/lib/utils";
 import { SessionStarter } from "@/components/start-session";
 import type { TurnUsage } from "@/src/core";
@@ -236,11 +236,11 @@ export function Home({
 					    teaching mode with nothing picked renders nothing. */}
 					<ComposerActions
 						picker={
-							<div className="flex items-center gap-2">
+							<div className="flex flex-wrap items-center gap-2">
 								{(practiceProps.length > 0 || mode === "practice") && (
 									<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
 								)}
-								{mode === "teach" && <SourceDocumentsPicker documents={documents} onFiles={applyDocuments} />}
+								{mode === "teach" && <ChosenDocumentsList documents={documents} onRemove={(file) => applyDocuments(documents.filter((f) => f !== file))} />}
 								<button type="button" data-testid="study-time-button" data-icon="start" onClick={() => setStudyTimeOpen(true)} className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent">
 									<Clock3Icon aria-hidden="true" className="text-muted-foreground" />Study time
 								</button>
@@ -301,7 +301,10 @@ export function Home({
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
-					<AttachFilesButton editorRef={topicInputRef} />
+					<AttachFilesButton
+						editorRef={topicInputRef}
+						sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
+					/>
 					{/* No tooltip on the start square — the ↵ glyph is the
 					    affordance (owner, subtlety round 2026-09-25). */}
 					<button

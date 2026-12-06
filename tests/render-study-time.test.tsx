@@ -65,6 +65,27 @@ describe("StudyTimeBody", () => {
 		assert.ok(!html.includes(">c1<"));
 	});
 
+	it("aggregates multiple deleted chats into a single deleted chats row sorted by total duration", () => {
+		const html = render({
+			summary: summary({
+				range: {
+					key: "week",
+					perChat: [
+						{ chatId: "c1", ms: 10 * MIN },
+						{ chatId: "gone-1", ms: 8 * MIN },
+						{ chatId: "gone-2", ms: 7 * MIN },
+						{ chatId: "gone-3", ms: 0 },
+					],
+					hours: Array.from({ length: 24 }, () => 0),
+				},
+			}),
+		});
+		assert.equal(html.split("deleted chats").length - 1, 2, "title attribute and visible label for one combined row");
+		assert.ok(html.includes("15m"), "sums deleted chat durations (8m + 7m + 0m)");
+		assert.ok(html.indexOf("deleted chats") < html.indexOf("Linear algebra"), "re-sorts combined row above smaller active chat");
+		assert.ok(html.includes("width:100%"), "recomputes maxChat from aggregated total (15m = 100%)");
+	});
+
 	it("an empty range shows the period text but keeps cards and grid", () => {
 		const html = render({ summary: summary({ range: { key: "last7", perChat: [], hours: new Array(24).fill(0) } }), range: "last7" });
 		assert.equal(html.split("No study time in this period.").length - 1, 2, "per-chat and histogram");
