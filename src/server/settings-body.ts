@@ -219,6 +219,15 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 		}
 		settings.graphTools = graphTools.enabled === undefined ? {} : { enabled: graphTools.enabled };
 	}
+	// Automatic pi.dev catalog check (#1041): opt-in, absent = OFF.
+	if (raw.modelCatalog !== undefined) {
+		const modelCatalog = asRecord(raw.modelCatalog);
+		if (!modelCatalog) return { ok: false, error: "modelCatalog must be an object" };
+		if (modelCatalog.autoRefresh !== undefined && typeof modelCatalog.autoRefresh !== "boolean") {
+			return { ok: false, error: "modelCatalog.autoRefresh must be a boolean" };
+		}
+		settings.modelCatalog = modelCatalog.autoRefresh === undefined ? {} : { autoRefresh: modelCatalog.autoRefresh };
+	}
 	if (raw.fileAccess !== undefined) {
 		const parsed = parseFileAccessSettings(raw.fileAccess);
 		if (!parsed.ok) return parsed;

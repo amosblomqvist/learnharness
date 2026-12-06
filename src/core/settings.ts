@@ -376,6 +376,11 @@ export interface AgentSettings {
 	 *  tool-toggles map. Absent = enabled (the toggle discipline); the
 	 *  effective gate composes graph.enabled AND this switch. */
 	graphTools?: { enabled?: boolean };
+	/** Automatic pi.dev model catalog check (#1041). OFF when absent: the app
+	 *  contacts pi.dev only after this opt-in or a manual refresh. When on,
+	 *  the server checks at launch and then whenever 24h have passed since the
+	 *  last successful check (manual checks count). */
+	modelCatalog?: { autoRefresh?: boolean };
 	/** System-prompt override SWITCHES keyed by segment path (absent key =
 	 *  off). Switch-on requires the override file to exist (enforced by the
 	 *  route); the switch is explicit so users keep a file on disk but run
@@ -811,6 +816,13 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		const enabled = (raw.graphTools as Record<string, unknown>).enabled;
 		if (enabled === undefined) out.graphTools = {};
 		else if (typeof enabled === "boolean") out.graphTools = { enabled };
+	}
+	// Automatic catalog check: lenient read (a bad shape drops the key and
+	// the default OFF resumes; the write side's parser is strict).
+	if (raw.modelCatalog !== null && typeof raw.modelCatalog === "object" && !Array.isArray(raw.modelCatalog)) {
+		const autoRefresh = (raw.modelCatalog as Record<string, unknown>).autoRefresh;
+		if (autoRefresh === undefined) out.modelCatalog = {};
+		else if (typeof autoRefresh === "boolean") out.modelCatalog = { autoRefresh };
 	}
 	// Never drop a malformed access policy into the unrestricted default.
 	// The strict store reader separately reports its configuration error;
