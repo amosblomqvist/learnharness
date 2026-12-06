@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,10 +11,9 @@ import { externalCliEnv } from "../../core/auth-env.ts";
 import { toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpSessionUpdate } from "./acp-client.ts";
-import { getAntigravityBinary } from "./binary.ts";
 import { AntigravityError } from "./constants.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
-import { antigravityLaunch, antigravitySignedIn } from "./profile.ts";
+import { antigravityLaunch, spawnSignedInAgy } from "./profile.ts";
 import { toAcpModelId } from "./provider.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 
@@ -32,18 +31,7 @@ const STOP_REASONS: Record<string, StopReason> = {
 	cancelled: "aborted",
 };
 
-function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
-	const binary = getAntigravityBinary();
-	if (!binary) return null;
-	// Existence check only; a stale sign-in still surfaces as agy's own auth error.
-	if (!antigravitySignedIn()) throw new Error(AntigravityError.NotSignedIn);
-	return spawn(binary, args, {
-		cwd: options.cwd,
-		env: options.env,
-		stdio: ["pipe", "pipe", "pipe"],
-		windowsHide: true,
-	});
-}
+const defaultRunAcp: RunAcpBinary = spawnSignedInAgy;
 
 function createAssistantSnapshot(model: Model<Api>): AssistantMessage & Pick<LhMessage, "cliContextWindow"> {
 	return {
@@ -372,7 +360,7 @@ export function createAcpFrontendAgent(
 							}
 						}
 
-						// 2. Otherwise spin up a fresh `agy acp --stdio --sandbox` session.
+						// 2. Otherwise spin up a fresh `agy acp --sandbox` session on the LearnHarness profile.
 						if (!liveSession) {
 							const tempDir = await mkdtemp(join(tmpdir(), "lh-agy-acp-"));
 							let mcpServer: DirectMcpServer | null = null;

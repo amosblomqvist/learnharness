@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,9 +20,8 @@ import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { AcpClient, type AcpPromptResult, type AcpSessionUpdate } from "./acp-client.ts";
-import { getAntigravityBinary } from "./binary.ts";
 import { AntigravityError } from "./constants.ts";
-import { antigravityLaunch, antigravitySignedIn } from "./profile.ts";
+import { antigravityLaunch, spawnSignedInAgy } from "./profile.ts";
 import { toAcpModelId } from "./provider.ts";
 import { ensureNonEmptyAcpPrompt, toAcpPromptBlocks } from "./transcript.ts";
 
@@ -58,18 +57,7 @@ function createOutput(model: Model<Api>): AssistantMessage & Pick<LhMessage, "cl
 	};
 }
 
-function defaultRunAntigravity(args: string[], options: RunAntigravityOptions): ChildProcessWithoutNullStreams | null {
-	const binary = getAntigravityBinary();
-	if (!binary) return null;
-	// Existence check only; a stale sign-in still surfaces as agy's own auth error.
-	if (!antigravitySignedIn()) throw new Error(AntigravityError.NotSignedIn);
-	return spawn(binary, args, {
-		cwd: options.cwd,
-		env: options.env,
-		stdio: ["pipe", "pipe", "pipe"],
-		windowsHide: true,
-	});
-}
+const defaultRunAntigravity: RunAntigravity = spawnSignedInAgy;
 
 /**
  * Tool-free single-turn ACP stream for simple non-tool tasks (e.g., compaction,

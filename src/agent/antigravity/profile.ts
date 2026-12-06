@@ -10,15 +10,17 @@
  * (apps/server/src/provider/antigravityAuthSupport.ts, MIT License,
  * Copyright (c) 2026 T3 Tools Inc.; https://github.com/pingdotgg/t3code).
  */
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { AUTH_FILE } from "../../../config.ts";
+import { getAntigravityBinary } from "./binary.ts";
+import { ANTIGRAVITY_BROWSER_MARKER, AntigravityError } from "./constants.ts";
 
 /** agy writes its data beneath --gemini-dir under this name (also for absolute values). */
 export const ANTIGRAVITY_APP_DATA_DIR = "antigravity-acp";
 
-import { ANTIGRAVITY_BROWSER_MARKER } from "./constants.ts";
 
 /** Inherited variables that would point agy at another account, project or profile. */
 const REMOVED_ENVIRONMENT_KEYS = new Set([
@@ -68,6 +70,15 @@ export function antigravityTokenPath(profileDirectory: string = antigravityProfi
 /** Existence only: a sign-in happened on this profile. Never reads the token. */
 export function antigravitySignedIn(profileDirectory: string = antigravityProfileDirectory()): boolean {
 	return fs.existsSync(antigravityTokenPath(profileDirectory));
+}
+
+/** Starts agy for a session or a one-shot call; null when agy is not installed.
+ *  Existence check only: a stale sign-in still surfaces as agy's own auth error. */
+export function spawnSignedInAgy(args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }): ChildProcessWithoutNullStreams | null {
+	const binary = getAntigravityBinary();
+	if (!binary) return null;
+	if (!antigravitySignedIn()) throw new Error(AntigravityError.NotSignedIn);
+	return spawn(binary, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
 }
 
 /** Create the profile with personal Google sign-in selected (owner-only on POSIX). */

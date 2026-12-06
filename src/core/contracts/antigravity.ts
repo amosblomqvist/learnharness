@@ -20,10 +20,5 @@ export interface AntigravitySignInState {
 	signedIn: boolean;
 }
 
-/** GET /api/antigravity. */
-export interface AntigravityStatusResponse extends AntigravityStatus {
-	signIn: AntigravitySignInState;
-}
-
-// `agy acp --stdio` with HTTP MCP server support and session/set_model.
+// `agy acp` with HTTP MCP server support and session/set_model.
 export const ANTIGRAVITY_MINIMUM_VERSION = "1.5.16";
