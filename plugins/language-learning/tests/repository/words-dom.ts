@@ -1,0 +1,93 @@
+/** A linkedom page and a fake host for the word page's DOM tests: handlers by name, a host-like button, the app's
+ * navigation and the plugin's notifications. */
+import { createRequire } from "node:module";
+import type { WordsDeps, WordsOverview } from "../../src/repository/page/words-view.ts";
+import { words } from "./page/words-fixtures.ts";
+
+// linkedom (the app's DOM for tests) is loaded untyped: its declarations do not check under this plugin's settings.
+const linkedom = createRequire(import.meta.url)("linkedom") as { parseHTML(html: string): { document: Document } };
+export const newDocument = () => linkedom.parseHTML("<html><body></body></html>").document;
+export const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+/** Sets a select's option (linkedom has no value setter) or an input's value, then sends its event. */
+export function change(node: HTMLInputElement | HTMLSelectElement, value: string) {
+  if (node.tagName === "SELECT") {
+    const options = [...(node as HTMLSelectElement).options];
+    for (const option of options) if (option.value !== value) option.selected = false;
+    for (const option of options) if (option.value === value) option.selected = true;
+  }
+  else node.value = value;
+  node.dispatchEvent(new node.ownerDocument.defaultView!.Event(node.tagName === "SELECT" ? "change" : "input"));
+}
+/** Keyboard focus for linkedom, which has none: `focus()` moves it and `document.activeElement` reads it, falling back
+ * to the body once the focused node left the page, as a browser does. */
+export function trackFocus(document: Document) {
+  let focused: Element | null = null;
+  // On each element kind the page focuses, so an earlier stub on one of them does not hide this one.
+  for (const tag of ["div", "button", "select", "input", "h3", "section", "aside", "body"]) {
+    Object.defineProperty(Object.getPrototypeOf(document.createElement(tag)), "focus", { configurable: true, writable: true, value(this: Element) { focused = this; } });
+  }
+  Object.defineProperty(document, "activeElement", { configurable: true, get: () => (focused && document.contains(focused) ? focused : document.body) });
+  return () => document.activeElement;
+}
+/** A key press on `node`, bubbling. */
+export function press(node: EventTarget & { ownerDocument?: Document | null }, key: string) {
+  const document = (node as Node).ownerDocument ?? (node as unknown as Document);
+  const event = new document.defaultView!.Event("keydown", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "key", { value: key });
+  node.dispatchEvent(event);
+  return event;
+}
+
+export const overview = (partial: Partial<WordsOverview> = {}): WordsOverview => ({
+  status: { running: false, waitingForModels: false, lastError: null, lastRunAt: "2026-11-28T07:14:00Z" },
+  languages: [{ code: "ar", name: "Arabic", dueToday: 0, chats: 1, items: 1, skipped: 0 }, { code: "de", name: "German", dueToday: 1, chats: 1, items: 1, skipped: 0 },
+    { code: "ru", name: "Russian", dueToday: 0, chats: 1, items: 1, skipped: 0 }, { code: "zh", name: "Chinese", dueToday: 3, chats: 4, items: 7, skipped: 1 }],
+  dueToday: 4, items: words(), recentLanguage: "zh", pronunciationsNeeded: 4, ...partial,
+});
+
+type ButtonProps = { label: string; title?: string; icon?: string; iconOnly?: boolean; disabled?: boolean; variant?: string; size?: string; onClick(): void };
+/** Like the host's button: the label is its accessible name only when it is icon-only, else its text. */
+function mountButton(root: HTMLElement, first: ButtonProps) {
+  let props = first;
+  const node = root.ownerDocument.createElement("button");
+  node.type = "button";
+  node.className = "host-button";
+  node.addEventListener("click", () => { if (!props.disabled) void props.onClick(); });
+  const draw = () => {
+    node.textContent = props.iconOnly ? "" : props.label;
+    if (props.iconOnly) node.setAttribute("aria-label", props.label); else node.removeAttribute("aria-label");
+    node.dataset.variant = props.variant ?? "default";
+    node.disabled = !!props.disabled;
+  };
+  draw();
+  root.append(node);
+  return { update(next: Partial<ButtonProps>) { props = { ...props, ...next }; draw(); }, dispose() { node.remove(); } };
+}
+
+export type Handler = (input: unknown) => unknown;
+export function fakeDeps(_document: Document, handlers: Record<string, Handler>, extra: Partial<WordsDeps> = {}) {
+  const listeners = new Set<(event: { topic: string; data?: unknown }) => void>();
+  const resyncs = new Set<() => void>();
+  const calls: { method: string; input: unknown }[] = [];
+  const sessions: string[] = [];
+  let settings = 0;
+  const deps: WordsDeps = {
+    call: async <T>(method: string, input?: unknown) => {
+      calls.push({ method, input });
+      const handler = handlers[method];
+      if (!handler) throw new Error(`No handler ${method}`);
+      return await handler(input) as T;
+    },
+    ui: { mountButton } as never,
+    app: { openSession: id => { sessions.push(id); }, openSettings: () => { settings++; } },
+    onNotification: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    onResync: listener => { resyncs.add(listener); return () => { resyncs.delete(listener); }; },
+    ...extra,
+  };
+  return Object.assign(deps, {
+    calls, sessions, settingsOpened: () => settings,
+    notify(topic: string, data?: unknown) { for (const l of [...listeners]) l({ topic, data }); },
+    resync() { for (const l of [...resyncs]) l(); },
+  });
+}
