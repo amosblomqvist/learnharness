@@ -176,6 +176,11 @@ runs on the user's machine. The manifest must match the listing's ID, version,
 minimum app version and plugin API version. The website owns the community catalog;
 listing requires a verified package and does not enable the plugin or endorse its code.
 
+LearnHarness checks for compatible updates to catalog-installed plugins at startup
+and in Settings → Community plugins → Installed. When it finds an update, it offers
+to install it. Disable an enabled plugin before updating it, then restart LearnHarness
+before enabling the new version. Catalog updates preserve the plugin's saved data.
+
 For manual installation, copy/extract the plugin so its built files occupy
 `<plugins-directory>/<plugin-id>/dist/manifest.json` and sibling bundles/assets. The
 included no-build examples already have the `<plugin-id>/dist/` layout: copy an example's
@@ -708,7 +713,7 @@ See [host architecture and testing seams](plugin-architecture.md#testing).
 
 ## Deliberate limits
 
-No automatic community updates, sandbox/per-plugin process, hot replacement,
+No automatic installation of community updates, sandbox/per-plugin process, hot replacement,
 programmable core-data writes, general UI/forms or raw keyboard-event framework, or automatic replay
 of interrupted arbitrary tools. The platform supplies mechanisms, not feature prompts,
 algorithms, defaults or deletion policy; product decisions belong to the human.
