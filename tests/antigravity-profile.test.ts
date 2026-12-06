@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 
-import { antigravityLaunch, antigravityProfileDirectory } from "../src/agent/antigravity/profile.ts";
+import { antigravityLaunch, antigravityProfileDirectory, antigravityTokenPath } from "../src/agent/antigravity/profile.ts";
 import { isSensitivePath } from "../src/agent/tools/fs-shared.ts";
 
 const PROFILE = path.join("C:", "lh", "antigravity-profile");
@@ -22,9 +22,14 @@ test("the agent's file tools treat the agy profile as a protected credential loc
 	const authFile = path.join("C:", "Users", "me", "AppData", "Roaming", "LearnHarness", "auth.json");
 	const home = path.join("C:", "Users", "me");
 	const profile = antigravityProfileDirectory(authFile);
-	assert.equal(isSensitivePath(path.join(profile, "antigravity-acp", "acp_token.json"), home, authFile), true);
+	assert.equal(isSensitivePath(path.join(profile, "antigravity-acp", "antigravity-oauth-token"), home, authFile), true);
 	assert.equal(isSensitivePath(profile, home, authFile), true);
 	assert.equal(isSensitivePath(path.join(path.dirname(authFile), "data", "chats", "a.json"), home, authFile), false);
+});
+
+test("sign-in is recognised by the token file agy actually writes", () => {
+	assert.equal(path.basename(antigravityTokenPath(PROFILE)), "antigravity-oauth-token");
+	assert.equal(path.dirname(antigravityTokenPath(PROFILE)), path.join(PROFILE, "antigravity-acp"));
 });
 
 test("the agy environment drops inherited Google credentials and pins file storage to the profile", () => {

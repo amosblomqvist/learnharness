@@ -62,7 +62,8 @@ export function antigravityProfileDirectory(authFile: string = AUTH_FILE): strin
 }
 
 export function antigravityTokenPath(profileDirectory: string = antigravityProfileDirectory()): string {
-	return path.join(profileDirectory, ANTIGRAVITY_APP_DATA_DIR, "acp_token.json");
+	// The file agy 1.5 writes after a Google sign-in (as seen in T3 Code's profiles).
+	return path.join(profileDirectory, ANTIGRAVITY_APP_DATA_DIR, "antigravity-oauth-token");
 }
 
 /** Existence only: a sign-in happened on this profile. Never reads the token. */

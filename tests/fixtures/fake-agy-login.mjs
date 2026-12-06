@@ -13,6 +13,6 @@ rl.once("line", (code) => {
 	if (code.trim() !== "good-code") process.exit(1);
 	const dir = path.join(process.env.GEMINI_HOME, "antigravity-acp");
 	fs.mkdirSync(dir, { recursive: true });
-	fs.writeFileSync(path.join(dir, "acp_token.json"), "{}");
+	fs.writeFileSync(path.join(dir, "antigravity-oauth-token"), "{}");
 	process.exit(0);
 });
