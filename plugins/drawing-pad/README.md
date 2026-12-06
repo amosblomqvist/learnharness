@@ -51,9 +51,11 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   input through. Actual controls remain clickable above the ink. A held stylus eraser
   button temporarily selects Eraser while using Pen/Eraser; Hand gestures pan rather
   than drawing.
-- Clear removes ink/undo history but keeps the displayed background. Closing/reopening
-  an untouched or explicitly cleared sheet captures a fresh reference. An erased sheet
-  with undo history retains its original background until cleared/reset.
+- Clear hides all ink but keeps the displayed background, and Undo brings the ink back
+  while the pad stays open. Clear is unavailable right after a Clear. Closing/reopening
+  an untouched or explicitly cleared sheet captures a fresh reference and drops its
+  history. An erased sheet with undo history retains its original background until
+  cleared/reset.
 - Existing work retains its original reference content and geometry when reopened/resized.
   Live app theme/palette changes re-rasterize that same saved learner-visible reference,
   never substitute later question/input content, and recolor ink for the active app mode.
@@ -150,7 +152,12 @@ and supplies detached font CSS to the capture library. It does not fetch importe
 stylesheets as text or insert rules into live page stylesheets. HTML/failed font
 responses fail background preparation rather than silently dropping fonts; font
 fetches honor surface cancellation. This prevents relative-import 404 pages from
-injecting their error-page styles into the session.
+injecting their error-page styles into the session. Before SVG image decoding,
+the embedded font sources are warmed on a best-effort basis to reduce cold-font
+layout differences. The raster keeps the dimensions used to serialize the SVG.
+Theme recoloring uses a temporary plugin-owned root with the host's internal
+`data-session-surface` CSS scope so inline math and code retain their session layout.
+This is a local stylesheet dependency, not a new plugin API or a native DOM lookup.
 Background failures are shown on the surface; export/host preparation failures preserve
 work. Async work honors cancellation and cannot reopen a disposed surface. Host-managed
 image processing/limits and text-only-model refusals remain authoritative.

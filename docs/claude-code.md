@@ -5,11 +5,11 @@ LearnHarness can use an externally installed **Claude Code CLI** as a model prov
 ## Set up
 
 1. [Install and authenticate Claude Code](https://code.claude.com/docs/en/setup) outside LearnHarness, on **the machine running the LearnHarness server**, under its OS user. No always-running CLI process is needed.
-2. Make the executable discoverable in that server's `PATH` or a common user/native installation location. On Windows, a directly runnable `claude.exe` is required; `claude.cmd` alone does not qualify. Desktop launch environments may differ from terminals.
+2. Make the executable discoverable in that server's `PATH` or a common user/native installation location. On Windows, a directly runnable `claude.exe` is required; `claude.cmd` alone does not qualify. For a global npm install, LearnHarness also looks for the `claude.exe` inside the package (`<npm prefix>\node_modules\@anthropic-ai\claude-code\bin`), which the `claude.cmd` shim launches. Desktop launch environments may differ from terminals.
 3. Enable **Settings → Providers → External CLI → Claude Code**. This app-wide opt-in is **off by default**. Use **Check again** to refresh installation status.
 4. Select a Claude Code model: `opus`, `sonnet`, `haiku`, or `fable`. These are CLI aliases, not pinned underlying versions.
 
-The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The check runs only `--version`, not authentication or inference. Fresh model processes check again and refuse old/unverifiable versions. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
+The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The check runs only `--version`, not authentication or inference. Version output such as `2.1.310 (Claude Code)` or `claude 2.1.330.1781` is accepted; the optional fourth numeric build component is ignored for display and minimum-version comparison. Fresh model processes check again and refuse old/unverifiable versions. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
 
 Install, update, sign in, and change CLI accounts externally. LearnHarness has no CLI account-status or reauthentication control. Disabling the opt-in blocks future requests without rewriting model selections or signing out the CLI; it does not interrupt an already admitted turn. Use normal cancellation for running work.
 
@@ -35,6 +35,8 @@ Official references: [memory switch](https://code.claude.com/docs/en/env-vars#va
 
 The persisted LearnHarness transcript—not a CLI saved session—is authoritative. A child normally exits after its final response. It can stay alive while tools await results, including a learner question, and resume only for the same owner/session and compatible history, tools, model, prompt, effort, and environment.
 
+A harness tool called by its bare name (without `mcp__learnharness__`) is left for the CLI to reject. When a `send_to_user` is skipped in a response handed to the teacher, its narration guard rejects a built-in question if no valid preceding `send_to_user` in that response has delivered prose. This gives the model a chance to resend through MCP before posing the question. The signal is private to the running response, not part of the transcript. This shares the guard's two-block budget per run; it does not guarantee delivery or change non-question tool behavior.
+
 Held children expire after **10 minutes** idle. The CLI MCP timeout is **30 minutes**, providing headroom rather than a general model deadline. If no eligible child remains after timeout/restart/configuration change, the next call starts fresh and replays active history as labelled user/assistant/tool text, preserving user/tool images. This is not CLI `--resume` or exact native-role/thinking restoration. Admitted compatibility failures are reported, not silently hidden by replay.
 
 Abort terminates the child and active stream. Cancelling a queued tool request prevents later admission but cannot undo already admitted work. Normal exit, failure, abort, and idle expiry close bridge calls/listeners and remove temporary directories, escalating process termination if necessary. Cleanup is not guaranteed after an OS crash or forced server termination.
@@ -50,6 +52,7 @@ Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness doe
 | Model absent/unavailable | Enable opt-in; check executable discovery under the server's OS user/environment. |
 | Not found, unchecked, or update required | Repair/update the external executable, then **Check again**. The bounded version probe times out after five seconds. |
 | Meets minimum but requests fail | Check native authentication, routing, model access, and quota externally. |
+| Model refused to complete the request | The provider declined the request. LearnHarness displays any refusal category and explanation supplied in the terminal stream; missing details leave the generic refusal message. |
 | MCP identity/admission error | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks. |
 | Answer starts a new process | Expected after idle expiry, restart, or failed reuse validation. |
 | No context maximum/dollar estimate | Missing budget metadata or CLI-controlled billing—not zero usage. |
