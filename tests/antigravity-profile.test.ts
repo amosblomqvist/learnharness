@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 
-import { antigravityLaunch } from "../src/agent/antigravity/profile.ts";
+import { antigravityLaunch, antigravityProfileDirectory } from "../src/agent/antigravity/profile.ts";
+import { isSensitivePath } from "../src/agent/tools/fs-shared.ts";
 
 const PROFILE = path.join("C:", "lh", "antigravity-profile");
 
@@ -15,6 +16,15 @@ test("agy acp runs on the LearnHarness-owned profile with default customizations
 		"--include-default-customizations=false",
 		"--sandbox",
 	]);
+});
+
+test("the agent's file tools treat the agy profile as a protected credential location", () => {
+	const authFile = path.join("C:", "Users", "me", "AppData", "Roaming", "LearnHarness", "auth.json");
+	const home = path.join("C:", "Users", "me");
+	const profile = antigravityProfileDirectory(authFile);
+	assert.equal(isSensitivePath(path.join(profile, "antigravity-acp", "acp_token.json"), home, authFile), true);
+	assert.equal(isSensitivePath(profile, home, authFile), true);
+	assert.equal(isSensitivePath(path.join(path.dirname(authFile), "data", "chats", "a.json"), home, authFile), false);
 });
 
 test("the agy environment drops inherited Google credentials and pins file storage to the profile", () => {

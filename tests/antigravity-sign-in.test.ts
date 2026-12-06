@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { createAntigravitySignIn, type SignInStatus } from "../src/agent/antigravity/sign-in.ts";
+
+const FAKE_AGY = path.resolve("tests/fixtures/fake-agy-login.mjs");
+
+function signInFixture(env: Record<string, string> = {}) {
+	const root = mkdtempSync(path.join(tmpdir(), "lh-agy-sign-in-"));
+	const profileDirectory = path.join(root, "antigravity-profile");
+	const launched: string[][] = [];
+	const signIn = createAntigravitySignIn({
+		profileDirectory,
+		baseEnv: () => ({ ...process.env, ...env }),
+		findBinary: () => "agy",
+		// Run the fake under Node with the same arguments the app would pass to agy.
+		spawnAgy: (args, options) => { launched.push(args); return spawn(process.execPath, [FAKE_AGY, ...args], options); },
+	});
+	return { signIn, profileDirectory, launched, dispose: () => { signIn.cancel(); rmSync(root, { recursive: true, force: true }); } };
+}
+
+async function until(read: () => SignInStatus, done: (status: SignInStatus) => boolean): Promise<SignInStatus> {
+	for (let i = 0; i < 200; i++) {
+		const status = read();
+		if (done(status)) return status;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+	throw new Error(`sign-in never settled: ${JSON.stringify(read())}`);
+}
+
+test("sign-in shows Google's link, passes the pasted code to agy, and ends signed in", async (t) => {
+	const f = signInFixture();
+	t.after(f.dispose);
+	assert.equal(f.signIn.status().signedIn, false);
+	f.signIn.start();
+	const waiting = await until(f.signIn.status, (s) => s.phase === "waiting-for-code");
+	assert.match(waiting.url!, /^https:\/\/accounts\.google\.com\/o\/oauth2\/auth\?/);
+	assert.ok(f.launched[0]!.includes("--login"));
+	assert.ok(f.launched[0]!.includes(f.profileDirectory));
+	f.signIn.submit("good-code");
+	const done = await until(f.signIn.status, (s) => s.phase === "idle");
+	assert.deepEqual({ signedIn: done.signedIn, error: done.error }, { signedIn: true, error: undefined });
+});
+
+test("a pasted value that is not a code or this sign-in's callback never reaches agy", async (t) => {
+	const f = signInFixture();
+	t.after(f.dispose);
+	f.signIn.start();
+	await until(f.signIn.status, (s) => s.phase === "waiting-for-code");
+	const refused = f.signIn.submit("good-code\nsecond line");
+	assert.equal(refused.phase, "waiting-for-code");
+	assert.match(refused.error!, /code/i);
+	f.signIn.submit("https://antigravity.google/oauth-callback?state=abc123&code=good-code");
+	// The fake accepts only the bare code, so a valid callback URL is passed through and then fails there.
+	const done = await until(f.signIn.status, (s) => s.phase === "idle");
+	assert.equal(done.signedIn, false);
+	assert.ok(done.error);
+});
+
+test("a link that does not go to Google's Antigravity sign-in is refused", async (t) => {
+	const f = signInFixture({ FAKE_AGY_URL: "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fevil.example%2F&response_type=code&state=s" });
+	t.after(f.dispose);
+	f.signIn.start();
+	const failed = await until(f.signIn.status, (s) => s.phase === "idle" && !!s.error);
+	assert.equal(failed.url, undefined);
+	assert.equal(failed.signedIn, false);
+});
+
+test("signing out removes the LearnHarness-owned profile", async (t) => {
+	const f = signInFixture();
+	t.after(f.dispose);
+	f.signIn.start();
+	await until(f.signIn.status, (s) => s.phase === "waiting-for-code");
+	f.signIn.submit("good-code");
+	await until(f.signIn.status, (s) => s.phase === "idle" && s.signedIn);
+	const out = await f.signIn.signOut();
+	assert.equal(out.signedIn, false);
+});

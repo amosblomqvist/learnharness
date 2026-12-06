@@ -107,9 +107,19 @@ export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{
 	return { ok: true, settings: { enabled: raw.enabled } };
 }
 
-/** antigravity: explicit app-wide opt-in. Empty section resets to off. */
-export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
-	return parseClaudeCodeSettingsBody(body);
+/** antigravity: explicit app-wide opt-in plus the background-use consent (absent = allowed). Empty section resets to off. */
+export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean; allowBackgroundUse?: boolean }> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	if (raw.enabled !== undefined && typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+	if (raw.allowBackgroundUse !== undefined && typeof raw.allowBackgroundUse !== "boolean") return { ok: false, error: "allowBackgroundUse must be a boolean" };
+	return {
+		ok: true,
+		settings: {
+			...(raw.enabled !== undefined ? { enabled: raw.enabled as boolean } : {}),
+			...(raw.allowBackgroundUse !== undefined ? { allowBackgroundUse: raw.allowBackgroundUse as boolean } : {}),
+		},
+	};
 }
 
 /** agent.models: only the six known background roles; each override's
