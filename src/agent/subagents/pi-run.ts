@@ -2,6 +2,8 @@ import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@eare
 import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
+import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
+import { createAcpFrontendAgent } from "../antigravity/acp-agent.ts";
 import { usageWasAdmitted } from "../subscription-request-cycle.ts";
 import { createWorkerRequestScope } from "../worker-request-admission.ts";
 import { providerEventObserver } from "../provider-events.ts";
@@ -83,7 +85,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	// role; do not misattribute them or invent a new capture product surface.
 	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
 	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal);
-	const agent = new Agent({
+	const baseAgent = new Agent({
 		identity: APP_IDENTITY,
 		// One unsaved conversation per invocation, stable through every turn.
 		sessionId,
@@ -109,6 +111,9 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 				: undefined;
 		},
 	});
+	const agent = engine.model.provider === ANTIGRAVITY_PROVIDER
+		? createAcpFrontendAgent(baseAgent)
+		: baseAgent;
 
 	const onAbort = () => agent.abort();
 	opts.abortSignal?.addEventListener("abort", onAbort, { once: true });

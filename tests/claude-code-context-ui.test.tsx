@@ -8,6 +8,7 @@ import { StatsBar as StatsBarBase } from "../components/stats-bar.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 function StatsBar(props: React.ComponentProps<typeof StatsBarBase>) { return <InteractionLayersProvider><StatsBarBase {...props} /></InteractionLayersProvider>; }
 import { CLAUDE_CODE_MODELS } from "../src/agent/claude-code/provider.ts";
+import { ANTIGRAVITY_MODELS } from "../src/agent/antigravity/provider.ts";
 import { toModelDto } from "../src/server/model-catalog.ts";
 import type { ModelCatalogResponse, TurnUsage } from "../src/core/index.ts";
 
@@ -45,4 +46,23 @@ test("compact CLI context is numeric only; effective-window explanation appears 
 	assert.equal(document.querySelector('[data-testid="stats-context"]')?.textContent, "42k");
 	await act(async () => render({ model: "claude-code:sonnet", tokens: 1000000 }));
 	assert.equal(document.querySelector('[data-testid="stats-context"]')?.textContent, "42k", "another alias cannot supply this session's denominator");
+});
+
+test("an Antigravity session names Antigravity as the source of its context window", async () => {
+	const catalog: ModelCatalogResponse = { models: ANTIGRAVITY_MODELS.map(toModelDto), providers: [],
+		slots: { strong: null, cheap: null, vision: null }, defaults: null,
+		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null } };
+	globalThis.fetch = (async (url) => {
+		if (url === "/api/models") return Response.json(catalog);
+		if (url === "/api/settings") return Response.json({ settings: { models: {} } });
+		if (url === "/api/chats/agy-session") return Response.json({ settings: { model: { provider: "antigravity", id: "gemini-4-neon" } } });
+		throw new Error(`unexpected request ${url}`);
+	}) as typeof fetch;
+	host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+	const turn: TurnUsage = { id: "agy-turn", messageId: "agy-message", model: "antigravity:gemini-4-neon", at: "2026-10-28T00:00:00Z", steps: [{ inputTokens: 42000, outputTokens: 1, cacheReadTokens: undefined, cacheWriteTokens: undefined, reasoningTokens: undefined }] };
+	await act(async () => root!.render(<StatsBar chatId="agy-session" turns={[turn]} contextTokens={42000} cliContextWindow={{ model: "antigravity:gemini-4-neon", tokens: 1000000 }} />));
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!.click());
+	const detail = document.querySelector('[data-testid="stats-detail"]')?.textContent ?? "";
+	assert.match(detail, /Window reported by Antigravity; may be lower for auto-compaction\./);
+	assert(!detail.includes("Claude Code"));
 });

@@ -87,6 +87,9 @@ extraResources:
   # Attribution/license for the bounded local Pi cutoff-selector port.
   - from: docs/compaction-accounting.md
     to: licenses/pi-compaction.md
+  # MIT notice for the Antigravity sign-in and launch code adapted from T3 Code.
+  - from: src/agent/antigravity/THIRD_PARTY_NOTICES.md
+    to: licenses/t3code-antigravity.md
   # Copy from the PARENT dir (.next), not .next/standalone itself:
   # electron-builder hard-excludes a copy's root node_modules and the
   # default no-filter pattern is a literal path match (empirically both
