@@ -39,7 +39,21 @@ class AudioGraph {
 	audioWorklet = { addModule: async () => {} };
 	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
 }
-class Worklet { port = {}; connect() {} disconnect() {} }
+class Worklet {
+	static current: Worklet;
+	constructor() { Worklet.current = this; }
+	port = {
+		onmessage: (_event: { data: unknown }) => {},
+		postMessage: (message: { type: string }) => {
+			if (message.type === "flush") {
+				this.audio(new Int16Array([9]));
+				this.port.onmessage({ data: { type: "flushed" } });
+			}
+		},
+	};
+	audio(buffer: Int16Array) { this.port.onmessage({ data: { type: "audio", buffer } }); }
+	connect() {} disconnect() {}
+}
 
 const globals = globalThis as Record<string, unknown>;
 let restore: (() => void) | undefined;
@@ -53,6 +67,8 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		nextWrite: undefined as Promise<Response> | undefined,
 		nextMic: undefined as Promise<{ getTracks: () => { stop: () => void }[] }> | undefined,
 		readFails: false,
+		batch: deferred<Response>(),
+		uploads: [] as { url: string; init: RequestInit }[],
 		reads: 0,
 		active: false,
 		captures: 0,
@@ -73,6 +89,12 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/stt/token") return Response.json({ token: "test-token" });
+			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
+			if (url === "/api/keys") return Response.json({ keys: [{ id: "OPENAI_API_KEY", present: true }, { id: "GROQ_API_KEY", present: true }] });
+			if (url.startsWith("/api/stt/transcribe/")) {
+				state.uploads.push({ url, init: init! });
+				return state.batch.promise;
+			}
 			if (url === "/api/settings") {
 				state.reads++;
 				if (state.nextRead) { const response = state.nextRead; state.nextRead = undefined; return response; }
@@ -132,6 +154,57 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 }
 
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
+
+for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
+	test(`${engine}: one batch, drained tail, immutable engine and original destination`, async () => {
+		const f = await fixture();
+		f.state.record.dictation = { engine, language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech" };
+		await f.mount();
+		const texts: string[] = [];
+		await act(async () => { f.dictation.toggleFor({ id: "side:test", append: text => { texts.push(text); } }); });
+		assert.equal(f.dictation.phase, "recording");
+		assert.equal(Socket.all.length, 0);
+		Worklet.current.audio(new Int16Array([1, -2, 3]));
+		assert.equal(f.state.uploads.length, 0);
+		let done!: Promise<void>;
+		await act(async () => { done = f.dictation.finishFor("side:test"); });
+		assert.equal(f.dictation.phase, "stopping");
+		assert.equal(f.state.stops, 1);
+		const { url, init } = f.state.uploads[0]!;
+		assert.equal(url, `/api/stt/transcribe/${engine}`);
+		assert.deepEqual([...new Int16Array((init.body as Uint8Array).buffer)], [1, -2, 3, 9]);
+		assert.equal(JSON.parse(decodeURIComponent(new Headers(init.headers).get("x-dictation-config")!)).engine, engine);
+		assert.deepEqual(texts, []);
+		await act(async () => { f.state.batch.resolve(Response.json({ text: "Final clip" })); await done; });
+		assert.deepEqual(texts, ["Final clip"]);
+		assert.equal(f.dictation.phase, "idle");
+		assert.equal(f.state.uploads.length, 1);
+	});
+}
+
+test("cancel during batch transcription aborts the upload and ignores late text", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" }; await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	Worklet.current.audio(new Int16Array([1]));
+	await act(async () => { f.dictation.stop(); });
+	assert.equal(f.state.uploads.length, 1);
+	await act(async () => { f.dictation.cancel(); });
+	assert.equal(f.state.uploads[0]!.init.signal?.aborted, true);
+	await act(async () => { f.state.batch.resolve(Response.json({ text: "late" })); });
+	assert.deepEqual(f.state.appends, []);
+	assert.equal(f.dictation.phase, "idle");
+});
+
+test("failed batch is visible, not a successful empty transcript", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" }; await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	Worklet.current.audio(new Int16Array([1]));
+	let finished!: Promise<void>;
+	await act(async () => { finished = assert.rejects(f.dictation.finish(), /Transcription failed/); });
+	await act(async () => { f.state.batch.resolve(Response.json({ message: "Transcription failed" }, { status: 502 })); await finished; });
+	assert.equal(f.dictation.error, "Transcription failed");
+	assert.deepEqual(f.state.appends, []);
+});
 
 test("side recording has a fixed destination, and main finish never waits for or stops it", async () => {
 	const f = await fixture(); await f.mount();

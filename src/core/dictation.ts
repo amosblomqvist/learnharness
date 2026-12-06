@@ -2,6 +2,26 @@
  * Source: https://developers.deepgram.com/docs/models-languages-overview
  * Multilingual is a separate mode; its supported language set differs.
  */
+export const DICTATION_ENGINES = [
+	{ id: "deepgram", label: "Deepgram", keyId: "DEEPGRAM_API_KEY" },
+	{ id: "parakeet", label: "Parakeet (on-device)" },
+	{ id: "custom", label: "Custom transcription server" },
+	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
+	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
+] as const;
+export type DictationEngineId = (typeof DICTATION_ENGINES)[number]["id"];
+export function isDictationEngineId(value: unknown): value is DictationEngineId {
+	return DICTATION_ENGINES.some(engine => engine.id === value);
+}
+export const GROQ_DICTATION_MODELS = ["whisper-large-v3-turbo", "whisper-large-v3"] as const;
+export type GroqDictationModel = (typeof GROQ_DICTATION_MODELS)[number];
+export function isGroqDictationModel(value: unknown): value is GroqDictationModel {
+	return GROQ_DICTATION_MODELS.some(model => model === value);
+}
+export const DICTATION_SAMPLE_RATE = 16000;
+/** Batch engines buffer at most ten minutes of mono s16le audio. */
+export const DICTATION_MAX_PCM_BYTES = 10 * 60 * DICTATION_SAMPLE_RATE * 2;
+
 const NOVA_3_LANGUAGES = [
 	["Afrikaans", ["af", "af-ZA"]],
 	["Arabic", ["ar", "ar-AE", "ar-SA", "ar-QA", "ar-KW", "ar-SY", "ar-LB", "ar-PS", "ar-JO", "ar-EG", "ar-SD", "ar-TD", "ar-MA", "ar-DZ", "ar-TN", "ar-IQ", "ar-IR"]],

@@ -27,9 +27,20 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
 		super();
 		this.frame = new Int16Array(2048);
 		this.count = 0;
+		this.finished = false;
+		this.port.onmessage = (event) => {
+			if (event.data?.type !== "flush" || this.finished) return;
+			this.finished = true;
+			if (this.count) {
+				const last = this.frame.slice(0, this.count);
+				this.port.postMessage({ type: "audio", buffer: last }, [last.buffer]);
+			}
+			this.port.postMessage({ type: "flushed" });
+		};
 	}
 
 	process(inputs) {
+		if (this.finished) return false;
 		const channel = inputs[0] && inputs[0][0];
 		if (!channel) return true; // no input yet — stay alive
 

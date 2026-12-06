@@ -60,6 +60,7 @@ async function fixture(failRead = false) {
 		cancelAnimationFrame: clearTimeout,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/keys") return Response.json({ keys: state.keys, providers: [] });
+			if (url === "/api/stt/local") return Response.json({ model: { id: "parakeet", label: "Parakeet", state: "missing", totalBytes: 670_000_000 } });
 			if (url === "/api/settings") return state.failRead ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record });
 			assert.equal(url, "/api/settings/dictation");
 			const body = JSON.parse(init!.body as string);
@@ -234,17 +235,18 @@ for (const source of ["none", "file", "env"] as const) test(`Language is below t
 	await f.render(<KeysSection />);
 	const group = byTest("group-dictation");
 	const rows = group.lastElementChild!.children;
-	assert.equal(rows[0]!.getAttribute("data-testid"), "key-deepgram_api_key");
-	assert.equal(rows[1]!.getAttribute("data-testid"), "row-dictation-language");
-	assert.equal(rows[2]!.getAttribute("data-testid"), "dictation-setup-hint");
+	assert.equal(rows[0]!.getAttribute("data-testid"), "row-dictation-engine");
+	assert.equal(rows[1]!.getAttribute("data-testid"), "key-deepgram_api_key");
+	assert.equal(rows[2]!.getAttribute("data-testid"), "row-dictation-language");
+	assert.equal(rows[3]!.getAttribute("data-testid"), "dictation-setup-hint");
 	assert.equal(byTest("dictation-setup-hint").textContent, "Create a Deepgram API key with the Member role or higher, then add it above.");
 	assert.match(byTest("dictation-setup-hint").className, /text-muted-foreground/);
 	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.href, "https://console.deepgram.com/");
 	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.textContent, "Deepgram API key");
 	assert.equal(byTest("dictation-setup-hint").querySelectorAll("a").length, 1);
-	assert.match(rows[1]!.querySelector(".font-prose")!.className, /text-\(length:--lh-prose-size\)/);
+	assert.match(rows[2]!.querySelector(".font-prose")!.className, /text-\(length:--lh-prose-size\)/);
 	// The row sets the speech-to-text language, not the app language.
-	assert.equal(rows[1]!.querySelector(".font-prose")!.textContent, "Dictation language");
+	assert.equal(rows[2]!.querySelector(".font-prose")!.textContent, "Dictation language");
 	assert.equal(trigger().disabled, false, "language is independent of key ownership");
 	await click(byTest("key-deepgram_api_key-row"));
 	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"));
@@ -255,6 +257,29 @@ for (const source of ["none", "file", "env"] as const) test(`Language is below t
 	assert.equal(menu(), null);
 	assert.equal(f.state.outerEscapes, 0);
 	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"), "first Escape closes only the menu");
+});
+
+test("choosing Parakeet saves one engine, offers an explicit download, and locks selection during recording", async () => {
+	const f = await fixture();
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	const select = document.querySelector<HTMLSelectElement>('[data-testid="dictation-engine"]')!;
+	assert.deepEqual([...select.querySelectorAll('option')].map(option => option.value), ["", "deepgram", "parakeet", "custom", "openai", "groq"]);
+	await act(async () => {
+		// linkedom's select value is getter-only; use the browser change event
+		// with the selected option reflected by the DOM.
+		Object.defineProperty(select, "value", { configurable: true, value: "parakeet" });
+		select.dispatchEvent(new window.Event("change", { bubbles: true }));
+	});
+	assert.equal(f.state.record.dictation?.engine, "parakeet");
+	const group = byTest("group-dictation");
+	assert.match(group.textContent!, /Download.*670 MB/);
+	assert.match(group.textContent!, /Automatic/);
+	assert.equal(group.querySelector('[data-testid="key-deepgram_api_key"]'), null);
+	await act(async () => { setDictationActive(true); });
+	assert.equal(select.disabled, true);
+	const download = [...group.querySelectorAll('button')].find(button => button.textContent === "Download")!;
+	assert.equal(download.disabled, true);
 });
 
 test("the shared model menu preserves ranking, provider identity, keyboard clamping, and row content", async () => {

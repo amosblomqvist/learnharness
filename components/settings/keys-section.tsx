@@ -44,6 +44,8 @@ import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { DictationLanguageSetting } from "@/components/dictation-language";
+import { useDictationLanguage } from "@/components/dictation-preference";
+import { CustomDictationSettings, DictationEngineSetting, GroqDictationModelSetting, ParakeetDictationSettings } from "./dictation-settings";
 
 /** One pi-ai provider with plain API-key auth (the Platform seam —
  *  derived from pi-ai's own env-key table; no drift possible). */
@@ -381,6 +383,7 @@ export function KeysSection({
 }: {
 	initialRow?: string;
 }) {
+	const { section: dictation } = useDictationLanguage();
 	const [statuses, setStatuses] = useState<AuthKeyStatus[] | null>(null);
 	const [providers, setProviders] = useState<ProviderKeyInfo[] | undefined>(undefined);
 	const [loading, setLoading] = useState(true);
@@ -441,8 +444,11 @@ export function KeysSection({
 	// same while-open pattern the dialog's section nav uses) unfolds the
 	// named row; a fresh mount seeds it via the useState initializer.
 	useEffect(() => {
-		if (initialRow !== undefined) setOpenRow(initialRow);
-	}, [initialRow]);
+		if (initialRow === "dictation") {
+			setOpenRow(null);
+			editorScopeRef.current?.querySelector('[data-testid="group-dictation"]')?.scrollIntoView?.({ block: "nearest" });
+		} else if (initialRow !== undefined) setOpenRow(initialRow);
+	}, [initialRow, loading]);
 
 	async function saveKey(id: string, value: string): Promise<string | null> {
 		const res = await fetch(`/api/keys/${id}`, {
@@ -491,6 +497,13 @@ export function KeysSection({
 	}
 
 	const { providerRows, toolRows, unknownRows, addable } = classifyKeys(statuses, providers);
+	const engine = dictation?.engine ?? "deepgram";
+	const deepgram = toolRows.find(status => status.id === "DEEPGRAM_API_KEY")!;
+	const dictationKey = engine === "deepgram" ? deepgram : engine === "openai" || engine === "groq" ? (() => {
+		const id = engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY";
+		return statuses.find(status => status.id === id) ?? { id, info: null, present: false, masked: null, source: "none" as const, shadowedByEnv: false };
+	})() : null;
+	const dictationKeyRow = engine === "deepgram" ? "DEEPGRAM_API_KEY" : `dictation:${dictationKey?.id}`;
 
 	async function saveNewProvider(p: ProviderKeyInfo, value: string) {
 		const err = await saveKey(p.envVar, value);
@@ -598,8 +611,32 @@ export function KeysSection({
 				<ClaudeCodeInstallationStatus />
 			</SettingsGroup>
 
-			{(["Dictation", "Search"] as const).map((label) => <SettingsGroup key={label} label={label} testid={label === "Dictation" ? "group-dictation" : "group-search"}>
-				{toolRows.filter((status) => label === "Dictation" ? status.id === "DEEPGRAM_API_KEY" : status.id !== "DEEPGRAM_API_KEY").map((status) => (
+			<SettingsGroup label="Dictation" testid="group-dictation">
+				<DictationEngineSetting deepgramReady={deepgram.present} />
+				{dictationKey && <KeyTableRow
+					key={dictationKey.id}
+					label={dictationKey.info?.label ?? (engine === "openai" ? "OpenAI API key" : engine === "groq" ? "Groq API key" : dictationKey.id)}
+					docsUrl={dictationKey.info?.docsUrl}
+					status={dictationKey}
+					expanded={openRow === dictationKeyRow}
+					onToggle={() => setOpenRow(openRow === dictationKeyRow ? null : dictationKeyRow)}
+					onSave={async value => { const err = await saveKey(dictationKey.id, value); if (!err) setOpenRow(null); return err; }}
+					onCancel={() => setOpenRow(null)}
+					onDelete={() => deleteKey(dictationKey.id)}
+					testid={engine === "deepgram" ? "key-deepgram_api_key" : `dictation-key-${engine}`}
+				/>}
+				{engine === "parakeet" ? <ParakeetDictationSettings /> : <>
+					{engine === "custom" && <CustomDictationSettings />}
+					{engine === "groq" && <GroqDictationModelSetting />}
+					<DictationLanguageSetting />
+					{engine === "deepgram" && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
+						Create a <a href="https://console.deepgram.com/" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Deepgram API key</a> with the Member role or higher, then add it above.
+					</p>}
+					{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
+				</>}
+			</SettingsGroup>
+			<SettingsGroup label="Search" testid="group-search">
+				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY").map((status) => (
 					<KeyTableRow
 						key={status.id}
 						label={status.info?.label ?? status.id}
@@ -617,18 +654,7 @@ export function KeysSection({
 						testid={`key-${status.id.toLowerCase()}`}
 					/>
 				))}
-				{label === "Dictation" && <>
-					<DictationLanguageSetting />
-					<p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
-						Create a <a
-							href="https://console.deepgram.com/"
-							target="_blank"
-							rel="noreferrer"
-							className="underline underline-offset-2 hover:text-foreground"
-						>Deepgram API key</a> with the Member role or higher, then add it above.
-					</p>
-				</>}
-			</SettingsGroup>)}
+			</SettingsGroup>
 
 		</div>
 	);
