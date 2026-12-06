@@ -1,0 +1,700 @@
+/** Render saved chat messages into evidence lines and batch them. Plugins can't import host helpers at runtime, so
+ * the host's rendering is repeated here. */
+import type { ChatRecord } from "learnharness-plugin-api";
+import { hasContent } from "../words/normalize.ts";
+import { optionKey, QUESTION_TYPE_ID, type ListeningOption } from "../../speech/contract.ts";
+import { DIALOGUE_TYPE_ID } from "../../speech/dialogue-contract.ts";
+import { FORM_TESTS, type DrillForm } from "../questions/drill.ts";
+import { KIND_TASKS, TYPED_TYPE_ID, isDontKnow, typedKind } from "../questions/typed-task.ts";
+import { SUMMARY_TOOL } from "../questions/lesson-summary.ts";
+import { SCENE_TYPE_ID, type LastAnswer } from "../questions/correction-scene.ts";
+import type { QuestionType } from "../db/schema.ts";
+import { DONT_KNOW_MARKER, practiceType, slowPlaybackUsed, type CodeAnswer, type CodeObservation, type JudgedEntry, type PracticeType } from "../questions/practice-types.ts";
+
+export type LhMessage = ChatRecord["messages"][number];
+
+export const QUESTION_TOOLS = new Set(["quiz", "probe", "ask_user_question", "explain", "recall"]);
+/** The host tools that carry the plugin's `target` field in language sessions. */
+const FIELD_TOOLS = new Set(["quiz", "probe", "explain", "recall", "problem"]);
+const DUE_ITEMS = "due_items";
+const SEND_TO_USER = "send_to_user";
+
+export interface RenderedMessage {
+  id: string;
+  timestamp: number;
+  lines: string[];
+  /** Text a quote may be taken from. Empty for teacher-only messages. */
+  evidenceText: string;
+  /** A teacher message: no evidence and at least one TEACHER or VERDICT line. A batch may end after it. */
+  teacher: boolean;
+  /** Carries a successful conclude. */
+  verdict: boolean;
+  /** The raw `target` of each posed host question or problem, and the `payload.target` of each posed plugin question, in this message. */
+  declared: { callId: string; entries: unknown }[];
+  /** The item ids a successful due_items call handed out. */
+  handedOut: number[];
+  /** A learner message inside an open drill after the drill's first answer. The code saves its observations as
+   * helped, whatever the extractor says. */
+  afterFirstAnswer?: true;
+  /** A chat message inside an open drill before its first submission: the `payload.target` of that drill. It
+   * spends no attempt, and the code never saves it as an unaided right answer on one of those items. */
+  beforeFirstSubmission?: { target: unknown };
+  /** A chat message inside an open practice problem after the first answer of some of its keys, while others are
+   * still open: the declared entries of the answered keys. The code saves its observations on those words as helped,
+   * whatever the extractor says (`beforeFirstSubmission` then holds the open keys' words). Once every key has its first
+   * answer the message is marked `afterFirstAnswer` instead, as a drill's is. */
+  afterFirstFor?: { target: unknown };
+  /** The answer was given after slow playback. The code saves its observations as hinted where the extractor
+   * says none. */
+  slowPlayback?: true;
+  /** On a drill submission or a typed task's answer, what the code sets on the declared items' observations:
+   * the modality and task the form or kind tests, the form itself, the question type, and the items it declared.
+   * `modality` is null on a typed recall task and a hear_type drill: the extractor decides whether the learner typed the
+   * language (wrote) or a meaning (read on a recall task, heard on a hear_type drill). A Listening or dialogue
+   * answer is labelled here too, so the code, not the model, sets its form. */
+  test?: { modality: string | null; task: string; form: string; type: QuestionType; target: unknown };
+  /** Observations the code writes on this submission, each with the form and question type of the key it judges.
+   * The pipeline saves each where the extractor gave none on that word from this message. */
+  codeObservations?: (CodeObservation & { form: DrillForm; type: QuestionType })[];
+  /** The answer the code decided for the judged word (a hinge answer): its row takes it whatever
+   * the extractor says. `entry` is the judged word's declared entry. */
+  codeAnswer?: CodeAnswer & { entry: CodeObservation["entry"] };
+  /** This submission rebuilds a hidden passage: the extractor may list its judged words as said another
+   * way, and a right answer on a judged word must hold the word in the rebuild. */
+  rebuild?: true;
+  /** The reply in a correction scene. The code saves its observations with this help, whatever the extractor
+   * says: after_correction in the unnatural moment, primed in the unknown-word moment. */
+  sceneHelp?: "after_correction" | "primed";
+  tokens: number;
+}
+
+/** A posed practice problem, by problem id: its type's descriptor and its payload as the descriptor read it. */
+type PosedProblem = { type: PracticeType; payload: unknown };
+
+/** The ids and forms in a declared `target`. Tolerates bad shapes from edited records. */
+export function parseDeclared(entries: unknown): { ids: number[]; forms: string[]; newForms: string[] } {
+  const ids: number[] = [], forms: string[] = [], newForms: string[] = [];
+  if (!Array.isArray(entries)) return { ids, forms, newForms };
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const { id, form, new: isNew } = entry as { id?: unknown; form?: unknown; new?: unknown };
+    if (typeof id === "number" && Number.isInteger(id)) ids.push(id);
+    else if (typeof form === "string" && hasContent(form)) {
+      forms.push(form.trim());
+      // A form marked "new" stays in `forms` too.
+      if (isNew === true) newForms.push(form.trim());
+    }
+  }
+  return { ids, forms, newForms };
+}
+
+type Block = { type?: string; text?: unknown; id?: unknown; name?: unknown; arguments?: unknown };
+
+/** "[label](lh-citation://…)" → "label". */
+export function stripCitations(text: string): string {
+  return text.replace(/\[([^\]]*)\]\(lh-citation:\/\/[^)]*\)/g, "$1");
+}
+
+function oneLine(text: string): string { return stripCitations(text).trim(); }
+
+function textOf(content: unknown): string[] {
+  if (typeof content === "string") return content.trim() ? [content] : [];
+  if (!Array.isArray(content)) return [];
+  return (content as Block[]).filter(b => b?.type === "text" && typeof b.text === "string" && b.text.trim()).map(b => b.text as string);
+}
+
+function failedSends(messages: readonly LhMessage[]): Set<string> {
+  const failed = new Set<string>();
+  for (const m of messages) {
+    if (m.role === "toolResult" && m.toolName === SEND_TO_USER && m.isError) failed.add(m.toolCallId);
+    else if (m.role === "assistant" && (m.stopReason === "error" || m.stopReason === "aborted"))
+      for (const b of m.content as Block[]) if (b.type === "toolCall" && b.name === SEND_TO_USER && typeof b.id === "string") failed.add(b.id);
+  }
+  return failed;
+}
+
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/** A rough token count: a Chinese, Japanese or Korean character counts as one token, other text as four characters per token. */
+export function tokensOf(lines: string[]): number {
+  const text = lines.join("\n");
+  const cjk = text.match(CJK)?.length ?? 0;
+  return cjk + Math.ceil((text.length - cjk) / 4);
+}
+
+/** A tool call's saved result, as the readers of a chat need it. */
+export type ToolResult = { isError: boolean; details: unknown };
+
+/** Each tool call's result in a chat, by tool call id. */
+export function toolResults(messages: readonly LhMessage[]): Map<string, ToolResult> {
+  const results = new Map<string, ToolResult>();
+  for (const m of messages) if (m.role === "toolResult") results.set(m.toolCallId, { isError: !!m.isError, details: m.details });
+  return results;
+}
+
+/** What renderMessage needs to know about other messages: failed sends and each call's tool result. */
+interface RenderContext {
+  failed: ReadonlySet<string>;
+  results: ReadonlyMap<string, ToolResult>;
+  /** Posed plugin questions by tool call id (from the assistant message's lhQuestions). */
+  pluginQuestions: ReadonlyMap<string, PluginQuestion>;
+  /** Posed practice problems by problem id (from their acknowledgments). */
+  problems: ReadonlyMap<string, PosedProblem>;
+  /** By submission message id: the submissions to the same problem saved before it, in chat order. */
+  earlier: ReadonlyMap<string, readonly unknown[]>;
+}
+
+type PluginQuestion = { questionId: string; label?: unknown; input: { question?: unknown; payload?: unknown } };
+
+/** A posed plugin question at content index `index`, or null for attempts and unreadable metadata. */
+function pluginQuestionAt(m: LhMessage, index: number): PluginQuestion | null {
+  const entry = (m as { lhQuestions?: Record<string, unknown> }).lhQuestions?.[String(index)] as Partial<PluginQuestion> | undefined;
+  return entry && typeof entry.questionId === "string" && entry.input && typeof entry.input === "object" ? entry as PluginQuestion : null;
+}
+
+/** The learner's own text inside a plugin answer or submission: the string itself, or its string values. */
+function learnerText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(learnerText).filter(Boolean).join("\n");
+  if (value && typeof value === "object") return Object.values(value).map(learnerText).filter(Boolean).join("\n");
+  return "";
+}
+
+/** A Listening answer as the learner saw it. A picked option is its label, found through the posed payload the way
+ * the question resolves it (value, else label); typed text is as written. The status and playback data are not the
+ * learner's words, so they are left out. Null for any other plugin's answer. */
+function listeningText(typeId: unknown, payload: unknown, answer: unknown): string | null {
+  if (typeId !== QUESTION_TYPE_ID && typeId !== DIALOGUE_TYPE_ID) return null;
+  const record = (value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
+  const one = (options: unknown, part: unknown): string => {
+    const { choice, text, dontKnow } = record(part);
+    // "I don't know" on a typed answer reads as the marker the extractor records as dont_know.
+    if (dontKnow === true) return DONT_KNOW_MARKER;
+    if (typeof text === "string") return text;
+    if (typeof choice !== "string") return "";
+    const picked = Array.isArray(options) ? (options as ListeningOption[]).find(option => typeof option?.label === "string" && optionKey(option) === choice.trim()) : undefined;
+    return picked ? picked.label : choice;
+  };
+  const posed = record(payload), given = record(answer);
+  if (given.status !== "answered") return "";
+  if (typeId === QUESTION_TYPE_ID) return one(posed.options, given);
+  const questions = Array.isArray(posed.questions) ? posed.questions : [];
+  return (Array.isArray(given.answers) ? given.answers : []).map((part, i) => one(record(questions[i]).options, part)).filter(Boolean).join("\n");
+}
+
+/** The heard form a Listening or dialogue question tests, from its format: choice is hear_pick, recall
+ * is hear_type. A dialogue whose questions are all of one format takes that form; a mixed one, or one with no
+ * readable questions, takes none. */
+function heardForm(typeId: unknown, payload: unknown): "hear_pick" | "hear_type" | null {
+  const posed = (payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {}) as { format?: unknown; questions?: unknown };
+  const formats = typeId === QUESTION_TYPE_ID ? [posed.format]
+    : typeId === DIALOGUE_TYPE_ID && Array.isArray(posed.questions) ? posed.questions.map(q => (q && typeof q === "object" ? (q as { format?: unknown }).format : undefined))
+    : [];
+  if (formats.length === 0) return null;
+  if (formats.every(f => f === "choice")) return "hear_pick";
+  if (formats.every(f => f === "recall")) return "hear_type";
+  return null;
+}
+
+/** The parts of the host's saved answer (QuestionAnswerData) that are read here. */
+type NativeAnswer = { kind?: unknown; dismissed?: unknown; dontKnow?: unknown; answers?: unknown; text?: unknown; other?: unknown;
+  thinking?: unknown; note?: unknown; readingThinking?: unknown; correct?: unknown; confidence?: unknown };
+/** The parts of the host's saved answer to a plugin question that are read here. */
+type PluginAnswer = { kind?: unknown; questionId?: unknown; typeId?: unknown; dismissed?: unknown; answer?: unknown; thinking?: unknown;
+  readingThinking?: unknown; confidence?: unknown; grading?: { result?: unknown } };
+
+const CONCLUDE = "conclude";
+const VERDICT_FIELDS = ["outcome", "verdict", "rung", "missClass"] as const;
+
+type ProblemInput = { statement?: unknown; mode?: unknown; payload?: unknown; modelSolution?: unknown };
+/** The pose of a plugin problem as the host saves it with the pose's acknowledgment (`details.pluginProblem`). */
+type ProblemSnapshot = { problemId?: unknown; typeId?: unknown; input?: ProblemInput };
+/** The details of a learner's submission to a plugin problem. */
+type SubmissionEnvelope = { kind?: unknown; problemId?: unknown; typeId?: unknown; submission?: unknown; thinking?: unknown; processing?: { result?: unknown } };
+/** One exchange of a side question. */
+type SideUpdate = { role?: unknown; text?: unknown };
+
+type UserMessage = Extract<LhMessage, { role: "user" }>;
+type TutorMessage = Extract<LhMessage, { role: "assistant" }>;
+type ToolResultMessage = Extract<LhMessage, { role: "toolResult" }>;
+type CustomMessage = Extract<LhMessage, { role: "custom" }>;
+type ToolCall = Block & { name: string };
+
+/** The plugin problem pose saved in a tool result's details, if any. */
+export function problemSnapshot(details: unknown): ProblemSnapshot | undefined {
+  return (details as { pluginProblem?: ProblemSnapshot } | null)?.pluginProblem;
+}
+
+/** What one message renders to, filled in by the renderer of its shape. */
+class Rendering {
+  readonly lines: string[] = [];
+  /** The quotable texts, in order. */
+  readonly evidence: string[] = [];
+  readonly declared: RenderedMessage["declared"] = [];
+  readonly handedOut: number[] = [];
+  test: RenderedMessage["test"];
+  sceneHelp: RenderedMessage["sceneHelp"];
+  codeObservations: RenderedMessage["codeObservations"];
+  codeAnswer: RenderedMessage["codeAnswer"];
+  rebuild = false;
+  verdict = false;
+  slowPlayback = false;
+
+  constructor(private readonly m: LhMessage) {}
+
+  /** The learner's own words: a line the extractor may quote. */
+  learner(label: string, text: string, suffix = ""): void {
+    const t = oneLine(text);
+    if (!hasContent(t)) return;
+    this.lines.push(`${label} [${this.m.id}]${suffix} ${t}`);
+    this.evidence.push(t);
+  }
+
+  /** The learner's words shown as context only: never quotable. */
+  context(label: string, text: string): void {
+    const t = oneLine(text);
+    if (hasContent(t)) this.lines.push(`${label} [${this.m.id}] ${t}`);
+  }
+
+  /** The result a plugin's processing or grading saved, when there is one. */
+  processing(saved: { result?: unknown } | undefined): void {
+    if (saved && "result" in saved) this.lines.push(`PROCESSING [${this.m.id}] ${JSON.stringify(saved.result)}`);
+  }
+
+  done(): RenderedMessage {
+    const { m, lines, evidence, verdict } = this;
+    const teacher = evidence.length === 0 && (verdict || lines.some(l => l.startsWith("TEACHER ")));
+    return { id: m.id, timestamp: m.timestamp, lines, evidenceText: evidence.join("\n"), teacher, verdict, declared: this.declared, handedOut: this.handedOut,
+      ...(this.test ? { test: this.test } : {}), ...(this.sceneHelp ? { sceneHelp: this.sceneHelp } : {}), ...(this.codeObservations ? { codeObservations: this.codeObservations } : {}),
+      ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
+      tokens: tokensOf(lines) };
+  }
+}
+
+/** Render one message by its shape. Pass the context from renderAll so conclude and plugin-posed problems can see their results. */
+function renderMessage(m: LhMessage, context: RenderContext): RenderedMessage {
+  const out = new Rendering(m);
+  if (m.role === "user") renderLearnerMessage(m, out);
+  else if (m.role === "assistant") renderTutorMessage(m, out, context);
+  else if (m.role === "toolResult") renderToolResult(m, out, context);
+  else if (m.role === "custom") {
+    if (m.customType === "practice-thinking") renderPracticeThinking(m, out);
+    else if (m.customType === "plugin-problem-submission") renderSubmission(m, out, context);
+    else if (m.customType === "side-question") renderSideQuestion(m, out);
+  }
+  return out.done();
+}
+
+function renderLearnerMessage(m: UserMessage, out: Rendering): void {
+  for (const t of textOf(m.content)) out.learner("LEARNER", t);
+}
+
+/** A tutor's message: its text and each tool call, in order. */
+function renderTutorMessage(m: TutorMessage, out: Rendering, context: RenderContext): void {
+  for (const [index, b] of (m.content as Block[]).entries()) {
+    if (b.type === "text" && typeof b.text === "string" && b.text.trim()) out.lines.push(`TEACHER [${m.id}] ${oneLine(b.text)}`);
+    else if (b.type === "toolCall" && typeof b.name === "string") renderToolCall(m, index, b as ToolCall, out, context);
+  }
+}
+
+/** One tool call of a tutor's message, by what it calls. */
+function renderToolCall(m: TutorMessage, index: number, b: ToolCall, out: Rendering, { failed, results }: RenderContext): void {
+  if (b.name === SEND_TO_USER) return renderSend(m, b, out, failed);
+  if (QUESTION_TOOLS.has(b.name) || b.name === "problem") return renderHostQuestion(b, out, results);
+  // The lesson summary card is the tutor's account, never evidence: the extractor sees nothing of it.
+  if (b.name === SUMMARY_TOOL) return;
+  const question = pluginQuestionAt(m, index);
+  if (question) return renderPluginQuestion(b, question, out);
+  // Any other call counts only once its result came back without an error.
+  const result = results.get(String(b.id));
+  if (!result || result.isError) return;
+  if (b.name === CONCLUDE) renderConclude(b, out);
+  else renderProblemPose(b, result, out);
+}
+
+/** A message the tutor sent with send_to_user; a failed send was never shown. */
+function renderSend(m: TutorMessage, b: ToolCall, out: Rendering, failed: ReadonlySet<string>): void {
+  const message = (b.arguments as { message?: unknown } | undefined)?.message;
+  if (typeof message === "string" && message.trim() && !failed.has(String(b.id))) out.lines.push(`TEACHER [${m.id}] ${oneLine(message)}`);
+}
+
+/** A host question or problem, as posed, with its `target`. */
+function renderHostQuestion(b: ToolCall, out: Rendering, results: RenderContext["results"]): void {
+  // A pose the host refused renders nothing, so its declaration never counts. One with no result yet still renders.
+  if (results.get(String(b.id))?.isError) return;
+  out.lines.push(b.name === "problem" ? `PROBLEM [${String(b.id)}] ${JSON.stringify(b.arguments ?? {})}` : `QUESTION [${String(b.id)}] (${b.name}) ${JSON.stringify(b.arguments ?? {})}`);
+  const args = b.arguments as { target?: unknown } | undefined;
+  if (FIELD_TOOLS.has(b.name) && args && typeof args === "object" && "target" in args) out.declared.push({ callId: String(b.id), entries: args.target });
+}
+
+/** A plugin question, as posed, with its `payload.target` (the Listening questions among them). */
+function renderPluginQuestion(b: ToolCall, q: PluginQuestion, out: Rendering): void {
+  out.lines.push(`QUESTION [${String(b.id)}] (${String(q.label ?? "plugin question")}) ${JSON.stringify({ question: q.input.question, payload: q.input.payload })}`);
+  const payload = q.input.payload;
+  if (payload && typeof payload === "object" && !Array.isArray(payload) && "target" in payload) out.declared.push({ callId: String(b.id), entries: (payload as { target?: unknown }).target });
+}
+
+/** A conclude that went through. A dismissal is a synthetic conclude with outcome "dismissed"; it renders the same way. */
+function renderConclude(b: ToolCall, out: Rendering): void {
+  const args = (b.arguments ?? {}) as Record<string, unknown>;
+  out.lines.push(`VERDICT [${String(b.id)}] ${JSON.stringify(Object.fromEntries(VERDICT_FIELDS.filter(k => args[k] !== undefined).map(k => [k, args[k]])))}`);
+  out.verdict = true;
+}
+
+/** A plugin problem the host accepted, as its acknowledgment saved it. A practice problem declares its items as its type
+ * says (a drill in payload.target), like a plugin question. */
+function renderProblemPose(b: ToolCall, result: ToolResult, out: Rendering): void {
+  const snapshot = problemSnapshot(result.details);
+  const input = snapshot?.input;
+  if (input) out.lines.push(`PROBLEM [${String(b.id)}] ${JSON.stringify({ statement: input.statement, mode: input.mode, payload: input.payload, modelSolution: input.modelSolution })}`);
+  const type = practiceType(snapshot?.typeId);
+  const entries = type ? type.declared(input?.payload) : undefined;
+  if (entries !== undefined) out.declared.push({ callId: String(b.id), entries });
+}
+
+/** A tool's result: the items a due_items call handed out, and the learner's answer to a host or plugin question. */
+function renderToolResult(m: ToolResultMessage, out: Rendering, { pluginQuestions }: RenderContext): void {
+  if (m.toolName === DUE_ITEMS && !m.isError) {
+    const items = (m.details as { items?: unknown } | null)?.items;
+    if (Array.isArray(items)) for (const item of items as { id?: unknown }[]) if (typeof item?.id === "number") out.handedOut.push(item.id);
+  }
+  if (m.isError) return;
+  if (QUESTION_TOOLS.has(m.toolName)) {
+    // A dismissed question: the learner skipped it and said nothing, so there is no evidence (like a cancelled plugin question).
+    if ((m.details as NativeAnswer | null)?.dismissed !== true) renderHostAnswer(m, out);
+    return;
+  }
+  const question = pluginQuestions.get(m.toolCallId);
+  const answer = m.details as PluginAnswer | null;
+  if (question && answer?.kind === "plugin-question" && answer.questionId === question.questionId) renderPluginAnswer(m, answer, question, out);
+}
+
+/** The learner's answer to a host question. The saved content is the host's compact JSON, which escapes the learner's
+ * text and mixes in the grading, so the learner's parts are read from details. A result with no saved answer renders nothing. */
+function renderHostAnswer(m: ToolResultMessage, out: Rendering): void {
+  const native = m.details as NativeAnswer | null;
+  if (!native || typeof native !== "object" || typeof native.kind !== "string") return;
+  const to = ` to [${m.toolCallId}]`;
+  if (native.dontKnow === true) out.learner("ANSWER", DONT_KNOW_MARKER, to);
+  if (Array.isArray(native.answers)) for (const picked of native.answers as { label?: unknown }[]) if (typeof picked?.label === "string") out.learner("ANSWER", picked.label, to);
+  if (typeof native.text === "string") out.learner("ANSWER", native.text, to);
+  if (typeof native.other === "string") out.learner("ANSWER", native.other, to);
+  const thinking = native.thinking ?? native.note; // The host may save the thinking as `note`.
+  if (typeof thinking === "string") out.learner("LEARNER-THINKING", thinking);
+  if (typeof native.readingThinking === "string") out.learner("LEARNER-THINKING", native.readingThinking);
+  const result: Record<string, unknown> = {};
+  if (typeof native.correct === "boolean" && native.dontKnow !== true) result.correct = native.correct;
+  if (typeof native.confidence === "number") result.confidence = native.confidence;
+  if (Object.keys(result).length) out.lines.push(`RESULT [${m.id}] ${JSON.stringify(result)}`);
+}
+
+/** The learner's answer to a plugin question. The saved content mixes in the plugin's grading, so the learner's parts
+ * are read from details. */
+function renderPluginAnswer(m: ToolResultMessage, answer: PluginAnswer, question: PluginQuestion, out: Rendering): void {
+  const payload = question.input.payload;
+  const listening = listeningText(answer.typeId, payload, answer.answer);
+  const status = (answer.answer as { status?: unknown } | null)?.status;
+  // A typed task's or a scene's "I don't know" press reads as the marker the extractor records as dont_know.
+  const typed = (answer.typeId === TYPED_TYPE_ID || answer.typeId === SCENE_TYPE_ID) && isDontKnow(answer.answer) ? DONT_KNOW_MARKER : null;
+  out.learner("ANSWER", listening ?? typed ?? learnerText(answer.answer), ` to [${m.toolCallId}]`);
+  labelPluginAnswer(answer.typeId, payload, listening !== null && status === "answered", out);
+  // A Listening answer whose audio was unavailable is no evidence at all, its thinking included: nothing was heard.
+  const unavailable = listening !== null && status === "audio_unavailable";
+  if (!unavailable) {
+    if (typeof answer.thinking === "string") out.learner("LEARNER-THINKING", answer.thinking);
+    if (typeof answer.readingThinking === "string") out.learner("LEARNER-THINKING", answer.readingThinking);
+    // The app's Confidence on picked answers, keyed by sub-question, as a quiz answer's RESULT carries it.
+    if (answer.confidence && typeof answer.confidence === "object" && !Array.isArray(answer.confidence) && Object.keys(answer.confidence).length)
+      out.lines.push(`RESULT [${m.id}] ${JSON.stringify({ confidence: answer.confidence })}`);
+  }
+  out.processing(answer.grading);
+  if (listening !== null && !unavailable && slowPlaybackUsed(answer.answer)) out.slowPlayback = true;
+}
+
+/** What the code sets on a plugin answer's observations, so the extractor never judges it.
+ * - A typed task's task follows its kind. A construction is written; a recall answer may be the language (wrote) or a
+ *   meaning (read): the extractor decides that.
+ * - The reply in a scene is a typed sentence, form construction, written with help set by its moment. The scene itself,
+ *   the learner's quoted line included, is a QUESTION line: context only.
+ * - A heard answer the learner gave is labelled by its format, like a hear drill. Nothing was heard when the audio was
+ *   unavailable, so such an answer carries no label. */
+function labelPluginAnswer(typeId: unknown, payload: unknown, heardAnswer: boolean, out: Rendering): void {
+  const kind = typeId === TYPED_TYPE_ID ? typedKind(payload) : null;
+  if (kind) out.test = { modality: kind === "construction" ? "wrote" : null, task: KIND_TASKS[kind], form: kind, type: "lesson", target: (payload as { target?: unknown }).target };
+  if (typeId === SCENE_TYPE_ID) {
+    const scene = (payload ?? {}) as { moment?: unknown; target?: unknown };
+    out.test = { modality: "wrote", task: KIND_TASKS.construction, form: "construction", type: "lesson", target: scene.target };
+    out.sceneHelp = scene.moment === "unknown_word" ? "primed" : "after_correction";
+  }
+  const heard = heardAnswer ? heardForm(typeId, payload) : null;
+  if (heard) out.test = { modality: heard === "hear_type" ? null : FORM_TESTS[heard].modality, task: FORM_TESTS[heard].task, form: heard, type: "lesson", target: (payload as { target?: unknown }).target };
+}
+
+/** The learner's thinking on a practice problem. The saved content starts with the host's "Your thinking:" label, so the
+ * learner's text is read from details. */
+function renderPracticeThinking(m: CustomMessage, out: Rendering): void {
+  const text = (m.details as { text?: unknown } | null)?.text;
+  out.learner("LEARNER-THINKING", typeof text === "string" ? text : m.content);
+}
+
+/** A submission to a plugin problem. The saved content is the whole envelope, processing included, so the learner's
+ * parts are read from details: through its type's descriptor for a practice problem of this plugin, as plain values for
+ * any other problem, and as the saved content when there is no envelope. */
+function renderSubmission(m: CustomMessage, out: Rendering, { problems, earlier }: RenderContext): void {
+  const envelope = m.details as SubmissionEnvelope | null;
+  const posed = envelope?.kind === "plugin-problem-submission" && typeof envelope.problemId === "string" ? problems.get(envelope.problemId) : undefined;
+  if (posed && envelope && posed.type.typeId === envelope.typeId) renderPracticeSubmission(envelope, posed, earlier.get(m.id) ?? [], out);
+  else if (envelope?.kind === "plugin-problem-submission") {
+    out.learner("SUBMISSION", learnerText(envelope.submission));
+    if (typeof envelope.thinking === "string") out.learner("LEARNER-THINKING", envelope.thinking);
+    out.processing(envelope.processing);
+  } else out.learner("SUBMISSION", m.content);
+}
+
+/** A practice problem's submission, read through its type's descriptor. For a drill the picked label or the typed text
+ * is the learner's; its status and speeds are not. A submission that judges nothing (no audio, or nothing to rebuild once
+ * the text was shown) is no evidence at all, its thinking included; so is one that judges its words with no answer text
+ * ("I don't know" on several words). */
+function renderPracticeSubmission(envelope: SubmissionEnvelope, { type, payload }: PosedProblem, earlier: readonly unknown[], out: Rendering): void {
+  const judged = type.judged(payload, envelope.submission);
+  const answer = judged ? type.answerText(payload, envelope.submission) : null;
+  if (judged && answer !== null) {
+    out.learner("SUBMISSION", answer);
+    if (typeof envelope.thinking === "string") {
+      if (type.thinking === "evidence") out.learner("LEARNER-THINKING", envelope.thinking);
+      else out.context("LEARNER-NOTES", envelope.thinking);
+    }
+  }
+  out.processing(envelope.processing);
+  if (judged && answer !== null) labelPracticeSubmission(envelope, type, payload, judged, earlier, out);
+}
+
+/** What the code sets on a practice submission that is evidence: the modality and task of the form it judges, so the
+ * extractor never guesses them (on hear_type the learner types what they heard or its meaning, and the extractor decides
+ * which), help, the observations and the answer the code writes, and the rebuild mark. */
+function labelPracticeSubmission(envelope: SubmissionEnvelope, type: PracticeType, payload: unknown, judged: JudgedEntry, earlier: readonly unknown[], out: Rendering): void {
+  const { modality, task } = FORM_TESTS[judged.form];
+  const test = { modality: judged.form === "hear_type" ? null : modality, task, form: judged.form, type: type.questionType(payload), target: judged.target };
+  out.test = test;
+  const processed = envelope.processing && "result" in envelope.processing ? envelope.processing.result : undefined;
+  // Help the type's code sets (a drill's slow playback) is saved as hinted where the extractor says none.
+  if (type.codeHelp(payload, envelope.submission, processed)) out.slowPlayback = true;
+  const written = type.codeObservations?.(payload, envelope.submission, earlier) ?? [];
+  // The code's answer on the judged word, which the pipeline also writes where the extractor gave none.
+  const decided = type.codeAnswer?.(payload, envelope.submission, processed) ?? null;
+  const entry = decided ? judgedEntry(judged.target) : null;
+  if (decided && entry) {
+    out.codeAnswer = { ...decided, entry };
+    written.push("claim" in decided ? { entry, quote: decided.quote, claim: decided.claim }
+      : { entry, quote: decided.quote, usedForm: decided.quote, outcome: decided.outcome, help: decided.help });
+  }
+  if (written.length) out.codeObservations = written.map(o => ({ ...o, form: judged.form, type: test.type }));
+  if (type.rebuild && !type.dontKnow(envelope.submission)) out.rebuild = true;
+}
+
+/** A side question's exchange: the learner's questions are evidence, the helper's replies are not. */
+function renderSideQuestion(m: CustomMessage, out: Rendering): void {
+  const updates = (m.details as { updates?: unknown } | null)?.updates;
+  if (Array.isArray(updates)) for (const u of updates as SideUpdate[]) {
+    if (!hasContent(u?.text)) continue;
+    if (u.role === "user") out.learner("SIDE-LEARNER", u.text);
+    else if (u.role === "assistant") out.lines.push(`SIDE-HELPER [${m.id}] ${oneLine(u.text)}`);
+  }
+}
+
+/** The one declared entry of a judged target, as a code observation names it; null for any other target. */
+function judgedEntry(target: unknown): CodeObservation["entry"] | null {
+  if (!Array.isArray(target) || target.length !== 1) return null;
+  const { id, form, meaning } = (target[0] ?? {}) as { id?: unknown; form?: unknown; meaning?: unknown };
+  if (typeof id === "number") return { id };
+  return typeof form === "string" ? { form, ...(typeof meaning === "string" ? { meaning } : {}) } : null;
+}
+
+/** The practice problems posed in a chat, by problem id, read from their acknowledgments: each with its type's
+ * descriptor and its whole payload. A pose its type cannot read is left out. */
+export function posedProblems(messages: readonly LhMessage[]): Map<string, PosedProblem> {
+  const problems = new Map<string, PosedProblem>();
+  for (const m of messages) {
+    if (m.role !== "toolResult" || m.isError) continue;
+    const snapshot = problemSnapshot(m.details);
+    const type = practiceType(snapshot?.typeId);
+    const payload = type?.read(snapshot?.input?.payload) ?? null;
+    if (type && payload !== null && typeof snapshot?.problemId === "string") problems.set(snapshot.problemId, { type, payload });
+  }
+  return problems;
+}
+
+/** By submission message id, the submissions to the same practice problem saved before it, in chat order. */
+function earlierSubmissions(messages: readonly LhMessage[]): Map<string, unknown[]> {
+  const seen = new Map<string, unknown[]>();
+  const earlier = new Map<string, unknown[]>();
+  for (const m of messages) {
+    if (m.role !== "custom" || m.customType !== "plugin-problem-submission") continue;
+    const envelope = m.details as { kind?: unknown; problemId?: unknown; submission?: unknown } | null;
+    if (envelope?.kind !== "plugin-problem-submission" || typeof envelope.problemId !== "string") continue;
+    const list = seen.get(envelope.problemId) ?? [];
+    earlier.set(m.id, [...list]);
+    seen.set(envelope.problemId, [...list, envelope.submission]);
+  }
+  return earlier;
+}
+
+export function renderAll(messages: readonly LhMessage[]): RenderedMessage[] {
+  const results = toolResults(messages);
+  const pluginQuestions = new Map<string, PluginQuestion>();
+  for (const m of messages) if (m.role === "assistant") (m.content as Block[]).forEach((b, index) => {
+    const q = b.type === "toolCall" ? pluginQuestionAt(m, index) : null;
+    if (q && typeof b.id === "string") pluginQuestions.set(b.id, q);
+  });
+  const context: RenderContext = { failed: failedSends(messages), results, pluginQuestions, problems: posedProblems(messages), earlier: earlierSubmissions(messages) };
+  const rendered = messages.map(m => renderMessage(m, context));
+  markLaterAnswers(messages, rendered, results, context.problems);
+  return rendered;
+}
+
+/** The declared entries of `declared` that none of `answered` holds, compared as written. */
+function openEntries(declared: unknown, answered: readonly unknown[]): unknown[] {
+  if (!Array.isArray(declared)) return [];
+  const taken = new Set(answered.flatMap(target => (Array.isArray(target) ? target : [])).map(entry => JSON.stringify(entry)));
+  return declared.filter(entry => !taken.has(JSON.stringify(entry)));
+}
+
+/** A practice problem is open from the call that poses it until its conclude (a dismissal is a conclude
+ * too). Inside it, only the first submission that judges a key is that key's answer that counts; a later submission on
+ * the same key is marked. A drill has one key, so after its first answer every later message with evidence, submission
+ * or chat, is marked. A chat message before a key's first answer is no answer for that key's words: it is marked with
+ * them; one after it is helped on that key's words. */
+function markLaterAnswers(messages: readonly LhMessage[], rendered: RenderedMessage[], results: ReadonlyMap<string, ToolResult>,
+  problems: ReadonlyMap<string, PosedProblem>): void {
+  let open: { problemId: unknown; declared: unknown; answered: Map<string, unknown>; all: boolean } | null = null;
+  messages.forEach((m, i) => {
+    if (m.role === "assistant") {
+      for (const b of m.content as Block[]) {
+        if (b.type !== "toolCall" || typeof b.id !== "string") continue;
+        const result = results.get(b.id);
+        if (!result || result.isError) continue;
+        const snapshot = problemSnapshot(result.details);
+        const type = practiceType(snapshot?.typeId);
+        if (b.name === CONCLUDE) open = null;
+        else if (type) open = { problemId: snapshot!.problemId, declared: type.declared(snapshot!.input?.payload), answered: new Map(), all: false };
+      }
+      return;
+    }
+    // The learner's thinking about an answer belongs to that answer, so it is never the answer that counts.
+    if (!open || (m.role === "custom" && m.customType === "practice-thinking")) return;
+    const submission = m.role === "custom" && m.customType === "plugin-problem-submission";
+    const envelope = submission ? m.details as { problemId?: unknown; typeId?: unknown; submission?: unknown } | null : null;
+    const posed = typeof envelope?.problemId === "string" && envelope.problemId === open.problemId ? problems.get(envelope.problemId) : undefined;
+    const judged = posed && posed.type.typeId === envelope!.typeId ? posed.type.judged(posed.payload, envelope!.submission) : null;
+    // A submission that judges its key is its answer even when it is no evidence ("I don't know" on several words).
+    if (!rendered[i]!.evidenceText && !judged) return;
+    const marked = rendered[i]!;
+    if (open.all) { marked.afterFirstAnswer = true; return; }
+    if (submission) {
+      // A submission the problem's type cannot read is the whole problem's answer, as for a drill.
+      if (!judged) { open.all = true; return; }
+      if (open.answered.has(judged.key)) { marked.afterFirstAnswer = true; return; }
+      open.answered.set(judged.key, judged.target);
+      if (openEntries(open.declared, [...open.answered.values()]).length === 0) open.all = true;
+      return;
+    }
+    if (open.answered.size === 0) { marked.beforeFirstSubmission = { target: open.declared }; return; }
+    const answered = [...open.answered.values()];
+    marked.afterFirstFor = { target: answered.flatMap(target => (Array.isArray(target) ? target : [])) };
+    const rest = openEntries(open.declared, answered);
+    if (rest.length) marked.beforeFirstSubmission = { target: rest };
+  });
+}
+
+/** The last question posed in the chat: its call id, whether it is a plugin question, and the index of its message.
+ * A host question the host refused was never posed, and a plugin question counts only once posed (its snapshot
+ * carries a question id). Null when none was posed. */
+function lastPosedQuestion(messages: readonly LhMessage[]): { at: number; callId: string; plugin: (PluginQuestion & { typeId?: unknown }) | null } | null {
+  const failed = new Set<string>();
+  for (const m of messages) if (m.role === "toolResult" && m.isError) failed.add(m.toolCallId);
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role !== "assistant") continue;
+    const blocks = m.content as Block[];
+    for (let index = blocks.length - 1; index >= 0; index--) {
+      const b = blocks[index]!;
+      if (b.type !== "toolCall" || typeof b.name !== "string") continue;
+      const posed = pluginQuestionAt(m, index) as (PluginQuestion & { typeId?: unknown }) | null;
+      if (posed) return { at: i, callId: String(b.id), plugin: posed };
+      if ((QUESTION_TOOLS.has(b.name) || b.name === "problem") && !failed.has(String(b.id))) return { at: i, callId: String(b.id), plugin: null };
+    }
+  }
+  return null;
+}
+
+/** The answer to the last question posed in the chat, as the quote check reads it: how that question
+ * ended, and each text the learner typed since it was posed (a typed answer part, a thinking note, a plain message).
+ * Picked options are the tutor's words, so they are left out. A side question is not an answer, so it is passed over. */
+export function lastAnswer(messages: readonly LhMessage[]): LastAnswer {
+  const posed = lastPosedQuestion(messages);
+  const texts: string[] = [];
+  const add = (value: unknown) => { if (typeof value !== "string") return; const t = oneLine(value); if (hasContent(t)) texts.push(t); };
+  let status: LastAnswer["status"] = "none";
+  for (let i = (posed?.at ?? -1) + 1; i < messages.length; i++) {
+    const m = messages[i]!;
+    if (m.role === "user") for (const t of textOf(m.content)) add(t);
+    else if (m.role === "custom" && m.customType === "practice-thinking") add((m.details as { text?: unknown } | null)?.text);
+    else if (m.role === "toolResult" && posed && m.toolCallId === posed.callId && !m.isError) {
+      const details = (m.details ?? {}) as NativeAnswer & { answer?: unknown; questionId?: unknown };
+      if (posed.plugin) {
+        if (details.kind === "plugin-question-cancelled") { status = "dismissed"; continue; }
+        if (details.kind !== "plugin-question" || details.questionId !== posed.plugin.questionId) continue;
+        const given = (details.answer && typeof details.answer === "object" && !Array.isArray(details.answer) ? details.answer : {}) as { status?: unknown; text?: unknown; answers?: unknown };
+        if (given.status === "audio_unavailable") { status = "failed"; continue; }
+        status = "answered";
+        add(given.text);
+        if (Array.isArray(given.answers)) for (const part of given.answers) add((part as { text?: unknown } | null)?.text);
+      } else {
+        if (typeof details.kind !== "string") continue;
+        if (details.dismissed === true) { status = "dismissed"; continue; }
+        status = "answered";
+        add(details.text);
+        add(details.other);
+      }
+      add(details.thinking ?? details.note);
+      add(details.readingThinking);
+    }
+  }
+  return { status, texts };
+}
+
+/** Whether the last question posed in the chat was a correction scene. A host question the host refused was
+ * never posed, and a plugin question counts only once posed (its snapshot carries a question id). */
+export function lastQuestionWasScene(messages: readonly LhMessage[]): boolean {
+  return lastPosedQuestion(messages)?.plugin?.typeId === SCENE_TYPE_ID;
+}
+
+export interface Batch { messages: RenderedMessage[]; context: RenderedMessage[]; tokens: number }
+
+/** Closed positions: the last message with lines at or before each index is a teacher message.
+ * Messages that render nothing keep the state before them. */
+function closedFlags(pending: RenderedMessage[]): boolean[] {
+  let closed = true;
+  return pending.map(m => {
+    if (m.lines.length > 0) closed = m.teacher;
+    return closed;
+  });
+}
+
+/** What one host batch extracts, from the whole rendered session. The host cuts batches by size, so a batch can end
+ * on a learner answer that has no reply yet. Such an open tail is left for the next batch, and this batch starts with
+ * the open tail the batch before it left: every message after the last closed position before the batch's first
+ * message. It ends at the batch's last closed position. Null when the batch has no closed position. */
+export function selectBatch(all: RenderedMessage[], ids: ReadonlySet<string>, contextSize = 4): Batch | null {
+  const flags = closedFlags(all);
+  const positions = all.flatMap((m, i) => (ids.has(m.id) ? [i] : []));
+  if (positions.length === 0) return null;
+  const end = positions.filter(i => flags[i]).at(-1);
+  if (end === undefined) return null;
+  let start = positions[0]!;
+  while (start > 0 && !flags[start - 1]) start--;
+  const first = positions[0]!;
+  const messages = all.slice(start, end + 1).filter((m, k) => start + k < first || ids.has(m.id));
+  const context = all.slice(Math.max(0, start - contextSize), start).filter(m => m.lines.length > 0);
+  return { messages, context, tokens: messages.reduce((sum, m) => sum + m.tokens, 0) };
+}
