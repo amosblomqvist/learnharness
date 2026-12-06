@@ -228,7 +228,8 @@ test("buildAcpPromptBlocks converts custom subagent-steer markers and skips UI-o
 	assert.deepEqual(ensureNonEmptyAcpPrompt(uiOnlyBlocks), [{ type: "text", text: "Continue." }]);
 });
 
-test("runVisualMaker routes Antigravity provider through ACP MCP tools instead of pi-ai tool loop", { timeout: 10000 }, async () => {
+// Takes about 6 s alone on Windows (module import, a node child, SVG render); the full suite runs it under load.
+test("runVisualMaker routes Antigravity provider through ACP MCP tools instead of pi-ai tool loop", { timeout: 30_000 }, async () => {
 	const { runVisualMaker } = await import("../src/agent/subagents/visual-maker.ts");
 	const { streamAntigravity } = await import("../src/agent/antigravity/stream.ts");
 
