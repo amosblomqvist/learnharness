@@ -283,6 +283,53 @@ export function SideThreadPopover({ state, chatId, composer, ...handlers }: { st
 			onPointerDown={(event) => startResize(event, edge)} />)}
 	</div>;
 }
+/** The docked panel's width, persisted in localStorage like the sidebar's
+ * open state (components/sidebar.tsx): a fixed 22rem column cannot widen for
+ * wide tables or long formulas in the side conversation. */
+const PANEL_WIDTH_KEY = "lh:side-panel-width";
+const PANEL_MIN_WIDTH = 288; // 18rem, the old default's floor
+const PANEL_MAX_WIDTH = 720;
+
+function clampPanelWidth(width: number): number {
+	return Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, Math.round(width)));
+}
+
 export function SideThreadPanel({ children }: { children: ReactNode }) {
-	return <aside aria-label="Side question" data-testid="side-thread-panel" className="flex w-[22rem] shrink-0 flex-col border-l border-border bg-background p-3">{children}</aside>;
+	const [width, setWidth] = useState<number | null>(null);
+	const panelRef = useRef<HTMLElement>(null);
+	useEffect(() => {
+		const stored = Number.parseFloat(window.localStorage.getItem(PANEL_WIDTH_KEY) ?? "");
+		setWidth(Number.isFinite(stored) ? clampPanelWidth(stored) : null);
+	}, []);
+	const track = (event: React.PointerEvent<HTMLElement>, onMove: (event: PointerEvent) => void, onEnd?: () => void) => {
+		const handle = event.currentTarget; handle.setPointerCapture(event.pointerId);
+		const end = () => { handle.removeEventListener("pointermove", onMove); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end); onEnd?.(); };
+		handle.addEventListener("pointermove", onMove); handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
+	};
+	const startResize = (event: React.PointerEvent<HTMLElement>) => {
+		if (event.button !== 0) return;
+		event.preventDefault();
+		const startX = event.clientX;
+		const startWidth = panelRef.current?.getBoundingClientRect().width ?? 352;
+		track(event, (move) => {
+			setWidth(clampPanelWidth(startWidth + (startX - move.clientX)));
+		}, () => {
+			// Persist on release, not per frame. Read through the setter so the
+			// closure sees the final width without a render-timing race.
+			setWidth((current) => {
+				if (current !== null) { try { window.localStorage.setItem(PANEL_WIDTH_KEY, String(current)); } catch { /* storage denied */ } }
+				return current;
+			});
+		});
+	};
+	return (
+		<aside ref={panelRef} aria-label="Side question" data-testid="side-thread-panel"
+			style={width === null ? undefined : { width }}
+			className="relative flex w-[22rem] shrink-0 flex-col border-l border-border bg-background p-3">
+			{children}
+			<div aria-hidden="true" data-testid="side-panel-resize" role="separator"
+				className="absolute inset-y-0 left-0 z-10 w-1.5 -ml-0.5 cursor-ew-resize touch-none select-none"
+				onPointerDown={startResize} />
+		</aside>
+	);
 }
