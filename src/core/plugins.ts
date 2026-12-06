@@ -70,6 +70,26 @@ export interface PluginSessionKindSummary extends PluginKindSummary {
 	shape?: PluginSessionShape;
 	/** Trusted SVG markup, when the definition supplies one. */
 	icon?: string;
+	/** The sidebar group the kind sits in, when the definition supplies one. */
+	group?: PluginSessionKindGroup;
+	/** The short tag on this kind's sessions in the session list, when supplied. */
+	badge?: string;
+}
+/** Where a session kind sits in the sidebar's collapsible group. Kinds of one
+ * plugin with the same `id` form one group, drawn once its kinds span two or
+ * more rows; with a single row its kinds stay plain doors. Kinds with the same
+ * `row` share a row; kinds with the same `row` and `action` are variants of
+ * that action. The group also replaces its kinds' filter tabs with one tab. */
+export interface PluginSessionKindGroup {
+	/** Local id (lowercase words joined by hyphens), unique within the plugin. */
+	id: string;
+	/** The group's name on its door and filter tab (the first kind's label wins). */
+	label: string;
+	/** The row this kind sits on, e.g. a language name. */
+	row: string;
+	/** The row action this kind starts, e.g. "Lesson". While the group is not drawn,
+	 * it also names the kind's filter tab when the kind's label repeats the row. */
+	action: string;
 }
 /** Host-derived summary of a registered record kind. */
 export interface PluginRecordKindSummary extends PluginKindSummary {
@@ -221,6 +241,11 @@ interface PluginSessionKindDefinitionBase {
 	record: string;
 	/** Trusted SVG markup for the host's doors, mode switch and session rows. */
 	icon?: string;
+	/** Draws this kind inside a collapsible sidebar group; see PluginSessionKindGroup. */
+	group?: PluginSessionKindGroup;
+	/** A short tag (at most 4 characters, e.g. "ZH") the session list shows on this
+	 * kind's sessions in place of the kind's icon. */
+	badge?: string;
 }
 /** A teaching-shaped session kind (prober → probe_done → teacher); the default
  * when `shape` is absent. */

@@ -146,6 +146,25 @@ describe("a session kind declares its shape", () => {
 			assert.deepEqual(kinds.map(({ id, shape }) => ({ id, shape })), [{ id: LESSON, shape: "teaching" }, { id: GRAPH_LESSON, shape: "teaching" }, { id: `${PLUGIN}:drill`, shape: "practice" }]);
 		} finally { off(); }
 	});
+
+	it("a kind's sidebar group and badge are validated and listed; kinds without them list neither", async () => {
+		const base = { id: "ok", label: "x", record: "graph", prompts: { prober: "a", teacher: "b" } } as const;
+		const group = { id: "languages", label: "Languages", row: "Chinese", action: "Lesson" };
+		assert.deepEqual(preparePluginSessionKind(PLUGIN, { ...base, group, badge: "ZH" }).group, group);
+		assert.equal(preparePluginSessionKind(PLUGIN, { ...base, badge: "ZH" }).badge, "ZH");
+		assert.equal("group" in preparePluginSessionKind(PLUGIN, base), false);
+		assert.equal("badge" in preparePluginSessionKind(PLUGIN, base), false);
+		for (const bad of [{ ...group, id: "Lang Uages" }, { ...group, label: " " }, { ...group, row: "" }, { ...group, action: 3 }, "languages"]) {
+			assert.throws(() => preparePluginSessionKind(PLUGIN, { ...base, group: bad as never }), /group/, JSON.stringify(bad));
+		}
+		for (const bad of ["", " ", "ZHONG", 7]) assert.throws(() => preparePluginSessionKind(PLUGIN, { ...base, badge: bad as never }), /badge/, String(bad));
+		const off = (await freshContext()).registerSessionKind({ ...base, id: "grouped", group, badge: "ZH" });
+		try {
+			const kinds = host.list().find((plugin) => plugin.id === PLUGIN)!.sessionKinds!;
+			assert.deepEqual(kinds.find((kind) => kind.id === `${PLUGIN}:grouped`), { id: `${PLUGIN}:grouped`, label: "x", record: "graph", shape: "teaching", group, badge: "ZH" });
+			assert.equal(kinds.some((kind) => kind.id === LESSON && ("group" in kind || "badge" in kind)), false);
+		} finally { off(); }
+	});
 });
 
 describe("one shape resolution drives the turn", () => {

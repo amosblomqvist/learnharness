@@ -7,7 +7,8 @@ import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, folderDeletionChoice, type DeleteDialogCopy, type DeletionChoice } from "@/components/delete-session-dialog";
 import { SessionKindIcon, useKindCatalog } from "@/components/session-kind-icon";
 import { isPluginSessionKindId } from "@/src/core";
-import { matchesSessionFilter, recordOfKind, sessionFilters, sessionKindOf, type CatalogSessionKind, type SessionFilter } from "@/components/session-kind-catalog";
+import { isKindGroupFilter, matchesSessionFilter, recordOfKind, sessionFilterBadge, sessionFilterLabel, sessionFilters, sessionKindOf, sidebarKindEntries, type CatalogSessionKind, type KindCatalog, type SessionFilter } from "@/components/session-kind-catalog";
+import { SidebarKindGroup, useClosedKindGroups } from "@/components/sidebar-kind-group";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
@@ -302,6 +303,49 @@ function sessionMeta(chat: ChatListItem, kind?: CatalogSessionKind): string {
 	return timeAgo(chat.updatedAt);
 }
 
+/** A filter tab's text: its label, after the kind's badge when the tab is
+ *  named by its group action ("ZH Lesson" with one language). */
+export function FilterTabLabel({ label, badge }: { label: string; badge?: string }) {
+	if (!badge) return <>{label}</>;
+	return (
+		<span className="inline-flex min-w-0 max-w-full items-center justify-center gap-1">
+			<span data-testid="kind-filter-badge" className="shrink-0 rounded-sm border border-border px-0.5 text-[9.5px] leading-3.5 tracking-wide">{badge}</span>
+			<span className="min-w-0 truncate">{label}</span>
+		</span>
+	);
+}
+
+/** The filter tabs above the session list. Each tab takes the width
+ *  of its text and the row wraps onto a second line, so no tab is cut off
+ *  at sidebar width. A tab wider than the whole row still truncates. */
+export function KindFilterTabs({ filters, active, catalog, onPick }: {
+	filters: readonly SessionFilter[];
+	active: SessionFilter;
+	catalog: KindCatalog;
+	onPick: (filter: SessionFilter) => void;
+}) {
+	return (
+		<div className="mx-3 flex flex-wrap items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
+			{filters.map((f) => (
+				<button
+					key={f}
+					type="button"
+					data-testid={`kind-filter-${f}`}
+					onClick={() => onPick(f)}
+					className={cn(
+						"max-w-full shrink-0 truncate rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
+						active === f
+							? "bg-accent text-foreground"
+							: "text-muted-foreground hover:text-foreground",
+					)}
+				>
+					<FilterTabLabel label={sessionFilterLabel(catalog, f)} badge={sessionFilterBadge(catalog, f)} />
+				</button>
+			))}
+		</div>
+	);
+}
+
 /**
  * One session row: the status spinner (only while working), then title +
  * state-aware meta. Exported for render tests — pure function of the
@@ -359,7 +403,15 @@ export function SessionRow({
 			{(chat.kind ?? "teach") === "practice" && (
 				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
 			)}
-			{isPluginSessionKindId(chat.kind) && (
+			{/* A kind with a badge shows it in place of its icon, after
+			    the dumbbell when it is practice-shaped. */}
+			{kind?.badge && kind.shape === "practice" && (
+				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-hidden />
+			)}
+			{kind?.badge && (
+				<span data-testid="session-kind-badge" title={kind.label} aria-label={`${kind.label} session`} className="shrink-0 rounded-sm border border-border px-1 text-[10.5px] leading-4 tracking-wide text-muted-foreground">{kind.badge}</span>
+			)}
+			{isPluginSessionKindId(chat.kind) && !kind?.badge && (
 				<SessionKindIcon
 					icon={kind?.icon}
 					label={kind ? `${kind.label} session` : "Plugin session (plugin unavailable)"}
@@ -440,12 +492,14 @@ function SessionsSidebar() {
 	const [storedFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	const catalog = useKindCatalog();
 	const filters = useMemo(() => sessionFilters(catalog), [catalog]);
+	const kindEntries = useMemo(() => sidebarKindEntries(catalog), [catalog]);
+	const kindGroups = useClosedKindGroups();
 	// A stored plugin-kind filter whose plugin went inactive reads as All
 	// (its segment is gone) without forgetting the choice for re-enable.
 	const kindFilter: SessionKindFilter = filters.includes(storedFilter) ? storedFilter : "all";
 	useEffect(() => {
 		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
-		if (stored === "teach" || stored === "all" || stored === "practice" || isPluginSessionKindId(stored ?? undefined)) setKindFilter(stored as SessionKindFilter);
+		if (stored === "teach" || stored === "all" || stored === "practice" || isPluginSessionKindId(stored ?? undefined) || isKindGroupFilter(stored)) setKindFilter(stored as SessionKindFilter);
 	}, []);
 	const setFilter = useCallback((f: SessionKindFilter) => {
 		setKindFilter(f);
@@ -492,9 +546,9 @@ function SessionsSidebar() {
 	}, [searching, query, openFolders, setFolderOpen]);
 	const tree = useMemo(() => {
 		if (!chats) return null;
-		const include = kindFilter === "all" ? undefined : (c: ChatListItem) => matchesSessionFilter(c.kind, kindFilter);
+		const include = kindFilter === "all" ? undefined : (c: ChatListItem) => matchesSessionFilter(c.kind, kindFilter, catalog);
 		return buildSessionTree(chats, organization, { query, include });
-	}, [chats, kindFilter, organization, query]);
+	}, [chats, kindFilter, organization, query, catalog]);
 	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
 	// The keyboard walk follows the visible session rows in tree order.
 	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
@@ -917,8 +971,9 @@ function SessionsSidebar() {
 						<span className="sr-only">create a new practice session</span>
 					</button>
 					{/* Every session kind is a door (owner C3): plugin kinds
-					    follow the native pair, in plugin order. */}
-					{catalog.sessionKinds.map((kind) => (
+					    follow the native pair, in plugin order. Kinds in a drawn
+					    group fold into that group below instead. */}
+					{kindEntries.flatMap((entry) => entry.type === "kind" ? [entry.kind] : []).map((kind) => (
 						<button
 							key={kind.id}
 							type="button"
@@ -933,6 +988,15 @@ function SessionsSidebar() {
 						</button>
 					))}
 				</PluginSidebarActions>
+				{kindEntries.map((entry) => entry.type === "group" && (
+					<SidebarKindGroup
+						key={entry.group.id}
+						group={entry.group}
+						open={kindGroups.isOpen(entry.group.id)}
+						onToggle={() => kindGroups.toggle(entry.group.id)}
+						onStart={(kind) => router.push(`/chat/new?kind=${encodeURIComponent(kind)}`)}
+					/>
+				))}
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
 					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>
@@ -1018,24 +1082,7 @@ function SessionsSidebar() {
 				    hatch on the right, mirroring the create-buttons above.
 				    Persisted client-side. */}
 				<div data-testid="session-kind-filter-band" className="pb-2">
-				<div className="mx-3 flex flex-wrap items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
-					{filters.map((f) => (
-						<button
-							key={f}
-							type="button"
-							data-testid={`kind-filter-${f}`}
-							onClick={() => setFilter(f)}
-							className={cn(
-								"min-w-0 flex-1 truncate rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
-								kindFilter === f
-									? "bg-accent text-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{f === "teach" ? "Teaching" : f === "all" ? "All" : f === "practice" ? "Practice" : sessionKindOf(catalog, f)?.label ?? f}
-						</button>
-					))}
-				</div>
+				<KindFilterTabs filters={filters} active={kindFilter} catalog={catalog} onPick={setFilter} />
 				</div>
 
 				{folderFailure && (

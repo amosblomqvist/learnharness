@@ -40,6 +40,7 @@
 - [PluginSelectionSource](#pluginselectionsource)
 - [PluginSessionKindDefinition](#pluginsessionkinddefinition)
 - [PluginSessionKindDefinitionBase](#pluginsessionkinddefinitionbase) — supporting declaration
+- [PluginSessionKindGroup](#pluginsessionkindgroup)
 - [PluginSessionKindPrompt](#pluginsessionkindprompt)
 - [PluginSessionKindSummary](#pluginsessionkindsummary)
 - [PluginSessionKindToolDelta](#pluginsessionkindtooldelta)
@@ -2706,8 +2707,12 @@ interface PluginSessionKindDefinitionBase {
     label: string;
     record: string;
     icon?: string;
+    group?: PluginSessionKindGroup;
+    badge?: string;
 }
 ```
+
+**Related types:** [PluginSessionKindGroup](plugins.md#pluginsessionkindgroup).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2715,6 +2720,8 @@ interface PluginSessionKindDefinitionBase {
 - [label](#pluginsessionkinddefinitionbase-label)
 - [record](#pluginsessionkinddefinitionbase-record)
 - [icon](#pluginsessionkinddefinitionbase-icon)
+- [group](#pluginsessionkinddefinitionbase-group)
+- [badge](#pluginsessionkinddefinitionbase-badge)
 
 ### PluginSessionKindDefinitionBase id
 
@@ -2746,6 +2753,82 @@ Trusted SVG markup for the host's doors, mode switch and session rows.
 icon?: string;
 ```
 
+### PluginSessionKindDefinitionBase group
+
+Draws this kind inside a collapsible sidebar group; see PluginSessionKindGroup.
+
+```ts
+group?: PluginSessionKindGroup;
+```
+
+### PluginSessionKindDefinitionBase badge
+
+A short tag (at most 4 characters, e.g. "ZH") the session list shows on this
+kind's sessions in place of the kind's icon.
+
+```ts
+badge?: string;
+```
+
+## PluginSessionKindGroup
+
+Public SDK type, exported as `PluginSessionKindGroup`. Import with `import type`; the SDK has no runtime exports.
+
+Where a session kind sits in the sidebar's collapsible group. Kinds of one
+plugin with the same `id` form one group, drawn once its kinds span two or
+more rows; with a single row its kinds stay plain doors. Kinds with the same
+`row` share a row; kinds with the same `row` and `action` are variants of
+that action. The group also replaces its kinds' filter tabs with one tab.
+
+```ts
+export interface PluginSessionKindGroup {
+    id: string;
+    label: string;
+    row: string;
+    action: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginsessionkindgroup-id)
+- [label](#pluginsessionkindgroup-label)
+- [row](#pluginsessionkindgroup-row)
+- [action](#pluginsessionkindgroup-action)
+
+### PluginSessionKindGroup id
+
+Local id (lowercase words joined by hyphens), unique within the plugin.
+
+```ts
+id: string;
+```
+
+### PluginSessionKindGroup label
+
+The group's name on its door and filter tab (the first kind's label wins).
+
+```ts
+label: string;
+```
+
+### PluginSessionKindGroup row
+
+The row this kind sits on, e.g. a language name.
+
+```ts
+row: string;
+```
+
+### PluginSessionKindGroup action
+
+The row action this kind starts, e.g. "Lesson". While the group is not drawn,
+it also names the kind's filter tab when the kind's label repeats the row.
+
+```ts
+action: string;
+```
+
 ## PluginSessionKindPrompt
 
 Public SDK type, exported as `PluginSessionKindPrompt`. Import with `import type`; the SDK has no runtime exports.
@@ -2773,16 +2856,20 @@ export interface PluginSessionKindSummary extends PluginKindSummary {
     record: string;
     shape?: PluginSessionShape;
     icon?: string;
+    group?: PluginSessionKindGroup;
+    badge?: string;
 }
 ```
 
-**Related types:** [PluginKindSummary](plugins.md#pluginkindsummary), [PluginSessionShape](plugins.md#pluginsessionshape).
+**Related types:** [PluginKindSummary](plugins.md#pluginkindsummary), [PluginSessionKindGroup](plugins.md#pluginsessionkindgroup), [PluginSessionShape](plugins.md#pluginsessionshape).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [record](#pluginsessionkindsummary-record)
 - [shape](#pluginsessionkindsummary-shape)
 - [icon](#pluginsessionkindsummary-icon)
+- [group](#pluginsessionkindsummary-group)
+- [badge](#pluginsessionkindsummary-badge)
 
 ### PluginSessionKindSummary record
 
@@ -2806,6 +2893,22 @@ Trusted SVG markup, when the definition supplies one.
 
 ```ts
 icon?: string;
+```
+
+### PluginSessionKindSummary group
+
+The sidebar group the kind sits in, when the definition supplies one.
+
+```ts
+group?: PluginSessionKindGroup;
+```
+
+### PluginSessionKindSummary badge
+
+The short tag on this kind's sessions in the session list, when supplied.
+
+```ts
+badge?: string;
 ```
 
 ## PluginSessionKindToolDelta

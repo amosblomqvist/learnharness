@@ -112,11 +112,118 @@ export function recordOfKind(catalog: KindCatalog, kind: ChatKind | undefined): 
 }
 
 /** Sidebar filter segments (C3/J2): Teaching / Practice / each active plugin
- *  kind / All. Sessions of inactive kinds show under All only. */
+ *  kind, or one segment per drawn kind group in its kinds' place / All.
+ *  Sessions of inactive kinds show under All only. */
 export type SessionFilter = "teach" | "practice" | "all" | `${string}:${string}`;
 export function sessionFilters(catalog: KindCatalog): SessionFilter[] {
-	return ["teach", "practice", ...catalog.sessionKinds.map((kind) => kind.id as SessionFilter), "all"];
+	const plugin = sidebarKindEntries(catalog).map((entry) => (entry.type === "kind" ? entry.kind.id : entry.group.id) as SessionFilter);
+	return ["teach", "practice", ...plugin, "all"];
 }
-export function matchesSessionFilter(kind: ChatKind | undefined, filter: SessionFilter): boolean {
-	return filter === "all" || (kind ?? "teach") === filter;
+/** `catalog` is needed only for a group filter: a session matches it when its
+ *  kind is active and sits in that drawn group. */
+export function matchesSessionFilter(kind: ChatKind | undefined, filter: SessionFilter, catalog?: KindCatalog): boolean {
+	if (filter === "all") return true;
+	if (isKindGroupFilter(filter)) {
+		const session = catalog && sessionKindOf(catalog, kind);
+		return Boolean(session?.group) && groupFilterId(session!) === filter && drawnGroupIds(catalog!).has(filter);
+	}
+	return (kind ?? "teach") === filter;
+}
+export function sessionFilterLabel(catalog: KindCatalog, filter: SessionFilter): string {
+	if (filter === "teach") return "Teaching";
+	if (filter === "practice") return "Practice";
+	if (filter === "all") return "All";
+	if (isKindGroupFilter(filter)) {
+		for (const entry of sidebarKindEntries(catalog)) if (entry.type === "group" && entry.group.id === filter) return entry.group.label;
+		return filter;
+	}
+	const kind = sessionKindOf(catalog, filter as ChatKind);
+	return kind ? (shortFilterKind(catalog, kind) ? kind.group!.action : kind.label) : filter;
+}
+/** A kind that has a group but is drawn outside one (its plugin has one
+ *  row, e.g. one language) is named on its tab by its group action ("Lesson")
+ *  when its label repeats the row name ("Chinese lesson"); its badge then
+ *  tells the tab apart. */
+function shortFilterKind(catalog: KindCatalog, kind: CatalogSessionKind): boolean {
+	if (!kind.group || !kind.label.toLowerCase().includes(kind.group.row.toLowerCase())) return false;
+	return sidebarKindEntries(catalog).some((entry) => entry.type === "kind" && entry.kind.id === kind.id);
+}
+/** The badge a filter tab shows: only on a tab named by its group action. */
+export function sessionFilterBadge(catalog: KindCatalog, filter: SessionFilter): string | undefined {
+	if (filter === "teach" || filter === "practice" || filter === "all" || isKindGroupFilter(filter)) return undefined;
+	const kind = sessionKindOf(catalog, filter as ChatKind);
+	return kind?.badge && shortFilterKind(catalog, kind) ? kind.badge : undefined;
+}
+
+/* ---- Kind groups ---- */
+
+const GROUP_FILTER_PREFIX = "group:";
+/** A group filter id: "group:<pluginId>:<groupId>" (never a kind id, which has one colon). */
+export function isKindGroupFilter(value: unknown): value is SessionFilter {
+	return typeof value === "string" && /^group:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+}
+const groupFilterId = (kind: CatalogSessionKind) => `${GROUP_FILTER_PREFIX}${kind.pluginId}:${kind.group!.id}` as SessionFilter;
+
+/** One action of a group row. `variant` is set only while the action has more
+ *  than one kind: the kind's 1-based place in plugin order. */
+export interface KindGroupAction {
+	label: string;
+	shape: PluginSessionShape;
+	kinds: readonly { kind: CatalogSessionKind; variant: string | null }[];
+}
+export interface KindGroupRow { label: string; actions: readonly KindGroupAction[] }
+export interface KindGroup {
+	/** The group's filter id ("group:<pluginId>:<groupId>"), also its open/closed key. */
+	id: SessionFilter;
+	label: string;
+	rows: readonly KindGroupRow[];
+}
+/** The sidebar's plugin doors in plugin order: a plain kind, or a drawn group
+ *  at its first kind's place. A group whose kinds share one row is not drawn:
+ *  its kinds stay plain doors. */
+export type SidebarKindEntry = { type: "kind"; kind: CatalogSessionKind } | { type: "group"; group: KindGroup };
+
+export function sidebarKindEntries(catalog: KindCatalog): SidebarKindEntry[] {
+	const groups = new Map<string, CatalogSessionKind[]>();
+	for (const kind of catalog.sessionKinds) {
+		if (!kind.group) continue;
+		const id = groupFilterId(kind);
+		groups.set(id, [...(groups.get(id) ?? []), kind]);
+	}
+	const entries: SidebarKindEntry[] = [];
+	const placed = new Set<string>();
+	for (const kind of catalog.sessionKinds) {
+		const members = kind.group ? groups.get(groupFilterId(kind))! : undefined;
+		if (!members || new Set(members.map((member) => member.group!.row)).size < 2) {
+			entries.push({ type: "kind", kind });
+			continue;
+		}
+		const id = groupFilterId(kind);
+		if (placed.has(id)) continue;
+		placed.add(id);
+		entries.push({ type: "group", group: { id, label: members[0]!.group!.label, rows: groupRows(members) } });
+	}
+	return entries;
+}
+
+function groupRows(members: readonly CatalogSessionKind[]): KindGroupRow[] {
+	const rows = new Map<string, Map<string, CatalogSessionKind[]>>();
+	for (const kind of members) {
+		const { row, action } = kind.group!;
+		const actions = rows.get(row) ?? new Map<string, CatalogSessionKind[]>();
+		actions.set(action, [...(actions.get(action) ?? []), kind]);
+		rows.set(row, actions);
+	}
+	return [...rows].map(([label, actions]) => ({
+		label,
+		actions: [...actions].map(([action, kinds]) => ({
+			label: action,
+			shape: kinds[0]!.shape ?? "teaching",
+			kinds: kinds.map((kind, index) => ({ kind, variant: kinds.length > 1 ? String(index + 1) : null })),
+		})),
+	}));
+}
+
+function drawnGroupIds(catalog: KindCatalog): Set<string> {
+	return new Set(sidebarKindEntries(catalog).flatMap((entry) => (entry.type === "group" ? [entry.group.id] : [])));
 }

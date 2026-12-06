@@ -15,7 +15,7 @@
  * nothing.
  */
 
-import type { PluginPromptPart, PluginRecordKindDefinition, PluginSessionKindDefinition, PluginSessionKindPrompt, PluginSessionShape } from "./plugins.ts";
+import type { PluginPromptPart, PluginRecordKindDefinition, PluginSessionKindDefinition, PluginSessionKindGroup, PluginSessionKindPrompt, PluginSessionShape } from "./plugins.ts";
 import { PLUGIN_KIND_LOCAL_ID_PATTERN, isRecordKindRef } from "./session-kinds.ts";
 import type { PluginSessionKindId } from "./contracts/chat.ts";
 
@@ -44,6 +44,8 @@ interface PreparedPluginSessionKindBase {
 	/** "graph" or a full plugin record kind id. */
 	readonly record: string;
 	readonly icon?: string;
+	readonly group?: Readonly<PluginSessionKindGroup>;
+	readonly badge?: string;
 }
 export type PreparedPluginSessionKind = PreparedPluginSessionKindBase & (
 	| { readonly shape: "teaching"; readonly prompts: { readonly prober: PluginSessionKindPrompt; readonly teacher: PluginSessionKindPrompt }; readonly tools: { readonly prober: ToolDelta; readonly teacher: ToolDelta } }
@@ -83,6 +85,17 @@ function toolDelta(value: unknown, phase: SessionKindPhase): Readonly<Record<str
 	return Object.freeze(delta);
 }
 
+/** Longest badge a kind may register (it sits in narrow chrome). */
+const SESSION_KIND_BADGE_MAX = 4;
+const short = (value: unknown, max: number): value is string => text(value) && value.trim() === value && [...value].length <= max;
+
+function prepareGroup(value: unknown): Readonly<PluginSessionKindGroup> {
+	const problem = "Plugin session kind group must be { id, label, row, action }: a lowercase hyphenated id and a nonempty label, row and action";
+	if (!object(value)) throw new Error(problem);
+	if (typeof value.id !== "string" || !PLUGIN_KIND_LOCAL_ID_PATTERN.test(value.id) || !text(value.label) || !text(value.row) || !text(value.action)) throw new Error(problem);
+	return Object.freeze({ id: value.id, label: value.label, row: value.row, action: value.action });
+}
+
 function preparePhasePrompt(value: unknown, phase: SessionKindPhase, knownSegments: ReadonlySet<string>): PluginSessionKindPrompt {
 	if (typeof value === "string" && text(value)) return value;
 	if (!Array.isArray(value) || value.length === 0) throw new Error(`Plugin session kind prompts.${phase} requires nonempty text or an ordered prompt list`);
@@ -117,6 +130,8 @@ export function preparePluginSessionKind(pluginId: string, definition: PluginSes
 		if (tools?.[phase] !== undefined) throw new Error(`Plugin session kind tools.${phase} does not apply to a ${shape}-shaped kind`);
 	}
 	if (definition.icon !== undefined && !text(definition.icon)) throw new Error("Plugin session kind icon must be nonempty SVG markup");
+	const group = definition.group === undefined ? undefined : prepareGroup(definition.group);
+	if (definition.badge !== undefined && !short(definition.badge, SESSION_KIND_BADGE_MAX)) throw new Error(`Plugin session kind badge must be nonempty text of at most ${SESSION_KIND_BADGE_MAX} characters`);
 	const phased = <T>(make: (phase: SessionKindPhase) => T) => Object.freeze(Object.fromEntries(phases.map((phase) => [phase, make(phase)])));
 	return Object.freeze({
 		id: `${pluginId}:${localId}` as PluginSessionKindId,
@@ -128,6 +143,8 @@ export function preparePluginSessionKind(pluginId: string, definition: PluginSes
 		prompts: phased((phase) => preparePhasePrompt(prompts[phase], phase, knownSegments)),
 		tools: phased((phase) => toolDelta(tools?.[phase], phase)),
 		...(definition.icon !== undefined ? { icon: definition.icon } : {}),
+		...(group ? { group } : {}),
+		...(definition.badge !== undefined ? { badge: definition.badge } : {}),
 	}) as PreparedPluginSessionKind;
 }
 

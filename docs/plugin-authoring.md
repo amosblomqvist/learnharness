@@ -676,6 +676,28 @@ Every active session kind gets a door: a sidebar button after Teaching and Pract
 opens a draft at `/chat/new?kind=<pluginId>:<localId>`, titled "New <label> session", and
 its own segment in the sidebar's session filter. Session rows show the kind's icon.
 
+Many kinds of one plugin can share one sidebar group. Give each kind a
+`group: { id, label, row, action }`:
+
+- `id` and `label` name the group. Kinds of one plugin with the same `id` form one group.
+- `row` names the kind's row, for example a language. Kinds with the same `row` share it.
+- `action` names the button on that row, for example "Lesson" or "Practice". The button
+  shows a plus, or a dumbbell for a practice-shaped kind.
+- Kinds with the same `row` and `action` are variants. While there are two or more, the
+  button shows one small number per variant: its place in plugin order.
+
+The sidebar draws the group as one door that folds open. It starts open and the browser
+remembers if the learner closes it. The filter then has one segment for the group
+instead of one per kind. A group whose kinds all share one row is not drawn: its kinds
+keep their own doors and filter segments. A kind can also set a `badge` of at most
+4 characters, for example "ZH". The session list shows it in place of the kind's icon.
+
+```ts
+ctx.registerSessionKind({ id: "zh-lesson", label: "Chinese lesson", record: "graph", badge: "ZH",
+  group: { id: "languages", label: "Languages", row: "Chinese", action: "Lesson" },
+  prompts: { prober: "…", teacher: "…" } });
+```
+
 A practice-shaped kind's sessions get the practice surface: the problem dock, the Next
 pause between problems and the Practice tag. Its draft offers graph node picks only when
 the kind records into `"graph"`.

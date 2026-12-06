@@ -705,7 +705,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const sessionSummaries = (pkg: Package): PluginSessionKindSummary[] | undefined => {
 				const activation = liveActivation(pkg);
 				if (!activation?.sessionKinds.size) return undefined;
-				return [...activation.sessionKinds.values()].map(kind => ({ id: kind.id, label: kind.label, record: kind.record, shape: kind.shape, ...(kind.icon ? { icon: kind.icon } : {}) }));
+				return [...activation.sessionKinds.values()].map(kind => ({ id: kind.id, label: kind.label, record: kind.record, shape: kind.shape, ...(kind.icon ? { icon: kind.icon } : {}), ...(kind.group ? { group: { ...kind.group } } : {}), ...(kind.badge ? { badge: kind.badge } : {}) }));
 			};
 			const recordSummaries = (pkg: Package): PluginRecordKindSummary[] | undefined => {
 				const activation = liveActivation(pkg);

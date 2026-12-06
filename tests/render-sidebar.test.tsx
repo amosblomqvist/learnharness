@@ -14,8 +14,10 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SessionRow, timeAgo } from "../components/sidebar.tsx";
+import { FilterTabLabel, KindFilterTabs, SessionRow, timeAgo } from "../components/sidebar.tsx";
 import type { ChatListItem } from "../src/core/index.ts";
+import type { CatalogSessionKind } from "../components/session-kind-catalog.ts";
+import { SidebarKindGroup } from "../components/sidebar-kind-group.tsx";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
 	return {
@@ -175,5 +177,63 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 	it("a practice row with a posed problem says the problem is waiting", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
+	});
+});
+
+describe("kind badges and groups", () => {
+	const kind = (extra: Partial<CatalogSessionKind>): CatalogSessionKind => ({ id: "lh:zh-lesson", label: "Chinese lesson", record: "lh:repository", shape: "teaching", icon: "<svg data-kind-icon/>", pluginId: "lh", pluginName: "LH", ...extra });
+
+	it("a chat of a kind with a badge shows the badge in place of the icon, after the dumbbell for practice", () => {
+		const lesson = renderToStaticMarkup(<SessionRow chat={item({ kind: "lh:zh-lesson" as never })} kind={kind({ badge: "ZH" })} active={false} onOpen={() => {}} />);
+		assert.match(lesson, /data-testid="session-kind-badge"[^>]*>ZH</);
+		assert.doesNotMatch(lesson, /data-kind-icon|lucide-dumbbell/);
+		const practice = renderToStaticMarkup(<SessionRow chat={item({ kind: "lh:zh-practice" as never })} kind={kind({ id: "lh:zh-practice", label: "Chinese practice", shape: "practice", badge: "ZH" })} active={false} onOpen={() => {}} />);
+		assert.match(practice, /lucide-dumbbell[\s\S]*>ZH</);
+		const plain = renderToStaticMarkup(<SessionRow chat={item({ kind: "lh:zh-lesson" as never })} kind={kind({})} active={false} onOpen={() => {}} />);
+		assert.match(plain, /data-kind-icon/, "no badge: the icon as today");
+		assert.doesNotMatch(plain, /session-kind-badge/);
+	});
+
+	it("the group door folds its rows; each row has its actions, and variant numbers only on an action with several kinds", () => {
+		const zh = { label: "Chinese", actions: [
+			{ label: "Lesson", shape: "teaching" as const, kinds: [{ kind: kind({}), variant: "1" }, { kind: kind({ id: "lh:zh-lesson-b", label: "Chinese lesson (B)" }), variant: "2" }] },
+			{ label: "Practice", shape: "practice" as const, kinds: [{ kind: kind({ id: "lh:zh-practice", label: "Chinese practice", shape: "practice" }), variant: null }] },
+		] };
+		const es = { label: "Spanish", actions: [{ label: "Lesson", shape: "teaching" as const, kinds: [{ kind: kind({ id: "lh:es-lesson", label: "Spanish lesson" }), variant: null }] }] };
+		const group = { id: "group:lh:languages" as const, label: "Languages", rows: [zh, es] };
+		const open = renderToStaticMarkup(<SidebarKindGroup group={group} open onToggle={() => {}} onStart={() => {}} />);
+		assert.match(open, /aria-expanded="true"/);
+		assert.match(open, />Languages</);
+		assert.equal(open.match(/data-testid="kind-group-row"/g)?.length, 2);
+		assert.match(open, /data-testid="new-session-kind-lh:zh-lesson"[^>]*>1</);
+		assert.match(open, /data-testid="new-session-kind-lh:zh-lesson-b"[^>]*>2</);
+		assert.match(open, /data-testid="new-session-kind-lh:zh-practice"[^>]*>.*Practice/);
+		assert.match(open, /data-testid="new-session-kind-lh:es-lesson"/);
+		assert.equal(open.match(/>[12]<span class="sr-only"/g)?.length, 2, "numbers only on the Chinese lesson");
+		const closed = renderToStaticMarkup(<SidebarKindGroup group={group} open={false} onToggle={() => {}} onStart={() => {}} />);
+		assert.match(closed, /aria-expanded="false"/);
+		assert.doesNotMatch(closed, /kind-group-row/);
+	});
+});
+
+describe("filter tabs", () => {
+	it("each tab takes the width of its text and the row wraps, so no tab is cut off at sidebar width", () => {
+		const html = renderToStaticMarkup(<KindFilterTabs filters={["teach", "practice", "all"]} active="all" catalog={{ ready: true, sessionKinds: [], recordKinds: [], homeRecords: [] }} onPick={() => {}} />);
+		assert.match(html, /class="[^"]*\bflex-wrap\b[^"]*" data-testid="session-kind-filter"/);
+		const tabs = [...html.matchAll(/<button[^>]*data-testid="kind-filter-[^"]*"[^>]*class="([^"]*)"/g)].map(m => m[1]!.split(" "));
+		assert.equal(tabs.length, 3);
+		for (const classes of tabs) {
+			assert.ok(!classes.includes("flex-1"), "a tab does not share the row's width with the others");
+			assert.ok(classes.includes("shrink-0"), "a tab never shrinks below its text");
+		}
+	});
+});
+
+describe("filter tab label", () => {
+	it("shows the badge before a tab named by its group action, and the plain label otherwise", () => {
+		const short = renderToStaticMarkup(<FilterTabLabel label="Lesson" badge="ZH" />);
+		assert.match(short, /data-testid="kind-filter-badge"[^>]*>ZH</);
+		assert.match(short, />Lesson</);
+		assert.equal(renderToStaticMarkup(<FilterTabLabel label="Teaching" />), "Teaching");
 	});
 });
