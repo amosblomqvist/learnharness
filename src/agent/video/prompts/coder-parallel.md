@@ -23,20 +23,20 @@ What goes in `plan`: for each scene, in order, two to four lines: what its core 
 
 ## This run: one scene
 
-This video's scenes are written at the same time, each by its own coder. You write one scene: the class named under YOUR SCENE, and nothing else. The shared part, written before you, sits between the header and your class and holds the helpers and constants every scene uses; the plan says how the scenes fit together. When every scene is done they are joined into one file, then checked and reviewed together.
+This video's scenes are written at the same time, each by its own coder. You write one scene: the class named under YOUR SCENE, and nothing else. The shared part, written before you, sits between the header and your class and holds the helpers and constants every scene uses; the plan says how the scenes fit together. When every scene is done they are joined into one file and checked together.
 
 - `write_scene_file(code)` and `edit_scene_file(edits)` work on your class only. The header and the shared part are added above it: don't repeat them.
 - Keep everything inside your class: helpers as methods, constants as class attributes. Only imports may stand outside it, because the other scenes share the file's top level.
 - Use the shared part's builders, constants and formulas for everything they cover, and follow the plan, so your scene has the same colours, words, sizes and positions as the others. Don't redefine a shared name. If a shared helper fails or doesn't fit, build what you need inside your class instead.
-- `validate()` checks your scene alone. There is no `screenshots()` or `render_check()` in this run: the joined file gets them.
-- `submit()` once `validate()` reports 0 issues.
+- `validate()`, `screenshots()` and `render_check()` work on your scene alone. Your scene's screenshot reviews are the only ones it gets: the joined file is not reviewed again.
+- `submit()` once `validate()` reports 0 issues and you have read the latest review.
 
 # The joined file
 
 ## This run: the joined file
 
-This video's scenes were written at the same time, each by its own coder, from one shared part (the code between the header and the first scene) and one plan. They are now joined in script order into the scene file, shown below with the result of its first check. Each scene passed `validate()` on its own.
+This video's scenes were written at the same time, each by its own coder, from one shared part (the code between the header and the first scene) and one plan. They are now joined in script order into the scene file, shown below with the result of its first check. Each scene passed `validate()`, a render and its screenshot reviews on its own, so this run has no screenshot reviews: `validate()` must report 0 issues on the whole file.
 
-- Run the usual checks on the whole file and fix what they find with `edit_scene_file`; don't rewrite the file.
+- Fix what `validate()` finds on the whole file with `edit_scene_file`; don't rewrite the file.
 - Make the scenes consistent with each other: anything that recurs has the same colour, label words, size and position in every scene, as the plan says. Where scenes disagree, change the one that differs from the shared part and the plan.
 - Code outside the scene classes is shared by every scene: change it only to fix it for all of them.

@@ -234,11 +234,13 @@ export function refreshSceneHeader(paths: ProjectPaths, kind: VideoSettings["kin
 }
 
 // `own`: render in a separate Manim folder, because its shared LaTeX cache isn't safe for two at once.
-export async function renderScene(name: string, paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { quality?: "-ql" | "-qh"; own?: boolean } = {}): Promise<string> {
+/** `file` and `mediaDir` (both inside the intermediate folder) render another scene file, in its own Manim folder, for a check. */
+export async function renderScene(name: string, paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { quality?: "-ql" | "-qh"; own?: boolean; file?: string; mediaDir?: string } = {}): Promise<string> {
 	refreshSceneHeader(paths, settings.kind);
 	const ownDir = `media/scenes/${name}`;
+	const mediaDir = o.own ? ownDir : o.mediaDir;
 	// Shorts set their resolution and fps in the scene file (vertical()).
-	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", ...(o.own ? ["--media_dir", ownDir] : []), `src/${path.basename(paths.sceneFile)}`, name];
+	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", ...(mediaDir ? ["--media_dir", mediaDir] : []), o.file ? path.relative(paths.intermediate, o.file) : `src/${path.basename(paths.sceneFile)}`, name];
 	const r = await runSandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 2 * 60 * 60_000, signal: o.signal, onChild: o.onChild, ...ownSandbox() });
 	check(r, `Rendering ${name}`);
 	const out = renderedPath(name, paths, settings);
@@ -250,6 +252,9 @@ export async function renderScene(name: string, paths: ProjectPaths, settings: V
 	}
 	return out;
 }
+
+// The index goes before the picture, so a phone starts playing before the whole file has loaded.
+const FASTSTART = ["-movflags", "+faststart"];
 
 export async function joinVideo(sceneNames: string[], paths: ProjectPaths, settings: VideoSettings, o: StepOpts = {}): Promise<{ video: string; cover?: string }> {
 	const slug = slugOf(paths);
@@ -273,7 +278,7 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 			check(await runFfmpeg(["-y", "-i", s.picture, "-i", s.voice, ...(s.hold ? holdArgs(s.hold) : encode ? ENCODE : COPY), ...NARRATION_AUDIO, "-shortest", s.out], o), `Joining ${s.name}`);
 		});
 		const video = path.join(paths.final, `${slug}.mp4`);
-		check(await runFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("list.txt", scenes.map((s) => s.out)), "-c", "copy", video], o), "Joining the scenes");
+		check(await runFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("list.txt", scenes.map((s) => s.out)), "-c", "copy", ...FASTSTART, video], o), "Joining the scenes");
 		return { video };
 	}
 	const raw = path.join(paths.output, `${slug}_scenes.mp4`);
@@ -288,7 +293,7 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 		check(await runFfmpeg(["-y", "-i", raw, ...holdArgs(hold), "-an", picture], o), "Holding the last frame");
 	}
 	const video = path.join(paths.output, `${slug}_short_raw.mp4`);
-	check(await runFfmpeg(["-y", "-i", picture, "-i", narration, "-c:v", "copy", ...NARRATION_AUDIO, "-shortest", video], o), "Adding the narration");
+	check(await runFfmpeg(["-y", "-i", picture, "-i", narration, "-c:v", "copy", ...NARRATION_AUDIO, "-shortest", ...FASTSTART, video], o), "Adding the narration");
 	const cover = path.join(paths.final, `${slug}_cover.png`);
 	check(await runFfmpeg(["-y", "-ss", "1", "-i", video, "-frames:v", "1", cover], o), "The cover frame");
 	return { video, cover };
@@ -306,7 +311,7 @@ function captionProgram(kind: "full" | "short"): string[] {
 		...(kind === "short"
 			? [`generate_ass_words(cfg['durations'], cfg['ass'], font="${CAPTION_FONT}")`, "vf = f\"ass='{cfg['ass_name']}':fontsdir='{cfg['fonts']}'\""]
 			: [`style = SRT_STYLE.replace('FontName=Arial', 'FontName=${CAPTION_FONT}')`, "vf = f\"subtitles='{cfg['srt_name']}':fontsdir='{cfg['fonts']}':force_style='{style}'\""]),
-		"subprocess.run([ffmpeg_with_libass(), '-y', '-i', cfg['video'], '-vf', vf, '-c:a', 'copy', cfg['output']], cwd=cfg['dir'], check=True, capture_output=True)",
+		"subprocess.run([ffmpeg_with_libass(), '-y', '-i', cfg['video'], '-vf', vf, '-c:a', 'copy', '-movflags', '+faststart', cfg['output']], cwd=cfg['dir'], check=True, capture_output=True)",
 	];
 }
 
