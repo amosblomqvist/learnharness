@@ -27,6 +27,7 @@ import { isSubagentFailure, type VisualResult } from "./contracts/jobs.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import type { LhViewMessage, LhViewPart } from "./view.ts";
 import {
+	activeProblemOccurrenceOf,
 	activeProblemOf,
 	failedOutputCallIds,
 	newMessageId,
@@ -123,8 +124,9 @@ export const SIDE_SEGMENT_IMAGES_MAX = 2;
 
 /** Collect up to `max` most recent learner-visible images (`show_image` snapshots
  *  and `visual` subagent figures/annotations) from `segmentId`, respecting the
- *  active compaction cut and wake-gap boundary. Deduplicates keeping the latest
- *  chronological occurrence and returns refs in chronological order. */
+ *  active compaction cut, wake-gap boundary, and active Practice problem span
+ *  (from the owning problem's pose segment through `segmentEnd`). Deduplicates
+ *  keeping the latest chronological occurrence and returns refs in chronological order. */
 export function sideSegmentImageRefs(
 	messages: readonly LhMessage[],
 	segmentId: string,
@@ -139,9 +141,37 @@ export function sideSegmentImageRefs(
 		if (kept >= 0) start = kept;
 	}
 	const { byMessage, pluginResults } = scanSideSegments(messages);
-	const firstIdx = messages.findIndex((m) => m.id === segmentId);
+	let firstIdx = -1;
+	let segmentEnd = -1;
+	for (let idx = start; idx < messages.length; idx++) {
+		if (byMessage.get(messages[idx]!.id) === segmentId) {
+			if (firstIdx < 0) firstIdx = idx;
+			segmentEnd = idx;
+		}
+	}
+	if (firstIdx < 0) return [];
+
+	let problemSpanStart: number | null = null;
+	const owningProblem = activeProblemOccurrenceOf(messages.slice(0, firstIdx));
+	if (owningProblem) {
+		let poseIdx = -1;
+		for (let idx = firstIdx - 1; idx >= 0; idx--) {
+			if (messages[idx]!.id === owningProblem.messageId) {
+				poseIdx = idx;
+				break;
+			}
+		}
+		if (poseIdx >= 0) {
+			const poseSegmentId = byMessage.get(messages[poseIdx]!.id);
+			const rawPoseStart = poseSegmentId
+				? messages.findIndex((m) => byMessage.get(m.id) === poseSegmentId)
+				: poseIdx;
+			problemSpanStart = Math.max(start, rawPoseStart >= 0 ? rawPoseStart : poseIdx);
+		}
+	}
+
 	const wakeGapIndices = new Set<number>();
-	if (firstIdx >= start) {
+	if (problemSpanStart === null && messages[firstIdx]!.id === segmentId) {
 		for (let idx = firstIdx - 1; idx >= start; idx--) {
 			const m = messages[idx]!;
 			if (byMessage.get(m.id) !== null || isSegmentBoundaryReset(messages, idx, pluginResults)) break;
@@ -153,17 +183,18 @@ export function sideSegmentImageRefs(
 		deduped.delete(key);
 		deduped.set(key, ref);
 	};
-	for (let idx = start; idx < messages.length; idx++) {
+	const loopStart = problemSpanStart ?? start;
+	for (let idx = loopStart; idx <= segmentEnd; idx++) {
 		const m = messages[idx]!;
-		const inSegment = byMessage.get(m.id) === segmentId;
-		if (inSegment && m.role === "toolResult" && !m.isError && m.toolName === SHOW_IMAGE_TOOL) {
+		const inSpan = problemSpanStart !== null || byMessage.get(m.id) === segmentId;
+		if (inSpan && m.role === "toolResult" && !m.isError && m.toolName === SHOW_IMAGE_TOOL) {
 			if (m.details && typeof m.details === "object") {
 				const rawSnapshotId = (m.details as { snapshotId?: unknown }).snapshotId;
 				if (typeof rawSnapshotId === "string" && rawSnapshotId.trim()) {
 					pushRef(`snapshot:${rawSnapshotId}`, { kind: "snapshot", snapshotId: rawSnapshotId });
 				}
 			}
-		} else if ((inSegment || wakeGapIndices.has(idx)) && m.role === "custom" && m.customType === "subagent-steer") {
+		} else if ((inSpan || wakeGapIndices.has(idx)) && m.role === "custom" && m.customType === "subagent-steer") {
 			const details = m.details as { kind?: unknown; aborted?: unknown; failure?: unknown; result?: unknown } | null | undefined;
 			if (
 				details && typeof details === "object"
