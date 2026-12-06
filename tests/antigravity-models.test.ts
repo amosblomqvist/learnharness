@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -12,6 +12,10 @@ import { getSupportedThinkingLevels, normalizeContext, type Api, type Model } fr
 const root = mkdtempSync(path.join(tmpdir(), "lh-agy-models-"));
 process.env.LH_AUTH_FILE = path.join(root, "auth.json");
 after(() => rmSync(root, { recursive: true, force: true }));
+// Signed in: the token file exists on the profile (its content is never read).
+const PROFILE = path.join(root, "antigravity-profile");
+mkdirSync(path.join(PROFILE, "antigravity-acp"), { recursive: true });
+writeFileSync(path.join(PROFILE, "antigravity-acp", "antigravity-oauth-token"), "x");
 
 const { antigravityModels, discoverAntigravityModels } = await import("../src/agent/antigravity/session-models.ts");
 const { createAcpFrontendAgent } = await import("../src/agent/antigravity/acp-agent.ts");
@@ -87,7 +91,31 @@ test("a one-shot call chooses the model and thinking level the same way", { time
 	assert.deepEqual(agy.requests().filter((r) => r.method === "session/set_config_option").map((r) => [r.params!.configId, r.params!.value]), [["model", "gemini-4-argon"], ["thought_level", "xhigh"]]);
 });
 
+test("models agy announces during a turn join the list", { timeout: 20_000 }, async () => {
+	const agy = fakeAgy();
+	const run: typeof agy.run = (args, options) => agy.run(args, { ...options, env: { ...options.env, FAKE_AGY_NEW_MODEL: "gemini-5-preview" } });
+	await turn(model("gemini-4-carbon"), "medium", run);
+	assert.ok(ids().includes("gemini-5-preview"));
+});
+
+test("one model that cannot be selected does not cost the rest of the list", { timeout: 20_000 }, async () => {
+	const agy = fakeAgy();
+	const found = await discoverAntigravityModels({ baseEnv: { ...process.env, FAKE_AGY_REFUSE: "gemini-4-argon" }, run: agy.run });
+	assert.deepEqual(found.map((m) => m.id), ["gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash"]);
+	assert.deepEqual(levels("gemini-4-argon"), ["off"]);
+	assert.deepEqual(levels("gemini-4-carbon"), ["low", "medium", "high"]);
+});
+
 test("signing out goes back to the built-in list", async () => {
 	await createAntigravitySignIn({ baseEnv: () => ({}), findBinary: () => null }).signOut();
 	assert.ok(ids().includes("gemini-4-neon"));
+});
+
+test("a session that reports models after sign-out neither brings the list back nor recreates the profile", { timeout: 20_000 }, async () => {
+	// A turn that was still running when the learner signed out.
+	const agy = fakeAgy();
+	await turn(model("gemini-4-carbon"), "medium", agy.run);
+	assert.ok(agy.requests().some((r) => r.method === "session/new"));
+	assert.ok(ids().includes("gemini-4-neon"));
+	assert.equal(existsSync(PROFILE), false);
 });

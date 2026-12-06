@@ -14,7 +14,7 @@ import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpSessionU
 import { ACP_SETUP_TIMEOUT_MS, AntigravityError } from "./constants.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { antigravityLaunch, spawnSignedInAgy } from "./profile.ts";
-import { applyAcpModel, sessionModelState, type AcpModelState, type AcpSessionSetup } from "./session-models.ts";
+import { applyAcpModel, sessionModelState, sessionOptionsUpdated, type AcpModelState, type AcpSessionSetup } from "./session-models.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 
 export type RunAcpBinaryOptions = { cwd: string; env: NodeJS.ProcessEnv };
@@ -457,6 +457,12 @@ export function createAcpFrontendAgent(
 									if (liveSession) liveSession.latestContextWindow = size;
 									if (currentAssistant) currentAssistant.cliContextWindow = size;
 								}
+								return;
+							}
+
+							if (update.sessionUpdate === "config_option_update") {
+								const next = sessionOptionsUpdated(update);
+								if (next && liveSession) liveSession.modelState = next;
 								return;
 							}
 

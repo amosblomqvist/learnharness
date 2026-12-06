@@ -22,7 +22,7 @@ import type { Api, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { AcpClient } from "./acp-client.ts";
 import { ACP_SETUP_TIMEOUT_MS, AntigravityError } from "./constants.ts";
-import { antigravityLaunch, antigravityProfileDirectory, spawnSignedInAgy } from "./profile.ts";
+import { antigravityLaunch, antigravityProfileDirectory, antigravitySignedIn, spawnSignedInAgy } from "./profile.ts";
 import { ANTIGRAVITY_MODELS, ANTIGRAVITY_MODEL_FIELDS, toAcpModelId } from "./provider.ts";
 
 export type AcpSelectValue = { value: string; name?: string };
@@ -90,15 +90,16 @@ function modelsFromConfig(options: AcpConfigOption[] | null | undefined, previou
 
 // ---- The cache on the profile ------------------------------------------------
 
-type Cached = { models: DiscoveredModel[]; pi: readonly Model<Api>[] } | null;
+type CachedModels = { models: DiscoveredModel[]; pi: readonly Model<Api>[] } | null;
 const CACHE_KEY = Symbol.for("lh.antigravity.discovered-models");
 
-function memo(): Map<string, Cached> {
-	const holder = globalThis as typeof globalThis & { [CACHE_KEY]?: Map<string, Cached> };
+/** In memory per profile directory, so pi's hot-path lookups never touch the disk. */
+function cachedModelsByProfile(): Map<string, CachedModels> {
+	const holder = globalThis as typeof globalThis & { [CACHE_KEY]?: Map<string, CachedModels> };
 	return holder[CACHE_KEY] ??= new Map();
 }
 
-function parseCache(text: string): DiscoveredModel[] | null {
+function parseCacheFile(text: string): DiscoveredModel[] | null {
 	const value = JSON.parse(text) as { version?: unknown; models?: unknown };
 	if (value?.version !== 1 || !Array.isArray(value.models)) return null;
 	const models = value.models.filter((model): model is DiscoveredModel =>
@@ -107,46 +108,47 @@ function parseCache(text: string): DiscoveredModel[] | null {
 	return models.length > 0 ? models : null;
 }
 
-function load(directory: string): Cached {
-	const cache = memo();
+function readCachedModels(directory: string): CachedModels {
+	const cache = cachedModelsByProfile();
 	if (cache.has(directory)) return cache.get(directory)!;
 	let models: DiscoveredModel[] | null = null;
-	try { models = parseCache(fs.readFileSync(path.join(directory, CACHE_FILE), "utf8")); } catch { /* none yet, or unreadable */ }
+	try { models = parseCacheFile(fs.readFileSync(path.join(directory, CACHE_FILE), "utf8")); } catch { /* none yet, or unreadable */ }
 	const entry = models ? { models, pi: models.map(toPiModel) } : null;
 	cache.set(directory, entry);
 	return entry;
 }
 
-function save(directory: string, models: DiscoveredModel[]): void {
+/** Only onto a signed-in profile: a report that arrives after sign-out must not bring the list or the profile back. */
+function writeCachedModels(directory: string, models: DiscoveredModel[]): void {
+	if (!antigravitySignedIn(directory)) return;
 	const file = path.join(directory, CACHE_FILE);
 	const temporary = `${file}.${process.pid}.tmp`;
-	fs.mkdirSync(directory, { recursive: true });
 	fs.writeFileSync(temporary, `${JSON.stringify({ version: 1, models }, null, 1)}\n`);
 	fs.renameSync(temporary, file);
-	memo().set(directory, { models, pi: models.map(toPiModel) });
+	cachedModelsByProfile().set(directory, { models, pi: models.map(toPiModel) });
 }
 
 /** The models to offer: this account's, once agy has reported them, else the built-in list. Hot path: no I/O after the first read. */
 export function antigravityModels(directory: string = antigravityProfileDirectory()): readonly Model<Api>[] {
-	return load(directory)?.pi ?? ANTIGRAVITY_MODELS;
+	return readCachedModels(directory)?.pi ?? ANTIGRAVITY_MODELS;
 }
 
 /** How many of this account's models are known; 0 means the built-in list is in use. */
 export function discoveredModelCount(directory: string = antigravityProfileDirectory()): number {
-	return load(directory)?.models.length ?? 0;
+	return readCachedModels(directory)?.models.length ?? 0;
 }
 
 /** After sign-out: the profile, and the list on it, are gone. */
 export function forgetDiscoveredModels(directory: string = antigravityProfileDirectory()): void {
-	memo().delete(directory);
+	cachedModelsByProfile().delete(directory);
 }
 
 /** Keep the cached list in step with what a live session reports. Never fails the turn. */
 export function recordSessionModels(options: AcpConfigOption[] | null | undefined, directory: string = antigravityProfileDirectory()): void {
 	try {
-		const previous = load(directory)?.models ?? null;
+		const previous = readCachedModels(directory)?.models ?? null;
 		const next = modelsFromConfig(options, previous);
-		if (next && JSON.stringify(next) !== JSON.stringify(previous)) save(directory, next);
+		if (next && JSON.stringify(next) !== JSON.stringify(previous)) writeCachedModels(directory, next);
 	} catch { /* the next session tries again */ }
 }
 
@@ -185,11 +187,11 @@ export function sessionModelState(setup: AcpSessionSetup): AcpModelState {
 	return modelOption(setup.configOptions) ? { configOptions: setup.configOptions! } : { legacyModelId: setup.models?.currentModelId };
 }
 
-async function setOption(client: AcpClient, sessionId: string, options: AcpConfigOption[], configId: string, value: string): Promise<AcpConfigOption[]> {
+/** Returns agy's options after the change, or undefined when agy answered without them. */
+async function setOption(client: AcpClient, sessionId: string, configId: string, value: string): Promise<AcpConfigOption[] | undefined> {
 	const result = await client.request<{ configOptions?: AcpConfigOption[] | null } | null>(
 		"session/set_config_option", { sessionId, configId, value }, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
-	if (Array.isArray(result?.configOptions)) return result.configOptions;
-	return options.map((option) => option.id === configId ? { ...option, currentValue: value } : option);
+	return Array.isArray(result?.configOptions) ? result.configOptions : undefined;
 }
 
 /** Put the session on this model and thinking level (`level` undefined = off). Returns what is now in force. */
@@ -203,14 +205,30 @@ export async function applyAcpModel(client: AcpClient, sessionId: string, state:
 		}
 		return { legacyModelId: modelId };
 	}
-	if (choice.currentValue !== model.id) options = await setOption(client, sessionId, options, choice.id, model.id);
+	// Whether `options` is agy's own report, fit to keep in the cache.
+	let reported = true;
+	if (choice.currentValue !== model.id) {
+		const after = await setOption(client, sessionId, choice.id, model.id);
+		// Without a report the old model's thinking option no longer applies: drop it rather than borrow it.
+		const stale = thoughtOption(options);
+		options = after ?? options.filter((option) => option !== stale).map((option) => option.id === choice.id ? { ...option, currentValue: model.id } : option);
+		reported = after !== undefined;
+	}
 	const thought = thoughtOption(options);
 	const wanted = model.thinkingLevelMap?.[level ?? "off"];
 	if (thought && typeof wanted === "string" && thought.currentValue !== wanted && selectValues(thought).some((value) => value.value === wanted)) {
-		options = await setOption(client, sessionId, options, thought.id, wanted);
+		options = await setOption(client, sessionId, thought.id, wanted) ?? options.map((option) => option.id === thought.id ? { ...option, currentValue: wanted } : option);
 	}
-	recordSessionModels(options);
+	if (reported) recordSessionModels(options);
 	return { configOptions: options };
+}
+
+/** agy may report changed options on its own (config_option_update); keep the session's copy and the cache current. */
+export function sessionOptionsUpdated(update: Record<string, unknown>): AcpModelState | undefined {
+	if (!Array.isArray(update.configOptions)) return undefined;
+	const options = update.configOptions as AcpConfigOption[];
+	recordSessionModels(options);
+	return modelOption(options) ? { configOptions: options } : undefined;
 }
 
 // ---- Reading the whole list after sign-in ---------------------------------------
@@ -244,19 +262,21 @@ export async function discoverAntigravityModels(input: {
 			const original = choice.currentValue;
 			for (const model of models) {
 				if (model.id === original) continue;
-				const result = await client.request<{ configOptions?: AcpConfigOption[] | null } | null>(
-					"session/set_config_option", { sessionId: setup.sessionId, configId: choice.id, value: model.id }, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
-				// Without a fresh report the levels stay unknown rather than borrowed from another model.
-				if (Array.isArray(result?.configOptions)) model.thinking = selectValues(thoughtOption(result.configOptions));
+				if (client.isClosed) break;
+				try {
+					// Without a fresh report the levels stay unknown rather than borrowed from another model.
+					const after = await setOption(client, setup.sessionId, choice.id, model.id);
+					if (after) model.thinking = selectValues(thoughtOption(after));
+				} catch { /* Like T3 Code: a model that cannot be selected keeps unknown levels; the list stays. */ }
 			}
-			if (original && models.length > 1) await setOption(client, setup.sessionId, setup.configOptions!, choice.id, original).catch(() => undefined);
+			if (original && models.length > 1 && !client.isClosed) await setOption(client, setup.sessionId, choice.id, original).catch(() => undefined);
 		} else {
 			models = (setup.models?.availableModels ?? [])
 				.filter((model) => typeof model?.modelId === "string" && model.modelId !== "")
 				.map((model) => ({ id: model.modelId!, name: model.name?.trim() || model.modelId!, thinking: null }));
 		}
 		if (models.length === 0) throw new Error("Antigravity reported no models.");
-		save(directory, models);
+		writeCachedModels(directory, models);
 		return models;
 	} finally {
 		client?.close();

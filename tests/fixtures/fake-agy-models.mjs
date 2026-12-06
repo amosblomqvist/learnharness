@@ -34,7 +34,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 	} else if (message.method === "session/set_config_option") {
 		const { configId, value } = message.params;
 		if (configId === "model") {
-			if (!MODELS.some((m) => m.value === value)) { send({ jsonrpc: "2.0", id: message.id, error: { code: -32602, message: `Unknown model ${value}` } }); return; }
+			if (!MODELS.some((m) => m.value === value) || process.env.FAKE_AGY_REFUSE === value) { send({ jsonrpc: "2.0", id: message.id, error: { code: -32602, message: `Model ${value} is not available` } }); return; }
 			current = value;
 			thought = MODELS.find((m) => m.value === value).thinking?.[0]?.value ?? thought;
 		} else if (configId === "thought_level") {
@@ -45,6 +45,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 		send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } });
 	} else if (message.method === "session/prompt") {
 		const sessionId = message.params.sessionId;
+		if (process.env.FAKE_AGY_NEW_MODEL) {
+			MODELS.push({ value: process.env.FAKE_AGY_NEW_MODEL, name: "New model", thinking: null });
+			send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "config_option_update", configOptions: configOptions() } } });
+		}
 		send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `model=${current};thinking=${thought}` } } } });
 		send({ jsonrpc: "2.0", id: message.id, result: { stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 1 } } });
 	} else if (message.id !== undefined && message.method) {
