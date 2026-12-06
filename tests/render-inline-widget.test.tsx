@@ -262,13 +262,17 @@ describe("widget card", () => {
 		const iframe = doc(html).querySelector('[data-testid="widget-iframe"]');
 		assert.ok(iframe);
 		assert.equal(iframe.getAttribute("sandbox"), "allow-scripts");
-		assert.equal(iframe.getAttribute("scrolling"), null, "content taller than the clamp scrolls inside");
+		assert.equal(iframe.getAttribute("scrolling"), "no", "inline iframe grows with its content; no inner scrollbar");
 		const srcDoc = iframe.getAttribute("srcDoc") ?? ""; // react-dom/server keeps the prop's casing
 		assert.ok(srcDoc.includes("<head><style>:root{--bg:#141414;"), "tokens right after <head>");
 		assert.ok(srcDoc.includes("--accent:#8d8d8d"));
 		assert.ok(srcDoc.includes("color-scheme:dark"));
 		assert.ok(srcDoc.includes(`${FRAME_BRIDGE_SCRIPT}</body>`), "bridge before </body>");
 		assert.match(html, /data-testid="widget-fullscreen"/);
+		const wrapper = doc(html).querySelector('[data-testid="widget"]');
+		assert.ok(wrapper);
+		assert.doesNotMatch(wrapper.className, /\b(border|bg-card|rounded-xl|p-4)\b/, "ready widget has no card chrome");
+		assert.ok(!wrapper.textContent?.includes("Binary search"), "spec title is not rendered inline");
 		assert.doesNotMatch(html, /invert/i, "no invert toggle (D5)");
 	});
 
@@ -316,11 +320,11 @@ describe("frame document + height", () => {
 		assert.equal(buildFrameSrcDoc("<html><body>b</body></html>", "S"), `<html><style>S</style><body>b${FRAME_BRIDGE_SCRIPT}</body></html>`);
 	});
 
-	it("widget heights clamp to 180–900", () => {
+	it("widget heights clamp to 180–4000", () => {
 		assert.equal(clampHeight(40, WIDGET_HEIGHT_BOUNDS), 180);
 		assert.equal(clampHeight(512.4, WIDGET_HEIGHT_BOUNDS), 512);
-		assert.equal(clampHeight(5000, WIDGET_HEIGHT_BOUNDS), 900);
-		assert.equal(reduceFrameBridgeState(INITIAL_FRAME_BRIDGE_STATE, { type: "demo-resize", height: 2000 }, WIDGET_HEIGHT_BOUNDS).height, 900);
+		assert.equal(clampHeight(5000, WIDGET_HEIGHT_BOUNDS), 4000);
+		assert.equal(reduceFrameBridgeState(INITIAL_FRAME_BRIDGE_STATE, { type: "demo-resize", height: 5000 }, WIDGET_HEIGHT_BOUNDS).height, 4000);
 	});
 });
 

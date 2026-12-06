@@ -7,7 +7,7 @@ A widget is a fenced block in your message prose with the info string exactly `w
 - `title` (required): short.
 - `description` (required): what to show, what the learner can do, what animates. Functional and precise, with the actual data and values. The builder sees only this block, never the session.
 - `type`: `graph_stepper`, `diagram`, `chart`, `simulation` or `other`.
-- `steps`: `[{ "title", "explanation", "state" }]` — each `state` a full snapshot with concrete data, never a diff.
+- `steps`: `[{ "title", "state" }]` — `title` is a few words at most; each `state` a full snapshot with concrete data to draw or highlight, never a diff. No prose in the spec: all explanation goes in your reply around the block, which may refer to steps by number ("at step 3 …").
 - `controls`: strings such as `prev`, `next`, `play_pause`, `reset`, `slider`.
 - `interactions`: strings such as `hover_tooltip`, `click_node`, `drag`.
 

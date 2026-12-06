@@ -24,7 +24,7 @@ const widgetSpecSchema = z.object({
 	title: z.string().trim().min(1),
 	description: z.string().trim().min(1),
 	type: z.enum(["graph_stepper", "diagram", "chart", "simulation", "other"]).optional(),
-	steps: z.array(z.object({ title: z.string(), explanation: z.string().optional(), state: z.unknown().optional() })).optional(),
+	steps: z.array(z.object({ title: z.string(), state: z.unknown().optional() })).optional(),
 	controls: z.array(z.string()).optional(),
 	interactions: z.array(z.string()).optional(),
 });

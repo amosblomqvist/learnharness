@@ -29,7 +29,7 @@ import {
 } from "@/components/artifacts/frame-bridge";
 import { MAX_WIDGET_ERROR_LENGTH, MAX_WIDGET_RETRIES, parseWidgetSegments, parseWidgetSpec, widgetFenceIndex, widgetId, type WidgetFence, type WidgetId, type WidgetRecord, type WidgetSource } from "@/src/core";
 
-export const WIDGET_HEIGHT_BOUNDS: HeightBounds = { min: 180, max: 900 };
+export const WIDGET_HEIGHT_BOUNDS: HeightBounds = { min: 180, max: 4000 };
 
 /** The chat page's widget records, seeded from the chat record and kept
  *  current by each widget (a remount reads the latest one, no refetch). */
@@ -311,13 +311,10 @@ export function WidgetCard({ state, themeCss, actionError, onRetry, onRepair }: 
 	}
 
 	return (
-		<div className="my-4 min-w-0" data-testid="widget">
-			<div className="flex items-center justify-between gap-2">
-				<span className="truncate text-xs font-medium text-muted-foreground">{state.title}</span>
-				<button type="button" aria-label="Open visualization full-screen" title="Full screen" data-testid="widget-fullscreen" className={iconButton} onClick={(e) => { blurAfterPointerClick(e); setFullScreen(true); }}>
-					<MaximizeIcon className="size-3.5" />
-				</button>
-			</div>
+		<div className="group/widget relative my-4 min-w-0" data-testid="widget">
+			<button type="button" aria-label="Open visualization full-screen" title="Full screen" data-testid="widget-fullscreen" className={`${iconButton} absolute top-0 right-0 z-10 opacity-0 transition-opacity group-hover/widget:opacity-100 focus-visible:opacity-100`} onClick={(e) => { blurAfterPointerClick(e); setFullScreen(true); }}>
+				<MaximizeIcon className="size-3.5" />
+			</button>
 			{actionNotice}
 			{runtimeError && (
 				<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-error" data-testid="widget-runtime-error">
@@ -380,7 +377,8 @@ function WidgetFrame({ title, srcDoc, fill = false, onError }: {
 			// but cannot reach the app's storage, cookies or DOM.
 			sandbox="allow-scripts"
 			srcDoc={srcDoc}
-			className={fill ? "min-h-0 w-full flex-1 bg-transparent" : "mt-2 block w-full bg-transparent"}
+			className={fill ? "min-h-0 w-full flex-1 bg-transparent" : "block w-full bg-transparent"}
+			scrolling={fill ? undefined : "no"}
 			style={fill ? undefined : { height: bridge.height ?? clampHeight(360, WIDGET_HEIGHT_BOUNDS) }}
 			data-testid="widget-iframe"
 		/>
