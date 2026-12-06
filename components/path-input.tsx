@@ -7,7 +7,7 @@ import { CitationChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
 import {
-	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
+	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, insertLineBreak, locateToken,
 	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readPathInput, readPathSelection, renderPathInput,
 	replacePathSelection, restorePathSelection,
 	type ChipHost, type PathEditSnapshot, type TextSelection,
@@ -165,7 +165,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				travel(event.inputType === "historyUndo" ? "undo" : "redo");
 			} else if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
 				event.preventDefault();
-				if (!callbacks.current.singleLine) replace("\n");
+				if (!callbacks.current.singleLine) { remember(); change(insertLineBreak(current, saved)); }
 			} else if (event.inputType.startsWith("format") || event.inputType === "insertHTML") {
 				event.preventDefault();
 			} else if (event.inputType === "deleteByCut") {
