@@ -40,12 +40,7 @@ function readDraft(key: string): string | Promise<string> {
 	const cached = cache.get(key);
 	if (cached !== undefined) return cached;
 	const desktop = window.lh?.drafts;
-	if (desktop) {
-		return desktop.read(key).then(value => {
-			if (!cache.has(key)) cache.set(key, value);
-			return cache.get(key)!;
-		});
-	}
+	if (desktop) return desktop.read(key);
 	let value = "";
 	try { value = window.localStorage.getItem(STORAGE_PREFIX + key) ?? ""; } catch { /* storage unavailable */ }
 	cache.set(key, value);
@@ -63,7 +58,9 @@ export function useSavedDraft(key: string | undefined, restore: (value: string) 
 		if (typeof value === "string") {
 			if (value) restoreRef.current(value);
 		} else void value.then(draft => {
-			if (mounted && draft) restoreRef.current(draft);
+			if (!mounted || cache.has(key)) return;
+			cache.set(key, draft);
+			if (draft) restoreRef.current(draft);
 		}).catch(() => {});
 		return () => { mounted = false; };
 	}, [key]);
