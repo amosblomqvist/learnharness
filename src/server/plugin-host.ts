@@ -710,7 +710,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const recordSummaries = (pkg: Package): PluginRecordKindSummary[] | undefined => {
 				const activation = liveActivation(pkg);
 				if (!activation?.recordKinds.size) return undefined;
-				return [...activation.recordKinds.values()].map(kind => ({ id: kind.id, label: kind.label, chunkTokens: kind.chunkTokens, purge: kind.purge !== undefined }));
+				return [...activation.recordKinds.values()].map(kind => ({ id: kind.id, label: kind.label, chunkTokens: kind.chunkTokens, purge: kind.purge !== undefined, ...(kind.composer ? {} : { composer: false as const }) }));
 			};
 			return [...packages.values()].map(pkg => {
 				const { info } = pkg, sessionKinds = sessionSummaries(pkg), recordKinds = recordSummaries(pkg);

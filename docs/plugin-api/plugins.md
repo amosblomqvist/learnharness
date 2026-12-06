@@ -2277,6 +2277,7 @@ export interface PluginRecordKindDefinition {
     id: string;
     label: string;
     chunkTokens?: number;
+    composer?: boolean;
     extract(batch: PluginRecordBatch): void | Promise<void>;
     purge?(chatId: string, signal: AbortSignal): void | Promise<void>;
 }
@@ -2289,6 +2290,7 @@ export interface PluginRecordKindDefinition {
 - [id](#pluginrecordkinddefinition-id)
 - [label](#pluginrecordkinddefinition-label)
 - [chunkTokens](#pluginrecordkinddefinition-chunktokens)
+- [composer](#pluginrecordkinddefinition-composer)
 - [extract](#pluginrecordkinddefinition-extract)
 - [purge](#pluginrecordkinddefinition-purge)
 
@@ -2312,6 +2314,14 @@ Uncovered raw-transcript tokens that start extraction; default 4096, minimum 500
 
 ```ts
 chunkTokens?: number;
+```
+
+### PluginRecordKindDefinition composer
+
+False hides home's new-session composer on this record's page. Default true.
+
+```ts
+composer?: boolean;
 ```
 
 ### PluginRecordKindDefinition extract
@@ -2361,6 +2371,7 @@ Host-derived summary of a registered record kind.
 export interface PluginRecordKindSummary extends PluginKindSummary {
     chunkTokens: number;
     purge: boolean;
+    composer?: false;
 }
 ```
 
@@ -2370,6 +2381,7 @@ export interface PluginRecordKindSummary extends PluginKindSummary {
 
 - [chunkTokens](#pluginrecordkindsummary-chunktokens)
 - [purge](#pluginrecordkindsummary-purge)
+- [composer](#pluginrecordkindsummary-composer)
 
 ### PluginRecordKindSummary chunkTokens
 
@@ -2383,6 +2395,14 @@ Whether the record can remove one session's traces (offered on deletion).
 
 ```ts
 purge: boolean;
+```
+
+### PluginRecordKindSummary composer
+
+False when home draws no new-session composer on this record's page. Absent means it is drawn.
+
+```ts
+composer?: false;
 ```
 
 ## PluginRecords

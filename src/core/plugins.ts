@@ -76,6 +76,8 @@ export interface PluginRecordKindSummary extends PluginKindSummary {
 	chunkTokens: number;
 	/** Whether the record can remove one session's traces (offered on deletion). */
 	purge: boolean;
+	/** False when home draws no new-session composer on this record's page. Absent means it is drawn. */
+	composer?: false;
 }
 export interface PluginNotification {
 	pluginId: string;
@@ -259,6 +261,8 @@ export interface PluginRecordKindDefinition {
 	label: string;
 	/** Uncovered raw-transcript tokens that start extraction; default 4096, minimum 500. */
 	chunkTokens?: number;
+	/** False hides home's new-session composer on this record's page. Default true. */
+	composer?: boolean;
 	/** Fold one batch into the record. Resolving marks the batch covered; rejecting
 	 * leaves it uncovered for a later retry. Delivery is at-least-once: make writes
 	 * idempotent by batchId. The host runs extraction batches and purge hooks

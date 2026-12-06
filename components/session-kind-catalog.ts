@@ -23,10 +23,11 @@ export interface CatalogRecordKind extends PluginRecordKindSummary {
 	pluginId: string;
 	pluginName: string;
 }
-/** A record home can show: the graph (native body) or a plugin record view. */
+/** A record home can show: the graph (native body) or a plugin record view.
+ *  `composer: false`: the record asked for no new-session composer on its page. */
 export type HomeRecord =
 	| { id: typeof GRAPH_RECORD_ID; label: string }
-	| { id: string; label: string; pluginId: string; mount: PluginMount };
+	| { id: string; label: string; pluginId: string; mount: PluginMount; composer?: false };
 /** One entry of home's mode switch / the draft's kind. */
 export interface HomeKind {
 	id: ChatKind;
@@ -58,7 +59,7 @@ export function kindCatalog(snapshot: Pick<PluginSnapshot, "plugins" | "recordVi
 	const homeRecords: HomeRecord[] = [{ id: GRAPH_RECORD_ID, label: GRAPH_RECORD_LABEL }];
 	for (const view of snapshot.recordViews ?? []) {
 		const record = recordKinds.find((kind) => kind.id === view.recordKindId && kind.pluginId === view.pluginId);
-		if (record) homeRecords.push({ id: record.id, label: record.label, pluginId: record.pluginId, mount: view.mount });
+		if (record) homeRecords.push({ id: record.id, label: record.label, pluginId: record.pluginId, mount: view.mount, ...(record.composer === false ? { composer: false as const } : {}) });
 	}
 	return { ready: snapshot.loading !== true, sessionKinds, recordKinds, homeRecords };
 }
@@ -72,6 +73,12 @@ export function kindsForRecord(catalog: KindCatalog, recordId: string): HomeKind
 	return recordId === GRAPH_RECORD_ID
 		? [{ id: "teach", label: "Teach", shape: "teaching" }, { id: "practice", label: "Practice", shape: "practice" }, ...plugin]
 		: plugin;
+}
+
+/** Whether home draws the new-session composer on this record's page: when
+ *  a kind writes into it, unless the record registered `composer: false`. */
+export function showsComposer(record: HomeRecord, kinds: readonly HomeKind[]): boolean {
+	return kinds.length > 0 && !("composer" in record && record.composer === false);
 }
 
 export function sessionKindOf(catalog: KindCatalog, kind: ChatKind | undefined): CatalogSessionKind | undefined {

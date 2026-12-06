@@ -35,7 +35,7 @@ const { PUT: putSettingsSection } = await import("../app/api/settings/[section]/
 const { POST: extractRoute } = await import("../app/api/graph/coverage/extract/route.ts");
 const { DELETE: deleteChatRoute } = await import("../app/api/chats/[id]/route.ts");
 const { PluginFrontendManager } = await import("../components/plugin-manager.ts");
-const { kindCatalog, kindsForRecord, recordOfKind, sessionFilters, matchesSessionFilter, graphPicksFor, sessionKindOf } = await import("../components/session-kind-catalog.ts");
+const { kindCatalog, kindsForRecord, recordOfKind, sessionFilters, matchesSessionFilter, graphPicksFor, sessionKindOf, showsComposer } = await import("../components/session-kind-catalog.ts");
 
 const host = await getPluginHost();
 await host.setEnabled(PLUGIN, true);
@@ -75,6 +75,19 @@ describe("C1 — summaries carry what the chrome needs; record views are owner-s
 		assert.deepEqual(info.recordKinds, [{ id: NOTEBOOK, label: "Fixture notebook", chunkTokens: 500, purge: true }]);
 	});
 
+	it("accepts an optional boolean composer, on by default, and lists composer: false only when it is off", async () => {
+		assert.throws(() => preparePluginRecordKind(PLUGIN, { id: "ok", label: "x", extract() {}, composer: "no" as never }), /composer/);
+		assert.equal(preparePluginRecordKind(PLUGIN, { id: "ok", label: "x", extract() {} }).composer, true, "absent is on");
+		assert.equal(preparePluginRecordKind(PLUGIN, { id: "ok", label: "x", extract() {}, composer: true }).composer, true);
+		assert.equal(preparePluginRecordKind(PLUGIN, { id: "ok", label: "x", extract() {}, composer: false }).composer, false);
+		const off = (await context()).registerRecordKind({ id: "quiet", label: "Quiet record", chunkTokens: 500, extract() {}, composer: false });
+		try {
+			const listed = host.list().find((plugin) => plugin.id === PLUGIN)!.recordKinds!;
+			assert.deepEqual(listed.find((kind) => kind.id === `${PLUGIN}:quiet`), { id: `${PLUGIN}:quiet`, label: "Quiet record", chunkTokens: 500, purge: false, composer: false });
+			assert.equal("composer" in listed.find((kind) => kind.id === NOTEBOOK)!, false, "a record with the default lists no composer field");
+		} finally { off(); }
+	});
+
 	it("registerRecordView namespaces under the registering plugin, rejects bad or duplicate ids, and expires with activation", async () => {
 		const info = (id: string): PluginInfo => ({ id, origin: "community", enabled: true, status: "active", revision: "1", manifest: { apiVersion: 1, id, name: id, version: "1.0.0", minAppVersion: "0.4.1", main: "index.js" } });
 		const contexts: PluginFrontendContext[] = [];
@@ -104,6 +117,20 @@ describe("C2/C3 — the client catalog", () => {
 		recordViews: [{ pluginId: "lang", recordKindId: "lang:vocab", mount() {} }, { pluginId: "ghost", recordKindId: "ghost:r", mount() {} }],
 	};
 	const catalog = kindCatalog(snapshot);
+
+	it("home draws the new-session composer on the graph and on records that keep it, never on a record with composer: false", () => {
+		const quiet = kindCatalog({
+			plugins: [plugin("lang", { sessionKinds: [{ id: "lang:lesson", label: "Lesson", record: "lang:vocab" }, { id: "lang:note", label: "Note", record: "lang:notes" }],
+				recordKinds: [{ id: "lang:vocab", label: "Vocabulary", chunkTokens: 800, purge: true, composer: false }, { id: "lang:notes", label: "Notes", chunkTokens: 800, purge: false }] })],
+			recordViews: [{ pluginId: "lang", recordKindId: "lang:vocab", mount() {} }, { pluginId: "lang", recordKindId: "lang:notes", mount() {} }],
+		});
+		const shown = (id: string) => showsComposer(quiet.homeRecords.find((record) => record.id === id)!, kindsForRecord(quiet, id));
+		assert.equal(shown("graph"), true, "the graph keeps it");
+		assert.equal(shown("lang:notes"), true, "a record without the setting keeps it");
+		assert.equal(shown("lang:vocab"), false, "composer: false hides it, although the record has a kind");
+		assert.equal(showsComposer(catalog.homeRecords.find((record) => record.id === "lang:vocab")!, kindsForRecord(catalog, "lang:vocab")), true);
+		assert.equal(showsComposer({ id: "lang:empty", label: "Empty", pluginId: "lang", mount() {} }, []), false, "no kind, no composer, as before");
+	});
 
 	it("home shows the graph plus plugin records that have a view; graph alone means no switcher", () => {
 		assert.deepEqual(catalog.homeRecords.map((record) => record.id), ["graph", "lang:vocab"]);

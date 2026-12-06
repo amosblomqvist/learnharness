@@ -56,6 +56,8 @@ export interface PreparedPluginRecordKind {
 	readonly pluginId: string;
 	readonly label: string;
 	readonly chunkTokens: number;
+	/** Whether home draws the new-session composer on this record's page. */
+	readonly composer: boolean;
 	readonly extract: PluginRecordKindDefinition["extract"];
 	readonly purge?: NonNullable<PluginRecordKindDefinition["purge"]>;
 }
@@ -137,12 +139,14 @@ export function preparePluginRecordKind(pluginId: string, definition: PluginReco
 	if (!Number.isInteger(chunkTokens) || chunkTokens < RECORD_CHUNK_TOKENS_MIN) throw new Error(`Plugin record kind chunkTokens must be an integer of at least ${RECORD_CHUNK_TOKENS_MIN}`);
 	if (typeof definition.extract !== "function") throw new Error("Plugin record kind requires an extract(batch) function");
 	if (definition.purge !== undefined && typeof definition.purge !== "function") throw new Error("Plugin record kind purge must be a function");
+	if (definition.composer !== undefined && typeof definition.composer !== "boolean") throw new Error("Plugin record kind composer must be a boolean");
 	return Object.freeze({
 		id: `${pluginId}:${localId}` as PluginSessionKindId,
 		localId,
 		pluginId,
 		label: definition.label,
 		chunkTokens,
+		composer: definition.composer ?? true,
 		extract: definition.extract.bind(definition),
 		...(definition.purge ? { purge: definition.purge.bind(definition) } : {}),
 	});

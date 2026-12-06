@@ -746,6 +746,10 @@ On the graph those are Teach, Practice and any kind with `record: "graph"`. A re
 without a view is still extracted into, just not offered on home. Node picks stay with
 the graph.
 
+A record kind can set `composer: false`. Home then draws no composer on that record's
+page. The graph and other records keep theirs. Leaving it out, or setting `true`, keeps
+the composer.
+
 When a session kind is unavailable (plugin disabled, missing or no longer registering
 it), its saved sessions open read-only: turns and side questions are refused with `409`
 and code `session-kind-unavailable`, naming the plugin; rename, export and delete stay
