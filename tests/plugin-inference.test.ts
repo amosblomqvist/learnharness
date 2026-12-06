@@ -149,6 +149,17 @@ test("stream forwards native events without text-only conversion; native error s
 	assert.equal(ledger(f.directory).length, 2, "admitted provider errors retain reported usage");
 });
 
+test("background plugin calls refuse a provider whose background use is off; the learner's own calls still run", async (t) => {
+	const antigravity = { provider: "antigravity", id: "gemini-fixture" } as const;
+	const f = fixture(t, { model: antigravity });
+	const gated = createPluginInference({ signal: f.signal.signal, dataDirectory: f.directory }, { ...f.deps, backgroundAllowed: (provider) => provider !== "antigravity" });
+	await assert.rejects(gated.inference.complete(request(antigravity)), /background use is off/i);
+	await assert.rejects(gated.engineFor(antigravity, "background"), /background use is off/i);
+	assert.equal(f.calls.length, 0);
+	await gated.inference.complete({ ...request(antigravity), purpose: "user" });
+	assert.equal(f.calls.length, 1);
+});
+
 test("every model is explicit and available: missing, unknown, removed keys and fallback engines reject", async (t) => {
 	const f = fixture(t);
 	await assert.rejects(f.adapter.inference.complete({ ...request(), model: undefined as never }), /explicit model/);

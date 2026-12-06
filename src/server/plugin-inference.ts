@@ -20,6 +20,8 @@ export interface PluginInferenceDeps {
 	catalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>;
 	providerKeyPresent(provider: string): boolean | Promise<boolean>;
 	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle): PiEngine | Promise<PiEngine>;
+	/** Background-use consent for providers gated outside their stream (Antigravity). Absent = allowed. */
+	backgroundAllowed?(provider: string): boolean;
 }
 export interface PluginInferenceAdapter {
 	inference: PluginInference;
@@ -85,21 +87,25 @@ export function createPluginInference(
 	const dependencies = (): Promise<PluginInferenceDeps> => {
 		check(signal);
 		if (injected) return Promise.resolve(injected);
-		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
+		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts"), import("./antigravity-config.ts")]).then(([catalog, models, keys, antigravity]) => ({
 			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
+			backgroundAllowed: (provider: string) => provider !== ANTIGRAVITY_PROVIDER || antigravity.antigravityBackgroundAllowed(),
 		}));
 	};
 	const catalog = async (caller = signal) => {
 		const deps = await bounded(dependencies(), caller);
 		return structuredClone(await bounded(deps.catalog(), caller));
 	};
-	const available = async (spec: PluginModelSpec, caller: AbortSignal) => {
+	const available = async (spec: PluginModelSpec, caller: AbortSignal, purpose: PluginCallPurpose) => {
 		const deps = await bounded(dependencies(), caller);
 		const listing = await bounded(deps.catalog(), caller);
 		if (!listing.providers.some((p) => p.id === spec.provider)) throw new Error(`Unknown model provider: ${spec.provider}`);
 		if (!await bounded(deps.providerKeyPresent(spec.provider), caller)) {
 			const missing = providerKeyMissing(spec.provider, []);
 			throw Object.assign(new Error(missing.error), missing);
+		}
+		if (purpose === "background" && deps.backgroundAllowed?.(spec.provider) === false) {
+			throw new Error("Background use is off for this provider. Enable it in Providers to run this work.");
 		}
 		if (!listing.models.some((m) => m.provider === spec.provider && m.id === spec.id)) throw new Error(`Selected model unavailable in host catalog: ${spec.provider}/${spec.id}`);
 		check(caller);
@@ -121,7 +127,7 @@ export function createPluginInference(
 		check(signal);
 		const boundOptions = optionsFor(options);
 		const spec = modelSpec(model), classified = purposeOf(purpose);
-		const deps = await available(spec, signal);
+		const deps = await available(spec, signal, classified);
 		const base = await bounded(deps.engineForSpec(spec, classified === "background"), signal);
 		if (base.model.provider !== spec.provider || base.model.id !== spec.id) throw new Error("Inference engine did not honor the explicitly selected model");
 		if (boundOptions.reasoning !== undefined && boundOptions.reasoning !== base.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
@@ -155,7 +161,7 @@ export function createPluginInference(
 					const { temperature, maxTokens, cacheRetention, reasoning, thinkingBudgets, toolChoice, timeoutMs, maxRetries, maxRetryDelayMs, metadata, sessionId } = (runtime ?? {}) as SimpleStreamOptions;
 					const safe = optionsFor(Object.fromEntries(Object.entries({ temperature, maxTokens, cacheRetention, reasoning, thinkingBudgets, toolChoice, timeoutMs, maxRetries, maxRetryDelayMs, metadata, ...boundOptions }).filter(([, value]) => value !== undefined)));
 					if (safe.reasoning !== undefined && safe.reasoning !== base.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
-					const current = await available(spec, combined);
+					const current = await available(spec, combined, classified);
 					const engine = await bounded(current.engineForSpec(spec, classified === "background", lifecycle), combined);
 					if (engine.model.provider !== spec.provider || engine.model.id !== spec.id) throw new Error("Inference engine changed the explicitly selected model");
 					const providerOptions: SimpleStreamOptions = { ...safe, signal: combined, reasoning: engine.level === "off" ? undefined : engine.level, ...(typeof sessionId === "string" && sessionId.length > 0 ? { sessionId } : {}) };
