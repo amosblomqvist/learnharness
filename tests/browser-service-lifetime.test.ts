@@ -27,7 +27,9 @@ function helperFixture(connected = true, channel = true) {
 	const stdin = new Readable({ read() {} });
 	stdin.push(null);
 	const process = Object.assign(new EventEmitter(), {
-		platform: "win32", argv: ["electron", "--browser-service"], env: {},
+		platform: "win32", argv: ["electron", "--browser-service"],
+		// A helper inherits these but must never read or initialize a profile.
+		env: { LH_TEST_PROFILE: "/unused/test-profile", LH_TEST_SERVER_ENTRY: "/unused/server.js" },
 		connected, channel: channel ? {} : undefined,
 	});
 	Object.defineProperty(process, "stdin", { get() { state.stdinReads++; return stdin; } });

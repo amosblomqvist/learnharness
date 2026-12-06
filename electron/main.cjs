@@ -53,6 +53,11 @@ const PRODUCT_NAME = "LearnHarness";
 // Must run before the LH_DEV_URL suffix below — dev becomes
 // "LearnHarness-dev".
 app.setName(PRODUCT_NAME);
+// Helpers inherit launch env but own no profile; ordinary starts need no override lookup.
+const testLaunchOptions = !process.argv.includes("--browser-service") && (process.env.LH_TEST_PROFILE || process.env.LH_TEST_SERVER_ENTRY)
+	? require("./mobile/test-launch.cjs").testLaunch(process.env, app.getPath("userData"))
+	: null;
+if (testLaunchOptions) app.setPath("userData", testLaunchOptions.profile);
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
@@ -74,7 +79,7 @@ function applyChrome(win) {
 function serverEntry() {
 	// extraResources ships the whole .next payload under server/standalone/
 	// (copied from .next with an explicit filter — see electron-builder.yml).
-	return path.join(process.resourcesPath, "server", "standalone", "server.js");
+	return testLaunchOptions?.entry ?? path.join(process.resourcesPath, "server", "standalone", "server.js");
 }
 
 // ─── Single instance: two instances would fight over the data dir ─────────
@@ -149,6 +154,7 @@ if (process.argv.includes("--browser-service")) {
 }
 
 let serverProcess = null;
+let mobileGateway = null;
 let chatgpt = null;
 let chatgptChild = null;
 let subscriptions = null;
@@ -219,7 +225,7 @@ function startServer(port) {
 			// Only the macOS backend needs this: Next's native title setter
 			// otherwise checks this Node-mode process in as a foreground app.
 			process.platform === "darwin"
-				? ["--require", path.join(process.resourcesPath, "server-title-guard.cjs"), serverEntry()]
+				? ["--require", (testLaunchOptions ? path.join(__dirname, "server-title-guard.cjs") : path.join(process.resourcesPath, "server-title-guard.cjs")), serverEntry()]
 				: [serverEntry()],
 			{
 				cwd: path.dirname(serverEntry()),
@@ -683,6 +689,9 @@ function installMenu() {
 
 async function main() {
 	app.on("window-all-closed", () => {
+		// Paired phones still use the main-owned subscription leases. Sharing
+		// keeps the computer runtime alive until explicitly disabled or quit.
+		if (mobileGateway?.status().enabled) return;
 		chatgpt?.pause();
 		subscriptions?.pause();
 		// macOS convention: the app stays resident, reactivated from the Dock.
@@ -690,7 +699,7 @@ async function main() {
 	});
 
 	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	app.on("before-quit", () => { void mobileGateway?.close(); killServer(); });
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
@@ -760,6 +769,34 @@ async function main() {
 			app.removeListener("before-quit", cancelStartup);
 		}
 	}
+
+	// The public listener exposes only mobile projections, never the generic API.
+	// A dev URL has no owned capability and must not enable sharing.
+	if (!devUrl && desktopAPISecret) {
+		try {
+			mobileGateway = require("./mobile/gateway.cjs").createMobileGateway({
+				directory: app.getPath("userData"), backendOrigin: new URL(url).origin,
+				desktopSecret: desktopAPISecret,
+				onChange: () => { for (const win of trustedAppWindows) if (!win.isDestroyed()) win.webContents.send("lh:mobile:changed"); },
+			});
+			await mobileGateway.restore();
+		} catch (error) { log(`mobile sharing unavailable: ${error.message}`); }
+	}
+	ipcMain.handle("lh:mobile:control", async (event, command) => {
+		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+		if (!mobileGateway) {
+			if (command?.op === "status") return { available:false, enabled:false, port:null, address:null, addresses:[], devices:[], error:"Mobile sharing requires the desktop app's private server connection." };
+			throw new Error("Mobile sharing is unavailable.");
+		}
+		switch(command?.op) {
+			case "status": return mobileGateway.status();
+			case "start": return mobileGateway.start({address:command.address});
+			case "stop": return mobileGateway.stop();
+			case "createPairing": return mobileGateway.createPairing({address:command.address});
+			case "revoke": return mobileGateway.revoke(command.id);
+			default: throw new Error("Unknown mobile operation.");
+		}
+	});
 
 	// Renderer controls contain no token/URL/code operation. The separate server
 	// child is the only recipient of credential leases over inherited IPC.

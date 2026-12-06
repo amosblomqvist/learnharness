@@ -29,3 +29,10 @@ xai-credentials.json*
 
 # dev-fresh launcher scratch (fresh-user sim): disposable per launch
 .fresh-data/
+
+# Native companion generated builds and local simulator verification.
+/mobile/ios/
+/mobile/android/
+/mobile/.expo/
+/mobile/build/
+/.mobile-test/

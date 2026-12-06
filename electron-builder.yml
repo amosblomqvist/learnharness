@@ -83,6 +83,10 @@ files:
   - node_modules/argparse/**/*
   # Main-process ID-token signature verification (no bundled OAuth implementation).
   - node_modules/jose/**/*
+  # Encrypted mobile gateway runs in main, outside the standalone server.
+  - node_modules/ws/**/*
+  - node_modules/tweetnacl/**/*
+  - node_modules/@noble/hashes/**/*
 extraResources:
   # Attribution/license for the bounded local Pi cutoff-selector port.
   - from: docs/compaction-accounting.md

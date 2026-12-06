@@ -60,6 +60,7 @@ const STORAGE_KEY = "lh:sidebar-open";
  * Mirrors SIDEBAR_AUTOCLOSE in electron/main.cjs — keep in sync.
  */
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
+import type { MobileDesktopBridge } from "@/components/settings/mobile-section.tsx";
 import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
 const SIDEBAR_AUTOCLOSE = 928;
@@ -83,6 +84,7 @@ declare global {
 			subscriptionTransport?: "desktop" | "web";
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
 			chatgpt?: ChatGPTControlBridge;
+			mobile?: MobileDesktopBridge;
 			subscriptions?: NativeSubscriptionControlBridge;
 			expandWindow: () => void;
 			/** Native chrome follows the active theme (theme wave): main sets

@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "LearnHarness",
+    "slug": "learnharness-mobile",
+    "scheme": "learnharness",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "platforms": ["ios"],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.learnharness.mobile",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Connect to your LearnHarness computer on Wi-Fi or Tailscale.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSAllowsArbitraryLoads": true
+        }
+      }
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-font",
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scan the pairing code shown on your LearnHarness computer.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Dictate messages and answers in LearnHarness.",
+          "speechRecognitionPermission": "Turn your spoken words into editable text."
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,48 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { randomBytes } from "node:crypto";
+import { MobileTransport } from "../mobile/src/lib/transport.ts";
+import { parsePairingLink } from "../mobile/src/lib/pairing.ts";
+const require = createRequire(import.meta.url);
+const { createMobileGateway } = require("../electron/mobile/gateway.cjs");
+const { WebSocket: NodeWebSocket } = require("ws");
+
+test("production Expo transport pairs and reconnects to actual desktop gateway", async (t) => {
+	const directory = mkdtempSync(join(tmpdir(), "lh-mobile-parity-"));
+	const received: string[] = [];
+	const backend = createServer(async (req, res) => {
+		let body = "";
+		for await (const chunk of req) body += chunk;
+		received.push(body);
+		assert.equal(req.headers["x-learnharness-desktop"], "c".repeat(64));
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end(JSON.stringify(req.method === "GET" ? { chats: [{ id: "hello", title: "Καλημέρα 👋" }] } : { id: "created" }));
+	});
+	backend.listen(0, "127.0.0.1");
+	await once(backend, "listening");
+	const address = backend.address();
+	assert(address && typeof address === "object");
+	const gateway = createMobileGateway({ directory, backendOrigin: `http://127.0.0.1:${address.port}`, desktopSecret: "c".repeat(64), networkAddresses: () => [{ name: "test", address: "127.0.0.1", kind: "lan" }] });
+	const factory = (url: string) => new NodeWebSocket(url, { origin: "learnharness://mobile" }) as WebSocket;
+	const client = new MobileTransport(n => new Uint8Array(randomBytes(n)), factory);
+	t.after(async () => { client.disconnect(); await gateway.close(); await new Promise<void>(resolve => backend.close(() => resolve())); rmSync(directory, { recursive: true, force: true }); });
+	const initial = parsePairingLink((await gateway.createPairing()).url);
+	const code = parsePairingLink(`learnharness://pair?code=${Buffer.from(JSON.stringify({ ...initial, name: "Raúl’s Mac — 你好" })).toString("base64url")}`);
+	const saved = await client.connect(code);
+	assert.equal(saved.deviceId, gateway.status().devices[0].id);
+	assert.equal(saved.name, "Raúl’s Mac — 你好");
+	assert.deepEqual(await client.request("GET", "/api/mobile/chats"), { chats: [{ id: "hello", title: "Καλημέρα 👋" }] });
+	assert.deepEqual(await client.request("POST", "/api/mobile/chats", { title: "你好", kind: "teach" }), { id: "created" });
+	assert.equal(JSON.parse(received[1]!).title, "你好");
+	client.disconnect();
+	await assert.rejects(client.connect(code), /rejected/i);
+	await client.connect(saved);
+	assert.deepEqual(await client.request("GET", "/api/mobile/chats"), { chats: [{ id: "hello", title: "Καλημέρα 👋" }] });
+	await assert.rejects(client.request("GET", "/api/mobile/chats/a?nope"));
+});

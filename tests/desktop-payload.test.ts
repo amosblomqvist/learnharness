@@ -147,6 +147,34 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
+	it("strips traced native mobile builds and isolated profiles without touching source or gateway dependencies", () => {
+		withPayload(({ root, write, run }) => {
+			const development = [
+				"mobile/node_modules/react-native/package.json",
+				"mobile/ios/build/Build/Products/Debug-iphonesimulator/LearnHarness.app/main.jsbundle",
+				".mobile-test/profile/auth.json",
+				".mobile-test/profile/mobile-devices.json",
+				".mobile-test/desktop-dist/Preview.app/Contents/Resources/app.asar",
+			];
+			const runtime = [
+				"node_modules/ws/lib/websocket.js",
+				"node_modules/tweetnacl/nacl-fast.js",
+				"node_modules/@noble/hashes/hkdf.js",
+				"node_modules/example/mobile/runtime.js",
+			];
+			for (const file of development) {
+				write(file, "local-development-fixture");
+				write(path.join(STANDALONE, file), "must-not-ship");
+			}
+			for (const file of runtime) write(path.join(STANDALONE, file), "runtime-fixture");
+			const result = run();
+			assert.equal(result.status, 0, String(result.stderr));
+			for (const directory of ["mobile", ".mobile-test"]) assert.equal(fs.existsSync(path.join(root, STANDALONE, directory)), false, directory);
+			for (const file of development) assert.equal(fs.readFileSync(path.join(root, file), "utf8"), "local-development-fixture", file);
+			for (const file of runtime) assert.equal(fs.readFileSync(path.join(root, STANDALONE, file), "utf8"), "runtime-fixture", file);
+		});
+	});
+
 	it("ships complete authoring docs with self-contained relative links and heading anchors", () => {
 		withPayload(({ root, run }) => {
 			const result = run();
