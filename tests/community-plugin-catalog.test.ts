@@ -70,6 +70,7 @@ function fixture(t: TestContext) {
 		assert.equal(options?.credentials, "omit");
 		assert.equal(options?.redirect, "manual");
 		if (url === COMMUNITY_FEED_URL) return Response.json({ schemaVersion: 1, plugins: delisted ? [] : [{ id, name: "Fixture plugin", author: "Example", description: "A test fixture", repository: repo, releases: [current] }] });
+		if (url === `https://api.github.com/repos/${repo}/releases/tags/${current.tag}`) return Response.json({ tag_name: current.tag, body: "New import controls. " + "x".repeat(500) });
 		if (url === communityReadmeAsset(id, current.sha256)) return readmeResponse ?? Response.json(snapshot);
 		if (current.readme && url === communityRepositoryFile(repo, current.readme.commit, current.readme.path)) return readmeResponse ?? new Response(snapshot.markdown);
 		if (current.readme && url === communityRepositoryFile(repo, current.readme.commit, "docs/screenshot.png")) return imageResponse ?? new Response(Uint8Array.from(png));
@@ -85,12 +86,26 @@ function fixture(t: TestContext) {
 		setBuild(zipBytes: Buffer, version?: string) { bytes = zipBytes; current = release(bytes, version); },
 		setResponse(response?: Response) { assetResponse = response; }, delist() { delisted = true; },
 		readme(sha256 = current.sha256, pluginId = id) { return catalog.readme(pluginId, new Request(`${request().url}/${pluginId}?sha256=${sha256}`)); },
+		releaseNotes(sha256 = current.sha256) { return catalog.releaseNotes(id, new Request(`${request().url}/${id}?sha256=${sha256}&notes=1`)); },
 		setReadme(response?: Response) { readmeResponse = response; }, snapshot,
 		pinReadme(commit = snapshot.commit, path = "docs/README.md") { current = { ...current, readme: { commit, path } }; },
 		readmeImage(path = "docs/screenshot.png", sha256 = current.sha256, source = { repository: repo, commit: current.readme?.commit ?? snapshot.commit, readmePath: current.readme?.path ?? "docs/README.md" }) { return catalog.readmeImage(id, new Request(`${request().url}/${id}/image?${new URLSearchParams({ path, sha256, ...source })}`)); },
 		setImage(response?: Response) { imageResponse = response; },
 	};
 }
+
+test("release notification previews use the catalog's pinned release", async t => {
+	const f = fixture(t);
+	assert.equal((await f.releaseNotes()).status, 409);
+	assert.deepEqual(f.fetched, []);
+	await f.host.setCommunityEnabled(true);
+	assert.equal((await f.releaseNotes("f".repeat(64))).status, 409);
+	assert.deepEqual(f.fetched, [COMMUNITY_FEED_URL]);
+	const { notes } = await (await f.releaseNotes()).json();
+	assert.match(notes, /^New import controls\./);
+	assert.equal(notes.length, 400);
+	assert.equal(f.fetched.at(-1), `https://api.github.com/repos/${repo}/releases/tags/v1.0.0`);
+});
 
 test("compatible release selection and listing reports work without a local catalog", () => {
 	const listing = { id, repository: repo, name: "Fixture", author: "Example", description: "Fixture", releases: [release(build("2.0.0"), "2.0.0"), { ...release(build("3.0.0"), "3.0.0"), minAppVersion: "0.8.0" }, release(build())] };

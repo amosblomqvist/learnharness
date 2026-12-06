@@ -50,9 +50,9 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 		} catch { throw new PluginHostError(503, "The community plugin catalog is unavailable. Try again later."); }
 	}
 	const releaseFor = (listing: CommunityListing) => compatibleCommunityRelease(listing, deps.appVersion, PLUGIN_API_VERSION);
-	async function selectedDocumentation(id: string, request: Request) {
+	async function selectedRelease(id: string, request: Request) {
 		const sha256 = new URL(request.url).searchParams.get("sha256");
-		if (id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || !sha256 || !SHA256_PATTERN.test(sha256)) throw new PluginHostError(400, "Invalid README request");
+		if (id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || !sha256 || !SHA256_PATTERN.test(sha256)) throw new PluginHostError(400, "Invalid release request");
 		const host = await deps.getHost();
 		if (!host.communityEnabled()) throw new PluginHostError(409, "Community plugins are off.");
 		const listing = (await feed(request.signal)).plugins.find(plugin => plugin.id === id);
@@ -116,7 +116,7 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 			return json({ offers });
 		}),
 		readme: (id: string, request: Request) => handle(async () => {
-			const { listing, release } = await selectedDocumentation(id, request);
+			const { listing, release } = await selectedRelease(id, request);
 			try {
 				const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
 				if (release.readme) return json(await pinnedDocumentation(listing, release, signal));
@@ -127,11 +127,21 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 				return json(snapshot);
 			} catch { throw new PluginHostError(503, "The plugin README is unavailable. Try again later."); }
 		}),
+		releaseNotes: (id: string, request: Request) => handle(async () => {
+			const { listing, release } = await selectedRelease(id, request);
+			try {
+				const url = `https://api.github.com/repos/${listing.repository}/releases/tags/${release.tag}`;
+				const bytes = await boundedBytes(fetcher, url, 256 * 1024, AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]));
+				const data = JSON.parse(bytes.toString("utf8"));
+				const notes = data?.tag_name === release.tag && typeof data.body === "string" ? data.body.trim().slice(0, 400) : "";
+				return json({ notes });
+			} catch { return json({ notes: "" }); }
+		}),
 		readmeImage: (id: string, request: Request) => handle(async () => {
 			const params = new URL(request.url).searchParams;
 			const path = params.get("path");
 			if (!isCommunityReadmeImagePath(path)) throw new PluginHostError(400, "Invalid README image path");
-			const { listing, release } = await selectedDocumentation(id, request);
+			const { listing, release } = await selectedRelease(id, request);
 			if (!release.readme) throw new PluginHostError(404, "No pinned README images available.");
 			if (params.get("repository") !== listing.repository || params.get("commit") !== release.readme.commit || params.get("readmePath") !== release.readme.path) throw new PluginHostError(409, "This README has changed. Refresh Browse.");
 			try {

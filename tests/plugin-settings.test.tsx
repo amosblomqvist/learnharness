@@ -10,6 +10,7 @@ import { createPluginWindowOwner, PluginsProvider } from "../components/plugins.
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { CatalogOperationStatus } from "../components/settings/community-plugin-browser.tsx";
+import { CommunityUpdateNotification } from "../components/community-update-notification.tsx";
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
@@ -37,8 +38,11 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	const listing = { id: "synthetic", name: "Synthetic", author: "Fixture", description: "Test listing", repository: "fixture/synthetic", releases: [] };
 	const offer: CommunityOffer = { listing, action: "Install", uninstallable: false, release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64), readme: { commit: "b".repeat(40), path: "docs/README.md" } } };
 	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend" }, release: offer.release, action: null, uninstallable: false };
-	const managedOffer: CommunityOffer = { listing: { ...listing, id: "managed", name: "ZZZ Managed" }, release: offer.release, action: null, uninstallable: true };
-	let communityEnabled = true, catalogReads = 0, managedInstalled = true, catalogUnavailable = false;
+	const managedRelease = { ...offer.release!, version: "2.0.0", tag: "v2.0.0" };
+	const managedOffer: CommunityOffer = { listing: { ...listing, id: "managed", name: "ZZZ Managed" }, release: managedRelease, action: "Update", uninstallable: true };
+	let communityEnabled = true, catalogReads = 0, managedInstalled = true, managedUpdated = false, catalogUnavailable = false;
+	let managedEnabled = false;
+	let managedRestartRequired = false;
 	const readmeReads: string[] = [];
 	let finishFirstReadme!: (response: Response) => void;
 	const firstReadme = new Promise<Response>(resolve => { finishFirstReadme = resolve; });
@@ -47,7 +51,13 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	const pendingInstall = new Promise<Response>(resolve => { replyToInstall = resolve; });
 	Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
 		fetch: async (url: string) => {
-			if (url === "/api/plugin-catalog") { catalogReads++; if (catalogUnavailable) return Response.json({ error: "Catalog unavailable" }, { status: 503 }); return Response.json({ offers: [offer, installedOffer, { ...managedOffer, action: managedInstalled ? null : "Install", uninstallable: managedInstalled }] }); }
+			if (url === "/api/plugin-catalog") {
+				catalogReads++;
+				if (catalogUnavailable) return Response.json({ error: "Catalog unavailable" }, { status: 503 });
+				const action = managedInstalled ? (managedEnabled || managedUpdated ? null : "Update") : "Install";
+				return Response.json({ offers: [offer, installedOffer, { ...managedOffer, action, uninstallable: managedInstalled }] });
+			}
+			if (url.startsWith("/api/plugin-catalog/managed?") && url.includes("notes=1")) return Response.json({ notes: "Improves saved session imports." });
 			if (url.startsWith("/api/plugin-catalog/") && url.includes("?sha256=")) {
 				readmeReads.push(url);
 				if (readmeReads.length === 1) return firstReadme;
@@ -69,6 +79,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		] }); } },
 		custom: { activate(ctx) { ctx.registerSettings(container => { customMounts++; container.textContent = "Custom preferences"; return () => { customCleanups++; }; }); } },
 		loading: { activate: () => loading },
+		managed: { activate() {} },
 		broken: { activate() { throw new Error("Fixture activation failed"); } },
 	};
 	const owner = createPluginWindowOwner({
@@ -78,6 +89,12 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 				return pendingInstall;
 			}
 			if (url === "/api/plugin-catalog/managed") {
+				if (init?.method === "POST") {
+					assert.deepEqual(JSON.parse(String(init.body)), { action: "Update", sha256: managedRelease.sha256 });
+					managedUpdated = true;
+					managedRestartRequired = true;
+					return Response.json({ restartRequired: true });
+				}
 				assert.equal(init?.method, "DELETE");
 				assert.deepEqual(JSON.parse(String(init?.body)), { repository: listing.repository, revision: "one" });
 				managedInstalled = false;
@@ -87,7 +104,14 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 				communityEnabled = JSON.parse(String(init.body)).enabled;
 				return Response.json({ communityEnabled });
 			}
-			return Response.json({ plugins: [info("schema"), info("custom"), info("backend"), info("loading"), info("broken"), info("disabled", false), ...(managedInstalled ? [{ ...info("managed", false), repository: listing.repository }] : [])], directory: "/fixtures/plugins", communityEnabled, catalogUninstallableIds: managedInstalled ? ["managed"] : [], conflicts: [{ id: "schema", error: "Community schema skipped: reserved Core plugin ID" }] });
+			if (url === "/api/plugins/managed" && init?.method === "PUT") {
+				managedEnabled = JSON.parse(String(init.body)).enabled;
+				return Response.json({ ok: true });
+			}
+			const managed = { ...info("managed", managedEnabled), repository: listing.repository };
+			if (managedUpdated) Object.assign(managed, { manifest: { ...managed.manifest!, version: managedRelease.version }, revision: "two" });
+			if (managedRestartRequired) Object.assign(managed, { restartRequired: true, error: "Restart required before enabling this updated version" });
+			return Response.json({ plugins: [info("schema"), info("custom"), info("backend"), info("loading"), info("broken"), info("disabled", false), ...(managedInstalled ? [managed] : [])], directory: "/fixtures/plugins", communityEnabled, catalogUninstallableIds: managedInstalled ? ["managed"] : [], conflicts: [{ id: "schema", error: "Community schema skipped: reserved Core plugin ID" }] });
 		},
 		importModule: async url => modules[decodeURIComponent(url.split("/")[3]!)]!,
 		pathname: () => "/", navigate() {},
@@ -123,6 +147,11 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await click('[data-testid="settings-nav-plugins"]');
 		assert.ok(page()!.textContent!.includes("Plugin custom")); assert.ok(!page()!.querySelector('[data-testid="plugin-schema"]'));
 		assert.ok(page()!.textContent!.includes("reserved Core plugin ID")); assert.ok(page()!.textContent!.includes("1.0.0"));
+		assert.equal(catalogReads, 1, "Installed checks for updates without opening Browse");
+		const managedRow = '[data-testid="plugin-managed"]';
+		const update = `${managedRow} [aria-label="Update Plugin managed"]`;
+		assert.match(document.querySelector(managedRow)!.textContent!, /Update available: v2\.0\.0/);
+		assert.ok(document.querySelector(update));
 		const browse = '[data-testid="section-plugins"] button[aria-haspopup="dialog"]';
 		const dialog = '[data-testid="community-plugin-browser"]';
 		const search = `${dialog} input[type="search"]`;
@@ -193,13 +222,14 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await act(async () => { replyToInstall(Response.json({ error: "Community plugins are off." }, { status: 409 })); });
 		assert.match(page()!.textContent!, /Could not install Synthetic: Community plugins are off/);
 		await toggleMode(); await click(browse);
-		assert.equal(catalogReads, 2);
+		assert.equal(catalogReads, 4);
 		communityEnabled = false;
 		await act(async () => { await owner.manager.reload(); });
 		assert.equal(document.querySelector(dialog), null);
+		assert.equal(catalogReads, 4, "restricted mode does not check the catalog");
 		communityEnabled = true;
 		await act(async () => { await owner.manager.reload(); });
-		assert.ok(document.querySelector(browse)); assert.equal(document.querySelector(dialog), null); assert.equal(catalogReads, 2);
+		assert.ok(document.querySelector(browse)); assert.equal(document.querySelector(dialog), null); assert.equal(catalogReads, 5);
 		await click(browse);
 		await click(`${dialog} [aria-label="Open ZZZ Managed"]`);
 		const uninstall = `${detail} [aria-label="Uninstall ZZZ Managed"]`;
@@ -226,6 +256,15 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await click(localUninstall);
 		assert.equal(managedInstalled, false, "Installed uninstalls without a catalog offer");
 		assert.equal(document.querySelector(localUninstall), null);
+		managedInstalled = true; catalogUnavailable = false; managedEnabled = true;
+		await act(async () => { await owner.manager.reload(); });
+		assert.match(document.querySelector(managedRow)!.textContent!, /v2\.0\.0\. Disable the plugin to update/);
+		assert.equal(document.querySelector(update), null);
+		await click(`${managedRow} [role="switch"]`);
+		await click(update);
+		assert.equal(managedUpdated, true);
+		assert.equal(document.querySelector(update), null);
+		assert.match(document.querySelector(managedRow)!.textContent!, /v2\.0\.0.*Restart required/);
 		await click('[data-testid="settings-nav-plugin:schema"]');
 		await click('[data-testid="section-plugin-schema"] [role="switch"]');
 		assert.deepEqual(changes, [true]);
@@ -269,6 +308,26 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await click('[data-testid="settings-nav-plugin:schema"]');
 		await act(async () => { window.dispatchEvent(new dom.window.CustomEvent("lh:open-plugin-settings", { detail: "backend" })); });
 		assert.ok(document.querySelector('[data-testid="section-plugin-backend"]'), "repeating the same open request retargets after manual navigation");
+
+		managedUpdated = false;
+		managedRestartRequired = false;
+		await act(async () => { await owner.manager.reload(); });
+		await act(async () => { root.render(shell(<SettingsDialogProvider key="startup"><CommunityUpdateNotification /></SettingsDialogProvider>)); });
+		const notification = '[data-testid="community-update-notification"]';
+		assert.equal(document.querySelector('[data-testid="settings-content"]'), null);
+		assert.match(document.querySelector(notification)!.textContent!, /ZZZ Managed 2\.0\.0 is available.*Improves saved session imports/);
+		assert.equal(document.querySelector(`${notification} a`)?.getAttribute("href"), `https://github.com/${listing.repository}/releases/tag/v2.0.0`);
+		await click(`${notification} button:not([aria-label])`);
+		assert.equal(managedUpdated, true);
+		assert.match(document.querySelector(notification)!.textContent!, /Restart LearnHarness/);
+		await click(`${notification} [aria-label="Dismiss plugin update notification"]`);
+		assert.equal(document.querySelector(notification), null);
+		managedRestartRequired = false;
+		await act(async () => { await owner.manager.reload(); });
+		const readsBeforeRestart = catalogReads;
+		await act(async () => { root.render(shell(<SettingsDialogProvider key="restarted"><CommunityUpdateNotification /></SettingsDialogProvider>)); });
+		assert.equal(catalogReads, readsBeforeRestart + 1, "the new window checks the catalog again");
+		assert.equal(document.querySelector(notification), null, "the installed release is current after restart");
 	} finally {
 		await act(async () => { root.unmount(); });
 		// Let FocusScope finish its unmount event before restoring globals.
