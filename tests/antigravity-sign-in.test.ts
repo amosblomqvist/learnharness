@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -68,6 +68,42 @@ test("a link that does not go to Google's Antigravity sign-in is refused", async
 	const failed = await until(f.signIn.status, (s) => s.phase === "idle" && !!s.error);
 	assert.equal(failed.url, undefined);
 	assert.equal(failed.signedIn, false);
+});
+
+test("an agy that cannot be launched leaves sign-in idle with an error, and it can be started again", async (t) => {
+	const root = mkdtempSync(path.join(tmpdir(), "lh-agy-sign-in-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	let attempts = 0;
+	const signIn = createAntigravitySignIn({
+		profileDirectory: path.join(root, "antigravity-profile"),
+		baseEnv: () => ({ ...process.env }),
+		findBinary: () => "agy",
+		spawnAgy: () => { attempts++; throw new Error("spawn EACCES"); },
+	});
+	const first = signIn.start();
+	assert.equal(first.phase, "idle");
+	assert.match(first.error!, /could not start/i);
+	assert.equal(signIn.start().phase, "idle");
+	assert.equal(attempts, 2);
+});
+
+test("signing out closes live Antigravity sessions before it removes the profile", async (t) => {
+	const root = mkdtempSync(path.join(tmpdir(), "lh-agy-sign-in-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const profileDirectory = path.join(root, "antigravity-profile");
+	mkdirSync(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
+	writeFileSync(path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"), "x");
+	const seen: boolean[] = [];
+	const signIn = createAntigravitySignIn({
+		profileDirectory,
+		baseEnv: () => ({ ...process.env }),
+		findBinary: () => "agy",
+		closeLiveSessions: async () => { seen.push(existsSync(profileDirectory)); },
+	});
+	const out = await signIn.signOut();
+	assert.deepEqual(seen, [true]);
+	assert.equal(out.signedIn, false);
+	assert.equal(existsSync(profileDirectory), false);
 });
 
 test("signing out removes the LearnHarness-owned profile", async (t) => {

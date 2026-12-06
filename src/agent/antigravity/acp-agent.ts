@@ -150,6 +150,11 @@ export async function closeLiveAcpSession(chatId: string): Promise<void> {
 	await session.cleanup();
 }
 
+/** Ends every warm agy session, e.g. before the profile they run on is removed. */
+export async function closeAllLiveAcpSessions(): Promise<void> {
+	await Promise.all([...liveChatSessions.keys()].map(closeLiveAcpSession));
+}
+
 export interface AcpFrontendOptions {
 	/** When provided, keeps one persistent `agy acp` session alive across turns for this chat. */
 	chatId?: string;

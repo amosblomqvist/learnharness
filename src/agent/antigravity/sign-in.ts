@@ -9,7 +9,7 @@
  * Copyright (c) 2026 T3 Tools Inc.; https://github.com/pingdotgg/t3code).
  */
 import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -68,6 +68,8 @@ export interface SignInDependencies {
 	baseEnv: () => Record<string, string | undefined>;
 	findBinary?: () => string | null;
 	spawnAgy?: SpawnAgy;
+	/** Ends running agy sessions so none keeps using the profile after sign-out. */
+	closeLiveSessions?: () => Promise<void>;
 }
 
 export function createAntigravitySignIn(deps: SignInDependencies) {
@@ -127,17 +129,28 @@ export function createAntigravitySignIn(deps: SignInDependencies) {
 			// Without a display agy prints the link instead of opening a browser on this machine.
 			const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = launch.env;
 			const cwd = mkdtempSync(path.join(tmpdir(), "lh-agy-login-"));
+			// Windows may still hold the directory for a moment after agy exits (EBUSY): retry, never throw.
+			const removeCwd = () => { void rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); };
 			const spawnAgy = deps.spawnAgy ?? ((args, options) => spawn(binary, args, options));
 			error = undefined;
 			phase = "starting";
-			const started = spawnAgy([...launch.args, "--login"], { cwd, env, windowsHide: true });
+			let started: ChildProcessWithoutNullStreams;
+			try {
+				started = spawnAgy([...launch.args, "--login"], { cwd, env, windowsHide: true });
+			} catch {
+				removeCwd();
+				finish("Antigravity sign-in could not start.");
+				return status();
+			}
 			child = started;
 			const onLine = (line: string) => offerLink(line.trim());
 			createInterface({ input: started.stdout, crlfDelay: Infinity }).on("line", onLine);
 			createInterface({ input: started.stderr, crlfDelay: Infinity }).on("line", onLine);
+			// A code written after agy exits fails with EPIPE; the exit handler reports that sign-in.
+			started.stdin.on("error", () => {});
 			started.on("error", () => { if (child === started) finish("Antigravity sign-in could not start."); });
 			started.on("exit", (code) => {
-				rmSync(cwd, { recursive: true, force: true });
+				removeCwd();
 				if (child !== started) return;
 				if (code === 0 && antigravitySignedIn(profileDirectory)) finish();
 				else finish(phase === "starting"
@@ -167,7 +180,8 @@ export function createAntigravitySignIn(deps: SignInDependencies) {
 		/** Remove the LearnHarness-owned profile. This does not revoke access at Google. */
 		async signOut(): Promise<SignInStatus> {
 			if (phase !== "idle") finish();
-			await rm(profileDirectory, { recursive: true, force: true });
+			await deps.closeLiveSessions?.();
+			await rm(profileDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 			error = undefined;
 			return status();
 		},

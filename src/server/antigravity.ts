@@ -1,3 +1,4 @@
+import { closeAllLiveAcpSessions } from "../agent/antigravity/acp-agent.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
 import { createAntigravitySignIn, type SignInStatus } from "../agent/antigravity/sign-in.ts";
 import { externalCliEnv } from "../core/auth-env.ts";
@@ -26,6 +27,7 @@ export function antigravitySignIn(): AntigravitySignInService {
 	const global = globalThis as typeof globalThis & { [SIGN_IN_KEY]?: AntigravitySignInService };
 	return global[SIGN_IN_KEY] ??= createAntigravitySignIn({
 		baseEnv: () => { initAuthEnv(); return externalCliEnv(); },
+		closeLiveSessions: closeAllLiveAcpSessions,
 	});
 }
 
