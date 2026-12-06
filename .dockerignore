@@ -1,0 +1,34 @@
+# Keep learning data and credentials out of the build context entirely.
+data/
+.fresh-data/
+auth.json
+chatgpt-credentials.json*
+github-copilot-credentials.json*
+xai-credentials.json*
+.env
+.env.*
+!.env.example
+!.env.*.example
+.memory/
+real-data-extraction/
+
+# Rebuilt inside the image.
+node_modules/
+**/node_modules/
+.next/
+dist/
+core-plugins/
+.core-plugins-*/
+public/plugin-authoring/
+plugins/*/dist/
+plugins/*/.sdk/
+*.tsbuildinfo
+
+# Not needed by the build.
+.git/
+.github/
+*.log
+.DS_Store
+Dockerfile
+compose.yaml
+.dockerignore
