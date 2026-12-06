@@ -1,102 +1,46 @@
-# Antigravity (ACP) Integration — Architecture & ToS Compliance Record
+# Antigravity (ACP)
 
-This document records the exact technical architecture, runtime boundaries, and Antigravity Terms of Service compliance design of the **Antigravity (ACP)** integration in this LearnHarness fork (`feat/antigravity-acp`).
+LearnHarness can use a Google Antigravity plan by running Google's own Antigravity CLI (`agy`) as an [Agent Client Protocol](https://agentclientprotocol.com) agent, the way [T3 Code](https://github.com/pingdotgg/t3code) does. agy runs the agent loop and calls LearnHarness's tutoring tools; LearnHarness never handles your Google credentials.
 
----
+## Set up
 
-## 1. Summary
+1. [Install Antigravity CLI](https://antigravity.google/docs/getting-started) on the machine running LearnHarness. LearnHarness needs `agy` 1.5.16 or newer; 1.5.22 or newer is recommended. On Windows a directly runnable `agy.exe` is required (on `PATH` or in `%LOCALAPPDATA%\agy\bin`).
+2. Open **Settings → Providers → Antigravity (ACP)** and turn it on.
+3. Choose **Sign in with Google**. Starting agy can take up to a minute on Windows.
+4. Open the Google link, sign in, copy the code Google's Antigravity page shows, paste it into LearnHarness, and choose **Finish sign-in**.
+5. Choose Antigravity models for your model slots.
 
-LearnHarness integrates with Google Antigravity strictly as a **third-party ACP (Agent Client Protocol) frontend** paired with a **standard loopback MCP server**:
+The sign-in lives in a profile that belongs to LearnHarness (`antigravity-profile` beside the app's credential files), separate from agy in your terminal and from other apps. **Sign out** deletes that profile; it does not revoke access at Google.
 
-* **Unmodified official binary:** Launches the user's locally installed, unmodified `agy` binary via its documented `agy acp --stdio` subcommand.
-* **No OAuth handling:** LearnHarness never reads, extracts, stores, stages, or proxies Google/Antigravity OAuth tokens or credential files. Authentication is managed exclusively by `agy` outside LearnHarness.
-* **No tool-loop hijacking / no raw API proxy:** `agy acp` owns the entire agent loop, model calls, and tool-execution loop end-to-end. LearnHarness does **not** pause `agy` on tool calls to drive an external `pi-agent-core` loop, and does **not** expose `agy` as an OpenAI-compatible or raw LLM API proxy.
-* **Standard MCP server:** LearnHarness exposes its domain tools (lesson planning, knowledge graph, learner questions, etc.) over a standard JSON-RPC 2.0 MCP server (`127.0.0.1`, ephemeral port, per-turn random 32-byte Bearer token). Each `tools/call` executes the tool directly and returns the result immediately to `agy acp`.
+**Allow background use** (on by default) lets helper agents (research, graph extraction, figures, PDF reading) and automatic follow-ups use Antigravity. Their requests count toward your plan.
 
----
+Google records Antigravity interactions to improve its products unless you turn that off in Antigravity's settings. Antigravity's terms and plan limits apply.
 
-## 2. Exact Runtime Behavior
+## How it works
 
-### Process Launch (`src/agent/antigravity/acp-agent.ts`)
-* **Executable discovery (`src/agent/antigravity/binary.ts`):** Locates `agy.exe` (Windows) or `agy` (POSIX) on `PATH` or standard install directories (`%LOCALAPPDATA%\agy\bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`). Direct `spawn()` with no shell (`windowsHide: true`).
-* **Exact command & flags:**
+- **Unmodified binary, its own sign-in.** LearnHarness starts `agy acp` with no shell and pins it to the profile:
   ```text
-  agy acp --stdio --include-default-customizations=false --sandbox
+  agy acp --gemini-dir <profile> --app-data-dir antigravity-acp --include-default-customizations=false --sandbox
   ```
-* **Scoped ACP permissions:** Handles `session/request_permission` by approving only `mcp_learnharness_*` tool calls and declining unintended built-in shell/filesystem tools.
-* **Persistent per-chat sessions:** Keeps one live `agy acp` session per `chatId` (15-minute idle expiry, reset automatically on phase/tool/system-prompt changes) so follow-up learner turns send only new delta messages and preserve prompt caching.
-* **Working directory:** Fresh empty temporary directory (`lh-agy-acp-*` under `os.tmpdir()`), deleted when the session closes.
-* **Environment:** `externalCliEnv()` (`src/core/auth-env.ts`), which strips API keys injected by LearnHarness's own key store and leaves the user's native OS/CLI environment untouched.
-* **Version probe (`src/agent/antigravity/installation.ts`):** Settings → Providers → External CLI only runs `agy --version` (5s timeout, no auth or model calls). Minimum required version: `1.5.16`.
+  Sign-in runs the same command with `--login`. agy prints Google's link; LearnHarness checks that it is a Google authorization link that returns to `https://antigravity.google/oauth-callback`, and writes only the pasted code (or that page's callback URL) to agy's stdin. agy exchanges the code and stores the token. LearnHarness only checks that the token file exists; it never opens it.
+- **Clean environment.** Inherited Google and Gemini credentials and project variables are removed, token storage is forced into the profile, agy's auto-update is off, and a small helper takes the place of a browser so agy prints links instead of opening them.
+- **agy owns the loop.** LearnHarness passes its tools to agy as a loopback MCP server (`127.0.0.1`, random port, per-session 32-byte bearer token) in `session/new`. Each `tools/call` runs the tool and returns its result to agy. LearnHarness renders agy's `session/update` messages, thinking and usage. A posed question ends agy's turn with `session/cancel`, so the learner answers before the lesson goes on.
+- **Narrow permissions.** When agy asks permission, LearnHarness approves only its own tools that the current turn offers, matched by exact name, and only once. Everything else (shell commands, file edits, agy's own web search, other MCP servers) is rejected. The client tells agy it offers no file system or terminal, and refuses those requests if they come anyway.
+- **Clear sign-in errors.** If the profile has no sign-in, or agy reports that one is needed, the turn stops with a message pointing to Settings.
+- **Process cleanup.** One agy session is kept per chat for 15 idle minutes. Closing it ends agy's whole process tree on Windows.
+- **The agent's own file tools** treat the profile as a protected credential location and never read it.
 
-### ACP Wire Protocol (`src/agent/antigravity/acp-client.ts`)
-LearnHarness speaks standard ACP JSON-RPC 2.0 over `stdin`/`stdout`:
-1. `initialize` (`protocolVersion: 1`, `clientInfo: { name: "learnharness", version }`)
-2. `session/new` (`cwd`, `mcpServers: [learnharnessMcpConfig]`, `_meta.antigravity.systemPrompt.append`)
-3. `session/set_model` (`sessionId`, `modelId` mapped from model + thinking level via `toAcpModelId()`)
-4. `session/prompt` (`sessionId`, `prompt` content blocks — text + images)
-5. `session/cancel` on user abort
+Source: `src/agent/antigravity/`. Parts are adapted from T3 Code under the MIT license; see `src/agent/antigravity/THIRD_PARTY_NOTICES.md`.
 
-As `agy acp` runs its own loop, LearnHarness subscribes to `session/update` notifications (`agent_thought_chunk`, `agent_message_chunk`, `usage_update`) and renders them onto LearnHarness's UI SSE stream.
+## Terms of service
 
-### Direct-Execution MCP Server (`src/agent/antigravity/mcp-server.ts`)
-* Bound exclusively to `127.0.0.1:0` (loopback only, never exposed to the network).
-* Authenticated with a fresh per-turn `Authorization: Bearer <64-hex-char random token>` header using constant-time comparison (`timingSafeEqual`).
-* Handles standard MCP JSON-RPC 2.0 methods (`initialize`, `ping`, `tools/list`, `tools/call`).
-* On `tools/call`, directly invokes `tool.execute(toolCallId, args, signal)` and returns the resulting `CallToolResult` immediately to `agy acp`.
-* Closed and torn down as soon as the turn finishes or aborts.
+Google's [Antigravity terms](https://antigravity.google/terms/) permit "running the unmodified Antigravity harness through its supported interfaces—such as wrapping it with a third-party user interface (e.g., via agent client protocol) … or configuring it through supported customization and extension mechanisms (such as custom agents, MCP servers …)". They forbid using Antigravity's credentials "within third-party software, tools, or services outside the official Antigravity runtime" and "repurposing the Antigravity harness to act as a raw model proxy for an external agent loop or inference backend". The stated consequence of a violation is suspension of Antigravity access with an appeal path, with no impact on the broader Google account.
 
-### Tool-Free Fallback (`src/agent/antigravity/stream.ts`)
-* For simple non-tool operations (e.g., compaction or side questions without tools), `streamAntigravity` runs a single plain `session/prompt` with `mcpServers: []`.
-* If called with tools (`tools.length > 0`), it explicitly fails closed rather than acting as an MCP tool-loop bridge.
+This integration is built to stay inside the permitted wording: the official binary, its own sign-in, its own agent loop, and LearnHarness's tools as an MCP server. No design can promise that an account will never be flagged.
 
----
+## Limits
 
-## 3. Compliance Boundary Check (vs. Prohibited Patterns)
-
-| Pattern | Status in This Fork | Evidence |
-| :--- | :--- | :--- |
-| Running unmodified `agy` binary via documented ACP interface (`agy acp --stdio`) | **Yes (Used)** | `src/agent/antigravity/acp-agent.ts`, `acp-client.ts` |
-| Wrapping `agy` with a third-party UI via ACP | **Yes (Used)** | `src/server/chat-handler.ts` (`createAcpFrontendAgent`) |
-| Providing domain tools via a standard MCP server | **Yes (Used)** | `src/agent/antigravity/mcp-server.ts` |
-| Extracting, reading, storing, or staging OAuth tokens/grants | **No (Never)** | No credential/OAuth code anywhere in `src/agent/antigravity/` |
-| Reverse-engineering internal Google/Cloud Code endpoints | **No (Never)** | Communicates only with local `agy acp --stdio` |
-| Driving an external agent's tool loop through a paused MCP bridge | **No (Removed)** | `tool-bridge.ts` removed; `mcp-server.ts` executes tools directly; `stream.ts` rejects tool-bearing calls |
-| Exposing `agy` as a raw OpenAI/LLM HTTP API proxy | **No (Never)** | No proxy endpoint exists |
-
----
-
-## 4. File Inventory (`feat/antigravity-acp`)
-
-### New Files
-* `src/core/contracts/antigravity.ts` — Provider ID (`"antigravity"`), minimum CLI version (`1.5.16`), and status type
-* `src/agent/antigravity/constants.ts` — API ID (`"antigravity-acp"`) and error messages
-* `src/agent/antigravity/binary.ts` — Local `agy` binary discovery
-* `src/agent/antigravity/installation.ts` — `agy --version` check
-* `src/agent/antigravity/provider.ts` — Model catalog metadata & `toAcpModelId()`
-* `src/agent/antigravity/acp-client.ts` — Standard ACP JSON-RPC 2.0 stdio client
-* `src/agent/antigravity/mcp-server.ts` — Direct-execution loopback MCP server
-* `src/agent/antigravity/acp-agent.ts` — True ACP frontend adapter for `chat-handler.ts`
-* `src/agent/antigravity/stream.ts` — Tool-free single-turn ACP stream
-* `src/agent/antigravity/transcript.ts` — Message/image to ACP `ContentBlock[]` converter
-* `src/server/antigravity-config.ts` — Opt-in settings check
-* `src/server/antigravity.ts` & `app/api/antigravity/route.ts` — Same-origin installation status endpoint
-* `components/settings/antigravity-status.tsx` — Settings → Providers → External CLI toggle & status UI
-* `tests/antigravity-acp.test.ts` — Unit tests
-
-### Modified Wiring Files
-* `src/agent/models.ts`, `src/agent/side-chat.ts`
-* `src/core/index.ts`, `src/core/settings.ts`, `src/core/native-messages.ts`
-* `src/server/chat-handler.ts`, `src/server/index.ts`, `src/server/keys.ts`, `src/server/model-catalog.ts`, `src/server/plugin-inference.ts`, `src/server/pricing.ts`, `src/server/settings-body.ts`, `src/server/side-context-budget.ts`
-* `components/model-catalog.ts`, `components/settings-signal.ts`, `components/settings/keys-section.tsx`, `components/settings/model-menu.tsx`, `components/stats-bar.tsx`
-
----
-
-## 5. Short Appeal Reference (If Ever Flagged by Automated Enforcement)
-
-> I am using the unmodified official Antigravity CLI (`agy` v1.5.20+) exclusively through its documented Agent Client Protocol stdio server (`agy acp --stdio`) wrapped by a local third-party UI (a fork of open-source LearnHarness).
->
-> * The UI does not read, extract, store, or stage any Google/Antigravity OAuth tokens or credentials; `agy` manages authentication directly.
-> * The UI does not proxy Antigravity into a raw model API endpoint or hijack `agy`'s tool loop via a paused MCP bridge.
-> * `agy acp` owns the full agent and tool execution loop; LearnHarness only renders ACP `session/update` events and exposes its local tutoring tools through a standard loopback MCP server passed via ACP `session/new` (`mcpServers`).
-> * Full source code for the integration is available on branch `feat/antigravity-acp` (`src/agent/antigravity/`).
+- The model list is LearnHarness's built-in Antigravity list, not discovered from agy. Which models agy offers to an ACP client that is not an IDE has not been verified.
+- One Google account (the LearnHarness profile). Several accounts, a generic ACP provider for other agents, and showing agy's usage limits are not built yet.
+- agy cannot remove its own built-in tools; they are refused when they ask for permission. Tools that run without asking cannot be stopped this way.
+- The tutor prompt is appended to agy's own system prompt, which is written for coding.
