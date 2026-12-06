@@ -28,7 +28,7 @@ import * as path from "node:path";
 import type { ModelRole } from "../../../config.ts";
 import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMissing } from "../../core/settings.ts";
 import type { ChatStore, JobStore } from "../../core/ports.ts";
-import { runDemoBuilder } from "./demo-builder.ts";
+import { runWidgetBuilder } from "./widget-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
@@ -60,7 +60,6 @@ import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
  * runners, which read these at call time.)
  */
 export const researchModelOverride: { current?: PiEngine } = {};
-export const demoModelOverride: { current?: PiEngine } = {};
 export const visualModelOverride: { current?: PiEngine } = {};
 export const pdfModelOverride: { current?: PiEngine } = {};
 
@@ -119,11 +118,14 @@ interface LoopContext {
 	onUsage: (step: UsageStepLike) => void;
 }
 
+/** "demo" is retired (inline widgets replaced it): its saved jobs still
+ *  exist, so one recovered mid-run settles as a failure, never runs. */
+type RunnableKind = Exclude<BuiltinJobKind, "demo">;
+
 /** The kind→role table (model slots wave, 2026-09-20): which ModelRole's
  * engine each sub-agent kind runs — the engineFor injection key. */
-const KIND_ROLE: Record<BuiltinJobKind, ModelRole> = {
+const KIND_ROLE: Record<RunnableKind, ModelRole> = {
 	research: "researcher",
-	demo: "demoBuilder",
 	visual: "visualMaker",
 	pdf: "pdfReader",
 };
@@ -171,10 +173,9 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 *  tests swap scripted engines without touching deps), then the injected
 	 *  settings-resolved engineFor. undefined = the BYOK chain came up
 	 *  empty (owner, 2026-09-22) — runJob refuses below, honestly. */
-	function pickEngine(kind: BuiltinJobKind): PiEngine | undefined {
+	function pickEngine(kind: RunnableKind): PiEngine | undefined {
 		const testOverride: Record<string, { current?: PiEngine } | undefined> = {
 			researcher: researchModelOverride,
-			demoBuilder: demoModelOverride,
 			visualMaker: visualModelOverride,
 			pdfReader: pdfModelOverride,
 		};
@@ -182,11 +183,10 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	}
 
 	const KIND_RUNNERS: Record<
-		BuiltinJobKind,
+		RunnableKind,
 		(jobId: string, engine: PiEngine, input: JobToolInput | undefined, loop: LoopContext) => Promise<void>
 	> = {
 		research: (jobId, engine, input, loop) => runResearchJob(jobId, engine, input, loop),
-		demo: (jobId, engine, input, loop) => runDemoJob(jobId, engine, input, loop),
 		visual: (jobId, engine, input, loop) => runVisualJob(jobId, engine, input, loop),
 		pdf: (jobId, engine, input, loop) => runPdfJob(jobId, engine, input, loop),
 	};
@@ -198,13 +198,6 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			return;
 		}
 		if (job.status !== "running" || !isBuiltinJobKind(job.kind)) return; // plugin tasks never enter the core runner
-		const run = KIND_RUNNERS[job.kind];
-		if (!run) {
-			console.error(`[job ${jobId}] unknown kind: ${job.kind}`);
-			jobStore.updateJob(jobId, { status: "error", error: `unknown kind ${job.kind}`, activity: "failed" });
-			return;
-		}
-		const engine = pickEngine(job.kind);
 		// The per-need refusal guards (BYOK 2026-09-22 / provider-key
 		// interlude 2026-09-25): no engine for the kind's tier, or the
 		// resolved engine's provider key gone — both refuse through the SAME
@@ -243,6 +236,17 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 								};
 			await finishJob(jobId, failure);
 		};
+		if (job.kind === "demo") {
+			await refuse("the demo tool was replaced by inline widgets");
+			return;
+		}
+		const run = KIND_RUNNERS[job.kind];
+		if (!run) {
+			console.error(`[job ${jobId}] unknown kind: ${job.kind}`);
+			jobStore.updateJob(jobId, { status: "error", error: `unknown kind ${job.kind}`, activity: "failed" });
+			return;
+		}
+		const engine = pickEngine(job.kind);
 		if (!engine) {
 			const tier = ROLE_SLOT[KIND_ROLE[job.kind]];
 			const envelope = modelsNotConfigured([tier]);
@@ -406,44 +410,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		}
 	}
 
-	// ─── demo + visual ──────────────────────────────────────────────────────
-
-	async function runDemoJob(
-		jobId: string,
-		model: PiEngine | undefined,
-		passedInput: JobToolInput | undefined,
-		loop: LoopContext,
-	): Promise<void> {
-		const ctx = jobContext(jobId);
-		if (!ctx) return;
-		const { job } = ctx;
-
-		const input = (passedInput ?? resolveInput(job, passedInput)) as DemoToolInput | undefined;
-		const title = typeof input?.title === "string" && input.title.trim() ? input.title : "Interactive demo";
-		const brief = typeof input?.brief === "string" ? input.brief : "";
-
-		try {
-			jobStore.updateJob(jobId, { activity: "building demo" });
-			const result = await runDemoBuilder(
-				{ title, brief },
-				{
-					engine: model,
-					abortSignal: loop.abortSignal,
-					chatId: loop.chatId,
-					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
-				},
-			);
-			if (isDemoFailure(result) && stillRunning(jobId))
-				jobStore.updateJob(jobId, { error: result.notes ?? "demo build failed" });
-			await finishJob(jobId, result);
-		} catch (err) {
-			if (loop.abortSignal.aborted) return;
-			const reason = err instanceof Error ? err.message : String(err);
-			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
-			await finishJob(jobId, { title, html: "", tested: true, notes: `FAILED: ${reason}` });
-		}
-	}
+	// ─── visual ─────────────────────────────────────────────────────────────
 
 	async function runVisualJob(
 		jobId: string,
@@ -533,11 +500,6 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 }
 
 // ─── module-level pure helpers ──────────────────────────────────────────────
-
-/** Failure shape (W6 brief): html === "" with "FAILED: …" notes. */
-function isDemoFailure(result: DemoResult): boolean {
-	return typeof result.html !== "string" || result.html.length === 0;
-}
 
 function isVisualFailure(result: VisualResult): boolean {
 	return typeof result.svg !== "string" || result.svg.length === 0;

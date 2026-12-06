@@ -41,6 +41,7 @@ import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
+import { messageWidgetFences } from "./widget-fences.ts";
 
 /** One projected transcript part consumed by host renderers and phase/input
  * scanners. type selects the part vocabulary; common fields are optional
@@ -62,9 +63,18 @@ export interface LhViewPart extends Record<string, unknown> {
 	output?: unknown;
 	rawInput?: unknown;
 	errorText?: string;
+	/** Text parts holding a ```widget-spec fence: the inputs of widgetId. */
+	widgetSource?: WidgetSource;
 	/** Native result retained for public plugin renderers and readable fallbacks. */
 	result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
 	data?: unknown;
+}
+
+/** Where a text part's widget fences sit in their native message:
+ *  `fenceOffset` widget fences precede this text (messageWidgetFences). */
+export interface WidgetSource {
+	messageTimestamp: number;
+	fenceOffset: number;
 }
 
 /** A view message: user (bubble) or assistant (one continuous run). */
@@ -243,9 +253,14 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			// back to a spinner mid-transcript; live cards belong at the
 			// bottom, and this gate is what puts them there by construction).
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
+			let fencesBefore = 0;
 			for (const [contentIndex, block] of assistant.content.entries()) {
+				const blockText = block.type === "text" ? block.text : sendToUserText(block);
+				const blockFences = blockText?.includes("widget-spec") ? messageWidgetFences([block]).length : 0;
+				const widgetSource = blockFences > 0 ? { widgetSource: { messageTimestamp: assistant.timestamp, fenceOffset: fencesBefore } } : {};
+				fencesBefore += blockFences;
 				if (block.type === "text") {
-					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" });
+					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done", ...widgetSource });
 				} else if (block.type === "thinking") {
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {
@@ -275,7 +290,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						} else {
 							const text = sendToUserText(block);
 							if (text !== undefined) {
-								rest.push({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done" });
+								rest.push({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done", ...widgetSource });
 							}
 						}
 						// No live tool card or acknowledgement: this channel is

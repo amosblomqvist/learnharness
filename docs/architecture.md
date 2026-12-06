@@ -70,7 +70,7 @@ A side answer is **not an application turn**. [`server/side-chat.ts`](../src/ser
 | Agent | Interaction | Other tools |
 | --- | --- | --- |
 | Prober | `probe` or `recall`, `ask_user_question`, `probe_done` | Read-only files, research/PDF dispatch; gated graph readers |
-| Teacher | `quiz` or `explain`, `ask_user_question`, `plan_init` | Read-only files, research/PDF/demo/visual dispatch; `show_image` |
+| Teacher | `quiz` or `explain`, `ask_user_question`, `plan_init` | Read-only files, research/PDF dispatch, `visual` annotation; `show_image` |
 | Practitioner | `problem`, `conclude` | Read-only files, research/PDF dispatch; gated graph readers |
 
 Mechanic choices, settings toggles, and readiness affect availability. Practice side tools are composed separately from teaching toggles. Claude-family agents can receive `send_to_user`. Argument healing precedes semantic validation; invalid calls return errors the model can correct.
@@ -92,9 +92,19 @@ The probe is the same for every Teach session. After `probe_done`, the teacher's
 - User styles are files under `styles/`, managed by `/api/styles` (built-ins are read-only). The global personal instructions are `prompts/personal.md`, managed by `/api/personal-instructions` and appended to every agent.
 - Graph extraction is style-independent: it reads only teacher prose, and a fixed contract composed after every style requires each established fact to be stated there. See [prompt composition](../src/agent/prompts/README.md#teaching-styles).
 
+## Inline widgets
+
+Inline widgets are not tools. The teacher and practice agents write a closed `widget-spec` fence in their prose: JSON with a required `title` and `description`, and optional `type`, `steps`, `controls` and `interactions`. The prober has no widgets. Saved `demo` and `visual_explanation` results from older chats still render, but neither tool is offered.
+
+[`widget-fences.ts`](../src/core/widget-fences.ts) finds fences and [`widgets.ts`](../src/core/widgets.ts) validates the spec at the boundary. During the turn's stream, the server starts one build per closed fence ([`server/widgets.ts`](../src/server/widgets.ts)). A widget id hashes the chat, the assistant message timestamp, the message-wide fence index and the spec text, so a re-streamed fence is not built twice. At most two builds run at once across all chats.
+
+[`widget-builder.ts`](../src/agent/subagents/widget-builder.ts) uses the `widgetBuilder` model slot. It writes one self-contained HTML document, tests it in the headless browser helper, and allows at most two fix rounds. Results live in `ChatRecord.widgets` as `building`, `ready` or `failed` records; a failure is kind `invalid_spec`, `build` or `runtime`. Each change is announced by a `widget-changed` server event.
+
+[`inline-widget.tsx`](../components/widgets/inline-widget.tsx) renders a ready document in a `sandbox="allow-scripts"` iframe, never `allow-same-origin`. The host injects the active theme's tokens and clamps the height to 180–900 px, with a full-screen view. Runtime errors in the learner's browser go to the builder, not the chat: **Fix it** asks for a repair from the previous HTML and the error, up to three per widget, and **Retry** starts a fresh build. The routes are `GET /api/chats/[id]/widgets/[widgetId]`, with `POST` under `/retry` and `/repair`.
+
 ## Background work
 
-Research, PDF, demo, and visual tools persist jobs, acknowledge dispatch, and start independent workers through [`subagents/runner.ts`](../src/agent/subagents/runner.ts). Demos are checked using the browser helper; visuals use render-and-inspect loops. PDF/SVG rendering is native; demo execution uses Electron's browser service with system Chrome fallback. Ordinary figure SVGs receive the same two render-only repairs as their display (a missing root namespace and HTML `&nbsp;`), then rasterize only with resvg. Annotation inputs remain strict. Saved SVGs/downloads are not rewritten. Native SVG parsing/rendering failures go to the visual-maker's existing revision/failure handling, never a browser fallback; unsupported content silently ignored by resvg is not rescued by another engine.
+Research, PDF, and visual tools persist jobs, acknowledge dispatch, and start independent workers through [`subagents/runner.ts`](../src/agent/subagents/runner.ts). Visuals use render-and-inspect loops. PDF/SVG rendering is native. Widget builds and the demo helper run in the browser helper (Electron's browser service with system Chrome fallback). Ordinary figure SVGs receive the same two render-only repairs as their display (a missing root namespace and HTML `&nbsp;`), then rasterize only with resvg. Annotation inputs remain strict. Saved SVGs/downloads are not rewritten. Native SVG parsing/rendering failures go to the visual-maker's existing revision/failure handling, never a browser fallback; unsupported content silently ignored by resvg is not rescued by another engine.
 
 Worker completion and session delivery are separate. The worker saves its outcome and pending-delivery metadata before queueing a marker. [`server/jobs.ts`](../src/server/jobs.ts) delivers by steering a live agent at a native boundary or waking an idle, eligible session. Pending questions, pause, consent, or admission races can hold delivery. Only computing workers are abortable.
 
@@ -106,7 +116,7 @@ This is single-process coordination over JSON files, not a transactional queue o
 
 One process-global FIFO gate limits background **model request streams**, releasing each permit when the request ends, before tools or child waits—not after a whole agent finishes. Settings → Agent → Models → **Concurrent worker requests** (`agent.workerRequestConcurrency`) defaults to **8**, including when unset. Any positive safely representable whole integer is accepted without an arbitrary cap; invalid values are rejected, not clamped. A live increase drains queued requests immediately up to the limit; a decrease lets active requests finish and admits another only when the active count is below the new limit. Queued cancellation prevents provider dispatch.
 
-Core extractor/auditor/research/demo/visual/PDF requests and all detached `ctx.workers` tasks share the pool, even user-initiated tasks. Direct teacher/prober/practice requests and their compaction, interactive plugin-managed conversations and standalone raw plugin inference are excluded. `purpose` governs subscription consent, not worker classification. Routes and windows share a pool within one app-server process, never across independent server processes. Source-serial extraction chunks, the audit-through-merge consistency lock and the frontend three-file upload queue remain independent of this gate. See the [plugin host work/recovery map](plugin-architecture.md#inference-persistent-work-and-recovery).
+Core extractor/auditor/research/visual/PDF requests and all detached `ctx.workers` tasks share the pool, even user-initiated tasks. Direct teacher/prober/practice requests and their compaction, interactive plugin-managed conversations and standalone raw plugin inference are excluded. `purpose` governs subscription consent, not worker classification. Routes and windows share a pool within one app-server process, never across independent server processes. Source-serial extraction chunks, the audit-through-merge consistency lock and the frontend three-file upload queue remain independent of this gate. See the [plugin host work/recovery map](plugin-architecture.md#inference-persistent-work-and-recovery).
 
 ### Learner-image snapshots
 

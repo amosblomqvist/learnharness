@@ -16,6 +16,8 @@ import { chatGPTStreamError } from "../agent/chatgpt-stream.ts";
 import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
+import { runWidgetBuilder } from "../agent/subagents/widget-builder.ts";
+import { createWidgetService, type WidgetService } from "./widgets.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
 import {
@@ -193,6 +195,18 @@ function resolveEngine(role: ModelRole): PiEngine | undefined {
 function retentionForSlot(slot: ModelSlotName) {
 	return () => stores.settingsStore.readSettings()?.models?.[slot]?.cacheRetention;
 }
+
+/** The inline-widget builder service — a globalThis singleton so every
+ *  route entry shares its in-flight builds (turn-liveness precedent). */
+export const widgets: WidgetService = ((globalThis as typeof globalThis & { __lhWidgets?: WidgetService }).__lhWidgets ??= createWidgetService({
+	chatStore: stores.chatStore,
+	build: async (chatId, input, abortSignal) => {
+		const engine = resolveEngine("widgetBuilder");
+		if (!engine) return { ok: false, error: "No model is configured for the widget builder (Settings → Models)." };
+		if (!providerKeyPresent(engine.model.provider)) return { ok: false, error: `The ${engine.model.provider} API key for the widget builder is missing.` };
+		return runWidgetBuilder(input, { engine, chatId, abortSignal });
+	},
+}));
 
 setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 // The learner-filesystem policy (file-access wave): every tool registry is
@@ -821,6 +835,10 @@ export async function handleChatInput(
 					},
 					agentOpts,
 				);
+
+	// Inline widgets (plan D3/D6): teacher and practice turns only — the
+	// prober has no widgets, so its fences stay plain code.
+	if (teaching || record.kind === "practice") constructed.subscribe((event) => widgets.observe(chatId, event));
 
 	// A test-injected agent gets no usage collector (tests assert the
 	// transcript, not the money channel); when it's ours, usage flows through

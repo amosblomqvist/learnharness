@@ -288,6 +288,15 @@ describe("composeInstructions: override honoring + the byte-identical source pat
 		assert.ok(principles >= 0 && principles < contract && contract < jobs, "session contract sits between the method and the mechanics");
 	});
 
+	it("teacher and practice carry the widget-spec guidance; the prober does not; none mentions a demo tool", () => {
+		for (const kind of ["teacher", "practice"] as const) assert.match(composeInstructions(kind), /`widget-spec`/, kind);
+		assert.doesNotMatch(composeInstructions("prober"), /widget-spec/);
+		for (const kind of ["teacher", "practice", "prober"] as const) assert.doesNotMatch(composeInstructions(kind), /\bdemos?\b/i, kind);
+		for (const id of ["guided-lesson", "worked-examples"]) {
+			assert.doesNotMatch(composeInstructions("teacher", {}, { styleBody: resolveBuiltinStyle(id, {})!.body }), /\bdemos?\b/i, id);
+		}
+	});
+
 	it("an enabled override swaps in; switch off or file absent composes source", () => {
 		promptOverrides.writeOverride("prober/10-probe-doctrine.md", "CUSTOM PROBE DOCTRINE");
 		try {
@@ -465,7 +474,7 @@ describe("Practice settings API and effective prompt loading", () => {
 			assert.deepEqual(view[kind], effectivePromptSegments(kind, readSettingsRecord()?.agent?.prompts ?? {}));
 		}
 		assert.deepEqual(view.practice.map((s: { path: string }) => s.path), [
-			"practice/00-base.md", "practice/10-doctrine.md",
+			"practice/00-base.md", "practice/10-doctrine.md", "practice/20-widgets.md",
 			"shared/10-voice.md", "shared/15-accuracy.md", "shared/16-mental-model.md", "shared/35-side-conversations.md", "shared/40-formatting.md",
 		]);
 		assert.ok(!view.practice.some((s: { path: string }) => s.path === "system-prompt.md"));

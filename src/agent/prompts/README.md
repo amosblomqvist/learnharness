@@ -48,7 +48,7 @@ User styles are single `style.md`-format files under the data directory's `style
 `teacher/` holds the fixed part, composed after any style:
 
 - [`38-session-contract.md`](teacher/38-session-contract.md): every established fact must be stated in the teacher's prose, because graph extraction reads only that prose (`messageViewLines` in [`src/core/coverage.ts`](../../core/coverage.ts)). It also states the plan and question mechanics a style relies on.
-- `40-jobs`, `50-demos`, `55-images`, `56-visual-explanation`: tool mechanics.
+- `40-jobs`, `50-widgets`, `55-images`: tool and widget mechanics.
 
 The `shared/` fragments follow as before. A style can change the pedagogy completely; it cannot remove this part. A user style that skips the plan or the checks is allowed; the session simply shows no map, or stays in the Planning phase until the first tagged question.
 
