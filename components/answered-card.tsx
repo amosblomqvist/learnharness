@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ConfidenceRail } from "@/components/confidence-rail";
+import { ConfidenceRecord } from "@/components/confidence-rail";
 import { GlyphMark } from "@/components/ui/glyph-mark";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { SubmittedImages } from "./submitted-images";
@@ -273,13 +273,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			    ask never had one, and records from before the feature carry no
 			    field — nothing to show, nothing rendered. */}
 			{isQuiz && answer.confidence != null && (
-				<div className="mt-3 flex items-center gap-3" data-testid="answered-confidence">
-					<ConfidenceRail value={answer.confidence} className="min-w-0 flex-1" />
-					{/* Sized for "100%", shorter values centered (as on the question card). */}
-					<span className="w-[4ch] shrink-0 text-center font-mono text-sm tabular-nums text-muted-foreground">
-						{answer.confidence}%
-					</span>
-				</div>
+				<ConfidenceRecord value={answer.confidence} className="mt-3" />
 			)}
 			{answer.dontKnow && isQuiz && (
 				<div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>

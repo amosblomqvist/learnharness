@@ -245,3 +245,23 @@ test("footer is after host thinking, stays generation-owned on adoption, and can
 	await h.close();
 	assert.equal(original!.isConnected, false);
 });
+
+test("confidence: the answered view gets the saved values and mounts the app's record where it wants; the fallback lists them all", async () => {
+	const h = await harness();
+	const withConfidence: PluginQuestionAnswer = { ...answer, confidence: { "1": 70, "3": 0 } };
+	let context!: AnsweredContext;
+	let release!: PluginCleanup;
+	await h.render(<PluginQuestionAnswered snapshot={snapshot} answer={withConfidence} chatId="chat" registration={registration((body, props) => {
+		context = props;
+		for (const id of ["1", "2", "3"]) { const slot = body.ownerDocument.createElement("div"); slot.id = `answered-${id}`; body.append(slot); const cleanup = props.mountConfidence(slot, id); if (id === "3") release = cleanup; }
+	})} />);
+	assert.deepEqual(context.confidence, { "1": 70, "3": 0 });
+	assert.match(h.document.querySelector("#answered-1")!.innerHTML, /data-testid="answered-confidence"[\s\S]*70%/);
+	assert.equal(h.document.querySelector("#answered-2")!.innerHTML, "", "no saved value, nothing drawn");
+	assert.match(h.document.querySelector("#answered-3")!.innerHTML, /0%/);
+	await act(async () => { void release(); });
+	assert.equal(h.document.querySelector("#answered-3")!.innerHTML, "");
+	await h.render(<PluginQuestionAnswered snapshot={snapshot} answer={withConfidence} chatId="chat" />);
+	assert.equal(h.document.querySelectorAll('[data-testid="answered-confidence"]').length, 2, "without the plugin's view the app shows each saved value");
+	await h.render(card(registration((_body, props) => { assert.equal(props.confidence, undefined); })));
+});

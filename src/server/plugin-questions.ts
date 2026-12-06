@@ -3,8 +3,8 @@ import { ChatInputError } from "../core/input-events.ts";
 import { newMessageId, nativeAnswerContent, pendingPluginQuestionOf, pluginQuestionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import { validatePluginSubmissionImages, type PluginSubmissionImages } from "../core/plugin-submissions.ts";
 import {
-	samePluginQuestionOccurrence, validatePluginQuestionAnswer, clonePluginQuestionJson, freezePluginQuestionValue,
-	type PluginQuestionAnswer, type PluginQuestionCancellation, type PluginQuestionOccurrence,
+	samePluginQuestionOccurrence, validatePluginQuestionAnswer, clonePluginQuestionJson, freezePluginQuestionValue, preparePluginQuestionConfidence,
+	type PluginQuestionAnswer, type PluginQuestionConfidence, type PluginQuestionCancellation, type PluginQuestionOccurrence,
 	type PluginQuestionSnapshot, type PluginQuestionGradingOutcome,
 } from "../core/plugin-questions.ts";
 import type { NativePluginQuestionDefinition } from "../agent/plugin-question-tools.ts";
@@ -25,6 +25,7 @@ export interface PluginQuestionAnswerInput {
 	thinking?: string;
 	readingThinking?: string;
 	images?: PluginSubmissionImages;
+	confidence?: Record<string, number>;
 }
 export interface PluginQuestionDismissInput {
 	type: "dismiss-plugin-question";
@@ -101,6 +102,9 @@ export function preparePluginQuestionSubmission(record: { id: string; messages: 
 		throw new ChatInputError("Thinking images are not applicable to this question");
 	if (!readingApplicable && images?.readingThinking?.length)
 		throw new ChatInputError("Reading thinking images are not applicable to this question");
+	let confidence: PluginQuestionConfidence | undefined;
+	try { confidence = preparePluginQuestionConfidence(input.confidence); }
+	catch (error) { throw new ChatInputError(error instanceof Error ? error.message : "Invalid confidence"); }
 	const answer = validatePluginQuestionAnswer(snapshot, { chatId: record.id, answer: input.answer }, resolution.definition);
 	if (!answer.ok) throw new ChatInputError(answer.problems.join("\n"));
 	requireAuthority();
@@ -114,6 +118,7 @@ export function preparePluginQuestionSubmission(record: { id: string; messages: 
 			...(snapshot.showThinking && images.thinking?.length ? { thinking: images.thinking } : {}),
 			...(readingApplicable && images.readingThinking?.length ? { readingThinking: images.readingThinking } : {}),
 		} } : {}),
+		...(confidence ? { confidence } : {}),
 	};
 	let gradingSignal: AbortSignal | undefined;
 	let gradingSettled = false;

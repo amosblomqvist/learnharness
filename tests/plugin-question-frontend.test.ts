@@ -17,7 +17,7 @@ const deferred = <T>() => { let resolve!: (value: T) => void; const promise = ne
 const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
 const handle = (dispose = () => {}): PluginQuestionEditorHandle => ({ update() {}, focus() {}, dispose });
 const keyEvent = (key: string, extra = {}) => ({ key, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false, keyCode: 0, target: null, defaultPrevented: false, preventDefault(this: { defaultPrevented: boolean }) { this.defaultPrevented = true; }, ...extra }) as unknown as KeyboardEvent;
-const props = (): PluginQuestionEditorProps => ({ input: snapshot.input, chatId: "chat", questionId: "q1", contractVersion: 1, variant: "probe", signal: new AbortController().signal, answer: { status: "empty" }, active: true, onChange() {} });
+const props = (): PluginQuestionEditorProps => ({ input: snapshot.input, chatId: "chat", questionId: "q1", contractVersion: 1, variant: "probe", signal: new AbortController().signal, answer: { status: "empty" }, active: true, onChange() {}, mountConfidence: () => ({ setDisabled() {}, dispose() {} }) });
 
 describe("bounded plugin question frontend", () => {
 	it("publishes synchronously, requires adopted current handle and preserves every finite JSON falsy answer", () => {

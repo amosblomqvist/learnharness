@@ -266,3 +266,20 @@ test("chat-handler saves the genuine native answer before teacher construction, 
 		assert.equal(isTurnRunning(compatChat.id), false, "compatibility cancellation never runs the teacher");
 	} finally { global.__lhPlugins = previous; }
 });
+
+test("confidence: saved on the answer per sub-question, rounded and clamped, given to the model, absent when none is sent", async () => {
+	const { canonical } = await nativePose();
+	const snapshot = pendingPluginQuestionOf(canonical)!;
+	const available = () => ({ status: "available" as const, definition, signal: contribution.signal, requireActive() {} });
+	const answer = (confidence?: unknown) => preparePluginQuestionAnswer({ id: "fixture", messages: canonical }, { type: "plugin-question-answer", questionId: snapshot.questionId, occurrence: snapshot.occurrence, answer: "x", thinking: "", ...(confidence !== undefined ? { confidence: confidence as never } : {}) }, available)[0]! as any;
+	const result = answer({ "1": 70, "3": 30.4, high: 140, low: -5 });
+	assert.deepEqual(result.details.confidence, { "1": 70, "3": 30, high: 100, low: 0 });
+	const modelText = (toLlmMessages([...canonical, result]).at(-1) as any).content.map((part: any) => part.text ?? "").join("");
+	assert.deepEqual(JSON.parse(modelText).confidence, { "1": 70, "3": 30, high: 100, low: 0 }, "the model reads it as on a quiz answer");
+	assert.equal(pendingPluginQuestionOf([...canonical, result]), undefined, "the answer with confidence resolves the question");
+	assert.equal("confidence" in answer().details, false, "no slider, no field");
+	assert.equal("confidence" in answer({}).details, false, "an empty map is left out");
+	for (const bad of [5, [70], { "bad id": 70 }, { a: "70" }, { a: Number.POSITIVE_INFINITY }, Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`q${i}`, 50]))]) {
+		assert.throws(() => answer(bad), /onfidence/, JSON.stringify(bad));
+	}
+});

@@ -603,3 +603,60 @@ test("renderer replacement cancels an old capture rather than delivering it to t
 	await f.render();
 	assert.equal(f.dictation.active, false); assert.deepEqual(replacementSpeech, []); assert.deepEqual(f.state.speech, []); assert.deepEqual(f.state.fallback, []);
 });
+
+test("confidence: the app draws its own slider where the plugin mounts it, starting at 50; enabled sliders submit, disabled or disposed ones do not", async () => {
+	const f = await fixture();
+	const editorRoot = document.getElementById("plugin-editor")!.parentElement!;
+	const slot = (id: string) => { const element = document.createElement("div"); element.id = `slot-${id}`; editorRoot.append(element); return element; };
+	let first!: ReturnType<PluginQuestionEditorProps["mountConfidence"]>, second!: typeof first, third!: typeof first;
+	await act(async () => { first = f.editorProps.mountConfidence(slot("1"), "1"); second = f.editorProps.mountConfidence(slot("2"), "2"); third = f.editorProps.mountConfidence(slot("3"), "3"); });
+	const slider = (id: string) => document.querySelector(`#slot-${id} [data-testid="confidence-slider"]`) as HTMLInputElement | null;
+	assert.ok(slider("1") && slider("2") && slider("3"), "one app slider per mounted sub-question, inside the plugin's container");
+	assert.equal(document.querySelector('#slot-1 [data-testid="confidence-value"]')!.textContent, "50%");
+	assert.match(document.querySelector("#slot-1")!.innerHTML, /Confidence/);
+	// linkedom lacks native input events (React falls back to an IE polyfill): call the slider's own key handler.
+	const reactProps = (element: Element) => (element as unknown as Record<string, { onKeyDown(event: unknown): void }>)[Object.keys(element).find(key => key.startsWith("__reactProps"))!]!;
+	await act(async () => { reactProps(slider("1")!).onKeyDown({ key: "ArrowRight", preventDefault() {} }); });
+	assert.equal(document.querySelector('#slot-1 [data-testid="confidence-value"]')!.textContent, "70%", "→ moves one stop");
+	await act(async () => { second.setDisabled(true); third.dispose(); third.dispose(); });
+	assert.equal(document.querySelector('#slot-2 [data-testid="confidence-value"]')!.textContent, "—", "grayed out as on the quiz");
+	assert.equal(slider("3"), null);
+	await f.commandSubmit();
+	const sent = f.state.sent.at(-1);
+	assert.equal(sent?.type, "plugin-question-answer");
+	if (sent?.type === "plugin-question-answer") assert.deepEqual(sent.confidence, { "1": 70 });
+	assert.throws(() => f.editorProps.mountConfidence(slot("x"), "bad id"), /confidence/);
+	first.dispose();
+});
+
+test("confidence: an editor that sets an unchanged disabled state on every host update keeps its slider and submits", async () => {
+	// An unchanged state must store nothing:
+	// otherwise React renders again, the host calls update() again, and React stops with "Maximum update depth exceeded".
+	const f = await fixture();
+	let updates = 0;
+	f.replaceRegistration({ ...f.registration!, renderer: { ...f.registration!.renderer, mountAnswerEditor(container, props) {
+		const textarea = container.ownerDocument.createElement("textarea"); textarea.id = "plugin-editor"; container.append(textarea);
+		const slot = container.ownerDocument.createElement("div"); slot.id = "slot-answer"; container.append(slot);
+		const confidence = props.mountConfidence(slot, "answer");
+		confidence.setDisabled(false);
+		props.onChange({ status: "ready", value: "answer" });
+		return { update() { updates++; confidence.setDisabled(false); }, focus() { textarea.focus(); }, dispose() { confidence.dispose(); } };
+	} } });
+	await f.render();
+	assert.ok(updates < 50, `the host updated the editor ${updates} times`);
+	assert.doesNotMatch(document.body.textContent ?? "", /Question unavailable/);
+	assert.ok(document.querySelector('#slot-answer [data-testid="confidence-slider"]'));
+	assert.equal(document.querySelector('button[type="submit"]')!.hasAttribute("disabled"), false);
+	await f.commandSubmit();
+	const sent = f.state.sent.at(-1);
+	assert.equal(sent?.type, "plugin-question-answer");
+	if (sent?.type === "plugin-question-answer") assert.deepEqual(sent.confidence, { answer: 50 });
+});
+
+test("a plugin question without sliders submits no confidence", async () => {
+	const f = await fixture();
+	await f.commandSubmit();
+	const sent = f.state.sent.at(-1);
+	assert.equal(sent?.type, "plugin-question-answer");
+	assert.equal(sent && "confidence" in sent, false);
+});

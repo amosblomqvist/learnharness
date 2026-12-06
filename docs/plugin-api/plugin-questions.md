@@ -7,10 +7,13 @@
 - [JsonValue](#jsonvalue)
 - [PluginQuestionAnnotationRead](#pluginquestionannotationread)
 - [PluginQuestionAnswer](#pluginquestionanswer)
+- [PluginQuestionAnsweredContext](#pluginquestionansweredcontext)
 - [PluginQuestionAnswerState](#pluginquestionanswerstate)
 - [PluginQuestionAnswerValidationContext](#pluginquestionanswervalidationcontext)
 - [PluginQuestionAttempt](#pluginquestionattempt)
 - [PluginQuestionCancellation](#pluginquestioncancellation)
+- [PluginQuestionConfidence](#pluginquestionconfidence)
+- [PluginQuestionConfidenceHandle](#pluginquestionconfidencehandle)
 - [PluginQuestionEditorHandle](#pluginquestioneditorhandle)
 - [PluginQuestionEditorKey](#pluginquestioneditorkey)
 - [PluginQuestionEditorProps](#pluginquestioneditorprops)
@@ -206,11 +209,12 @@ export interface PluginQuestionAnswer {
     thinking?: string;
     readingThinking?: string;
     images?: PluginSubmissionImages;
+    confidence?: PluginQuestionConfidence;
     answeredAt: string;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginSubmissionImages](plugin-submissions.md#pluginsubmissionimages).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionConfidence](plugin-questions.md#pluginquestionconfidence), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginSubmissionImages](plugin-submissions.md#pluginsubmissionimages).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -224,6 +228,7 @@ export interface PluginQuestionAnswer {
 - [thinking](#pluginquestionanswer-thinking)
 - [readingThinking](#pluginquestionanswer-readingthinking)
 - [images](#pluginquestionanswer-images)
+- [confidence](#pluginquestionanswer-confidence)
 - [answeredAt](#pluginquestionanswer-answeredat)
 
 ### PluginQuestionAnswer kind
@@ -286,11 +291,96 @@ readingThinking?: string;
 images?: PluginSubmissionImages;
 ```
 
+### PluginQuestionAnswer confidence
+
+The learner's Confidence (0–100) per picked-answer sub-question, keyed by the
+id its renderer mounted the slider with. Absent when no slider was submitted.
+
+```ts
+confidence?: PluginQuestionConfidence;
+```
+
 ### PluginQuestionAnswer answeredAt
 
 ```ts
 answeredAt: string;
 ```
+
+## PluginQuestionAnsweredContext
+
+Public SDK type, exported as `PluginQuestionAnsweredContext`. Import with `import type`; the SDK has no runtime exports.
+
+What an answered view receives beyond the mount context.
+
+```ts
+export interface PluginQuestionAnsweredContext<Q = JsonValue, A = JsonValue> extends PluginQuestionMountContext<Q> {
+    readonly answer: A;
+    readonly grading?: PluginQuestionGradingOutcome;
+    readonly headerContainer?: HTMLElement;
+    readonly footerContainer?: HTMLElement;
+    readonly confidence?: PluginQuestionConfidence;
+    mountConfidence(container: HTMLElement, id: string): PluginCleanup;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginCleanup](plugins.md#plugincleanup), [PluginQuestionConfidence](plugin-questions.md#pluginquestionconfidence), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [answer](#pluginquestionansweredcontext-answer)
+- [grading](#pluginquestionansweredcontext-grading)
+- [headerContainer](#pluginquestionansweredcontext-headercontainer)
+- [footerContainer](#pluginquestionansweredcontext-footercontainer)
+- [confidence](#pluginquestionansweredcontext-confidence)
+- [mountConfidence](#pluginquestionansweredcontext-mountconfidence)
+
+### PluginQuestionAnsweredContext answer
+
+```ts
+readonly answer: A;
+```
+
+### PluginQuestionAnsweredContext grading
+
+```ts
+readonly grading?: PluginQuestionGradingOutcome;
+```
+
+### PluginQuestionAnsweredContext headerContainer
+
+```ts
+readonly headerContainer?: HTMLElement;
+```
+
+### PluginQuestionAnsweredContext footerContainer
+
+```ts
+readonly footerContainer?: HTMLElement;
+```
+
+### PluginQuestionAnsweredContext confidence
+
+The saved Confidence per sub-question id, when any was submitted.
+
+```ts
+readonly confidence?: PluginQuestionConfidence;
+```
+
+### PluginQuestionAnsweredContext mountConfidence
+
+Draw the quiz card's answered Confidence record (rail and percent) for
+`confidence[id]` into `container`; draws nothing when that id has none.
+
+```ts
+mountConfidence(container: HTMLElement, id: string): PluginCleanup;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `id` | `string` |
+
+**Returns:** `PluginCleanup`.
 
 ## PluginQuestionAnswerState
 
@@ -472,6 +562,57 @@ occurrence: PluginQuestionOccurrence;
 reason: "dismissed" | "incompatible" | "unreadable-protocol";
 ```
 
+## PluginQuestionConfidence
+
+Public SDK type, exported as `PluginQuestionConfidence`. Import with `import type`; the SDK has no runtime exports.
+
+Confidence values keyed by sub-question id (letters, digits, `_` or `-`).
+
+```ts
+export type PluginQuestionConfidence = Readonly<Record<string, number>>;
+```
+
+## PluginQuestionConfidenceHandle
+
+Public SDK type, exported as `PluginQuestionConfidenceHandle`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginQuestionConfidenceHandle {
+    setDisabled(disabled: boolean): void;
+    dispose(): void;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [setDisabled](#pluginquestionconfidencehandle-setdisabled)
+- [dispose](#pluginquestionconfidencehandle-dispose)
+
+### PluginQuestionConfidenceHandle setDisabled
+
+Gray the slider out, for example while "I don't know" is picked. A disabled
+slider's value is not submitted.
+
+```ts
+setDisabled(disabled: boolean): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `disabled` | `boolean` |
+
+**Returns:** `void`.
+
+### PluginQuestionConfidenceHandle dispose
+
+Remove the slider; its value is then not submitted. Idempotent.
+
+```ts
+dispose(): void;
+```
+
+**Returns:** `void`.
+
 ## PluginQuestionEditorHandle
 
 Public SDK type, exported as `PluginQuestionEditorHandle`. Import with `import type`; the SDK has no runtime exports.
@@ -576,16 +717,18 @@ export interface PluginQuestionEditorProps<Q = JsonValue> extends PluginQuestion
     readonly active: boolean;
     readonly answer: PluginQuestionAnswerState;
     onChange(answer: PluginQuestionAnswerState): void;
+    mountConfidence(container: HTMLElement, id: string): PluginQuestionConfidenceHandle;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionAnswerState](plugin-questions.md#pluginquestionanswerstate), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionAnswerState](plugin-questions.md#pluginquestionanswerstate), [PluginQuestionConfidenceHandle](plugin-questions.md#pluginquestionconfidencehandle), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [active](#pluginquestioneditorprops-active)
 - [answer](#pluginquestioneditorprops-answer)
 - [onChange](#pluginquestioneditorprops-onchange)
+- [mountConfidence](#pluginquestioneditorprops-mountconfidence)
 
 ### PluginQuestionEditorProps active
 
@@ -612,6 +755,26 @@ onChange(answer: PluginQuestionAnswerState): void;
 | `answer` | `PluginQuestionAnswerState` |
 
 **Returns:** `void`.
+
+### PluginQuestionEditorProps mountConfidence
+
+Mount the app's Confidence slider (the quiz card's control: stops 0, 30, 50, 70,
+90 and 100, starting at 50) for the sub-question `id` (letters, digits, `_` or `-`).
+Mount one per picked-answer sub-question, never for a typed answer. The host keeps
+the value across remounts and submits it with the answer as `confidence[id]`,
+unless the slider is disabled or disposed at submission. Mounting an id again
+replaces its earlier slider. Throws on an invalid id or a 33rd slider.
+
+```ts
+mountConfidence(container: HTMLElement, id: string): PluginQuestionConfidenceHandle;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `id` | `string` |
+
+**Returns:** `PluginQuestionConfidenceHandle`.
 
 ## PluginQuestionGradingContext
 
@@ -850,16 +1013,11 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
     supportedContractVersions: number[];
     mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q>): void | PluginCleanup | Promise<void | PluginCleanup>;
     mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
-    mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & {
-        readonly answer: A;
-        readonly grading?: PluginQuestionGradingOutcome;
-        readonly headerContainer?: HTMLElement;
-        readonly footerContainer?: HTMLElement;
-    }): void | PluginCleanup | Promise<void | PluginCleanup>;
+    mountAnswered?(container: HTMLElement, context: PluginQuestionAnsweredContext<Q, A>): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginCleanup](plugins.md#plugincleanup), [PluginQuestionEditorHandle](plugin-questions.md#pluginquestioneditorhandle), [PluginQuestionEditorProps](plugin-questions.md#pluginquestioneditorprops), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginCleanup](plugins.md#plugincleanup), [PluginQuestionAnsweredContext](plugin-questions.md#pluginquestionansweredcontext), [PluginQuestionEditorHandle](plugin-questions.md#pluginquestioneditorhandle), [PluginQuestionEditorProps](plugin-questions.md#pluginquestioneditorprops), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -910,18 +1068,13 @@ mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>)
 ### PluginQuestionRenderer mountAnswered
 
 ```ts
-mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & {
-    readonly answer: A;
-    readonly grading?: PluginQuestionGradingOutcome;
-    readonly headerContainer?: HTMLElement;
-    readonly footerContainer?: HTMLElement;
-}): void | PluginCleanup | Promise<void | PluginCleanup>;
+mountAnswered?(container: HTMLElement, context: PluginQuestionAnsweredContext<Q, A>): void | PluginCleanup | Promise<void | PluginCleanup>;
 ```
 
 | Parameter | Type |
 | --- | --- |
 | `container` | `HTMLElement` |
-| `context` | `PluginQuestionMountContext<Q> & {         readonly answer: A;         readonly grading?: PluginQuestionGradingOutcome;         readonly headerContainer?: HTMLElement;         readonly footerContainer?: HTMLElement;     }` |
+| `context` | `PluginQuestionAnsweredContext<Q, A>` |
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 

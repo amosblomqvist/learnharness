@@ -821,14 +821,18 @@ export function Chat({
 		const target = pluginQuestionTarget();
 		if (!target || !pendingPlugin || busyRef.current || compacting) return Promise.resolve(false);
 		const original = pendingPlugin;
+		// Host-owned like the answer's occurrence: submission interceptors never see or change it.
+		let confidence: Record<string, number> | undefined;
 		return runSubmission(target, () => {
 			const raw = capture();
+			confidence = raw.confidence;
 			return { type: "plugin-question-answer", answer: raw.answer, answerImages: [], thinking: { text: raw.thinking ?? "", images: [] }, readingThinking: { text: raw.readingThinking ?? "", images: [] } };
 		}, () => isCurrent() && !busyRef.current && pendingPluginQuestionOf(submissionLive.current.nativeMessages)?.questionId === original.questionId, async (prepared, attempt) => {
 			if (prepared.type !== "plugin-question-answer") return false;
 			const images = submissionImages(prepared, target.channels);
 			attempt.deliver();
 			return send({ type: "plugin-question-answer", questionId: original.questionId, occurrence: original.occurrence, answer: prepared.answer as Extract<ChatInput, { type: "plugin-question-answer" }>["answer"],
+				...(confidence ? { confidence } : {}),
 				...(original.showThinking ? { thinking: prepared.thinking.text } : {}), ...(requiresReveal ? { readingThinking: prepared.readingThinking.text } : {}), ...(images ? { images } : {}),
 			}, attempt.accepted, undefined, attempt.refused);
 		});

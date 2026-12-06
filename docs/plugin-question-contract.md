@@ -143,7 +143,7 @@ There is no host result schema, correctness/status enum, scoring or automatic ba
 
 The host answer envelope contains `kind: "plugin-question"`, `questionId`, `pluginId`,
 `typeId`, `contractVersion`, exact `answer`, applicable `thinking`/`readingThinking`,
-`answeredAt`, optional image channels and optional `grading`:
+`answeredAt`, optional image channels, optional `confidence` and optional `grading`:
 
 ```ts
 type PluginQuestionGradingOutcome = { result: JsonValue } | { error: string };
@@ -188,7 +188,8 @@ Default question presentation is host Markdown; default answered presentation is
 saved learner data. These slots are not ordinary tool renderers or cross-plugin claims.
 
 Mounts receive immutable normalized input, chat/question ID, historical contract version,
-variant and signal. `mountAnswered` adds accepted answer, optional grading and optional
+variant and signal. `mountAnswered` adds accepted answer, optional grading, saved
+`confidence` with its `mountConfidence` (see Confidence below) and optional
 readonly `headerContainer` (inline after host label) / `footerContainer` (after host answer
 thinking). These live DOM slots share the body's generation/signal/cleanup, confer no
 ownership of host heading/thinking, and disappear on failure/replacement/unmount. If absent,
@@ -205,6 +206,26 @@ Required handle: `update({answer,active})`, `focus()`, `dispose()`; optional
 Apply controlled updates without echoing publication or resetting identical selection/
 composition. Async mounts/late callbacks are exact-occurrence/generation scoped: obsolete
 handles cannot publish, focus, consume keys or receive speech.
+
+### Confidence
+
+A question can ask for the app's own Confidence slider, the same control as on the quiz
+card: stops 0, 30, 50, 70, 90 and 100, starting at 50. The editor calls
+`props.mountConfidence(container, id)` once per sub-question with a picked answer, at
+the place it wants the slider. Never mount one for a typed answer. `id` uses letters,
+digits, `_` or `-`; a question has at most 32. The returned handle has
+`setDisabled(disabled)` and `dispose()`. Disable the slider while the learner picks
+"I don't know", and dispose it when that sub-question has no picked answer. The host
+keeps each value across remounts. On submit it sends the value of every mounted,
+enabled slider. ←/→ on a focused slider move one stop.
+
+The accepted envelope then carries `confidence: { [id]: number }` (whole numbers 0–100).
+It is left out when no slider was sent, so older answers stay valid. The model reads it in
+the answer text, as it reads a quiz answer's `confidence`. `mountAnswered` receives the
+saved `confidence` and `mountConfidence(container, id)`, which draws the quiz card's
+answered record (the rail without its disc and the percent) for that id, or nothing
+when the id has no value. Without `mountAnswered`, the host's fallback lists every saved
+value.
 
 Keep mounts alive across folding, updating active state. Same-question canonical adoption
 must not remount. In-memory occurrence-keyed drafts survive remounts while the session model

@@ -59,6 +59,32 @@ export interface PluginQuestionEditorProps<Q = JsonValue> extends PluginQuestion
 	readonly answer: PluginQuestionAnswerState;
 	/** Synchronous publication; stale mount publications are ignored by the host. */
 	onChange(answer: PluginQuestionAnswerState): void;
+	/** Mount the app's Confidence slider (the quiz card's control: stops 0, 30, 50, 70,
+	 * 90 and 100, starting at 50) for the sub-question `id` (letters, digits, `_` or `-`).
+	 * Mount one per picked-answer sub-question, never for a typed answer. The host keeps
+	 * the value across remounts and submits it with the answer as `confidence[id]`,
+	 * unless the slider is disabled or disposed at submission. Mounting an id again
+	 * replaces its earlier slider. Throws on an invalid id or a 33rd slider. */
+	mountConfidence(container: HTMLElement, id: string): PluginQuestionConfidenceHandle;
+}
+export interface PluginQuestionConfidenceHandle {
+	/** Gray the slider out, for example while "I don't know" is picked. A disabled
+	 * slider's value is not submitted. */
+	setDisabled(disabled: boolean): void;
+	/** Remove the slider; its value is then not submitted. Idempotent. */
+	dispose(): void;
+}
+/** What an answered view receives beyond the mount context. */
+export interface PluginQuestionAnsweredContext<Q = JsonValue, A = JsonValue> extends PluginQuestionMountContext<Q> {
+	readonly answer: A;
+	readonly grading?: PluginQuestionGradingOutcome;
+	readonly headerContainer?: HTMLElement;
+	readonly footerContainer?: HTMLElement;
+	/** The saved Confidence per sub-question id, when any was submitted. */
+	readonly confidence?: PluginQuestionConfidence;
+	/** Draw the quiz card's answered Confidence record (rail and percent) for
+	 * `confidence[id]` into `container`; draws nothing when that id has none. */
+	mountConfidence(container: HTMLElement, id: string): PluginCleanup;
 }
 export type PluginQuestionEditorKey = "Tab" | "Enter" | "Shift+Enter" | "Escape";
 export interface PluginQuestionEditorHandle {
@@ -77,7 +103,7 @@ export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
 	supportedContractVersions: number[];
 	mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q>): void | PluginCleanup | Promise<void | PluginCleanup>;
 	mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
-	mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & { readonly answer: A; readonly grading?: PluginQuestionGradingOutcome; readonly headerContainer?: HTMLElement; readonly footerContainer?: HTMLElement }): void | PluginCleanup | Promise<void | PluginCleanup>;
+	mountAnswered?(container: HTMLElement, context: PluginQuestionAnsweredContext<Q, A>): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
 export interface PluginQuestionOccurrence {
 	messageId: string;
@@ -117,7 +143,35 @@ export interface PluginQuestionAnswer {
 	thinking?: string;
 	readingThinking?: string;
 	images?: PluginSubmissionImages;
+	/** The learner's Confidence (0–100) per picked-answer sub-question, keyed by the
+	 * id its renderer mounted the slider with. Absent when no slider was submitted. */
+	confidence?: PluginQuestionConfidence;
 	answeredAt: string;
+}
+/** Confidence values keyed by sub-question id (letters, digits, `_` or `-`). */
+export type PluginQuestionConfidence = Readonly<Record<string, number>>;
+/** Most sliders one question may carry. */
+export const PLUGIN_QUESTION_CONFIDENCE_MAX = 32;
+/** A sub-question id a confidence slider may use. */
+export const PLUGIN_QUESTION_CONFIDENCE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** Normalize submitted confidence: a plain map of up to 32 ids to finite numbers,
+ * rounded and clamped to 0–100 as the quiz does. Empty maps read as absent. Throws on
+ * anything else. */
+export function preparePluginQuestionConfidence(value: unknown): PluginQuestionConfidence | undefined {
+	if (value === undefined) return undefined;
+	if (!record(value)) throw new Error("Confidence must be a map of sub-question ids to numbers");
+	const entries = Object.entries(value);
+	if (entries.length > PLUGIN_QUESTION_CONFIDENCE_MAX) throw new Error(`Confidence covers at most ${PLUGIN_QUESTION_CONFIDENCE_MAX} sub-questions`);
+	const out: Record<string, number> = {};
+	for (const [id, number] of entries) {
+		if (!PLUGIN_QUESTION_CONFIDENCE_ID.test(id) || typeof number !== "number" || !Number.isFinite(number)) throw new Error("Confidence must be a map of sub-question ids to numbers");
+		out[id] = Math.max(0, Math.min(100, Math.round(number)));
+	}
+	return entries.length ? Object.freeze(out) : undefined;
+}
+function savedConfidence(value: unknown): boolean {
+	return record(value) && Object.keys(value).length <= PLUGIN_QUESTION_CONFIDENCE_MAX
+		&& Object.entries(value).every(([id, number]) => PLUGIN_QUESTION_CONFIDENCE_ID.test(id) && Number.isInteger(number) && (number as number) >= 0 && (number as number) <= 100);
 }
 /** Unreadable annotations remain classified as questions: never expose raw input. */
 export type PluginQuestionAnnotationRead =
@@ -491,6 +545,7 @@ function readAnswer(value: unknown, snapshot?: PluginQuestionSnapshot): PluginQu
 		const saved = clonePluginQuestionJson(value);
 		if (!record(saved) || saved.kind !== "plugin-question" || !text(saved.questionId) || typeof saved.pluginId !== "string" || !pluginId.test(saved.pluginId) || typeof saved.typeId !== "string" || !localId.test(saved.typeId) || !version(saved.contractVersion) || !own(saved, "answer") || !text(saved.answeredAt) || !Number.isFinite(Date.parse(saved.answeredAt))) return null;
 		for (const key of ["thinking", "readingThinking"] as const) if (own(saved, key) && typeof saved[key] !== "string") return null;
+		if (own(saved, "confidence") && !savedConfidence(saved.confidence)) return null;
 		const images = own(saved, "images") ? validatePluginSubmissionImages(saved.images) : undefined;
 		const canonical = snapshot ? readPluginQuestionSnapshot(snapshot) : undefined;
 		if (snapshot && !canonical) return null;

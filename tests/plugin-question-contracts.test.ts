@@ -265,6 +265,13 @@ describe("plugin question saved occurrence authority", () => {
 		assert.equal(readPluginQuestionAnswer(answer({ thinking: "", readingThinking: "" }), check)?.thinking, "");
 		assert.equal(readPluginQuestionAnswer(answer({ answer: "not integer" }), snapshot({ answerSchema: Type.Integer() })), null);
 	});
+	it("reads an optional confidence map; old answers without one stay valid; a malformed map makes the answer unreadable", () => {
+		assert.deepEqual(readPluginQuestionAnswer(answer({ confidence: { "1": 70, answer: 0, c: 100 } }), snapshot())?.confidence, { "1": 70, answer: 0, c: 100 });
+		assert.equal(readPluginQuestionAnswer(answer(), snapshot())?.confidence, undefined);
+		for (const confidence of [70, [70], { "1": 70.5 }, { "1": 101 }, { "1": -1 }, { "1": "70" }, { "bad id": 70 }]) {
+			assert.equal(readPluginQuestionAnswer(answer({ confidence: confidence as never }), snapshot()), null, JSON.stringify(confidence));
+		}
+	});
 	it("requires exact cancellation bindings and never presents host cancellation as an answer", () => {
 		const cancellation = { kind: "plugin-question-cancelled", questionId: "question-1", occurrence, reason: "dismissed" };
 		assert.deepEqual(readPluginQuestionCancellation(cancellation, snapshot()), cancellation);

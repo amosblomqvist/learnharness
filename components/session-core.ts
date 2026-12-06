@@ -69,7 +69,9 @@ export interface SessionRecordReadOptions {
 	/** Preserve reattach's existing non-OK-record replay fallback. */
 	tolerateHttpFailure?: boolean;
 }
-export interface PluginQuestionDraft { answer: PluginQuestionAnswerState; thinking: string; readingThinking: string }
+export interface PluginQuestionDraft { answer: PluginQuestionAnswerState; thinking: string; readingThinking: string;
+	/** Confidence stops per slider id; a slider not yet moved has none and submits 50. */
+	confidence?: Record<string, number> }
 export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
 
 /** How often to poll turnInFlight while a racing turn runs (409 retry). */

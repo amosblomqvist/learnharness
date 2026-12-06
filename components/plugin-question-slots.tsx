@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { ConfidenceRecord } from "./confidence-rail";
 import { freezePluginQuestionValue, clonePluginQuestionJson, type PluginQuestionMountContext, type PluginQuestionAnswer, type PluginQuestionSnapshot, type PluginQuestionGradingOutcome } from "@/src/core";
 import type { PluginCleanup } from "@/src/core";
 import type { QuestionRendererRegistration } from "./plugin-manager";
@@ -16,6 +18,9 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 }) {
 	const root = useRef<HTMLDivElement>(null);
 	const [unavailable, setUnavailable] = useState(false);
+	// Confidence records the answered view placed, drawn by the app.
+	const [records, setRecords] = useState<readonly { container: HTMLElement; value: number; token: object; key: string }[]>([]);
+	const recordKeys = useRef(0);
 	const mount = answer ? registration?.renderer.mountAnswered : registration?.renderer.mountQuestion;
 	const failure = useRef(failed); failure.current = failed;
 	useEffect(() => {
@@ -46,8 +51,18 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 			release(); setUnavailable(true); failure.current?.();
 		};
 		const context = questionMountContext(snapshot, chatId, controller.signal);
+		const confidence = answer?.confidence;
+		const mountConfidence = (target: HTMLElement, id: string): PluginCleanup => {
+			const value = typeof id === "string" && confidence && Object.hasOwn(confidence, id) ? confidence[id] : undefined;
+			if (controller.signal.aborted || value === undefined || !(target instanceof HTMLElement)) return () => {};
+			const token = {};
+			const key = String(++recordKeys.current);
+			setRecords(previous => [...previous, { container: target, value, token, key }]);
+			return () => setRecords(previous => previous.filter(record => record.token !== token));
+		};
+		controller.signal.addEventListener("abort", () => setRecords([]), { once: true });
 		try {
-			Promise.resolve(mount(container, answer ? Object.freeze({ ...context, answer: freezePluginQuestionValue(clonePluginQuestionJson(answer.answer)), ...(snapshot.requiresGrading && answer.grading !== undefined ? { grading: freezePluginQuestionValue(clonePluginQuestionJson(answer.grading)) as PluginQuestionGradingOutcome } : {}), ...(headerContainer ? { headerContainer } : {}), ...(footerContainer ? { footerContainer } : {}) }) : context as never)).then(value => {
+			Promise.resolve(mount(container, answer ? Object.freeze({ ...context, answer: freezePluginQuestionValue(clonePluginQuestionJson(answer.answer)), ...(confidence ? { confidence } : {}), mountConfidence, ...(snapshot.requiresGrading && answer.grading !== undefined ? { grading: freezePluginQuestionValue(clonePluginQuestionJson(answer.grading)) as PluginQuestionGradingOutcome } : {}), ...(headerContainer ? { headerContainer } : {}), ...(footerContainer ? { footerContainer } : {}) }) : context as never)).then(value => {
 				if (controller.signal.aborted) dispose(value); else cleanup = value;
 			}, fail);
 		} catch { fail(); }
@@ -59,9 +74,12 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 		{/* Keep the host root attached even during fallback so a replacement
 		    generation can mount immediately; each mount still owns its child. */}
 		<div ref={root} hidden={fallback} />
+		{!fallback && records.map(record => createPortal(<ConfidenceRecord value={record.value} />, record.container, record.key))}
 		{fallback && (answer
 			? <div className="whitespace-pre-wrap text-sm">{typeof answer.answer === "string" ? answer.answer : JSON.stringify(answer.answer, null, 2)}</div>
 			: <ToolContentResponse>{snapshot.input.question}</ToolContentResponse>)}
+		{/* Without the plugin's view, the app still shows every saved confidence. */}
+		{fallback && answer?.confidence && Object.entries(answer.confidence).map(([id, value]) => <ConfidenceRecord key={id} value={value} className="mt-2" />)}
 	</>;
 }
 

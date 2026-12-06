@@ -131,10 +131,13 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginPromptPart](plugins.md#pluginpromptpart) | `plugins` |
 | [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread) | `plugin-questions` |
 | [PluginQuestionAnswer](plugin-questions.md#pluginquestionanswer) | `plugin-questions` |
+| [PluginQuestionAnsweredContext](plugin-questions.md#pluginquestionansweredcontext) | `plugin-questions` |
 | [PluginQuestionAnswerState](plugin-questions.md#pluginquestionanswerstate) | `plugin-questions` |
 | [PluginQuestionAnswerValidationContext](plugin-questions.md#pluginquestionanswervalidationcontext) | `plugin-questions` |
 | [PluginQuestionAttempt](plugin-questions.md#pluginquestionattempt) | `plugin-questions` |
 | [PluginQuestionCancellation](plugin-questions.md#pluginquestioncancellation) | `plugin-questions` |
+| [PluginQuestionConfidence](plugin-questions.md#pluginquestionconfidence) | `plugin-questions` |
+| [PluginQuestionConfidenceHandle](plugin-questions.md#pluginquestionconfidencehandle) | `plugin-questions` |
 | [PluginQuestionEditorHandle](plugin-questions.md#pluginquestioneditorhandle) | `plugin-questions` |
 | [PluginQuestionEditorKey](plugin-questions.md#pluginquestioneditorkey) | `plugin-questions` |
 | [PluginQuestionEditorProps](plugin-questions.md#pluginquestioneditorprops) | `plugin-questions` |
@@ -274,4 +277,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **160 public types**, **55 supporting declarations**, **961 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **163 public types**, **55 supporting declarations**, **971 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

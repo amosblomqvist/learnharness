@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { ChatInput } from "@/src/core";
-import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
+import { CONFIDENCE_STOPS, DEFAULT_CONFIDENCE_INDEX, PLUGIN_QUESTION_CONFIDENCE_ID, PLUGIN_QUESTION_CONFIDENCE_MAX, pluginQuestionOccurrenceKey, type PluginQuestionConfidenceHandle, type PluginQuestionSnapshot } from "@/src/core";
+import { ConfidenceSlider } from "./confidence-rail";
 import type { PluginQuestionDraft } from "./session-core";
 import type { QuestionRendererRegistration } from "./plugin-manager";
 import { usePlugins } from "./plugins";
@@ -19,6 +21,15 @@ import type { PreparePluginQuestionSubmission } from "./plugin-submission-adapte
 import { Button } from "./ui/button";
 
 const keyOf = (snapshot: PluginQuestionSnapshot) => pluginQuestionOccurrenceKey(snapshot.occurrence);
+
+/** One mounted Confidence slider: where the plugin placed it, and whether it is grayed out. */
+interface ConfidenceSlot { container: HTMLElement; disabled: boolean; token: object }
+/** The submitted confidence: every mounted, enabled slider's stop (50 until moved). */
+function submittedConfidence(slots: ReadonlyMap<string, ConfidenceSlot>, values: Readonly<Record<string, number>> | undefined): Record<string, number> | undefined {
+	const out: Record<string, number> = {};
+	for (const [id, slot] of slots) if (!slot.disabled) out[id] = values?.[id] ?? CONFIDENCE_STOPS[DEFAULT_CONFIDENCE_INDEX]!;
+	return Object.keys(out).length ? out : undefined;
+}
 
 interface PluginQuestionDockProps {
 	viewReader?: import("./session-view-readers").ViewReaderRef<{ available: boolean }>;
@@ -44,6 +55,8 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 	const leaseKey = useRef(keyOf(snapshot));
 	const [failed, setFailed] = useState(false);
 	const [submitting, setSubmitting] = useState(false);
+	const [confidenceSlots, setConfidenceSlots] = useState<ReadonlyMap<string, ConfidenceSlot>>(() => new Map());
+	const slotsRef = useRef(confidenceSlots); slotsRef.current = confidenceSlots;
 	const [, render] = useReducer(n => n + 1, 0);
 	const latch = useRef(false);
 	const current = useRef({ snapshot, draft, expanded, reveal, ready, reconciliation, available, registration, failed });
@@ -67,8 +80,32 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 		if (!mountRegistration || !editor.current) return;
 		const container = editor.current.ownerDocument.createElement("div");
 		editor.current.append(container);
+		let alive = true;
+		const mountConfidence = (target: HTMLElement, id: string): PluginQuestionConfidenceHandle => {
+			if (!(target instanceof HTMLElement) || typeof id !== "string" || !PLUGIN_QUESTION_CONFIDENCE_ID.test(id)) throw new Error("Invalid confidence slider");
+			if (!alive) return { setDisabled() {}, dispose() {} };
+			if (!slotsRef.current.has(id) && slotsRef.current.size >= PLUGIN_QUESTION_CONFIDENCE_MAX) throw new Error(`A question carries at most ${PLUGIN_QUESTION_CONFIDENCE_MAX} confidence sliders`);
+			const token = {};
+			const change = (next: (slot: ConfidenceSlot) => ConfidenceSlot | undefined) => {
+				if (!alive) return;
+				const slot = slotsRef.current.get(id);
+				if (slot?.token !== token) return;
+				const replaced = next(slot);
+				// An unchanged slot stores nothing: editors may repeat setDisabled from update(), which this render calls.
+				if (replaced === slot) return;
+				const slots = new Map(slotsRef.current);
+				if (replaced) slots.set(id, replaced); else slots.delete(id);
+				slotsRef.current = slots; setConfidenceSlots(slots);
+			};
+			const slots = new Map(slotsRef.current).set(id, { container: target, disabled: false, token });
+			slotsRef.current = slots; setConfidenceSlots(slots);
+			return {
+				setDisabled(disabled) { change(slot => slot.disabled === !!disabled ? slot : { ...slot, disabled: !!disabled }); },
+				dispose() { change(() => undefined); },
+			};
+		};
 		const generation = createQuestionEditorLease({
-			props: { ...questionMountContext(snapshot, chatId, new AbortController().signal), answer: draft.answer, active: expanded && canonicalReady && ready && !reveal, onChange() {} },
+			props: { ...questionMountContext(snapshot, chatId, new AbortController().signal), answer: draft.answer, active: expanded && canonicalReady && ready && !reveal, onChange() {}, mountConfidence },
 			publish: answer => { const now = current.current; if (now.registration === registration && keyOf(now.snapshot) === key && now.available) draft.answer = answer; }, changed: render, failed: () => setFailed(true),
 		});
 		lease.current = generation;
@@ -76,7 +113,11 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 		leaseKey.current = key;
 		try { Promise.resolve(mountRegistration.renderer.mountAnswerEditor(container, generation.props)).then(handle => generation.adopt(handle), () => generation.fail()); }
 		catch { generation.fail(); }
-		return () => { if (lease.current === generation) lease.current = null; generation.dispose(); container.remove(); };
+		return () => {
+			alive = false;
+			if (lease.current === generation) lease.current = null; generation.dispose(); container.remove();
+			slotsRef.current = new Map(); setConfidenceSlots(slotsRef.current);
+		};
 	}, [key, chatId, mountRegistration]);
 	useLayoutEffect(() => {
 		if (lease.current && (leaseRegistration.current !== registration || leaseKey.current !== key || !mountRegistration)) { lease.current.dispose(); lease.current = null; }
@@ -96,7 +137,9 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 			const capture = (): Extract<ChatInput, { type: "plugin-question-answer" }> => {
 				const now = current.current;
 				if (!valid() || now.draft.answer.status !== "ready") throw new Error("Question is no longer ready");
+				const confidence = submittedConfidence(slotsRef.current, now.draft.confidence);
 				return { type: "plugin-question-answer", questionId: now.snapshot.questionId, occurrence: now.snapshot.occurrence, answer: now.draft.answer.value,
+					...(confidence ? { confidence } : {}),
 					...(now.snapshot.showThinking ? { thinking: now.draft.thinking } : {}),
 					...(now.snapshot.variant === "teach" && now.snapshot.input.type === "check" ? { readingThinking: now.draft.readingThinking } : {}),
 				};
@@ -153,6 +196,12 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 				{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
 				{unavailable && <p role="status" className="text-sm text-muted-foreground">Question unavailable</p>}
 				<div ref={editor} className={unavailable || failed ? "hidden" : "min-w-0"} />
+				{/* The app's own Confidence sliders, drawn where the plugin placed them. */}
+				{[...confidenceSlots].map(([id, slot]) => createPortal(
+					<ConfidenceSlider stepKeys disabled={slot.disabled}
+						index={Math.max(0, CONFIDENCE_STOPS.indexOf(draft.confidence?.[id] ?? CONFIDENCE_STOPS[DEFAULT_CONFIDENCE_INDEX]!))}
+						onIndexChange={index => { draft.confidence = { ...draft.confidence, [id]: CONFIDENCE_STOPS[index]! }; render(); }} />,
+					slot.container, id))}
 			</div>
 			{/* Plugin DOM is intentionally outside the footer's native form. */}
 			<form onSubmit={event => { event.preventDefault(); void submit(); }} className="border-t border-border/60 p-1.5">
