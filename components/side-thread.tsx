@@ -202,14 +202,14 @@ function sideThreadViewport(): SideThreadViewport {
 }
 
 const RESIZE_HANDLES: { edge: SideThreadResizeEdge; className: string }[] = [
-	{ edge: "n", className: "inset-x-3 top-0 h-2 cursor-ns-resize" },
-	{ edge: "s", className: "inset-x-3 bottom-0 h-2 cursor-ns-resize" },
-	{ edge: "w", className: "inset-y-3 left-0 w-2 cursor-ew-resize" },
-	{ edge: "e", className: "inset-y-3 right-0 w-2 cursor-ew-resize" },
-	{ edge: "nw", className: "left-0 top-0 size-3 cursor-nwse-resize" },
-	{ edge: "ne", className: "right-0 top-0 size-3 cursor-nesw-resize" },
-	{ edge: "sw", className: "bottom-0 left-0 size-3 cursor-nesw-resize" },
-	{ edge: "se", className: "bottom-0 right-0 size-3 cursor-nwse-resize" },
+	{ edge: "n", className: "inset-x-1.5 -top-1.5 h-2 cursor-ns-resize" },
+	{ edge: "s", className: "inset-x-1.5 -bottom-1.5 h-2 cursor-ns-resize" },
+	{ edge: "w", className: "inset-y-1.5 -left-1.5 w-2 cursor-ew-resize" },
+	{ edge: "e", className: "inset-y-1.5 -right-1.5 w-2 cursor-ew-resize" },
+	{ edge: "nw", className: "-left-1.5 -top-1.5 size-3 cursor-nwse-resize" },
+	{ edge: "ne", className: "-right-1.5 -top-1.5 size-3 cursor-nesw-resize" },
+	{ edge: "sw", className: "-bottom-1.5 -left-1.5 size-3 cursor-nesw-resize" },
+	{ edge: "se", className: "-bottom-1.5 -right-1.5 size-3 cursor-nwse-resize" },
 ];
 
 /** Retains #451's anchored placement and draggable header; all eight
@@ -276,7 +276,7 @@ export function SideThreadPopover({ state, chatId, composer, ...handlers }: { st
 	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
 		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
 	return <div ref={boxRef} role="dialog" aria-label="Side question" data-testid="side-thread-popover"
-		style={{ position: "fixed", zIndex: 60, ...style }} className="lh-no-drag flex flex-col overflow-hidden rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]">
+		style={{ position: "fixed", zIndex: 60, ...style }} className="lh-no-drag flex flex-col overflow-visible rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]">
 		<SideThreadBody key={state.threadId} state={state} chatId={chatId} {...handlers} onDragStart={startDrag} />
 		{RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-side-resize={edge}
 			data-testid={edge === "s" ? "side-thread-resize" : `side-thread-resize-${edge}`} className={`absolute touch-none ${className}`}
