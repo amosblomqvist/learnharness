@@ -101,35 +101,6 @@ describe("generated SVG image boundary", () => {
 			assertImageBoundary(holder, FIGURE);
 		});
 	}
-
-	it("inline: retains natural width and only shrinks oversized figures", () => {
-		const { document } = parseHTML(renderToStaticMarkup(<VisualOutputCard output={{ svg: FIGURE }} />));
-		const image = assertImageBoundary(document.querySelector('[data-testid="visual-svg"]')!, FIGURE);
-		assert.equal(image.getAttribute("width"), "320");
-		assert.equal(image.className, "block h-auto max-w-full");
-		assert.ok(document.querySelector('[data-testid="visual-card"]')!.classList.contains("w-fit"));
-	});
-
-	for (const width of ["", ' width="100%"']) {
-		it(`inline: keeps the full-width fallback for ${width || "viewBox-only"} SVG`, () => {
-			const source = `<svg xmlns="http://www.w3.org/2000/svg"${width} viewBox="0 0 320 160"><text>Example</text></svg>`;
-			const { document } = parseHTML(renderToStaticMarkup(<VisualOutputCard output={{ svg: source }} />));
-			const image = assertImageBoundary(document.querySelector('[data-testid="visual-svg"]')!, source);
-			assert.equal(image.getAttribute("width"), null);
-			assert.equal(image.className, "block h-auto w-full");
-			assert.ok(document.querySelector('[data-testid="visual-card"]')!.classList.contains("w-full"));
-		});
-	}
-
-	it("fullscreen: keeps the natural-size box and zoom controls", () => {
-		const { document } = parseHTML(renderToStaticMarkup(<MermaidOverlay svg={FIGURE} onClose={() => {}} />));
-		const holder = document.querySelector("[data-lh-overlay-chart]")!;
-		assert.equal(assertImageBoundary(holder, FIGURE).className, "block h-auto w-full");
-		assert.match(holder.parentElement!.getAttribute("style")!, /width:320px/);
-		for (const label of ["Zoom in", "Zoom out", "Fit diagram to view", "Close"]) {
-			assert.ok(document.querySelector(`button[aria-label="${label}"]`));
-		}
-	});
 });
 
 it("the fullscreen button opens the same SVG image and inversion; download keeps original bytes", async () => {

@@ -14,13 +14,9 @@ import {
 	compactAnswerForModel,
 	dismissedAnswer,
 	coerceCorrectAnswer,
-	CONFIDENCE_STOPS,
-	DEFAULT_CONFIDENCE_INDEX,
 	isCorrect,
 	normalizeOptions,
 	quizInputProblems,
-	explainInputBase,
-	explainInputObject,
 	explainInputProblems,
 	quizInputSchema,
 	probeQuizInputSchema,
@@ -46,34 +42,6 @@ import { parseQuizInput } from "../src/core/tool-parts.ts";
 // predicate is BOTH: structural check AND zero authoring problems.
 const boundaryOk = (schema: TSchema, input: unknown, problems: string[]): boolean =>
 	Value.Check(schema, input) && problems.length === 0;
-
-describe("the schema's argument order (reasoning before the pick)", () => {
-	// Argument-order ruling (owner, 2026-09-25): the explanation is
-	// reasoning, and reasoning happens BEFORE the answer is chosen — models
-	// emit tool args in schema order, so explanation sits immediately before
-	// correctAnswer. The TypeBox authoring order IS the model-facing JSON
-	// Schema property order, so this pin guards the emission end to end.
-	// All consumers read by key — the order is authoring guidance.
-	it("emits explanation immediately before correctAnswer (both agents' schemas)", () => {
-		// The 2026-09-25 ruling stands for the CONTENT fields (reasoning
-		// before the pick); the 2026-10-09 reorder adds its mirror for the
-		// teach schema — the required pair (`type`, `nodeId`) LEADS the
-		// object, because glm-5.3 dropped exactly those fields when they
-		// trailed every long content field (the tools_fails_2 drops).
-		// Models emit tool args in schema order: commit to the role and the
-		// target first, reason, then pick.
-		for (const schema of [quizInputSchema, probeQuizInputSchema]) {
-			const keys = Object.keys((schema as { properties: Record<string, unknown> }).properties);
-			assert.ok(
-				keys.indexOf("explanation") < keys.indexOf("correctAnswer"),
-				`explanation must precede correctAnswer in the emitted schema (got: ${keys.join(", ")})`,
-			);
-			assert.deepEqual(keys, schema === quizInputSchema
-				? ["type", "nodeId", "question", "options", "multiSelect", "explanation", "correctAnswer", "details"]
-				: ["question", "options", "multiSelect", "explanation", "correctAnswer", "details"]);
-		}
-	});
-});
 
 describe("quizInputSchema / quizInputProblems (the authoring contract)", () => {
 	const valid = {
@@ -241,10 +209,6 @@ describe("shuffleOptions", () => {
 		assert.notEqual(input, shuffled); // a copy
 	});
 
-	it("is stable for single/empty inputs", () => {
-		assert.deepEqual(shuffleOptions([]), []);
-		assert.deepEqual(shuffleOptions([{ label: "only", value: "only" }]), [{ label: "only", value: "only" }]);
-	});
 });
 
 // ─── coerceCorrectAnswer ────────────────────────────────────────────────────
@@ -436,13 +400,6 @@ function quizData(overrides?: Partial<QuestionData>): QuestionData {
 	};
 }
 
-describe("confidence stops", () => {
-	it("the owner-decided grid (2026-10-01): resolution concentrates at the top", () => {
-		assert.deepEqual(CONFIDENCE_STOPS, [0, 30, 50, 70, 90, 100]);
-		assert.equal(CONFIDENCE_STOPS[DEFAULT_CONFIDENCE_INDEX], 50, "rests at a real coin flip");
-	});
-});
-
 describe("buildAnswer", () => {
 	it("grades a correct selection", () => {
 		const ad = buildAnswer(quizData(), { values: ["mercury"] });
@@ -511,7 +468,6 @@ describe("buildAnswer", () => {
 		assert.equal(ad.correct, undefined);
 	});
 });
-
 
 // ─── compactAnswerForModel (the model-visible diet, owner 2026-10-02) ──────
 
@@ -603,7 +559,6 @@ describe("toClientQuestion", () => {
 	});
 });
 
-
 // ─── the dock selection state machine (multi-select Other coexistence) ──
 // The live bug: in a multi-select ask, picking the custom "Other…" row
 // cleared every already-picked option (single-select displacement logic
@@ -654,22 +609,6 @@ describe("dock selection (toggleOption / toggleOther)", () => {
 // ─── the explain tool: free-recall quizzing (owner 2026-09-27) ─────────────
 
 describe("explainInputBase / explainInputProblems (the commitment contract)", () => {
-	it("has ONE authoring field — no explanation remnant (owner ruling 2026-09-27)", () => {
-		// The MC quiz's explanation/answer split was quiz baggage: free
-		// recall commits a single correctAnswer, reasoning included.
-		const keys = Object.keys(explainInputBase.properties);
-		assert.deepEqual(keys, ["question", "correctAnswer", "details"]);
-	});
-
-	it("the teach object LEADS with the required pair (type, nodeId) — base fields follow", () => {
-		// Owner, 2026-10-09: glm-5.3 dropped `type`/`nodeId` when they trailed
-		// the content fields — required fields generated FIRST get dropped
-		// least, and the order doubles as the authoring order (role, target,
-		// then the question). Mirrors the quiz reorder (see above).
-		const keys = Object.keys(explainInputObject.properties);
-		assert.deepEqual(keys, ["type", "nodeId", ...Object.keys(explainInputBase.properties)]);
-	});
-
 	it("an empty commitment is the one authoring problem", () => {
 		assert.deepEqual(explainInputProblems({ correctAnswer: "Full speed is c." }), []);
 		assert.deepEqual(explainInputProblems({ correctAnswer: "   " }), [

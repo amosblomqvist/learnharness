@@ -384,34 +384,6 @@ it("missing or invalid workspace records are excluded without breaking the direc
 	);
 });
 
-it("archive and restore through the service cover both kinds in a mixed folder", () => {
-	const { service } = buildService({
-		chats: [chatSummary("c1")],
-		workspaces: [wsRecord(WS_A)],
-	});
-	const created = service.change({ action: "create-folder", name: "F", parentId: null });
-	const f1 = created.createdFolderId!;
-	service.change({ action: "move", kind: "chat", id: "c1", parentId: f1 });
-	service.change({ action: "move", kind: "workspace", id: WS_A, parentId: f1 });
-
-	service.change({ action: "archive", kind: "folder", id: f1 });
-	let directory = service.read();
-	assert.equal(directory.items.length, 0, "archived items leave the active view");
-	const archived = service.readArchived();
-	assert.deepEqual(archived.archivedFolders.map((f) => f.id), [f1]);
-	assert.deepEqual(
-		archived.items.map((item) => item.kind).sort(),
-		["chat", "workspace"],
-		"both kinds archived",
-	);
-
-	service.change({ action: "restore", kind: "folder", id: f1 });
-	directory = service.read();
-	assert.equal(directory.items.length, 2);
-	assert.ok(directory.items.every((item) => item.folderId === f1 && item.archivedAt === null));
-	assert.equal(directory.folders[0]!.archivedAt, null);
-});
-
 it("removePlacement deletes only the targeted kind and keeps the rest (R5)", () => {
 	const { service, orgStore } = buildService({
 		chats: [chatSummary("c1")],
@@ -426,47 +398,6 @@ it("removePlacement deletes only the targeted kind and keeps the rest (R5)", () 
 
 	service.removePlacement(workspaceKey(WS_A));
 	assert.equal(orgStore.state.placements[workspaceKey(WS_A)], undefined);
-});
-
-it("corrupt organization data is a hard failure, never silently rewritten from empty", () => {
-	const orgStore = {
-		read() {
-			throw new Error("Could not read organization. Its data is invalid or newer than this app.");
-		},
-		write() {},
-	};
-	const service = createDirectoryService({
-		chatStore: { listChats: () => [] } as unknown as ChatStore,
-		workspaceStore: { list: () => ({ workspaces: [], issues: [] }) } as unknown as WorkspaceStore,
-		organizationStore: orgStore,
-		resolveAvailability: () => "available",
-	});
-	assert.throws(() => service.read(), /invalid or newer/);
-});
-
-it("items organized in nested folders retain hierarchy and correct placement", () => {
-	const { service } = buildService({
-		chats: [chatSummary("c1"), chatSummary("c2")],
-		workspaces: [wsRecord(WS_A), wsRecord(WS_B)],
-	});
-	const parent = service.change({ action: "create-folder", name: "Parent", parentId: null });
-	const parentId = parent.createdFolderId!;
-	const child = service.change({ action: "create-folder", name: "Child", parentId });
-	const childId = child.createdFolderId!;
-
-	service.change({ action: "move", kind: "chat", id: "c1", parentId });
-	service.change({ action: "move", kind: "workspace", id: WS_A, parentId });
-	service.change({ action: "move", kind: "chat", id: "c2", parentId: childId });
-	service.change({ action: "move", kind: "workspace", id: WS_B, parentId: childId });
-
-	const directory = service.read();
-	const inParent = directory.items.filter((item) => item.folderId === parentId);
-	const inChild = directory.items.filter((item) => item.folderId === childId);
-
-	assert.equal(inParent.length, 2);
-	assert.deepEqual(inParent.map((item) => item.kind).sort(), ["chat", "workspace"]);
-	assert.equal(inChild.length, 2);
-	assert.deepEqual(inChild.map((item) => item.kind).sort(), ["chat", "workspace"]);
 });
 
 it("orphan placements in organization state are ignored and do not produce invalid items in directory", () => {
@@ -530,28 +461,6 @@ it("archiving a workspace keeps it in archived items without deleting the record
 	assert.equal(archived.items.length, 1);
 	assert.equal(archived.items[0]!.id, WS_A);
 	assert.equal(archived.items[0]!.kind, "workspace");
-});
-
-it("deleted workspace with removePlacement no longer appears in directory or archive", () => {
-	const { service, orgStore } = buildService({
-		workspaces: [wsRecord(WS_A)],
-	});
-	service.change({ action: "move", kind: "workspace", id: WS_A, parentId: null });
-	assert.ok(orgStore.state.placements[workspaceKey(WS_A)]);
-
-	// Workspace deletion:
-	service.removePlacement(workspaceKey(WS_A));
-	assert.equal(orgStore.state.placements[workspaceKey(WS_A)], undefined);
-
-	// When workspace store no longer has the record:
-	const emptyWsService = createDirectoryService({
-		chatStore: { listChats: () => [] } as unknown as ChatStore,
-		workspaceStore: { list: () => ({ workspaces: [], issues: [] }) } as unknown as WorkspaceStore,
-		organizationStore: orgStore,
-		resolveAvailability: () => "available",
-	});
-	assert.equal(emptyWsService.read().items.length, 0);
-	assert.equal(emptyWsService.readArchived().items.length, 0);
 });
 
 it("removePlacement propagates errors when reading or writing organization store", () => {

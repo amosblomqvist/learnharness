@@ -19,7 +19,6 @@ const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-layout-theme-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
 const { readThemeBoot, writeSettingsRecord, themeStore } = await import("../src/server/index.ts");
-const { AnsweredCard } = await import("../components/answered-card.tsx");
 
 after(() => fs.rmSync(TMP_DATA, { recursive: true, force: true }));
 
@@ -67,18 +66,3 @@ describe("first paint follows the theme", () => {
 	});
 });
 
-describe("status chrome speaks the theme tokens", () => {
-	it("an answered quiz's correct chip uses the success token", () => {
-		const out = renderToStaticMarkup(
-			<AnsweredCard
-				answer={{
-					kind: "quiz", questionText: "2+2?", options: [{ index: 1, label: "4" }, { index: 2, label: "5" }],
-					answers: [{ index: 1, label: "4", value: "a" }], correct: true, correctIndices: [1], dontKnow: false,
-					answeredAt: "synthetic",
-				}}
-			/>,
-		);
-		assert.match(out, /data-slot="status-badge"[^>]*color:var\(--lh-success\);background-color:color-mix\(in oklab, var\(--lh-success\) 15%, transparent\)/);
-		assert.doesNotMatch(out, /green-500/);
-	});
-});

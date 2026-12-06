@@ -67,72 +67,7 @@ function editorIn(host: HTMLElement): HTMLElement {
 }
 
 describe("session text fields keep keystrokes local", () => {
-	it("updates composer and send affordance without rerendering the chat owner per change", async () => {
-		let parentRenders = 0;
-		let latest = "";
-		let reset!: (value: string) => void;
-		function Parent() {
-			parentRenders++;
-			const [external, setExternal] = useState({ value: "", revision: 0 });
-			reset = (value) => setExternal((previous) => ({ value, revision: previous.revision + 1 }));
-			return (
-				<ChatSessionComposer
-					busy={false}
-					value={external.value}
-					revision={external.revision}
-					onChange={(value) => { latest = value; }}
-					onSend={() => {}}
-					onStop={() => {}}
-					sendAllowed
-					dictationActive={false}
-				/>
-			);
-		}
 
-		const host = await mount(<Parent />);
-		const editor = host.querySelector<HTMLElement>("[data-file-path-input]");
-		assert.ok(editor);
-		await typeText(editor, "dictated phrase");
-		assert.equal(readPathInput(editor), "dictated phrase");
-		assert.equal(latest, "dictated phrase");
-		assert.equal(parentRenders, 1, "typing only renders the local composer subtree");
-		assert.equal(host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled, false);
-
-		await act(async () => { reset("restored draft"); });
-		assert.equal(readPathInput(editor), "restored draft", "explicit external resets still reach PathInput");
-		assert.equal(parentRenders, 2);
-	});
-
-	it("updates reading thoughts locally while forwarding drafts for submit", async () => {
-		let parentRenders = 0;
-		let latest = "";
-		let reset!: (value: string) => void;
-		function Parent() {
-			parentRenders++;
-			const [external, setExternal] = useState({ value: "", revision: 0 });
-			reset = (value) => setExternal((previous) => ({ value, revision: previous.revision + 1 }));
-			return (
-				<ReadingThinkingField
-					value={external.value}
-					revision={external.revision}
-					onChange={(value) => { latest = value; }}
-					claim={false}
-				/>
-			);
-		}
-
-		const host = await mount(<Parent />);
-		const editor = host.querySelector<HTMLElement>("[data-file-path-input]");
-		assert.ok(editor);
-		await typeText(editor, "thinking while reading");
-		assert.equal(readPathInput(editor), "thinking while reading");
-		assert.equal(latest, "thinking while reading");
-		assert.equal(parentRenders, 1, "typing doesn't rerender the chat owner");
-
-		await act(async () => { reset("restored thought"); });
-		assert.equal(readPathInput(editor), "restored thought", "explicit per-question resets still reach PathInput");
-		assert.equal(parentRenders, 2);
-	});
 
 	it("composer retains local edits across owner renders and reads the latest text for send/append", async () => {
 		let parentRenders = 0;

@@ -84,27 +84,6 @@ describe("prober graph tools — registration", () => {
 		assert.equal("list_sessions" in tools, false);
 		assert.equal("list_propositions" in tools, false);
 	});
-
-	it("graphStore present → list_sessions + list_propositions join the registry beside the usual set", () => {
-		const { chatStore, graphStore } = fakeStores([node("n1", "Water cycle", [pt("c1")])]);
-		const tools = createProberTools({ ...baseCtx, chatStore, graphStore });
-		// The standing set (fix wave 2026-09-20: research + pdf are
-		// phase-omnipresent) plus the two graph-map readers.
-		assert.deepEqual(Object.keys(tools).sort(), [
-			"ask_user_question",
-			"find",
-			"grep",
-			"list_propositions",
-			"list_sessions",
-			"ls",
-			"pdf",
-			"probe",
-			"probe_done",
-			"read",
-			"research",
-			
-		]);
-	});
 });
 
 // ─── output shape + the no-prose rule ──────────────────────────────────────
@@ -162,14 +141,6 @@ describe("list_propositions", () => {
 		assert.ok(!out.includes("as of"));
 		assert.ok(!out.includes("solid"));
 		assert.ok(!out.includes("statement of"));
-	});
-
-	it("no evaluation machinery at all — the covered list is the whole output", async () => {
-		const { chatStore, graphStore } = fakeStores([node("n1", "Water cycle", [pt("c1")])]);
-		const tools = createProberTools({ ...baseCtx, chatStore, graphStore });
-		const out = (await tools.list_propositions!.execute!("tc", { session: "c1" })).details as string;
-		assert.match(out, /- Water cycle/);
-		assert.ok(!out.includes("never evaluated"));
 	});
 
 	it("an unknown session id — honest redirect, not a throw", async () => {

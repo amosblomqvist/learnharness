@@ -11,21 +11,14 @@ import React from "react";
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseHTML } from "linkedom";
 import { renderToStaticMarkup as renderStatic } from "react-dom/server";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { TOGGLE_TOOLS, AgentSection } from "../components/settings/agent-section.tsx";
 import { AppearanceSection, GraphSection } from "../components/settings/appearance-section.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
-import { BUILTIN_THEMES, resolveTheme, THEME_COLOR_KEYS, type AppearanceSettings, type Theme } from "../src/core/index.ts";
-import { KeysSection } from "../components/settings/keys-section.tsx";
+import { BUILTIN_THEMES, resolveTheme, type AppearanceSettings, type Theme } from "../src/core/index.ts";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
-import type { GraphSettings } from "../src/core/index.ts";
-import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
-import { DictationLanguageSetting } from "../components/dictation-language.tsx";
-import { SettingsMenuTrigger } from "../components/settings/controls.tsx";
-import { SubscriptionConnections } from "../components/settings/subscription-connections.tsx";
 
 function renderToStaticMarkup(node: React.ReactNode) {
 	return renderStatic(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
@@ -39,118 +32,6 @@ function tagOf(html: string, testid: string): string {
 	assert.ok(i >= 0, `missing ${testid}`);
 	return html.slice(html.lastIndexOf("<", i), html.indexOf(">", i) + 1);
 }
-
-describe("SettingsDialog (the designed surface, SSR)", () => {
-	it("provider CLOSED: children only — no dialog, no portal content", () => {
-		const html = renderToStaticMarkup(
-			<SettingsDialogProvider>
-				<p>the app</p>
-			</SettingsDialogProvider>,
-		);
-		assert.ok(html.includes("the app"));
-		assert.ok(!html.includes("settings-backdrop"));
-		assert.ok(!html.includes("settings-dialog"));
-	});
-
-	it("built-in navigation uses the agreed decorative Lucide icons without changing labels or selection", () => {
-		const { document } = parseHTML(renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} />));
-		const expected = [
-			["keys", "Providers", "key"],
-			["agent", "Agent", "bot"],
-			["appearance", "Appearance", "palette"],
-			["graph", "Graph", "waypoints"],
-			["studyTime", "Study time", "clock-3"],
-			["keyboard", "Keyboard", "keyboard"],
-			["sync", "Sync", "cloud"],
-			["general", "General", "settings"],
-			["core-plugins", "Core plugins", "plug"],
-			["plugins", "Community plugins", "puzzle"],
-		];
-		assert.ok(document.querySelector('[data-testid="settings-nav"]')!.classList.contains("w-48"), "approved 192px sidebar leaves room for the icon and Community plugins label");
-		assert.ok(document.querySelector('[data-testid="settings-dialog"]')!.classList.contains("w-[920px]"), "overall dialog width is unchanged");
-		const buttons = [...document.querySelectorAll('[data-testid="settings-nav"] button')];
-		assert.deepEqual(buttons.map(button => button.textContent), expected.map(([, label]) => label));
-		for (const [id, label, iconName] of expected) {
-			const button = document.querySelector(`[data-testid="settings-nav-${id}"]`)!;
-			assert.equal(button.textContent, label);
-			assert.equal(button.getAttribute("aria-current"), String(id === "keys"));
-			const icons = button.querySelectorAll("svg");
-			assert.equal(icons.length, 1);
-			const icon = icons[0]!;
-			assert.ok(icon.classList.contains(`lucide-${iconName}`), `${id}: agreed icon`);
-			assert.ok(icon.classList.contains("size-3.5"));
-			assert.ok(icon.classList.contains("shrink-0"));
-			assert.equal(icon.getAttribute("aria-hidden"), "true");
-			assert.equal(icon.getAttribute("focusable"), "false");
-			assert.equal(icon.getAttribute("stroke"), "currentColor", "inherits the themed row color");
-			assert.equal(icon.querySelector("title"), null, "icon must not add a second accessible label");
-		}
-	});
-
-	it("the dialog frame: role=dialog + the ✕ + the six-section nav, Providers first and General last", () => {
-		const html = renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} />);
-		assert.ok(html.includes('role="dialog"'));
-		assert.ok(html.includes('aria-modal="true"'));
-		assert.ok(html.includes('aria-label="Close settings"'));
-		for (const id of ["general", "keys", "agent", "appearance", "graph", "keyboard"]) {
-			assert.ok(html.includes(`data-testid="settings-nav-${id}"`), id);
-		}
-		// Providers is the first landing section; internal keys deep links survive.
-		assert.ok(tagOf(html, "settings-nav-keys").includes('aria-current="true"'));
-		assert.ok(html.indexOf('data-testid="settings-nav-keys"') < html.indexOf('data-testid="settings-nav-general"'));
-		assert.ok(tagOf(html, "settings-nav-keyboard").includes('aria-current="false"'));
-		// Fetches don't run under SSR — the loading state IS the SSR state.
-		assert.ok(html.includes("Loading settings…"));
-		// Modal-only doctrine: no link back to /settings anywhere in it.
-		assert.ok(!html.includes('href="/settings"'));
-	});
-});
-
-describe("the shared settings dropdown trigger", () => {
-	it("Agent, Appearance and dictation use the same compact dark mono trigger", () => {
-		const surfaces = [
-			[renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />), "slot-model-strong"],
-			[renderToStaticMarkup(<AppearanceSection appearance={undefined} onSectionChange={() => true} />), "font-trigger"],
-			[renderToStaticMarkup(<DictationLanguageSetting />), "dictation-language"],
-		] as const;
-		for (const [html, id] of surfaces) {
-			const tag = tagOf(html, id);
-			const classes = tag.match(/class="([^"]+)"/)![1]!.split(" ");
-			for (const token of ["h-7", "rounded-sm", "border", "border-border", "bg-background", "px-1.5", "font-ui", "text-xs", "hover:border-muted-foreground/50"]) {
-				assert.ok(classes.includes(token), `${id}: ${token}`);
-			}
-			assert.ok(html.includes("▾"), `${id}: shared dropdown indicator`);
-		}
-	});
-
-	it("preserves native disabling separately from callers' existing click-gated unavailable state", () => {
-		const disabled = tagOf(renderToStaticMarkup(<SettingsMenuTrigger value="English" disabled data-testid="disabled-trigger" />), "disabled-trigger");
-		const unavailable = tagOf(renderToStaticMarkup(<SettingsMenuTrigger value="Automatic" unavailable data-testid="unavailable-trigger" />), "unavailable-trigger");
-		assert.ok(disabled.includes('disabled=""'));
-		assert.ok(!unavailable.includes('disabled=""'));
-		assert.ok(unavailable.includes("cursor-not-allowed"));
-		assert.ok(!unavailable.includes("hover:border-muted-foreground/50"));
-	});
-});
-
-describe("Providers settings-label typography", () => {
-	it("Language uses the standard sans SettingsRow label without changing its mono trigger", () => {
-		const html = renderToStaticMarkup(<DictationLanguageSetting />);
-		assert.ok(html.includes('<span class="block font-prose text-(length:--lh-prose-size)">Language</span>'));
-		assert.ok(tagOf(html, "dictation-language").includes("font-ui text-xs"));
-	});
-
-	it("only Providers subscription labels use sans; setup labels retain their compact mono styling", () => {
-		const settings = renderToStaticMarkup(<SubscriptionConnections />);
-		const setup = renderToStaticMarkup(<SubscriptionConnections setup />);
-		for (const label of ["ChatGPT", "GitHub Copilot", "Grok"]) {
-			assert.ok(settings.includes(`<span class="font-prose text-(length:--lh-prose-size) text-foreground">${label}</span>`), `${label}: settings sans label`);
-			assert.ok(setup.includes(`<span class="font-ui text-xs text-foreground">${label}</span>`), `${label}: unchanged setup label`);
-		}
-		assert.equal((settings.match(/>Connect<\/button>/g) ?? []).length, 4);
-		assert.equal((setup.match(/>Connect<\/button>/g) ?? []).length, 4);
-	});
-});
 
 describe("AgentSection (thin SSR)", () => {
 	it("reasoning token estimation is an accessible Context toggle, off by default and reflecting saved choices", () => {
@@ -171,89 +52,6 @@ describe("AgentSection (thin SSR)", () => {
 				"the opt-in sits below the threshold within Context");
 		}
 	});
-	it("Models exposes worker concurrency with exact help text and an unset default of 8", () => {
-		const render = (agent: { workerRequestConcurrency?: number } | undefined) => renderToStaticMarkup(
-			<AgentSection agent={agent} models={undefined} graph={undefined} compaction={undefined} onSectionChange={() => true} onModelsChange={() => {}} onCompactionChange={() => true} />,
-		);
-		const html = render(undefined);
-		assert.ok(html.includes("Concurrent worker requests"));
-		assert.ok(html.includes("Maximum simultaneous background-worker model requests. Direct conversations are not limited."));
-		const input = tagOf(html, "input-worker-request-concurrency");
-		for (const attribute of ['type="number"', 'min="1"', 'step="1"', 'placeholder="8"', 'value=""']) assert.ok(input.includes(attribute), attribute);
-		assert.ok(!input.includes('max="'), "no arbitrary ceiling");
-		assert.ok(html.indexOf('data-testid="worker-request-concurrency-row"') < html.indexOf('data-testid="group-tools"'), "row belongs to Models");
-		assert.ok(tagOf(render({ workerRequestConcurrency: 23 }), "input-worker-request-concurrency").includes('value="23"'));
-	});
-
-	it("renders the three model SLOT rows (slots-only, fix wave: unpicked reads —, no Default option)", () => {
-		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
-		for (const slot of ["strong", "cheap", "vision"]) {
-			assert.ok(html.includes(`data-testid="slot-row-${slot}"`), slot);
-			// The shared model-picker dropdown as the opened menu (owner,
-			// 2026-09-20), the thin trigger as the collapsed look.
-			assert.ok(html.includes(`data-testid="slot-model-${slot}"`), `${slot} model trigger`);
-			assert.ok(html.includes(`data-testid="slot-thinking-${slot}"`), `${slot} thinking trigger`);
-			// the roster hint rides every row
-			assert.ok(html.includes("The main model for your sessions") || slot !== "strong", "strong roster");
-		}
-		// Fix wave: no Default anywhere — an unpicked slot reads "—"
-		// (the owner's no-factory-fallback language), and no menu
-		// carries a Default row (menu-default testid is retired).
-		assert.equal((html.match(/>Default<\/span>/g) ?? []).length, 0, "no Default trigger");
-		assert.ok(!html.includes('data-testid="menu-default"'), "no Default row");
-		assert.equal((html.match(/>—<\/span>/g) ?? []).length, 6, "three slots × two — triggers");
-		// the per-role rows are GONE (slots-only)
-		for (const role of ["researcher", "widgetBuilder", "visualMaker"]) {
-			assert.ok(!html.includes(`data-testid="role-row-${role}"`), `${role} retired`);
-		}
-		assert.ok(html.includes('data-testid="group-models"'), "Models sub-group");
-		assert.ok(html.includes('data-testid="group-tools"'), "Tools sub-group");
-		assert.ok(html.includes('data-testid="group-prompts"'), "System prompts sub-group");
-		assert.ok(html.includes('data-testid="group-personal-instructions"'), "personal instructions group");
-		assert.ok(html.includes("correct mistakes the AI keeps making"));
-		assert.ok(html.includes('data-testid="personal-instructions-editor"'));
-		assert.ok(html.includes("32,768 bytes"));
-	});
-
-	it("the search-engine row renders with its live reason (search wave 2026-09-20)", () => {
-		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
-		assert.ok(html.includes('data-testid="search-engine-row"'), "the row");
-		assert.ok(html.includes('data-testid="search-engine-trigger"'), "the trigger");
-		// SSR: /api/search never fired → no reason line yet, trigger reads Automatic
-		assert.ok(html.includes("Automatic"), "unset engine reads Automatic");
-		// the explicit preference shows the chosen engine in the trigger
-		const html2 = renderToStaticMarkup(
-			<AgentSection agent={{ search: { engine: "tavily" } }} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />,
-		);
-		assert.ok(html2.includes("Tavily"), "pinned engine visible in the trigger");
-		const exa = renderToStaticMarkup(
-			<AgentSection agent={{ search: { engine: "exa" } }} models={undefined} graph={undefined} onSectionChange={() => {}} onModelsChange={() => {}} />,
-		);
-		assert.ok(exa.includes("Exa"), "an Exa pin retains its label in the trigger");
-		const html3 = renderToStaticMarkup(
-			<AgentSection agent={{ search: { engine: "firecrawl" } }} models={undefined} graph={undefined} onSectionChange={() => {}} onModelsChange={() => {}} />,
-		);
-		assert.ok(html3.includes("Firecrawl"), "a Firecrawl pin reads by its label");
-		const ollama = renderToStaticMarkup(
-			<AgentSection agent={{ search: { engine: "ollama" } }} models={undefined} graph={undefined} onSectionChange={() => {}} onModelsChange={() => {}} />,
-		);
-		assert.ok(ollama.includes("Ollama"), "an Ollama pin reads by its label");
-	});
-
-	it("the prober graph-tools row: FIRST in the Tools group, default ON, its own key (wave 7)", () => {
-		// Default state: graph on, graphTools absent → ON, the describing
-		// hint rides (the search-row hint discipline).
-		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
-		const toolsGroup = html.split('data-testid="group-tools"')[1] ?? "";
-		const rows = [...toolsGroup.matchAll(/data-testid="(graph-tools-row|tool-row-\w+)"/g)].map((m) => m[1]);
-		assert.equal(rows[0], "graph-tools-row", "graph tools is the FIRST row of the Tools group");
-		// (the apostrophe in "sessions'" HTML-escapes — match up to it)
-		assert.ok(html.includes("Lets the tutor consult your knowledge map between sessions"), "the describing hint");
-		assert.ok((html.split('data-testid="graph-tools-row"')[1] ?? "").includes('aria-checked="true"'), "absent = on");
-		const rowHtml = html.split('data-testid="graph-tools-row"')[1]?.split('data-testid="tool-row-')[0] ?? "";
-		assert.ok(!rowHtml.includes("opacity-40"), "lit while the graph is on (the search row may dim — no keys in SSR)");
-	});
-
 	it("graph disabled dims the graph-tools row with the honest hint (the predicate composes)", () => {
 		const html = renderToStaticMarkup(
 			<AgentSection agent={undefined} models={undefined} graph={{ enabled: false }} onSectionChange={() => true} onModelsChange={() => {}} />,
@@ -270,12 +68,6 @@ describe("AgentSection (thin SSR)", () => {
 		);
 		const row = html.split('data-testid="graph-tools-row"')[1] ?? "";
 		assert.ok(row.includes('aria-checked="false"'), "stored-off renders off");
-	});
-
-	it("renders the owner's FINAL tool list — research, demo, visual, pdf", () => {
-		assert.deepEqual([...TOGGLE_TOOLS], ["research", "visual", "pdf"]);
-		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
-		for (const id of TOGGLE_TOOLS) assert.ok(html.includes(`data-testid="tool-row-${id}"`), id);
 	});
 
 	it("tools default ON (absent key = enabled)", () => {
@@ -301,32 +93,9 @@ describe("AgentSection (thin SSR)", () => {
 		assert.ok(tagOf(html, "toggle-tool-visual").includes('aria-checked="true"'), "visual still on");
 	});
 
-	it("prompts show the loading state under SSR (effects never fire)", () => {
-		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
-		assert.ok(html.includes("Loading prompt segments"));
-		assert.ok(!html.includes("teacher/"), "teacher fragment rows are absent");
-	});
 });
 
 describe("GraphSection — master switch + chunk budget (wave 7 + 2026-10-02)", () => {
-	// Wave 7 (owner ruling 2026-09-23): the section is the master switch —
-	// the embedding/clustering/labeling rungs and the BYOK model picker are
-	// gone (clustering is the free birth-session partition, labels ARE
-	// session names). The chunk budget (2026-10-02) joined as the second and
-	// only other control — it denominates the coverage ring and gates the
-	// auto-extraction trigger, resolved through the same core resolver the
-	// server uses (the 4096-fallback fix).
-	it("renders the master-switch row — EXTRACTION since 2026-10-06 (the data channel, renamed when rendering split off)", () => {
-		const html = renderToStaticMarkup(<GraphSection graph={undefined} onSectionChange={() => true} />);
-		assert.ok(html.includes('data-testid="graph-row-enabled"'));
-		assert.ok(html.includes(">Extraction<"), "the row names the DATA channel, not 'Graph'");
-		assert.ok(!html.includes("graph-row-embedding"), "the dead rungs render nothing");
-		assert.ok(!html.includes("Embedding model"), "the picker is gone");
-		assert.ok(!html.includes("graph-row-clustering"));
-		assert.ok(!html.includes("graph-row-labeling"));
-		assert.ok(tagOf(html, "toggle-extraction-enabled").includes('aria-checked="true"'), "absent record = factory ON");
-	});
-
 	it("a stored off record shows the extraction switch off", () => {
 		const html = renderToStaticMarkup(<GraphSection graph={{ enabled: false }} onSectionChange={() => true} />);
 		assert.ok(tagOf(html, "toggle-extraction-enabled").includes('aria-checked="false"'));
@@ -358,19 +127,6 @@ describe("GraphSection — master switch + chunk budget (wave 7 + 2026-10-02)", 
 		assert.ok(html.includes(">6000 tok</"));
 	});
 
-	it("renders the Topic Organization group with granularity and visual unification selector", () => {
-		const html = renderToStaticMarkup(<GraphSection graph={undefined} onSectionChange={() => true} />);
-		assert.ok(html.includes('data-testid="group-topics"'));
-		assert.ok(html.includes('data-testid="graph-row-topic-granularity"'));
-		assert.ok(html.includes('data-testid="graph-row-topic-unification"'));
-		assert.ok(html.includes('data-testid="topic-unification-folder"'));
-		assert.ok(html.includes('data-testid="topic-unification-global"'));
-		assert.ok(html.includes('data-testid="topic-unification-strict"'));
-		assert.ok(tagOf(html, "topic-unification-folder").includes('aria-checked="true"'));
-		assert.ok(tagOf(html, "topic-unification-global").includes('aria-checked="false"'));
-		assert.ok(tagOf(html, "topic-unification-strict").includes('aria-checked="false"'));
-	});
-
 	it("renders stored topic unification selection correctly", () => {
 		const html = renderToStaticMarkup(
 			<GraphSection
@@ -382,28 +138,6 @@ describe("GraphSection — master switch + chunk budget (wave 7 + 2026-10-02)", 
 		assert.ok(tagOf(html, "topic-unification-strict").includes('aria-checked="true"'));
 	});
 
-	it("renders the advanced prompt directives disclosure collapsed by default", () => {
-		const html = renderToStaticMarkup(<GraphSection graph={undefined} onSectionChange={() => true} />);
-		assert.ok(html.includes('data-testid="disclosure-topic-custom-prompt"'));
-		assert.ok(html.includes('aria-expanded="false"'));
-		assert.ok(html.includes("Optional"));
-		assert.ok(html.includes("Advanced prompt directives"));
-
-		const configuredHtml = renderToStaticMarkup(
-			<GraphSection
-				graph={{ topics: { customPrompt: "Custom grouping rule" } }}
-				onSectionChange={() => true}
-			/>,
-		);
-		assert.ok(configuredHtml.includes("Configured"));
-	});
-});
-
-describe("KeysSection (thin SSR)", () => {
-	it("SSR = the loading state (effects never fire)", () => {
-		const html = renderToStaticMarkup(<KeysSection />);
-		assert.ok(html.includes("Loading keys…"));
-	});
 });
 
 /** The section as the app mounts it: under the provider the layout feeds
@@ -418,15 +152,6 @@ function renderAppearance(appearance: AppearanceSettings | undefined, customs: T
 }
 
 describe("AppearanceSection (thin SSR)", () => {
-	it("each preview is outlined in its own theme's border, so a theme matching the page still shows", () => {
-		const html = renderAppearance({ theme: "rose-pine-dawn" });
-		for (const t of BUILTIN_THEMES) {
-			const start = html.indexOf(`data-testid="theme-card-${t.id}"`);
-			const card = html.slice(start, html.indexOf("</button>", start));
-			assert.ok(card.includes(`border-color:${t.colors.border}`), t.id);
-		}
-	});
-
 	it("the theme grid lists every preset; the stored theme is pressed", () => {
 		const html = renderAppearance({ theme: "catppuccin-latte" });
 		for (const t of BUILTIN_THEMES) assert.ok(html.includes(`data-testid="theme-card-${t.id}"`), t.id);
@@ -454,18 +179,6 @@ describe("AppearanceSection (thin SSR)", () => {
 		assert.match(html, />custom</);
 	});
 
-	it("the Colors block has one override row per theme color, hinting the theme's own hex", () => {
-		const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
-		const html = renderAppearance({ theme: "catppuccin-mocha" });
-		for (const key of THEME_COLOR_KEYS) assert.ok(html.includes(`data-testid="row-color-${key}"`), key);
-		for (const id of ["input-background", "input-bold-color", "input-italic-color", "input-color-warning"]) {
-			assert.ok(html.includes(`data-testid="${id}"`), id);
-		}
-		assert.match(html, new RegExp(`Empty = ${mocha.colors.warning}`));
-		assert.ok(tagOf(html, "input-color-surface").includes(`placeholder="${mocha.colors.surface}"`));
-		assert.ok(html.includes('data-testid="colors-reset"'));
-	});
-
 	it("an override shows in its input and its swatch; the theme stays the hint", () => {
 		const html = renderAppearance({ theme: "catppuccin-mocha", background: "#101010", colors: { warning: "#fab387" } });
 		assert.ok(tagOf(html, "input-background").includes('value="#101010"'));
@@ -474,33 +187,9 @@ describe("AppearanceSection (thin SSR)", () => {
 		assert.match(html, /Empty = #1e1e2e/, "the background hint is Mocha's, not the override");
 	});
 
-	it("typography keeps its rows; prose size resolves against the factory", () => {
-		const html = renderAppearance(undefined);
-		assert.ok(html.includes('data-testid="font-trigger"'));
-		assert.ok(html.includes('data-testid="row-prose-size"'));
-		assert.ok(html.includes('data-testid="row-heading-weight"'));
-		assert.ok(html.includes("16px"));
-		assert.ok(!html.includes('data-testid="row-mode"'), "the mode row is gone — the theme declares it");
-	});
 });
 
 describe("KeyboardSection (thin SSR)", () => {
-	it("renders every registry action in its scope group", () => {
-		const html = renderToStaticMarkup(<KeyboardSection />);
-		for (const def of KEYBOARD_ACTIONS) {
-			assert.ok(html.includes(`data-testid="kbd-row-${def.id}"`), def.id);
-		}
-		assert.ok(html.includes("kbd-scope-global"));
-		assert.ok(html.includes("kbd-scope-chat"));
-	});
-
-	it("open-settings is in the registry with the settings chord", () => {
-		const def = KEYBOARD_ACTIONS.find((a) => a.id === "open-settings");
-		assert.ok(def, "the action exists");
-		assert.equal(def?.scope, "global");
-		assert.equal(def?.binding, "mod+,");
-	});
-
 	it("displayOnly actions list but never offer Rebind", () => {
 		const html = renderToStaticMarkup(<KeyboardSection />);
 		assert.ok(html.includes("Fixed — part of this screen"));

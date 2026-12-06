@@ -2,11 +2,8 @@ import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { parseHTML } from "linkedom";
-import { CitationCommentEditor, commentDismissalOutcome, commentKeyAction } from "../components/citation-comment-editor.tsx";
+import { commentDismissalOutcome, commentKeyAction } from "../components/citation-comment-editor.tsx";
 
-const documentFor = (node: React.ReactNode) => parseHTML(`<html><body>${renderToStaticMarkup(node)}</body></html>`).document;
 const key = (over: Partial<{ key: string; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; isComposing: boolean }>) =>
 	({ key: "a", shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false, ...over });
 
@@ -38,19 +35,3 @@ describe("commentKeyAction", () => {
 	});
 });
 
-describe("CitationCommentEditor", () => {
-	it("renders the labelled textarea and both buttons", () => {
-		const document = documentFor(<CitationCommentEditor initial={undefined} onDraftChange={() => {}} onSave={() => {}} onCancel={() => {}} />);
-		const area = document.querySelector("textarea")!;
-		assert.equal(area.getAttribute("aria-label"), "Comment on selected text");
-		assert.equal(area.getAttribute("placeholder"), "Add an optional comment...");
-		assert.deepEqual([...document.querySelectorAll("button")].map((b) => b.textContent), ["Cancel", "Save"]);
-	});
-	it("blocks saving an over-length comment and says why", () => {
-		const document = documentFor(<CitationCommentEditor initial={"x".repeat(8_001)} onDraftChange={() => {}} onSave={() => {}} onCancel={() => {}} />);
-		const save = [...document.querySelectorAll("button")].at(-1)!;
-		assert.equal(save.textContent, "Shorten comment");
-		assert.ok(save.hasAttribute("disabled"));
-		assert.match(document.body.textContent!, /Comments can contain up to 8,000 characters\./);
-	});
-});

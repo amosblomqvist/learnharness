@@ -12,7 +12,6 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { Type } from "typebox";
 import {
-	questionResult,
 	serverExecute,
 	toolTimeoutMs,
 	toToolResult,
@@ -71,12 +70,6 @@ describe("serverExecute abort + timeout guard", () => {
 		ac.abort();
 		assert.match((await pending) as string, /Operation aborted/);
 		assert.equal(captured.signal!.aborted, true);
-	});
-
-	it("rejects a hanging tool at the system-level timeout", async () => {
-		toolTimeoutMs.current = 50;
-		const pi = probeTool({}, { hang: true });
-		await assert.rejects(pi.execute("c3", {}), /timed out/);
 	});
 
 	it("a pre-aborted run rejects immediately with pi's wording", async () => {

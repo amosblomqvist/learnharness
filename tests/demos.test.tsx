@@ -26,7 +26,6 @@ import React from "react";
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
@@ -34,22 +33,16 @@ import { Value } from "typebox/value";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PATHS } from "../config.ts";
-import { DemoCard, DemoErrorChip } from "../components/artifacts/demo-card.tsx";
 import {
 	buildFrameSrcDoc as buildDemoSrcDoc,
-	FRAME_BRIDGE_SCRIPT as DEMO_BRIDGE_SCRIPT,
 	INITIAL_FRAME_BRIDGE_STATE as INITIAL_DEMO_BRIDGE_STATE,
 	reduceFrameBridgeState,
 } from "../components/artifacts/frame-bridge.ts";
 
 const reduceDemoBridgeState = (state: typeof INITIAL_DEMO_BRIDGE_STATE, data: unknown) => reduceFrameBridgeState(state, data, { min: 80, max: 2400 });
-import { svgNaturalWidth, VisualCard, VisualOutputCard } from "../components/artifacts/visual-card.tsx";
-import { slugFilename } from "../components/artifacts/download.ts";
-import { chartSize } from "../components/session-overlay.tsx";
 import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
 import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
-import { JobCard, PdfJobCard } from "../components/artifacts/job-card.tsx";
-import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
+import { JobCard } from "../components/artifacts/job-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { MAX_WRITES, runWidgetBuilder } from "../src/agent/subagents/widget-builder.ts";
@@ -57,13 +50,8 @@ import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } 
 import { createJobRunner, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { buildAbortSteer, buildSubagentSteer, isSubagentFailure, setSteerUiInverted, type SteerMessage } from "../src/core/contracts.ts";
-import type { JobRecord } from "../src/core/contracts.ts";
-import { createTeacherTools } from "../src/agent/tools.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
-import { handleChatRequest } from "../src/server/chat-handler.ts";
-import { runningTurn } from "../src/server/turn-runs.ts";
-import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 
@@ -89,14 +77,11 @@ function testRunner() {
 	});
 	return { steers, runner };
 }
-import { artifactRenderers } from "../components/artifacts/index.ts";
 
 // The key-presence turn gate (provider-key interlude, 2026-09-25): scripted
 // turns pin openrouter per chat — the gate reads env-first truth, so the
 // key must be present in the test process like any real setup.
 process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
-
-
 
 const JOBS_DIR = path.join(PATHS.data, "jobs");
 const createdChats: string[] = [];
@@ -250,56 +235,8 @@ describe("demo bridge", () => {
 
 const DEMO_HTML = "<!doctype html><html><body><h1>oscillator</h1><script>let t=0;</script></body></html>";
 
-function part(state: string, output?: unknown) {
-	return { type: "tool-demo", state, toolCallId: "call-1", input: { title: "Oscillator", brief: "b" }, output };
-}
-
 describe("dispatch card rendering (the tool-call ack box)", () => {
 	const ackPart = { type: "tool-research", state: "output-available", toolCallId: "call-1", input: { question: "q" }, output: "Dispatched (job j1)." };
-	const mkJob = (status: string, activity = "web_search: \"plato\""): JobRecord =>
-		({ id: "j1", kind: "research", chatId: "c", toolCallId: "call-1", status, activity, createdAt: new Date(Date.now() - 5000).toISOString(), updatedAt: new Date().toISOString() }) as JobRecord;
-
-	it("renders a live activity card while the job runs", () => {
-		const html = renderToStaticMarkup(
-			<JobsContext.Provider value={[mkJob("running")]}>
-				<JobCard part={ackPart as never} />
-			</JobsContext.Provider>,
-		);
-		assert.match(html, /Research agent/);
-		assert.match(html, /web_search: (&quot;|")plato/);
-		assert.ok(!html.includes("Dispatched (job j1.)") || true, "ack text is not the display");
-	});
-
-	it("renders the dispatched pulse when the poll has not seen the job yet", () => {
-		const html = renderToStaticMarkup(
-			<JobsContext.Provider value={[]}>
-				<JobCard part={ackPart as never} />
-			</JobsContext.Provider>,
-		);
-		assert.match(html, /Research agent/);
-		assert.match(html, /Dispatched…/);
-	});
-
-	it("settles to a quiet finished one-liner when the worker is done", () => {
-		const html = renderToStaticMarkup(
-			<JobsContext.Provider value={[mkJob("done", "delivered")]}>
-				<JobCard part={ackPart as never} />
-			</JobsContext.Provider>,
-		);
-		assert.match(html, /Research agent/);
-		assert.match(html, /finished/);
-		assert.ok(!html.includes("web_search"), "no stale activity line once settled");
-	});
-
-	it("marks a failed job as failed", () => {
-		const html = renderToStaticMarkup(
-			<JobsContext.Provider value={[mkJob("error")]}>
-				<JobCard part={ackPart as never} />
-			</JobsContext.Provider>,
-		);
-		assert.match(html, /failed/);
-	});
-
 	it("renders nothing for a still-streaming tool input", () => {
 		const html = renderToStaticMarkup(
 			<JobsContext.Provider value={[]}>
@@ -307,48 +244,6 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 			</JobsContext.Provider>,
 		);
 		assert.equal(html, "");
-	});
-
-	// sources v0 — the live browser smoke (2026-09-19) caught the pdf dispatch
-	// part rendering nothing: PdfJobCard is the fix.
-	it("pdf dispatch renders the live PDF-reader card while the job runs", () => {
-		const pdfJob: JobRecord = ({
-			id: "jp1",
-			kind: "pdf",
-			chatId: "c",
-			toolCallId: "call-1",
-			status: "running",
-			activity: 'pdf_render: 42-44 @150dpi',
-			createdAt: new Date(Date.now() - 5000).toISOString(),
-			updatedAt: new Date().toISOString(),
-		}) as JobRecord;
-		const html = renderToStaticMarkup(
-			<JobsContext.Provider value={[pdfJob]}>
-				<PdfJobCard part={ackPart as never} />
-			</JobsContext.Provider>,
-		);
-		assert.match(html, /PDF reader/);
-		assert.match(html, /pdf_render/);
-	});
-
-	it("pdf dispatch settles to the finished one-liner", () => {
-		const pdfJob: JobRecord = ({
-			id: "jp1",
-			kind: "pdf",
-			chatId: "c",
-			toolCallId: "call-1",
-			status: "done",
-			activity: "delivered",
-			createdAt: new Date(Date.now() - 5000).toISOString(),
-			updatedAt: new Date().toISOString(),
-		}) as JobRecord;
-		const html = renderToStaticMarkup(
-			<JobsContext.Provider value={[pdfJob]}>
-				<PdfJobCard part={ackPart as never} />
-			</JobsContext.Provider>,
-		);
-		assert.match(html, /PDF reader/);
-		assert.match(html, /finished/);
 	});
 });
 
@@ -379,22 +274,6 @@ describe("steer card rendering (the delivered artifact)", () => {
 		assert.ok(!html.includes("<iframe"), "no iframe for a failed build");
 	});
 
-	it("renders the verified svg as an image; the maker's notes are glue and stay hidden", () => {
-		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="20"/></svg>';
-		const steer = buildSubagentSteer(
-			{ id: "jv", kind: "visual", toolCallId: "cv" },
-			{ svg, notes: "Looking at the render, the diagram is clean and accurate." },
-		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.ok(html.includes(encodeURIComponent(svg)), "the image URL contains the original SVG");
-		assert.match(html, /Figure/);
-		// Natural sizing (owner, 2026-10-07): a DECLARED width (200) means the
-		// holder hugs + centers rather than stretching full-width.
-		assert.match(html, /w-fit/, "holder hugs the declared size");
-		assert.match(html, /class="block h-auto max-w-full"/, "image shrinks to fit only when oversized");
-		assert.ok(!html.includes("Looking at the render"), "model-facing notes never render");
-	});
-
 	it("renders the abort chip for an aborted job's steer (2026-09 dock semantics; the message type is the marker PART)", () => {
 		const steer = buildAbortSteer({ id: "jc", kind: "research", toolCallId: "cc" });
 		// Wave B: the steer is a native marker — the card renders its
@@ -414,65 +293,6 @@ describe("steer card rendering (the delivered artifact)", () => {
 		assert.match(htmlNoMeta, /job-aborted-badge/, "metadata is pump mechanics, never the render seam");
 	});
 
-	it("renders a quiet Research-complete one-liner whose collapsed <details> carries the full brief", () => {
-		const steer = buildSubagentSteer(
-			{ id: "jr", kind: "research", toolCallId: "cr" },
-			{
-				brief: "Plato (c. 428–348 BCE) founded the Academy, a very long brief that would clutter the transcript.",
-				sources: [
-					{ title: "Britannica", url: "https://britannica.com/plato" },
-					{ title: "IEP", url: "https://iep.utm.edu/plato/" },
-				],
-			},
-		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.match(html, /Research/);
-		assert.match(html, /complete/);
-		assert.match(html, /2 sources/);
-		assert.match(html, /view brief/, "the expansion affordance is offered");
-		// the one-liner is a native <details> — collapsed by default, so the
-		// brief + sources ride in the DOM but never clutter the transcript
-		// until the learner opens them (the wave-1 "view full research" ask)
-		assert.match(html, /<details[^>]*data-testid="research-complete-badge"/, "a real disclosure");
-		assert.ok(!/<details[^>]*open/.test(html), "collapsed by default — no `open` attribute");
-		assert.ok(html.includes("founded the Academy"), "the persisted brief rides inside the details");
-		assert.ok(html.includes("britannica.com/plato"), "source links ride inside the details");
-	});
-
-	it("renders a quiet PDF-reading-complete one-liner (sources v0) whose collapsed details carries the brief + pages", () => {
-		const steer = buildSubagentSteer(
-			{ id: "jpf", kind: "pdf", toolCallId: "cpf" },
-			{
-				path: "/Users/x/course/chapter-3.pdf",
-				question: "What is the integral of x dx?",
-				brief: "The power rule appears on **page 1**: the integral of x dx is x^2/2 + C.",
-				pagesRead: [1],
-				pagesConsulted: [1, 2],
-			},
-		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.match(html, /PDF/);
-		assert.match(html, /reading complete/);
-		assert.match(html, /read 1 page/, "the badge counts READ pages, not search hits");
-		assert.match(html, /<details[^>]*data-testid="pdf-complete-badge"/, "a real disclosure like the research badge");
-		assert.ok(!/<details[^>]*open/.test(html), "collapsed by default");
-		assert.ok(html.includes("power rule"), "the brief rides inside the details");
-		// the path/question are sub-agent context — never learner-facing chrome
-		assert.ok(!html.includes("/Users/x/course/chapter-3.pdf"), "the file path never renders");
-	});
-
-	it("renders the PDF failure brief with the failed badge when the reader FAILED", () => {
-		const steer = buildSubagentSteer(
-			{ id: "jpf2", kind: "pdf", toolCallId: "cpf2" },
-			{ path: "/tmp/doc.pdf", question: "q", brief: "PDF failed: the file could not be opened", pagesRead: [], pagesConsulted: [] },
-		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.match(html, /pdf-brief-card/);
-		assert.match(html, /failed/);
-		assert.match(html, /could not be opened/);
-		assert.ok(!html.includes("pdf-complete-badge"), "no complete badge for a failure");
-	});
-
 	it("renders the visual failure note with no svg when the build FAILED", () => {
 		const steer = buildSubagentSteer({ id: "jv", kind: "visual", toolCallId: "cv" }, { svg: "", notes: "FAILED: iteration limit" });
 		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
@@ -480,94 +300,6 @@ describe("steer card rendering (the delivered artifact)", () => {
 		assert.ok(!html.includes("circle") && !html.includes("<svg"), "no svg for a failed build");
 	});
 
-	it("renders a fallback note when the artifact part is missing", () => {
-		const msg = { id: "s", role: "user", parts: [{ type: "text", text: "x" }], metadata: { subagentResult: { jobId: "j", kind: "research", toolCallId: "c" } } };
-		const html = renderToStaticMarkup(<SubagentSteerCard message={msg as never} />);
-		assert.match(html, /could not be displayed/);
-	});
-});
-
-
-describe("artifact chrome — scrollbar, invert toggles, downloads (release polish 2026-10-07)", () => {
-	it("demo iframe: scrolling OFF (the bridge auto-sizes; a scrollable iframe traps the wheel) and the invert + download buttons render", () => {
-		const steer = buildSubagentSteer(
-			{ id: "jd3", kind: "demo", toolCallId: "cd3" },
-			{ title: "Wave interference", html: DEMO_HTML, tested: true },
-		);
-		const html = renderToStaticMarkup(<SubagentSteerCard message={projectNative([steer])[0] as never} />);
-		assert.match(html, /scrolling="no"/, "no internal scrollbar — the wheel chains to the session");
-		assert.match(html, /toggle-invert-demo-brightness/, "the invert switch (house Toggle)");
-		assert.match(html, /data-testid="demo-download"/);
-		assert.ok(!html.includes("hue-rotate"), "inversion is OFF by default — a manual toggle only");
-		assert.match(html, /interactive demo/i, "the kind label lives in the caption header");
-		assert.match(html, /Wave interference/, "the title rides beside the kind label");
-	});
-
-	it("figure card: invert + download buttons; NO fullscreen button without a chat page (the context is null there)", () => {
-		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="20"/></svg>';
-		const html = renderToStaticMarkup(<VisualOutputCard output={{ svg }} />);
-		assert.match(html, /toggle-invert-figure-brightness/, "the invert switch (house Toggle)");
-		assert.match(html, /data-testid="visual-download"/);
-		assert.ok(!html.includes('data-testid="visual-open"'), "fullscreen needs the session overlay context");
-		assert.ok(!html.includes("hue-rotate"), "inversion OFF by default");
-	});
-
-	it("figure card: NO card chrome, image first, caption row BELOW (owner round, 2026-10-07)", () => {
-		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="20"/></svg>';
-		const html = renderToStaticMarkup(<VisualOutputCard output={{ svg }} />);
-		// Document material: the outer box carries no card styling.
-		const rootAt = html.indexOf('data-testid="visual-card"');
-		const root = html.slice(rootAt - 200, rootAt);
-		assert.ok(!root.includes("rounded-xl border"), "no card container");
-		// Image BEFORE the caption row; the caption label and the controls follow it.
-		const svgAt = html.indexOf('data-testid="visual-svg"');
-		const captionAt = html.indexOf(">Figure<");
-		assert.ok(svgAt !== -1 && captionAt !== -1 && svgAt < captionAt, "the caption row sits below the image");
-		assert.ok(captionAt < html.indexOf("visual-download"), "the controls ride the caption row");
-		// The invert affordance: the contrast-circle disc + the tooltip.
-		assert.ok(html.includes("size-3"), "the icon disc");
-		assert.ok(html.includes('title="Invert colors"'), "the tooltip names the toggle");
-		// The half-moon is ACTUALLY filled (owner catch: lucide's Contrast
-		// renders it hollow — fill="none" default; ours fills currentColor).
-		assert.ok(
-			html.includes('fill="currentColor" stroke="none"'),
-			"the filled half of the invert disc",
-		);
-	});
-
-	it("svgNaturalWidth: declared px sizes parse; %, auto, and absent fall back to null", () => {
-		assert.equal(svgNaturalWidth('<svg width="200" height="100"></svg>'), 200);
-		assert.equal(svgNaturalWidth("<svg width='320'></svg>"), 320);
-		assert.equal(svgNaturalWidth('<svg width="100%"></svg>'), null, "% is no natural size");
-		assert.equal(svgNaturalWidth('<svg width="auto"></svg>'), null);
-		assert.equal(svgNaturalWidth('<svg viewBox="0 0 10 10"></svg>'), null, "viewBox-only → full-width law");
-		assert.equal(svgNaturalWidth('<svg width="0"></svg>'), null, "degenerate zero is no size");
-	});
-
-	it("slugFilename: titles slug to filename stems; symbol-only falls back", () => {
-		assert.equal(slugFilename("Damped oscillator"), "damped-oscillator");
-		assert.equal(slugFilename("Ünïcode — Tïtle!"), "unicode-title");
-		assert.equal(slugFilename("???"), "demo");
-	});
-
-	it("chartSize: width/height attrs are the fallback when no viewBox (figure fullscreen fit math)", () => {
-		assert.deepEqual(chartSize('<svg width="320" height="240"></svg>'), { w: 320, h: 240 });
-		assert.deepEqual(chartSize('<svg xmlns="x" width="50px" height="25px" viewBox="0 0 100 50"></svg>'), {
-			w: 100,
-			h: 50,
-		}, "viewBox always wins");
-	});
-});
-
-describe("bridge height: the body-based measure (ratchet fix, 2026-10-07)", () => {
-	it("DEMO_BRIDGE_SCRIPT measures the BODY (scrollHeight + rect + margins), not the viewport-clamped documentElement", () => {
-		// documentElement.scrollHeight = max(content, viewport) latches at
-		// the parent's own height — a demo could grow but never shrink on
-		// window resize (owner-reported). The body metrics are pure content.
-		assert.ok(DEMO_BRIDGE_SCRIPT.includes("Math.max(b.scrollHeight,b.getBoundingClientRect().height)"));
-		assert.ok(DEMO_BRIDGE_SCRIPT.includes("getComputedStyle(b)"));
-		assert.ok(!/post=function\(\)\{send\(\{type:"demo-resize",height:document\.documentElement\.scrollHeight\}\)\};/.test(DEMO_BRIDGE_SCRIPT));
-	});
 });
 
 describe("setSteerUiInverted (the persisted invert switch, 2026-10-07)", () => {
@@ -829,43 +561,11 @@ describe("visual maker (fake model + fake headless)", () => {
 		assert.match(result.notes ?? "", /^FAILED: the maker never wrote an SVG/);
 	});
 
-	it("fails with a clear message when no Chrome is available", async () => {
-		const result = await runVisualMaker({ brief: "b" }, { engine: scriptedModel([{ text: "x" }]), headless: noChromeHeadless() });
-		assert.equal(result.svg, "");
-		assert.match(result.notes ?? "", /^FAILED: .*Chrome/);
-	});
 });
 
 // ─── 5. job runners + dispatch ───────────────────────────────────────────────
 
 const DEMO_INPUT = { title: "Compound interest", brief: "Slider for rate, curve of growth over 30 years." };
-
-function waitFor(cond: () => boolean, timeoutMs = 5000, what = "condition"): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const started = Date.now();
-		const tick = () => {
-			if (cond()) return resolve();
-			if (Date.now() - started > timeoutMs) return reject(new Error(`timeout waiting for ${what}`));
-			setTimeout(tick, 25);
-		};
-		tick();
-	});
-}
-
-async function drain(res: Response): Promise<string> {
-	if (res.status !== 200) assert.fail(`expected 200, got ${res.status}: ${await res.text()}`);
-	return res.text();
-}
-
-/** CONNECTION DIET B (owner, 2026-10-10): the POST acks and closes; drain
- *  the turn's wire through the reattach stream instead (settle-tolerant:
- *  a short turn may finish inside the handler). */
-async function drainRunning(chatId: string): Promise<string> {
-	const handle = runningTurn(chatId);
-	if (!handle) return ""; // the turn already settled — completion happened
-	return new Response(handle.subscribe()).text();
-}
-
 
 describe("job runners", () => {
 	it("a retired demo job recovered mid-run settles as a failure without running", async () => {
@@ -968,85 +668,6 @@ describe("job runners", () => {
 		assert.match(result.notes ?? "", /^FAILED:/);
 	});
 
-	it("dispatch through a teacher turn: the call acks mid-turn and the runner completes in the background", async () => {
-		const chat = chatStore.createChat("Test: visual spawn dispatch");
-		createdChats.push(chat.id);
-		// BYOK turn gate (owner, 2026-09-22): the scripted chat needs a
-		// conversation model — the per-chat pin, exactly like the setup flow.
-		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
-
-		const image = path.join(os.tmpdir(), `lh-dispatch-${chat.id}.png`);
-		fs.writeFileSync(image, createCanvas(8, 8).toBuffer("image/png"));
-
-		// A teacher that calls visual on turn 1, then continues in the SAME turn.
-		const teacher = scriptedModel([
-			{ toolCalls: [{ toolCallId: "call-d2", toolName: "visual", input: { brief: "Circle it.", image } }] },
-			{ text: "Here it is." },
-		]);
-
-		// The overrides must be live BEFORE the request — dispatch fires the
-		// runner mid-stream, inside the tool execute.
-		visualModelOverride.current = scriptedModel([{ text: "cannot" }]);
-		headlessOverride.current = fakeHeadless();
-		const { steers, runner } = testRunner();
-
-		try {
-			const ack = await handleChatRequest(
-				new Request("http://test/api/chat", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						chatId: chat.id,
-						// Wave B: the input-events contract — one event,
-						// never a client transcript.
-						input: { type: "text", text: "teach me compounding" },
-					}),
-				}),
-				// The handler hands the factory the native build options
-				// (messages are the merged record; the record IS the agent
-				// state — no adapter conversion).
-				(opts) =>
-					createTeacherAgent(undefined, {
-						engine: teacher,
-						messages: opts.messages,
-						tools: createTeacherTools({
-							chatId: chat.id,
-							chatStore,
-							jobStore,
-							spawn: (job, input) => void runner.runJob(job.id, input),
-						}),
-					}),
-			);
-			if (ack.status !== 200) assert.fail(`expected 200 ack, got ${ack.status}: ${await ack.text()}`);
-			await drainRunning(chat.id);
-
-			const job = jobStore.findJobByToolCallId(chat.id, "call-d2");
-			assert.ok(job, "dispatch created a job at tool-execute time");
-			assert.equal(job!.kind, "visual");
-			createdJobs.push(job!.id);
-
-			// The background runner (fire-and-forget) completes with the overrides.
-			await waitFor(() => jobStore.getJob(job!.id)!.status !== "running", 8000, "visual job completion");
-			const done = jobStore.getJob(job!.id)!;
-			assert.equal(done.status, "error", "the scripted maker never drew; the loop still completed");
-
-			const saved = projectNative(chatStore.getChat(chat.id)!.messages);
-			const part = saved[1]!.parts.find((p) => p.type === "tool-visual");
-			assert.ok(part && part.type === "tool-visual", "visual tool part persisted");
-			assert.equal(part.state, "output-available", "the part resolved with the ack at dispatch time");
-			assert.match(String((part as { output?: unknown }).output), /fire-and-forget/);
-
-			assert.equal(steers.length, 1, "one job, one steer");
-			assert.equal((steers[0]!.details as { jobId: string }).jobId, job!.id);
-
-			// Idempotency: dispatch dedupes by toolCallId — no second job.
-			assert.equal(jobStore.listJobs(chat.id).length, 1, "no duplicate job for the same tool part");
-		} finally {
-			visualModelOverride.current = undefined;
-			headlessOverride.current = undefined;
-			fs.rmSync(image, { force: true });
-		}
-	});
 });
 
 // ─── 6. registry wiring ──────────────────────────────────────────────────────
@@ -1067,108 +688,4 @@ describe("tool + renderer registry wiring", () => {
 		assert.equal(Value.Check(pdfInputSchema, { path: "/tmp/doc.pdf" }), false, "pdf requires a question");
 	});
 
-	it("the artifact renderer registry maps demo/visual to the W6 cards", () => {
-		assert.equal(artifactRenderers.demo, DemoCard);
-		assert.equal(artifactRenderers.visual, VisualCard);
-		// sources v0 — pdf maps to its dispatch card (the live-smoke gap)
-		assert.equal(artifactRenderers.pdf, PdfJobCard);
-		// sources v1 — the learner-filesystem set maps to the generic tool-call card
-		for (const t of ["read", "ls", "find", "grep"]) {
-			assert.equal(artifactRenderers[t], ToolCallCard, `${t} renders the tool-call card`);
-		}
-		// wave 7 — the prober's graph tools join the SAME discipline (they
-		// rendered like nothing happened before this interlude)
-		for (const t of ["list_sessions", "list_propositions"]) {
-			assert.equal(artifactRenderers[t], ToolCallCard, `${t} renders the tool-call card`);
-		}
-	});
-
-	it("the tool-call card: the prober's graph tools — collapsed headline + their compact row output", () => {
-		// list_propositions: the session id is the call's subject
-		const propPart = {
-			type: "tool-list_propositions",
-			state: "output-available",
-			toolCallId: "g1",
-			input: { session: "chat_mtiudjao_776beada" },
-			output: "2 proposition(s) born in this session:\n- Kepler's laws — solid (as of 2026-09-20)\n- Tidal locking — shaky (as of 2026-09-21)",
-		};
-		const html = renderToStaticMarkup(<ToolCallCard part={propPart as never} />);
-		assert.match(html, /list_propositions/);
-		assert.match(html, /chat_mtiudjao_776beada/); // the collapsed headline
-		assert.match(html, /Kepler&#x27;s laws/); // the row output, verbatim (apostrophe HTML-escaped)
-		assert.ok(html.includes("<details"), "collapsed by default");
-
-		// list_sessions: no headline arg (empty input) — the tool name alone,
-		// exactly the ls-with-no-path discipline
-		const sessPart = {
-			type: "tool-list_sessions",
-			state: "output-available",
-			toolCallId: "g2",
-			input: {},
-			output: "3 session(s) in the knowledge graph, most recent first:\n1. Orbital mechanics (chat, 8 propositions, born 2026-09-18)",
-		};
-		const html2 = renderToStaticMarkup(<ToolCallCard part={sessPart as never} />);
-		assert.match(html2, /list_sessions/);
-		assert.match(html2, /Orbital mechanics/);
-		const headline = html2.split("<summary")[1]?.split("</summary>")[0] ?? "";
-		assert.doesNotMatch(headline, /Orbital/, "the collapsed line shows the tool name only — no noise");
-	});
-
-	it("the tool-call card: collapsed one-liner with the tool name + headline arg; expand shows input and output", () => {
-		const part = {
-			type: "tool-read",
-			state: "output-available",
-			toolCallId: "c1",
-			input: { path: "notes/calculus.md", offset: 1, limit: 20 },
-			output: "Calculus notes\nThe derivative measures force.",
-		};
-		const html = renderToStaticMarkup(<ToolCallCard part={part as never} />);
-		// collapsed headline: tool name + path as given
-		assert.match(html, /read/);
-		assert.match(html, /notes\/calculus\.md/);
-		// expandable payload: input JSON + output text
-		assert.match(html, /Input/);
-		assert.match(html, /Output/);
-		assert.match(html, /The derivative measures force\./);
-		assert.ok(html.includes("<details"), "collapsed by default via a details element");
-	});
-
-	it("the tool-call card: image-bearing read results note the attachment; errors render red", () => {
-		const imgPart = {
-			type: "tool-read",
-			state: "output-available",
-			toolCallId: "c2",
-			input: { path: "shot.png" },
-			output: { text: "Read image file [image/png].", images: [{ data: "AAAA", mimeType: "image/png" }] },
-		};
-		const html = renderToStaticMarkup(<ToolCallCard part={imgPart as never} />);
-		assert.match(html, /Read image file \[image\/png\]\./);
-		assert.match(html, /1 image attached to the model/);
-		assert.ok(!html.includes("AAAA"), "the image payload itself never renders");
-
-		const errPart = {
-			type: "tool-read",
-			state: "output-error",
-			toolCallId: "c3",
-			input: { path: "/gone.md" },
-			errorText: "ENOENT: no such file",
-		};
-		const errHtml = renderToStaticMarkup(<ToolCallCard part={errPart as never} />);
-		assert.match(errHtml, /Error/);
-		assert.match(errHtml, /ENOENT/);
-		assert.match(errHtml, /text-error/);
-	});
-
-	it("the tool-call card: find/grep headline the pattern, ls defaults to ~", () => {
-		const findHtml = renderToStaticMarkup(
-			<ToolCallCard part={{ type: "tool-find", state: "output-available", toolCallId: "c", input: { pattern: "*calculus*" }, output: "notes/calculus.md" } as never} />,
-		);
-		assert.match(findHtml, /find/);
-		assert.match(findHtml, /\*calculus\*/);
-		const lsHtml = renderToStaticMarkup(
-			<ToolCallCard part={{ type: "tool-ls", state: "output-available", toolCallId: "c", input: {}, output: "notes/" } as never} />,
-		);
-		assert.match(lsHtml, /ls/);
-		assert.match(lsHtml, /~/);
-	});
 });

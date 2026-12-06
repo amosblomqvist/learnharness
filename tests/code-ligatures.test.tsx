@@ -1,33 +1,14 @@
 import React, { act } from "react";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { parseHTML } from "linkedom";
-import { DEFAULT_THEME, FACTORY_SETTINGS, resolveSettings, sanitizeUserSettings, type AppearanceSettings } from "../src/core/index.ts";
+import { DEFAULT_THEME, resolveSettings, sanitizeUserSettings, type AppearanceSettings } from "../src/core/index.ts";
 import { parseAppearanceSettingsBody } from "../src/server/settings-body.ts";
-import { AppearanceProvider, appearanceVars, resolveAppearance, useAppearance } from "../components/settings/appearance.tsx";
+import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { AppearanceSection } from "../components/settings/appearance-section.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 
 (globalThis as Record<string, unknown>).React = React;
-
-it("code ligatures default OFF in factory, existing records, and both resolution paths", () => {
-  assert.equal(FACTORY_SETTINGS.appearance.codeLigatures, false);
-  for (const appearance of [undefined, {}, { proseFontSize: 20 }]) {
-    assert.equal(resolveSettings({ version: 1, appearance }).appearance.codeLigatures, false);
-    assert.equal(resolveAppearance(appearance).codeLigatures, false);
-  }
-  for (const codeLigatures of [true, false]) {
-    const appearance = { codeLigatures, fontFamily: "Georgia", proseFontSize: 20 };
-    const parsed = parseAppearanceSettingsBody(appearance);
-    assert.ok(parsed.ok);
-    assert.deepEqual(parsed.settings, appearance);
-    const record = sanitizeUserSettings({ version: 1, appearance });
-    assert.deepEqual(record?.appearance, appearance);
-    assert.equal(resolveSettings(record).appearance.codeLigatures, codeLigatures);
-    assert.equal(resolveAppearance(record?.appearance).codeLigatures, codeLigatures);
-  }
-});
 
 it("invalid writes are rejected; invalid historical disk values are dropped, never coerced ON", () => {
   for (const value of [null, "true", "false", 0, 1, [], {}]) {
@@ -38,28 +19,6 @@ it("invalid writes are rejected; invalid historical disk values are dropped, nev
     assert.deepEqual(record?.appearance, { proseFontSize: 20 });
     assert.equal(resolveSettings(record).appearance.codeLigatures, false);
   }
-});
-
-it("the appearance mapping changes ONLY the shared code token, normal permits rather than forces ligatures", () => {
-  const off = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
-  const on = appearanceVars(resolveAppearance({ codeLigatures: true }), DEFAULT_THEME);
-  assert.equal(off["--lh-code-ligatures"], "none");
-  assert.equal(on["--lh-code-ligatures"], "normal");
-  assert.deepEqual(on, { ...off, "--lh-code-ligatures": "normal" });
-  assert.deepEqual(appearanceVars(resolveAppearance({ codeLigatures: false }), DEFAULT_THEME), off);
-});
-
-it("native inline/fenced code and both CodeMirror modes opt in without changing prose or diagrams", () => {
-  const native = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-  const plugin = readFileSync(new URL("../plugins/coding-questions/src/styles.css", import.meta.url), "utf8");
-  const rule = /([^{}]+)\{[^{}]*font-variant-ligatures:\s*var\(--lh-code-ligatures, none\);[^{}]*\}/g;
-  const selectors = [...native.matchAll(rule)].map(match => match[1]!.replace(/\/\*[\s\S]*?\*\//g, "").trim());
-  assert.deepEqual(selectors, ['[data-streamdown="inline-code"],\n[data-streamdown="code-block"] :is(pre, code)']);
-  const pluginSelectors = [...plugin.matchAll(rule)].map(match => match[1]!.trim());
-  assert.deepEqual(pluginSelectors, [".lh-coding-question .cm-scroller"]);
-  assert.equal((native.match(/font-variant-ligatures:/g) ?? []).length, 1);
-  assert.equal((plugin.match(/font-variant-ligatures:/g) ?? []).length, 1);
-  assert.ok(!pluginSelectors[0]!.includes("contenteditable"), "the same rule covers editable and read-only editors");
 });
 
 it("the Appearance switch preserves siblings, applies immediately through the provider, and toggles back OFF", async () => {

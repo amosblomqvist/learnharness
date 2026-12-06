@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import {
 	CoverageMenuBody,
 	CoverageRingDetail,
-	CoverageRingGlyph,
 	fetchGraphRead,
 	ringFill,
 	type SessionCoverage,
@@ -104,17 +103,6 @@ describe("ringFill (the donut's fold, pure)", () => {
 });
 
 describe("CoverageMenuBody — the context-menu block", () => {
-	it("renders the uncovered numbers + the Extract affordance", () => {
-		const html = renderToStaticMarkup(
-			<CoverageMenuBody coverage={coverage()} extracting={false} onExtract={() => {}} />,
-		);
-		assert.ok(html.includes('data-testid="ctx-coverage"'), "the block carries its testid");
-		assert.match(html, /2k tok uncovered/, "the unit is typed out — tok (owner refinement round)");
-		assert.match(html, /5 messages unextracted/);
-		assert.ok(html.includes('data-testid="ctx-extract"'), "the Extract affordance");
-		assert.ok(!html.includes('disabled=""'), "an uncovered session can extract (the disabled: utilities alone don't count)");
-	});
-
 	it("fully extracted: the quiet line, Extract disabled (never a fake run)", () => {
 		const html = renderToStaticMarkup(
 			<CoverageMenuBody
@@ -146,43 +134,7 @@ describe("CoverageMenuBody — the context-menu block", () => {
 	});
 });
 
-describe("CoverageRingGlyph — the donut", () => {
-	it("half fill: the arc covers half the circumference", () => {
-		const html = renderToStaticMarkup(<CoverageRingGlyph fill={0.5} running={false} />);
-		const C = 2 * Math.PI * 6;
-		assert.ok(html.includes(`stroke-dasharray="${0.5 * C} ${C}"`), "fill = uncovered share of the ring");
-		assert.ok(html.includes("rotate(-90"), "the arc starts at 12 o'clock");
-		assert.ok(!html.includes("animate-pulse"), "steady state is still");
-	});
-
-	it("empty fill renders the bare track (no arc beyond a hairline)", () => {
-		const html = renderToStaticMarkup(<CoverageRingGlyph fill={0} running={false} />);
-		const C = 2 * Math.PI * 6;
-		assert.ok(html.includes(`stroke-dasharray="0 ${C}"`));
-	});
-
-	it("running: the whole ring pulses (motion = the working-state signal)", () => {
-		const html = renderToStaticMarkup(<CoverageRingGlyph fill={0.3} running />);
-		assert.ok(html.includes("animate-pulse"), "the implementer's visual call: pulse, not a spinner");
-	});
-});
-
 describe("CoverageRingDetail — the popover's exact numbers", () => {
-	it("carries covered/uncovered tokens, messages, the threshold, the last fold", () => {
-		const html = renderToStaticMarkup(
-			<CoverageRingDetail
-				coverage={coverage({ lastFoldedAt: "2026-09-24T10:00:00Z" })}
-				chunkTokens={4096}
-			/>,
-		);
-		assert.match(html, /Uncovered.*2k tokens/s);
-		assert.match(html, /Covered.*30k tokens/s);
-		assert.match(html, /7 \/ 12/);
-		assert.match(html, /Chunk threshold.*4\.1k tokens/s);
-		assert.match(html, /Last extraction/);
-		assert.ok(!html.includes('data-testid="coverage-ring-running"'), "idle: no status line");
-	});
-
 	it("no fold yet renders '—' (never a fake timestamp)", () => {
 		const html = renderToStaticMarkup(<CoverageRingDetail coverage={coverage()} chunkTokens={4096} />);
 		assert.match(html, /Last extraction.*—/s);

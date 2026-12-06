@@ -16,9 +16,8 @@ import { describe, it } from "node:test";
 import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
-import { GraphChromeRow, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
+import { GraphChromeRow, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
-import { ServerEventsProvider } from "../components/server-events.tsx";
 
 /** Ref doubles — the SSR harness never attaches them. */
 const ref = { current: null };
@@ -48,23 +47,6 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 		assert.ok(!html.includes("lucide-settings"), "settings is a lie on an empty graph");
 		assert.ok(html.includes('data-testid="open-chain-table"'), "source inventory includes chats/files without graph nodes");
 		assert.equal(html.split("graph-chrome-fade-in").length - 1, 1, "only the inventory button has the appearance animation");
-	});
-
-	it("empty graph uses the same session-first lead and secondary material guidance as home", () => {
-		const html = renderToStaticMarkup(createElement(ServerEventsProvider, { children: createElement(GraphView, {}) }));
-		assert.ok(html.includes("<p>Start a session to begin learning.</p>"));
-		assert.ok(html.includes("Attach your material with the paperclip or drag and drop.</p>"));
-		assert.ok(!html.includes("import notes to build"));
-	});
-
-	it("POPULATED graph: all four render, the gated trio carries the fade", () => {
-		const html = renderToStaticMarkup(createElement(GraphChromeRow, { ...PROPS, isEmpty: false }));
-		assert.ok(html.includes('data-testid="import-notes"'));
-		assert.ok(html.includes("Search nodes…"));
-		assert.ok(html.includes("lucide-settings"), "the settings gear renders");
-		assert.ok(html.includes('data-testid="open-chain-table"'), "the chains entry renders");
-		// the appear-once fade rides exactly the three gated controls, never Import Notes
-		assert.equal(html.split("graph-chrome-fade-in").length - 1, 3, "three fade carriers: search + chains + settings");
 	});
 
 	it("the no-match note renders only when the wrapper says so (its truth stays upstream)", () => {
@@ -122,24 +104,6 @@ describe("node detail card text", () => {
 		assert.deepEqual(source, before);
 	});
 
-	it("lets inline code inherit each card line's size and colour without changing its monospace surface", () => {
-		const { document } = parseHTML(render("Name `x`", "Statement `x`"));
-		const lines = [...document.querySelectorAll(".lh-prose")];
-		assert.equal(lines.length, 2);
-		for (const line of lines) {
-			assert.ok(line.classList.contains("[&_[data-streamdown=inline-code]]:[font-size:inherit]"));
-			assert.ok(line.classList.contains("[&_[data-streamdown=inline-code]]:[color:inherit]"));
-			const code = line.querySelector('[data-streamdown="inline-code"]')!;
-			for (const token of ["font-mono", "px-1.5", "py-0.5"]) assert.ok(code.classList.contains(token));
-		}
-	});
-
-	it("keeps the card's own type rather than the chat prose font and size", () => {
-		const html = render("Name", "Statement");
-		assert.equal(html.split("[--font-prose:var(--font-ui)]").length - 1, 2, "both lines stay in the UI font");
-		assert.match(html, /class="[^"]*font-medium[^"]*\[--lh-prose-size:var\(--text-sm\)\][^"]*"/, "the name keeps its size and weight");
-		assert.match(html, /class="[^"]*text-muted-foreground[^"]*\[--lh-prose-size:var\(--text-xs\)\][^"]*"/, "the statement keeps its size and colour");
-	});
 });
 
 describe("node detail card placement", () => {

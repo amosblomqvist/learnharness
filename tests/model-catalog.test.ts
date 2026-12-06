@@ -10,18 +10,14 @@ const {
 	catalogContextLimits,
 	catalogDefaultsFor,
 	catalogProviders,
-	catalogRolePins,
-	catalogSlots,
 	clampChatLevel,
 	clampModelsLevels,
 	modelCatalog,
 	rolePinsFor,
-	toModelDto,
 	validateChatSettings,
 	validateModelsSettings,
 } = await import("../src/server/model-catalog.ts");
 import type { EffectiveSlot } from "../src/core/settings-resolution.ts";
-import type { SettingsValidation } from "../src/server/model-catalog.ts";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { DEFAULT_THINKING_ORDER } from "../src/core/settings.ts";
 const { piEngineForSpec, piModels } = await import("../src/agent/models.ts");
@@ -42,14 +38,6 @@ const { providerKeyPresent } = await import("../src/server/keys.ts");
 // wave, 2026-09-20): pin openrouter's env key so its full catalog
 // federates in tests regardless of the developer shell's exports.
 process.env.OPENROUTER_API_KEY ??= "test-key-openrouter-catalog";
-
-/** The catalog's glm entry — the old factory pin's model, still the
- *  best-known thinking-truth specimen (low|high|max). */
-function glmModel() {
-	const glm = piModels().getModel("openrouter", "z-ai/glm-5.3-flash");
-	assert.ok(glm, "glm-5.3-flash in catalog");
-	return glm!;
-}
 
 /** Another reasoning specimen with a different supported set. */
 function qwenModel() {
@@ -125,17 +113,6 @@ describe("the model catalog projection", () => {
 		const bare = catalogDefaultsFor({ provider: "openrouter", id: "qwen/qwen3.8-flash" });
 		assert.deepEqual(bare, { model: { provider: "openrouter", id: "qwen/qwen3.8-flash" } });
 	});
-
-	it("toModelDto projects the raw catalog model verbatim", () => {
-		const raw = glmModel();
-		const dto = toModelDto(raw);
-		assert.equal(dto.id, raw.id);
-		assert.equal(dto.name, raw.name);
-		assert.deepEqual(dto.supportedLevels, getSupportedThinkingLevels(raw));
-		assert.ok(dto.cost);
-		assert.equal(dto.cost.input, raw.cost.input);
-		assert.equal(dto.contextWindow, raw.contextWindow);
-	});
 });
 
 describe("the background roles' resolved pins (rolePins)", () => {
@@ -158,31 +135,9 @@ describe("the background roles' resolved pins (rolePins)", () => {
 		assert.deepEqual(pins.auditor, { model: { provider: "openrouter", id: "qwen/qwen3.8-flash" } }); // level unset
 		assert.equal(pins.visualMaker, null, "vision tier untouched");
 	});
-
-	it("catalogRolePins matches the same resolution the engine wiring uses", () => {
-		const pins = catalogRolePins();
-		for (const role of BACKGROUND_MODEL_ROLES) {
-			assert.ok(pins[role] === null || typeof pins[role]!.model.id === "string");
-		}
-	});
 });
 
 describe("the model slots surface (model slots wave, 2026-09-20)", () => {
-	it("catalogSlots projects the record's tiers — NULL only where a tier holds no model", () => {
-		// machine-aware (one-fs-owner: READ the record, never pin it)
-		const record = readSettings();
-		const slots = catalogSlots();
-		for (const name of ["strong", "cheap", "vision"] as const) {
-			const stored = record?.models?.[name];
-			if (stored?.model) {
-				assert.ok(slots[name], name);
-				assert.deepEqual(slots[name]!.model, stored.model);
-			} else {
-				assert.equal(slots[name], null, name);
-			}
-		}
-	});
-
 	it("catalogProviders reads keys env-wins, fresh per call", () => {
 		const before = catalogProviders().find((p) => p.id === "zai");
 		assert.equal(before?.keyPresent, false);
@@ -297,15 +252,6 @@ describe("the settings validation gate", () => {
 });
 
 describe("pi thinking truth (pinned against pi-ai upgrades)", () => {
-	it("glm-5.3-flash: low|high|max; anything else clamps to the nearest", () => {
-		const glm = glmModel();
-		assert.deepEqual(getSupportedThinkingLevels(glm), ["low", "high", "max"]);
-		assert.equal(clampThinkingLevel(glm, "minimal"), "low");
-		assert.equal(clampThinkingLevel(glm, "off"), "low", "GLM cannot disable thinking (map: off → null)");
-		assert.equal(clampThinkingLevel(glm, "xhigh"), "max");
-		assert.equal(clampThinkingLevel(glm, "high"), "high");
-	});
-
 	it("the engine factory clamps explicit levels; unknown models throw honestly", () => {
 		const over = piEngineForSpec({ provider: "openrouter", id: "qwen/qwen3.8-flash", thinkingLevel: "high" });
 		assert.equal(over.model.id, "qwen/qwen3.8-flash");

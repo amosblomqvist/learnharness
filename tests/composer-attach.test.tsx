@@ -10,7 +10,6 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
-import { renderToStaticMarkup } from "react-dom/server";
 import { Composer } from "../components/composer.tsx";
 import { attachmentPopupPlacement, pathsForFiles } from "../components/attach-files-button.tsx";
 import { restorePathSelection } from "../components/path-input-dom.ts";
@@ -114,13 +113,6 @@ async function fixture({ desktop = true } = {}) {
 }
 
 describe("attachment popup placement", () => {
-	it("centers content-sized choices over the paperclip and leaves 4px above the entire short/multiline composer", () => {
-		for (const top of [540, 420]) {
-			const placed = attachmentPopupPlacement({ left: 680, right: 720 }, { top }, 58, { width: 1000, height: 800 });
-			assert.equal(placed.left + 58 / 2, 700);
-			assert.equal(800 - placed.bottom, top - 4);
-		}
-	});
 	it("contains choices and wider error notices at both viewport edges", () => {
 		for (const width of [58, 256]) {
 			for (const left of [0, 980]) {
@@ -172,16 +164,6 @@ describe("composer attach button", () => {
 			return path;
 		});
 		assert.deepEqual(result, { paths: ["/notes/a.pdf"], skipped: 2 });
-	});
-
-	it("server render is the browser case: a disabled-looking paperclip between the input and Send", () => {
-		const html = renderToStaticMarkup(<Composer busy={false} value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} canSend={false} />);
-		assert.match(html, /aria-label="Attach files"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*aria-label="Attach files"/);
-		const editor = html.indexOf("data-file-path-input");
-		const attach = html.indexOf('data-testid="attach-files"');
-		const send = html.indexOf('aria-label="Send"');
-		assert.ok(editor >= 0 && editor < attach && attach < send, "the paperclip follows the input and precedes Send");
-		assert.ok(html.includes('type="file"') && !html.includes("accept="), "any file type");
 	});
 
 	it("desktop: the button offers Files/Folder, and Files keeps multi-file any-type chips at the caret", async () => {

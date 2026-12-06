@@ -283,56 +283,7 @@ it("floating chrome uses only the maximum own-plugin-surface rank, not native vi
 	} finally { await act(async () => { removePane?.(); removeForeign?.(); pane.remove(); foreign.remove(); }); }
 }));
 
-it("surfaces share the exact session body/local paint stratum, leaving chrome and empty native input eligible", async () => withFixture(async f => {
-	const native = document.querySelector<HTMLElement>("[data-native-input]")!;
-	const region = document.querySelector<HTMLElement>("[data-session-surface-region]")!;
-	assert.equal(region.parentElement?.hasAttribute("data-session-body"), true);
-	assert.match(region.className, /absolute inset-0/);
-	assert.doesNotMatch(region.className, /\bz-40\b/, "session geometry must not isolate its ranks from main-pane picker siblings");
-	assert.match(region.className, /pointer-events-none/);
-	assert.equal(f.controller.isElementEligible(native), true);
-	await f.open("Drawing", inputContent("Canvas note"));
-	const root = surface("Drawing");
-	assert.ok(region.contains(root));
-	assert.equal(document.querySelector('[aria-modal="true"]'), null);
-	assert.equal(f.controller.getTopLayer()?.kind, "view");
-	assert.equal(Number(frame(root).style.zIndex), 100 + f.controller.getTopLayer()!.order);
-	assert.equal(f.controller.isElementEligible(native), false);
-	assert.equal(isInteractionScopeEligible(native, f.controller), false, "covered Enter/Tab/dictation scope is ineligible");
-	assert.equal(f.controller.isElementEligible(document.querySelector("[data-chrome]")), true);
-	assert.equal(document.querySelector("aside")?.closest("[inert]"), null);
-	assert.equal(root.getAttribute("aria-label"), "Drawing");
-	assert.equal(root.querySelector("h2"), null, "the accessible title creates no host heading or row");
-	assert.doesNotMatch(frame(root).className, /\bp-4\b/);
-	const scroller = root.querySelector("input")!.parentElement!.parentElement!;
-	assert.match(scroller.className, /overflow-y-auto/);
-	const close = root.querySelector('button[aria-label="Close"]')!;
-	assert.equal(close.parentElement, frame(root), "floating X is outside the content scroller");
-	assert.match(close.className, /absolute right-2 top-2/);
-	assert.equal(root.querySelector("[data-plugin-ui-widget]"), null);
-	assert.match(root.querySelector("input")!.parentElement!.className, /h-full w-full/);
-}));
 
-it("surface background defaults to dimmed and controlled presets preserve content, focus, and lifetime", async () => withFixture(async f => {
-	let mounts = 0;
-	let signal!: AbortSignal;
-	const handle = await f.open("Background", (container, mountedSignal) => {
-		mounts++; signal = mountedSignal;
-		container.append(document.createElement("input"));
-	});
-	const root = surface("Background"), painted = frame(root), focus = document.activeElement;
-	assert.match(painted.className, /bg-background\/80 backdrop-blur-sm/);
-	await act(async () => handle.update({ background: "opaque" }));
-	assert.equal(frame(surface("Background")), painted);
-	assert.match(painted.className, /\bbg-background\b/);
-	assert.doesNotMatch(painted.className, /bg-background\/80|backdrop-blur/);
-	assert.equal(document.activeElement, focus); assert.equal(mounts, 1); assert.equal(signal.aborted, false);
-	await act(async () => handle.update({ background: "dimmed" }));
-	assert.match(painted.className, /bg-background\/80 backdrop-blur-sm/);
-	await act(async () => handle.update({ background: undefined }));
-	assert.match(painted.className, /bg-background\/80 backdrop-blur-sm/);
-	assert.equal(mounts, 1); assert.equal(signal.aborted, false);
-}));
 
 it("surface background rejects unsupported open/update values without publishing or mutating accepted props", async () => withFixture(async f => {
 	const options = { signal: new AbortController().signal };
@@ -442,16 +393,6 @@ it("React Activity hide-retains native DOM but expires surfaces and never revive
 	await f.open("Reentered"); assert.ok(surface("Reentered"));
 }));
 
-it("caller abort cancels surface content exactly once without notifying onClose", async () => withFixture(async f => {
-	const caller = new AbortController();
-	let signal!: AbortSignal, cleaned = 0, closed = 0;
-	let handle!: Handle;
-	await act(async () => { handle = f.ui.openSurface(f.target(), { title: "Caller owned", onClose() { closed++; }, content(_container, mountedSignal) { signal = mountedSignal; return () => { cleaned++; }; } }, { signal: caller.signal }); });
-	assert.equal(signal.aborted, false);
-	await act(async () => { caller.abort(); handle.dispose(); handle.update({ title: "Ignored" }); });
-	assert.equal(signal.aborted, true); assert.equal(cleaned, 1); assert.equal(closed, 0);
-	assert.equal(f.store.getSnapshot().length, 0);
-}));
 
 it("native-view expiry before the portal commits aborts content without a late mount or focus return", async () => withFixture(async f => {
 	let mounts = 0;

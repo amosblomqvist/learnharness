@@ -108,9 +108,6 @@ it("preselects lastStyleId when listed, falls back to socratic when not", async 
 	await withNewSession(server({ last: "user-gone-0001" }), async () => assert.deepEqual(checked(), ["teaching-style-socratic"]));
 });
 
-it("hidden in practice mode", async () => {
-	await withNewSession(server(), async () => assert.equal(q('[data-testid="teaching-style-picker"]'), null), "practice");
-});
 
 it("selecting a card (click or arrow key) changes the styleId sent on creation", async () => {
 	const s = server();

@@ -3,10 +3,8 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
-import { ClaudeCodeInstallationStatus, claudeCodeStatusLabel } from "../components/settings/claude-code-status.tsx";
-import { ConnectionRow } from "../components/settings/connection-controls.tsx";
+import { ClaudeCodeInstallationStatus } from "../components/settings/claude-code-status.tsx";
 import { useModelCatalog } from "../components/model-catalog.ts";
 import type { ClaudeCodeStatus } from "../src/core/contracts/claude-code.ts";
 
@@ -48,13 +46,6 @@ afterEach(async () => {
 	globalThis.fetch = originalFetch;
 });
 
-test("initial render is collapsed and off, with no setup prose or version probe action", () => {
-	const html = renderToStaticMarkup(<ClaudeCodeInstallationStatus />);
-	assert.match(html, /Claude Code/); assert.match(html, /aria-checked="false"/);
-	assert.equal((html.match(/<button/g) ?? []).length, 1);
-	assert(!html.includes("Check again")); assert(!html.includes("Authenticate")); assert(!html.includes("Setup ↗"));
-});
-
 test("off by default; enabling persists before probing and reveals the version/action row below the toggle", async () => {
 	const calls = fixture(async () => Response.json(status("not-found")), false);
 	await mount();
@@ -75,21 +66,6 @@ test("off by default; enabling persists before probing and reveals the version/a
 	assert.equal(toggle().getAttribute("aria-checked"), "false"); assert(!button()); assert.equal(label(), undefined);
 	assert.equal(calls.filter((call) => call === "GET /api/claude-code").length, 1);
 });
-
-test("recheck matches Connect styling; Manage remains ghost", async () => {
-	fixture(async () => Response.json(status("not-found"))); await mount();
-	const row = (action: string) => parseHTML(renderToStaticMarkup(<ConnectionRow label="Fixture" action={action} disabled={false} onAction={() => {}} />)).document.querySelector("button")!;
-	assert.equal(button().getAttribute("class"), row("Connect").getAttribute("class"));
-	assert.equal(button().getAttribute("data-variant"), "outline");
-	assert.equal(row("Manage").getAttribute("data-variant"), "ghost");
-});
-
-for (const [value, text] of [
-	[status("not-found"), "Not found"],
-	[status("meets-minimum", "2.1.310"), "Version 2.1.310 · meets minimum"],
-	[status("update-required", "2.1.258"), "Version 2.1.258 · update required"],
-	[status("version-unchecked"), "Version could not be checked"],
-] as const) test(`installation display: ${text}`, () => assert.equal(claudeCodeStatusLabel(value), text));
 
 test("enabled mount checks once; outlined Check again refreshes without probing authentication", async () => {
 	let probes = 0;

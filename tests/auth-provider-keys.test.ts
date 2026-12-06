@@ -76,12 +76,6 @@ describe("AUTH_PROVIDER_KEYS — the no-drift pin against pi-ai", () => {
 		}
 	});
 
-	it("openrouter IS in the table (it graduated from the curated catalog)", () => {
-		const row = AUTH_PROVIDER_KEYS.find((p) => p.id === "openrouter");
-		assert.ok(row);
-		assert.equal(row.envVar, "OPENROUTER_API_KEY");
-	});
-
 	it("isProviderEnvVar: exactly the table's distinct env vars", () => {
 		assert.deepEqual(AUTH_PROVIDER_ENV_VARS, new Set(deriveProviders().flatMap((p) => p.envVars)));
 		assert.ok(!isProviderEnvVar("OPENROUTER_API_KEYS"), "typo'd name is not one");

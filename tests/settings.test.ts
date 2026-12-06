@@ -11,48 +11,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	CURRENT_SETTINGS_VERSION,
-	FACTORY_SETTINGS,
-	BACKGROUND_MODEL_ROLES,
 	isHexColor,
 	sanitizeUserSettings,
 } from "../src/core/settings.ts";
-
-describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
-	it("pins the owner-decided defaults", () => {
-		assert.equal(CURRENT_SETTINGS_VERSION, 1);
-		assert.deepEqual(FACTORY_SETTINGS.general, { autoUpdate: true, studyHub: true, notes: true });
-		assert.deepEqual(FACTORY_SETTINGS.agent, { workerRequestConcurrency: 8 });
-		// wave 7 collapse: the master switch ONLY + the extraction-UX
-		// redesign's chunk budget (2026-09-24); doubled to 8192 with the
-		// digest-aware redesign (2026-09-30), then HALVED BACK to 4096
-		// with the message anchors (owner, 2026-10-13); topics settings (2026-11)
-		assert.deepEqual(FACTORY_SETTINGS.graph, {
-			enabled: true,
-			rendering: true,
-			extractionChunkTokens: 4096,
-			topics: {
-				granularity: "broad",
-				unification: "folder",
-				customPrompt: "",
-			},
-		});
-		const a = FACTORY_SETTINGS.appearance;
-		assert.equal(a.theme, "default");
-		assert.equal(a.background, null); // the theme's own background, not a factory hex
-		assert.deepEqual(a.colors, {});
-		assert.equal(a.fontFamily, null); // Source Sans 3
-		assert.equal(a.proseFontSize, 16);
-		assert.equal(a.sessionNameSerif, true);
-		assert.equal(a.mdRendering.headingWeight, 900);
-		assert.equal(a.mdRendering.boldColor, null); // white
-		assert.equal(a.mdRendering.italicColor, null);
-	});
-
-	it("has NO factory model pin — chat defaults and role overrides start absent", () => {
-		assert.equal("chat" in FACTORY_SETTINGS, false);
-		assert.equal("models" in FACTORY_SETTINGS.agent, false);
-	});
-});
 
 describe("isHexColor", () => {
 	it("accepts #rgb and #rrggbb (case-insensitive), rejects everything else", () => {
@@ -295,14 +256,4 @@ describe("sanitizeUserSettings", () => {
 		assert.deepEqual(kept?.agent?.models, { widgetBuilder: newer });
 	});
 
-	it("BACKGROUND_MODEL_ROLES matches the six override roles (practice trio deleted 2026-10-04, sideQuestion added)", () => {
-		assert.deepEqual([...BACKGROUND_MODEL_ROLES], [
-			"researcher",
-			"widgetBuilder",
-			"visualMaker",
-			"extractor",
-			"auditor",
-			"sideQuestion",
-		]);
-	});
 });

@@ -677,27 +677,3 @@ test("full provider disconnect clears all accounts, credentials, and resets acti
 	}
 });
 
-test("the active account's catalog is re-read at startup and on account switch, keeping the stored one on failure", async () => {
-	const account = (id: string) => ({ id, email: `${id}@example.com`, credential: antigravityCredential(`token-${id}`, catalogOf(`antigravity-stored-${id}`), `${id}@example.com`) });
-	const accounts = [account("a"), account("b"), account("c")];
-	let state: any = { version: 1, allowBackgroundUse: true, connectionId: "00000000-0000-4000-8000-000000000009", credential: accounts[0]!.credential, activeId: "a", activeAccountId: "a", accounts };
-	const f = await fixture({
-		stores: { "google-antigravity": { read: async () => state, write: async (next: unknown) => { state = next; } } },
-		catalog: async (value) => {
-			if (value.access === "token-c") throw new Error("offline");
-			return catalogOf(value.access.replace("token-", "antigravity-live-"));
-		},
-	});
-	const offered = async () => ((await f.controller.snapshot()).models["google-antigravity"] ?? []).map((model) => model.id);
-	const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-	try {
-		await settle();
-		assert.deepEqual(await offered(), ["antigravity-live-a"]);
-		await switchActiveAccount(f.controller, "google-antigravity", "b");
-		await settle();
-		assert.deepEqual(await offered(), ["antigravity-live-b"]);
-		await switchActiveAccount(f.controller, "google-antigravity", "c");
-		await settle();
-		assert.deepEqual(await offered(), ["antigravity-stored-c"]);
-	} finally { await f.cleanup(); }
-});

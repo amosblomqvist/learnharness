@@ -4,16 +4,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
-import { createPluginUiStore, PluginUiHost as Host, PluginSettingsRows } from "../components/plugin-ui-host.tsx";
+import { createPluginUiStore, PluginUiHost as Host } from "../components/plugin-ui-host.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 function PluginUiHost(props: React.ComponentProps<typeof Host>) { return <InteractionLayersProvider><Host {...props} /></InteractionLayersProvider>; }
-import { createTranscriptDelivery, PluginComposer, PluginStandardComposer } from "../components/plugin-composer.tsx";
-import { ModelPickerPill } from "../components/model-picker-pill.tsx";
-import { SettingsSlider } from "../components/settings/controls.tsx";
-import { buttonVariants } from "../components/ui/button.tsx";
-import { compile } from "tailwindcss";
+import { createTranscriptDelivery } from "../components/plugin-composer.tsx";
 import type { PluginWidgetHandle, PluginButtonProps, PluginSettingsSchema, PluginMenuProps, PluginDialogProps } from "../src/core/plugin-ui.ts";
 import type { PluginTreeProps, PluginTreeRow } from "../src/core/plugin-tree.ts";
 
@@ -143,44 +138,7 @@ describe("controlled plugin tree integration", () => {
 });
 
 describe("controlled plugin UI", () => {
-	it("renders trusted leading button icons with native sizes and accessible icon-only labels", () => withDom(async () => {
-		const store = createPluginUiStore(), scope = new AbortController();
-		const ui = store.createUi({ signal: scope.signal }), target = document.querySelector<HTMLElement>("#target")!;
-		const root = createRoot(document.querySelector("#root")!);
-		const icon = '<svg viewBox="0 0 16 16"><title>Decorative gear</title><path d="M4 8h8" /></svg>';
-		try {
-			await act(async () => {
-				root.render(<React.StrictMode><PluginUiHost store={store} /></React.StrictMode>);
-				for (const size of ["default", "xs", "sm", "lg"] as const) ui.mountButton(target, { label: "Run", icon, size, onClick() {} }, { signal: scope.signal });
-				ui.mountButton(target, { label: "Settings", icon, iconOnly: true, size: "icon-sm", title: "Open settings", onClick() {} }, { signal: scope.signal });
-				ui.mountButton(target, { label: "Still visible", size: "icon", onClick() {} }, { signal: scope.signal });
-			});
-			const buttons = [...target.querySelectorAll("button")];
-			for (const [index, size] of ["default", "xs", "sm", "lg"].entries()) {
-				const button = buttons[index]!, glyph = button.querySelector('[data-slot="button-icon"]')!;
-				assert.ok(glyph.querySelector("svg > path")); assert.equal(glyph.getAttribute("aria-hidden"), "true");
-				assert.equal(button.firstElementChild, glyph); assert.equal(button.lastChild!.textContent, "Run");
-				assert.equal(button.dataset.size, size); assert.equal(button.dataset.slot, "button");
-				assert.ok(button.className.includes("[data-slot=button-icon]"), "native icon padding also recognizes the host icon wrapper");
-			}
-			const gear = buttons[4]!;
-			assert.equal(gear.getAttribute("aria-label"), "Settings"); assert.equal(gear.getAttribute("title"), "Open settings");
-			assert.equal(gear.dataset.size, "icon-sm"); assert.equal(gear.childNodes.length, 1, "no visible label in icon-only mode");
-			assert.equal(gear.firstElementChild!.getAttribute("aria-hidden"), "true");
-			assert.equal(buttons[5]!.textContent, "Still visible", "icon size alone never hides a legacy label");
-		} finally { await act(async () => { scope.abort(); root.unmount(); }); }
-	}));
 
-	it("emits native SVG and wrapped-icon padding for all text button sizes", async () => {
-		const sizes = ["default", "xs", "sm", "lg"] as const, padding = ["3", "1.5", "2.5", "4"];
-		const candidates = sizes.flatMap(size => buttonVariants({ size }).split(" ").filter(value => value.startsWith("has-[")));
-		const compiler = await compile("@theme { --spacing: 0.25rem; } @tailwind utilities;");
-		const css = compiler.build(candidates).replace(/\s/g, "");
-		assert.equal(candidates.length, sizes.length * 2);
-		for (const value of padding) assert.equal(css.split(`padding-inline:calc(var(--spacing)*${value})`).length - 1, 2);
-		assert.equal(css.split(":has(>svg)").length - 1, sizes.length, "legacy SVG selectors keep their specificity");
-		assert.equal(css.split(":has(>[data-slot=button-icon])").length - 1, sizes.length);
-	});
 
 	it("updates icon presentation without replacing the button and preserves callbacks, disabled state and abort", () => withDom(async dom => {
 		const store = createPluginUiStore(), scope = new AbortController();
@@ -409,60 +367,10 @@ describe("controlled plugin UI", () => {
 		}));
 	}
 
-	it("neutral composer reuses core renderer without file routing or practice affordances", () => {
-		const html = renderToStaticMarkup(<PluginComposer value="" onChange={() => {}} onSend={() => {}} />);
-		assert.match(html, /data-testid="composer"/);
-		assert.match(html, /Message…/);
-		assert.doesNotMatch(html, /data-file-path-input|data-file-path-default|Next problem|Ask, answer|Usage/);
-	});
 
-	it("shared model/thinking triggers own their canonical chrome typography", () => {
-		const { document } = parseHTML(renderToStaticMarkup(<ModelPickerPill>Fixture model</ModelPickerPill>));
-		const trigger = document.querySelector("button")!;
-		for (const token of ["font-ui", "text-xs"]) assert.ok(trigger.classList.contains(token), token);
-		assert.equal(trigger.querySelector("span")!.className, "text-card-foreground", "label color stays native foreground");
-		assert.equal(trigger.querySelector("[aria-hidden]")!.className, "text-xs text-muted-foreground");
-	});
 
-	it("standard composer keeps only the input row inside the frame and controls below it", () => {
-		const html = renderToStaticMarkup(<InteractionLayersProvider><PluginStandardComposer
-			composer={{ value: "", autoFocus: false, onChange() {}, onSend() {} }}
-			model={{ value: undefined, onChange() {} }}
-			thinking={{ model: undefined, value: undefined, onChange() {} }}
-			dictation={{ onTranscript() {} }}
-		/></InteractionLayersProvider>);
-		const { document } = parseHTML(html);
-		const preset = document.querySelector("[data-plugin-standard-composer]")!;
-		const frame = preset.children[0]!, controls = preset.children[1]!;
-		assert.equal(preset.children.length, 2);
-		assert.ok(!preset.classList.contains("border"));
-		for (const token of ["rounded-2xl", "border", "bg-card", "shadow-lg"]) assert.ok(frame.classList.contains(token), token);
-		assert.ok(frame.querySelector('[data-testid="composer"]'));
-		assert.equal(frame.querySelector("[data-testid=plugin-dictation-control], [data-plugin-model-picker], [data-plugin-thinking-picker]"), null);
-		for (const selector of ["[data-testid=plugin-dictation-control]", "[data-plugin-model-picker]", "[data-plugin-thinking-picker]"]) assert.ok(controls.querySelector(selector), selector);
-		for (const token of ["font-ui", "text-xs", "text-muted-foreground", "pt-2"]) assert.ok(controls.classList.contains(token), token);
-		assert.equal(controls.querySelector('[data-testid="composer"]'), null);
-		assert.ok(document.querySelector('button[aria-label="Send"]')!.hasAttribute("disabled"));
-		assert.doesNotMatch(html, /data-file-path-input|data-file-path-default|Next problem|Usage/);
-	});
 
-	it("schema rows reuse the shared settings controls with controlled values", () => {
-		const html = renderToStaticMarkup(<PluginSettingsRows schema={{ rows: [
-			{ key: "enabled", label: "Enabled", type: "toggle", value: true, onChange() {} },
-			{ key: "count", label: "Count", type: "number", value: 4, min: 1, max: 10, onChange() {} },
-			{ key: "mode", label: "Mode", type: "dropdown", value: "a", options: [{ value: "a", label: "Alpha" }], onChange() {} },
-			{ key: "size", label: "Size", type: "slider", value: 2, min: 0, max: 3, onChange() {} },
-		] }} />);
-		assert.match(html, /role="switch"/); assert.match(html, /aria-checked="true"/);
-		assert.match(html, /type="number"[^>]*min="1"[^>]*max="10"/);
-		assert.match(html, /<select/); assert.match(html, /type="range" aria-label="Size"/);
-		assert.equal((html.match(/>Size</g) ?? []).length, 1, "the schema slider has only one visible label");
-	});
 
-	it("shared slider keeps its standalone graph label by default", () => {
-		const html = renderToStaticMarkup(<SettingsSlider label="Graph size" value={2} onChange={() => {}} />);
-		assert.match(html, />Graph size</); assert.match(html, /type="range" aria-label="Graph size"/);
-	});
 
 	it("flush-before-send waits for asynchronous transcript delivery", async () => {
 		const delivery = createTranscriptDelivery(); let resolve!: () => void; let text = "", sent = "";

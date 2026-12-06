@@ -42,7 +42,7 @@ import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
 
-// Re-exported for the contract pin (tests/keyboard-toggle-sidebar.test.ts):
+// Re-exported so the dispatcher's event spelling stays checkable:
 // the dispatcher composes event names through the ONE helper — a second
 // spelling here is how the ⌘B bug happened.
 export { kbdEventForAction };

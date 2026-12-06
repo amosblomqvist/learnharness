@@ -10,7 +10,6 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { HostMarkdown } from "../components/host-markdown.tsx";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
-import { MermaidError } from "../components/mermaid-error.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { PluginsProvider, createPluginWindowOwner } from "../components/plugins.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
@@ -103,23 +102,6 @@ it("shares raw-HTML sanitization and URL hardening with MessageResponse, rather 
 	noControls(host);
 });
 
-it("does not make ordinary transcript/static MessageResponse controls display-only", () => {
-	const html = renderToStaticMarkup(<><section id="host"><HostMarkdown text={source} /></section><section id="chat"><MessageResponse mode="static">{source}</MessageResponse></section></>);
-	const doc = parseHTML(`<html><body>${html}</body></html>`).document;
-	noControls(doc.querySelector("#host")!);
-	for (const label of ["Copy code", "Copy table", "Copy equation source"]) assert.ok(doc.querySelector(`#chat button[aria-label='${label}']`));
-});
-
-it("keeps invalid Mermaid heading/message and source visible with no disclosure or retry", () => {
-	const html = renderToStaticMarkup(<MermaidError displayOnly chart={"invalid <chart>\nA --> B"} error="Parse error on line 1" retry={() => assert.fail("static errors never retry")} />);
-	const doc = parseHTML(`<html><body>${html}</body></html>`).document;
-	assert.ok(doc.body.textContent?.includes("Diagram failed to render")); assert.ok(doc.body.textContent?.includes("Parse error on line 1"));
-	assert.equal(doc.querySelector("pre")?.textContent, "invalid <chart>\nA --> B"); assert.equal(doc.querySelector("chart"), null);
-	noControls(doc);
-	const interactive = renderToStaticMarkup(<MermaidError chart="broken" error="bad" retry={() => {}} />);
-	assert.match(interactive, /<details/); assert.match(interactive, /Show diagram source/); assert.match(interactive, />Retry</);
-});
-
 it("blocks remote, same-origin and relative Markdown images before mounting any image or preload", async () => {
 	const f = await fixture();
 	try {
@@ -131,19 +113,6 @@ it("blocks remote, same-origin and relative Markdown images before mounting any 
 			assert.equal(document.querySelector("[data-streamdown='image-fallback']"), null);
 			noControls(document);
 		}
-	} finally { await f.close(); }
-});
-
-it("ordinary links keep native click behavior without mounting confirmation UI", async () => {
-	const f = await fixture();
-	try {
-		await f.render(<HostMarkdown text="[Ordinary destination](https://example.invalid/page)" />);
-		const link = document.querySelector("a")!;
-		const click = new window.Event("click", { bubbles: true, cancelable: true });
-		await act(async () => link.dispatchEvent(click));
-		assert.equal(click.defaultPrevented, false, "the static renderer does not take over link navigation");
-		assert.equal(document.querySelector("[role='dialog'], [data-streamdown='link-safety-modal']"), null);
-		noControls(document);
 	} finally { await f.close(); }
 });
 

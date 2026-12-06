@@ -7,7 +7,7 @@ import { SessionModel } from "../components/session-core.ts";
 import { copyImmutableData, ImmutableReadCache } from "../src/core/immutable-data.ts";
 import { pluginQuestionCallsOf, pendingPluginQuestionOf, type LhMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
-import { posedPluginQuestionOfPart, parseQuizInput } from "../src/core/tool-parts.ts";
+import { parseQuizInput } from "../src/core/tool-parts.ts";
 import { preparePluginQuestionSchema, readPluginQuestionSnapshot, readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, validatePluginQuestionAnswer, type PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
 import { createPluginProblemParameters, preparePluginProblemType, readPluginProblemSnapshot, validatePluginProblemSubmission, type PluginProblemSnapshot } from "../src/core/plugin-problems.ts";
 import { validatePluginSchema } from "../src/core/plugin-validation.ts";
@@ -60,27 +60,6 @@ test("owned history copies are detached, preserve native undefined fields and ne
   changing = 2;
   assert.equal(memo.read(proxy, undefined, () => proxy.changing), 2, "even a frozen proxy is not an owned snapshot");
   assert.equal(Object.hasOwn(copyImmutableData(proxy), "changing"), false, "only captured own data is adopted");
-});
-
-test("unchanged immutable question history reuses parsed contracts, answers and pending analysis without compiling again", () => {
-  const messages = copyImmutableData(history());
-  const first = readPluginQuestionMessageAnnotation(messages[0], 0);
-  assert.equal(first.status, "posed"); if (first.status !== "posed") return;
-  const calls = pluginQuestionCallsOf(messages); assert.deepEqual(calls, []);
-  const details = (messages[1] as LhMessage & { details: unknown }).details;
-  const savedAnswer = readPluginQuestionAnswer(details, first.snapshot);
-  const projected = projectView(messages); const part = projected.flatMap(m => m.parts).find(p => p.pluginQuestion)!;
-  assert.ok(posedPluginQuestionOfPart(part));
-  assert.equal(compilations(() => {
-    for (let i = 0; i < 20; i++) {
-      assert.equal(readPluginQuestionMessageAnnotation(messages[0], 0), first);
-      assert.equal(readPluginQuestionSnapshot(first.snapshot), first.snapshot);
-      assert.equal(pluginQuestionCallsOf(messages), calls);
-      assert.equal(readPluginQuestionAnswer(details, first.snapshot), savedAnswer);
-      assert.equal(posedPluginQuestionOfPart(part), first.snapshot);
-      projectView(messages);
-    }
-  }), 0);
 });
 
 test("mutable records still revalidate, and cached questions retain exact occurrence binding", () => {

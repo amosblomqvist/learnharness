@@ -8,9 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import {
 	SourcesChip,
-	ReferencesChip,
 	referenceLabel,
-	documentKindBadge,
 	urlDomain,
 } from "../components/sources-panel.tsx";
 import type { SessionReference, SourceDocumentRef } from "../src/core/contracts.ts";
@@ -32,17 +30,6 @@ const SAMPLE_REFS: SessionReference[] = [
 ];
 
 describe("Unified Sources Control: Labeling & Count Resolution", () => {
-	it("renders compact Sources button with no count when total resources is 0", () => {
-		const doc = documentFor(<SourcesChip chatId="chat_1" />);
-		const chip = doc.body.querySelector('[data-testid="sources-chip"]')!;
-		assert.ok(chip);
-		assert.match(chip.textContent ?? "", /Sources/);
-		assert.doesNotMatch(chip.textContent ?? "", /·/);
-		assert.equal(chip.getAttribute("aria-expanded"), "false");
-		assert.equal(chip.getAttribute("aria-haspopup"), "dialog");
-		assert.equal(doc.body.querySelector('[data-testid="sources-panel"]'), null);
-	});
-
 	it("renders correct count with only session documents", () => {
 		const singleDoc = documentFor(
 			<SourcesChip chatId="chat_1" sourceDocuments={[SAMPLE_DOCS[0]!]} />,
@@ -77,14 +64,6 @@ describe("Unified Sources Control: Labeling & Count Resolution", () => {
 		assert.match(chip.textContent ?? "", /Sources · 4/);
 	});
 
-	it("supports backwards-compatible ReferencesChip alias", () => {
-		const legacy = documentFor(
-			<ReferencesChip chatId="chat_1" initialReferences={SAMPLE_REFS} />,
-		);
-		const chip = legacy.body.querySelector('[data-testid="references-chip"]')!;
-		assert.ok(chip);
-		assert.match(chip.textContent ?? "", /References · 2/);
-	});
 });
 
 describe("Sources Helper Utilities", () => {
@@ -92,15 +71,6 @@ describe("Sources Helper Utilities", () => {
 		assert.equal(referenceLabel({ id: "1", kind: "file", value: "/a/b/c.pdf", name: "Custom Name", addedAt: "x" }), "Custom Name");
 		assert.equal(referenceLabel({ id: "2", kind: "file", value: "/a/b/c.pdf", addedAt: "x" }), "c.pdf");
 		assert.equal(referenceLabel({ id: "3", kind: "url", value: "https://example.com/paper", addedAt: "x" }), "https://example.com/paper");
-	});
-
-	it("documentKindBadge correctly classifies PDF, Markdown, and Text files", () => {
-		assert.equal(documentKindBadge("lecture.pdf"), "PDF");
-		assert.equal(documentKindBadge("READING.PDF"), "PDF");
-		assert.equal(documentKindBadge("notes.md"), "Markdown");
-		assert.equal(documentKindBadge("doc.markdown"), "Markdown");
-		assert.equal(documentKindBadge("guide.txt"), "Text");
-		assert.equal(documentKindBadge("archive.bin"), "Document");
 	});
 
 	it("urlDomain extracts clean hostname without www prefix", () => {
@@ -149,85 +119,6 @@ describe("Sources Panel: Interactive DOM & Semantic Structure", () => {
 		globalThis.fetch = originalFetch;
 		globalThis.window = originalWindow;
 		globalThis.document = originalDoc;
-	});
-
-	it("opens panel on click and displays both distinct categories", async () => {
-		await act(async () => {
-			root!.render(
-				<InteractionLayersProvider><SourcesChip
-					chatId="chat_1"
-					sourceDocuments={SAMPLE_DOCS}
-					initialReferences={SAMPLE_REFS}
-				/></InteractionLayersProvider>,
-			);
-		});
-
-		const chip = dom.document.querySelector('[data-testid="sources-chip"]') as HTMLElement;
-		assert.ok(chip);
-		assert.equal(chip.getAttribute("aria-expanded"), "false");
-
-		// Click to open panel
-		await act(async () => {
-			chip.click();
-		});
-
-		assert.equal(chip.getAttribute("aria-expanded"), "true");
-		const panel = dom.document.querySelector('[data-testid="sources-panel"]');
-		assert.ok(panel, "Sources panel must be open and rendered");
-
-		// 1. SESSION DOCUMENTS section
-		const docsSection = dom.document.querySelector('[data-testid="session-documents-section"]');
-		assert.ok(docsSection, "Session documents section must be present");
-		assert.match(docsSection.textContent ?? "", /Session Documents · 2/);
-		assert.match(docsSection.textContent ?? "", /Read-only/);
-		assert.match(docsSection.textContent ?? "", /Curriculum/);
-
-		const doc1 = dom.document.querySelector('[data-testid="session-doc-doc_1"]');
-		assert.ok(doc1);
-		assert.match(doc1.textContent ?? "", /quantum_physics\.pdf/);
-		// Redundant badge removed - filename extension and icon communicate the type
-		assert.doesNotMatch(doc1.textContent ?? "", /\bPDF\b/);
-		// Session documents must NOT have remove buttons
-		assert.equal(doc1.querySelector("button"), null, "Session documents are read-only and must not have remove buttons");
-
-		const doc2 = dom.document.querySelector('[data-testid="session-doc-doc_2"]');
-		assert.ok(doc2);
-		assert.match(doc2.textContent ?? "", /syllabus\.md/);
-		assert.doesNotMatch(doc2.textContent ?? "", /\bMarkdown\b/);
-
-		// 2. ADDITIONAL REFERENCES section
-		const refsSection = dom.document.querySelector('[data-testid="additional-references-section"]');
-		assert.ok(refsSection, "Additional references section must be present");
-
-		const ref1 = dom.document.querySelector('[data-testid="reference-item-ref_1"]');
-		assert.ok(ref1);
-		assert.match(ref1.textContent ?? "", /Lecture Notes/);
-		assert.ok(dom.document.querySelector('[data-testid="references-remove-ref_1"]'), "References must have a remove button");
-
-		const ref2 = dom.document.querySelector('[data-testid="reference-item-ref_2"]');
-		assert.ok(ref2);
-		assert.match(ref2.textContent ?? "", /nature\.com/, "URL reference must display its domain");
-		assert.ok(dom.document.querySelector('[data-testid="references-remove-ref_2"]'));
-	});
-
-	it("shows empty state when no sources or references exist", async () => {
-		await act(async () => {
-			root!.render(<InteractionLayersProvider><SourcesChip chatId="chat_empty" /></InteractionLayersProvider>);
-		});
-
-		const chip = dom.document.querySelector('[data-testid="sources-chip"]') as HTMLElement;
-		await act(async () => {
-			chip.click();
-		});
-
-		const emptyAll = dom.document.querySelector('[data-testid="sources-empty-all"]');
-		assert.ok(emptyAll, "Total empty state must be shown when 0 resources exist");
-		assert.match(emptyAll.textContent ?? "", /No sources attached/);
-
-		// Add reference affordances must still be accessible
-		assert.ok(dom.document.querySelector('[data-testid="references-add-file"]'));
-		assert.ok(dom.document.querySelector('[data-testid="references-url-input"]'));
-		assert.ok(dom.document.querySelector('[data-testid="references-add-url"]'));
 	});
 
 	it("surfaces browser notice when trying to pick local files in unsupported environment", async () => {

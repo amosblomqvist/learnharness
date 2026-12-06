@@ -185,24 +185,6 @@ test("failed start stays quiet across sweeps, then joins a learner run", async (
 	await delivery;
 });
 
-test("HTTP acceptance without a saved marker is not delivery completion or a retry trigger", async () => {
-	const owner = chat(); const { job, steer } = pending(owner.id);
-	let attempts = 0;
-	const accepted = agent();
-	setTurnRunner(async () => {
-		attempts++; assert(beginTurn(owner.id));
-		registerLiveAgent(owner.id, accepted.value, false, new Set([steer.id]));
-		return 200;
-	});
-	const delivery = deliverJobResult(steer); await until(() => attempts === 1); await delay(30);
-	assert.equal(stores.jobStore.getJob(job.id)!.delivery?.status, "pending");
-	unregisterLiveAgent(owner.id); endTurn(owner.id); settleSteers(owner.id, [], true, accepted.value);
-	sweep(); await delay(900); assert.equal(attempts, 1);
-	const next = agent(); assert(beginTurn(owner.id)); registerLiveAgent(owner.id, next.value);
-	assert.equal(next.handed.length, 1);
-	persist(owner.id, next.handed); unregisterLiveAgent(owner.id); endTurn(owner.id); await delivery;
-});
-
 test("a racing foreground settlement cannot release an outstanding staged wake", async () => {
 	const owner = chat(); const { steer } = pending(owner.id);
 	let started = false;

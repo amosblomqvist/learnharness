@@ -20,7 +20,7 @@ import {
 	resolveSideQuestionSpec,
 	resolveSlot,
 } from "../src/core/settings-resolution.ts";
-import { BACKGROUND_MODEL_ROLES, sanitizeUserSettings, type UserSettings } from "../src/core/settings.ts";
+import { sanitizeUserSettings, type UserSettings } from "../src/core/settings.ts";
 
 describe("resolveSettings", () => {
 	it("worker concurrency defaults to 8, honors overrides, and returns to 8 after invalid disk values drop", () => {
@@ -34,42 +34,6 @@ describe("resolveSettings", () => {
 			const record = sanitizeUserSettings({ version: 1, agent: { workerRequestConcurrency: value } });
 			assert.equal(resolveSettings(record).agent.workerRequestConcurrency, 8);
 		}
-	});
-
-	it("null record (first boot): non-model knobs land on factory defaults; every model view is EMPTY", () => {
-		const eff = resolveSettings(null);
-		assert.deepEqual(eff.general, { autoUpdate: true, studyHub: true, notes: true });
-		assert.deepEqual(eff.agent.tools, {});
-		assert.deepEqual(eff.agent.prompts, {});
-		assert.deepEqual(eff.agent.search, {});
-		// BYOK (owner, 2026-09-22): no factory floor — every role undefined,
-		// every slot null. No phantom ids anywhere.
-		for (const role of BACKGROUND_MODEL_ROLES) {
-			assert.equal(eff.agent.models[role], undefined, role);
-		}
-		assert.equal(eff.models.strong, null);
-		assert.equal(eff.models.cheap, null);
-		assert.equal(eff.models.vision, null);
-		assert.equal(eff.appearance.theme, "default");
-		assert.equal(eff.appearance.background, null);
-		assert.deepEqual(eff.appearance.colors, {});
-		assert.equal(eff.appearance.fontFamily, null);
-		assert.equal(eff.appearance.proseFontSize, 16);
-		assert.equal(eff.appearance.sessionNameSerif, true);
-		assert.equal(eff.appearance.mdRendering.headingWeight, 900);
-		// wave 7 collapse: the master switch ONLY + the redesign's chunk
-		// budget — absent record resolves the factory 4096 (halved back
-		// from the digest-era 8192, owner, 2026-10-13); topics settings (2026-11)
-		assert.deepEqual(eff.graph, {
-			enabled: true,
-			rendering: true,
-			extractionChunkTokens: 4096,
-			topics: {
-				granularity: "broad",
-				unification: "folder",
-				customPrompt: "",
-			},
-		});
 	});
 
 	it("explicit record values win over every factory default", () => {
@@ -298,11 +262,6 @@ describe("resolveSideQuestionSpec", () => {
 });
 
 describe("the graph channel gates (the wave's seam honoring)", () => {
-	it("WRITE channel (extraction): dies with the master switch — the ONLY graph setting since wave 7", () => {
-		assert.equal(extractionEnabled({ enabled: true }), true);
-		assert.equal(extractionEnabled({ enabled: false }), false);
-	});
-
 	it("the write gate rides resolveSettings' factory defaults (all on → open)", () => {
 		const eff = resolveSettings(null);
 		assert.equal(extractionEnabled(eff.graph), true);

@@ -153,6 +153,8 @@ describe("writeFileAtomicSync", () => {
 		assert.equal(fs.readFileSync(path.join(path.dirname(file), kept[0]!), "utf-8"), "new");
 	});
 
+
+
 	it("Windows: read-only files fail at once, like in-place writes", onWindows, () => {
 		const file = target("record.json", "old");
 		fs.chmodSync(file, 0o444);
@@ -172,7 +174,6 @@ describe("writeFileAtomicSync", () => {
 		assert.ok(Date.now() - started < 50, "no waiting on folders");
 		assert.deepEqual(temps(file), []);
 	});
-
 	it("rename replaces a symlink without changing its referent", (t) => {
 		const real = target("real.json", "old");
 		const link = path.join(path.dirname(real), "link.json");

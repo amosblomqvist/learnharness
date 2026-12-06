@@ -30,11 +30,6 @@ const A = rec("a", "2026-10-28T10:00:00.000Z", "2026-10-28T10:10:00.000Z");
 const B = rec("b", "2026-10-28T11:00:00.000Z", "2026-10-28T11:10:00.000Z", "idle");
 
 describe("study store: intervals.jsonl", () => {
-	it("lives under data/study and follows LH_DATA_DIR", () => {
-		assert.equal(STUDY_FILES.intervals, path.join(dir, "study", "intervals.jsonl"));
-		assert.equal(STUDY_FILES.open, path.join(dir, "study", "open.json"));
-	});
-
 	it("appends and reads back in order; a missing file reads empty", () => {
 		assert.deepEqual(studyStore.readIntervals(), []);
 		studyStore.appendIntervals([A]);

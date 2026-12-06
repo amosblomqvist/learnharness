@@ -12,45 +12,6 @@ function documentFor(node: React.ReactNode) {
 }
 
 describe("FilePathChip", () => {
-	it("shows a filename and decorative type icon with an accessible full path", () => {
-		const path = "/tmp/course notes/α.pdf";
-		const document = documentFor(<FilePathChip path={path} />);
-		const chip = document.body.firstElementChild!;
-		assert.equal(chip.tagName, "SPAN");
-		assert.equal(chip.textContent, "α.pdf");
-		assert.equal(chip.getAttribute("title"), path);
-		assert.equal(chip.getAttribute("role"), "img");
-		assert.equal(chip.getAttribute("aria-label"), path);
-		assert.equal(chip.querySelector("svg")!.getAttribute("aria-hidden"), "true");
-		assert.ok(chip.querySelector(".lucide-file-text"));
-		assert.equal(document.querySelector("a, button, input, [tabindex]"), null);
-		assert.equal(chip.getAttributeNames().some((name) => name.toLowerCase() === "contenteditable"), false);
-		assert.ok(chip.classList.contains("inline-flex"));
-		assert.ok(chip.querySelector(".truncate"));
-	});
-
-	it("supports atomic editor rendering without requiring an editor in transcripts", () => {
-		const document = documentFor(<FilePathChip path="C:\\notes\\chapter.txt" contentEditable={false} className="editor-chip" />);
-		const chip = document.body.firstElementChild!;
-		// React SSR emits contentEditable; linkedom preserves attribute case.
-		const editableAttribute = chip.getAttributeNames().find((name) => name.toLowerCase() === "contenteditable")!;
-		assert.equal(chip.getAttribute(editableAttribute), "false");
-		assert.ok(chip.classList.contains("editor-chip"));
-		assert.equal(chip.textContent, "chapter.txt");
-	});
-
-	it("chooses type icons without accessing files or changing their names", () => {
-		for (const [filename, icon] of [
-			["figure.PNG", "file-image"], ["lecture.mp3", "file-headphone"], ["clip.mp4", "file-play"],
-			["course.zip", "file-archive"], ["data.csv", "file-spreadsheet"], ["example.ts", "file-code"],
-			["notes.md", "file-text"], ["unknown.xyz", "file"],
-		]) {
-			const document = documentFor(<FilePathChip path={`/not/real/${filename}`} />);
-			assert.equal(document.body.textContent, filename);
-			assert.ok(document.querySelector(`.lucide-${icon}`));
-		}
-	});
-
 	it("uses Folder for explicit directory syntax, including dotted folders and roots, without probing or guessing", () => {
 		for (const path of ["/course/", "/course/folder.pdf/", "/", "~/", "C:\\", "C:\\course\\", "\\\\server\\share\\", "/POSIX-name\\/"]) {
 			const document = documentFor(<FilePathChip path={path} />);

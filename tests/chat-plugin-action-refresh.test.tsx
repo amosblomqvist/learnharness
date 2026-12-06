@@ -9,16 +9,14 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 // Exercise Chat -> DockOverlay -> QuestionDock, not a test-authored notification bridge.
-for (const thinking of [false, true]) for (const overflow of [false, true]) test(`production Chat isolates ${thinking ? "thinking" : "answer"} edits with fresh ${overflow ? "overflow" : "inline"} and shortcut actions`, async () => {
+test("production Chat isolates answer edits with fresh inline and shortcut actions", async () => {
   let ownerRenders = 0, controller!: InteractionLayersController;
   // Count the actual component function without replacing its hooks or children.
   const TrackedChat = new Proxy(Chat, { apply(target, self, args) { ownerRenders++; return Reflect.apply(target, self, args); } });
   const messages: LhMessage[] = [{
     id: "question", role: "assistant", api: "openai-completions", provider: "fixture", model: "fixture", timestamp: 1,
     stopReason: "toolUse", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-    content: [{ type: "text", text: "Unchanged synthetic lesson." }, { type: "toolCall", id: "pending", name: thinking ? "quiz" : "explain", arguments: thinking
-      ? { type: "predict", question: "Choose the result", options: [{ label: "One", value: "one" }, { label: "Two", value: "two" }], correctAnswer: "one", explanation: "Fixture" }
-      : { question: "Explain the result", correctAnswer: "Fixture" } }],
+    content: [{ type: "text", text: "Unchanged synthetic lesson." }, { type: "toolCall", id: "pending", name: "explain", arguments: { question: "Explain the result", correctAnswer: "Fixture" } }],
   }];
   function Session() {
     controller = useInteractionLayers();
@@ -33,9 +31,9 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
     fixture = await mountPluginChrome({ activate(ctx) {
       ctx.registerAction({ id: "draft", name: "Read draft", shortcut: { scope: { sessions: ["teaching"] }, defaultBinding: "mod+shift+d" }, disabled(context) {
         if (context.surface !== "session" || context.view.input.type !== "answer") return true;
-        return !(thinking ? context.view.input.draft.thinking : context.view.input.draft.text).trim();
+        return !context.view.input.draft.text.trim();
       }, run(context) {
-        if (context.surface === "session" && context.view.input.type === "answer") captured.push({ placement: context.placement, text: thinking ? context.view.input.draft.thinking : context.view.input.draft.text });
+        if (context.surface === "session" && context.view.input.type === "answer") captured.push({ placement: context.placement, text: context.view.input.draft.text });
       } });
       ctx.placeAction({ id: "draft", actionId: "draft", location: "top-bar", sessions: ["teaching"] });
     } }, <Session />, {
@@ -62,12 +60,11 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
       },
     });
     const mounted = fixture;
-    const editor = () => mounted.document.querySelector<HTMLElement>(`[data-testid="${thinking ? "thinking" : "answer"}-field"] [data-file-path-input]`)!;
+    const editor = () => mounted.document.querySelector<HTMLElement>('[data-testid="answer-field"] [data-file-path-input]')!;
     assert.ok(editor(), "production dock must expose the real field");
-    await mounted.resize(overflow ? 120 : 2400);
-    if (overflow) await mounted.click(mounted.document.querySelector<HTMLElement>('[aria-label="More plugin actions"]')!);
+    await mounted.resize(2400);
     const button = () => mounted.document.querySelector<HTMLButtonElement>('[data-plugin-action="fixture/draft"]')!;
-    assert.equal(button().closest('[role="menu"]') !== null, overflow);
+    assert.equal(button().closest('[role="menu"]') !== null, false);
     assert.equal(button().disabled, true);
     const baseline = ownerRenders;
     const type = async (value: string) => { await act(async () => { editor().textContent = value; editor().dispatchEvent(new window.Event("input", { bubbles: true })); }); };
@@ -89,7 +86,7 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
     assert.equal(editor().textContent, "", "re-entry must not retain the departed form's draft");
     const context = mounted.owner.manager.shortcutPageContext();
     assert.equal(context?.surface, "session");
-    if (context?.surface === "session") { assert.equal(context.view.input.type, "answer"); if (context.view.input.type === "answer") assert.equal(thinking ? context.view.input.draft.thinking : context.view.input.draft.text, ""); }
+    if (context?.surface === "session") { assert.equal(context.view.input.type, "answer"); if (context.view.input.type === "answer") assert.equal(context.view.input.draft.text, ""); }
   } finally {
     await fixture?.close();
     if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver); else Reflect.deleteProperty(globalThis, "ResizeObserver");

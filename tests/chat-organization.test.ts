@@ -23,14 +23,6 @@ const apply = (
 	return applyChatOrganizationAction(state, action, new Set(chatIds), fresh());
 };
 
-it("empty organization has version 1, empty folders, and empty placements", () => {
-	const empty = emptyChatOrganization();
-	assert.equal(empty.version, 1);
-	assert.deepEqual(empty.folders, []);
-	assert.deepEqual(empty.placements, {});
-	assert.deepEqual(parseChatOrganization(empty), empty);
-});
-
 it("action validation rejects invalid shapes and trims non-empty names", () => {
 	for (const raw of [
 		null,

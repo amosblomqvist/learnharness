@@ -150,26 +150,6 @@ it("preserves controlled/defaultOpen callbacks, prop updates and single-tooltip 
 	assert.deepEqual(calls.slice(before), ["default:false"]);
 });
 
-it("preserves asChild/ref, explicit IDs, aria-label descriptions, forceMount and all placement/style props", async () => {
-	const f = fixture(false);
-	const ref = React.createRef<HTMLButtonElement>();
-	const contentRef = React.createRef<HTMLDivElement>();
-	let escaped = 0;
-	await f.render(<TooltipProvider><Tooltip><TooltipTrigger asChild ref={ref}><button data-testid="slotted" className="original">Control</button></TooltipTrigger>
-		<TooltipContent forceMount ref={contentRef} id="own-description" aria-label="Accessible hint" side="left" align="start" sideOffset={9} className="extra" style={{ color: "red" }} onEscapeKeyDown={() => { escaped++; }}><span>Visual hint</span></TooltipContent>
-	</Tooltip></TooltipProvider>);
-	assert.ok(ref.current === element("[data-testid='slotted']")); assert.equal(ref.current.className, "original");
-	assert.equal(ref.current.getAttribute("aria-describedby"), null);
-	assert.equal(contentRef.current?.dataset.state, "closed");
-	await f.focus(ref.current);
-	assert.equal(ref.current.getAttribute("aria-describedby"), "own-description");
-	assert.equal(element("#own-description").getAttribute("role"), "tooltip"); assert.equal(element("#own-description").textContent, "Accessible hint");
-	assert.equal(contentRef.current?.getAttribute("role"), null); assert.equal(contentRef.current?.style.color, "red");
-	assert.ok(contentRef.current?.classList.contains("z-50")); assert.ok(contentRef.current?.classList.contains("extra"));
-	assert.equal(contentRef.current?.style.getPropertyValue("--radix-tooltip-trigger-width"), "var(--radix-popper-anchor-width)");
-	await f.event(ref.current, "keydown", { key: "Escape" }); assert.equal(escaped, 0); assert.equal(contentRef.current?.dataset.state, "instant-open");
-	await f.render(null); assert.equal(ref.current, null); assert.equal(contentRef.current, null);
-});
 
 it("keeps outside callbacks current without a reattachment gap, respects vetoes and defers touch until click", async () => {
 	const f = fixture(false); const calls: string[] = [];

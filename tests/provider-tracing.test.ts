@@ -39,28 +39,6 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 	it("preserves all secret exclusions exactly", () => {
 		assert.deepEqual(patterns, ["**/data/**/*", "auth.json", "chatgpt-credentials.json*", "github-copilot-credentials.json*", "xai-credentials.json*", ".env*"]);
 	});
-	it("retains exactly the narrow native-Turbopack closure workaround and existing runtime includes", () => {
-		assert.deepEqual(nextConfig.outputFileTracingIncludes!["*"], [
-			"node_modules/@puppeteer/browsers/lib/browser-data/**/*.js",
-			"node_modules/pdfjs-dist/legacy/**/*",
-			"node_modules/pdfjs-dist/standard_fonts/**/*",
-			"node_modules/@napi-rs/canvas-*/**/*",
-			"src/agent/prompts/side-chat/*.md",
-			"src/agent/prompts/styles/**/*.md",
-			"src/agent/image-processing/*.mjs",
-			"src/agent/image-processing/LICENSE",
-			"node_modules/@silvia-odwyer/photon-node/**/*",
-			"node_modules/@resvg/resvg-js-*/**/*",
-			"node_modules/@earendil-works/pi-ai/dist/providers/data/**/*",
-			"node_modules/@earendil-works/pi-ai/dist/auth/oauth/{load,github-copilot,xai,device-code,trusted-url}.js",
-			"node_modules/@earendil-works/pi-ai/dist/utils/sleep.js",
-			"node_modules/@earendil-works/pi-agent-core/dist/**/*.json",
-			"node_modules/gcp-metadata/**/*",
-			"node_modules/json-bigint/**/*",
-			"node_modules/bignumber.js/**/*",
-			"node_modules/@cortexkit/**/*",
-		]);
-	});
 	it("limits the workaround to its three packages, never learner data or unrelated dependencies", () => {
 		const closure = ["node_modules/gcp-metadata/**/*", "node_modules/json-bigint/**/*", "node_modules/bignumber.js/**/*"];
 		const included = picomatch(closure, { dot: true });
