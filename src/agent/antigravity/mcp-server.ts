@@ -43,11 +43,12 @@ function isPlainObject(value: unknown): value is JsonObject {
 }
 
 function toolHasParameters(tool: AgentTool<any, any>): boolean {
-	const schema = tool.parameters as { properties?: Record<string, unknown>; anyOf?: unknown[]; oneOf?: unknown[] } | undefined;
+	const schema = tool.parameters as { properties?: Record<string, unknown>; anyOf?: unknown[]; oneOf?: unknown[]; allOf?: unknown[] } | undefined;
 	const props = schema?.properties;
 	return (props !== undefined && Object.keys(props).length > 0)
 		|| Array.isArray(schema?.anyOf)
-		|| Array.isArray(schema?.oneOf);
+		|| Array.isArray(schema?.oneOf)
+		|| Array.isArray(schema?.allOf);
 }
 
 function toolHasRequiredParameters(tool: AgentTool<any, any>): boolean {

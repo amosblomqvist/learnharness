@@ -266,6 +266,7 @@ export function createAcpFrontendAgent(
 					const tools = state.tools ?? [];
 					const toolSignature = tools.map((t) => t.name).sort().join(",");
 					const systemPrompt = state.systemPrompt ?? "";
+					const effectiveSystemPrompt = buildAcpSystemPrompt(systemPrompt, tools);
 					const initialCount = state.messages.length;
 
 					let currentAssistant: (AssistantMessage & Pick<LhMessage, "cliContextWindow">) | null = null;
@@ -386,7 +387,7 @@ export function createAcpFrontendAgent(
 									? buildAcpPromptBlocks(deltaMessages)
 									: [];
 								const compatible = !existing.client.isClosed
-									&& existing.systemPrompt === systemPrompt
+									&& existing.systemPrompt === effectiveSystemPrompt
 									&& existing.toolSignature === toolSignature
 									&& initialCount > existing.syncedMessageCount
 									&& !hasCompaction
@@ -460,7 +461,6 @@ export function createAcpFrontendAgent(
 									cwd: tempDir,
 									mcpServers: mcpServer ? [mcpServer.mcpServer] : [],
 								};
-								const effectiveSystemPrompt = buildAcpSystemPrompt(systemPrompt, tools);
 								if (effectiveSystemPrompt) {
 									sessionParams._meta = {
 										antigravity: {
@@ -481,7 +481,7 @@ export function createAcpFrontendAgent(
 									tempDir,
 									selection,
 									modelState,
-									systemPrompt,
+									systemPrompt: effectiveSystemPrompt,
 									toolSignature,
 									offeredTools,
 									hooks,
