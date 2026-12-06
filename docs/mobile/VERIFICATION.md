@@ -62,8 +62,8 @@ results do not establish real hardware/network behavior.
 
 The initial scope is iOS only. Replies refresh on completed turns; desktop plugin
 editors, interactive artifacts, uploads and typeset math are not native mobile
-features in this iteration. Upstream review remains held for the owner's
-physical-device acceptance.
+features in this iteration. The proposal remains a draft while physical-device acceptance and maintainer
+review are pending.
 
 ## Scripted example mode follow-up (2026-12-04)
 
@@ -83,3 +83,14 @@ Separate local, hand-authored desktop sample artifacts (spring, probability,
 vector addition) were verified in sandboxed Chromium and the actual desktop
 renderer. These are preview materials, not generated AI conversations or shipped
 lesson presets. Native mobile still shows desktop-only artifact fallback cards.
+
+## Upstream proposal refresh (2026-12-06)
+
+Merged upstream `58553c6a` before opening the proposal. The refreshed full root
+suite passed 5,864 tests with two existing skips and zero failures; root lint
+and typecheck passed (the stale incremental compiler cache was regenerated). The existing bridge-key tests were reconciled to retain both mobile
+and upstream plugin-folder support.
+
+The signed iOS Release was also installed and launched on a physical iPhone 16
+Pro Max. Installation/launch alone does not establish camera, dictation or
+off-network Tailscale behavior; those acceptance checks remain outstanding.
