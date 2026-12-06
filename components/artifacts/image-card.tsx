@@ -1,10 +1,12 @@
 "use client";
 
-import { DownloadIcon, MaximizeIcon } from "lucide-react";
+import { DownloadIcon, MaximizeIcon, PinIcon } from "lucide-react";
+import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { useSessionFigure } from "@/components/figure-marginalia";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
-import type { ArtifactPartProps, ImageSnapshot, ShowImageDetails } from "@/src/core";
+import { imageSvgDocument, type ArtifactPartProps, type ImageSnapshot, type ShowImageDetails } from "@/src/core";
 import { useImageSnapshot } from "./use-image-snapshot";
 
 /**
@@ -41,10 +43,7 @@ export function imageDownloadName(image: Pick<ShowImageDetails, "path" | "mimeTy
 
 /** The image as a standalone SVG document — the shape the fullscreen
  *  overlay (an SVG viewer, sized by viewBox) takes. Pure. */
-export function imageSvgDocument(image: ImageSnapshot): string {
-	const { width, height } = image;
-	return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><image href="data:${image.mimeType};base64,${image.data}" width="${width}" height="${height}"/></svg>`;
-}
+export { imageSvgDocument };
 
 export function ImageCard({ part }: ArtifactPartProps) {
 	if (part.state !== "output-available") return <ToolCallCard part={part} />;
@@ -62,12 +61,13 @@ export function ImageCard({ part }: ArtifactPartProps) {
 function StoredImageCard({ details }: { details: ShowImageDetails }) {
 	const { image, failed } = useImageSnapshot(details.snapshotId);
 	if (!image) return <div className="my-4 text-sm text-muted-foreground" role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
-	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} />;
+	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} snapshotId={details.snapshotId} />;
 }
 
 /** Resolved presentation shared by inline display, download and fullscreen. */
-export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowImageDetails, "path" | "caption"> }) {
+export function ImagePresentation({ image, snapshotId }: { image: ImageSnapshot & Pick<ShowImageDetails, "path" | "caption">; snapshotId?: string }) {
 	const overlay = useSessionMermaid();
+	const figureCtx = useSessionFigure();
 	const save = () => {
 		const bytes = Uint8Array.from(atob(image.data), (c) => c.charCodeAt(0));
 		downloadFile(imageDownloadName(image), bytes, image.mimeType);
@@ -109,6 +109,21 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 					>
 						<DownloadIcon className="size-3.5" />
 					</button>
+					{figureCtx && snapshotId && (
+						<button
+							type="button"
+							aria-label="Pin image"
+							title="Pin image"
+							onClick={(e) => {
+								blurAfterPointerClick(e);
+								figureCtx.pinFigureByMatch({ snapshotId });
+							}}
+							data-testid="image-pin"
+							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							<PinIcon className="size-3.5" />
+						</button>
+					)}
 					{overlay && (
 						<button
 							type="button"

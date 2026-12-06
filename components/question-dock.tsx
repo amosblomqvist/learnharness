@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
-import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
+import { ArrowDownIcon, ChevronRightIcon, ImageIcon, PlayIcon } from "lucide-react";
+import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
@@ -220,6 +221,14 @@ export interface QuestionDockProps {
 	layoutRequest?: QuestionLayoutRequest | null;
 	/** Reports the solved layout (null when off or unmounted). */
 	onLayout?: (layout: QuestionLayout | null) => void;
+	/** Optional figure reference chip shown above the question layout area. */
+	figureReference?: {
+		index: number;
+		total: number;
+		label: string;
+		pinnedVisible: boolean;
+		onClick: () => void;
+	};
 }
 
 export function QuestionDock({
@@ -243,6 +252,7 @@ export function QuestionDock({
 	workingRef,
 	layoutRequest,
 	onLayout,
+	figureReference,
 }: QuestionDockProps) {
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
@@ -302,6 +312,7 @@ export function QuestionDock({
 					compactionRunning={compactionRunning}
 					layoutRequest={layoutRequest}
 					onLayout={onLayout}
+					figureReference={figureReference}
 				/>
 			</div>
 		</>
@@ -397,6 +408,7 @@ function QuestionDockForm({
 	workingRef,
 	layoutRequest,
 	onLayout,
+	figureReference,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
@@ -1070,6 +1082,26 @@ function QuestionDockForm({
 
 	return (
 		<div ref={rootRef} data-testid="question-dock" data-question-layout={columns ? "columns" : "stacked"} className="relative">
+			{figureReference && (
+				<div className="flex items-center px-4 pt-2.5">
+					<button
+						type="button"
+						data-testid="question-figure-ref"
+						onClick={(e) => {
+							blurAfterPointerClick(e);
+							figureReference.onClick();
+						}}
+						className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-background/70 px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-foreground"
+					>
+						<ImageIcon className="size-3 shrink-0 text-primary" aria-hidden />
+						<span className="truncate">
+							{figureReference.total > 1 ? `Figure ${figureReference.index}/${figureReference.total}` : "Figure"}
+							{figureReference.label && figureReference.label !== "Figure" ? ` · ${figureReference.label}` : ""}
+							{figureReference.pinnedVisible ? " (pinned)" : " · View"}
+						</span>
+					</button>
+				</div>
+			)}
 			{/* ONE subtree for both arrangements (identity is what keeps focus,
 			    the Other caret, scroll positions and an active drag across a
 			    layout switch): only classes and attributes change.
