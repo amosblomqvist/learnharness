@@ -1,0 +1,316 @@
+import type { PlaybackRate } from "./engine/limits.ts";
+
+export type PlayerPhase = "idle" | "loading" | "playing" | "paused" | "ready" | "error";
+/** `line` is set while a single dialogue line plays (1-based). `preload` marks a load nobody is waiting for yet. */
+export type PlayerState = { phase: PlayerPhase; rate?: PlaybackRate; line?: number; message?: string; preload?: true };
+export type PlayerMedia = Pick<HTMLAudioElement, "play" | "pause" | "currentTime" | "onended" | "onerror" | "src" | "load" | "playbackRate" | "preservesPitch">;
+export interface LineRange { start: number; end: number }
+export interface LoadedAudio {
+  blob: Blob;
+  warning?: string;
+  /** Dialogue clips: where each line starts and ends (null: no usable timing). */
+  segments?: readonly (LineRange | null)[];
+}
+export interface LoadOptions {
+  /** Ask for a new take instead of the saved clip (Regenerate audio). */
+  regenerate?: boolean;
+}
+/** How a regenerate ended. Superseded: disposal came first, or a new take was already being made, and nothing changed. */
+export type RegenerateOutcome = { outcome: "ready" } | { outcome: "failed"; message: string } | { outcome: "superseded" };
+
+/** A load error the learner can read; anything else gets the generic message. */
+export function readableError(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : "Text-to-speech is unavailable. Try again.";
+}
+
+/**
+ * The 1-based line playing at `time`: the line whose range holds it (start inclusive, end
+ * exclusive). In the gap between two timed lines the previous line holds, so the speaker
+ * stays marked through the pause. A line without a range never matches, and while one plays
+ * (an untimed line after the last timed line that ended, before the next timed line or at the
+ * end) there is none, so no one is marked for words we can't place. Before the first line there is none. Ranges are in order.
+ */
+export function lineAt(time: number, ranges: readonly (LineRange | null | undefined)[], previous: number | undefined): number | undefined {
+  let started = false, untimed = false;
+  for (const [index, range] of ranges.entries()) {
+    if (!range) { untimed ||= started; continue; }
+    if (time < range.start) return started && !untimed ? previous : undefined;
+    if (time < range.end) return index + 1;
+    started = true;
+    untimed = false;
+  }
+  return started && !untimed ? previous : undefined;
+}
+
+/** One activation plays one clip at a time: starting playback stops whichever player claimed the slot before. */
+export interface PlaybackSlot {
+  claimPlayback(stop: () => boolean): void;
+  releasePlayback(stop: () => boolean): void;
+}
+
+/**
+ * Plays one spoken text. Every Play restarts from the beginning at its speed; Pause keeps
+ * the position and the attempt, so a paused-then-resumed playback still ends naturally.
+ * A token fences stale network responses, play() promises and end/error events.
+ *
+ * A dialogue player can also play one line: it seeks to the line's start and stops at its
+ * end. A line playback never counts as a full playback, even for the last line.
+ */
+export function createSpeechPlayer(deps: {
+  load(options?: LoadOptions): Promise<LoadedAudio>;
+  audio(): PlayerMedia;
+  createURL(blob: Blob): string;
+  revokeURL(url: string): void;
+  changed(state: PlayerState): void;
+  /** Shared by every player of one activation. */
+  slot: PlaybackSlot;
+  /** Playback actually started at this rate (not merely requested). */
+  started?(rate: PlaybackRate): void;
+  /** A whole playback actually ran at this rate: at its start, at a resume, or when the speed changed while it played. */
+  rateUsed?(rate: PlaybackRate): void;
+  /** A clip was loaded (by Play, a preload or a ready new take), for drawing its waveform. */
+  loaded?(clip: LoadedAudio): void;
+  /** A full playback reached its natural end. */
+  ended?(rate: PlaybackRate): void;
+  /** Where a line sits in `clip`, the audio being played (timings may come with it). */
+  lineRange?(line: number, clip: LoadedAudio): LineRange | undefined;
+  /** A line playback actually started at this rate. */
+  lineStarted?(line: number, rate: PlaybackRate): void;
+  /** How many lines the dialogue has, for whole-playback speaker changes. */
+  lineCount?: number;
+  /** The line being heard changed (undefined: none). Pause keeps it; stop, end and errors clear it. */
+  speakingChanged?(line: number | undefined): void;
+  /** Checks the position while a line plays (or a whole dialogue, for speakingChanged); returns a cancel function. */
+  watch?(tick: () => void): () => void;
+  /** Shown when play() is refused; the default asks the learner to press Play again. */
+  startFailedMessage?: string;
+  /** Shown when a line has no timing to play it alone; the default is about a dialogue. */
+  lineUnavailableMessage?: string;
+  /** Shown when the audio could not be loaded, in place of the load's own error. */
+  loadFailedMessage?: string;
+}) {
+  const watch = deps.watch ?? (tick => { const timer = setInterval(tick, 40); return () => clearInterval(timer); });
+  /** The line being played, for the current token only. */
+  let line: { line: number; range: LineRange } | undefined;
+  let requestedLine: number | undefined;
+  let unwatch: (() => void) | undefined;
+  let speaking: number | undefined;
+  const speak = (next: number | undefined) => { if (next === speaking) return; speaking = next; deps.speakingChanged?.(next); };
+  const stopWatching = () => { unwatch?.(); unwatch = undefined; };
+  let token = 0, disposed = false;
+  let requestedRate: PlaybackRate = 1;
+  /** The load in flight should play when it arrives: a Play started it, or was pressed during a preload. */
+  let autoplay = false;
+  let media: PlayerMedia | undefined, url: string | undefined;
+  /** The audio behind media: line ranges come from it, never from a discarded load. */
+  let clip: LoadedAudio | undefined;
+  /** A new take that hasn't started playing yet. It survives a failed start, so Retry plays it. */
+  let fresh: LoadedAudio | undefined;
+  /** A new take is being made; Stop and other players don't end it, disposal does. */
+  let regenerating = false;
+  let state: PlayerState = { phase: "idle" };
+  const update = (next: PlayerState) => { state = next; if (!disposed) deps.changed(next); };
+  function release() {
+    if (media) { media.pause(); media.onended = null; media.onerror = null; media.src = ""; media.load(); }
+    media = undefined;
+    clip = undefined;
+    if (url) deps.revokeURL(url);
+    url = undefined;
+  }
+  function stop(): boolean {
+    const active = state.phase === "loading" || state.phase === "playing" || state.phase === "paused";
+    token++;
+    stopWatching();
+    line = undefined;
+    media?.pause();
+    speak(undefined);
+    if (active) update({ phase: media ? "ready" : "idle", ...(state.rate ? { rate: state.rate } : {}) });
+    return active;
+  }
+  /** Loads a new take of the same audio and keeps it for the next play; it never plays by
+   * itself. Playback stops when the take is asked for, but the old clip stays loaded until the
+   * new take is ready: a failed or superseded regenerate leaves it in place (not an audio
+   * error), so Play replays it with no load. */
+  async function regenerate(): Promise<RegenerateOutcome> {
+    if (disposed || regenerating) return { outcome: "superseded" };
+    stop();
+    regenerating = true;
+    try {
+      const loaded = await deps.load({ regenerate: true });
+      if (disposed) return { outcome: "superseded" };
+      // Swap: anything still tied to the old clip is fenced, then the old clip is released.
+      token++;
+      stopWatching();
+      line = undefined;
+      speak(undefined);
+      release();
+      fresh = loaded;
+      deps.loaded?.(loaded);
+      update({ phase: "ready", ...(loaded.warning ? { message: loaded.warning } : {}) });
+      return { outcome: "ready" };
+    } catch (error) {
+      if (disposed) return { outcome: "superseded" };
+      return { outcome: "failed", message: readableError(error) };
+    } finally {
+      regenerating = false;
+    }
+  }
+  function fail(message: string) { stopWatching(); line = undefined; speak(undefined); release(); update({ phase: "error", message }); }
+  /** The line reached its end: stop there. Never a full playback. */
+  function finishLine(current: number, rate: PlaybackRate) {
+    if (disposed || current !== token) return;
+    token++;
+    stopWatching();
+    line = undefined;
+    media?.pause();
+    speak(undefined);
+    update({ phase: "ready", rate });
+  }
+  async function begin(current: number, rate: PlaybackRate, fromStart: boolean) {
+    const target = media, audio = clip;
+    if (!target || !audio || disposed || current !== token) return;
+    if (fromStart) {
+      line = undefined;
+      speak(undefined);
+      if (requestedLine !== undefined) {
+        const range = deps.lineRange?.(requestedLine, audio);
+        if (!range) { update({ phase: "ready", rate, message: deps.lineUnavailableMessage ?? "This line can't be replayed on its own. Play the whole dialogue instead." }); return; }
+        line = { line: requestedLine, range };
+      }
+      target.currentTime = line ? line.range.start : 0;
+    }
+    const playing = line;
+    target.playbackRate = rate;
+    target.preservesPitch = true;
+    // Pending play() permission counts as active, so Stop can still cancel it.
+    if (fromStart) update({ phase: "loading", rate, ...(playing ? { line: playing.line } : {}) });
+    target.onended = () => {
+      if (disposed || current !== token) return;
+      if (playing) { finishLine(current, rate); return; }
+      stopWatching();
+      speak(undefined);
+      update({ phase: "ready", rate });
+      deps.ended?.(rate);
+    };
+    target.onerror = () => {
+      if (disposed || current !== token) return;
+      // A decoder error can also reject play(); invalidate it so one attempt reports one error.
+      token++;
+      fail("Audio could not be played. Press Play to try again.");
+    };
+    try {
+      await target.play();
+      if (disposed || current !== token) {
+        // A superseded play() can settle after a newer one on the same element; never pause the newer one.
+        if (disposed || target !== media) target.pause();
+        return;
+      }
+      if (fresh === audio) fresh = undefined;
+      // A speed chosen while play() was pending is the one playing now.
+      const now = state.rate ?? rate;
+      update({ phase: "playing", rate: now, ...(playing ? { line: playing.line } : {}) });
+      stopWatching();
+      if (playing) {
+        speak(playing.line);
+        unwatch = watch(() => { if (current === token && state.phase === "playing" && target.currentTime >= playing.range.end) finishLine(current, rate); });
+        if (fromStart) deps.lineStarted?.(playing.line, rate);
+      } else {
+        const count = deps.lineCount ?? 0;
+        if (deps.speakingChanged && count > 0) {
+          const ranges = Array.from({ length: count }, (_, index) => deps.lineRange?.(index + 1, audio));
+          const tick = () => { if (current === token && state.phase === "playing") speak(lineAt(target.currentTime, ranges, speaking)); };
+          unwatch = watch(tick);
+          tick();
+        }
+        if (fromStart) deps.started?.(now);
+        deps.rateUsed?.(now);
+      }
+    } catch {
+      if (current === token && !disposed) fail(deps.startFailedMessage ?? "Audio could not start. Press Play to try again.");
+    }
+  }
+  /** Plays the whole clip, or one line when `lineNumber` is given. */
+  async function play(rate: PlaybackRate = 1, lineNumber?: number) {
+    // While a new take is being made, nothing plays the old one.
+    if (disposed || regenerating) return;
+    requestedRate = rate;
+    requestedLine = lineNumber;
+    if (state.phase === "loading" && !media) {
+      // Choose the eventual speed without fetching the same audio twice; a preload now plays when it arrives.
+      if (!autoplay) { autoplay = true; deps.slot.claimPlayback(stop); }
+      update({ phase: "loading", rate });
+      return;
+    }
+    deps.slot.claimPlayback(stop);
+    stopWatching();
+    media?.pause();
+    const current = ++token;
+    if (media) { await begin(current, rate, true); return; }
+    autoplay = true;
+    update({ phase: "loading", rate });
+    await fetchClip(current);
+  }
+  /** Loads the clip for `current`; plays it when someone is waiting for it, else leaves it ready. A failure nobody
+   * waited for (a preload) is quiet: the player goes back to idle and the next Play asks again. */
+  async function fetchClip(current: number) {
+    try {
+      // A new take was reported when it became ready.
+      const take = fresh;
+      const loaded = take ?? await deps.load();
+      if (disposed || current !== token) return;
+      clip = loaded;
+      url = deps.createURL(loaded.blob);
+      media = deps.audio();
+      media.src = url;
+      if (loaded !== take) deps.loaded?.(loaded);
+      update({ phase: "ready", rate: requestedRate, ...(loaded.warning ? { message: loaded.warning } : {}) });
+      if (!autoplay) return;
+      autoplay = false;
+      await begin(current, requestedRate, true);
+    } catch (error) {
+      if (current !== token || disposed) return;
+      if (autoplay) { autoplay = false; update({ phase: "error", message: deps.loadFailedMessage ?? readableError(error) }); }
+      else update({ phase: "idle" });
+    }
+  }
+  /** Loads the clip ahead of the first Play, without playing it or claiming the slot. Only from an idle player
+   * that has nothing loaded; while it runs, Play waits for it instead of asking again. */
+  async function preload() {
+    if (disposed || regenerating || media || fresh || state.phase !== "idle") return;
+    const current = ++token;
+    autoplay = false;
+    update({ phase: "loading", rate: requestedRate, preload: true });
+    await fetchClip(current);
+  }
+  /** A new speed for what plays now, a pause resumed and every later play. */
+  function setRate(rate: PlaybackRate) {
+    if (disposed) return;
+    requestedRate = rate;
+    if (media && (state.phase === "playing" || state.phase === "paused" || state.phase === "loading")) media.playbackRate = rate;
+    if (state.phase === "playing" || state.phase === "paused" || state.phase === "loading") update({ ...state, rate });
+    if (state.phase === "playing" && state.line === undefined) deps.rateUsed?.(rate);
+  }
+  /** Where playback is in the loaded clip, in seconds of audio; the length is undefined until the media knows it. */
+  function position(): { time: number; duration: number | undefined } | undefined {
+    if (!media) return undefined;
+    const duration = (media as Partial<HTMLAudioElement>).duration;
+    return { time: media.currentTime, duration: typeof duration === "number" && Number.isFinite(duration) && duration > 0 ? duration : undefined };
+  }
+  function pause() {
+    if (disposed || state.phase !== "playing" || !media) return;
+    stopWatching();
+    media.pause();
+    update({ ...state, phase: "paused" });
+  }
+  async function resume() {
+    if (disposed || state.phase !== "paused" || !media) return;
+    deps.slot.claimPlayback(stop);
+    await begin(token, state.rate ?? 1, false);
+  }
+  return {
+    play, preload, pause, resume, stop, regenerate, setRate, position,
+    state: () => state,
+    dispose() { stop(); disposed = true; release(); deps.slot.releasePlayback(stop); },
+  };
+}
+export type SpeechPlayer = ReturnType<typeof createSpeechPlayer>;
