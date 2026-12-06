@@ -6,7 +6,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
 import { buildAcpPromptBlocks, learnHarnessToolPermitted } from "../src/agent/antigravity/acp-agent.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
-import { AntigravityError } from "../src/agent/antigravity/constants.ts";
+import { ANTIGRAVITY_BROWSER_MARKER, AntigravityError } from "../src/agent/antigravity/constants.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
 import { inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MODELS, toAcpModelId } from "../src/agent/antigravity/provider.ts";
@@ -185,6 +185,16 @@ test("AcpClient turns agy's sign-in prompts into the not-signed-in error", async
 	refused.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "Authentication required" } })}\n`);
 	await assert.rejects(promptRequest, { message: AntigravityError.NotSignedIn });
 	refusedClient.close();
+
+	// A stale sign-in makes agy try to open a browser; the helper reports the URL on stderr.
+	const stdoutOnly = fakeChild();
+	const stderr = new PassThrough();
+	const browsing = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: stdoutOnly.stdout, stderr, kill: () => true }) as unknown as ChildProcessWithoutNullStreams;
+	const browsingClient = new AcpClient(browsing, () => false);
+	const staleRequest = browsingClient.request("session/prompt", { sessionId: "s" });
+	stderr.write(`${ANTIGRAVITY_BROWSER_MARKER}"https://accounts.google.com/o/oauth2/auth?x=1"\n`);
+	await assert.rejects(staleRequest, { message: AntigravityError.NotSignedIn });
+	assert.equal(browsingClient.isClosed, true);
 });
 
 test("buildAcpPromptBlocks converts custom subagent-steer markers and skips UI-only plan blocks", () => {

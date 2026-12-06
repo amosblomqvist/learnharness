@@ -16,10 +16,10 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 
 import type { AntigravitySignInPhase, AntigravitySignInState } from "../../core/contracts/antigravity.ts";
-import { ACP_AUTH_LINK_PREFIX } from "./acp-client.ts";
+import { ACP_AUTH_LINK_PREFIX, ANTIGRAVITY_BROWSER_MARKER } from "./constants.ts";
 import { getAntigravityBinary } from "./binary.ts";
 import { killProcessTree } from "./process-tree.ts";
-import { ANTIGRAVITY_BROWSER_MARKER, antigravityLaunch, antigravityProfileDirectory, antigravitySignedIn, prepareAntigravityProfile } from "./profile.ts";
+import { antigravityLaunch, antigravityProfileDirectory, antigravitySignedIn, prepareAntigravityProfile } from "./profile.ts";
 
 /** Where `agy acp --login` sends Google; the page shows a code to paste back. */
 const CODE_REDIRECT_URI = "https://antigravity.google/oauth-callback";

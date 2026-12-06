@@ -1,11 +1,8 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
-import { AntigravityError } from "./constants.ts";
+import { ACP_AUTH_LINK_PREFIX, ANTIGRAVITY_BROWSER_MARKER, AntigravityError } from "./constants.ts";
 import { killProcessTree } from "./process-tree.ts";
-
-/** What agy prints, in place of JSON-RPC, when it needs a Google sign-in. */
-export const ACP_AUTH_LINK_PREFIX = "Open the following link to authenticate the ACP server: ";
 
 /** ACP's auth_required, and the 1.5 CLI's internal error when it has no sign-in and no display. */
 function isSignInRequired(error: { code?: number; message?: string }): boolean {
@@ -71,6 +68,10 @@ export class AcpClient {
 
 		child.stderr.on("data", (chunk: Buffer) => {
 			this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-4_000);
+		});
+		// A stale sign-in makes agy open a browser; the helper reports it here and agy would wait forever.
+		createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", (line) => {
+			if (line.trim().startsWith(ANTIGRAVITY_BROWSER_MARKER)) this.failClosed(new Error(AntigravityError.NotSignedIn));
 		});
 
 		child.on("error", (error) => this.handleClose(error));

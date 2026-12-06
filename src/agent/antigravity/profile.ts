@@ -18,8 +18,7 @@ import { AUTH_FILE } from "../../../config.ts";
 /** agy writes its data beneath --gemini-dir under this name (also for absolute values). */
 export const ANTIGRAVITY_APP_DATA_DIR = "antigravity-acp";
 
-/** What the browser helper prints to stderr before the sign-in URL it was handed. */
-export const ANTIGRAVITY_BROWSER_MARKER = "__LEARNHARNESS_ANTIGRAVITY_AUTH_URL__";
+import { ANTIGRAVITY_BROWSER_MARKER } from "./constants.ts";
 
 /** Inherited variables that would point agy at another account, project or profile. */
 const REMOVED_ENVIRONMENT_KEYS = new Set([
