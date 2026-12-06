@@ -78,6 +78,13 @@ import { PluginQuestionDock } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
+import {
+	captureSkipProbingTarget,
+	confirmSkipProbing,
+	isSkipProbingEligible,
+	isSkipProbingTargetCurrent,
+	type SkipProbingTarget,
+} from "./skip-probing-confirmation";
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
@@ -99,6 +106,7 @@ import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
 import { TopBar } from "@/components/top-bar";
+import { HostDialog } from "@/components/host-dialog";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
@@ -122,6 +130,7 @@ import {
 	findPendingToolCall,
 	phaseAt3,
 	phaseTimeline,
+	skipProbingAnchorId,
 	teachStepIndex,
 	toolQuestionKind,
 	questionNeedsReveal,
@@ -471,6 +480,8 @@ export function Chat({
 	const [abortAsk, setAbortAsk] = useState<AbortMode | null>(null);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
+	const [skipProbeTarget, setSkipProbeTarget] = useState<SkipProbingTarget | null>(null);
+	const skipProbeConfirmRef = useRef(false);
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
 	const pluginDismissal = useRef({ canonicalMessages, reconciliation, stop, dismissPluginQuestion });
 	pluginDismissal.current = { canonicalMessages, reconciliation, stop, dismissPluginQuestion };
@@ -480,7 +491,7 @@ export function Chat({
 			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
 			const pluginQuestion = capturePluginQuestionDismissal(pluginDismissal.current.canonicalMessages);
 			const target = escAbortTarget({
-				abortAsk: abortAskRef.current !== null,
+				abortAsk: abortAskRef.current !== null || skipProbeConfirmRef.current,
 				sideThread: sideThreadOpenRef.current,
 				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
 				planOpen: planOpenRef.current,
@@ -1123,6 +1134,27 @@ export function Chat({
 	const retryable = !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
 	const sendAllowed = !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
+	const skipProbingState = {
+		kind,
+		canonicalMessages,
+		busy,
+		compacting,
+		pluginOwnsDock,
+		reconciliation,
+		submissionOccupied: submissionRunner.occupied,
+	};
+	const skipAnchorId = skipProbingAnchorId(canonicalMessages);
+	const skipProbingDisabled = !isSkipProbingEligible(skipProbingState);
+	const skipConfirmOpen = isSkipProbingTargetCurrent(skipProbeTarget, skipProbingState);
+	skipProbeConfirmRef.current = skipConfirmOpen;
+	useEffect(() => {
+		if (skipProbeTarget !== null && !skipConfirmOpen) setSkipProbeTarget(null);
+	}, [skipProbeTarget, skipConfirmOpen]);
+	const sendSkipProbing = (anchorId: string) => {
+		draftRef.current = null;
+		void closeSideThreadRef.current();
+		void send({ type: "skip-probing", lastMessageId: anchorId });
+	};
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
@@ -1753,6 +1785,34 @@ export function Chat({
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+					{kind !== "practice" && (phases.at(-1) ?? "probe") === "probe" && (
+						<Hint
+							label={
+								pluginOwnsDock
+									? "Finish or dismiss the active plugin question first"
+									: busy
+										? "Stop the current response to skip probing"
+										: "End probing and build the learning plan now"
+							}
+							side="bottom"
+						>
+							<button
+								type="button"
+								data-testid="skip-probing"
+								disabled={skipProbingDisabled}
+								onClick={(e) => {
+									blurAfterPointerClick(e);
+									if (skipProbingDisabled || !skipAnchorId) return;
+									const target = captureSkipProbingTarget(skipProbingState);
+									if (target) setSkipProbeTarget(target);
+									else sendSkipProbing(skipAnchorId);
+								}}
+								className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+							>
+								Skip probing
+							</button>
+						</Hint>
+					)}
 					{/* Practice sessions: no phase arc — a quiet Practice tag
 					    instead of the phase chip. */}
 					{kind === "practice" ? (
@@ -1778,10 +1838,21 @@ export function Chat({
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
-							{messages.length === 0 && !busy && (
+							{!messages.some(
+								(m) =>
+									!(
+										m.role === "user" &&
+										m.parts.some((p) => p.type === "data-probe-skipped") &&
+										(m.parts.find((p) => p.type === "data-probe-skipped")?.data as { atStart?: boolean } | undefined)?.atStart === true
+									),
+							) && !busy && (
 								<ConversationEmptyState
 									title="New session"
-									description="The teacher will open by probing what you already know."
+									description={
+										(phases.at(-1) ?? "probe") === "plan"
+											? "The teacher will start by building your learning plan."
+											: "The teacher will open by probing what you already know."
+									}
 								/>
 							)}
 
@@ -1803,6 +1874,10 @@ export function Chat({
 								// assistant group — is gone). Never a user bubble: the wake is
 								// scaffolding; the model-facing instruction lives in the adapter.
 								<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
+							) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-skipped") ? (
+								(m.parts.find((p) => p.type === "data-probe-skipped")?.data as { atStart?: boolean } | undefined)?.atStart === true
+									? null
+									: <PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
 							) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
 								// Marker cards (custom messages, 2026-10-04): user-side
 								// scaffolding — the graph-context pick, the practice
@@ -2249,6 +2324,57 @@ export function Chat({
 				)}
 				</SurfaceRegion>
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
+				{skipConfirmOpen && skipProbeTarget && (
+					<HostDialog
+						open
+						aria-label="Skip the rest of probing?"
+						onClose={() => { setSkipProbeTarget(null); return "closed"; }}
+						backdropProps={{
+							className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm",
+							"data-testid": "skip-probing-dialog",
+						}}
+						frame={
+							<div
+								className="mx-4 w-full max-w-sm rounded-xl border bg-card p-5 shadow-lg"
+								onClick={(e) => e.stopPropagation()}
+							/>
+						}
+					>
+						<h2 className="text-sm font-semibold text-card-foreground" data-testid="skip-probing-title">
+							Skip the rest of probing?
+						</h2>
+						<p className="mt-1.5 text-xs text-muted-foreground" data-testid="skip-probing-line">
+							{skipProbeTarget.openQuestionKind === "malformed"
+								? "The unreadable question will be skipped. Answers you already gave stay in context for your learning plan."
+								: "The open question will be skipped without grading. Answers you already gave stay in context for your learning plan."}
+						</p>
+						<div className="mt-4 flex justify-end gap-2">
+							<button
+								type="button"
+								data-testid="skip-probing-cancel"
+								onClick={() => setSkipProbeTarget(null)}
+								className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+							>
+								Cancel
+							</button>
+							<button
+								type="button"
+								data-testid="skip-probing-confirm"
+								onClick={() => {
+									const target = skipProbeTarget;
+									setSkipProbeTarget(null);
+									confirmSkipProbing(target, {
+										...skipProbingState,
+										send: (input) => sendSkipProbing(input.lastMessageId),
+									});
+								}}
+								className="rounded-sm border border-border bg-accent px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-accent/80"
+							>
+								Skip probing
+							</button>
+						</div>
+					</HostDialog>
+				)}
 				</div>
 			</div>
 		</div>
