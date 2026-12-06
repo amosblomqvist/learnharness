@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PathInput, INSERT_CITATION_EVENT, INSERT_FILE_PATHS_EVENT, UPDATE_CITATION_EVENT } from "../components/path-input.tsx";
 import {
 	PATH_CARET_ATTRIBUTE, PATH_SOURCE_ATTRIBUTE, PathInputHistory, adjacentPathRange, atomicPathRange,
-	insertCitation, insertFilePaths, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput,
+	insertCitation, insertFilePaths, insertLineBreak, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput,
 	readPathSelection, renderPathInput, replacePathSelection, restorePathSelection,
 } from "../components/path-input-dom.ts";
 import { quoteFilePath } from "../src/core/file-paths.ts";
@@ -534,6 +534,51 @@ test("Enter inserts a literal newline and range deletion spans text and complete
 	await f.event("keydown", { key: "Delete" });
 	assert.equal(f.value, "a\n");
 	assert.equal(readPathInput(f.root), "a\n");
+});
+
+test("a line break inside a numbered item starts the next item, and one undo removes it", async () => {
+	const f = await fixture("1. eggs");
+	f.select(f.value.length);
+	await f.event("beforeinput", { inputType: "insertLineBreak" });
+	assert.equal(f.value, "1. eggs\n2. ");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 11, focus: 11 });
+	await f.event("keydown", { key: "z", metaKey: true });
+	assert.equal(f.value, "1. eggs");
+});
+
+/** The value after a line break with the caret at the end of `value`. */
+function breakAtEnd(value: string): string {
+	return insertLineBreak(value, { anchor: value.length, focus: value.length }).value;
+}
+
+test("list items continue with the same marker, delimiter and indentation", () => {
+	assert.equal(breakAtEnd("9. nine"), "9. nine\n10. ");
+	assert.equal(breakAtEnd("1) first"), "1) first\n2) ");
+	assert.equal(breakAtEnd("- milk"), "- milk\n- ");
+	assert.equal(breakAtEnd("* milk"), "* milk\n* ");
+	assert.equal(breakAtEnd("• milk"), "• milk\n• ");
+	assert.equal(breakAtEnd("notes\n  - nested"), "notes\n  - nested\n  - ");
+	assert.equal(breakAtEnd("plain line"), "plain line\n");
+});
+
+test("a line break on an item that holds only its marker ends the list instead of adding one", () => {
+	const ended = insertLineBreak("1. eggs\n2. ", { anchor: 11, focus: 11 });
+	assert.deepEqual(ended, { value: "1. eggs\n", selection: { anchor: 8, focus: 8 } });
+	assert.equal(breakAtEnd("- milk\n  - "), "- milk\n");
+});
+
+test("a line break before the marker's end is a plain newline; mid-item it splits the item", () => {
+	assert.equal(insertLineBreak("1. eggs", { anchor: 1, focus: 1 }).value, "1\n. eggs");
+	assert.equal(insertLineBreak("1. eggs milk", { anchor: 7, focus: 7 }).value, "1. eggs\n2. milk");
+});
+
+test("replacing a selected item's text continues the list rather than ending it", () => {
+	assert.equal(insertLineBreak("2. foo", { anchor: 3, focus: 6 }).value, "2. \n3. ");
+});
+
+test("pasted whitespace around a marker still continues or ends the list", () => {
+	assert.equal(breakAtEnd("1.\u00a0eggs"), "1.\u00a0eggs\n2.\u00a0");
+	assert.equal(insertLineBreak("1. eggs\r\n2. \r", { anchor: 12, focus: 12 }).value, "1. eggs\r\n\r");
 });
 
 test("multiple trailing newlines preserve selection and survive native Backspace plus undo/redo", async () => {

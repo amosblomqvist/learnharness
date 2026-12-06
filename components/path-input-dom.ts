@@ -198,6 +198,29 @@ export function replacePathSelection(value: string, selection: TextSelection, te
 	return { value: value.slice(0, start) + text + value.slice(end), selection: { anchor: start + text.length, focus: start + text.length } };
 }
 
+/** A list item's leading marker: indentation, then `1.`, `1)`, `-`, `*` or `•`, then spacing. */
+const LIST_MARKER = /^(?<indent>[ \t]*)(?:(?<number>\d{1,9})(?<delimiter>[.)])|(?<bullet>[-*•]))(?<spacing>[ \t\u00a0]+)/;
+
+/** The learner's line break: a newline that continues the list item it is typed
+ *  in, or, on an item that holds only its marker, removes the marker to end the list. */
+export function insertLineBreak(value: string, selection: TextSelection): PathEditSnapshot {
+	const { start, end } = atomicPathRange(value, selection);
+	const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+	const beforeCaret = value.slice(lineStart, start);
+	const marker = LIST_MARKER.exec(beforeCaret);
+	if (!marker) return replacePathSelection(value, selection, "\n");
+	const lineEnd = value.indexOf("\n", end);
+	const afterCaret = value.slice(end, lineEnd === -1 ? value.length : lineEnd);
+	if (start === end && marker[0] === beforeCaret && /^\s*$/.test(afterCaret)) {
+		return replacePathSelection(value, { anchor: lineStart, focus: end }, "");
+	}
+	const { indent, number, delimiter, bullet, spacing } = marker.groups!;
+	const nextMarker = bullet ?? `${Number(number) + 1}${delimiter}`;
+	// Splitting mid-item: the moved text's leading spaces would double the marker's spacing.
+	const movedSpaces = /^[ \t\u00a0]*/.exec(afterCaret)![0].length;
+	return replacePathSelection(value, { anchor: start, focus: end + movedSpaces }, `\n${indent}${nextMarker}${spacing}`);
+}
+
 export function insertFilePaths(value: string, selection: TextSelection, paths: string[]) {
 	const { start, end } = atomicPathRange(value, selection);
 	const text = paths.map(quoteFilePath).join(" ");
