@@ -54,7 +54,7 @@ export function ThinkingBlock({
 	/** On the card's own background: no band (the accent read too light). */
 	inCard?: boolean;
 }) {
-	const [open, setOpen] = useDisclosure("userThinking");
+	const [open, setOpen] = useDisclosure("userThinking", `${label}:${text}`);
 	return (
 		/* The rail GROUPS and the rail IS THE MISSING CHARACTER (owner
 		   rounds, 2026-10-05): the heading sits INSIDE the rail, and the

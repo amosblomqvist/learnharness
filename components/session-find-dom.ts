@@ -5,7 +5,7 @@ import { findSessionTextMatches } from "@/src/core";
  * Do NOT exclude aria-hidden globally: KaTeX's VISIBLE HTML uses it too. */
 const EXCLUDED = [
 	"script", "style", "noscript", "textarea", "input", "select", "iframe", "canvas", '[contenteditable="true"]',
-	"title", "defs", "metadata", "desc", ".katex-mathml", ".sr-only", "[hidden]",
+	"title", "defs", "metadata", "desc", "annotation", "annotation-xml", ".katex-mathml", ".sr-only", "[hidden]",
 	"[data-session-find-exclude]", "[data-lh-menu]", '[role="menu"]', '[role="dialog"]', '[role="tooltip"]',
 ].join(",");
 
@@ -70,7 +70,10 @@ function displayRuns(root: Element): DisplayRun[] {
 		const style = styleOf(element);
 		if (hidden(element, style)) return;
 		if (element.tagName === "BR") { flush(); return; }
-		const block = !!style && BLOCK_DISPLAYS.has(style.display);
+		// SVG labels are independent text runs even when their CSS display is inline.
+		const svgLabel = element.namespaceURI === "http://www.w3.org/2000/svg"
+			&& (element.localName === "text" || element.localName.toLowerCase() === "foreignobject");
+		const block = svgLabel || !!style && BLOCK_DISPLAYS.has(style.display);
 		// Without a CSS OM (test DOMs), the HTML defaults stand: only pre-family
 		// tags keep literal whitespace.
 		const whiteSpace = style?.whiteSpace ?? (element.matches("pre, listing, plaintext") ? "pre" : "normal");
@@ -84,6 +87,10 @@ function displayRuns(root: Element): DisplayRun[] {
 	visit(root);
 	flush();
 	return runs;
+}
+
+export function sessionFindTextRuns(root: Element): string[] {
+	return displayRuns(root).map(run => run.text);
 }
 
 /** Minimal AbstractRange stand-in for DOMs without live Range support
