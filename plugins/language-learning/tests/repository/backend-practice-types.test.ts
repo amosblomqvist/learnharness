@@ -1,0 +1,300 @@
+// Practice problem types: drill, story relay, hinge reading and dictogloss registration and checks.
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { PluginBackendContext } from "learnharness-plugin-api";
+import { createPracticeProblems } from "../../src/repository/questions-backend.ts";
+import { declaredOnce } from "../../src/repository/questions/practice-target.ts";
+import { tempStore } from "./helpers.ts";
+import { LESSON, PRACTICE, harness, spanishHinge } from "./backend-harness.ts";
+
+it("offers the drill in the language practice kinds only, checked like target, with hear forms checked by the speech part", async t => {
+  const h = harness(t, [
+    { id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE },
+    { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON },
+    { id: "native", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "practice" },
+  ], { languages: ["es"] });
+  const casa = Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'casa', 'casa', 'house')").run().lastInsertRowid);
+  const drill = () => h.problemTypes.get("drill");
+  assert.deepEqual(drill().sessionKinds, [PRACTICE], "practice kinds only, never lessons or native practice");
+  assert.equal(drill().tool.toolName, "drill");
+  const pose = (chatId: string, payload: object, modelSolution = "casa") => drill().validateProblem({ chatId, contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution, payload } }) ?? [];
+  assert.deepEqual(pose("practice", { form: "write_free", target: [{ id: casa }] }), []);
+  assert.deepEqual(pose("practice", { form: "write_free", target: [{ id: 999 }] }), ["id 999 is not a saved item in this language. Use an id from lookup_items or due_items, or declare the word by its dictionary form."]);
+  assert.deepEqual(pose("practice", { form: "write_free", target: [{ form: "casa" }, { id: casa }] }), [], "a form and an id are two entries");
+  assert.deepEqual(pose("practice", { form: "write_free", target: [{ form: "casa" }, { form: "Casa" }] }), ["target entry 2 repeats an earlier entry."]);
+  assert.deepEqual(pose("lesson", { form: "write_free", target: [{ id: casa }] }), ["Drills are only available in language practice sessions."]);
+  assert.deepEqual(pose("native", { form: "write_free", target: [{ id: casa }] }), ["Drills are only available in language practice sessions."]);
+  // Without the speech part, a hear drill is refused and a text drill is not.
+  assert.deepEqual(pose("practice", { form: "hear_type", target: [{ id: casa }], audio: { text: "casa", language: "es" } }), ["Text-to-speech isn't set up, so hear drills are unavailable. Use a read or write form."]);
+  const submit = (payload: object, submission: object) => drill().validateSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution: "casa", payload }, submission }) ?? [];
+  const picked = { form: "read_pick", target: [{ id: casa }], options: [{ label: "house" }, { label: "dog" }], correctAnswer: "house" };
+  assert.deepEqual(submit(picked, { status: "answered", choice: "dog" }), []);
+  assert.deepEqual(submit(picked, { status: "answered", choice: "cat" }), ["That option is not part of this drill."]);
+  const signal = new AbortController().signal;
+  assert.deepEqual(await drill().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "", signal, input: { statement: "?", mode: "recall", modelSolution: "house", payload: picked }, submission: { status: "answered", choice: "dog" } }),
+    { form: "read_pick", modality: "read", task: "options", correct: false });
+  const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
+  await call("save-repository-settings", { languages: ["es", "zh"] });
+  assert.deepEqual(drill().sessionKinds, [PRACTICE, "language-learning:zh-practice"], "made again when the languages change");
+  await call("save-repository-settings", { languages: [] });
+  assert.equal(drill(), undefined, "no language, no drill");
+});
+
+it("offers story relay in the language practice kinds only, checks each turn against the word's next test and the chat's last story turn, and refuses a blank sentence", async t => {
+  const h = harness(t, [
+    { id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE },
+    { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON },
+  ], { languages: ["es"] });
+  const vecino = Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'vecino', 'vecino', 'neighbour')").run().lastInsertRowid);
+  const story = () => h.problemTypes.get("story_relay");
+  assert.deepEqual(story().sessionKinds, [PRACTICE], "practice kinds only");
+  assert.equal(story().tool.toolName, "story_relay");
+  assert.equal(story().label, "Story");
+  const payload = { target: [{ id: vecino }], form: "write_cued", cue: "neighbour", story: [], line: "Ana llegó a Madrid.", start: "Su" };
+  const pose = (chatId: string, given: object) => story().validateProblem({ chatId, contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution: "Su vecino la ayudó.", payload: given } }) ?? [];
+  assert.deepEqual(pose("practice", payload), [], "a word with no answers is tested write_cued");
+  assert.deepEqual(pose("practice", { ...payload, form: "own_sentence", cue: "vecino" }), ["form must be the word's next_test, write_cued."]);
+  assert.deepEqual(pose("lesson", payload), ["Story relay is only available in language practice sessions."]);
+  const later = { ...payload, story: [{ by: "tutor", text: "Ana llegó a Madrid." }, { by: "learner", text: "Su vecino la ayudó." }], line: "Fueron a cenar." };
+  assert.deepEqual(pose("practice", later), ["story must keep the last turn's story and line as they were, then add one line: the learner's sentence, your fix after a miss, or your sentence after \"I don't know\". After a turn with no answer, add nothing."], "no story turn in the chat yet");
+  (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(
+    { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "s1", name: "story_relay", arguments: {} }], stopReason: "toolUse", timestamp: 1 },
+    { id: "r1", role: "toolResult", toolCallId: "s1", toolName: "story_relay", content: [], isError: false, timestamp: 1,
+      details: { pluginProblem: { problemId: "p1", pluginId: "language-learning", typeId: "story_relay", contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution: "x", payload } } } },
+    { id: "u1", role: "custom", customType: "plugin-problem-submission", content: "", display: true, timestamp: 1,
+      details: { kind: "plugin-problem-submission", problemId: "p1", pluginId: "language-learning", typeId: "story_relay", contractVersion: 1, submission: { status: "answered", text: "Su vecino la ayudó.", startShown: false } } });
+  assert.deepEqual(pose("practice", later), [], "read from the saved chat, with the learner's answer");
+  const submit = (submission: object) => story().validateSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution: "x", payload }, submission }) ?? [];
+  assert.deepEqual(submit({ status: "answered", text: " ", startShown: false }), ["Write your sentence."]);
+  assert.deepEqual(submit({ status: "answered", text: "Su vecino la ayudó.", startShown: true }), []);
+  const signal = new AbortController().signal;
+  assert.deepEqual(await story().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "", signal, input: { statement: "?", mode: "recall", modelSolution: "x", payload }, submission: { status: "answered", text: "Su vecino la ayudó.", startShown: true } }),
+    { form: "write_cued", modality: "wrote", task: "cued_recall", startShown: true });
+  await h.handlers.get("save-repository-settings")!({ languages: [] });
+  assert.equal(story(), undefined, "no language, no story relay");
+});
+
+it("offers hinge reading in the language practice kinds only, checks it against the repository, and processes each answer with its word and whether it was looked up", async t => {
+  const h = harness(t, [
+    { id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE },
+    { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON },
+  ], { languages: ["es"] });
+  const insert = (form: string, meaning: string) => Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', ?, ?, ?)").run(form, form, meaning).lastInsertRowid);
+  const ids: [number, number, number] = [insert("café", "coffee"), insert("vecino", "neighbour"), insert("mesa", "table")];
+  const hinge = () => h.problemTypes.get("hinge_reading");
+  assert.deepEqual(hinge().sessionKinds, [PRACTICE], "practice kinds only");
+  assert.equal(hinge().tool.toolName, "hinge_reading");
+  assert.equal(hinge().label, "Read and answer");
+  const payload = spanishHinge(ids);
+  const pose = (chatId: string, given: object) => hinge().validateProblem({ chatId, contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution: "x", payload: given } }) ?? [];
+  assert.deepEqual(pose("practice", payload), []);
+  assert.deepEqual(pose("lesson", payload), ["Hinge reading is only available in language practice sessions."]);
+  assert.deepEqual(pose("practice", { ...payload, questions: payload.questions.slice(0, 2), target: payload.target.slice(0, 2) }), ["A hinge reading has 3 to 5 questions."]);
+  assert.deepEqual(pose("practice", { ...payload, target: [payload.target[0], payload.target[0], payload.target[2]] }), ["target entry 2 repeats an earlier entry."]);
+  const input = { statement: "?", mode: "recall", modelSolution: "x", payload };
+  const submit = (submission: object) => hinge().validateSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, input, submission }) ?? [];
+  assert.deepEqual(submit({ status: "answered", question: 4, choice: "A coffee", tapped: [] }), ["That question is not part of this text."]);
+  assert.deepEqual(submit({ status: "answered", question: 1, choice: "Her neighbour", tapped: [] }), ["That option is not part of this question."]);
+  assert.deepEqual(submit({ status: "answered", question: 1, choice: "A coffee", tapped: [] }), []);
+  const signal = new AbortController().signal;
+  const processed = (submission: object) => hinge().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "", signal, input, submission });
+  assert.deepEqual(await processed({ status: "answered", question: 1, choice: "A coffee", tapped: ["Ana", "Café"] }), { question: 1, word: "café", correct: true, lookedUp: true }, "the word was tapped, with a capital");
+  assert.deepEqual(await processed({ status: "answered", question: 1, choice: "A coffee", tapped: ["Ana", "cafe"] }), { question: 1, word: "café", correct: true, lookedUp: false }, "cafe is another word");
+  assert.deepEqual(await processed({ status: "answered", question: 2, dontKnow: true, tapped: ["Ana"] }), { question: 2, word: "vecino", dontKnow: true, lookedUp: false });
+  await h.handlers.get("save-repository-settings")!({ languages: [] });
+  assert.equal(hinge(), undefined, "no language, no hinge reading");
+});
+
+it("remembers \"Give me a start\" on a story turn in the backend, per problem, so a submission that lost the flag in a reload is processed as helped", async t => {
+  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const vecino = Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'vecino', 'vecino', 'neighbour')").run().lastInsertRowid);
+  const payload = { target: [{ id: vecino }], form: "write_cued", cue: "neighbour", story: [], line: "Ana llegó a Madrid.", start: "Su" };
+  const input = { statement: "?", mode: "recall", modelSolution: "Su vecino la ayudó.", payload };
+  const signal = new AbortController().signal;
+  const processed = (problemId: string) => h.problemTypes.get("story_relay").processSubmission({ chatId: "practice", problemId, contractVersion: 1, thinking: "", signal, input,
+    submission: { status: "answered", text: "Su vecino la ayudó.", startShown: false } });
+  const start = (value: unknown) => h.handlers.get("story-start")!(value);
+  const started = (value: unknown) => h.handlers.get("story-start-shown")!(value);
+  assert.deepEqual(await started({ problemId: "p1" }), { startShown: false });
+  assert.deepEqual(await start({ problemId: "p1" }), { startShown: true });
+  assert.deepEqual(await started({ problemId: "p1" }), { startShown: true }, "the card reads the press back on mount");
+  assert.deepEqual(await processed("p1"), { form: "write_cued", modality: "wrote", task: "cued_recall", startShown: true }, "the submission says false, the backend saw the press");
+  assert.deepEqual(await processed("p2"), { form: "write_cued", modality: "wrote", task: "cued_recall", startShown: false }, "another turn");
+  await assert.rejects(async () => start({}), /Expected problemId/);
+});
+
+it("offers dictogloss in the language practice kinds only, refuses it while speech isn't set up, and processes each submission with the listens used", async t => {
+  const h = harness(t, [
+    { id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE },
+    { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON },
+  ], { languages: ["es"] });
+  const dictogloss = () => h.problemTypes.get("dictogloss");
+  assert.deepEqual(dictogloss().sessionKinds, [PRACTICE], "practice kinds only");
+  assert.equal(dictogloss().tool.toolName, "dictogloss");
+  assert.equal(dictogloss().label, "Listen and write it down");
+  const payload = { target: [{ form: "café", meaning: "coffee" }], passage: { text: "Ana pidió un café.", language: "es" } };
+  const pose = (chatId: string) => dictogloss().validateProblem({ chatId, contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution: "Ana pidió un café.", payload } }) ?? [];
+  assert.deepEqual(pose("lesson"), ["Dictogloss is only available in language practice sessions."]);
+  assert.deepEqual(pose("practice"), ["Text-to-speech isn't set up, so dictogloss is unavailable. Use a drill in writing."], "no speech part here");
+  const input = { statement: "?", mode: "recall", modelSolution: "x", payload };
+  const submit = (submission: object) => dictogloss().validateSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, input, submission }) ?? [];
+  assert.deepEqual(submit({ status: "answered", rebuild: "Ana pidió un café.", listens: 1 }), ["Write your rebuild after the second listen."]);
+  // The backend counts the listens.
+  for (let i = 0; i < 2; i++) await h.handlers.get("dictogloss-listen")!({ problemId: "p1" });
+  assert.deepEqual(submit({ status: "answered", rebuild: "Ana pidió un café.", listens: 2 }), []);
+  const signal = new AbortController().signal;
+  const processed = (submission: object) => dictogloss().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "café", signal, input, submission });
+  assert.deepEqual(await processed({ status: "answered", rebuild: "Ana pidió un café.", listens: 2 }), { rebuild: "Ana pidió un café.", listens: 2 });
+  assert.deepEqual(await processed({ status: "text_shown", listens: 2 }), { textShown: true, listens: 2 });
+  await h.handlers.get("save-repository-settings")!({ languages: [] });
+  assert.equal(dictogloss(), undefined, "no language, no dictogloss");
+});
+
+it("counts a dictogloss's two listens in the backend, per problem: listen 1, then 2, then refused, and reads the count without spending one", async t => {
+  const h = harness(t, [], { languages: ["es"] });
+  const listen = (input: unknown) => h.handlers.get("dictogloss-listen")!(input);
+  const listens = (input: unknown) => h.handlers.get("dictogloss-listens")!(input);
+  assert.deepEqual(await listens({ problemId: "p1" }), { listens: 0 });
+  assert.deepEqual(await listen({ problemId: "p1" }), { listens: 1 });
+  assert.deepEqual(await listens({ problemId: "p1" }), { listens: 1 }, "reading spends nothing");
+  assert.deepEqual(await listen({ problemId: "p1" }), { listens: 2 });
+  assert.deepEqual(await listen({ problemId: "p1" }), { listens: 2, refused: "Both listens are used." }, "a third listen is refused with an answer, not an error the host turns into a 500");
+  assert.deepEqual(await listens({ problemId: "p1" }), { listens: 2 }, "a refused listen spends nothing");
+  assert.deepEqual(await listen({ problemId: "p2" }), { listens: 1 }, "each passage has its own");
+  await assert.rejects(async () => listen({}), /Expected problemId/);
+  await assert.rejects(async () => listens({ problemId: 3 }), /Expected problemId/);
+});
+
+it("checks a dictogloss submission against the backend's own listen count and saves that count, so a submission cannot claim listens that were not played or fewer than were", async t => {
+  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const input = { statement: "?", mode: "recall", modelSolution: "Ana pidió un café.", payload: { target: [{ form: "café", meaning: "coffee" }], passage: { text: "Ana pidió un café.", language: "es" } } };
+  const dictogloss = () => h.problemTypes.get("dictogloss");
+  const submit = (submission: object) => dictogloss().validateSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, input, submission }) ?? [];
+  const signal = new AbortController().signal;
+  const processed = (submission: object) => dictogloss().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "", signal, input, submission });
+  const listen = () => h.handlers.get("dictogloss-listen")!({ problemId: "p1" });
+  const rebuild = { status: "answered", rebuild: "Ana pidió un café.", listens: 2 };
+  assert.deepEqual(submit(rebuild), ["Write your rebuild after the second listen."], "no listen played, whatever the submission claims");
+  await listen();
+  assert.deepEqual(submit(rebuild), ["Write your rebuild after the second listen."], "one listen played");
+  assert.deepEqual(await processed({ status: "text_shown", listens: 0 }), { textShown: true, listens: 1 }, "the backend's count is saved");
+  await listen();
+  assert.deepEqual(submit({ ...rebuild, listens: 1 }), [], "both listens played, whatever the submission claims");
+  assert.deepEqual(await processed({ ...rebuild, listens: 1 }), { rebuild: "Ana pidió un café.", listens: 2 });
+  assert.deepEqual(await processed({ status: "answered", dontKnow: true, listens: 0 }), { dontKnow: true, listens: 2 });
+  assert.deepEqual(await processed({ status: "audio_unavailable" }), { outcome: "audio_unavailable" });
+});
+
+it("refuses a rebuild of a dictogloss whose text was shown, as the chat holds it", async t => {
+  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  // The backend counts the listens.
+  for (const problemId of ["p1", "p1", "p2", "p2"]) await h.handlers.get("dictogloss-listen")!({ problemId });
+  const input = { statement: "?", mode: "recall", modelSolution: "Ana pidió un café.", payload: { target: [{ form: "café", meaning: "coffee" }], passage: { text: "Ana pidió un café.", language: "es" } } };
+  const submit = (problemId: string, submission: object) => h.problemTypes.get("dictogloss").validateSubmission({ chatId: "practice", problemId, contractVersion: 1, input, submission }) ?? [];
+  const envelope = (id: string, problemId: string, submission: object) => ({ id, role: "custom", customType: "plugin-problem-submission", display: true, timestamp: 1, content: "",
+    details: { kind: "plugin-problem-submission", problemId, pluginId: "language-learning", typeId: "dictogloss", contractVersion: 1, submission, thinking: "" } });
+  const rebuild = { status: "answered", rebuild: "Ana pidió un café.", listens: 2 };
+  assert.deepEqual(submit("p1", rebuild), []);
+  (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(
+    { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "dictogloss", arguments: input }], stopReason: "toolUse", timestamp: 1 },
+    { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "dictogloss", content: [], isError: false, timestamp: 1,
+      details: { pluginProblem: { problemId: "p1", pluginId: "language-learning", typeId: "dictogloss", contractVersion: 1, input } } },
+    envelope("s1", "p1", { status: "text_shown", listens: 1 }));
+  assert.deepEqual(submit("p1", rebuild), ["The text of this passage was shown, so it takes no rebuild."]);
+  assert.deepEqual(submit("p1", { status: "answered", dontKnow: true, listens: 2 }), ["The text of this passage was shown, so it takes no rebuild."], "nor \"I don't know\"");
+  assert.deepEqual(submit("p1", { status: "text_shown", listens: 1 }), [], "the text shown again takes nothing");
+  assert.deepEqual(submit("p2", rebuild), [], "another passage");
+});
+
+it("remembers a dictogloss's Show text in the backend, per problem, so after a reload that loses the card's draft a rebuild or \"I don't know\" is still refused", async t => {
+  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const input = { statement: "?", mode: "recall", modelSolution: "Ana pidió un café.", payload: { target: [{ form: "café", meaning: "coffee" }], passage: { text: "Ana pidió un café.", language: "es" } } };
+  const submit = (problemId: string, submission: object) => h.problemTypes.get("dictogloss").validateSubmission({ chatId: "practice", problemId, contractVersion: 1, input, submission }) ?? [];
+  const show = (value: unknown) => h.handlers.get("dictogloss-show")!(value);
+  const listens = (value: unknown) => h.handlers.get("dictogloss-listens")!(value);
+  for (const problemId of ["p1", "p1", "p2", "p2"]) await h.handlers.get("dictogloss-listen")!({ problemId });
+  assert.deepEqual(await listens({ problemId: "p1" }), { listens: 2 }, "nothing shown yet");
+  assert.deepEqual(await show({ problemId: "p1" }), { shown: true });
+  assert.deepEqual(await listens({ problemId: "p1" }), { listens: 2, shown: true }, "the card reads the press back on mount");
+  const rebuild = { status: "answered", rebuild: "Ana pidió un café.", listens: 2 };
+  assert.deepEqual(submit("p1", rebuild), ["The text of this passage was shown, so it takes no rebuild."], "a submission without the flag, the chat holding no text_shown");
+  assert.deepEqual(submit("p1", { status: "answered", dontKnow: true, listens: 2 }), ["The text of this passage was shown, so it takes no rebuild."]);
+  assert.deepEqual(submit("p1", { status: "text_shown", listens: 2 }), [], "the text shown takes nothing");
+  assert.deepEqual(submit("p2", rebuild), [], "another passage");
+  await assert.rejects(async () => show({}), /Expected problemId/);
+});
+
+it("refuses a second answer to a hinge question already answered in the chat, and takes the first answer to each other question", t => {
+  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const insert = (form: string) => Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', ?, ?, 'm')").run(form, form).lastInsertRowid);
+  const payload = spanishHinge([insert("café"), insert("vecino"), insert("mesa")]);
+  const input = { statement: "?", mode: "recall", modelSolution: "x", payload };
+  const envelope = (submission: object) => ({ kind: "plugin-problem-submission", problemId: "p1", pluginId: "language-learning", typeId: "hinge_reading", contractVersion: 1, submission, thinking: "" });
+  (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(
+    { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "hinge_reading", arguments: input }], stopReason: "toolUse", timestamp: 1 },
+    { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "hinge_reading", content: [], isError: false, timestamp: 1,
+      details: { pluginProblem: { problemId: "p1", pluginId: "language-learning", typeId: "hinge_reading", contractVersion: 1, input } } },
+    { id: "s1", role: "custom", customType: "plugin-problem-submission", content: "", display: true, timestamp: 2, details: envelope({ status: "answered", question: 1, choice: "A tea", tapped: [] }) });
+  const submit = (submission: object, problemId = "p1") => h.problemTypes.get("hinge_reading").validateSubmission({ chatId: "practice", problemId, contractVersion: 1, input, submission }) ?? [];
+  assert.deepEqual(submit({ status: "answered", question: 1, choice: "A coffee", tapped: [] }), ["That question is already answered."]);
+  assert.deepEqual(submit({ status: "answered", question: 1, dontKnow: true, tapped: [] }), ["That question is already answered."], "\"I don't know\" is an answer too");
+  assert.deepEqual(submit({ status: "answered", question: 2, choice: "Her neighbour", tapped: [] }), []);
+  assert.deepEqual(submit({ status: "answered", question: 1, choice: "A coffee", tapped: [] }, "p2"), [], "another card's question 1 is its own");
+});
+
+it("refuses a drill on a word that isn't saved without a meaning", t => {
+  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const pose = (payload: object) => h.problemTypes.get("drill").validateProblem({ chatId: "practice", contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution: "vecino", payload } }) ?? [];
+  assert.deepEqual(pose({ form: "write_cued", target: [{ form: "vecino" }] }), ['target entry 1 is a word that isn\'t saved, so it needs a short meaning: {"form": "vecino", "meaning": "…"}.']);
+  assert.deepEqual(pose({ form: "write_cued", target: [{ form: "vecino", meaning: "neighbour" }] }), []);
+});
+
+// Every practice problem type goes through one registration helper (the drill above is one of them).
+it("registers a practice problem type through one helper: offered in the practice kinds only, refused outside practice with its own message, its target checked like target, and registered again when the languages change", t => {
+  const temp = tempStore(); t.after(temp.dispose);
+  const casa = Number(temp.store.db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'casa', 'casa', 'house')").run().lastInsertRowid);
+  const registered = new Map<string, any>();
+  const ctx = { manifest: { id: "language-learning" }, registerProblemType(definition: { id: string }) {
+    if (registered.has(definition.id)) throw new Error(`Duplicate problem type: ${definition.id}`);
+    registered.set(definition.id, definition);
+    return () => { if (registered.get(definition.id) === definition) registered.delete(definition.id); };
+  } } as unknown as PluginBackendContext;
+  const chats = new Map([["practice", "es"]]);
+  const practice = createPracticeProblems(ctx, { practiceLanguage: chatId => chats.get(chatId) ?? null, declaredOnce: (language, target) => declaredOnce(temp.store, language, target) });
+  const definition = { id: "fake_questions", label: "Fake", contractVersion: 1, tool: { toolName: "fake_questions", description: "Pose a fake card." }, problemSchema: { type: "object" }, submissionSchema: { type: "object" } };
+  const seen: unknown[] = [];
+  practice.registerPracticeProblem<{ target: unknown; long?: boolean }, { pick: string }>(definition, {
+    practiceOnly: "Fake cards are only for practice.",
+    problems: (input, context) => { seen.push(context.language); return [...context.target(input.payload.target), ...(input.payload.long ? ["Too long."] : [])]; },
+    submissionProblems: (payload, submission) => (submission.pick === "none" ? ["Pick one."] : []),
+    process: (payload, submission) => ({ picked: submission.pick }),
+  });
+  const fake = () => registered.get("fake_questions");
+  assert.equal(fake(), undefined, "nothing is offered before the languages are known");
+  practice.sync(["es"]);
+  assert.deepEqual(fake().sessionKinds, ["language-learning:es-practice"], "practice kinds only");
+  assert.equal(fake().tool.toolName, "fake_questions");
+  assert.equal(fake().label, "Fake");
+  const pose = (chatId: string, payload: object) => fake().validateProblem({ chatId, contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution: "x", payload } }) ?? [];
+  assert.deepEqual(pose("practice", { target: [{ id: casa }] }), []);
+  assert.deepEqual(seen, ["es"], "the checks get the chat's language");
+  assert.deepEqual(pose("practice", { target: [{ form: "casa" }, { form: "Casa" }], long: true }), ["target entry 2 repeats an earlier entry.", "Too long."]);
+  assert.deepEqual(pose("practice", { target: [{ id: 999 }] }), ["id 999 is not a saved item in this language. Use an id from lookup_items or due_items, or declare the word by its dictionary form."]);
+  assert.deepEqual(pose("lesson", { target: [{ id: casa }] }), ["Fake cards are only for practice."], "refused outside a language practice session");
+  const input = { statement: "?", mode: "recall", modelSolution: "x", payload: { target: [{ id: casa }] } };
+  assert.deepEqual(fake().validateSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, input, submission: { pick: "none" } }), ["Pick one."]);
+  const controller = new AbortController();
+  assert.deepEqual(fake().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "", signal: controller.signal, input, submission: { pick: "a" } }), { picked: "a" });
+  controller.abort();
+  assert.throws(() => fake().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "", signal: controller.signal, input, submission: { pick: "a" } }));
+  const first = fake();
+  practice.sync(["es"]);
+  assert.equal(fake(), first, "the same languages register nothing again");
+  practice.sync(["es", "zh"]);
+  assert.deepEqual(fake().sessionKinds, ["language-learning:es-practice", "language-learning:zh-practice"], "made again when the languages change");
+  practice.sync([]);
+  assert.equal(fake(), undefined, "no language, no practice problem");
+  practice.sync(["es"]);
+  practice.dispose();
+  assert.equal(fake(), undefined, "released on dispose");
+});

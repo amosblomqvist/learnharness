@@ -1,0 +1,537 @@
+/** The Language repository's backend. `activate` lists what it registers, in the order it registers it; each step below
+ * gets what it shares with the others as the Repository it is given. */
+import path from "node:path";
+import type { PluginBackendContext } from "learnharness-plugin-api";
+import { Store, type PronunciationRow } from "./db/store.ts";
+import { languageName } from "./sessions/languages.ts";
+import { Pipeline, errorText, pinnedModel } from "./extraction/pipeline.ts";
+import { PRONUNCIATION_INSTRUCTIONS, checkAnswer, parseAnswer, pronunciationInput } from "./words/pronunciation.ts";
+import { QuietTimers } from "./extraction/quiet.ts";
+import { DEFAULT_SETTINGS, applyChange, cloneSettings, regionOf } from "./sessions/settings.ts";
+import { createTools, dueState, fixedSince, ladderPlace, ladderView, type LadderTrack } from "./tools.ts";
+import { DAY_START, startTwoTypesOnce, type AbilityState } from "./ladder/abilities.ts";
+import type { DrillForm } from "./questions/drill.ts";
+import { isDue } from "./ladder/scheduler.ts";
+import { problemSnapshot, renderAll, type LhMessage } from "./extraction/transcript.ts";
+import { PRACTICE_NOTE, PROBER_NOTE, TOOL_NOTE } from "./sessions/instructions.ts";
+import { declaredField, lessonTargetProblems } from "./questions/declare.ts";
+import { CHUNK_TOKENS, RECORD_KIND, RECORD_LABEL, languageKind, languageKinds, type LanguageKind } from "./sessions/kinds.ts";
+import { broughtWords } from "./questions/practice-target.ts";
+import { practiceType } from "./questions/practice-types.ts";
+import { HINGE_TYPE_ID, broughtTokens } from "./questions/hinge-reading.ts";
+import { SUMMARY_TOOL, summaryTool } from "./questions/lesson-summary.ts";
+import { extractDefinition } from "./extraction/workers/extract.ts";
+import { resolveDefinition } from "./extraction/workers/resolve.ts";
+import { assessDefinition } from "./extraction/workers/assess.ts";
+import { correctionSceneType, practiceMemory, registerCardHandlers, registerPracticeTypes, typedTaskType, type LanguagesFollower, type QuestionsContext, type SpeechChecks } from "./questions-backend.ts";
+
+export const DB_FILE = "language-repository.sqlite";
+
+/** What "Process now" says when it could not run everything. */
+const EXTRACTION_OFF = "Extraction is switched off.";
+const CHAT_BUSY = "A chat is busy. Try again in a moment.";
+/** The most extract calls "Process now" makes for one chat: each delivers everything uncovered at that moment. */
+const PROCESS_ROUNDS = 10;
+
+interface RepositoryBackendOptions {
+  /** Called with the listed languages at activation and after each change to them. */
+  languagesChanged?(languages: string[]): void;
+  /** Receives what the repository offers the plugin's other part. */
+  connect?(repository: RepositoryConnection): void;
+  /** The speech part's checks of a hear drill's audio, and whether hear drills can be posed now. Without them, hear
+   * drills are refused and due_items never suggests a heard step. */
+  drillAudio?: SpeechChecks["drillAudio"];
+  /** The speech part's check of a correction scene's speakers against the dialogue voices. Without it, the scene is
+   * checked as text only. */
+  sceneAudio?: SpeechChecks["sceneAudio"];
+}
+
+/** A tile's bar for one track: each ability's state, easiest first; whether any answer was placed on the track;
+ * and the red mark of an open miss. */
+export interface LadderBar { steps: { form: DrillForm; state: AbilityState }[]; tested: boolean; openMiss: boolean }
+const bar = (track: LadderTrack): LadderBar => ({ steps: track.steps.map(s => ({ form: s.form, state: s.state })), tested: track.tested, openMiss: track.openMiss });
+/** A pronunciation as the page shows it. */
+const shown = (rows: readonly PronunciationRow[] | undefined) => (rows ?? []).map(r => ({ pronunciation: r.pronunciation, notation: r.notation, meaning: r.meaning }));
+/** Due right now, by the practice tutor's rule (due_items); a word the learner only said they do not know
+ * is never due. */
+const dueNow = (s: { due: string | null; due_day: string | null; state: number | null }, waitsForAnswer: boolean, now: number) =>
+  !waitsForAnswer && s.due !== null && isDue({ state: (s.state ?? 0) as never, due: Date.parse(s.due), ...(s.due_day ? { dueDay: s.due_day } : {}) }, now, DAY_START);
+
+/** The most words one get-pronunciations call takes. */
+export const PRONUNCIATION_BATCH = 50;
+/** The pronunciation call's wall-clock limit and answer cap: a handler gets no cancel signal, so the call ends itself. */
+const PRONUNCIATION_TIMEOUT_MS = 120_000;
+const PRONUNCIATION_MAX_TOKENS = 8_192;
+/** Why a get-pronunciations call saved nothing. */
+type PronunciationError = "invalid_request" | "no_model" | "call_failed" | "malformed";
+type PronunciationResult =
+  | { itemId: number; ok: true; pronunciations: { pronunciation: string; notation: string; meaning: string }[]; fetchedAt: string; stale: boolean }
+  | { itemId: number; ok: false; reason: string; /** The word is no longer in the repository. */ gone?: true };
+export interface GetPronunciationsOutput { error: PronunciationError | null; message?: string; results: PronunciationResult[]; saved: number; failed: number }
+
+export interface RepositoryConnection {
+  /** The problems with a declared `target` in one chat, from validateDeclared. None outside a listed language's kinds. */
+  targetProblems(chatId: string, target: unknown): string[];
+}
+
+/** What the steps of activate share. */
+interface Repository extends QuestionsContext {
+  readonly options: RepositoryBackendOptions;
+  /** Whether the repository still runs: not disposed, and not aborted by the host. */
+  live(): boolean;
+  /** Tells the open pages that the repository changed, while it runs. */
+  changed(): void;
+  /** A kind of a language that is listed now, or null. */
+  kindOf(sessionKindId: string | undefined): LanguageKind | null;
+}
+
+export function activate(ctx: PluginBackendContext, options: RepositoryBackendOptions = {}): () => void {
+  const store = new Store(path.join(ctx.dataDirectory, DB_FILE));
+  // The first start with the two-types rule on saves when it turned on, before any level is checked against it.
+  startTwoTypesOnce(store, new Date().toISOString());
+  let disposed = false;
+  const offs: (() => void)[] = [];
+  const repo = repositoryOf(ctx, options, store, () => disposed);
+  options.connect?.(connectionOf(repo));
+  const skipped = skippedMessages();
+  const pipeline = pipelineOf(repo, skipped);
+  const extraction = quietExtraction(repo);
+  offs.push(() => extraction.quiet.dispose());
+  offs.push(ctx.workers.register(extractDefinition()), ctx.workers.register(resolveDefinition()), ctx.workers.register(assessDefinition()));
+  offs.push(registerRecordKind(ctx, pipeline));
+  const memory = practiceMemory();
+  const practice = registerPracticeTypes(repo, options, memory);
+  offs.push(() => practice.dispose());
+  const typed = typedTaskType(repo);
+  offs.push(() => typed.dispose());
+  const scene = correctionSceneType(repo, options);
+  offs.push(() => scene.dispose());
+  const kinds = languageKindsSync(repo, [practice, typed, scene]);
+  kinds.sync();
+  offs.push(() => kinds.dispose());
+  offs.push(registerTargetField(repo));
+  offs.push(...registerPageHandlers(repo, pipeline));
+  offs.push(...registerCardHandlers(repo, memory, skipped.has));
+  offs.push(...registerSettingsHandlers(repo, kinds.sync));
+  offs.push(watchTurns(repo, extraction));
+  offs.push(scheduleStartup(repo, extraction));
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    for (const off of offs.reverse()) { try { off(); } catch { /* keep releasing */ } }
+    store.close();
+  };
+}
+
+function repositoryOf(ctx: PluginBackendContext, options: RepositoryBackendOptions, store: Store, disposed: () => boolean): Repository {
+  const live = () => !disposed() && !ctx.signal.aborted;
+  const kindOf = (sessionKindId: string | undefined) => {
+    const kind = languageKind(ctx.manifest.id, sessionKindId);
+    return kind && store.settings().languages.includes(kind.language) ? kind : null;
+  };
+  return {
+    ctx, options, store, live, kindOf,
+    changed: () => { if (live()) ctx.events.emit("changed", {}); },
+    languageChat: chatId => kindOf(ctx.learning.getSession(chatId)?.kind),
+  };
+}
+
+/** What the repository offers the speech part. */
+function connectionOf({ store, languageChat }: Repository): RepositoryConnection {
+  return {
+    targetProblems: (chatId, target) => {
+      const kind = languageChat(chatId);
+      return kind ? lessonTargetProblems(store, kind.language, target) : [];
+    },
+  };
+}
+
+/** The messages of the batches skipped after three failures, kept in memory: an app restart forgets
+ * them (a stored list would need a new database version). */
+function skippedMessages() {
+  const keys = new Set<string>();
+  const key = (chatId: string, messageId: string) => `${chatId}\u0000${messageId}`;
+  return {
+    add: (chatId: string, messageIds: readonly string[]) => { for (const id of messageIds) keys.add(key(chatId, id)); },
+    has: (chatId: string, messageId: string) => keys.has(key(chatId, messageId)),
+  };
+}
+
+function pipelineOf({ ctx, store, changed }: Repository, skipped: ReturnType<typeof skippedMessages>): Pipeline {
+  return new Pipeline({
+    store, pluginId: ctx.manifest.id, workers: ctx.workers, signal: ctx.signal, changed,
+    skipped: skipped.add,
+    getSession: id => ctx.learning.getSession(id),
+    catalog: () => ctx.inference.catalog(),
+  });
+}
+
+/** Extraction of the rest of a language chat once it has been quiet for a while. `extractNow` asks the host to extract
+ * one chat now, below the record's chunkTokens too; the batches go through extractBatch. A quiet run that failed, was
+ * aborted or could not run waits for another quiet period. */
+function quietExtraction({ ctx, store, languageChat }: Repository) {
+  const extractNow = (chatId: string) => ctx.records.extractNow(chatId).catch(() => undefined);
+  const runQuiet = async (chatId: string) => {
+    const result = await extractNow(chatId);
+    if (result === undefined || result.status === "failed" || result.status === "aborted") quiet.retry(chatId);
+  };
+  const quiet = new QuietTimers({
+    delayMs: () => store.settings().quietMinutes * 60_000,
+    fire: chatId => { if (languageChat(chatId)) void runQuiet(chatId); },
+    setTimer: (fn, ms) => { const timer = setTimeout(fn, ms); timer.unref?.(); return timer; },
+    clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  });
+  ctx.signal.addEventListener("abort", () => quiet.dispose(), { once: true });
+  return { quiet, extractNow, runQuiet };
+}
+type Extraction = ReturnType<typeof quietExtraction>;
+
+/** The record kind: its batches go to the pipeline. No new-session composer on the record's home page. "also remove
+ * their traces" removes the chat's observations and the items left with none; a plain delete keeps everything. */
+function registerRecordKind(ctx: PluginBackendContext, pipeline: Pipeline): () => void {
+  return ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS, composer: false,
+    extract: batch => pipeline.extractBatch(batch), purge: (chatId, signal) => pipeline.purge(chatId, signal) });
+}
+
+const AGENTS = ["prober", "teacher", "practice"] as const;
+
+/** Per listed language, one lesson kind and one practice kind, kept in step with the settings, together with the
+ * registrations that follow the languages list. Each new list is announced to languagesChanged. */
+function languageKindsSync(repo: Repository, followers: readonly LanguagesFollower[]) {
+  const { store, options } = repo;
+  const kinds = new Map<string, { key: string; offs: (() => void)[] }>();
+  let announced: string | undefined;
+  return {
+    sync: () => {
+      const settings = store.settings();
+      const { languages: wanted } = settings;
+      // A change of a language's region registers that language's kinds again (its prompts change).
+      const keyOf = (code: string) => JSON.stringify([regionOf(settings, code) ?? null]);
+      const drop = (code: string) => { for (const f of kinds.get(code)!.offs.reverse()) f(); kinds.delete(code); };
+      for (const [code, entry] of kinds) if (!wanted.includes(code) || entry.key !== keyOf(code)) drop(code);
+      // The host lists kinds in the order they were registered, so the languages after the first
+      // one that must be registered again are registered again too, in the list's order, and the sidebar keeps its order.
+      const kept = [...kinds.keys()];
+      const inOrder = kept.findIndex((code, i) => code !== wanted[i]);
+      if (inOrder !== -1) for (const code of kept.slice(inOrder)) drop(code);
+      for (const code of wanted) if (!kinds.has(code)) kinds.set(code, { key: keyOf(code), offs: registerLanguage(repo, code, regionOf(settings, code)) });
+      for (const follower of followers) follower.sync(wanted);
+      const announce = JSON.stringify(wanted);
+      if (announce !== announced) { announced = announce; options.languagesChanged?.([...wanted]); }
+    },
+    dispose: () => { for (const entry of kinds.values()) for (const f of entry.offs) f(); kinds.clear(); },
+  };
+}
+
+/** One language's two kinds, with their notes and tools. The notes and tools are limited to the language's kinds, so
+ * native sessions and other kinds keep the host's prompts and tools. */
+function registerLanguage({ ctx, store, options, kindOf }: Repository, code: string, region: string | undefined): (() => void)[] {
+  const definitions = languageKinds(ctx.manifest.id, code, region);
+  const full = (kind: { id: string }) => `${ctx.manifest.id}:${kind.id}` as const;
+  const all = definitions.map(full);
+  const lessons = definitions.filter(kind => kind.shape !== "practice").map(full), practice = definitions.filter(kind => kind.shape === "practice").map(full);
+  const offs: (() => void)[] = [];
+  try {
+    for (const definition of definitions) offs.push(ctx.registerSessionKind(definition));
+    offs.push(
+      ctx.registerInstructions({ agents: [...AGENTS], sessionKinds: all, text: TOOL_NOTE }),
+      ctx.registerInstructions({ agents: ["practice"], sessionKinds: practice, text: PRACTICE_NOTE }),
+      ctx.registerInstructions({ agents: ["prober"], sessionKinds: lessons, text: PROBER_NOTE }),
+      ctx.registerTools({ agents: [...AGENTS], sessionKinds: all, create: ({ chatId, sessionKindId, agent }) =>
+        createTools(store, kindOf(sessionKindId), agent, () => ({ chatId, messages: ctx.learning.getSession(chatId)?.messages ?? [] }), language => options.drillAudio?.ready(language) ?? false) }),
+      // The lesson summary card, for the teacher of the lesson kinds only.
+      ctx.registerTools({ agents: ["teacher"], sessionKinds: lessons, create: ({ chatId, sessionKindId }) => {
+        const kind = kindOf(sessionKindId);
+        return kind?.shape === "lesson" ? [summaryTool(kind.language, () => ctx.learning.getSession(chatId)) as never] : [];
+      } }),
+    );
+  } catch (error) { for (const off of offs.reverse()) off(); throw error; }
+  return offs;
+}
+
+/** In a language session every question names the items it tests. The host has no kind filter for tool fields, so
+ * this returns nothing outside the language kinds and those tools stay as the host built them. */
+function registerTargetField({ ctx, store, kindOf }: Repository): () => void {
+  return ctx.registerToolFields({ agents: [...AGENTS], create: ({ sessionKindId }) => {
+    const kind = kindOf(sessionKindId);
+    return kind ? declaredField(store, kind.language) : null;
+  } });
+}
+
+/** The handlers of the Words page on Home. */
+function registerPageHandlers(repo: Repository, pipeline: Pipeline): (() => void)[] {
+  const { ctx } = repo;
+  return [
+    ctx.handle("overview", input => overview(repo, pipeline, input)),
+    ctx.handle("item-detail", input => itemDetail(repo, input)),
+    ctx.handle("get-pronunciations", input => getPronunciations(repo, input)),
+    ctx.handle("process-now", () => processNow(repo, pipeline)),
+  ];
+}
+
+/** The Words page: every word with its state, and per language its counts. */
+function overview({ ctx, store }: Repository, pipeline: Pipeline, input: unknown) {
+  const language = (input as { language?: unknown } | null)?.language;
+  const filter = typeof language === "string" && language ? language : null;
+  const now = Date.now();
+  // One query each for the answers, spellings and pronunciations of every word.
+  const reliableSince = store.reliableSince(), twoTypesSince = store.twoTypesSince();
+  const attempts = store.attemptsByItem(null), spellings = store.aliasesByItem(null), pronunciations = store.pronunciationsByItem(null);
+  const items = store.itemSummaries(null).map(({ pronunciations_fetched_at, pronunciations_stale, ...item }) => {
+    const ladder = ladderView(attempts.get(item.id) ?? [], reliableSince, twoTypesSince);
+    return {
+      ...item, dueState: item.due ? dueState({ due: item.due, due_day: item.due_day, state: item.state ?? 0 }, now) : null,
+      dueNow: dueNow(item, item.waits_for_answer, now), bars: { written: bar(ladder.written), heard: bar(ladder.heard) },
+      spellings: spellings.get(item.id) ?? [], pronunciations: shown(pronunciations.get(item.id)),
+      pronunciationsFetchedAt: pronunciations_fetched_at, pronunciationsStale: pronunciations_stale === 1,
+    };
+  });
+  // The words whose pronunciation is missing or out of date.
+  const needed = (language: string | null) => items.filter(i => (language === null || i.language === language) && (i.pronunciationsFetchedAt === null || i.pronunciationsStale)).length;
+  // The language of the most recent language session, where the grid opens.
+  const recent = ctx.learning.listSessions().flatMap(chat => { const kind = languageKind(ctx.manifest.id, chat.kind); return kind ? [{ language: kind.language, at: chat.updatedAt }] : []; })
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  // A word that waits for an answer is not due, as in due_items.
+  const dueToday = (language: string | null) => items.filter(i => (language === null || i.language === language) && !i.waits_for_answer && (i.dueState === "today" || i.dueState === "overdue")).length;
+  // The language sessions, per language.
+  const chats = new Map<string, string[]>();
+  for (const chat of ctx.learning.listSessions()) {
+    const kind = languageKind(ctx.manifest.id, chat.kind);
+    if (kind) chats.set(kind.language, [...(chats.get(kind.language) ?? []), chat.id]);
+  }
+  const skipped = store.skippedBatches();
+  const codes = [...new Set([...store.settings().languages, ...store.languages()])].sort();
+  return {
+    status: pipeline.status,
+    languages: codes.map(code => ({
+      code, name: languageName(code), dueToday: dueToday(code), chats: chats.get(code)?.length ?? 0,
+      items: items.filter(i => i.language === code).length, skipped: (chats.get(code) ?? []).reduce((sum, id) => sum + (skipped.get(id) ?? 0), 0),
+    })),
+    dueToday: dueToday(filter),
+    items: filter ? items.filter(i => i.language === filter) : items,
+    recentLanguage: recent?.language ?? null,
+    pronunciationsNeeded: needed(filter),
+  };
+}
+
+/** One word's page: its spellings, schedule, assessments, answers and claims, ladder and pronunciations. */
+async function itemDetail({ ctx, store }: Repository, input: unknown) {
+  const id = (input as { itemId?: unknown } | null)?.itemId;
+  if (typeof id !== "number") throw new Error("Expected itemId.");
+  const item = store.item(id);
+  if (!item) throw new Error("Unknown item.");
+  const sessions = new Map(ctx.learning.listSessions().map(s => [s.id, s]));
+  // Each quote links to its session by title and date.
+  const session = (chatId: string) => ({ chatTitle: sessions.get(chatId)?.title ?? null, chatCreatedAt: sessions.get(chatId)?.createdAt ?? null });
+  const observations = store.allObservations(id);
+  const ladder = ladderView(store.datedAttempts(id), store.reliableSince(), store.twoTypesSince());
+  const schedule = store.schedule(id) ?? null;
+  const saidUnknown = store.claimedUnknown(id), waitsForAnswer = store.waitsForAnswer(id);
+  // The pronunciation button needs the model pinned as extractor.
+  const extractorPinned = await ctx.inference.catalog().then(catalog => !!catalog.rolePins?.extractor, () => false);
+  return {
+    item,
+    aliases: store.aliases(id),
+    schedule,
+    assessments: store.assessments(id).map(a => ({ ...a, cited: store.citations(a.id) })),
+    // Each answer's ladder step, and whether a mistake is fixed since, so the page never repeats the
+    // ladder's rule.
+    observations: observations.map(o => ({ ...o, ...session(o.chat_id), step: o.claim === null ? ladderPlace(o) : null, fixed: o.claim === null && fixedSince(o, observations) })),
+    ladder, unprompted: ladder.unprompted,
+    // Claims as plain dated lines, newest first.
+    claims: observations.filter(o => o.claim !== null).map(o => ({ claim: o.claim!, quote: o.quote, occurred_at: o.occurred_at, chat_id: o.chat_id, ...session(o.chat_id) })),
+    pronunciations: shown(store.pronunciations(id)),
+    pronunciationsFetchedAt: item.pronunciations_fetched_at, pronunciationsStale: item.pronunciations_stale === 1,
+    said_unknown: saidUnknown, waits_for_answer: waitsForAnswer, dueNow: schedule ? dueNow(schedule, waitsForAnswer, Date.now()) : false,
+    extractorPinned,
+  };
+}
+
+/** The page's pronunciation button, on the learner's click. One model call for 1 to 50 words of one language, with the
+ * model pinned as extractor. It never throws: the page gets an error kind or each word's result; good words are saved,
+ * failed ones stay as they were. */
+async function getPronunciations({ ctx, store, changed }: Repository, input: unknown): Promise<GetPronunciationsOutput> {
+  const raw = (input as { itemIds?: unknown } | null)?.itemIds;
+  const refuse = (message: string): GetPronunciationsOutput => ({ error: "invalid_request", message, results: [], saved: 0, failed: 0 });
+  if (!Array.isArray(raw) || !raw.every(id => Number.isSafeInteger(id))) return refuse("Expected a list of word ids.");
+  const ids = [...new Set(raw as number[])];
+  if (ids.length === 0) return refuse("No words were given.");
+  if (ids.length > PRONUNCIATION_BATCH) return refuse(`At most ${PRONUNCIATION_BATCH} words at a time.`);
+  // A word removed meanwhile fails on its own; the rest of the batch goes on (one language among the words that exist).
+  const items = ids.flatMap(id => { const item = store.item(id); return item ? [item] : []; });
+  const present = new Set(items.map(item => item.id));
+  const goneResult = (itemId: number): PronunciationResult => ({ itemId, ok: false, reason: "The word is no longer in the repository.", gone: true });
+  const language = items[0]?.language;
+  if (items.some(item => item.language !== language)) return refuse("The words are not all in one language.");
+  const fail = (error: PronunciationError, message: string): GetPronunciationsOutput =>
+    ({ error, message, results: ids.map(itemId => (present.has(itemId) ? { itemId, ok: false, reason: message } : goneResult(itemId))), saved: 0, failed: ids.length });
+  if (language === undefined) return { error: null, results: ids.map(goneResult), saved: 0, failed: ids.length };
+  try {
+    const model = pinnedModel((await ctx.inference.catalog()).rolePins?.extractor);
+    if (!model) return fail("no_model", "Set the extractor model (the Cheap model) in Settings → Agent first.");
+    const sent = pronunciationInput({ language, languageName: languageName(language), notationInUse: store.notationInUse(language, [...present]),
+      words: items.map(item => ({ ...item, quotes: store.rightQuotes(item.id), spellings: store.aliases(item.id) })) });
+    let message: Awaited<ReturnType<typeof ctx.inference.complete>>;
+    try {
+      message = await ctx.inference.complete({
+        model, purpose: "user", signal: ctx.signal,
+        context: { systemPrompt: PRONUNCIATION_INSTRUCTIONS, messages: [{ role: "user", content: JSON.stringify(sent), timestamp: Date.now() }] },
+        options: { timeoutMs: PRONUNCIATION_TIMEOUT_MS, maxTokens: PRONUNCIATION_MAX_TOKENS },
+      });
+    } catch (error) { return fail("call_failed", errorText(error)); }
+    if (message.stopReason === "error" || message.stopReason === "aborted") return fail("call_failed", message.errorMessage || `The call ended: ${message.stopReason}.`);
+    const parsed = parseAnswer(message.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join(""));
+    if (!parsed.ok) return fail("malformed", parsed.reason);
+    const checked = checkAnswer(parsed.value, [...present]);
+    if ("malformed" in checked) return fail("malformed", checked.malformed);
+    const fetchedAt = new Date().toISOString();
+    const meanings = new Map(sent.words.map(w => [w.id, w.meaning]));
+    const reasons = new Map(checked.failed.map(f => [f.id, f.reason]));
+    for (const [id, rows] of checked.words) {
+      // Saved for the meaning that was sent; a meaning that grew meanwhile leaves the word out of date.
+      try { store.replacePronunciations(id, rows, fetchedAt, meanings.get(id)); }
+      catch (error) { reasons.set(id, errorText(error)); }
+    }
+    const results = ids.map((itemId): PronunciationResult => {
+      if (!present.has(itemId)) return goneResult(itemId);
+      const reason = reasons.get(itemId);
+      if (reason !== undefined) return { itemId, ok: false, reason };
+      const item = store.item(itemId)!;
+      return { itemId, ok: true, pronunciations: shown(store.pronunciations(itemId)), fetchedAt, stale: item.pronunciations_stale === 1 };
+    });
+    const saved = results.filter(r => r.ok).length;
+    if (saved) changed();
+    return { error: null, results, saved, failed: ids.length - saved };
+  } catch (error) { return fail("call_failed", errorText(error)); }
+}
+
+/** "Process now" asks the host to extract every chat of a listed language, each until nothing is left, then runs the
+ * due assessments. It says when extraction is switched off or a chat is busy. */
+async function processNow({ ctx, kindOf }: Repository, pipeline: Pipeline) {
+  let notice: string | null = null;
+  await pipeline.run(async () => {
+    for (const chat of ctx.learning.listSessions()) {
+      if (!kindOf(chat.kind)) continue;
+      for (let round = 0; round < PROCESS_ROUNDS; round++) {
+        const result = await ctx.records.extractNow(chat.id).catch(() => null);
+        if (result?.status === "refused" && result.reason === "extraction-off") { notice = EXTRACTION_OFF; return; }
+        if (result?.status === "busy") notice ??= CHAT_BUSY;
+        if (result?.status !== "done") break;
+      }
+    }
+    await pipeline.assessNow();
+  });
+  return { ...pipeline.status, notice };
+}
+
+/** The settings handlers. A saved or reset setting syncs the language kinds. */
+function registerSettingsHandlers({ ctx, store, changed }: Repository, syncKinds: () => void): (() => void)[] {
+  return [
+    ctx.handle("get-settings", () => ({ settings: store.settings(), defaults: DEFAULT_SETTINGS })),
+    ctx.handle("save-repository-settings", input => {
+      const next = applyChange(store.settings(), input);
+      store.saveSettings(next);
+      syncKinds();
+      changed();
+      return { settings: next, defaults: DEFAULT_SETTINGS };
+    }),
+    ctx.handle("reset-settings", () => {
+      // The languages list is not a weight: resetting keeps it, so no language's sessions close. The regions are kept
+      // with it.
+      const { languages, regions } = store.settings();
+      store.saveSettings({ ...cloneSettings(DEFAULT_SETTINGS), languages, ...(regions ? { regions } : {}) });
+      syncKinds();
+      changed();
+      return { settings: store.settings(), defaults: DEFAULT_SETTINGS };
+    }),
+  ];
+}
+
+/** Where each running turn of a language chat started: the chat's last message id then (null for an empty chat). A
+ * turn's messages are the ones saved after it. */
+function turnTracker(ctx: PluginBackendContext) {
+  const starts = new Map<string, string | null>();
+  return {
+    started: (chatId: string) => { starts.set(chatId, ctx.learning.getSession(chatId)?.messages.at(-1)?.id ?? null); },
+    /** The messages saved by the turn that just settled, or null when its start is unknown or gone (edited history: the
+     * quiet timer covers it). */
+    messages: (chatId: string): LhMessage[] | null => {
+      if (!starts.has(chatId)) return null;
+      const messages = ctx.learning.getSession(chatId)?.messages ?? [];
+      const start = starts.get(chatId);
+      const index = start === null ? -1 : messages.findIndex(m => m.id === start);
+      if (start !== null && index < 0) return null;
+      return messages.slice(index + 1);
+    },
+    settled: (chatId: string) => { starts.delete(chatId); },
+  };
+}
+
+/** What follows each turn of a language chat. A practice turn saves the words its questions brought, and one that
+ * concluded a problem is extracted right away. A lesson turn saves its "new" words, and once the summary card's turn has
+ * ended the rest of the lesson is extracted right away. Every settled turn restarts the chat's quiet wait. */
+function watchTurns(repo: Repository, { quiet, extractNow }: Extraction): () => void {
+  const { ctx, languageChat } = repo;
+  const turns = turnTracker(ctx);
+  return ctx.events.on(event => {
+    if (event.type === "turn-started") {
+      quiet.started(event.chatId);
+      if (languageChat(event.chatId)) turns.started(event.chatId);
+    } else if (event.type === "turn-settled") {
+      const kind = languageChat(event.chatId);
+      if (kind?.shape === "practice") saveBrought(repo, kind.language, turns.messages(event.chatId));
+      if (kind?.shape === "lesson") saveLessonNew(repo, kind.language, turns.messages(event.chatId));
+      if (kind?.shape === "practice" && concluded(turns.messages(event.chatId))) void extractNow(event.chatId);
+      if (kind?.shape === "lesson" && showedSummary(turns.messages(event.chatId))) void extractNow(event.chatId);
+      turns.settled(event.chatId);
+      if (kind) quiet.settled(event.chatId);
+    }
+  });
+}
+
+/** The words the practice questions posed in a turn bring, saved with their meanings, unless a saved item matches by
+ * key, known spelling or mark variant. A pose the host refused brings nothing. A word marked "new" is saved beside the
+ * saved word with its letters, from a target entry or, after the target's words, a hinge text's token; this is the only
+ * place a "new" word is created. */
+function saveBrought({ store, changed }: Repository, language: string, turn: readonly LhMessage[] | null): void {
+  const words = (turn ?? []).flatMap(m => {
+    if (m.role !== "toolResult" || m.isError) return [];
+    const snapshot = problemSnapshot(m.details);
+    const type = practiceType(snapshot?.typeId);
+    if (!type) return [];
+    const payload = snapshot?.input?.payload;
+    return [...broughtWords(type.declared(payload)), ...(type.typeId === HINGE_TYPE_ID ? broughtTokens(payload) : [])];
+  });
+  if (words.length && store.saveBroughtWords(language, words).length) changed();
+}
+
+/** The lesson's counterpart of saveBrought: the target entries marked "new" of every lesson question posed in a turn,
+ * saved beside the saved word with their letters. A pose the host refused brings nothing (renderAll skips it), and an
+ * entry without "new" saves nothing here: the background check creates that word. */
+function saveLessonNew({ store, changed }: Repository, language: string, turn: readonly LhMessage[] | null): void {
+  const words = renderAll(turn ?? []).flatMap(m => m.declared.flatMap(d => broughtWords(d.entries))).filter(w => w.new);
+  if (words.length && store.saveBroughtWords(language, words).length) changed();
+}
+
+/** Whether a practice problem was concluded in these messages. */
+function concluded(turn: readonly LhMessage[] | null): boolean {
+  return !!turn && renderAll(turn).some(m => m.verdict);
+}
+
+/** Whether these messages showed the lesson summary card. */
+function showedSummary(turn: readonly LhMessage[] | null): boolean {
+  return !!turn?.some(m => m.role === "toolResult" && m.toolName === SUMMARY_TOOL && !m.isError);
+}
+
+/** Startup: chats already quiet are extracted now, through the quiet run's retry; the rest wait. Run after activation,
+ * once the kinds are live. */
+function scheduleStartup({ ctx, kindOf, live }: Repository, { quiet, runQuiet }: Extraction): () => void {
+  const startup = setTimeout(() => {
+    if (!live()) return;
+    const chats = ctx.learning.listSessions().filter(chat => kindOf(chat.kind)).map(chat => ({ chatId: chat.id, updatedAt: chat.updatedAt }));
+    const quietNow = quiet.startup(chats, Date.now());
+    void (async () => { for (const chatId of quietNow) { if (!live()) return; await runQuiet(chatId); } })();
+  }, 0);
+  startup.unref?.();
+  return () => clearTimeout(startup);
+}
