@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { drillAudioSource, drillState, mountDrillEditor, mountDrillSubmitted, readDrillDraft } from "../../src/speech/drill-editor.ts";
+import { newDocument } from "../repository/words-dom.ts";
+import { createPlaybackStore, failed, finished, startedAt } from "../../src/speech/playback-state.ts";
+import { audioGate } from "../../src/speech/practice-audio.ts";
+import { playerStatus } from "../../src/speech/audio-control-state.ts";
+import type { DrillPayload } from "../../src/repository/questions/drill.ts";
+
+const pick = { options: [{ label: "bowl" }, { label: "cup" }], correctAnswer: "bowl" };
+const dialogue = { language: "zh", speakers: [{ role: "Waiter", voiceId: "v1" }, { role: "Guest", voiceId: "v2" }], lines: [{ speaker: "Waiter", text: "您要什么？" }, { speaker: "Guest", text: "一碗米饭。" }] };
+const read: DrillPayload = { form: "read_pick", target: [{ id: 1 }], ...pick };
+const hear: DrillPayload = { form: "hear_pick", target: [{ id: 1 }], audio: { text: "碗", language: "zh" }, ...pick };
+const write: DrillPayload = { form: "write_cued", target: [{ id: 1 }] };
+const heardDialogue: DrillPayload = { form: "hear_type", target: [{ id: 1 }], dialogue };
+
+test("the audio comes from one voice, a two-voice dialogue, or nothing for read and write drills", () => {
+  assert.deepEqual(drillAudioSource(read), null);
+  assert.deepEqual(drillAudioSource(write), null);
+  assert.deepEqual(drillAudioSource(hear), { kind: "voice", text: "碗", language: "zh" });
+  assert.deepEqual(drillAudioSource(heardDialogue), { kind: "dialogue", language: "zh", lines: [{ text: "您要什么？", voiceId: "v1" }, { text: "一碗米饭。", voiceId: "v2" }] });
+});
+
+test("read and write drills are ready once answered; hear drills after one full playback, with the speeds", () => {
+  const store = createPlaybackStore();
+  const record = store.get("p1");
+  assert.deepEqual(drillState(read, {}, record), { status: "empty" });
+  assert.deepEqual(drillState(read, { choice: "cup" }, record), { status: "ready", value: { status: "answered", choice: "cup" } });
+  assert.deepEqual(drillState(write, { text: " " }, record), { status: "unready", value: { status: "answered", text: " " } });
+  assert.deepEqual(drillState(write, { text: "一碗" }, record), { status: "ready", value: { status: "answered", text: "一碗" } });
+  assert.deepEqual(drillState(hear, { choice: "bowl" }, record), { status: "unready", value: { status: "answered", choice: "bowl", playbackRates: [] } });
+  store.update("p1", r => startedAt(r, 0.75));
+  store.update("p1", finished);
+  assert.deepEqual(drillState(hear, { choice: "bowl" }, store.get("p1")), { status: "ready", value: { status: "answered", choice: "bowl", playbackRates: [0.75] } });
+  assert.deepEqual(drillState(heardDialogue, { text: "一碗米饭" }, store.get("p1")), { status: "ready", value: { status: "answered", text: "一碗米饭", playbackRates: [0.75] } });
+  store.update("p2", r => ({ ...r, audioUnavailable: true }));
+  assert.deepEqual(drillState(hear, {}, store.get("p2")), { status: "ready", value: { status: "audio_unavailable" } });
+  assert.deepEqual(drillState(write, { text: "x" }, store.get("p2")), { status: "ready", value: { status: "answered", text: "x" } }, "a text drill has no audio to lose");
+});
+
+test("the host's saved value is adopted as the draft, except an echo of audio unavailable", () => {
+  assert.deepEqual(readDrillDraft({ status: "ready", value: { status: "answered", choice: "cup" } }, {}), { choice: "cup" });
+  assert.deepEqual(readDrillDraft({ status: "ready", value: { status: "audio_unavailable" } }, { text: "kept" }), { text: "kept" });
+  assert.deepEqual(readDrillDraft({ status: "empty" }, { text: "kept" }), { text: "kept" });
+});
+
+// The gated player's rules, shared by every practice card with audio.
+test("the shared audio gate gives the drill's states: waiting until one full playback, then listened with the speeds, and unavailable after Continue another way", () => {
+  const store = createPlaybackStore();
+  const records = {
+    fresh: store.get("g1"),
+    started: (store.update("g2", r => startedAt(r, 1)), store.get("g2")),
+    completed: (store.update("g3", r => startedAt(r, 0.75)), store.update("g3", finished), store.get("g3")),
+    failing: (store.update("g4", failed), store.update("g4", failed), store.get("g4")),
+    unavailable: (store.update("g5", r => ({ ...r, audioUnavailable: true })), store.get("g5")),
+  };
+  assert.deepEqual(audioGate(records.fresh), { unavailable: false, listened: false, playbackRates: [] });
+  assert.deepEqual(audioGate(records.started), { unavailable: false, listened: false, playbackRates: [1] });
+  assert.deepEqual(audioGate(records.completed), { unavailable: false, listened: true, playbackRates: [0.75] });
+  assert.deepEqual(audioGate(records.failing), { unavailable: false, listened: false, playbackRates: [] });
+  assert.deepEqual(audioGate(records.unavailable), { unavailable: true });
+  for (const [name, record] of Object.entries(records)) {
+    const gate = audioGate(record);
+    const expected = gate.unavailable ? { status: "ready", value: { status: "audio_unavailable" } }
+      : { status: gate.listened ? "ready" : "unready", value: { status: "answered", choice: "bowl", playbackRates: gate.playbackRates } };
+    assert.deepEqual(drillState(hear, { choice: "bowl" }, record), expected, name);
+  }
+});
+
+test("the drill player's status line holds the gate: listen once to unlock Submit, nothing once listened, and the audio unavailable note after Continue another way", () => {
+  const store = createPlaybackStore();
+  const status = (id: string) => {
+    const record = store.get(id);
+    return playerStatus({ take: { phase: "none" }, mode: "pending", state: { phase: "idle" }, completed: record.completed, unavailable: record.audioUnavailable, continueAvailable: false, loadedOnce: false }).text;
+  };
+  assert.equal(status("h1"), "Submit unlocks after you listen all the way through once.");
+  store.update("h2", r => startedAt(r, 1));
+  store.update("h2", finished);
+  assert.equal(status("h2"), "");
+  store.update("h3", r => ({ ...r, audioUnavailable: true }));
+  assert.equal(status("h3"), "Audio is unavailable. Submit to continue another way; listening will not be assessed.");
+});
+
+// "I don't know" on the drill.
+test("\"I don't know\" makes a drill ready with the press: at once on a read or write drill, after one full playback on a hear drill, and never once the audio is unavailable", () => {
+  const store = createPlaybackStore();
+  assert.deepEqual(drillState(read, { dontKnow: true }, store.get("d1")), { status: "ready", value: { status: "answered", dontKnow: true } });
+  assert.deepEqual(drillState(write, { dontKnow: true }, store.get("d1")), { status: "ready", value: { status: "answered", dontKnow: true } });
+  assert.deepEqual(drillState(hear, { dontKnow: true }, store.get("d2")), { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } });
+  store.update("d2", r => startedAt(r, 1));
+  store.update("d2", finished);
+  assert.deepEqual(drillState(hear, { dontKnow: true }, store.get("d2")), { status: "ready", value: { status: "answered", dontKnow: true, playbackRates: [1] } });
+  store.update("d3", r => ({ ...r, audioUnavailable: true }));
+  assert.deepEqual(drillState(hear, { dontKnow: true }, store.get("d3")), { status: "ready", value: { status: "audio_unavailable" } });
+  assert.deepEqual(readDrillDraft({ status: "ready", value: { status: "answered", dontKnow: true } }, { text: "x" }), { dontKnow: true }, "the host's saved press is adopted");
+});
+
+test("the drill's \"I don't know\" button toggles the press, locks the options or the box while pressed, and shows the press on the submitted card", () => {
+  const document = newDocument();
+  const deps = { ui: { mountBadge: () => ({ update() {}, dispose() {} }) }, load: async () => { throw new Error("no audio"); }, loadDialogue: async () => { throw new Error("no audio"); }, store: createPlaybackStore() } as never;
+  const mount = (payload: DrillPayload) => {
+    const container = document.createElement("div");
+    const states: unknown[] = [];
+    const handle = mountDrillEditor(container, { chatId: "c1", problemId: `p-${payload.form}`, contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
+      input: { statement: "?", mode: "recall", modelSolution: "碗", payload }, onChange: (state: unknown) => states.push(state) } as never, deps);
+    return { container, states, handle, button: container.querySelector("button.lh-dont-know") as HTMLButtonElement };
+  };
+  const picked = mount(read);
+  assert.equal(picked.button.textContent, "I don't know");
+  const radios = [...picked.container.querySelectorAll("input[type=radio]")] as HTMLInputElement[];
+  radios[0]!.checked = true; radios[0]!.dispatchEvent(new document.defaultView!.Event("change"));
+  picked.button.dispatchEvent(new document.defaultView!.Event("click"));
+  assert.equal(picked.button.getAttribute("aria-pressed"), "true");
+  assert.ok(radios.every(radio => radio.disabled && !radio.checked), "the options are locked and cleared");
+  assert.deepEqual(picked.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true } });
+  picked.button.dispatchEvent(new document.defaultView!.Event("click"));
+  assert.equal(picked.button.getAttribute("aria-pressed"), "false");
+  assert.ok(radios.every(radio => !radio.disabled));
+  assert.deepEqual(picked.states.at(-1), { status: "empty" });
+  picked.handle.dispose();
+
+  const typed = mount(write);
+  const box = typed.container.querySelector("textarea")!;
+  box.value = "碗"; box.dispatchEvent(new document.defaultView!.Event("input"));
+  typed.button.dispatchEvent(new document.defaultView!.Event("click"));
+  assert.equal(box.disabled, true, "the box is locked");
+  assert.deepEqual(typed.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true } });
+  typed.button.dispatchEvent(new document.defaultView!.Event("click"));
+  assert.equal(box.disabled, false);
+  assert.deepEqual(typed.states.at(-1), { status: "ready", value: { status: "answered", text: "碗" } }, "the typed text comes back");
+  typed.handle.dispose();
+
+  const submitted = document.createElement("div");
+  mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p9", contractVersion: 1, signal: new AbortController().signal,
+    input: { statement: "?", mode: "recall", modelSolution: "碗", payload: write }, submission: { status: "answered", dontKnow: true } } as never, deps);
+  assert.equal(submitted.textContent, "I don't know");
+});
