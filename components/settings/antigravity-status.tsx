@@ -113,12 +113,12 @@ export function AntigravityInstallationStatus({ pollMs = 1500 }: { pollMs?: numb
 		}
 	}, []);
 
-	const refresh = useCallback(async (quiet = false) => {
+	const refresh = useCallback(async () => {
 		if (!enabled) return;
 		request.current?.abort();
 		const controller = new AbortController();
 		request.current = controller;
-		if (!quiet) setBusy(true);
+		setBusy(true);
 		try {
 			const response = await fetch("/api/antigravity", { cache: "no-store", signal: controller.signal, headers: HEADERS });
 			if (!response.ok) throw new Error("status unavailable");
@@ -130,9 +130,9 @@ export function AntigravityInstallationStatus({ pollMs = 1500 }: { pollMs?: numb
 				adopt(readSignIn((value as { signIn?: unknown }).signIn));
 			}
 		} catch {
-			if (!controller.signal.aborted && !quiet) { setStatus(null); setSignIn(null); }
+			if (!controller.signal.aborted) { setStatus(null); setSignIn(null); }
 		} finally {
-			if (!controller.signal.aborted && !quiet) setBusy(false);
+			if (!controller.signal.aborted) setBusy(false);
 		}
 	}, [enabled, adopt]);
 	useEffect(() => {
@@ -142,12 +142,22 @@ export function AntigravityInstallationStatus({ pollMs = 1500 }: { pollMs?: numb
 	}, [enabled, refresh]);
 
 	// Follow agy while a sign-in is under way; it can take a minute to start on Windows.
+	// Only the sign-in state: the installation does not change mid-sign-in, and each full
+	// read runs `agy --version`.
 	const inFlight = signIn !== null && signIn.phase !== "idle";
+	const follow = useCallback(async () => {
+		try {
+			const response = await fetch("/api/antigravity?only=sign-in", { cache: "no-store", headers: HEADERS });
+			if (!response.ok) return;
+			const next = readSignIn(((await response.json()) as { signIn?: unknown }).signIn);
+			if (next) adopt(next);
+		} catch { /* the next tick retries */ }
+	}, [adopt]);
 	useEffect(() => {
 		if (!inFlight) return;
-		const timer = setInterval(() => void refresh(true), pollMs);
+		const timer = setInterval(() => void follow(), pollMs);
 		return () => clearInterval(timer);
-	}, [inFlight, refresh, pollMs]);
+	}, [inFlight, follow, pollMs]);
 
 	const send = async (body: { op: "start" | "cancel" | "sign-out" } | { op: "submit"; code: string }) => {
 		setActing(true);

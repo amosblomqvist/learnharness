@@ -50,3 +50,31 @@ test("the status read reports installation and sign-in together", async () => {
 	const response = await antigravityInstallationResponse(request, async () => ({ state: "meets-minimum", version: "1.5.22", minimumVersion: "1.5.16" }), () => true, f.signIn);
 	assert.deepEqual(await response.json(), { state: "meets-minimum", version: "1.5.22", minimumVersion: "1.5.16", signIn: { phase: "idle", signedIn: false } });
 });
+
+test("following a sign-in reads only its state, without running agy --version each time", async () => {
+	const f = fakeSignIn();
+	let inspected = 0;
+	const request = new Request(`${ORIGIN}/api/antigravity?only=sign-in`, { headers: { host: "127.0.0.1:3000", "x-learnharness-antigravity": "1" } });
+	const response = await antigravityInstallationResponse(request, async () => { inspected++; return { state: "meets-minimum", version: "1.5.22", minimumVersion: "1.5.16" }; }, () => true, f.signIn);
+	assert.deepEqual(await response.json(), { signIn: { phase: "idle", signedIn: false } });
+	assert.equal(inspected, 0);
+});
+
+test("sign-in actions need the page's Origin, a JSON body, and a small one", async () => {
+	const f = fakeSignIn();
+	const noOrigin = await antigravitySignInResponse(post({ op: "start" }, { "x-learnharness-antigravity": "1", "content-type": "application/json" }), f.signIn, () => true);
+	assert.equal(noOrigin.status, 403);
+	const notJson = await antigravitySignInResponse(post({ op: "start" }, { "x-learnharness-antigravity": "1", origin: ORIGIN, "content-type": "text/plain" }), f.signIn, () => true);
+	assert.equal(notJson.status, 415);
+	const large = await antigravitySignInResponse(post({ op: "submit", code: "x".repeat(20_000) }), f.signIn, () => true);
+	assert.equal(large.status, 413);
+	assert.deepEqual(f.calls, []);
+});
+
+test("a sign-in action that throws answers with a message, not a crash", async () => {
+	const f = fakeSignIn();
+	const failing = { ...f.signIn, signOut: async (): Promise<SignInStatus> => { throw new Error("EBUSY"); } };
+	const response = await antigravitySignInResponse(post({ op: "sign-out" }), failing, () => true);
+	assert.equal(response.status, 500);
+	assert.match((await response.json() as { error: string }).error, /sign/i);
+});

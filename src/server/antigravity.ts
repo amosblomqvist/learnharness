@@ -32,32 +32,61 @@ export function antigravitySignIn(): AntigravitySignInService {
 }
 
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+const MAX_BODY_BYTES = 16_384;
 
-/** Same-origin browser intent, not user authentication. No CORS grants. */
+function error(message: string, status: number): Response {
+	return Response.json({ error: message }, { status, headers: HEADERS });
+}
+
+/** Same-origin browser intent, not user authentication. No CORS grants.
+ *  A read may omit Origin (browsers do on same-origin GET); an action may not. */
 function sameOriginRefusal(request: Request): Response | null {
 	const origin = subscriptionRequestOrigin(request);
 	const supplied = request.headers.get("origin");
 	if (!origin
 		|| request.headers.get("x-learnharness-antigravity") !== "1"
 		|| request.headers.get("sec-fetch-site") === "cross-site"
-		|| (supplied !== null && supplied !== origin)) {
-		return Response.json({ error: "Antigravity checks require a same-origin LearnHarness request." }, { status: 403, headers: HEADERS });
+		|| (request.method === "GET" ? supplied !== null && supplied !== origin : supplied !== origin)) {
+		return error("Antigravity checks require a same-origin LearnHarness request.", 403);
 	}
 	return null;
 }
 
-/** GET: installation/version plus the sign-in state (token presence only; never read). */
+/** GET: installation/version plus the sign-in state (token presence only; never read).
+ *  `?only=sign-in` skips the version check, for following a sign-in in progress. */
 export async function antigravityInstallationResponse(
 	request: Request,
 	inspect = antigravityInstallationStatus,
 	enabled = antigravityEnabled,
 	signIn: Pick<AntigravitySignInService, "status"> = antigravitySignIn(),
 ): Promise<Response> {
-	if (request.method !== "GET") return Response.json({ error: "Method not allowed." }, { status: 405, headers: HEADERS });
+	if (request.method !== "GET") return error("Method not allowed.", 405);
 	const refused = sameOriginRefusal(request);
 	if (refused) return refused;
-	if (!enabled()) return Response.json({ error: "Antigravity is disabled." }, { status: 403, headers: HEADERS });
+	if (!enabled()) return error("Antigravity is disabled.", 403);
+	if (new URL(request.url).searchParams.get("only") === "sign-in") return Response.json({ signIn: signIn.status() }, { headers: HEADERS });
 	return Response.json({ ...(await inspect()), signIn: signIn.status() }, { headers: HEADERS });
+}
+
+class RequestTooLarge extends Error {}
+
+/** Bounds both the advertised and the streamed size before parsing. */
+async function readSmallJson(request: Request): Promise<unknown> {
+	if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) throw new RequestTooLarge();
+	const reader = request.body?.getReader();
+	if (!reader) return undefined;
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	try {
+		for (;;) {
+			const next = await reader.read();
+			if (next.done) break;
+			size += next.value.byteLength;
+			if (size > MAX_BODY_BYTES) { await reader.cancel(); throw new RequestTooLarge(); }
+			chunks.push(next.value);
+		}
+	} finally { reader.releaseLock(); }
+	return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
 /** POST {op: "start" | "submit" | "cancel" | "sign-out", code?}: drive the in-app sign-in. */
@@ -68,16 +97,27 @@ export async function antigravitySignInResponse(
 ): Promise<Response> {
 	const refused = sameOriginRefusal(request);
 	if (refused) return refused;
-	if (!enabled()) return Response.json({ error: "Antigravity is disabled." }, { status: 403, headers: HEADERS });
+	if (!enabled()) return error("Antigravity is disabled.", 403);
+	if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") return error("Expected JSON.", 415);
 	let body: { op?: unknown; code?: unknown };
-	try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON body" }, { status: 400, headers: HEADERS }); }
-	switch (body.op) {
-		case "start": return Response.json(signIn.start(), { headers: HEADERS });
-		case "submit":
-			if (typeof body.code !== "string") return Response.json({ error: "code must be a string" }, { status: 400, headers: HEADERS });
-			return Response.json(signIn.submit(body.code), { headers: HEADERS });
-		case "cancel": return Response.json(signIn.cancel(), { headers: HEADERS });
-		case "sign-out": return Response.json(await signIn.signOut(), { headers: HEADERS });
-		default: return Response.json({ error: "Unknown sign-in action." }, { status: 400, headers: HEADERS });
+	try {
+		const parsed = await readSmallJson(request);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return error("Invalid JSON body", 400);
+		body = parsed as typeof body;
+	} catch (caught) {
+		return caught instanceof RequestTooLarge ? error("Request too large.", 413) : error("Invalid JSON body", 400);
+	}
+	try {
+		switch (body.op) {
+			case "start": return Response.json(signIn.start(), { headers: HEADERS });
+			case "submit":
+				if (typeof body.code !== "string") return error("code must be a string", 400);
+				return Response.json(signIn.submit(body.code), { headers: HEADERS });
+			case "cancel": return Response.json(signIn.cancel(), { headers: HEADERS });
+			case "sign-out": return Response.json(await signIn.signOut(), { headers: HEADERS });
+			default: return error("Unknown sign-in action.", 400);
+		}
+	} catch {
+		return error("Antigravity sign-in could not be changed. Close other Antigravity windows, then try again.", 500);
 	}
 }

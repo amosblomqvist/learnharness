@@ -17,6 +17,7 @@ const GOOGLE = "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%
 function fixture(initial: AntigravitySignInState) {
 	const posts: Array<Record<string, unknown>> = [];
 	const puts: Array<Record<string, unknown>> = [];
+	const reads: string[] = [];
 	let signIn = initial;
 	globalThis.fetch = (async (url, init) => {
 		if (url === "/api/settings") return Response.json({ settings: { version: 1, antigravity: { enabled: true } } });
@@ -25,7 +26,7 @@ function fixture(initial: AntigravitySignInState) {
 			puts.push(body);
 			return Response.json({ settings: { version: 1, antigravity: body } });
 		}
-		assert.equal(url, "/api/antigravity");
+		assert.ok(url === "/api/antigravity" || url === "/api/antigravity?only=sign-in");
 		assert.equal(new Headers(init?.headers).get("x-learnharness-antigravity"), "1");
 		if (init?.method === "POST") {
 			const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -35,9 +36,11 @@ function fixture(initial: AntigravitySignInState) {
 					: body.op === "sign-out" ? { phase: "idle", signedIn: false } : signIn;
 			return Response.json(signIn);
 		}
+		reads.push(String(url));
+		if (url === "/api/antigravity?only=sign-in") return Response.json({ signIn });
 		return Response.json({ state: "meets-minimum", version: "1.5.22", minimumVersion: "1.5.16", signIn });
 	}) as typeof fetch;
-	return { posts, puts };
+	return { posts, puts, reads };
 }
 async function mount() {
 	host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -63,6 +66,16 @@ test("signing in shows Google's link, sends the pasted code, then shows the sign
 	assert.deepEqual(f.posts[1], { op: "submit", code: "good-code" });
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 	assert.match(byTestId("antigravity-signed-in")!.textContent ?? "", /Signed in/);
+});
+
+test("while a sign-in is under way the panel follows its state without re-checking the installation", async () => {
+	const f = fixture({ phase: "idle", signedIn: false });
+	await mount();
+	await act(async () => byTestId<HTMLButtonElement>("antigravity-sign-in")!.click());
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+	assert.equal(f.reads.filter((url) => url === "/api/antigravity").length, 1);
+	assert.ok(f.reads.includes("/api/antigravity?only=sign-in"));
+	assert.ok(byTestId("antigravity-sign-in-link"));
 });
 
 test("a signed-in learner can sign out and turn off background use", async () => {
