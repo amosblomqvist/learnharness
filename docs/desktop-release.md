@@ -18,13 +18,13 @@ The custom app bar remains on all platforms. macOS has left traffic lights/syste
 
 ## Forked identity and data folder
 
-This fork packages with `appId` `com.learnharness.LearnHarnessForked` and `productName` `LearnHarness-forked`, storing `userData` in `<appData>/LearnHarness-forked` (`~/.config/LearnHarness-forked` on Linux, `~/Library/Application Support/LearnHarness-forked` on macOS, `%APPDATA%\LearnHarness-forked` on Windows). Development (`desktop:dev`) uses `LearnHarness-forked-dev`.
+This fork packages with `appId` `com.learnharness.LearnHarnessForked`, `productName` `LearnHarness-forked` and package `name` `learnharness-forked` (Linux binary, `.deb` package name, updater cache `learnharness-forked-updater`), storing `userData` in `<appData>/LearnHarness-forked` (`~/.config/LearnHarness-forked` on Linux, `~/Library/Application Support/LearnHarness-forked` on macOS, `%APPDATA%\LearnHarness-forked` on Windows). Development (`desktop:dev`) uses `LearnHarness-forked-dev`.
 
 Because `appId` changed from `com.learnharness.LearnHarness`, existing installs under the old identity will not auto-update into this build; users must install it fresh (on Windows and Linux it installs side by side with the original app).
 
 On launch, right after the app is ready and before it reads or writes any data, the app checks whether the forked `userData` folder has user data (`data/`, `auth.json`, `*-credentials.json`, `oauth-providers.json`; matched case-insensitively). If it has none and `<appData>/LearnHarness` (or `LearnHarness-dev` in dev) does, an "Import data from LearnHarness" dialog offers Copy / Start empty / Quit. Close the original app first.
 
-- **Copy** copies only those entries (chats, settings, sign-ins) through a staging folder with crash recovery. The original folder is never modified, and existing entries in the forked folder are never overwritten. If the copy fails, an "Import failed" dialog offers Retry / Start empty / Quit.
+- **Copy** copies only those entries (chats, settings, sign-ins) through a staging folder with crash recovery. `data/sync/state.json` is left out, so the fork gets its own sync device ID and its own Google Drive folder (`LearnHarness-forked`) instead of the original's `LearnHarness`. The original folder is never modified, and existing entries in the forked folder are never overwritten. If the copy fails, an "Import failed" dialog offers Retry / Start empty / Quit.
 - **Start empty** creates an empty `data/` folder so the import is not offered again.
 - **Quit** closes the app without changes; the dialog reappears at the next launch.
 - The dialog is not shown when the forked folder already has user data or the original has none.

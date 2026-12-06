@@ -23,7 +23,7 @@ function helperFixture(connected = true, channel = true) {
 	const state = { quits: 0, exits: [] as number[], windows: 0, readinessCalls: 0, stdinReads: 0, signal: undefined as AbortSignal | undefined };
 	const logs: string[] = [];
 	const errors: string[] = [];
-	let userData = "/tmp/learnharness-browser-service/app-data/LearnHarness-forked";
+	let userData = "/tmp/learnharness-browser-service/app-data/LearnHarness";
 	// Match Electron 44's Windows override, not a native pipe.
 	const stdin = new Readable({ read() {} });
 	stdin.push(null);
@@ -67,11 +67,18 @@ function helperFixture(connected = true, channel = true) {
 	}, { filename: mainFile });
 	return {
 		state, logs, errors, stdin, process, allowAppReady, allowReadiness,
+		get userData() { return userData; },
 		disconnect() { process.connected = false; process.emit("disconnect"); },
 	};
 }
 
 describe("browser-service IPC-owned lifetime", () => {
+	it("keeps its Chromium profile inside the fork's folder, not the original app's", () => {
+		const helper = helperFixture();
+		assert.equal(helper.userData, "/tmp/learnharness-browser-service/app-data/LearnHarness-forked/browser-service");
+		helper.disconnect();
+	});
+
 	it("ignores synthetic Windows stdin EOF while IPC remains connected", async () => {
 		const helper = helperFixture();
 		helper.stdin.resume();

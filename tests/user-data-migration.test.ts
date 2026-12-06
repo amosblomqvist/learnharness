@@ -101,6 +101,18 @@ test("user data import: Copy succeeds", () => {
 	assert.equal(h.logs[0], "user-data migration: migrated (auth.json, chatgpt-credentials.json, data, oauth-providers.json)");
 });
 
+test("migration leaves out the original app's sync state but keeps the rest of data/sync", () => {
+	const legacy = tmp(), target = tmp();
+	seedLegacy(legacy);
+	write(path.join(legacy, "data", "sync", "state.json"), "{\"deviceId\":\"original\"}");
+	write(path.join(legacy, "data", "sync", "trusted-plugins.json"), "[]");
+	const before = snapshot(legacy);
+	assert.equal(migrateUserData({ legacyDir: legacy, targetDir: target }).status, "migrated");
+	assert.equal(fs.existsSync(path.join(target, "data", "sync", "state.json")), false);
+	assert.equal(fs.readFileSync(path.join(target, "data", "sync", "trusted-plugins.json"), "utf8"), "[]");
+	assert.deepEqual(snapshot(legacy), before);
+});
+
 test("user data import: Start empty persists by creating target data directory", () => {
 	const legacy = tmp(), target = path.join(tmp(), "target");
 	seedLegacy(legacy);

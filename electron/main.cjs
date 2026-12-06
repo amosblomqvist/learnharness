@@ -49,7 +49,7 @@ const PRODUCT_NAME = "LearnHarness";
 
 // Keep the visible app name independent from the fork's userData folder.
 // Packaged Electron would otherwise derive app.name from package.json
-// "name" (now lowercase "learnharness").
+// "name" (lowercase "learnharness-forked").
 app.setName(PRODUCT_NAME);
 const identity = require("./app-identity.json");
 const devSuffix = process.env.LH_DEV_URL ? "-dev" : "";
@@ -87,9 +87,11 @@ function serverEntry() {
 // the helper prints "BROWSER_SERVICE_CDP <port>" on stdout once the CDP
 // endpoint listens. Lifetime: parent IPC disconnect/death = quit.
 // MUST run before the single-instance lock — a helper is a second
-// instance of this very binary, and before the LH_DEV_URL redirect — the
-// helper owns no user data at all.
+// instance of this very binary. It owns no user data, but its Chromium
+// profile still needs a folder: a dedicated one inside the fork's, never
+// the original app's default <appData>/LearnHarness.
 if (process.argv.includes("--browser-service")) {
+	app.setPath("userData", path.join(app.getPath("appData"), identity.dataFolder, "browser-service"));
 	const { waitForBrowserService } = require("./browser-service-readiness.cjs");
 	// Own the helper's entire startup lifetime, including the readiness wait.
 	const lifetime = new AbortController();

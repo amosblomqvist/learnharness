@@ -10,6 +10,9 @@ const path = require("node:path");
 const STAGING_PREFIX = ".migration-staging-";
 const SENTINEL = ".migration-in-progress";
 const EXACT_ENTRIES = new Set(["data", "auth.json", "oauth-providers.json"]);
+// Paths inside data/ left out of the copy. The sync state holds the original
+// app's deviceId and Drive folder; the fork starts with fresh sync state.
+const EXCLUDED_DATA_PATHS = [["sync", "state.json"]];
 
 function isUserDataEntry(name) {
 	const lower = name.toLowerCase();
@@ -197,6 +200,7 @@ function migrateUserData({ legacyDir, targetDir }) {
 			if (name.toLowerCase() === "data" ? !st.isDirectory() : !st.isFile()) continue;
 			fs.cpSync(src, dest, { recursive: true, verbatimSymlinks: true, dereference: false, preserveTimestamps: true });
 			if (st.isFile()) fs.chmodSync(dest, st.mode & 0o777);
+			if (st.isDirectory()) for (const rel of EXCLUDED_DATA_PATHS) fs.rmSync(path.join(dest, ...rel), { force: true });
 		}
 		const copied = fs.readdirSync(staging);
 		if (copied.length === 0) return { status: "skipped-no-legacy-data" };

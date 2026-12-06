@@ -308,6 +308,9 @@ describe("desktop packaging policy", () => {
 		assert.equal(pkg.author.email, "255718537+amosblomqvist@users.noreply.github.com");
 		assert.equal(pkg.homepage, "https://github.com/MrJoelao/learnharness");
 		assert.equal(pkg.desktopName, "learnharness-forked.desktop");
+		// package name drives the .deb package, Linux binary and ~/.cache/<name>-updater:
+		// it must differ from the original app's "learnharness" to install side by side.
+		assert.equal(pkg.name, "learnharness-forked");
 	});
 });
 

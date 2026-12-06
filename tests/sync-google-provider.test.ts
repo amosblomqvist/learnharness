@@ -262,7 +262,7 @@ describe("GoogleDriveProvider token refresh & invalid_grant", () => {
 			about: { async get() { return { data: {} }; } },
 			files: {
 				async list() {
-					return { data: { files: [{ id: "root-id", name: "LearnHarness" }] } };
+					return { data: { files: [{ id: "root-id", name: "LearnHarness-forked" }] } };
 				},
 				async create() { return { data: { id: "x" } }; },
 				async update() { return { data: { id: "x" } }; },
@@ -394,8 +394,8 @@ describe("GoogleDriveProvider pagination, folder deduplication, download, and re
 			about: { async get() { return { data: {} }; } },
 			files: {
 				async list(params) {
-					if (params.q?.includes("name = 'LearnHarness'")) {
-						return { data: { files: [{ id: "root-id", name: "LearnHarness" }] } };
+					if (params.q?.includes("name = 'LearnHarness-forked'")) {
+						return { data: { files: [{ id: "root-id", name: "LearnHarness-forked" }] } };
 					}
 					if (params.q?.includes("'root-id' in parents")) {
 						if (!params.pageToken) {
@@ -440,8 +440,8 @@ describe("GoogleDriveProvider pagination, folder deduplication, download, and re
 			about: { async get() { return { data: {} }; } },
 			files: {
 				async list(params) {
-					if (params.q?.includes("name = 'LearnHarness'")) {
-						return { data: { files: [{ id: "root-id", name: "LearnHarness" }] } };
+					if (params.q?.includes("name = 'LearnHarness-forked'")) {
+						return { data: { files: [{ id: "root-id", name: "LearnHarness-forked" }] } };
 					}
 					if (params.q?.includes("name = 'chats'")) {
 						return {
@@ -498,7 +498,7 @@ describe("GoogleDriveProvider pagination, folder deduplication, download, and re
 			about: { async get() { return { data: {} }; } },
 			files: {
 				async list() {
-					return { data: { files: [{ id: "root-id", name: "LearnHarness" }] } };
+					return { data: { files: [{ id: "root-id", name: "LearnHarness-forked" }] } };
 				},
 				async create() { return { data: { id: "x" } }; },
 				async update() { return { data: { id: "x" } }; },
