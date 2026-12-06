@@ -347,7 +347,7 @@ export function SettingsDialogBody({
 										onCompactionChange={(next: CompactionSettings) => write("compaction", next)} />
 									<SettingsGroup label="Videos" testid="group-videos">
 										<SettingsRow label="Write scenes in parallel" hint="New. A full video's scenes get their animation code at the same time, which is faster." testid="videos-row-parallel">
-											<Toggle checked={record.videos?.parallelScenes ?? false} label="Write scenes in parallel" onChange={(on) => void write("videos", { ...record.videos, parallelScenes: on })} />
+											<Toggle checked={record.videos?.parallelScenes ?? true} label="Write scenes in parallel" onChange={(on) => void write("videos", { ...record.videos, parallelScenes: on })} />
 										</SettingsRow>
 									</SettingsGroup>
 								</SettingsSection>

@@ -34,6 +34,8 @@ export interface CoderTools {
 	/** Runs the validator's --screenshots and returns the reviewer's findings. */
 	screenshots(): Promise<string>;
 	renderCheck(scene: string): Promise<{ ok: boolean; error?: string }>;
+	/** Low-resolution renders of these scenes, several at once; the ones that failed, with their errors. */
+	renderChecks(scenes: string[]): Promise<{ scene: string; error: string }[]>;
 	// null when the header (and `code` after it) runs, else the Python error.
 	loadCheck(code?: string): Promise<string | null>;
 }
@@ -176,8 +178,12 @@ const shownCheck = (c: Checked) => `validate(): ${c.issues} issues${c.issues ? `
 type CoderRun = Model & {
 	header: string;
 	tools: CoderTools;
-	/** One scene written on its own: its class only, checked alone, without screenshots or render_check. */
+	/** One scene written on its own: its class only, checked and reviewed alone. */
 	scene?: string;
+	/** Screenshot reviews this run gets. */
+	reviews: number;
+	/** The scenes a clean validate() also renders before submit. */
+	scenes: string[];
 	/** The file is written already: check it before the model's first turn. */
 	checkFirst?: boolean;
 	systemPrompt: string;
@@ -188,13 +194,14 @@ type CoderRun = Model & {
 };
 
 async function runCoder(o: CoderRun): Promise<{ rounds: number }> {
-	const reviews = o.scene ? 0 : SCREENSHOT_ROUNDS;
+	const { reviews } = o;
 	let lastClean = false;
 	// Each review finds new small things, so after SCREENSHOT_ROUNDS reviews a change needs only a clean validate().
 	let reviewed = true;
 	let shots = 0;
 	let version = 0;
 	let reviewedVersion = -1;
+	let renderedVersion = -1;
 	const changed = () => {
 		lastClean = false;
 		version++;
@@ -204,7 +211,7 @@ async function runCoder(o: CoderRun): Promise<{ rounds: number }> {
 		reviewed = true;
 		shots++;
 		reviewedVersion = version;
-		return { review: await o.tools.screenshots(), reviewsLeft: SCREENSHOT_ROUNDS - shots };
+		return { review: await o.tools.screenshots(), reviewsLeft: reviews - shots };
 	};
 	let failing = 0;
 	let capped = false;
@@ -218,6 +225,16 @@ async function runCoder(o: CoderRun): Promise<{ rounds: number }> {
 			if (failing >= LAYOUT_ROUNDS) { capped = true; g.stop.abort(); }
 		}
 		const result = { issues: r.issues, report: r.report.slice(-6000), roundsLeft: Math.max(0, LAYOUT_ROUNDS - failing) };
+		// A scene that validates can still fail to render; catching it here saves a repair run after the render step.
+		// It isn't a layout round, so it doesn't count toward the cap.
+		if (lastClean && renderedVersion !== version) {
+			const failed = await o.tools.renderChecks(o.scenes);
+			if (failed.length) {
+				lastClean = false;
+				return { ...result, issues: failed.length, report: failed.map((f) => `${f.scene} failed to render:\n${f.error.slice(-2000)}`).join("\n\n") };
+			}
+			renderedVersion = version;
+		}
 		// The review submit needs comes now, without a model turn spent asking for it.
 		return lastClean && !reviewed ? { ...result, ...await review() } : result;
 	};
@@ -252,18 +269,18 @@ async function runCoder(o: CoderRun): Promise<{ rounds: number }> {
 			changed();
 			return validate ? { edited: edits.length, validate: await check() } : { edited: edits.length };
 		}),
-		validate: g.tool("validate", `Run the fast check${o.scene ? " on your scene" : ""}: layout (overlaps, overflow, line-cross, out of bounds), each beat against its cue time, and mid-scene clears.${reviews ? " While reviews are left, a check of changed code that finds 0 issues also runs screenshots() and returns its review." : ""}`, Type.Object({}), check),
+		validate: g.tool("validate", `Run the fast check${o.scene ? " on your scene" : ""}: layout (overlaps, overflow, line-cross, out of bounds), each beat against its cue time, and mid-scene clears. When it finds 0 issues, ${o.scene ? "your scene is" : "every scene is"} also rendered at low resolution, and a render error comes back as an issue.${reviews ? " While reviews are left, a check of changed code that finds 0 issues also runs screenshots() and returns its review." : ""}`, Type.Object({}), check),
 		...(reviews ? {
-			screenshots: g.tool("screenshots", `Capture each beat's resting frame with the narration spoken over it, and get a reviewer's notes on layout, sync and clarity (${SCREENSHOT_ROUNDS} reviews at most; a validate() with 0 issues runs it for you).`, Type.Object({}), async () => {
-				if (shots >= SCREENSHOT_ROUNDS) {
+			screenshots: g.tool("screenshots", `Capture each beat's resting frame${o.scene ? " in your scene" : ""} with the narration spoken over it, and get a reviewer's notes on layout, sync and clarity (${reviews} reviews at most; a validate() with 0 issues runs it for you).`, Type.Object({}), async () => {
+				if (shots >= reviews) {
 					reviewed = true;
-					return { review: `The ${SCREENSHOT_ROUNDS} screenshot reviews are used up. Fix what the last one found, validate() until it reports 0 issues, then submit.` };
+					return { review: `The ${reviews} screenshot reviews are used up. Fix what the last one found, validate() until it reports 0 issues, then submit.` };
 				}
 				if (reviewedVersion === version) return { review: "This version of the scene file was reviewed already. Change it before asking for another review." };
 				return review();
 			}),
 		} : {}),
-		...(o.scene ? {} : { render_check: g.tool("render_check", "Render one scene at low resolution to catch runtime errors.", Type.Object({ scene: Type.String() }), async ({ scene }: { scene: string }) => o.tools.renderCheck(scene)) }),
+		render_check: g.tool("render_check", o.scene ? "Render your scene at low resolution to catch runtime errors." : "Render one scene at low resolution to catch runtime errors.", Type.Object({ scene: Type.String() }), async ({ scene }: { scene: string }) => o.tools.renderCheck(o.scene ?? scene)),
 		list_assets: g.tool("list_assets", "List the images available to ImageMobject (paths relative to the src folder).", Type.Object({}), async () => ({ assets: await o.tools.listAssets() })),
 		crop_pdf_figure: g.tool("crop_pdf_figure", "Render part of a source PDF page into the assets folder (clip as fractions of the page).", Type.Object({
 			file: Type.String(), page: Type.Number(), clip: Type.Object({ x: Type.Number(), y: Type.Number(), width: Type.Number(), height: Type.Number() }),
@@ -325,23 +342,26 @@ async function loadHeader(o: CodeOpts): Promise<string> {
 }
 
 /** `joined`: the scene file was written scene by scene in parallel and joined; check, review and fix it. */
-export async function codeScenes(o: CodeOpts & { joined?: { plan: string } }): Promise<{ rounds: number }> {
+export async function codeScenes(o: CodeOpts & { joined?: SharedPart }): Promise<{ rounds: number }> {
 	const header = o.joined ? sceneHeader({ toolsRoot: o.toolsRoot, durations: o.paths.durations, kind: o.record.kind }) : await loadHeader(o);
 	let prompt = coderPrompt(o);
 	if (o.joined) {
 		const file = (await o.tools.readSceneFile()) ?? "";
 		prompt += `\n\nTHE PLAN\n${o.joined.plan}\n\nTHE SCENE FILE (below the header)\n\`\`\`python\n${file.startsWith(header) ? file.slice(header.length) : file}\`\`\``;
 	}
+	// Every scene of a joined file had its screenshot reviews on its own, so the joined file needs only a clean validate().
 	return runCoder({
 		header, tools: o.tools, checkFirst: !!o.joined, systemPrompt: coderSystem(o.record.kind, o.joined ? "The joined file" : undefined), prompt,
 		engine: o.engine, signal: o.signal, onStep: o.onStep, onRound: o.onRound, maxTurns: 80, ...(o.joined ? { part: "joined" } : {}),
+		reviews: o.joined ? 0 : SCREENSHOT_ROUNDS, scenes: o.record.script!.scenes.map((sc) => sc.name),
 	});
 }
 
-type Shared = { code: string; plan: string };
+/** The code every scene shares and the plan for the scene coders. */
+export type SharedPart = { code: string; plan: string };
 
-async function writeShared(o: Model & { tools: CoderTools; kind: VideoKind; prompt: string }): Promise<Shared> {
-	let last = null as Shared | null;
+async function writeShared(o: Model & { tools: CoderTools; kind: VideoKind; prompt: string }): Promise<SharedPart> {
+	let last = null as SharedPart | null;
 	const g = guarded(o.signal);
 	const write = g.tool("write_shared", "Write the code every scene shares (it goes right under the header) and the plan for the scene coders, then run the code with `test` after it. Replaces both.", Type.Object({
 		code: Type.String(),
@@ -397,7 +417,7 @@ async function codeOneScene(o: Model & { kind: VideoKind; header: string; parts:
 			const before = failed ? await tools.readSceneFile() : null;
 			const again = failed ? `\n\nAN EARLIER TRY AT THIS SCENE FAILED: ${failed}${before?.startsWith(o.header) ? `\nIts code is in your file: fix it, or write the scene again.\n\`\`\`python\n${before.slice(o.header.length).trim()}\n\`\`\`` : ""}` : "";
 			await runCoder({
-				header: o.header, tools, scene: name, systemPrompt: coderSystem(o.kind, "One scene"),
+				header: o.header, tools, scene: name, systemPrompt: coderSystem(o.kind, "One scene"), reviews: SCREENSHOT_ROUNDS, scenes: [name],
 				prompt: `${o.prompt}\n\nYOUR SCENE: class ${name} — "${o.scene.title}". Write this class only.${again}`,
 				engine: o.engine, signal: run.signal, onStep: o.onStep, maxTurns: 40,
 			});
@@ -419,12 +439,19 @@ async function codeOneScene(o: Model & { kind: VideoKind; header: string; parts:
  * Full videos, when the setting is on: the code every scene shares and a plan first, then each scene by its own coder
  * at once, then the joined file through the usual checks, reviews and fixes.
  */
-export async function codeScenesInParallel(o: CodeOpts & { parts: SceneCoderTools; onStage?: (stage: "shared" | "joined" | number) => void }): Promise<{ rounds: number }> {
+/** The shared part needs no narration timings, so it can be written while the narration is still being made. */
+export async function writeSharedPart(o: CodeOpts): Promise<SharedPart> {
+	await loadHeader(o);
+	return writeShared({ tools: o.tools, kind: o.record.kind, prompt: coderPrompt({ record: o.record, durations: null }), engine: o.engine, signal: o.signal, onStep: o.onStep });
+}
+
+/** `shared`: written already, while the narration was made. */
+export async function codeScenesInParallel(o: CodeOpts & { parts: SceneCoderTools; shared?: SharedPart; onStage?: (stage: "shared" | "joined" | number) => void }): Promise<{ rounds: number }> {
 	const header = await loadHeader(o);
 	const scenes = o.record.script!.scenes;
 	const base = coderPrompt(o);
 	o.onStage?.("shared");
-	const shared = await writeShared({ tools: o.tools, kind: o.record.kind, prompt: base, engine: o.engine, signal: o.signal, onStep: o.onStep });
+	const shared = o.shared ?? await writeShared({ tools: o.tools, kind: o.record.kind, prompt: base, engine: o.engine, signal: o.signal, onStep: o.onStep });
 	// The same opening for every scene, so the provider's cache serves them all.
 	const prompt = `${base}\n\nTHE SHARED PART (between the header and your class)\n\`\`\`python\n${shared.code}\n\`\`\`\n\nTHE PLAN\n${shared.plan}`;
 	const partHeader = `${header}${shared.code}\n\n\n`;
