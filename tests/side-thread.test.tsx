@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
-import { createSideQuestionActions, SideThreadBody, sideThreadPlaceholder, type SideThreadHandlers } from "../components/side-thread.tsx";
+import { createSideQuestionActions, SideThreadBody, SideThreadPopover, sideThreadPlaceholder, type SideThreadHandlers } from "../components/side-thread.tsx";
 import type { SideThreadState } from "../components/use-side-thread.ts";
 
 const state: SideThreadState = { threadId: "side_lesson", segmentId: "lesson", messages: [
@@ -85,5 +85,39 @@ describe("side entry points", () => {
 		const actions = createSideQuestionActions({ open() {} });
 		assert.deepEqual(actions.map((action) => action.label), ["Ask"]);
 		assert.equal(actions[0]!.visible({ messageId: "lesson", range: render().createRange(), selector: { text: "Words", start: 0, end: 5, prefix: "", suffix: "" } }), true);
+	});
+});
+
+describe("SideThreadPopover resize handles and overflow", () => {
+	it("keeps overflow-visible, zIndex 60, body as first child, and border-straddling -1.5 resize handles", () => {
+		const doc = parseHTML(`<html><body>${renderToStaticMarkup(
+			<SideThreadPopover state={state} chatId="chat_1" composer={() => null} {...handlers} />,
+		)}</body></html>`).document;
+		const popover = doc.querySelector<HTMLElement>('[data-testid="side-thread-popover"]')!;
+		assert.ok(popover, "popover must render");
+		const classes = popover.getAttribute("class")!.split(/\s+/);
+		assert.ok(classes.includes("overflow-visible"), `expected overflow-visible in: ${classes.join(" ")}`);
+		assert.ok(!classes.includes("overflow-hidden"), `must not contain overflow-hidden in: ${classes.join(" ")}`);
+		assert.equal(popover.style.zIndex, "60");
+		assert.equal(popover.firstElementChild?.getAttribute("data-testid"), "side-thread");
+
+		const handles = Array.from(popover.querySelectorAll<HTMLElement>("[data-side-resize]"));
+		assert.equal(handles.length, 8);
+		const byEdge = new Map(handles.map((el) => [el.getAttribute("data-side-resize")!, el.getAttribute("class")!.split(/\s+/)]));
+		const forbidden = new Set(["top-0", "bottom-0", "left-0", "right-0"]);
+		for (const [edge, tokens] of byEdge) {
+			for (const token of tokens) {
+				assert.ok(!forbidden.has(token), `handle ${edge} must not use ${token}`);
+			}
+			assert.ok(tokens.some((t) => t.endsWith("-1.5")), `handle ${edge} must use -1.5 border-straddling offset: ${tokens.join(" ")}`);
+		}
+		assert.ok(byEdge.get("n")!.includes("inset-x-1.5") && byEdge.get("n")!.includes("-top-1.5"));
+		assert.ok(byEdge.get("s")!.includes("inset-x-1.5") && byEdge.get("s")!.includes("-bottom-1.5"));
+		assert.ok(byEdge.get("w")!.includes("inset-y-1.5") && byEdge.get("w")!.includes("-left-1.5"));
+		assert.ok(byEdge.get("e")!.includes("inset-y-1.5") && byEdge.get("e")!.includes("-right-1.5"));
+		assert.ok(byEdge.get("nw")!.includes("-left-1.5") && byEdge.get("nw")!.includes("-top-1.5"));
+		assert.ok(byEdge.get("ne")!.includes("-right-1.5") && byEdge.get("ne")!.includes("-top-1.5"));
+		assert.ok(byEdge.get("sw")!.includes("-bottom-1.5") && byEdge.get("sw")!.includes("-left-1.5"));
+		assert.ok(byEdge.get("se")!.includes("-bottom-1.5") && byEdge.get("se")!.includes("-right-1.5"));
 	});
 });
