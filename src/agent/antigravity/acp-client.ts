@@ -1,6 +1,17 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
+import { AntigravityError } from "./constants.ts";
+import { killProcessTree } from "./process-tree.ts";
+
+/** What agy prints, in place of JSON-RPC, when it needs a Google sign-in. */
+export const ACP_AUTH_LINK_PREFIX = "Open the following link to authenticate the ACP server: ";
+
+/** ACP's auth_required, and the 1.5 CLI's internal error when it has no sign-in and no display. */
+function isSignInRequired(error: { code?: number; message?: string }): boolean {
+	return error.code === -32000 || (error.code === -32603 && (error.message ?? "").startsWith("No browser is available here"));
+}
+
 export type AcpContentBlock =
 	| { type: "text"; text: string }
 	| { type: "image"; data: string; mimeType: string };
@@ -113,6 +124,11 @@ export class AcpClient {
 	}
 
 	close(): void {
+		this.failClosed(new Error("agy acp connection closed"));
+	}
+
+	/** Close the connection and fail every pending request with `error`. */
+	private failClosed(error: Error): void {
 		if (this.closed) return;
 		this.closed = true;
 		try {
@@ -120,17 +136,18 @@ export class AcpClient {
 		} catch {
 			// ignore
 		}
-		try {
-			this.child.kill();
-		} catch {
-			// ignore
-		}
-		this.rejectPending(new Error("agy acp connection closed"));
+		killProcessTree(this.child);
+		this.rejectPending(error);
 	}
 
 	private handleLine(line: string): void {
 		const trimmed = line.trim();
 		if (!trimmed) return;
+		// agy prints a Google link instead of JSON-RPC when this profile has no usable sign-in.
+		if (trimmed.startsWith(ACP_AUTH_LINK_PREFIX)) {
+			this.failClosed(new Error(AntigravityError.NotSignedIn));
+			return;
+		}
 		let msg: JsonRpcResponse;
 		try {
 			msg = JSON.parse(trimmed) as JsonRpcResponse;
@@ -144,7 +161,9 @@ export class AcpClient {
 			if (!entry) return;
 			this.pending.delete(msg.id);
 			if (msg.error) {
-				entry.reject(new Error(msg.error.message || `ACP error ${msg.error.code ?? "unknown"}`));
+				entry.reject(new Error(isSignInRequired(msg.error)
+					? AntigravityError.NotSignedIn
+					: msg.error.message || `ACP error ${msg.error.code ?? "unknown"}`));
 			} else {
 				entry.resolve(msg.result);
 			}
@@ -163,21 +182,22 @@ export class AcpClient {
 		// Server-initiated permission request (scoped to LearnHarness MCP tools)
 		if ((typeof msg.id === "number" || typeof msg.id === "string") && msg.method === "session/request_permission") {
 			const params = msg.params ?? {};
-			const allowed = this.allowPermission ? this.allowPermission(params) : true;
+			const allowed = this.allowPermission ? this.allowPermission(params) : false;
 			const options = (params.options as Array<{ optionId?: string; kind?: string }> | undefined) ?? [];
-			let chosen: { optionId?: string } | undefined;
-			if (allowed) {
-				chosen = options.find((opt) => opt.kind === "allow_always")
-					?? options.find((opt) => opt.kind === "allow_once")
-					?? options[0];
-			} else {
-				chosen = options.find((opt) => opt.kind === "reject_once")
-					?? options.find((opt) => opt.kind === "reject_always");
-			}
+			// Approve once, never for the rest of the session; reject anything else.
+			const chosen = allowed
+				? options.find((opt) => opt.kind === "allow_once") ?? options.find((opt) => opt.kind === "allow_always")
+				: options.find((opt) => opt.kind === "reject_once") ?? options.find((opt) => opt.kind === "reject_always");
 			const response = chosen?.optionId
 				? { outcome: { outcome: "selected", optionId: chosen.optionId } }
 				: { outcome: { outcome: "cancelled" } };
 			this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: response })}\n`);
+			return;
+		}
+
+		// Any other client method (fs/*, terminal/*): the client offers none of them.
+		if ((typeof msg.id === "number" || typeof msg.id === "string") && typeof msg.method === "string") {
+			this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not supported: ${msg.method}` } })}\n`);
 		}
 	}
 

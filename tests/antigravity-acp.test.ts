@@ -4,8 +4,9 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
-import { buildAcpPromptBlocks, isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
+import { buildAcpPromptBlocks, learnHarnessToolPermitted } from "../src/agent/antigravity/acp-agent.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
+import { AntigravityError } from "../src/agent/antigravity/constants.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
 import { inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MODELS, toAcpModelId } from "../src/agent/antigravity/provider.ts";
@@ -70,14 +71,23 @@ test("toAcpPromptBlocks preserves text and images", () => {
 	]);
 });
 
-test("isLearnHarnessPermissionRequest approves only mcp_learnharness_* tools", () => {
-	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "mcp_learnharness_ask_user_question" } }), true);
-	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { title: "Run mcp_learnharness_probe" } }), true);
-	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "ls" } }), false);
-	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "run_command", title: "Run shell" } }), false);
+test("learnHarnessToolPermitted approves only LearnHarness tools offered this turn, by exact name", () => {
+	const offered = new Set(["probe", "ask_user_question"]);
+	const permitted = (toolCall: Record<string, unknown>) => learnHarnessToolPermitted({ toolCall }, offered);
+	assert.equal(permitted({ title: "Run mcp_learnharness_probe" }), true);
+	assert.equal(permitted({ title: "Run mcp_learnharness_ask_user_question?" }), true);
+	assert.equal(permitted({ title: "MCP Tool probe", rawInput: { ServerName: "learnharness", ToolName: "probe", Arguments: {} } }), true);
+	// Not offered this turn, a longer name, another server, a shell call, or an unverified name field.
+	assert.equal(permitted({ title: "Run mcp_learnharness_quiz" }), false);
+	assert.equal(permitted({ title: "Run mcp_learnharness_probe_extra" }), false);
+	assert.equal(permitted({ title: "Run mcp_other_probe" }), false);
+	assert.equal(permitted({ title: "MCP Tool probe", rawInput: { ServerName: "other", ToolName: "probe" } }), false);
+	assert.equal(permitted({ title: "Run mcp_learnharness_probe", rawInput: { CommandLine: "rm -rf ~" } }), false);
+	assert.equal(permitted({ name: "mcp_learnharness_probe" }), false);
+	assert.equal(permitted({ title: "Run shell" }), false);
 });
 
-test("AcpClient replies to session/request_permission for both string and numeric JSON-RPC ids", async () => {
+test("AcpClient approves once, rejects other permission requests, and refuses client methods it does not offer", async () => {
 	const stdin = new PassThrough();
 	const stdout = new PassThrough();
 	const stderr = new PassThrough();
@@ -93,15 +103,19 @@ test("AcpClient replies to session/request_permission for both string and numeri
 		written.push(chunk.toString("utf8"));
 	});
 
-	const client = new AcpClient(child, isLearnHarnessPermissionRequest);
+	const client = new AcpClient(child, (params) => learnHarnessToolPermitted(params, new Set(["ask_user_question"])));
 
 	stdout.write(`${JSON.stringify({
 		jsonrpc: "2.0",
 		id: "1",
 		method: "session/request_permission",
 		params: {
-			toolCall: { name: "mcp_learnharness_ask_user_question" },
-			options: [{ optionId: "allow", kind: "allow_always" }],
+			toolCall: { title: "Run mcp_learnharness_ask_user_question" },
+			options: [
+				{ optionId: "always", kind: "allow_always" },
+				{ optionId: "once", kind: "allow_once" },
+				{ optionId: "deny", kind: "reject_once" },
+			],
 		},
 	})}\n`);
 
@@ -110,7 +124,7 @@ test("AcpClient replies to session/request_permission for both string and numeri
 		id: 2,
 		method: "session/request_permission",
 		params: {
-			toolCall: { name: "run_command" },
+			toolCall: { title: "Run shell", rawInput: { CommandLine: "dir" } },
 			options: [
 				{ optionId: "allow", kind: "allow_once" },
 				{ optionId: "deny", kind: "reject_once" },
@@ -118,15 +132,43 @@ test("AcpClient replies to session/request_permission for both string and numeri
 		},
 	})}\n`);
 
+	stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "fs/read_text_file", params: { path: "C:/secret.txt" } })}\n`);
+
 	await new Promise((resolve) => setTimeout(resolve, 25));
 	client.close();
 
-	const replies = written.join("").trim().split("\n").map((line) => JSON.parse(line) as { id: string | number; result: { outcome: { outcome: string; optionId?: string } } });
-	assert.equal(replies.length, 2);
+	const replies = written.join("").trim().split("\n").map((line) => JSON.parse(line) as { id: string | number; result?: { outcome: { outcome: string; optionId?: string } }; error?: { code: number } });
+	assert.equal(replies.length, 3);
 	assert.strictEqual(replies[0]?.id, "1");
-	assert.deepEqual(replies[0]?.result.outcome, { outcome: "selected", optionId: "allow" });
+	assert.deepEqual(replies[0]?.result?.outcome, { outcome: "selected", optionId: "once" });
 	assert.strictEqual(replies[1]?.id, 2);
-	assert.deepEqual(replies[1]?.result.outcome, { outcome: "selected", optionId: "deny" });
+	assert.deepEqual(replies[1]?.result?.outcome, { outcome: "selected", optionId: "deny" });
+	assert.strictEqual(replies[2]?.id, 3);
+	assert.equal(replies[2]?.error?.code, -32601);
+});
+
+test("AcpClient turns agy's sign-in prompts into the not-signed-in error", async () => {
+	const fakeChild = () => {
+		const stdout = new PassThrough();
+		const child = Object.assign(new EventEmitter(), {
+			stdin: new PassThrough(), stdout, stderr: new PassThrough(), kill: () => true,
+		}) as unknown as ChildProcessWithoutNullStreams;
+		return { child, stdout };
+	};
+
+	const linked = fakeChild();
+	const linkedClient = new AcpClient(linked.child, () => false);
+	const sessionRequest = linkedClient.request("session/new", { cwd: "." });
+	linked.stdout.write("Open the following link to authenticate the ACP server: https://accounts.google.com/o/oauth2/auth?x=1\n");
+	await assert.rejects(sessionRequest, { message: AntigravityError.NotSignedIn });
+	assert.equal(linkedClient.isClosed, true);
+
+	const refused = fakeChild();
+	const refusedClient = new AcpClient(refused.child, () => false);
+	const promptRequest = refusedClient.request("session/new", { cwd: "." });
+	refused.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "Authentication required" } })}\n`);
+	await assert.rejects(promptRequest, { message: AntigravityError.NotSignedIn });
+	refusedClient.close();
 });
 
 test("buildAcpPromptBlocks converts custom subagent-steer markers and skips UI-only plan blocks", () => {

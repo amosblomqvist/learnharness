@@ -14,6 +14,7 @@ import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpSessionU
 import { getAntigravityBinary } from "./binary.ts";
 import { AntigravityError } from "./constants.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
+import { antigravityLaunch, antigravitySignedIn } from "./profile.ts";
 import { toAcpModelId } from "./provider.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
 
@@ -34,6 +35,8 @@ const STOP_REASONS: Record<string, StopReason> = {
 function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
 	const binary = getAntigravityBinary();
 	if (!binary) return null;
+	// Existence check only; a stale sign-in still surfaces as agy's own auth error.
+	if (!antigravitySignedIn()) throw new Error(AntigravityError.NotSignedIn);
 	return spawn(binary, args, {
 		cwd: options.cwd,
 		env: options.env,
@@ -63,11 +66,6 @@ function createAssistantSnapshot(model: Model<Api>): AssistantMessage & Pick<LhM
 }
 
 /**
- * Scope ACP permission requests to LearnHarness's own MCP server tools so
- * `agy acp` stays focused on tutoring tools and declines unintended built-in
- * shell/filesystem actions.
- */
-/**
  * Convert LearnHarness agent messages (including custom markers like
  * `subagent-steer`, `probe-handoff`, `practice-thinking`, and compaction cuts)
  * into ACP prompt blocks via the single model-facing projection (`toLlmMessages`).
@@ -79,12 +77,30 @@ export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpCont
 	return toAcpPromptBlocks(llmMessages);
 }
 
-export function isLearnHarnessPermissionRequest(params: Record<string, unknown>): boolean {
-	const toolCall = params.toolCall as { name?: unknown; title?: unknown } | undefined;
-	const name = typeof toolCall?.name === "string" ? toolCall.name : "";
-	const title = typeof toolCall?.title === "string" ? toolCall.title : "";
-	const prefix = `mcp_${ACP_MCP_SERVER_NAME}_`;
-	return name.startsWith(prefix) || title.includes(prefix);
+/** How agy titles a call to a tool of LearnHarness's MCP server (agy 1.5.8+ names the server). */
+const LEARNHARNESS_MCP_TITLE = new RegExp(`^Run mcp_${ACP_MCP_SERVER_NAME}_(?<tool>[A-Za-z0-9_]+)\\??$`);
+/** agy's proxy call: the one call whose rawInput names the server and tool. */
+const PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
+
+/**
+ * Approve only LearnHarness's own MCP tools that this turn offers, matched by
+ * exact name. Everything else agy asks about (shell, file edits, its own web
+ * search, other MCP servers) is declined. Matching follows T3 Code's
+ * Antigravity provider (MIT, https://github.com/pingdotgg/t3code).
+ */
+export function learnHarnessToolPermitted(params: Record<string, unknown>, offered: ReadonlySet<string>): boolean {
+	const toolCall = params.toolCall as { title?: unknown; rawInput?: unknown } | undefined;
+	const title = typeof toolCall?.title === "string" ? toolCall.title.trim() : "";
+	const rawInput = toolCall?.rawInput !== null && typeof toolCall?.rawInput === "object"
+		? toolCall.rawInput as Record<string, unknown>
+		: undefined;
+	const proxied = PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
+	if (proxied !== undefined) {
+		return rawInput?.ServerName === ACP_MCP_SERVER_NAME && rawInput.ToolName === proxied && offered.has(proxied);
+	}
+	if (typeof rawInput?.CommandLine === "string") return false;
+	const tool = LEARNHARNESS_MCP_TITLE.exec(title)?.groups?.tool;
+	return tool !== undefined && offered.has(tool);
 }
 
 interface LiveAcpChatSession {
@@ -96,6 +112,8 @@ interface LiveAcpChatSession {
 	acpModelId: string;
 	systemPrompt: string;
 	toolSignature: string;
+	/** The LearnHarness tool names agy may be approved to call; refreshed every turn. */
+	offeredTools: Set<string>;
 	syncedMessageCount: number;
 	latestContextWindow: number | undefined;
 	idleTimer: ReturnType<typeof setTimeout> | null;
@@ -340,6 +358,8 @@ export function createAcpFrontendAgent(
 									promptBlocks = deltaBlocks;
 									latestContextWindow = existing.latestContextWindow;
 									existing.mcpServer?.updateHandlers(tools, mcpCallbacks);
+									existing.offeredTools.clear();
+									for (const tool of tools) existing.offeredTools.add(tool.name);
 								} else {
 									liveChatSessions.delete(chatId);
 									await existing.cleanup();
@@ -371,24 +391,19 @@ export function createAcpFrontendAgent(
 									mcpServer = await createDirectMcpServer(tools, mcpCallbacks);
 								}
 
-								const child = runAcp(
-									[
-										"acp",
-										"--stdio",
-										"--include-default-customizations=false",
-										"--sandbox",
-									],
-									{ cwd: tempDir, env: externalCliEnv() },
-								);
+								const launch = antigravityLaunch({ baseEnv: externalCliEnv() });
+								const child = runAcp(launch.args, { cwd: tempDir, env: launch.env });
 								if (!child) {
 									throw new Error(AntigravityError.NotInstalled);
 								}
 
-								client = new AcpClient(child, isLearnHarnessPermissionRequest);
+								const offeredTools = new Set(tools.map((tool) => tool.name));
+								client = new AcpClient(child, (params) => learnHarnessToolPermitted(params, offeredTools));
 
 								await client.request("initialize", {
 									protocolVersion: 1,
-									clientCapabilities: {},
+									// No file system or terminal is offered to agy.
+									clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
 									clientInfo: { name: packageMetadata.name, version: packageMetadata.version },
 								});
 
@@ -426,6 +441,7 @@ export function createAcpFrontendAgent(
 									acpModelId,
 									systemPrompt,
 									toolSignature,
+									offeredTools,
 									syncedMessageCount: 0,
 									latestContextWindow: undefined,
 									idleTimer: null,
