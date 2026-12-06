@@ -57,7 +57,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   let livePainted: Stroke | undefined;
   let inkFrame: number | undefined;
   const toolButton = (label: string, onClick: () => void, icon?: string) => {
-    const target = document.createElement("span"); toolbar.append(target);
+    const target = document.createElement("span"); target.dataset.tool = label; toolbar.append(target);
     const handle = ctx.ui.mountButton(target, { label, title: label, onClick, variant: "outline", size: icon ? "icon-sm" : "sm",
       ...(icon ? { icon, iconOnly: true } : {}) }, { signal });
     buttons.push(handle); return handle;
@@ -74,14 +74,15 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       !focused.closest('input,textarea,select,[role="textbox"],[role="combobox"]');
   };
   const canUndo = () => editable() && !!state.draft?.strokes.length;
+  const canClear = () => editable() && sheets.canClear(state);
   const undoHistory = () => { if (canUndo()) commitHistory(state.draft!.strokes.slice(0, -1)); };
   const togglePenEraser = () => { if (editable()) sheets.setTool(state, state.tool === "pen" ? "eraser" : "pen"); };
   const selectHand = () => { if (editable()) sheets.setTool(state, "hand"); };
-  // Undo and Clear disable themselves once the sheet is empty, which drops their
-  // focus; move it to the sheet then so its shortcuts still work.
-  const refocus = (action: () => void) => () => { action(); if (!canUndo()) viewport.focus({ preventScroll: true }); };
-  const undo = toolButton("Undo", refocus(undoHistory), UNDO);
-  const clear = toolButton("Clear", refocus(() => { if (pointerId === undefined && state.draft) commitHistory([]); }));
+  // Undo disables itself once the history is empty and Clear right after a
+  // Clear, which drops their focus; move it to the sheet then so its shortcuts still work.
+  const refocus = (action: () => void, disabled: () => boolean) => () => { action(); if (disabled()) viewport.focus({ preventScroll: true }); };
+  const undo = toolButton("Undo", refocus(undoHistory, () => !canUndo()), UNDO);
+  const clear = toolButton("Clear", refocus(() => { if (canClear()) sheets.clear(state); }, () => !canClear()));
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
   const setButton = (handle: PluginWidgetHandle<PluginButtonProps>, props: Pick<PluginButtonProps, "variant" | "disabled">) => {
     const last = sent.get(handle);
@@ -95,9 +96,8 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     setButton(pen, { variant: state.tool === "pen" ? "secondary" : "outline", disabled: preparing || !!failure });
     setButton(eraser, { variant: state.tool === "eraser" ? "secondary" : "outline", disabled: preparing || !!failure });
     setButton(hand, { variant: state.tool === "hand" ? "secondary" : "outline", disabled: preparing || !!failure });
-    const historyDisabled = preparing || !!failure || pointerId !== undefined || !draft?.strokes.length;
-    setButton(undo, { disabled: historyDisabled });
-    setButton(clear, { disabled: historyDisabled });
+    setButton(undo, { disabled: !canUndo() });
+    setButton(clear, { disabled: !canClear() });
     canvas.style.cursor = panDrag ? "grabbing" : state.tool === "hand" ? "grab" : "default";
     status.hidden = !preparing && !failure;
     status.setAttribute("role", failure ? "alert" : "status");
@@ -216,9 +216,11 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (preparing || failure || !state.draft || pointerId !== undefined || event.pointerType === "touch" ||
       (event.pointerType !== "pen" && event.button !== 0 && !rightButton)) return;
     event.preventDefault(); viewport.focus({ preventScroll: true });
+    // Snapshot each button before locking the gesture: after Clear, Undo is
+    // available but Clear is not. Pressure gaps may commit ink before release.
+    toolbar.toggleAttribute("data-undo-gesture-lock", canUndo());
+    toolbar.toggleAttribute("data-clear-gesture-lock", canClear());
     pointerId = event.pointerId; canvas.setPointerCapture(event.pointerId);
-    // Keep the pre-gesture opacity even if a pressure gap commits ink before release.
-    toolbar.toggleAttribute("data-gesture-lock", state.draft.strokes.length > 0);
     if (rightButton || state.tool === "hand") {
       panDrag = { x: event.clientX, y: event.clientY, pan: state.pan, rightButton }; render();
     }
@@ -260,7 +262,8 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       active.points.push(next);
     }
     flush(); pointerId = undefined;
-    toolbar.removeAttribute("data-gesture-lock");
+    toolbar.removeAttribute("data-undo-gesture-lock");
+    toolbar.removeAttribute("data-clear-gesture-lock");
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     applyScheduledInk(); renderChrome(); syncInk();
   };
