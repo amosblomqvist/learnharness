@@ -40,7 +40,15 @@ export {
 } from "../store/prompt-overrides.ts";
 export { themeStore } from "../store/themes.ts";
 export { teachingStyleStore } from "../store/teaching-styles.ts";
-export { teachingStyleRefFor, teachingStyleBodyForRecord, rememberLastTeachingStyle } from "./teaching-styles.ts";
+export {
+	deleteBuiltinStyle,
+	getBuiltinStyleDetail,
+	listEffectiveBuiltinStyles,
+	rememberLastTeachingStyle,
+	teachingStyleBodyForRecord,
+	teachingStyleRefFor,
+	updateBuiltinStyle,
+} from "./teaching-styles.ts";
 export { isBuiltinStyleId, listBuiltinStyles, readBuiltinStyleSource } from "../agent/teaching-styles.ts";
 export { readThemeBoot, type ThemeBoot } from "./theme-boot.ts";
 export { isValidSegmentPath } from "../core/prompt-segments.ts";

@@ -357,7 +357,7 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 				onSend={send}
 				mode={mode}
 				stylePicker={mode === "teach" ? (
-					<TeachingStylePicker styles={teachingStyles.styles} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />
+					<TeachingStylePicker styles={teachingStyles.styles} hiddenBuiltins={teachingStyles.hiddenBuiltins} loaded={teachingStyles.loaded} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />
 				) : undefined}
 				picks={picks}
 				onOpenPicker={openPicker}

@@ -2,13 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { PATHS } from "../../config.ts";
 import { sourceFragments } from "../agent/prompt-segments.ts";
-import { composeStyleBody, isBuiltinStyleId, resolveBuiltinStyle } from "../agent/teaching-styles.ts";
+import { composeStyleBody, isBuiltinStyleId, listBuiltinStyles, resolveBuiltinStyle, readBuiltinStyleSource } from "../agent/teaching-styles.ts";
 import type { ChatRecord, TeachingStyleRef } from "../core/contracts.ts";
 import {
 	buildImportedStyleFromTeacherOverrides,
 	DEFAULT_STYLE_ID,
 	IMPORTED_TEACHER_STYLE_ID,
 	type ResolvedTeachingStyle,
+	type TeachingStyleFile,
+	type TeachingStyleMeta,
 } from "../core/teaching-styles.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { promptOverrides } from "../store/prompt-overrides.ts";
@@ -17,6 +19,68 @@ import { effectiveSettings, stores } from "./stores.ts";
 
 const MIGRATION_MARKER = () => path.join(/* turbopackIgnore: true */ PATHS.styles, ".teacher-overrides-migrated");
 
+function hiddenBuiltinStyleSet(): Set<string> {
+	return new Set(readSettings()?.teaching?.hiddenBuiltinStyles ?? []);
+}
+
+export type StyleCardMeta = TeachingStyleMeta & { builtin: boolean };
+
+/** Active built-in styles (with overrides applied, hidden ones omitted) and
+ *  hidden built-in templates (for recovery via "Start from"). */
+export function listEffectiveBuiltinStyles(): { active: StyleCardMeta[]; hidden: StyleCardMeta[] } {
+	const hiddenSet = hiddenBuiltinStyleSet();
+	const active: StyleCardMeta[] = [];
+	const hidden: StyleCardMeta[] = [];
+	for (const s of listBuiltinStyles()) {
+		if (hiddenSet.has(s.id)) {
+			hidden.push({ ...s, builtin: true });
+			continue;
+		}
+		const override = stores.teachingStyleStore.getBuiltinOverride(s.id);
+		if (override) {
+			active.push({ id: s.id, name: override.name, description: override.description, icon: override.icon, builtin: true });
+		} else {
+			active.push({ ...s, builtin: true });
+		}
+	}
+	return { active, hidden };
+}
+
+/** Source detail for a built-in style: returns the active override when present
+ *  and not hidden, otherwise the original built-in source (including when hidden). */
+export function getBuiltinStyleDetail(id: string): (TeachingStyleMeta & { base: boolean; body: string; builtin: true }) | null {
+	if (!isBuiltinStyleId(id)) return null;
+	if (!hiddenBuiltinStyleSet().has(id)) {
+		const override = stores.teachingStyleStore.getBuiltinOverride(id);
+		if (override) return { id, ...override, builtin: true };
+	}
+	const src = readBuiltinStyleSource(id);
+	return src ? { ...src, builtin: true } : null;
+}
+
+/** Save an override for an active built-in style. Returns null if unknown or hidden. */
+export function updateBuiltinStyle(id: string, file: TeachingStyleFile): StyleCardMeta | null {
+	if (!isBuiltinStyleId(id) || hiddenBuiltinStyleSet().has(id)) return null;
+	const saved = stores.teachingStyleStore.saveBuiltinOverride(id, file);
+	return { id, name: saved.name, description: saved.description, icon: saved.icon, builtin: true };
+}
+
+/** Hide a built-in style and remove any override file. Returns false if unknown or already hidden. */
+export function deleteBuiltinStyle(id: string): boolean {
+	if (!isBuiltinStyleId(id)) return false;
+	const current = readSettings();
+	if (current === null && !settingsAreAbsent()) return false;
+	const prev = current?.teaching?.hiddenBuiltinStyles ?? [];
+	if (prev.includes(id)) return false;
+	writeSettings({
+		version: 1,
+		...current,
+		teaching: { ...current?.teaching, hiddenBuiltinStyles: [...prev, id] },
+	});
+	stores.teachingStyleStore.deleteBuiltinOverride(id);
+	return true;
+}
+
 /**
  * Resolve a built-in or user-created teaching style by id, composing its
  * body against the current effective prompt override switches.
@@ -24,6 +88,17 @@ const MIGRATION_MARKER = () => path.join(/* turbopackIgnore: true */ PATHS.style
 export function resolveTeachingStyle(id: string): ResolvedTeachingStyle | null {
 	const switches = effectiveSettings().agent.prompts;
 	if (isBuiltinStyleId(id)) {
+		if (hiddenBuiltinStyleSet().has(id)) return null;
+		const override = stores.teachingStyleStore.getBuiltinOverride(id);
+		if (override) {
+			return {
+				id,
+				name: override.name,
+				description: override.description,
+				icon: override.icon,
+				body: composeStyleBody(override, switches),
+			};
+		}
 		return resolveBuiltinStyle(id, switches);
 	}
 	const userStyle = stores.teachingStyleStore.getStyle(id);
@@ -38,12 +113,13 @@ export function resolveTeachingStyle(id: string): ResolvedTeachingStyle | null {
 }
 
 /** The record to store at creation for a requested style id, or null when
- * the id resolves to nothing. Built-ins keep id and name only; user styles
- * snapshot their composed body. */
+ * the id resolves to nothing. Unedited built-ins keep id and name only;
+ * overridden built-ins and user styles snapshot their composed body. */
 export function teachingStyleRefFor(id: string): TeachingStyleRef | null {
 	const style = resolveTeachingStyle(id);
 	if (!style) return null;
-	return isBuiltinStyleId(id) ? { id: style.id, name: style.name } : { id: style.id, name: style.name, body: style.body };
+	const isUneditedBuiltin = isBuiltinStyleId(id) && !stores.teachingStyleStore.getBuiltinOverride(id);
+	return isUneditedBuiltin ? { id: style.id, name: style.name } : { id: style.id, name: style.name, body: style.body };
 }
 
 /** The teacher prompt body for a session record. Read every turn. Absent

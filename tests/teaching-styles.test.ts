@@ -214,16 +214,33 @@ describe("/api/styles routes", () => {
 		assert.equal(putRes.status, 200);
 
 		const builtinPut = await putStyle(jsonReq("http://x/api/styles/socratic", "PUT", {
-			name: "Hack", description: "Hack", icon: "Brain", body: "Hack",
+			name: "Socratic Edited", description: "Custom Socratic", icon: "Brain", base: true, body: "Edited socratic body",
 		}), { params: Promise.resolve({ id: "socratic" }) });
-		assert.equal(builtinPut.status, 400);
-		assert.equal(((await builtinPut.json()) as { error: string }).error, "built-in styles are read-only");
+		assert.equal(builtinPut.status, 200);
+		const editedGet = await getStyle(new Request("http://x/api/styles/socratic"), {
+			params: Promise.resolve({ id: "socratic" }),
+		});
+		assert.equal(editedGet.status, 200);
+		assert.equal(((await editedGet.json()) as { body: string }).body, "Edited socratic body");
 
 		const builtinDel = await deleteStyle(new Request("http://x/api/styles/guided-lesson", { method: "DELETE" }), {
 			params: Promise.resolve({ id: "guided-lesson" }),
 		});
-		assert.equal(builtinDel.status, 400);
-		assert.equal(((await builtinDel.json()) as { error: string }).error, "built-in styles are read-only");
+		assert.equal(builtinDel.status, 200);
+		const afterDelList = await (await getStyles()).json() as {
+			styles: Array<{ id: string }>;
+			hiddenBuiltins: Array<{ id: string }>;
+		};
+		assert.equal(afterDelList.styles.some((s) => s.id === "guided-lesson"), false);
+		assert.deepEqual(afterDelList.hiddenBuiltins.map((s) => s.id), ["guided-lesson"]);
+		const hiddenTemplate = await getStyle(new Request("http://x/api/styles/guided-lesson"), {
+			params: Promise.resolve({ id: "guided-lesson" }),
+		});
+		assert.equal(hiddenTemplate.status, 200);
+		const builtinDelAgain = await deleteStyle(new Request("http://x/api/styles/guided-lesson", { method: "DELETE" }), {
+			params: Promise.resolve({ id: "guided-lesson" }),
+		});
+		assert.equal(builtinDelAgain.status, 404);
 
 		setRestoreBlocked(true);
 		const blocked = await postStyle(jsonReq("http://x/api/styles", "POST", {

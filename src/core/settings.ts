@@ -361,6 +361,8 @@ export interface DictationSettings {
 export interface TeachingSettings {
 	/** Style id of the most recently created Teach session. */
 	lastStyleId?: string;
+	/** Built-in style ids hidden/deleted by the user. */
+	hiddenBuiltinStyles?: string[];
 }
 
 /** Agent settings — everything about the non-conversation machinery. */
@@ -1204,9 +1206,17 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.teaching !== undefined) {
 		const raw = r.teaching;
-		const lastStyleId = raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			? (raw as Record<string, unknown>).lastStyleId : undefined;
-		out.teaching = typeof lastStyleId === "string" && lastStyleId.trim() ? { lastStyleId } : {};
+		const obj = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			? (raw as Record<string, unknown>) : null;
+		const lastStyleId = obj?.lastStyleId;
+		const hiddenRaw = obj?.hiddenBuiltinStyles;
+		const hiddenBuiltinStyles = Array.isArray(hiddenRaw)
+			? [...new Set(hiddenRaw.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim()))]
+			: undefined;
+		out.teaching = {
+			...(typeof lastStyleId === "string" && lastStyleId.trim() ? { lastStyleId } : {}),
+			...(hiddenBuiltinStyles && hiddenBuiltinStyles.length > 0 ? { hiddenBuiltinStyles } : {}),
+		};
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

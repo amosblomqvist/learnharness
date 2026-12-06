@@ -26,7 +26,7 @@ const { createTeacherAgent, composeInstructions } = await import("../src/agent/t
 const { resolveBuiltinStyle } = await import("../src/agent/teaching-styles.ts");
 const { handleChatRequest, systemPromptFor } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
-const { rememberLastTeachingStyle, teachingStyleBodyForRecord, teachingStyleRefFor, resolveTeachingStyle } = await import("../src/server/teaching-styles.ts");
+const { deleteBuiltinStyle, rememberLastTeachingStyle, teachingStyleBodyForRecord, teachingStyleRefFor, resolveTeachingStyle, updateBuiltinStyle } = await import("../src/server/teaching-styles.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { writePersonalInstructionsFile } = await import("../src/store/prompt-overrides.ts");
 const { teachingStyleStore } = await import("../src/store/teaching-styles.ts");
@@ -107,6 +107,21 @@ describe("POST /api/chats styleId", () => {
 		fs.writeFileSync(SETTINGS_FILE, "{corrupt json");
 		rememberLastTeachingStyle("guided-lesson");
 		assert.equal(fs.readFileSync(SETTINGS_FILE, "utf-8"), "{corrupt json");
+	});
+
+	it("snapshots an overridden built-in style and rejects a deleted built-in style", async () => {
+		const prevSettings = readSettings();
+		try {
+			updateBuiltinStyle("worked-examples", { name: "Worked Custom", description: "d", icon: "Calculator", base: false, body: "Custom worked body." });
+			const ref = teachingStyleRefFor("worked-examples");
+			assert.deepEqual(ref, { id: "worked-examples", name: "Worked Custom", body: "Custom worked body." });
+			assert.equal(deleteBuiltinStyle("worked-examples"), true);
+			assert.equal(teachingStyleRefFor("worked-examples"), null);
+			assert.equal((await create({ styleId: "worked-examples" })).status, 400);
+		} finally {
+			teachingStyleStore.deleteBuiltinOverride("worked-examples");
+			writeSettings(prevSettings ?? { version: 1 });
+		}
 	});
 });
 

@@ -27,7 +27,7 @@ interface TeachingStyleDetail extends TeachingStyleCard {
 
 const DEFAULT_STYLE_ID = "socratic";
 
-export const STYLE_GONE_MESSAGE = "That teaching style no longer exists. Switched to Socratic.";
+export const STYLE_GONE_MESSAGE = "That teaching style no longer exists. Switched to an available style.";
 
 const ICONS: Record<TeachingStyleIcon, LucideIcon> = {
 	BookOpen, Brain, Calculator, Code, FlaskConical, GraduationCap, Lightbulb, Network, Puzzle, Target,
@@ -41,11 +41,18 @@ async function readError(res: Response, fallback: string): Promise<string> {
 	return fallback;
 }
 
+function fallbackStyleId(list: TeachingStyleCard[]): string | undefined {
+	return list.some((s) => s.id === DEFAULT_STYLE_ID) ? DEFAULT_STYLE_ID : list[0]?.id;
+}
+
 /** The teaching-style list + the learner's selection. `styleId` stays
  *  undefined until the list loads (the server then applies its own default);
- *  a stale or unknown selection always resolves to the default style. */
+ *  a stale or unknown selection always resolves to the default style (or first
+ *  available style if Socratic was deleted). */
 export function useTeachingStyles(enabled: boolean) {
 	const [styles, setStyles] = useState<TeachingStyleCard[]>([]);
+	const [hiddenBuiltins, setHiddenBuiltins] = useState<TeachingStyleCard[]>([]);
+	const [loaded, setLoaded] = useState(false);
 	const [selected, setSelected] = useState<string | null>(null);
 	const loadedRef = useRef(false);
 
@@ -53,9 +60,11 @@ export function useTeachingStyles(enabled: boolean) {
 		try {
 			const res = await fetch("/api/styles");
 			if (!res.ok) return [];
-			const data = await res.json() as { styles?: TeachingStyleCard[] };
+			const data = await res.json() as { styles?: TeachingStyleCard[]; hiddenBuiltins?: TeachingStyleCard[] };
 			const list = Array.isArray(data.styles) ? data.styles : [];
 			setStyles(list);
+			setHiddenBuiltins(Array.isArray(data.hiddenBuiltins) ? data.hiddenBuiltins : []);
+			setLoaded(true);
 			return list;
 		} catch {
 			return [];
@@ -74,22 +83,24 @@ export function useTeachingStyles(enabled: boolean) {
 				).catch(() => undefined),
 			]);
 			if (cancelled) return;
-			setSelected((current) => current ?? (last && list.some((s) => s.id === last) ? last : DEFAULT_STYLE_ID));
+			setSelected((current) => current ?? (last && list.some((s) => s.id === last) ? last : fallbackStyleId(list) ?? null));
 		})();
 		return () => { cancelled = true; };
 	}, [enabled, reload]);
 
 	const effective = styles.length === 0 ? undefined
-		: styles.some((s) => s.id === selected) ? selected! : DEFAULT_STYLE_ID;
+		: styles.some((s) => s.id === selected) ? selected! : fallbackStyleId(styles);
 
-	return { styles, styleId: effective, select: setSelected, reload };
+	return { styles, hiddenBuiltins, loaded, styleId: effective, select: setSelected, reload };
 }
 
 type EditorState = { mode: "create" | "edit" | "duplicate"; sourceId?: string };
 
 /** The Teach-mode style cards: a radio group of styles plus a "New style" card. */
-export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
+export function TeachingStylePicker({ styles, hiddenBuiltins = [], loaded = true, selectedId, onSelect, reload }: {
 	styles: TeachingStyleCard[];
+	hiddenBuiltins?: TeachingStyleCard[];
+	loaded?: boolean;
 	selectedId: string | undefined;
 	onSelect: (id: string) => void;
 	reload: () => Promise<TeachingStyleCard[]>;
@@ -97,7 +108,7 @@ export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
 	const [editor, setEditor] = useState<EditorState | null>(null);
 	const [deleting, setDeleting] = useState<TeachingStyleCard | null>(null);
 	const groupRef = useRef<HTMLDivElement>(null);
-	if (styles.length === 0) return null;
+	if (!loaded && styles.length === 0) return null;
 
 	const move = (event: KeyboardEvent<HTMLDivElement>) => {
 		const keys = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"];
@@ -113,19 +124,21 @@ export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
 
 	return (
 		<div data-testid="teaching-style-picker" className="-mx-1 -mt-1 mb-2 flex gap-2 overflow-x-auto p-1">
-			<div ref={groupRef} role="radiogroup" aria-label="Teaching style" onKeyDown={move} className="flex gap-2">
-				{styles.map((style) => (
-					<StyleCard
-						key={style.id}
-						style={style}
-						selected={style.id === selectedId}
-						onSelect={() => onSelect(style.id)}
-						onEdit={() => setEditor({ mode: "edit", sourceId: style.id })}
-						onDuplicate={() => setEditor({ mode: "duplicate", sourceId: style.id })}
-						onDelete={() => setDeleting(style)}
-					/>
-				))}
-			</div>
+			{styles.length > 0 && (
+				<div ref={groupRef} role="radiogroup" aria-label="Teaching style" onKeyDown={move} className="flex gap-2">
+					{styles.map((style) => (
+						<StyleCard
+							key={style.id}
+							style={style}
+							selected={style.id === selectedId}
+							onSelect={() => onSelect(style.id)}
+							onEdit={() => setEditor({ mode: "edit", sourceId: style.id })}
+							onDuplicate={() => setEditor({ mode: "duplicate", sourceId: style.id })}
+							onDelete={() => setDeleting(style)}
+						/>
+					))}
+				</div>
+			)}
 			<button
 				type="button"
 				data-testid="teaching-style-new"
@@ -138,7 +151,7 @@ export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
 				<StyleEditorDialog
 					key={`${editor.mode}:${editor.sourceId ?? ""}`}
 					editor={editor}
-					styles={styles}
+					styles={[...styles, ...hiddenBuiltins]}
 					onClose={() => setEditor(null)}
 					onSaved={async (saved) => {
 						await reload();
@@ -153,8 +166,11 @@ export function TeachingStylePicker({ styles, selectedId, onSelect, reload }: {
 					onClose={() => setDeleting(null)}
 					onDeleted={async () => {
 						const id = deleting.id;
-						if (selectedId === id) onSelect(DEFAULT_STYLE_ID);
-						await reload();
+						const next = await reload();
+						if (selectedId === id) {
+							const fallback = fallbackStyleId(next);
+							if (fallback) onSelect(fallback);
+						}
 						setDeleting(null);
 					}}
 				/>
@@ -234,9 +250,9 @@ function StyleCard({ style, selected, onSelect, onEdit, onDuplicate, onDelete }:
 					menuClass="flex w-36 flex-col rounded-xl border border-border bg-card p-1 shadow-md"
 					onClose={(reason) => { setMenuOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
 				>
-					{!style.builtin && <button type="button" role="menuitem" data-testid="teaching-style-edit" className={item} onClick={act(onEdit)}>Edit</button>}
+					<button type="button" role="menuitem" data-testid="teaching-style-edit" className={item} onClick={act(onEdit)}>Edit</button>
 					<button type="button" role="menuitem" data-testid="teaching-style-duplicate" className={item} onClick={act(onDuplicate)}>Duplicate</button>
-					{!style.builtin && <button type="button" role="menuitem" data-testid="teaching-style-delete" className={cn(item, "text-destructive")} onClick={act(onDelete)}>Delete</button>}
+					<button type="button" role="menuitem" data-testid="teaching-style-delete" className={cn(item, "text-destructive")} onClick={act(onDelete)}>Delete</button>
 				</MenuShell>
 			)}
 		</div>

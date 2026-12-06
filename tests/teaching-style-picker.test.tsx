@@ -21,13 +21,14 @@ const MINE: Style = { id: "user-mine-0001", name: "Mine", description: "My style
 /** An in-memory /api/styles + /api/settings + /api/chats server. */
 function server(opts: { last?: string; users?: Style[]; failWrite?: string; unknownStyleOnCreate?: boolean } = {}) {
 	const styles = [...BUILTINS, ...(opts.users ?? [])];
+	const hiddenBuiltins: Style[] = [];
 	const calls: Call[] = [];
 	const f = (async (input: string, init?: RequestInit) => {
 		const url = String(input);
 		const method = init?.method ?? "GET";
 		const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
 		calls.push({ method, url, body });
-		if (url === "/api/styles" && method === "GET") return Response.json({ styles });
+		if (url === "/api/styles" && method === "GET") return Response.json({ styles, hiddenBuiltins });
 		if (url === "/api/settings") return Response.json({ settings: opts.last ? { teaching: { lastStyleId: opts.last } } : {} });
 		if (url === "/api/styles" && method === "POST") {
 			if (opts.failWrite) return Response.json({ error: opts.failWrite }, { status: 409 });
@@ -39,9 +40,17 @@ function server(opts: { last?: string; users?: Style[]; failWrite?: string; unkn
 		if (match) {
 			const id = decodeURIComponent(match[1]!);
 			const found = styles.find((s) => s.id === id);
-			if (method === "GET") return found ? Response.json({ ...found, base: found.builtin, body: `body of ${id}` }) : Response.json({ error: "no" }, { status: 404 });
+			const hidden = hiddenBuiltins.find((s) => s.id === id);
+			if (method === "GET") {
+				const target = found ?? hidden;
+				return target ? Response.json({ ...target, base: target.builtin, body: `body of ${id}` }) : Response.json({ error: "no" }, { status: 404 });
+			}
 			if (method === "PUT") { Object.assign(found!, { name: body.name, description: body.description, icon: body.icon }); return Response.json({ style: found }); }
-			if (method === "DELETE") { styles.splice(styles.indexOf(found!), 1); return Response.json({ id, deleted: true }); }
+			if (method === "DELETE") {
+				styles.splice(styles.indexOf(found!), 1);
+				if (found?.builtin) hiddenBuiltins.push(BUILTINS.find((b) => b.id === id)!);
+				return Response.json({ id, deleted: true });
+			}
 		}
 		if (url === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: {}, fileSources: {} });
 		if (url === "/api/graph/sources") return Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } });
@@ -175,16 +184,45 @@ it("client validation and server errors are shown inline and keep the dialog ope
 	});
 });
 
-it("built-in cards offer only Duplicate; user cards offer Edit, Duplicate, Delete", async () => {
+it("all cards (built-in and user) offer Edit, Duplicate, Delete", async () => {
 	await withNewSession(server({ users: [MINE] }), async () => {
 		await click(tid("teaching-style-actions-socratic"));
 		await settle();
 		const labels = () => [...document.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent);
-		assert.deepEqual(labels(), ["Duplicate"]);
+		assert.deepEqual(labels(), ["Edit", "Duplicate", "Delete"]);
 		await click(tid("teaching-style-actions-socratic"));
 		await click(tid("teaching-style-actions-user-mine-0001"));
 		await settle();
 		assert.deepEqual(labels(), ["Edit", "Duplicate", "Delete"]);
+	});
+});
+
+it("deleting socratic falls back to next style, Start from recovers it, and 0 cards keeps + New style", async () => {
+	const s = server();
+	await withNewSession(s, async () => {
+		// Delete socratic -> falls back to guided-lesson
+		await click(tid("teaching-style-actions-socratic")); await settle();
+		await click(tid("teaching-style-delete")); await settle();
+		await click(tid("teaching-style-delete-confirm")); await settle();
+		assert.deepEqual(checked(), ["teaching-style-guided-lesson"]);
+
+		// Recover socratic via + New style -> Start from
+		await click(tid("teaching-style-new")); await settle();
+		const select = tid("teaching-style-start-from") as HTMLSelectElement;
+		assert.ok([...select.options].some((o) => o.value === "socratic"), "deleted built-in stays in Start from");
+		await act(async () => { Object.defineProperty(select, "value", { configurable: true, value: "socratic" }); select.dispatchEvent(new window.Event("change", { bubbles: true })); });
+		await settle();
+		assert.equal((tid("teaching-style-body") as HTMLTextAreaElement).value, "body of socratic");
+		await click(tid("teaching-style-cancel")); await settle();
+
+		// Delete remaining styles -> + New style still visible
+		for (const id of ["guided-lesson", "worked-examples"]) {
+			await click(tid(`teaching-style-actions-${id}`)); await settle();
+			await click(tid("teaching-style-delete")); await settle();
+			await click(tid("teaching-style-delete-confirm")); await settle();
+		}
+		assert.equal(radios().length, 0);
+		assert.ok(tid("teaching-style-new"));
 	});
 });
 
@@ -311,7 +349,7 @@ it("a 400 unknown-style on creation falls back to Socratic, shows the message, a
 		const submit = () => act(async () => { q('button[aria-label="Send"]')!.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); });
 		s.styles.splice(s.styles.findIndex((x) => x.id === "user-mine-0001"), 1);
 		await submit(); await settle();
-		assert.match(q('[data-testid="teaching-style-gone"]')!.textContent!, /no longer exists\. Switched to Socratic/);
+		assert.match(q('[data-testid="teaching-style-gone"]')!.textContent!, /no longer exists\. Switched to an available style/);
 		assert.equal(q('[data-testid="teaching-style-picker"] [role="radio"][aria-checked="true"]')!.dataset.testid, "teaching-style-socratic");
 		assert.match(q("[data-file-path-input]")!.textContent!, /orbital mechanics/, "draft kept");
 	});

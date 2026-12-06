@@ -1,14 +1,14 @@
 import { tryEnterAdmittedWrite, validateTeachingStyleInput } from "@/src/core";
 import {
 	assertNotRestoring,
-	listBuiltinStyles,
+	listEffectiveBuiltinStyles,
 	teachingStyleStore,
 } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-	const builtins = listBuiltinStyles().map((s) => ({ ...s, builtin: true }));
+	const { active: builtins, hidden: hiddenBuiltins } = listEffectiveBuiltinStyles();
 	const { styles: userStyles, invalidFiles } = teachingStyleStore.listStyles();
 	for (const invalid of invalidFiles) {
 		console.warn(`[styles] Skipping invalid style file "${invalid.file}": ${invalid.error}`);
@@ -20,7 +20,7 @@ export async function GET() {
 		icon: s.icon,
 		builtin: false,
 	}));
-	return Response.json({ styles: [...builtins, ...users] });
+	return Response.json({ styles: [...builtins, ...users], hiddenBuiltins });
 }
 
 export async function POST(request: Request) {

@@ -367,5 +367,11 @@ export interface TeachingStyleStore {
 	updateStyle(id: string, file: TeachingStyleFile): UserTeachingStyle | null;
 	/** Remove `<id>.md`, if present. Returns true if removed, false if absent/invalid. */
 	deleteStyle(id: string): boolean;
+	/** Read an override file for a built-in style, or null when absent/invalid. */
+	getBuiltinOverride(id: string): TeachingStyleFile | null;
+	/** Save an override file for a built-in style. */
+	saveBuiltinOverride(id: string, file: TeachingStyleFile): TeachingStyleFile;
+	/** Remove a built-in style override file if present. Returns true if removed. */
+	deleteBuiltinOverride(id: string): boolean;
 }
 
