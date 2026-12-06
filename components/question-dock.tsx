@@ -190,6 +190,7 @@ export interface QuestionDockProps {
 	onExpand: () => void;
 	onSubmit: (output: QuestionAnswerData) => void;
 	onPrepareSubmission?: PrepareBuiltinSubmission;
+	clipboard?: ReturnType<typeof useQuestionImageClipboard>;
 	hasPendingInput?: (question: QuestionData) => boolean;
 	preparing?: boolean;
 	/** Restore only this call's unconfirmed submission after recovery. */
@@ -233,6 +234,7 @@ export function QuestionDock({
 	onExpand,
 	onSubmit,
 	onPrepareSubmission,
+	clipboard,
 	hasPendingInput,
 	preparing,
 	initialDraft,
@@ -293,6 +295,7 @@ export function QuestionDock({
 					active={expanded}
 					onSubmit={onSubmit}
 					onPrepareSubmission={onPrepareSubmission}
+					clipboard={clipboard}
 					hasPendingInput={hasPendingInput}
 					preparing={preparing}
 					initialDraft={initialDraft}
@@ -388,6 +391,7 @@ function QuestionDockForm({
 	active,
 	onSubmit,
 	onPrepareSubmission,
+	clipboard: parentClipboard,
 	hasPendingInput,
 	preparing,
 	initialDraft,
@@ -401,7 +405,8 @@ function QuestionDockForm({
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
-	const clipboard = useQuestionImageClipboard(Boolean(active && onPrepareSubmission), toolCallId);
+	const localClipboard = useQuestionImageClipboard(Boolean(active && onPrepareSubmission && !parentClipboard), toolCallId);
+	const clipboard = parentClipboard ?? localClipboard;
 	const rootRef = useRef<HTMLDivElement>(null);
 	const questionPartRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
