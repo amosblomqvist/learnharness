@@ -39,8 +39,8 @@ official source manifests remain unchanged. Older targets need capability verifi
 
 Begin with [Hello](../../examples/plugins/hello-plugin/README.md) for the smallest
 view/settings plugin. The [example reading routes](../../docs/plugin-examples.md)
-lead to the canonical UI Showcase, Drawing Pad, Coding Questions, Flashcards and Rich
-Code Blocks source projects included in the skill. Use them as real-world public-API
+lead to the canonical UI Showcase, Drawing Pad, Coding Questions, Flashcards, Rich
+Code Blocks and Language Learning source projects included in the skill. Use them as real-world public-API
 references, not private host APIs. Core project IDs are reserved: do not install unchanged
 Community copies. The example guide distinguishes standalone build prerequisites from
 checkout-dependent tests. Managed Agent and Teaching Extension are focused recipes,
@@ -77,7 +77,7 @@ The included no-build examples can be copied directly; they do not need npm setu
   never infer sibling paths. Core updates with the app; both origins start disabled and
   retain explicit choices. Core IDs are reserved; community copies are skipped with a
   diagnostic, not replacements. Use Settings → Community plugins for installations and
-  Settings → Core plugins for shipped features. `plugins:build-core` stages the four
+  Settings → Core plugins for shipped features. `plugins:build-core` stages the five
   catalog-selected packages; it never installs into learner data.
 - Refresh discovers packages/first builds; admitted code changes need server restart.
   No hot reload, separate development registration or root-manifest fallback exists.

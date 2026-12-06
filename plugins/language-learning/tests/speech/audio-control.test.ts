@@ -1,0 +1,476 @@
+/** The listening cards' player: a large Play, a waveform from the decoded clip, the time, a "1× | Slower" switch and
+ * one status line. Open cards ask for their clip as they appear, once per question. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { PluginQuestionAnsweredContext, PluginQuestionMountContext } from "learnharness-plugin-api";
+import { mountAudioControl, type PlayerEnvironment } from "../../src/speech/audio-control.ts";
+import { clock, LOCKED_TEXT, playerStatus, UNAVAILABLE_TEXT } from "../../src/speech/audio-control-state.ts";
+import type { DialoguePayload } from "../../src/speech/dialogue-contract.ts";
+import { mountDialogueQuestion } from "../../src/speech/dialogue-views.ts";
+import { mountDrillEditor, mountDrillSubmitted } from "../../src/speech/drill-editor.ts";
+import { answerState } from "../../src/speech/editor.ts";
+import type { ListeningAnswer, ListeningPayload } from "../../src/speech/contract.ts";
+import { cardLoader, createPlaybackStore, DIALOGUE_CLIPS, KEPT_CLIPS } from "../../src/speech/playback-state.ts";
+import type { LoadedAudio } from "../../src/speech/player.ts";
+import { mountAnswered, mountQuestion } from "../../src/speech/views.ts";
+import { mountSummary } from "../../src/repository/cards/summary-view.ts";
+import { flush } from "../repository/words-dom.ts";
+import { click, clip, counted, document, environment, Event, parts } from "./audio-fakes.ts";
+import type { DrillPayload } from "../../src/repository/questions/drill.ts";
+
+const ui = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }) } as never;
+const payload: ListeningPayload = { target: [], audio: { text: "¿Dónde está la estación?", language: "es" }, format: "choice", options: [{ label: "Where is the station?" }, { label: "Where is the beach?" }], correctAnswer: "Where is the station?" };
+const mountProps = (questionId = "q1") => ({ input: { question: "Listen. What is the person asking?", payload }, chatId: "c", questionId, contractVersion: 1, variant: "teach", signal: new AbortController().signal }) as unknown as PluginQuestionMountContext<ListeningPayload>;
+
+test("the open card's player: a round Play, the speed switch at 1×, no panel label; a flat line and \"Preparing audio…\" while the clip loads", async () => {
+  let finish!: (value: LoadedAudio) => void;
+  const load = counted(() => new Promise(resolve => { finish = resolve; }));
+  const { env } = environment();
+  const container = document.createElement("div");
+  const dispose = mountQuestion(container, mountProps(), { ui, load: load.load, store: createPlaybackStore(), environment: env });
+  const before = parts(container);
+  assert.equal(load.calls(), 1, "the clip is asked for as the card appears");
+  assert.equal(before.play.getAttribute("aria-label"), "Play");
+  assert.equal(before.play.getAttribute("aria-disabled"), null, "Play stays usable while the clip preloads");
+  assert.equal(container.querySelector(".lh-player__speed")!.getAttribute("role"), "group");
+  assert.equal(container.querySelector(".lh-player__speed")!.getAttribute("aria-label"), "Speed");
+  assert.deepEqual([before.normal.textContent, before.normal.getAttribute("aria-pressed"), before.slow.textContent, before.slow.getAttribute("aria-pressed"), before.slow.title],
+    ["1×", "true", "Slower", "false", "0.75 times normal speed"]);
+  assert.equal(before.wave.dataset.mode, "flat");
+  assert.equal(before.status, "Preparing audio…");
+  assert.equal(container.querySelector(".lh-listening-audio__label"), null, "no Listen label");
+  assert.equal(container.querySelector("[data-testid=listening-pause]"), null, "Play itself pauses");
+  assert.equal(container.querySelector("[data-testid=listening-stop]"), null);
+  finish(clip());
+  await flush();
+  const ready = parts(container);
+  assert.equal(ready.wave.dataset.mode, "bars");
+  assert.equal(ready.bars, 44);
+  assert.equal(ready.status, LOCKED_TEXT);
+  assert.equal(ready.time, "0:00 / 0:02");
+  assert.equal(ready.regenerateShown, false, "Regenerate waits for one full playback");
+  dispose();
+});
+
+test("the waveform's bars come from the decoded clip and fill as currentTime moves; the time follows", async () => {
+  const { env, medias, tick, watching, end } = environment();
+  const store = createPlaybackStore();
+  const container = document.createElement("div");
+  mountQuestion(container, mountProps(), { ui, load: counted().load, store, environment: env });
+  await flush();
+  const heights = [...container.querySelectorAll(".lh-player__wave i")].map(bar => (bar as HTMLElement).style.height);
+  assert.equal(heights[0], "100%", "loud start");
+  assert.equal(heights.at(-1), "10%", "quiet end, still drawn");
+  click(parts(container).play);
+  await flush();
+  assert.equal(parts(container).play.getAttribute("aria-label"), "Pause");
+  assert.ok(watching(), "the fill is followed while it plays");
+  medias[0]!.currentTime = 1;
+  tick();
+  assert.equal(parts(container).lit, 22, "half the bars at half the clip");
+  assert.equal(parts(container).time, "0:01 / 0:02");
+  click(parts(container).play);
+  assert.equal(parts(container).play.getAttribute("aria-label"), "Resume");
+  assert.equal(watching(), false);
+  click(parts(container).play);
+  await flush();
+  medias[0]!.currentTime = 2;
+  end();
+  assert.equal(parts(container).lit, 44);
+  assert.equal(store.get("q1").completed, true);
+  assert.equal(parts(container).status, "");
+  assert.equal(parts(container).regenerateShown, true, "Sounds off? Regenerate audio, once listened");
+  assert.equal(container.querySelector(".lh-listening-regenerate")!.textContent, "Sounds off? Regenerate audio");
+});
+
+test("where the browser can't decode the clip, a plain progress line stands in and playback still works", async () => {
+  for (const decode of [async () => undefined, async () => { throw new Error("EncodingError"); }, () => { throw new Error("sync"); }] as PlayerEnvironment["decode"][]) {
+    const { env, medias, tick } = environment(decode);
+    const store = createPlaybackStore();
+    const container = document.createElement("div");
+    mountQuestion(container, mountProps(), { ui, load: counted().load, store, environment: env });
+    await flush();
+    assert.equal(parts(container).wave.dataset.mode, "line");
+    click(parts(container).play);
+    await flush();
+    medias[0]!.currentTime = 0.5;
+    tick();
+    assert.equal((container.querySelector(".lh-player__fill") as HTMLElement).style.width, "25.00%");
+    assert.equal(parts(container).time, "0:00 / 0:02", "the media's own length");
+    assert.equal(store.get("q1").rates.length, 1);
+  }
+});
+
+test("an open card asks for its clip once: a remount, even while the first request runs, plays the same clip", async () => {
+  let finish!: (value: LoadedAudio) => void;
+  const load = counted(() => new Promise(resolve => { finish = resolve; }));
+  const store = createPlaybackStore();
+  const { env } = environment();
+  const first = document.createElement("div");
+  const disposeFirst = mountQuestion(first, mountProps(), { ui, load: load.load, store, environment: env });
+  disposeFirst();
+  const second = document.createElement("div");
+  const disposeSecond = mountQuestion(second, mountProps(), { ui, load: load.load, store, environment: env });
+  finish(clip());
+  await flush();
+  assert.equal(parts(second).wave.dataset.mode, "bars");
+  disposeSecond();
+  const third = document.createElement("div");
+  mountQuestion(third, mountProps(), { ui, load: load.load, store, environment: env });
+  await flush();
+  click(parts(third).play);
+  await flush();
+  assert.equal(load.calls(), 1, "one request for every mount of the same open card");
+  assert.equal(parts(third).play.getAttribute("aria-label"), "Pause");
+});
+
+test("a failed preload is quiet and isn't a learner's try; two failed tries of the learner offer Continue another way", async () => {
+  const load = counted(async () => { throw new Error("Speech is unavailable. Try again."); });
+  const store = createPlaybackStore();
+  const { env } = environment();
+  const container = document.createElement("div");
+  mountQuestion(container, mountProps(), { ui, load: load.load, store, environment: env });
+  await flush();
+  assert.equal(load.calls(), 1);
+  assert.equal(parts(container).status, LOCKED_TEXT, "no error after a failed preload");
+  assert.equal(parts(container).play.getAttribute("aria-label"), "Play");
+  assert.equal(store.get("q1").failures, 0);
+  click(parts(container).play);
+  await flush();
+  assert.equal(load.calls(), 2, "Play asks again");
+  assert.equal(store.get("q1").failures, 1);
+  assert.equal(parts(container).status, "Speech is unavailable. Try again.");
+  assert.equal(parts(container).tone, "error");
+  assert.equal(parts(container).play.getAttribute("aria-label"), "Retry");
+  assert.equal(parts(container).continueShown, false);
+  click(parts(container).play);
+  await flush();
+  assert.equal(store.get("q1").failures, 2);
+  assert.equal(parts(container).continueShown, true);
+  click(container.querySelector("[data-testid=listening-continue]"));
+  assert.equal(store.get("q1").audioUnavailable, true);
+  assert.equal(parts(container).status, UNAVAILABLE_TEXT);
+  assert.equal(parts(container).continueShown, false);
+});
+
+test("Slower while it plays slows the same clip at once, and both speeds are saved; the next question starts at 1×", async () => {
+  const load = counted();
+  const store = createPlaybackStore();
+  const { env, medias, end } = environment();
+  const container = document.createElement("div");
+  mountQuestion(container, mountProps(), { ui, load: load.load, store, environment: env });
+  await flush();
+  click(parts(container).play);
+  await flush();
+  click(parts(container).slow);
+  assert.equal(medias[0]!.playbackRate, 0.75, "at once, on the same clip");
+  assert.equal(medias[0]!.preservesPitch, true);
+  assert.equal(load.calls(), 1, "no new request for a speed");
+  assert.equal(parts(container).slow.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(store.get("q1").rates, [1, 0.75]);
+  assert.deepEqual(answerState("choice", { choice: "a" }, store.get("q1")), { status: "unready", value: { status: "answered", choice: "a", playbackRates: [1, 0.75] } }, "Submit still waits");
+  end();
+  assert.deepEqual(answerState("choice", { choice: "a" }, store.get("q1")), { status: "ready", value: { status: "answered", choice: "a", playbackRates: [1, 0.75] } });
+  click(parts(container).play);
+  await flush();
+  assert.equal(medias[0]!.playbackRate, 0.75, "the next Play keeps the switch");
+
+  const next = document.createElement("div");
+  mountQuestion(next, mountProps("q2"), { ui, load: counted().load, store, environment: env });
+  await flush();
+  assert.equal(parts(next).normal.getAttribute("aria-pressed"), "true", "every question starts at 1×");
+  click(parts(next).slow);
+  click(parts(next).play);
+  await flush();
+  assert.deepEqual(store.get("q2").rates, [0.75], "chosen before Play: only the slow speed was used");
+});
+
+test("the player's status: the gate, Preparing audio, errors, the unavailable note, a new take, and when the quiet links show", () => {
+  const base = { take: { phase: "none" } as const, mode: "pending" as const, completed: false, unavailable: false, continueAvailable: false, loadedOnce: false };
+  assert.deepEqual(playerStatus({ ...base, state: { phase: "idle" } }), { text: LOCKED_TEXT, error: false, offerContinue: false, offerRegenerate: false });
+  assert.equal(playerStatus({ ...base, state: { phase: "loading", preload: true } }).text, "Preparing audio…");
+  assert.deepEqual(playerStatus({ ...base, state: { phase: "error", message: "No key." }, continueAvailable: true }), { text: "No key.", error: true, offerContinue: true, offerRegenerate: false });
+  assert.equal(playerStatus({ ...base, state: { phase: "error", message: "No key." }, unavailable: true }).text, UNAVAILABLE_TEXT);
+  assert.deepEqual(playerStatus({ ...base, state: { phase: "ready" }, completed: true, loadedOnce: true }), { text: "", error: false, offerContinue: false, offerRegenerate: true });
+  assert.equal(playerStatus({ ...base, state: { phase: "playing", rate: 1 }, loadedOnce: true, lockedText: "Submit unlocks after you listen to the whole dialogue once." }).text, "Submit unlocks after you listen to the whole dialogue once.");
+  assert.equal(playerStatus({ ...base, take: { phase: "ready" }, state: { phase: "ready" }, loadedOnce: true }).text, "New take ready. Listen all the way through once before submitting.");
+  assert.equal(playerStatus({ ...base, take: { phase: "loading" }, state: { phase: "ready" }, loadedOnce: true }).text, "Making a new take…");
+  assert.deepEqual(playerStatus({ ...base, mode: "replay", state: { phase: "idle" } }), { text: "", error: false, offerContinue: false, offerRegenerate: false });
+  assert.equal(playerStatus({ ...base, mode: "replay", state: { phase: "ready" }, loadedOnce: true }).offerRegenerate, true);
+  assert.equal(clock(65.9), "1:05");
+});
+
+test("Regenerate audio locks Submit again until the new take is heard all the way through", async () => {
+  const store = createPlaybackStore();
+  const { env, end } = environment();
+  const container = document.createElement("div");
+  mountQuestion(container, mountProps(), { ui, load: counted().load, store, environment: env });
+  await flush();
+  click(parts(container).play);
+  await flush();
+  end();
+  assert.equal(store.get("q1").completed, true);
+  click(container.querySelector("[data-testid=listening-regenerate]"));
+  await flush();
+  assert.equal(store.get("q1").completed, false);
+  assert.equal(parts(container).status, "New take ready. Listen all the way through once before submitting.");
+});
+
+test("an answered card doesn't preload: its replay loads on Play, small, with no gate", async () => {
+  const load = counted();
+  const { env } = environment();
+  const container = document.createElement("div");
+  const footer = document.createElement("div");
+  mountAnswered(container, { ...mountProps(), answer: { status: "answered", choice: "Where is the station?", playbackRates: [1] }, footerContainer: footer, mountConfidence: () => () => {} } as unknown as PluginQuestionAnsweredContext<ListeningPayload, ListeningAnswer>,
+    { ui, load: load.load, store: createPlaybackStore(), environment: env });
+  await flush();
+  assert.equal(load.calls(), 0);
+  assert.ok(footer.querySelector(".lh-player--small"));
+  assert.equal(parts(footer).status, "");
+  assert.equal((footer.querySelector(".lh-player__status") as HTMLElement).hidden, true);
+  click(parts(footer).play);
+  await flush();
+  assert.equal(load.calls(), 1);
+  assert.equal(container.querySelector(".lh-listening-option__tag")!.textContent, "your answer");
+});
+
+test("the hear drill gets the new player, preloaded on the open drill and small on the submitted one", async () => {
+  const load = counted();
+  const { env } = environment();
+  const store = createPlaybackStore();
+  const hear: DrillPayload = { form: "hear_pick", target: [{ id: 1 }], audio: { text: "碗", language: "zh" }, options: [{ label: "bowl" }, { label: "cup" }], correctAnswer: "bowl" };
+  const deps = { ui, load: load.load, loadDialogue: async () => { throw new Error("no dialogue"); }, store, environment: env } as never;
+  const container = document.createElement("div");
+  mountDrillEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
+    input: { statement: "?", mode: "recall", modelSolution: "碗", payload: hear }, onChange() {} } as never, deps);
+  await flush();
+  assert.equal(load.calls(), 1);
+  assert.ok(container.querySelector(".lh-player:not(.lh-player--small)"));
+  assert.equal(parts(container).status, LOCKED_TEXT);
+  assert.equal(container.querySelector(".lh-listening-editor__hint"), null, "the status line holds the gate");
+  const submitted = document.createElement("div");
+  mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal,
+    input: { statement: "?", mode: "recall", modelSolution: "碗", payload: hear }, submission: { status: "answered", choice: "bowl", playbackRates: [1] } } as never, deps);
+  await flush();
+  assert.equal(load.calls(), 1, "the submitted card loads on Play");
+  assert.ok(submitted.querySelector(".lh-player--small"));
+});
+
+test("the lesson summary's rows get the dialogue rows' small Play and Slower inline: no waveform, no time, no preload", async () => {
+  const { env, medias } = environment();
+  const load = counted();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const dispose = mountSummary(container, { state: "output-available", input: { words: [{ form: "estación", meaning: "station" }], patterns: [{ pattern: "¿Dónde está + X?", example: "¿Dónde está la playa?", meaning: "Where is the beach?" }], outcomes: [] }, output: { language: "es" }, signal: new AbortController().signal } as never,
+    { load: load.load, store: createPlaybackStore(), speaks: async () => true, environment: env });
+  await flush();
+  const word = container.querySelector(".lh-summary__word")!;
+  const example = container.querySelector(".lh-summary__example")!;
+  for (const row of [word, example]) {
+    assert.deepEqual([...row.querySelectorAll(".lh-summary__play button")].filter(node => !(node.closest("[hidden]"))).map(node => [node.className, node.textContent]),
+      [["lh-listening-button", "Play"], ["lh-listening-button", "Slower"]], "the same buttons as a dialogue's line rows");
+    assert.equal(row.querySelector("[data-testid=listening-line-slow]")!.getAttribute("title"), "0.75 times normal speed");
+    assert.equal(row.querySelector(".lh-player__wave, .lh-player__time, .lh-player__play, .lh-player__speed"), null);
+  }
+  assert.equal(example.lastElementChild!.className, "lh-summary__play", "the example's buttons follow its text, on its line");
+  assert.equal(load.calls(), 0, "nothing loads before Play");
+  click(word.querySelector("[data-testid=listening-line-slow]"));
+  await flush();
+  assert.equal(load.calls(), 1);
+  assert.equal(medias.at(-1)!.playbackRate, 0.75);
+  assert.equal(medias.at(-1)!.plays, 1);
+  click(word.querySelector("[data-testid=listening-line-play]"));
+  await flush();
+  assert.equal(load.calls(), 1, "the loaded clip plays again from the start");
+  assert.equal(medias.at(-1)!.playbackRate, 1);
+  assert.equal(medias.at(-1)!.plays, 2);
+  dispose();
+  container.remove();
+});
+
+test("the dialogue keeps its per-line Play and Slower rows; a line plays at its own speed and counts as a line replay", async () => {
+  const dialogue = { target: [], language: "es", speakers: [{ role: "A", voiceId: "v1" }, { role: "B", voiceId: "v2" }], lines: [{ speaker: "A", text: "Hola" }, { speaker: "B", text: "Adiós" }],
+    questions: [{ format: "recall", prompt: "Two?", correctAnswer: "z" }] } as DialoguePayload;
+  const store = createPlaybackStore();
+  const { env, medias, end } = environment();
+  let calls = 0;
+  const loadDialogue = async () => { calls++; return { ...clip(), segments: [{ start: 0, end: 1 }, { start: 1, end: 2 }] }; };
+  const container = document.createElement("div");
+  const controller = new AbortController();
+  mountDialogueQuestion(container, { ...mountProps("d1"), signal: controller.signal, input: { question: "Listen.", payload: dialogue } } as never,
+    { ui, load: loadDialogue, store, display: { showQuestions: () => "start", showSpeaker: () => true, subscribe: () => () => {} }, environment: env });
+  await flush();
+  assert.equal(calls, 1, "the open dialogue preloads too");
+  assert.equal(parts(container).status, "Submit unlocks after you listen to the whole dialogue once.");
+  click(parts(container).play);
+  await flush();
+  end();
+  const lines = container.querySelector("[data-testid=listening-lines]") as HTMLElement;
+  assert.equal(lines.hidden, false);
+  assert.deepEqual([...lines.querySelectorAll("button")].map(node => node.textContent), ["Play", "Slower", "Play", "Slower"]);
+  assert.deepEqual([...lines.querySelectorAll("[data-testid=listening-line-slow]")].map(node => [node.getAttribute("title"), node.getAttribute("aria-label")]),
+    [["0.75 times normal speed", "Play Line 1 · A at 0.75 times normal speed"], ["0.75 times normal speed", "Play Line 2 · B at 0.75 times normal speed"]]);
+  click(lines.querySelectorAll("[data-testid=listening-line-slow]")[1]!);
+  await flush();
+  assert.equal(medias[0]!.playbackRate, 0.75);
+  assert.equal(medias[0]!.currentTime, 1);
+  click(parts(container).normal);
+  assert.equal(medias[0]!.playbackRate, 0.75, "a line keeps the speed it was started at");
+  assert.deepEqual(store.get("d1").lineReplays, [{ line: 2, count: 1, rates: [0.75] }]);
+  assert.deepEqual(store.get("d1").rates, [1]);
+  assert.equal(calls, 1);
+  controller.abort();
+});
+
+test("the player's buttons keep Space and Enter from the host's submit shortcut; Play is kept focusable while it waits", async () => {
+  let finish!: (value: LoadedAudio) => void;
+  const { env } = environment();
+  const container = document.createElement("div");
+  mountAudioControl(container, { load: () => new Promise(resolve => { finish = resolve; }), signal: new AbortController().signal, slot: createPlaybackStore(), mode: "replay", environment: env });
+  click(parts(container).play);
+  assert.equal(parts(container).play.getAttribute("aria-disabled"), "true");
+  assert.equal(parts(container).play.disabled, false);
+  assert.ok(parts(container).play.classList.contains("lh-player__play--loading"));
+  let reached = false;
+  container.addEventListener("keydown", () => { reached = true; });
+  const KeyboardEvent = document.defaultView!.KeyboardEvent ?? Event;
+  parts(container).slow.dispatchEvent(Object.assign(new KeyboardEvent("keydown", { bubbles: true }), { key: "Enter" }));
+  assert.equal(reached, false);
+  finish(clip());
+  await flush();
+});
+
+test("a new \"Pause between lines\" applies the next time an open dialogue's audio loads, even for a dialogue already heard", async () => {
+  const { createDisplaySettings } = await import("../../src/speech/main.ts");
+  const dialogue = { target: [], language: "es", speakers: [{ role: "A", voiceId: "v1" }, { role: "B", voiceId: "v2" }], lines: [{ speaker: "A", text: "Hola" }, { speaker: "B", text: "Adiós" }],
+    questions: [{ format: "recall", prompt: "Two?", correctAnswer: "z" }] } as DialoguePayload;
+  const store = createPlaybackStore();
+  let notify!: (event: { topic: string; data: unknown }) => void;
+  const ctx = { call: async () => ({ dialogue: { showQuestions: "start", pauseSeconds: 0.4 } }), onNotification: (listener: typeof notify) => { notify = listener; return () => {}; } };
+  const display = createDisplaySettings(ctx as never, () => store.forgetClips(DIALOGUE_CLIPS));
+  let loads = 0;
+  // Like main.ts: the spacing is read from the saved setting each time the dialogue loads.
+  const loadDialogue = async () => { loads++; return { blob: new Blob([`pause ${await display.pauseSeconds()}`], { type: "audio/wav" }), segments: [{ start: 0, end: 1 }, { start: 1, end: 2 }] }; };
+  const mount = () => {
+    const urls: Blob[] = [];
+    const { env } = environment();
+    const container = document.createElement("div");
+    const controller = new AbortController();
+    mountDialogueQuestion(container, { ...mountProps("d1"), signal: controller.signal, input: { question: "Listen.", payload: dialogue } } as never,
+      { ui, load: loadDialogue, store, display, environment: { ...env, createURL: (blob: Blob) => { urls.push(blob); return "blob:x"; } } } as never);
+    return { container, urls, dispose: () => controller.abort() };
+  };
+  const first = mount();
+  await flush();
+  first.dispose();
+  const again = mount();
+  await flush();
+  again.dispose();
+  assert.equal(loads, 1, "a remount with the same pause plays the kept clip");
+  notify({ topic: "status-changed", data: { dialogue: { showQuestions: "start", pauseSeconds: 0.4 } } });
+  assert.equal(loads, 1);
+  notify({ topic: "status-changed", data: { dialogue: { showQuestions: "start", pauseSeconds: 1.2 } } }); // the learner moves "Pause between lines"
+  const second = mount();
+  await flush();
+  click(parts(second.container).play);
+  await flush();
+  assert.equal(await second.urls.at(-1)!.text(), "pause 1.2", "the reopened card plays the dialogue with the new pause");
+  second.dispose();
+  display.dispose();
+});
+
+test("only dialogue clips are let go when the pause changes", async () => {
+  const store = createPlaybackStore();
+  let loads = 0;
+  const load = async () => { loads++; return clip(); };
+  await cardLoader(store, "single", load)();
+  await cardLoader(store, "dialogue", load, "dialogue")();
+  store.forgetClips("dialogue");
+  await cardLoader(store, "single", load)();
+  assert.equal(loads, 2, "the single clip is still kept");
+  await cardLoader(store, "dialogue", load, "dialogue")();
+  assert.equal(loads, 3, "the dialogue clip is asked for again");
+});
+
+test("a new take that arrives after its card closed must still be heard all the way through before Submit", async () => {
+  const store = createPlaybackStore();
+  let finishTake!: (clip: LoadedAudio) => void;
+  const load = async (options?: { regenerate?: boolean }): Promise<LoadedAudio> => options?.regenerate
+    ? new Promise(resolve => { finishTake = resolve; })
+    : { blob: new Blob(["take 1"]) };
+  const mount = () => {
+    const { env, end } = environment();
+    const urls: Blob[] = [];
+    const container = document.createElement("div");
+    const dispose = mountQuestion(container, mountProps(), { ui, load: (_t: string, _l: string, o?: { regenerate?: boolean }) => load(o), store,
+      environment: { ...env, createURL: (blob: Blob) => { urls.push(blob); return "blob:x"; } } } as never);
+    return { container, dispose, end, urls };
+  };
+  const first = mount();
+  await flush();
+  click(parts(first.container).play);
+  await flush();
+  first.end();
+  assert.equal(store.get("q1").completed, true);
+  click(first.container.querySelector("[data-testid=listening-regenerate]"));
+  first.dispose(); // the learner leaves the chat while the new take is being made
+  finishTake({ blob: new Blob(["take 2"]) });
+  await flush();
+  const second = mount();
+  await flush();
+  click(parts(second.container).play);
+  await flush();
+  assert.equal(await second.urls.at(-1)!.text(), "take 2", "the reopened card plays the new take");
+  assert.equal(store.get("q1").completed, false, "so Submit waits for one full playback of it");
+  second.dispose();
+});
+
+test(`at most ${KEPT_CLIPS} open cards keep their clip: the least recently used goes, and is asked for again when it is needed`, async () => {
+  const store = createPlaybackStore();
+  const asked: string[] = [];
+  const open = (id: string) => cardLoader(store, id, async () => { asked.push(id); return clip(); })();
+  for (let index = 1; index <= KEPT_CLIPS; index++) await open(`q${index}`);
+  await open("q1"); // shown again: now the most recently used
+  await open("new");
+  assert.deepEqual(asked, [...Array.from({ length: KEPT_CLIPS }, (_, index) => `q${index + 1}`), "new"]);
+  await open("q1");
+  assert.equal(asked.length, KEPT_CLIPS + 1, "q1 is still kept");
+  await open("q2");
+  assert.equal(asked.at(-1), "q2", "q2 was the least recently used, so it is asked for again");
+});
+
+test("an answered question's clip is let go, and a new take that arrives after the answer isn't kept", async () => {
+  const store = createPlaybackStore();
+  let loads = 0;
+  let finishTake!: (clip: LoadedAudio) => void;
+  const load = cardLoader(store, "q1", async options => options?.regenerate ? new Promise(resolve => { finishTake = resolve; }) : (loads++, clip()));
+  await load();
+  const take = load({ regenerate: true });
+  const { env } = environment();
+  mountAnswered(document.createElement("div"), { ...mountProps(), answer: { status: "answered", choice: "Where is the station?", playbackRates: [1] }, footerContainer: document.createElement("div"), mountConfidence: () => () => {} } as never,
+    { ui, load: async () => clip(), store, environment: env });
+  finishTake(clip());
+  await take;
+  await load();
+  assert.equal(loads, 2, "nothing is kept for the answered question");
+});
+
+test("the time reads whole seconds as m:ss, never below zero, and past an hour in minutes", () => {
+  assert.equal(clock(-3), "0:00");
+  assert.equal(clock(0), "0:00");
+  assert.equal(clock(59.4), "0:59");
+  assert.equal(clock(3600), "60:00");
+});
+
+test("a new take replaces only a kept clip: a card whose clip was let go asks again", async () => {
+  const store = createPlaybackStore();
+  const asked: string[] = [];
+  const open = (id: string) => cardLoader(store, id, async () => { asked.push(id); return clip(); })();
+  store.keepClip("never-open", await clip());
+  await open("never-open");
+  assert.deepEqual(asked, ["never-open"], "nothing was kept for it before");
+  const take = await clip();
+  store.keepClip("never-open", take);
+  assert.equal(await open("never-open"), take, "the kept clip is now the new take");
+  assert.deepEqual(asked, ["never-open"]);
+});

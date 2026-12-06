@@ -89,7 +89,7 @@ const SUBSCRIPTION_FILES = ["chatgpt-credentials.json", "github-copilot-credenti
 // Match the actual writers in store/auth.ts and electron/{chatgpt,subscription-store}.cjs.
 const CREDENTIAL_TEMP = /^(?:\.auth\.json\.tmp-\d+|(?:chatgpt|github-copilot|xai)-credentials\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
 const ATOMIC_TEMP_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-// Plugin secrets, matching the writer in plugins/listening/src/settings-store.ts:
+// Plugin secrets, matching the writer in plugins/language-learning/src/speech/settings-store.ts:
 // credentials.json and its ".credentials.json-<uuid>.tmp" in a plugin data folder.
 const PLUGIN_CREDENTIAL = /^(?:credentials\.json|\.credentials\.json-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
 

@@ -630,7 +630,7 @@ test("confidence: the app draws its own slider where the plugin mounts it, start
 });
 
 test("confidence: an editor that sets an unchanged disabled state on every host update keeps its slider and submits", async () => {
-	// An unchanged state must store nothing:
+	// The Language Learning listening editor calls setDisabled from update(). An unchanged state must store nothing:
 	// otherwise React renders again, the host calls update() again, and React stops with "Maximum update depth exceeded".
 	const f = await fixture();
 	let updates = 0;

@@ -28,7 +28,7 @@ Copying only `SKILL.md` breaks access to its supporting materials.
 
 The extracted examples are authoring material, not already-installed plugins.
 Hello and the focused recipes include built packages you can copy into the writable
-plugins directory. The official projects are source references; four have reserved Core
+plugins directory. The official projects are source references; five have reserved Core
 IDs and cannot be installed as unchanged Community copies. Follow the example guide;
 do not install the entire skill folder as a LearnHarness plugin.
 

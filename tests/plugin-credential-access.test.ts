@@ -22,7 +22,7 @@ after(() => {
 });
 
 const TEMP = ".credentials.json-0b5c1e8a-3f2d-4c6b-9a1e-7d4f2b8c6e10.tmp";
-const core = path.join(DATA, "core-plugin-data", "listening");
+const core = path.join(DATA, "core-plugin-data", "language-learning");
 const community = path.join(DATA, "plugins", "some-plugin", "data");
 
 describe("plugin credential files", () => {
