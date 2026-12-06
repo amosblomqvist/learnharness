@@ -1,9 +1,11 @@
 import { closeAllLiveAcpSessions } from "../agent/antigravity/acp-agent.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
+import { stopAllAgy } from "../agent/antigravity/process-tree.ts";
 import { createAntigravitySignIn, type SignInStatus } from "../agent/antigravity/sign-in.ts";
 import { discoverAntigravityModels } from "../agent/antigravity/session-models.ts";
 import { externalCliEnv } from "../core/auth-env.ts";
 import { initAuthEnv } from "./keys.ts";
+import { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 import { antigravityEnabled } from "./antigravity-config.ts";
 
@@ -29,7 +31,8 @@ export function antigravitySignIn(): AntigravitySignInService {
 	const global = globalThis as typeof globalThis & { [SIGN_IN_KEY]?: AntigravitySignInService };
 	return global[SIGN_IN_KEY] ??= createAntigravitySignIn({
 		baseEnv: () => { initAuthEnv(); return externalCliEnv(); },
-		closeLiveSessions: closeAllLiveAcpSessions,
+		// Warm chat sessions close cleanly first; any other agy on the profile is then ended.
+		closeLiveSessions: async () => { await closeAllLiveAcpSessions(); await stopAllAgy(); },
 		discoverModels: () => { initAuthEnv(); return discoverAntigravityModels({ baseEnv: externalCliEnv() }); },
 	});
 }
@@ -92,27 +95,6 @@ export async function antigravityInstallationResponse(
 	return Response.json({ ...(await inspect()), signIn: signIn.status() }, { headers: HEADERS });
 }
 
-class RequestTooLarge extends Error {}
-
-/** Bounds both the advertised and the streamed size before parsing. */
-async function readSmallJson(request: Request): Promise<unknown> {
-	if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) throw new RequestTooLarge();
-	const reader = request.body?.getReader();
-	if (!reader) return undefined;
-	const chunks: Uint8Array[] = [];
-	let size = 0;
-	try {
-		for (;;) {
-			const next = await reader.read();
-			if (next.done) break;
-			size += next.value.byteLength;
-			if (size > MAX_BODY_BYTES) { await reader.cancel(); throw new RequestTooLarge(); }
-			chunks.push(next.value);
-		}
-	} finally { reader.releaseLock(); }
-	return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
-
 /** POST {op: "start" | "submit" | "cancel" | "sign-out", code?}: drive the in-app sign-in. */
 export async function antigravitySignInResponse(
 	request: Request,
@@ -125,11 +107,11 @@ export async function antigravitySignInResponse(
 	if (request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") return error("Expected JSON.", 415);
 	let body: { op?: unknown; code?: unknown };
 	try {
-		const parsed = await readSmallJson(request);
+		const parsed = await readBoundedJson(request, MAX_BODY_BYTES);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return error("Invalid JSON body", 400);
 		body = parsed as typeof body;
 	} catch (caught) {
-		return caught instanceof RequestTooLarge ? error("Request too large.", 413) : error("Invalid JSON body", 400);
+		return caught instanceof CustomBodyLimitError ? error("Request too large.", 413) : error("Invalid JSON body", 400);
 	}
 	try {
 		switch (body.op) {

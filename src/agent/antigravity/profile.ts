@@ -17,6 +17,7 @@ import * as path from "node:path";
 import { AUTH_FILE } from "../../../config.ts";
 import { getAntigravityBinary } from "./binary.ts";
 import { ANTIGRAVITY_BROWSER_MARKER, AntigravityError } from "./constants.ts";
+import { trackAgy } from "./process-tree.ts";
 
 /** agy writes its data beneath --gemini-dir under this name (also for absolute values). */
 export const ANTIGRAVITY_APP_DATA_DIR = "antigravity-acp";
@@ -78,7 +79,7 @@ export function spawnSignedInAgy(args: string[], options: { cwd: string; env: No
 	const binary = getAntigravityBinary();
 	if (!binary) return null;
 	if (!antigravitySignedIn()) throw new Error(AntigravityError.NotSignedIn);
-	return spawn(binary, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+	return trackAgy(spawn(binary, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }));
 }
 
 /** Create the profile with personal Google sign-in selected (owner-only on POSIX). */
