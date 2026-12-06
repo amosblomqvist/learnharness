@@ -20,7 +20,7 @@ import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { AcpClient, type AcpPromptResult, type AcpSessionUpdate } from "./acp-client.ts";
-import { AntigravityError } from "./constants.ts";
+import { ACP_SETUP_TIMEOUT_MS, AntigravityError } from "./constants.ts";
 import { antigravityLaunch, spawnSignedInAgy } from "./profile.ts";
 import { toAcpModelId } from "./provider.ts";
 import { ensureNonEmptyAcpPrompt, toAcpPromptBlocks } from "./transcript.ts";
@@ -200,7 +200,7 @@ export function createAntigravityStream(runAgy: RunAntigravity = defaultRunAntig
 					protocolVersion: 1,
 					clientCapabilities: {},
 					clientInfo: { name: packageMetadata.name, version: packageMetadata.version },
-				});
+				}, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
 
 				const sessionParams: Record<string, unknown> = { cwd: tempDir, mcpServers: [] };
 				if (systemPrompt) {
@@ -210,7 +210,7 @@ export function createAntigravityStream(runAgy: RunAntigravity = defaultRunAntig
 				const created = await acpClient.request<{
 					sessionId: string;
 					models?: { currentModelId?: string };
-				}>("session/new", sessionParams);
+				}>("session/new", sessionParams, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
 				acpSessionId = created.sessionId;
 
 				if (created.models?.currentModelId !== acpModelId) {

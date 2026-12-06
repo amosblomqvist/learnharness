@@ -13,4 +13,8 @@ export const AntigravityError = {
 	UpdateRequired: "agy CLI version is below the minimum required for ACP support",
 	NotSignedIn: "Antigravity is not signed in. Open Settings → Providers → Antigravity and sign in with Google.",
 	StartFailed: "agy acp failed to start",
+	NoResponse: "Antigravity did not respond. Try again.",
 } as const;
+
+/** How long agy may take to answer a setup request (initialize, session/new, model choice). */
+export const ACP_SETUP_TIMEOUT_MS = 60_000;

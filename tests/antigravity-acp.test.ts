@@ -163,6 +163,18 @@ test("AcpClient approves once, rejects other permission requests, and refuses cl
 	assert.deepEqual(replies[3]?.result?.outcome, { outcome: "selected", optionId: "deny" });
 });
 
+test("AcpClient gives up on a request agy never answers, and stops agy", async () => {
+	const stdin = new PassThrough();
+	let killed = false;
+	const child = Object.assign(new EventEmitter(), {
+		stdin, stdout: new PassThrough(), stderr: new PassThrough(), kill: () => { killed = true; return true; }, exitCode: null,
+	}) as unknown as ChildProcessWithoutNullStreams;
+	const client = new AcpClient(child, () => false);
+	await assert.rejects(client.request("initialize", { protocolVersion: 1 }, { timeoutMs: 30 }), { message: AntigravityError.NoResponse });
+	assert.equal(client.isClosed, true);
+	assert.equal(killed, true);
+});
+
 test("AcpClient turns agy's sign-in prompts into the not-signed-in error", async () => {
 	const fakeChild = () => {
 		const stdout = new PassThrough();

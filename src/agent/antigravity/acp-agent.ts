@@ -11,7 +11,7 @@ import { externalCliEnv } from "../../core/auth-env.ts";
 import { toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpSessionUpdate } from "./acp-client.ts";
-import { AntigravityError } from "./constants.ts";
+import { ACP_SETUP_TIMEOUT_MS, AntigravityError } from "./constants.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { antigravityLaunch, spawnSignedInAgy } from "./profile.ts";
 import { toAcpModelId } from "./provider.ts";
@@ -398,7 +398,7 @@ export function createAcpFrontendAgent(
 									// No file system or terminal is offered to agy.
 									clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
 									clientInfo: { name: packageMetadata.name, version: packageMetadata.version },
-								});
+								}, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
 
 								const sessionParams: Record<string, unknown> = {
 									cwd: tempDir,
@@ -415,7 +415,7 @@ export function createAcpFrontendAgent(
 								const created = await client.request<{
 									sessionId: string;
 									models?: { currentModelId?: string };
-								}>("session/new", sessionParams);
+								}>("session/new", sessionParams, { timeoutMs: ACP_SETUP_TIMEOUT_MS });
 
 								// Skip redundant session/set_model if session/new already started on acpModelId.
 								if (created.models?.currentModelId !== acpModelId) {

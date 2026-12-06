@@ -98,20 +98,26 @@ export class AcpClient {
 		return () => this.closeListeners.delete(listener);
 	}
 
-	request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
+	/** `timeoutMs`: give up, and stop agy, when no answer arrives in time (its state is then unknown). */
+	request<T = unknown>(method: string, params?: Record<string, unknown>, options: { timeoutMs?: number } = {}): Promise<T> {
 		if (this.closed) {
 			return Promise.reject(new Error("agy acp connection is closed"));
 		}
 		const id = this.nextId++;
 		return new Promise<T>((resolve, reject) => {
+			const timer = options.timeoutMs === undefined
+				? undefined
+				: setTimeout(() => this.failClosed(new Error(AntigravityError.NoResponse)), options.timeoutMs);
+			timer?.unref?.();
 			this.pending.set(id, {
-				resolve: (value) => resolve(value as T),
-				reject,
+				resolve: (value) => { clearTimeout(timer); resolve(value as T); },
+				reject: (error) => { clearTimeout(timer); reject(error); },
 			});
 			const payload = JSON.stringify({ jsonrpc: "2.0", id, method, ...(params !== undefined ? { params } : {}) });
 			this.child.stdin.write(`${payload}\n`, (error) => {
 				if (error) {
 					this.pending.delete(id);
+					clearTimeout(timer);
 					reject(error);
 				}
 			});
