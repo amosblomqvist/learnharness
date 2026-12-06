@@ -230,6 +230,11 @@ const usageInto = (id: string, phase: keyof VideoRecord["usage"], role: string =
 	}));
 };
 
+const rejectedInto = (id: string) => (problem: string) => {
+	const timing: VideoTiming = { at: new Date().toISOString(), ms: 0, what: "script_rejected", error: problem.slice(-1000) };
+	update(id, (r) => ({ ...r, timings: [...(r.timings ?? []), timing] }));
+};
+
 async function timed<T>(id: string, what: string, part: string | undefined, run: () => Promise<T>): Promise<T> {
 	const started = Date.now();
 	let error: string | undefined;
@@ -325,7 +330,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				const write = async (fb: string | undefined, previous: VideoScript | undefined, patch = false) => keepEdits(await writeScript({
 					settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
 					...(fb ? { feedback: fb } : {}), ...(previous ? { previous } : {}), earlier, patch,
-					runPython: runPython(projectPaths(id, "video")), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
+					runPython: runPython(projectPaths(id, "video")), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"), onRejected: rejectedInto(id),
 				}), previous);
 				let next = await write(feedback, record.script);
 				// A rewrite can come out worse, so the clearest version read so far is the one that goes on.
