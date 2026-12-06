@@ -29,12 +29,18 @@ Making a video runs these steps, each shown with its time: script, narration, an
 rendering, joining audio and video, and captions. You can stop and try again from the progress screen. Most of the
 time goes to the model writing the script and the animation code.
 
-**Write scenes in parallel** (Settings → Models → Videos; new, off by default) makes the animation code step of a full
-video faster. Normally one model call writes every scene in turn. With it on, one call first writes the code every scene
-shares (colours, and helpers for anything that appears in more than one scene) and a plan for how the scenes fit
-together; then each scene is written by its own call, up to 6 at once, and checked on its own; then the scenes are
-joined into one file, which gets the usual layout check, screenshot reviews and fixes. A scene that fails or takes more
-than 20 minutes is tried once more on its own, and Stop stops every call. Shorts are always written in one call.
+**Write scenes in parallel** (Settings → Models → Videos; on by default) makes the animation code step of a full
+video faster. One call writes the code every scene shares (colours, and helpers for anything that appears in more than
+one scene) and a plan for how the scenes fit together, while the narration is still being made. Then each scene is
+written by its own call, up to 6 at once, and gets its own layout check, render check and screenshot reviews. Then the
+scenes are joined into one file, which needs a clean layout check and a render of every scene. A scene that fails or
+takes more than 20 minutes is tried once more on its own, and Stop stops every call. With it off, one call writes every
+scene in turn and the whole file gets the screenshot reviews. Shorts are always written in one call.
+
+Before any scene code is submitted, a layout check with no issues also renders the scenes at low resolution, so a scene
+that would fail at the render step goes back to its coder at once. Every model call is retried once if it streams
+nothing for 3 minutes. Each video's record keeps how long every model call and slow tool run took, with its tokens
+(`timings` in `video.json`).
 
 When it's ready, the video page plays it with chapters, a transcript that follows along, and downloads (MP4 with
 burned-in captions, the `.srt`, and for full videos a copy without captions). From a full video you can make a short,

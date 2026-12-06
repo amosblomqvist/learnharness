@@ -234,11 +234,13 @@ export function refreshSceneHeader(paths: ProjectPaths, kind: VideoSettings["kin
 }
 
 // `own`: render in a separate Manim folder, because its shared LaTeX cache isn't safe for two at once.
-export async function renderScene(name: string, paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { quality?: "-ql" | "-qh"; own?: boolean } = {}): Promise<string> {
+/** `file` and `mediaDir` (both inside the intermediate folder) render another scene file, in its own Manim folder, for a check. */
+export async function renderScene(name: string, paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { quality?: "-ql" | "-qh"; own?: boolean; file?: string; mediaDir?: string } = {}): Promise<string> {
 	refreshSceneHeader(paths, settings.kind);
 	const ownDir = `media/scenes/${name}`;
+	const mediaDir = o.own ? ownDir : o.mediaDir;
 	// Shorts set their resolution and fps in the scene file (vertical()).
-	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", ...(o.own ? ["--media_dir", ownDir] : []), `src/${path.basename(paths.sceneFile)}`, name];
+	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", ...(mediaDir ? ["--media_dir", mediaDir] : []), o.file ? path.relative(paths.intermediate, o.file) : `src/${path.basename(paths.sceneFile)}`, name];
 	const r = await runSandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 2 * 60 * 60_000, signal: o.signal, onChild: o.onChild, ...ownSandbox() });
 	check(r, `Rendering ${name}`);
 	const out = renderedPath(name, paths, settings);

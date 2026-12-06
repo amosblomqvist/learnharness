@@ -32,6 +32,8 @@ export const LENGTH_PRESETS = [5, 8, 12, 15, 20, 25, 30] as const;
 /** A short stays under a minute: about 125 words, at most 135. */
 export const SHORT_WORD_TARGET = 125;
 export const SHORT_MAX_WORDS = 135;
+/** Words in one segment of a full video. */
+export const FULL_SEGMENT_WORDS = [60, 100] as const;
 export const LAYOUT_ROUNDS = 6;
 
 /** Manim uses one core and ffmpeg another, so about one scene per two cores, ~2 GB each, at most five. */
@@ -168,6 +170,8 @@ export interface VideoTiming {
 	/** A scene's name, or "shared" or "joined" in parallel coding. */
 	part?: string;
 	tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	/** A tool run that threw: the end of its error. */
+	error?: string;
 }
 
 export interface VideoRecord {
@@ -441,7 +445,7 @@ export function validateScript(script: VideoScript, s: VideoSettings, knownClaim
 			if (sg.edited) continue;
 			if (hasPause && short) add(`${sg.key}: a short has no {${PAUSE_CUE}} and no prediction question; its steps lead straight into the answer. Remove the question, {${PAUSE_CUE}} and its beat.`);
 			const n = segmentWords(sg.text);
-			const [lo, hi] = short ? [20, 50] : [60, 100];
+			const [lo, hi] = short ? [20, 50] : FULL_SEGMENT_WORDS;
 			if (n < lo || n > hi) add(`${sg.key} has ${n} words; ${short ? "short" : "full-video"} segments are ${lo}–${hi}.`);
 			if (hasPause && !short) {
 				const at = sg.text.indexOf(`{${PAUSE_CUE}}`);
