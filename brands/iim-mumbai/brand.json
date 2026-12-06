@@ -1,0 +1,39 @@
+{
+	"id": "iim-mumbai",
+	"college": "Indian Institute of Management Mumbai",
+	"domain": null,
+	"greeting": "Welcome to Study, IIM Mumbai",
+	"tagline": "Learn at your own pace. Your tutor remembers what you know.",
+	"fonts": { "heading": "DM Serif Display", "body": "Atkinson Hyperlegible", "mono": "IBM Plex Mono" },
+	"radius": 12,
+	"palettes": {
+		"light": {
+			"background": "#fbf8f1",
+			"surface": "#ffffff",
+			"border": "#e3ddcf",
+			"text": "#151b31",
+			"textMuted": "#4b5068",
+			"accent": "#d6343c",
+			"bold": "#151b31",
+			"italic": "#4b5068",
+			"code": "#d6343c",
+			"error": "#a3202a",
+			"success": "#0b7a50",
+			"warning": "#9a6400"
+		},
+		"dark": {
+			"background": "#10121c",
+			"surface": "#1b1e2e",
+			"border": "#2c3046",
+			"text": "#f3efe4",
+			"textMuted": "#b9bccc",
+			"accent": "#ff7a7a",
+			"bold": "#f3efe4",
+			"italic": "#b9bccc",
+			"code": "#ff7a7a",
+			"error": "#ff9a9a",
+			"success": "#5fd4a4",
+			"warning": "#f5d886"
+		}
+	}
+}

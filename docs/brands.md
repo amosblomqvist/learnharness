@@ -5,12 +5,13 @@ pack**, a folder under `brands/`, that controls the whole look of its build. The
 pack is chosen when the app is built, and students cannot change it. Only the
 reading font size stays adjustable in **Settings → Appearance**.
 
-Two packs ship:
+Three packs ship:
 
 | Pack | Purpose |
 |---|---|
 | `study` | The base design, used when no pack is named. Warm academic: cream and ink in light mode, warm charcoal in dark mode; Fraunces, Source Sans 3 and JetBrains Mono. |
 | `northfield` | A fictional demo college ("Northfield Institute of Technology") showing a full customization. It uses no real college marks. |
+| `iim-mumbai` | IIM Mumbai. A calm take on the Pulse student site's design language: warm cream and navy ink with a coral accent; DM Serif Display, Atkinson Hyperlegible and IBM Plex Mono. Original monogram logo, no official marks. See `brands/iim-mumbai/DESIGN.md`. |
 
 ## Choosing a pack
 

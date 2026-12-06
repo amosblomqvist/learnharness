@@ -45,8 +45,8 @@ function activeBrand(id: string): ActiveBrand {
 }
 
 describe("parseBrand", () => {
-	it("accepts both shipped packs", () => {
-		for (const id of ["study", "northfield"]) {
+	it("accepts every shipped pack", () => {
+		for (const id of ["study", "northfield", "iim-mumbai"]) {
 			const parsed = parseBrand(readPack(id));
 			assert.ok(parsed.ok, parsed.ok ? "" : parsed.error);
 			assert.equal(parsed.brand.id, id);
@@ -182,7 +182,7 @@ describe("brand generation", () => {
 
 describe("brand tools", () => {
 	it("validates every shipped pack", () => {
-		assert.deepEqual(listPacks(), ["northfield", "study"]);
+		assert.deepEqual(listPacks(), ["iim-mumbai", "northfield", "study"]);
 		for (const id of listPacks()) assert.deepEqual(validatePack(id), [], id);
 	});
 
