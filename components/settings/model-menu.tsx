@@ -23,7 +23,28 @@ import { useEffect, useRef, useState } from "react";
 import type { ModelCatalogEntry } from "@/src/core";
 import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
+import { CATALOG_REFRESH_MESSAGES, refreshRemoteModelCatalog } from "@/components/model-catalog";
 import { SearchMenuList } from "./search-menu-list";
+
+/** No-match escape hatch (#1041): a model newer than the bundled catalog
+ *  is one explicit pi.dev check away. Same POST as the Agent settings row;
+ *  the shared catalog republishes, so the open search re-filters in place. */
+function CatalogRefreshAction() {
+	const [state, setState] = useState<keyof typeof CATALOG_REFRESH_MESSAGES>();
+	const pending = state === "pending";
+	async function refresh() {
+		setState("pending");
+		try { setState(await refreshRemoteModelCatalog()); }
+		catch { setState("failed"); }
+	}
+	return <div className="mt-2 flex flex-col items-center gap-1">
+		<button type="button" data-testid="model-catalog-refresh" aria-busy={pending} disabled={pending} onClick={() => void refresh()}
+			className="rounded-md border px-2 py-1 text-xs text-card-foreground transition-colors hover:bg-muted disabled:opacity-60">
+			Check Pi for new models
+		</button>
+		{state && <span role="status" className={`text-xs ${state === "failed" ? "text-destructive" : ""}`}>{CATALOG_REFRESH_MESSAGES[state]}</span>}
+	</div>;
+}
 
 function priceLabel(cost: ModelCatalogEntry["cost"]): string {
 	if (!cost) return "Unpriced";
@@ -82,6 +103,7 @@ export function ModelMenuList({
 				placeholder="Search models…"
 				loading="Loading models…"
 				empty="No models match."
+				emptyAction={<CatalogRefreshAction />}
 				renderItem={(m) => <>
 					<span className="flex items-center justify-between gap-2">
 						<span className="truncate text-card-foreground">{m.name}</span>
