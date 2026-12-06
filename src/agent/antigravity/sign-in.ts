@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 
+import type { AntigravitySignInPhase, AntigravitySignInState } from "../../core/contracts/antigravity.ts";
 import { ACP_AUTH_LINK_PREFIX } from "./acp-client.ts";
 import { getAntigravityBinary } from "./binary.ts";
 import { killProcessTree } from "./process-tree.ts";
@@ -25,15 +26,8 @@ const CODE_REDIRECT_URI = "https://antigravity.google/oauth-callback";
 const MAX_URL_LENGTH = 16_384;
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 
-export type SignInPhase = "idle" | "starting" | "waiting-for-code" | "finishing";
-export interface SignInStatus {
-	phase: SignInPhase;
-	/** The Google sign-in link to open, while waiting for the code. */
-	url?: string;
-	/** The last attempt's failure, in words the learner can act on. */
-	error?: string;
-	signedIn: boolean;
-}
+export type SignInPhase = AntigravitySignInPhase;
+export type SignInStatus = AntigravitySignInState;
 
 type PendingLink = { url: string; state: string };
 

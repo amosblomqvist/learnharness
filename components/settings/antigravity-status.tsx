@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus, type UserSettings } from "@/src/core";
+import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravitySignInState, type AntigravityStatus, type UserSettings } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { Button } from "@/components/ui/button";
 import { Toggle } from "./controls";
@@ -14,16 +14,41 @@ export function antigravityStatusLabel(status: AntigravityStatus | null): string
 	}
 }
 
-export function AntigravityInstallationStatus() {
+const PHASES = new Set(["idle", "starting", "waiting-for-code", "finishing"]);
+const HEADERS = { "x-learnharness-antigravity": "1" };
+
+/** Accept only the shape the server sends; a Google link must be a Google link. */
+function readSignIn(value: unknown): AntigravitySignInState | null {
+	const v = value as Partial<AntigravitySignInState> | null;
+	if (!v || typeof v !== "object" || !PHASES.has(v.phase as string) || typeof v.signedIn !== "boolean") return null;
+	if (v.url !== undefined && (typeof v.url !== "string" || !v.url.startsWith("https://accounts.google.com/"))) return null;
+	if (v.error !== undefined && typeof v.error !== "string") return null;
+	return { phase: v.phase!, signedIn: v.signedIn, ...(v.url ? { url: v.url } : {}), ...(v.error ? { error: v.error } : {}) };
+}
+
+function readStatus(value: unknown): AntigravityStatus | null {
+	const v = value as AntigravityStatus | null;
+	if (!v || !["not-found", "meets-minimum", "update-required", "version-unchecked"].includes(v.state)
+		|| v.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION
+		|| (v.version !== null && (typeof v.version !== "string" || !/^\d+\.\d+\.\d+$/.test(v.version)))) return null;
+	return { state: v.state, version: v.version, minimumVersion: v.minimumVersion };
+}
+
+export function AntigravityInstallationStatus({ pollMs = 1500 }: { pollMs?: number } = {}) {
 	const [enabled, setEnabled] = useState(false);
+	const [background, setBackground] = useState(true);
 	const [loaded, setLoaded] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [status, setStatus] = useState<AntigravityStatus | null>(null);
+	const [signIn, setSignIn] = useState<AntigravitySignInState | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [acting, setActing] = useState(false);
+	const codeRef = useRef<HTMLInputElement>(null);
 	const request = useRef<AbortController | null>(null);
 	const settingsRead = useRef<AbortController | null>(null);
 	const settingsWrite = useRef<AbortController | null>(null);
+	const wasSignedIn = useRef<boolean | null>(null);
 
 	const read = useCallback(async () => {
 		settingsRead.current?.abort();
@@ -36,6 +61,7 @@ export function AntigravityInstallationStatus() {
 			const body = await response.json() as { settings: UserSettings | null };
 			if (!controller.signal.aborted) {
 				setEnabled(body.settings?.antigravity?.enabled === true);
+				setBackground(body.settings?.antigravity?.allowBackgroundUse !== false);
 				setLoaded(true);
 				setError(null);
 			}
@@ -49,7 +75,8 @@ export function AntigravityInstallationStatus() {
 	}, [read]);
 	useSettingsSaved((section) => { if (section === "antigravity") void read(); });
 
-	const save = async (next: boolean) => {
+	// The section is replaced whole on save, so both fields always travel together.
+	const save = async (next: { enabled: boolean; allowBackgroundUse: boolean }) => {
 		const controller = new AbortController();
 		settingsWrite.current = controller;
 		settingsRead.current?.abort();
@@ -59,7 +86,7 @@ export function AntigravityInstallationStatus() {
 			const response = await fetch("/api/settings/antigravity", {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ enabled: next }),
+				body: JSON.stringify(next),
 				signal: controller.signal,
 			});
 			if (!response.ok) throw new Error("settings write failed");
@@ -67,6 +94,7 @@ export function AntigravityInstallationStatus() {
 			if (typeof body.settings?.antigravity?.enabled !== "boolean") throw new Error("invalid settings response");
 			if (!controller.signal.aborted) {
 				setEnabled(body.settings.antigravity.enabled);
+				setBackground(body.settings.antigravity.allowBackgroundUse !== false);
 				notifySettingsSaved("antigravity");
 			}
 		} catch {
@@ -76,42 +104,81 @@ export function AntigravityInstallationStatus() {
 		}
 	};
 
-	const refresh = useCallback(async () => {
+	/** The model menus change when the learner signs in or out: tell the other settings views. */
+	const adopt = useCallback((next: AntigravitySignInState | null) => {
+		setSignIn(next);
+		if (next && next.phase === "idle") {
+			if (wasSignedIn.current !== null && wasSignedIn.current !== next.signedIn) notifySettingsSaved("antigravity");
+			wasSignedIn.current = next.signedIn;
+		}
+	}, []);
+
+	const refresh = useCallback(async (quiet = false) => {
 		if (!enabled) return;
 		request.current?.abort();
 		const controller = new AbortController();
 		request.current = controller;
-		setBusy(true);
+		if (!quiet) setBusy(true);
 		try {
-			const response = await fetch("/api/antigravity", {
-				cache: "no-store",
-				signal: controller.signal,
-				headers: { "x-learnharness-antigravity": "1" },
-			});
+			const response = await fetch("/api/antigravity", { cache: "no-store", signal: controller.signal, headers: HEADERS });
 			if (!response.ok) throw new Error("status unavailable");
-			const value = await response.json() as AntigravityStatus;
-			if (!["not-found", "meets-minimum", "update-required", "version-unchecked"].includes(value.state)
-				|| value.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION
-				|| (value.version !== null && (typeof value.version !== "string" || !/^\d+\.\d+\.\d+$/.test(value.version)))) {
-				throw new Error("invalid status");
+			const value = await response.json() as unknown;
+			const installation = readStatus(value);
+			if (!installation) throw new Error("invalid status");
+			if (!controller.signal.aborted) {
+				setStatus(installation);
+				adopt(readSignIn((value as { signIn?: unknown }).signIn));
 			}
-			if (!controller.signal.aborted) setStatus(value);
 		} catch {
-			if (!controller.signal.aborted) setStatus(null);
+			if (!controller.signal.aborted && !quiet) { setStatus(null); setSignIn(null); }
 		} finally {
-			if (!controller.signal.aborted) setBusy(false);
+			if (!controller.signal.aborted && !quiet) setBusy(false);
 		}
-	}, [enabled]);
+	}, [enabled, adopt]);
 	useEffect(() => {
 		if (enabled) void refresh();
-		else { request.current?.abort(); setStatus(null); setBusy(false); }
+		else { request.current?.abort(); setStatus(null); setSignIn(null); setBusy(false); }
 		return () => request.current?.abort();
 	}, [enabled, refresh]);
+
+	// Follow agy while a sign-in is under way; it can take a minute to start on Windows.
+	const inFlight = signIn !== null && signIn.phase !== "idle";
+	useEffect(() => {
+		if (!inFlight) return;
+		const timer = setInterval(() => void refresh(true), pollMs);
+		return () => clearInterval(timer);
+	}, [inFlight, refresh, pollMs]);
+
+	const send = async (body: { op: "start" | "cancel" | "sign-out" } | { op: "submit"; code: string }) => {
+		setActing(true);
+		try {
+			const response = await fetch("/api/antigravity", {
+				method: "POST",
+				cache: "no-store",
+				headers: { ...HEADERS, "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			if (!response.ok) throw new Error("sign-in action failed");
+			const next = readSignIn(await response.json());
+			if (!next) throw new Error("invalid sign-in response");
+			adopt(next);
+		} catch {
+			setSignIn((current) => ({ ...(current ?? { phase: "idle", signedIn: false }), error: "Could not reach Antigravity sign-in. Try again." }));
+		} finally {
+			setActing(false);
+		}
+	};
+	const submitCode = () => {
+		const code = codeRef.current?.value.trim() ?? "";
+		if (code) void send({ op: "submit", code });
+	};
+
+	const installed = status?.state === "meets-minimum" || status?.state === "version-unchecked";
 
 	return <div className="space-y-2 pt-3 border-t border-border/50" data-testid="antigravity-installation">
 		<div className="flex items-center gap-3">
 			<span className="font-prose text-(length:--lh-prose-size) text-foreground">Antigravity (ACP)</span>
-			<Toggle label="Antigravity (ACP)" checked={enabled} disabled={!loaded || saving} onChange={(next) => void save(next)} />
+			<Toggle label="Antigravity (ACP)" checked={enabled} disabled={!loaded || saving} onChange={(next) => void save({ enabled: next, allowBackgroundUse: background })} />
 		</div>
 		{error && <p role="alert" className="text-xs text-error">{error}</p>}
 		{enabled && <>
@@ -119,8 +186,35 @@ export function AntigravityInstallationStatus() {
 				<span role="status" className="text-xs text-muted-foreground">{busy ? "Checking…" : antigravityStatusLabel(status)}</span>
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh()} data-testid="antigravity-check-again">Check again</Button>
 			</div>
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and sign in to Antigravity CLI (`agy`) in your terminal, then select an Antigravity model here.</strong> LearnHarness launches `agy acp` on demand—no background server required.</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Checks installation/version only—not authentication, model access, or quota. Antigravity controls billing. Requires v{ANTIGRAVITY_MINIMUM_VERSION}+. <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
+			{signIn && <div className="space-y-2" data-testid="antigravity-sign-in-panel">
+				{signIn.phase === "idle" && signIn.signedIn && <div className="flex flex-wrap items-center gap-3">
+					<span className="text-xs text-foreground" data-testid="antigravity-signed-in">Signed in with Google on LearnHarness&apos;s own Antigravity profile.</span>
+					<Button type="button" size="xs" variant="ghost" disabled={acting} onClick={() => void send({ op: "sign-out" })} data-testid="antigravity-sign-out">Sign out</Button>
+				</div>}
+				{signIn.phase === "idle" && !signIn.signedIn && <Button type="button" size="xs" variant="outline" disabled={acting || !installed} onClick={() => void send({ op: "start" })} data-testid="antigravity-sign-in">Sign in with Google</Button>}
+				{signIn.phase === "starting" && <p role="status" className="text-xs text-muted-foreground">Starting Antigravity… This can take up to a minute on Windows.</p>}
+				{signIn.phase === "waiting-for-code" && signIn.url && <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); submitCode(); }}>
+					<p className="text-xs leading-relaxed text-muted-foreground">
+						1. <a href={signIn.url} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground" data-testid="antigravity-sign-in-link">Open Google sign-in ↗</a> and sign in.
+						{" "}2. Copy the code Google&apos;s Antigravity page shows and paste it here.
+					</p>
+					<div className="flex items-center gap-2">
+						<input ref={codeRef} aria-label="Antigravity sign-in code" data-testid="antigravity-sign-in-code" autoComplete="off" spellCheck={false}
+							className="min-w-0 flex-1 rounded-sm border border-border bg-background px-2 py-1 font-ui text-xs" />
+						<Button type="button" size="xs" variant="outline" disabled={acting} onClick={submitCode} data-testid="antigravity-sign-in-submit">Finish sign-in</Button>
+					</div>
+				</form>}
+				{signIn.phase === "finishing" && <p role="status" className="text-xs text-muted-foreground">Finishing sign-in…</p>}
+				{inFlight && <Button type="button" size="xs" variant="ghost" disabled={acting} onClick={() => void send({ op: "cancel" })} data-testid="antigravity-sign-in-cancel">Cancel</Button>}
+				{signIn.error && <p role="alert" className="text-xs text-error">{signIn.error}</p>}
+			</div>}
+			<div className="flex items-center gap-3">
+				<span className="text-xs text-foreground">Allow background use</span>
+				<Toggle label="Allow background use" checked={background} disabled={!loaded || saving} onChange={(next) => void save({ enabled, allowBackgroundUse: next })} />
+			</div>
+			<p className="text-xs leading-relaxed text-muted-foreground">Helper agents (research, graph extraction, figures, PDF reading) and automatic follow-ups may use Antigravity. Their requests count toward your plan.</p>
+			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install Antigravity CLI (`agy`), then sign in here.</strong> LearnHarness runs Google&apos;s unmodified `agy acp` on its own profile, separate from your terminal and other apps; agy stores the sign-in, and LearnHarness never reads it. Requires v{ANTIGRAVITY_MINIMUM_VERSION}+ (1.5.22+ recommended). <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Google records Antigravity interactions to improve its products unless you turn that off in Antigravity&apos;s settings. Antigravity&apos;s terms and plan limits apply; signing out removes the profile here but does not revoke access at Google.</p>
 		</>}
 	</div>;
 }
