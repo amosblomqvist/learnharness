@@ -317,14 +317,15 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				if (next === current) return;
 				remember();
 				const previous = snapshot();
-				// Dictation appends are undoable; a controlled reset starts fresh history.
-				// joinDictation removes trailing whitespace before adding the tail.
+				// joinDictation trims trailing whitespace and inserts a space before the tail.
+				// Only updates with that shape get the deferred caret; an arbitrary
+				// prefix update keeps its existing selection and undo behavior.
 				const trimmed = current.trimEnd();
-				const appended = !!next && (next.startsWith(current) || (trimmed !== current && next.startsWith(`${trimmed} `) && next.length > trimmed.length + 1));
-				if (appended) history.push(previous);
+				const dictationAppend = !!next && (!current || (next.startsWith(`${trimmed} `) && next.length > trimmed.length + 1));
+				if (dictationAppend || (next && next.startsWith(current))) history.push(previous);
 				else history.reset();
 				const focused = document.activeElement === root;
-				appendCaretOnFocus = appended && !focused;
+				appendCaretOnFocus = dictationAppend && !focused;
 				const selection = saved.anchor === current.length && saved.focus === current.length
 					? { anchor: next.length, focus: next.length } : clampPathSelection(next, saved);
 				current = next;
