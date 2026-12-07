@@ -12,6 +12,7 @@ import { transcribeParakeet } from "./local-stt/http.ts";
 type Config = Required<DictationSettings>;
 const HEADER_LIMIT = 8192;
 const RESPONSE_LIMIT = 1024 * 1024;
+const OPENAI_ERROR_LIMIT = 16 * 1024;
 const response = (body: object, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const failure = (message: string, status = 400) => response({ message }, status);
 const stale = () => failure("Dictation settings changed during recording. Record again with the current settings.", 409);
@@ -71,6 +72,42 @@ async function readBytes(message: Request | Response, limit: number, signal: Abo
 	let offset = 0;
 	for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
 	return bytes;
+}
+
+/** OpenAI documents distinct quota, spend, and rate-limit failures under
+ * HTTP 429. Classify only known structured codes/types; never display the
+ * upstream text or headers, which may contain account details. Missing,
+ * malformed, oversized or slow error bodies retain a helpful fallback. */
+async function openAITranscriptionError(upstream: Response, signal: AbortSignal): Promise<string> {
+	const status = upstream.status;
+	let code: unknown;
+	let type: unknown;
+	try {
+		const errorSignal = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
+		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, OPENAI_ERROR_LIMIT, errorSignal))) as { error?: { code?: unknown; type?: unknown } } | null;
+		code = result?.error?.code;
+		type = result?.error?.type;
+	} catch {
+		// Preserve cancellation of the dictation itself; diagnostic parsing
+		// failures alone do not replace the upstream HTTP failure.
+		signal.throwIfAborted();
+	}
+	if (code === "model_not_found") return `OpenAI transcription model is unavailable (${status}). Check that your API project has access to gpt-transcribe; the free API tier is not supported.`;
+	if (status !== 429) return `OpenAI transcription failed (${status}).`;
+	switch (code) {
+		case "credit_balance_exhausted": return "OpenAI API credits exhausted (429). Add credits to your API billing account before recording again.";
+		case "organization_spend_limit_exceeded": return "OpenAI organization API spend limit reached (429). Check your organization’s API spend limits.";
+		case "project_spend_limit_exceeded": return "OpenAI project API spend limit reached (429). Check your project’s API spend limits.";
+		case "api_key_spend_limit_exceeded": return "OpenAI API key spend limit reached (429). Check the key’s API spend limit.";
+		case "organization_usage_limit_exceeded": return "OpenAI organization API usage limit reached (429). Check your organization’s approved API usage limit.";
+	}
+	const quota = "OpenAI API quota exhausted (429). Check API credits, billing and spend limits for the API project; ChatGPT subscription access alone does not guarantee API quota.";
+	const rate = "OpenAI API rate limit reached (429). Wait before recording again and check your gpt-transcribe rate limits; the free API tier is not supported.";
+	if (code === "insufficient_quota") return quota;
+	if (code === "rate_limit_exceeded" || code === "slow_down") return rate;
+	if (type === "insufficient_quota") return quota;
+	if (type === "rate_limit_error" || type === "rate_limit_exceeded") return rate;
+	return "OpenAI rejected transcription (429). Check API credits, billing, rate limits and project access to gpt-transcribe; the free API tier is not supported.";
 }
 
 /** The only media format admitted is the capture worklet's signed 16-bit
@@ -139,6 +176,9 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 			body: form,
 		});
 		if (!upstream.ok) {
+			if (engine === "openai" && [403, 404, 429].includes(upstream.status)) {
+				return failure(await openAITranscriptionError(upstream, signal), 502);
+			}
 			void upstream.body?.cancel().catch(() => undefined);
 			return failure(`${label} transcription failed (${upstream.status}).`, 502);
 		}

@@ -160,6 +160,76 @@ test("missing cloud key fails closed; malformed, oversized and upstream rejected
 	}
 });
 
+test("OpenAI failures distinguish billing, spend, rate limits and model access without exposing upstream details", async () => {
+	const cases = [
+		{ status: 429, code: "credit_balance_exhausted", type: "insufficient_quota", expected: /credits exhausted/ },
+		{ status: 429, code: "organization_spend_limit_exceeded", type: "insufficient_quota", expected: /organization API spend limit/ },
+		{ status: 429, code: "project_spend_limit_exceeded", type: "insufficient_quota", expected: /project API spend limit/ },
+		{ status: 429, code: "api_key_spend_limit_exceeded", type: "insufficient_quota", expected: /API key spend limit/ },
+		{ status: 429, code: "organization_usage_limit_exceeded", type: "insufficient_quota", expected: /approved API usage limit/ },
+		{ status: 429, code: "insufficient_quota", expected: /quota exhausted/ },
+		{ status: 429, type: "insufficient_quota", expected: /quota exhausted/ },
+		{ status: 429, code: "rate_limit_exceeded", expected: /rate limit reached/ },
+		{ status: 429, code: "slow_down", type: "rate_limit_error", expected: /Wait before recording again/ },
+		{ status: 429, type: "rate_limit_error", expected: /rate limit reached/ },
+		{ status: 404, code: "model_not_found", expected: /model is unavailable.*gpt-transcribe/ },
+	];
+	for (const { status, code, type, expected } of cases) {
+		let calls = 0;
+		const res = await batchTranscriptionPost(recording(), "openai", deps(async () => {
+			calls++;
+			return Response.json({ error: { code, type, message: "private account and credential details" } }, { status });
+		}));
+		assert.equal(res.status, 502);
+		assert.equal(calls, 1); // diagnostic only; no retry or alternate model
+		const { message } = await res.json();
+		assert.match(message, expected);
+		assert.match(message, new RegExp(String(status)));
+		assert.doesNotMatch(message, /private account and credential details/);
+	}
+});
+
+test("unknown or malformed 429 diagnostics retain helpful generic guidance; oversized streams are cancelled", async () => {
+	let cancelled = false;
+	const stream = new ReadableStream<Uint8Array>({
+		pull(controller) { controller.enqueue(new Uint8Array(16 * 1024 + 1)); },
+		cancel() { cancelled = true; },
+	});
+	for (const upstream of [
+		Response.json({ error: { code: "private unknown code", type: "unknown", message: "private message" } }, { status: 429 }),
+		new Response("private malformed diagnostic", { status: 429 }),
+		new Response(stream, { status: 429 }),
+	]) {
+		const res = await batchTranscriptionPost(recording(), "openai", deps(async () => upstream));
+		assert.equal(res.status, 502);
+		const { message } = await res.json();
+		assert.match(message, /429.*credits.*rate limits.*free API tier is not supported/);
+		assert.doesNotMatch(message, /private/);
+	}
+	assert.equal(cancelled, true);
+});
+
+test("cancelling while reading OpenAI diagnostic preserves cancellation instead of a transcription failure", async () => {
+	const controller = new AbortController();
+	let cancelled = false;
+	const res = await batchTranscriptionPost(recording(defaults, { signal: controller.signal }), "openai", deps(async () => {
+		const body = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
+		setTimeout(() => controller.abort(), 0);
+		return new Response(body, { status: 429 });
+	}));
+	assert.equal(res.status, 499);
+	assert.equal(cancelled, true);
+});
+
+test("OpenAI diagnostic parsing does not change Groq or custom server error behavior", async () => {
+	for (const config of [{ ...defaults, engine: "groq" } as const, custom]) {
+		writeSettings({ version: 1, dictation: config });
+		const res = await batchTranscriptionPost(recording(config), config.engine, deps(async () => Response.json({ error: { code: "credit_balance_exhausted" } }, { status: 429 })));
+		assert.equal(res.status, 502);
+		assert.deepEqual(await res.json(), { message: `${config.engine === "groq" ? "Groq" : "Custom transcription server"} transcription failed (429).` });
+	}
+});
+
 test("cancellation interrupts blocked response body and never returns a transcript", async () => {
 	const controller = new AbortController();
 	let cancelled = false;
