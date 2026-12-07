@@ -69,6 +69,11 @@ export function loadBrand(id, root = ROOT) {
 	if (!/<svg[\s>]/i.test(logo)) throw new Error(`brands/${id}/logo.svg is not an SVG document`);
 	if (/<script[\s>]/i.test(logo) || /\son[a-z]+\s*=/i.test(logo)) throw new Error(`brands/${id}/logo.svg must not contain scripts or event handlers`);
 	const heroFile = BRAND_HERO_FILES.find((f) => existsSync(path.join(dir, f))) ?? null;
+	if (heroFile?.endsWith(".svg")) {
+		const hero = readFileSync(path.join(dir, heroFile), "utf8");
+		if (!/<svg[\s>]/i.test(hero)) throw new Error(`brands/${id}/${heroFile} is not an SVG document`);
+		if (/<script[\s>]/i.test(hero) || /\son[a-z]+\s*=/i.test(hero)) throw new Error(`brands/${id}/${heroFile} must not contain scripts or event handlers`);
+	}
 	const skinPath = path.join(dir, BRAND_SKIN_FILE);
 	const skin = existsSync(skinPath) ? readFileSync(skinPath, "utf8") : null;
 	if (skin !== null) {

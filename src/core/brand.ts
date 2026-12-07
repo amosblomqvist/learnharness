@@ -49,6 +49,32 @@ export interface BrandPack {
 	/** Base corner radius in px; the sm/md/lg/xl ladder derives from it. */
 	radius: number;
 	palettes: Record<ThemeMode, ThemeColors>;
+	/** Optional small label above the greeting (a tilted sticker in a
+	 *  skinned build); null = none. */
+	badge: string | null;
+	/** Optional starter cards on the empty home (max BRAND_STARTERS_MAX).
+	 *  Empty = the plain welcome banner. */
+	starters: BrandStarter[];
+}
+
+/** Icons a starter card may use (lucide names the home renders). */
+export const BRAND_STARTER_ICONS = ["graduation-cap", "dumbbell", "lightbulb", "calendar-check", "file-text", "book-open", "sparkles", "brain"] as const;
+/** Fill colours a starter card may use (a skin maps them to hexes). */
+export const BRAND_STARTER_COLORS = ["yellow", "pink", "sky", "lavender", "green", "orange"] as const;
+export const BRAND_STARTERS_MAX = 6;
+
+/** One home starter card: clicking it switches the home's mode and puts
+ *  `prompt` in the topic box (editable, never auto-sent). */
+export interface BrandStarter {
+	/** Shown as "/command"; lowercase slug. */
+	command: string;
+	/** One line under the command. */
+	description: string;
+	/** Draft placed in the topic box. */
+	prompt: string;
+	mode: "teach" | "practice";
+	icon: (typeof BRAND_STARTER_ICONS)[number];
+	color: (typeof BRAND_STARTER_COLORS)[number];
 }
 
 /** The pack this build was generated for, plus where its images are
@@ -61,7 +87,7 @@ export interface ActiveBrand extends BrandPack {
 }
 
 /** Hero image file names the build step accepts, in lookup order. */
-export const BRAND_HERO_FILES = ["hero.webp", "hero.jpg", "hero.png"] as const;
+export const BRAND_HERO_FILES = ["hero.svg", "hero.webp", "hero.jpg", "hero.png"] as const;
 
 const HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -115,6 +141,29 @@ export function parseBrand(raw: unknown): { ok: true; brand: BrandPack } | { ok:
 		}
 		palettes[mode] = colors;
 	}
+	if (r.badge !== undefined && r.badge !== null && !nonEmpty(r.badge, 40)) return { ok: false, error: "badge must be a non-empty string (max 40), null, or absent" };
+	const starters: BrandStarter[] = [];
+	if (r.starters !== undefined) {
+		if (!Array.isArray(r.starters) || r.starters.length > BRAND_STARTERS_MAX) return { ok: false, error: `starters must be an array of at most ${BRAND_STARTERS_MAX} cards` };
+		for (const [i, raw] of r.starters.entries()) {
+			const s = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+			const at = `starters[${i}]`;
+			if (typeof s.command !== "string" || !SLUG.test(s.command) || s.command.length > 24) return { ok: false, error: `${at}.command must be a lowercase slug (max 24)` };
+			if (!nonEmpty(s.description, 80)) return { ok: false, error: `${at}.description must be a non-empty string (max 80)` };
+			if (!nonEmpty(s.prompt, 200)) return { ok: false, error: `${at}.prompt must be a non-empty string (max 200)` };
+			if (s.mode !== "teach" && s.mode !== "practice") return { ok: false, error: `${at}.mode must be "teach" or "practice"` };
+			if (!(BRAND_STARTER_ICONS as readonly unknown[]).includes(s.icon)) return { ok: false, error: `${at}.icon must be one of ${BRAND_STARTER_ICONS.join(", ")}` };
+			if (!(BRAND_STARTER_COLORS as readonly unknown[]).includes(s.color)) return { ok: false, error: `${at}.color must be one of ${BRAND_STARTER_COLORS.join(", ")}` };
+			starters.push({
+				command: s.command,
+				description: (s.description as string).trim(),
+				prompt: (s.prompt as string).trim(),
+				mode: s.mode,
+				icon: s.icon as BrandStarter["icon"],
+				color: s.color as BrandStarter["color"],
+			});
+		}
+	}
 	return {
 		ok: true,
 		brand: {
@@ -126,6 +175,8 @@ export function parseBrand(raw: unknown): { ok: true; brand: BrandPack } | { ok:
 			fonts,
 			radius: r.radius,
 			palettes,
+			badge: typeof r.badge === "string" ? r.badge.trim() : null,
+			starters,
 		},
 	};
 }

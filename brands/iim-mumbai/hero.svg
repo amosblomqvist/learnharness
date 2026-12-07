@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 180" role="img" aria-label="An owl in a graduation cap sitting on a rainbow">
+	<!-- Original artwork for the iim-mumbai pack (workshop wave, 2026-12-07). -->
+	<g fill="none" stroke-linecap="butt">
+		<path d="M38 160 A92 92 0 0 1 222 160" stroke="#ff8fb8" stroke-width="14"/>
+		<path d="M52 160 A78 78 0 0 1 208 160" stroke="#ffd21f" stroke-width="14"/>
+		<path d="M66 160 A64 64 0 0 1 194 160" stroke="#5fb878" stroke-width="14"/>
+		<path d="M80 160 A50 50 0 0 1 180 160" stroke="#7ec4d9" stroke-width="14"/>
+		<path d="M31 160 A99 99 0 0 1 229 160" stroke="#1f1a17" stroke-width="2.4"/>
+		<path d="M87 160 A43 43 0 0 1 173 160" stroke="#1f1a17" stroke-width="2.4"/>
+	</g>
+	<!-- cloud feet -->
+	<path d="M18 168 a12 12 0 0 1 10 -16 a14 14 0 0 1 26 2 a10 10 0 0 1 6 14 z" fill="#fbf6ee" stroke="#1f1a17" stroke-width="2.4" stroke-linejoin="round"/>
+	<path d="M200 168 a12 12 0 0 1 10 -16 a14 14 0 0 1 26 2 a10 10 0 0 1 6 14 z" fill="#fbf6ee" stroke="#1f1a17" stroke-width="2.4" stroke-linejoin="round"/>
+	<!-- floating cloud + sparkle -->
+	<path d="M14 46 a9 9 0 0 1 8 -12 a12 12 0 0 1 22 1 a8 8 0 0 1 4 11 z" fill="none" stroke="#1f1a17" stroke-width="2" stroke-linejoin="round"/>
+	<path d="M232 22 L235 32 L245 35 L235 38 L232 48 L229 38 L219 35 L229 32 Z" fill="#ffd21f" stroke="#1f1a17" stroke-width="1.8" stroke-linejoin="round"/>
+	<!-- owl -->
+	<g stroke="#1f1a17" stroke-width="2.4" stroke-linejoin="round">
+		<path d="M104 92 L100 70 L116 84 Z" fill="#f07a2a"/>
+		<path d="M156 92 L160 70 L144 84 Z" fill="#f07a2a"/>
+		<ellipse cx="130" cy="120" rx="36" ry="38" fill="#f07a2a"/>
+		<path d="M96 116 q-10 14 2 30" fill="#d9601d"/>
+		<path d="M164 116 q10 14 -2 30" fill="#d9601d"/>
+		<ellipse cx="130" cy="134" rx="21" ry="19" fill="#ffd9b8"/>
+		<path d="M122 132 q4 3 8 0 M130 140 q4 3 8 0 M122 146 q4 3 8 0" fill="none" stroke-width="1.6"/>
+		<circle cx="115" cy="110" r="12" fill="#fbf6ee"/>
+		<circle cx="145" cy="110" r="12" fill="#fbf6ee"/>
+		<path d="M125 118 L135 118 L130 126 Z" fill="#ffd21f"/>
+		<path d="M118 158 v6 M124 158 v6 M136 158 v6 M142 158 v6" stroke="#d9601d" stroke-width="3" stroke-linecap="round"/>
+	</g>
+	<circle cx="117" cy="111" r="5" fill="#1f1a17"/>
+	<circle cx="147" cy="111" r="5" fill="#1f1a17"/>
+	<circle cx="118.8" cy="109.2" r="1.7" fill="#fbf6ee"/>
+	<circle cx="148.8" cy="109.2" r="1.7" fill="#fbf6ee"/>
+	<ellipse cx="104" cy="124" rx="5" ry="3" fill="#ff8fb8" opacity=".8"/>
+	<ellipse cx="156" cy="124" rx="5" ry="3" fill="#ff8fb8" opacity=".8"/>
+	<!-- graduation cap -->
+	<g stroke="#1f1a17" stroke-width="2.2" stroke-linejoin="round">
+		<path d="M112 84 L112 92 Q130 99 148 92 L148 84 Z" fill="#2b2420"/>
+		<path d="M130 66 L164 78 L130 90 L96 78 Z" fill="#2b2420"/>
+		<path d="M130 78 L160 84 L160 96" fill="none" stroke="#ffd21f" stroke-width="2"/>
+	</g>
+	<circle cx="130" cy="78" r="2.4" fill="#ffd21f"/>
+	<path d="M157 96 L163 96 L161 104 L159 104 Z" fill="#ffd21f" stroke="#1f1a17" stroke-width="1.4" stroke-linejoin="round"/>
+</svg>

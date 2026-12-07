@@ -19,6 +19,7 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
+import { BRAND_STARTER_EVENT, type BrandStarterDetail } from "@/components/brand-hero";
 import type { TurnUsage } from "@/src/core";
 
 /**
@@ -106,6 +107,32 @@ export function Home({
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
 	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
+
+	/* BRAND STARTERS (workshop wave, 2026-12-07): a starter card on the
+	 * empty home (BrandHero) announces its mode + prompt; the draft lands in
+	 * the topic box, caret at the end, for the learner to edit and send.
+	 * Never auto-sends. */
+	useEffect(() => {
+		const onStarter = (e: Event) => {
+			const detail = (e as CustomEvent<BrandStarterDetail>).detail;
+			if (!detail || typeof detail.prompt !== "string") return;
+			setMode(detail.mode === "practice" ? "practice" : "teach");
+			topicRef.current = detail.prompt;
+			setTopic(detail.prompt);
+			requestAnimationFrame(() => {
+				const el = topicInputRef.current;
+				if (!el) return;
+				el.focus();
+				const sel = window.getSelection();
+				if (sel && el.isContentEditable) {
+					sel.selectAllChildren(el);
+					sel.collapseToEnd();
+				}
+			});
+		};
+		window.addEventListener(BRAND_STARTER_EVENT, onStarter);
+		return () => window.removeEventListener(BRAND_STARTER_EVENT, onStarter);
+	}, []);
 
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while a
 	 * run is live with the topic still deferred in the run's buffer — stop

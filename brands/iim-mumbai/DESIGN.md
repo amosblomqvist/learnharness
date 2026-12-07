@@ -1,178 +1,148 @@
-# DESIGN.md: IIM Mumbai, "Pulse structure, calmer"
+# DESIGN.md: IIM Mumbai, "Workshop"
 
-The design spec for Study's `iim-mumbai` build. Written from scratch on 2026-12-07 from
-a study of [pulse.iimmumbai.in](https://pulse.iimmumbai.in/), then tuned to be calmer for
-a study tool that people sit in for hours.
+The design spec for Study's `iim-mumbai` build, written 2026-12-07 from a reference
+screenshot the owner supplied: a warm, sticker-like "creative workshop" chat app. It
+replaces the earlier Pulse-inspired skin (kept in git history at `d860e73`).
 
 | File | Role |
 |---|---|
-| `brand.json` | Palettes (12 tokens per mode), fonts, radius, greeting, tagline |
-| `skin.css` | Everything a palette can't say: outlines, offset shadows, pills, selected states, home artwork, motion |
-| `logo.svg` | The original "IM" monogram tile |
+| `brand.json` | Palettes, fonts, radius, greeting, tagline, **badge**, **starters** |
+| `skin.css` | Outlines, offset shadows, pills, card fills, the badge sticker, motion |
+| `hero.svg` | The original owl-on-a-rainbow mascot shown on the empty home |
+| `logo.svg` | The "IM" monogram tile (sidebar, favicon, desktop icon) |
 
-Only `STUDY_BRAND=iim-mumbai` builds load any of this. `scripts/brand/generate.mjs`
-appends `skin.css` after the generated palette tokens, so the `study` and
-`northfield` packs are untouched.
+Only `STUDY_BRAND=iim-mumbai` builds load any of this. The `study` and `northfield`
+packs have no badge, starters, hero or skin, so they look exactly as before.
 
-> **Provenance.** Pulse is a student project (its footer: made by a B.S. 2026-30 student,
-> not an official IIM Mumbai service). This spec borrows its **design language** only:
-> palette relationships, Google Fonts, the outline-and-offset-shadow rule, pill shapes
-> and pastel highlights. Its wordmark, robot mascot, glossy 3D ribbon, copy and
-> screenshots are **not** used. The wave and doodles here are original SVG.
+> **Provenance.** The layout and visual language follow the owner's reference
+> screenshot. The mascot, doodles and all copy are original. Nothing is traced.
 
 ---
 
-## 1. How the source was studied
+## 1. Character
 
-| Method | What it gave |
-|---|---|
-| Screen recording of the live page (light and dark), run through `/watch` (24 frames, 46 s) | Hero layout, marquee, stat tiles, feature cards, footer, both themes |
-| Full-page screenshots via Chrome DevTools | Section order and spacing at 1440 px |
-| Computed styles and CSS custom properties (earlier capture, same day) | Exact hexes, font stacks, radii, shadow values |
+A friendly workshop desk: warm beige paper, a slightly darker beige sidebar, thick ink
+outlines and hard offset shadows on everything you can touch, one orange primary pill,
+and a row of saturated "sticker" cards inviting the first move. Playful but tidy:
+one mascot, two doodles, no motion beyond a press-and-lift.
 
-## 2. Character
+## 2. Colour
 
-Pulse feels like **a desk covered in cut-paper stickers**: a pale-sky page, thick navy
-outlines on everything raised, hard offset shadows with no blur, chunky rounded display
-type, pill buttons and pastel chips.
-
-It's also busy: a giant wordmark, floating stickers over the copy, a marquee, doodles
-and about six typefaces.
-
-Study keeps the **structure** and drops the **noise**:
-
-| Kept | Dropped |
-|---|---|
-| 1.6 px ink outlines, hard 3 px offset shadows | Floating sticker chips over content |
-| Pill buttons and chips | Scrolling marquee band |
-| Pastel highlights (yellow = selected) | Giant condensed wordmark |
-| Bagel Fat One headings, Atkinson body | Anton, Caveat and DM Serif (6 fonts down to 3) |
-| Sky page with cream cards | Spring and wiggle animations |
-| One static wave with two doodles, home only | Doodles and decorations on every screen |
-
-## 3. Colour
-
-### 3a. Palette tokens (`brand.json`)
+### 2a. Palette tokens (`brand.json`)
 
 | Token | Light | Dark | Notes |
 |---|---|---|---|
-| background | `#dceeff` sky | `#10121c` navy | the page |
-| surface | `#fbf8f1` cream | `#1b1e2e` | cards, sidebar, composer, dialogs |
-| border | `#9db6d3` | `#3a3f5c` | soft hairlines only, never the ink outline |
-| text | `#151b31` ink | `#f3efe4` cream | |
-| textMuted | `#4b5068` | `#b9bccc` | |
-| accent | `#b8242c` coral | `#ff7a7a` | rings, emphasis |
-| bold | `#151b31` | `#f3efe4` | |
-| italic | `#4b5068` | `#b9bccc` | |
-| code | `#b8242c` | `#ff7a7a` | |
-| error | `#a3202a` | `#ff9a9a` | |
-| success | `#0b7a50` | `#5fd4a4` | |
-| warning | `#855600` | `#f5d886` | |
+| background | `#f3e9dc` beige | `#1c1814` espresso | the page |
+| surface | `#fbf6ee` cream | `#26201a` | cards, dialogs, composer |
+| border | `#d9c7b0` | `#4a3f34` | soft hairlines only |
+| text | `#1f1a17` ink | `#f3e9dc` | |
+| textMuted | `#6b5f55` | `#bfb2a3` | |
+| accent | `#9e4514` burnt orange | `#ff9a52` | rings, emphasis text (fills use `--sk-orange`) |
+| bold / italic | ink / muted | cream / muted | |
+| code | `#9e4514` | `#ff9a52` | |
+| error | `#b42318` | `#ff8a80` | |
+| success | `#276b43` | `#7fd39a` | |
+| warning | `#8a5a00` | `#f5c76a` | |
 
-### 3b. Skin colours (`skin.css`)
+### 2b. Skin colours (`skin.css`)
 
 | Variable | Light | Dark | Use |
 |---|---|---|---|
-| `--sk-outline` | `#151b31` | `#f3efe4` | every raised outline and offset shadow |
-| `--sk-paper` | `#fbf8f1` | `#1b1e2e` | cards, sidebar, composer, hero card |
-| `--sk-field` | `#ffffff` | `#151826` | inputs, segmented controls |
-| `--sk-primary-bg` / `-fg` | ink / cream | yellow / ink | the main action |
-| `--sk-yellow` | `#fedf89` | `#f5d886` | **selected** (session row, filter, mode) and "new teaching session" |
-| `--sk-lilac` | `#e2d6ff` | `#d9cdfb` | plan and phase chips |
-| `--sk-pink`, `--sk-mint`, `--sk-sky` | `#ffc4e8`, `#a8ecd3`, `#bfe3ff` | lighter tints | reserved for doodles and future badges |
-| Wave blues | `#2f7fe0` `#4da2ff` `#a9d4ff` | the same, under a 55 % navy veil | home wave |
+| `--sk-outline` | `#1f1a17` | `#f3e9dc` | every raised outline and offset shadow |
+| `--sk-sidebar` | `#ecdcc8` | `#221d18` | sidebar panel |
+| `--sk-paper` / `--sk-field` | `#fbf6ee` / `#fffdf9` | `#26201a` / `#1f1a16` | cards / inputs |
+| `--sk-orange` | `#f07a2a` | `#f08a45` | primary pill, send button, new teaching session |
+| `--sk-yellow` `--sk-pink` `--sk-sky` `--sk-lavender` `--sk-green` | `#ffd21f` `#ff8fb8` `#7ec4d9` `#b39cf0` `#5fb878` | slightly softened | starter cards, badge, model/thinking pickers, plan/phase chips |
+| `--sk-peach` | `#fbd3b0` | `#f0c49c` | **selected** (session row, filters, Teach/Practice) |
 
-Pastels are for highlights only. Body copy never sits on a pastel unless it's ink text.
+Text on every coloured fill is ink `#1f1a17`, in both modes.
 
-### 3c. Contrast (WCAG 2.x)
+### 2c. Contrast (WCAG 2.x)
 
 | Pair | Ratio |
 |---|---|
-| ink on sky / cream | 14.4 / 16.1 |
-| muted on sky / cream | 6.7 / 7.5 |
-| coral `#b8242c` on sky / cream | 5.3 / 6.0 |
-| success on sky / cream | 4.5 / 5.1 |
-| warning `#855600` on sky / cream | 5.3 / 6.0 |
-| ink on yellow / mint / pink / lilac | 13.1 / 12.7 / 11.6 / 12.4 |
-| dark: coral on navy, muted on surface | 7.4, 8.8 |
-| dark: success / warning on navy, error on surface | 10.2 / 13.4, 8.1 |
+| ink on page / sidebar / cream | 14.4 / 12.8 / 16.0 |
+| muted on page / sidebar | 5.2 / 4.6 |
+| accent `#9e4514` on page / sidebar | 5.3 / 4.7 |
+| success / error / warning on page | 5.4 / 5.5 / 4.9 |
+| ink on orange / yellow / pink / sky / lavender / green / peach | 6.2 / 11.9 / 8.1 / 8.9 / 7.3 / 7.1 / 12.4 |
+| dark: muted on page / surface; accent on page | 8.5 / 7.8; 8.4 |
+| dark: ink on every softened fill | 6.9 to 10.8 |
 
-The coral is darker than Pulse's `#d6343c` because Pulse's red only reaches about 4.3:1
-on the sky page.
+The screenshot's bright orange is fill-only: as text on beige it would reach only about 2.6:1.
 
-## 4. Typography
+## 3. Typography
 
 | Role | Family | Rules |
 |---|---|---|
-| Headings (`font-title`) | **Bagel Fat One** 400 | one weight only, so never synthesise bold; line-height 1.15; letter-spacing 0 |
-| Body and UI | **Atkinson Hyperlegible** 400/700 | the app's existing type ladder; buttons and pills at 700 |
-| Code and maths | **IBM Plex Mono** | unchanged sizes |
+| Headings, `/command` titles | **Outfit** 600 | letter-spacing −0.01em, line-height 1.2; home heading 1.875 rem |
+| Body and UI | **DM Sans** | the app's type ladder; buttons and pills at 600 |
+| Code | **IBM Plex Mono** | unchanged |
 
-The home greeting is set at 2.25 rem with a hand-drawn coral squiggle under its second
-line. This is the only decorative type treatment.
+## 4. Shape and depth
 
-## 5. Shape and depth
+- **Outline:** `1.6px solid var(--sk-outline)` on raised and interactive things.
+- **Shadow:** hard offset, no blur: `3px 3px 0` default, `2px 2px 0` small, `5px 5px 0` hover.
+- **Radius:** tokens 6 / 12 / 18 / 24 (radius 12); skin sets `rounded-lg` 12,
+  `rounded-xl` 14, `rounded-2xl` 18; pills 999; the badge 8.
 
-- **Outline:** `1.6px solid var(--sk-outline)` on anything raised or interactive:
-  cards, dialogs, menus, popovers, inputs, buttons, chips, the composer and the sidebar edge.
-- **Shadow:** a hard offset with no blur. `3px 3px 0` is the default, `2px 2px 0` is for
-  small pills, and `5px 5px 0` is the hover lift. In dark mode the shadow is cream.
-- **Radius:** 6 / 12 / 18 / 24 px tokens (radius 12). The skin also sets
-  `rounded-lg` 14, `rounded-xl` 20, `rounded-2xl` 24, and 999 for buttons, chips,
-  search and segmented controls.
-- **Hairlines** (`border` token) stay soft. Ink is reserved for raised things, so
-  long screens don't turn into a grid of black boxes.
-
-## 6. Components
+## 5. Components
 
 | Component | Treatment |
 |---|---|
-| Primary button (`data-variant=default`, send) | Pill, ink fill with cream text (dark: yellow with ink), outline, 3 px shadow |
-| Outline / secondary button | Pill, cream fill, outline, 3 px shadow |
-| Ghost / link button | Pill shape, unchanged colours (stays quiet) |
-| Header pills (Chains, Extract files, model pickers) | Ink outline, 2 px shadow |
-| Inputs | White field, ink outline, fully round (textarea 14 px) |
-| Composer | Cream card, 24 px radius, outline, 3 px shadow; round send button |
-| Sidebar | Cream panel, ink right edge; "Teaching" is a yellow pill, "Practice" a white pill |
-| Segmented controls (session filter, Teach/Practice) | White pill track; the selected item is a yellow pill with an inset outline |
-| Session row (selected) | Yellow sticker, 14 px radius, inset outline |
-| Learner message | Cream card, 20 px radius, outline, 2 px shadow |
-| Plan and phase chips | Lilac pill, outline |
-| Dialogs, menus, popovers | Cream (dialogs) or card fill, outline, 3–4 px offset shadow |
-| Home hero card | Cream card, 24 px radius, outline, shadow, star doodle top-left, spark top-right |
+| Primary button, send | Orange pill, ink text, outline, shadow |
+| Outline / secondary | Cream pill, outline, shadow |
+| Sidebar | Beige `#ecdcc8` panel, ink right edge; "Teaching" is the orange "New chat" pill, "Practice" a cream pill |
+| Segmented controls | Field-white pill track; selected item a peach pill with inset outline |
+| Session row (selected) | Peach, 12 px radius, inset outline |
+| Model / thinking pickers | Lavender / green badges (the screenshot's header chips) |
+| Composer | Cream card, 18 px radius, outline, shadow |
+| Learner message | Cream card, 14 px radius, outline, small shadow |
+| Plan / phase chips | Lavender / green pills |
+| Dialogs, menus | Cream, outline, offset shadow |
 
-## 7. Home artwork
+## 6. The empty home ("workshop" layout)
 
-- **Wave:** one original SVG band (78 px stroke, blue gradient, a 10 px light highlight
-  line) sweeping across the main column behind the hero card. It's static, stretched to
-  the viewport, and inlined as a data URI.
-- **Doodles:** a yellow star and a pink spark, both ink-outlined, pinned to the hero
-  card's top corners.
-- Shown only while the home hero is on screen. Chat, settings and dialogs stay plain.
+Rendered by `BrandHero` whenever the pack lists `starters`:
 
-## 8. Motion
+1. `hero.svg`: owl in a graduation cap on a pink-yellow-green-sky rainbow, cloud feet,
+   a floating cloud and a yellow sparkle (132 px tall).
+2. **Badge**: "Your study workshop", a pink sticker tilted −4°.
+3. **Heading**: "What are we learning next?"
+4. **Subline**: "Bring a topic, your notes, or an exam date. Your tutor will turn it into a clear next step."
+5. **Starter grid** (3 columns, max 36 rem; with five cards the first spans two):
 
-| Interaction | Motion |
-|---|---|
-| Hover on buttons and sidebar actions | Lift 1 px up-left, shadow 3 → 5 px |
-| Press | Sink 2 px down-right, shadow 1 px |
-| Timing | `120ms cubic-bezier(.2, 0, 0, 1)` |
-| Reduced motion | All transforms and transitions off |
+| Card | Colour | Icon | Mode | Draft placed in the box |
+|---|---|---|---|---|
+| `/teach-me` | yellow | graduation cap | teach | "Teach me a new topic:" |
+| `/practice` | pink | dumbbell | practice | "Quiz me on what I've learned so far." |
+| `/explain` | sky | lightbulb | teach | "Explain this concept simply, with an example:" |
+| `/exam-prep` | lavender | calendar | teach | "Plan my revision for an exam. Subject: … Exam date: …" |
+| `/from-my-notes` | green | file | teach | "Teach me from the notes I'm attaching." |
 
-No marquee, no floating, no spring overshoot, no scroll reveal.
+Each card is an ink-outlined fill with a white outlined icon tile, an Outfit `/command`
+and a one-line description. Clicking dispatches `study:brand-starter`; the home composer
+switches Teach/Practice, drafts the prompt with the caret at the end, and focuses. It
+**never sends**.
 
-## 9. Layout
+## 7. Motion
 
-The app's own layout is unchanged: sidebar, full-bleed main column, floating header
-pills and the bottom composer. The redesign is a skin, not a new information
-architecture.
+Hover: lift 1 px, shadow 3 → 5 px. Press: sink 2 px, shadow 1 px.
+`120ms cubic-bezier(.2, 0, 0, 1)`. Off under `prefers-reduced-motion`.
 
-## 10. Maintenance
+## 8. Pack schema used (generic)
 
-- Selectors hook onto stable attributes (`data-slot`, `data-variant`, `data-testid`,
-  `role`) and a small set of Tailwind utilities (`bg-card.border`, `rounded-full.border`,
-  `shadow-lg`). If a component drops one of these, the skin quietly stops styling it.
-  Nothing breaks.
-- The generator rejects a skin with `@import`, remote `url()` or script-like content.
-  Assets must be inline data URIs.
-- To preview: `STUDY_BRAND=iim-mumbai npm run dev`.
+`brand.json` gained two optional fields, and the hero may now be an SVG:
+
+- `badge`: string, max 40, or null.
+- `starters`: up to 6 of `{ command (slug ≤24), description (≤80), prompt (≤200),
+  mode: teach|practice, icon, color }`. Icons: graduation-cap, dumbbell, lightbulb,
+  calendar-check, file-text, book-open, sparkles, brain. Colours: yellow, pink, sky,
+  lavender, green, orange.
+- `hero.svg`: checked like the logo (no scripts or event handlers).
+
+## 9. Maintenance
+
+The skin hooks onto `data-slot`, `data-variant`, `data-testid`, `data-color`, `role` and a
+few Tailwind combinations. If a component drops one, that piece quietly falls back to the
+base look. Preview with `STUDY_BRAND=iim-mumbai npm run dev`.

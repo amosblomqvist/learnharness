@@ -11,7 +11,7 @@ Three packs ship:
 |---|---|
 | `study` | The base design, used when no pack is named. Warm academic: cream and ink in light mode, warm charcoal in dark mode; Fraunces, Source Sans 3 and JetBrains Mono. |
 | `northfield` | A fictional demo college ("Northfield Institute of Technology") showing a full customization. It uses no real college marks. |
-| `iim-mumbai` | IIM Mumbai. A full-app skin in the Pulse student site's design language, toned down: sky page, cream cards, ink outlines with hard offset shadows, pill buttons, a static original wave on home; Bagel Fat One, Atkinson Hyperlegible and IBM Plex Mono. Original monogram logo, no official marks. See `brands/iim-mumbai/DESIGN.md`. |
+| `iim-mumbai` | IIM Mumbai. A "workshop" skin: warm beige paper, ink outlines with hard offset shadows, an orange primary pill, an original owl mascot and five coloured starter cards on the empty home; Outfit, DM Sans and IBM Plex Mono. Original monogram logo, no official marks. See `brands/iim-mumbai/DESIGN.md`. |
 
 ## Choosing a pack
 
@@ -33,7 +33,7 @@ automatically before `dev`, `build`, `lint`, `typecheck` and `desktop:dev`.
 brands/<id>/
   brand.json           required, schema below
   logo.svg             required: sidebar logo, favicon and desktop icon
-  hero.webp|jpg|png    optional welcome-banner image, at most 1 MB
+  hero.svg|webp|jpg|png optional welcome-banner image, at most 1 MB (an SVG may not contain scripts)
   skin.css             optional extra stylesheet for restyling a palette can't express
 ```
 
@@ -72,6 +72,8 @@ generation, so inline any images as `data:` URIs. Hook selectors onto stable att
 | `fonts` | Any [Google Fonts](https://fonts.google.com) family for `heading` (titles), `body` (interface and prose) and `mono` (code). A family `next/font` doesn't know fails the build. |
 | `radius` | Base corner radius in px, from 0 to 24. Small corners are half of it, large are 1.5×, extra-large are 2×. |
 | `palettes` | `light` and `dark`, each with the 12 colors described in [themes.md](themes.md#theme-files). |
+| `badge` | Optional. A short label (max 40) shown above the greeting, or `null`. |
+| `starters` | Optional. Up to 6 home cards, each `{ "command", "description", "prompt", "mode": "teach" or "practice", "icon", "color" }`. Clicking one switches the home's mode and puts `prompt` in the topic box without sending it. Icons: `graduation-cap`, `dumbbell`, `lightbulb`, `calendar-check`, `file-text`, `book-open`, `sparkles`, `brain`. Colors: `yellow`, `pink`, `sky`, `lavender`, `green`, `orange` (a `skin.css` gives them their fills). With starters, the welcome banner switches to the workshop layout: hero art on top, then badge, greeting, tagline and the cards. |
 
 The app follows the operating system's light or dark setting. The desktop window
 follows it too.

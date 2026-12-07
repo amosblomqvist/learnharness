@@ -172,10 +172,11 @@ describe("brand generation", () => {
 	it("rejects an unsafe skin", () => {
 		assert.equal(generate.skinProblem(".a { color: red; }"), null);
 		assert.equal(generate.skinProblem(`.a { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"); }`), null);
-		assert.match(generate.skinProblem('@import "x.css";'), /@import/);
-		assert.match(generate.skinProblem(".a { background: url(https://example.com/a.png); }"), /remote url/);
-		assert.match(generate.skinProblem(".a { background: url('//cdn.example/a.png'); }"), /remote url/);
-		assert.match(generate.skinProblem(".a { width: expression(alert(1)); }"), /script-like/);
+		const problem = (css: string) => generate.skinProblem(css) ?? "";
+		assert.match(problem('@import "x.css";'), /@import/);
+		assert.match(problem(".a { background: url(https://example.com/a.png); }"), /remote url/);
+		assert.match(problem(".a { background: url('//cdn.example/a.png'); }"), /remote url/);
+		assert.match(problem(".a { width: expression(alert(1)); }"), /script-like/);
 		const root = tmp("brand-skin-");
 		try {
 			fs.mkdirSync(path.join(root, "brands", "alpha"), { recursive: true });
@@ -240,6 +241,53 @@ describe("branded home", () => {
 		assert.match(html, /alt="Northfield Institute of Technology"/);
 		assert.match(html, /src="\/brand\/hero\.jpg"/);
 		assert.match(html, /Start a session to begin learning\./);
+	});
+
+	it("parses the optional badge and starter cards, and defaults them", () => {
+		const base = readPack("study");
+		const plain = parseBrand(base);
+		assert.ok(plain.ok);
+		assert.equal(plain.brand.badge, null);
+		assert.deepEqual(plain.brand.starters, []);
+		const card = { command: "teach-me", description: "Teach me", prompt: "Teach me a topic:", mode: "teach", icon: "lightbulb", color: "yellow" };
+		const rich = parseBrand({ ...base, badge: " Hi ", starters: [card] });
+		assert.ok(rich.ok);
+		assert.equal(rich.brand.badge, "Hi");
+		assert.deepEqual(rich.brand.starters, [card]);
+		const bad = (patch: object, re: RegExp) => {
+			const r = parseBrand({ ...base, starters: [{ ...card, ...patch }] });
+			assert.ok(!r.ok && re.test(r.error), JSON.stringify(patch));
+		};
+		bad({ command: "Teach Me" }, /starters\[0\]\.command/);
+		bad({ mode: "quiz" }, /starters\[0\]\.mode/);
+		bad({ icon: "rocket" }, /starters\[0\]\.icon/);
+		bad({ color: "red" }, /starters\[0\]\.color/);
+		const tooMany = parseBrand({ ...base, starters: Array.from({ length: 7 }, (_, i) => ({ ...card, command: `c${i}` })) });
+		assert.ok(!tooMany.ok && /at most 6/.test(tooMany.error));
+	});
+
+	it("renders the workshop layout when the pack has starters", () => {
+		const html = renderToStaticMarkup(<BrandHero brand={{ ...activeBrand("iim-mumbai"), heroSrc: "/brand/hero.svg" }} />);
+		assert.match(html, /data-layout="workshop"/);
+		assert.match(html, /data-testid="brand-hero-art"[^>]*src="\/brand\/hero\.svg"/);
+		assert.match(html, /data-testid="brand-badge"[^>]*>Your study workshop</);
+		assert.match(html, /What are we learning next\?/);
+		assert.equal(html.match(/data-testid="brand-starter"/g)?.length, 5);
+		assert.match(html, /data-command="teach-me"[^>]*data-color="yellow"[^>]*class="[^"]*sm:col-span-2/);
+		assert.doesNotMatch(html, /Start a session to begin learning\./);
+	});
+
+	it("rejects a hero.svg with scripts", () => {
+		const root = tmp("brand-hero-");
+		try {
+			fs.mkdirSync(path.join(root, "brands", "alpha"), { recursive: true });
+			fs.writeFileSync(path.join(root, "brands", "alpha", "brand.json"), JSON.stringify({ ...readPack("study"), id: "alpha" }));
+			fs.copyFileSync(path.join(ROOT, "brands", "study", "logo.svg"), path.join(root, "brands", "alpha", "logo.svg"));
+			fs.writeFileSync(path.join(root, "brands", "alpha", "hero.svg"), "<svg><script>x()</script></svg>");
+			assert.throws(() => generate.loadBrand("alpha", root), /hero\.svg must not contain scripts/);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	it("shows the banner instead of the hint while the graph is empty", () => {
