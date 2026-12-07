@@ -213,10 +213,10 @@ async function waitForExit(child: ChildProcessWithoutNullStreams): Promise<void>
 }
 
 // ---------------------------------------------------------------------------
-// E1: Two-phase timing, `start` trap, progress vs content, validation & idempotency
+// Two-phase timing, `start` handling, progress vs content, validation & idempotency
 // ---------------------------------------------------------------------------
 
-test("E1: start event does not narrow first-event timeout to idle timeout; content transitions to idle phase", async () => {
+test("start event does not narrow first-event timeout to idle timeout; content transitions to idle phase", async () => {
 	assert.equal(DEFAULT_FIRST_EVENT_TIMEOUT_MS, 120_000);
 	assert.equal(DEFAULT_IDLE_EVENT_TIMEOUT_MS, 60_000);
 
@@ -295,7 +295,7 @@ test("E1: start event does not narrow first-event timeout to idle timeout; conte
 	}
 });
 
-test("E1: streamWatchdog is idempotent for default options, allows explicit re-wrap, and validates timeouts", () => {
+test("streamWatchdog is idempotent for default options, allows explicit re-wrap, and validates timeouts", () => {
 	const base: StreamFunction = () => new AssistantMessageEventStream();
 	const onceWrapped = streamWatchdog(base);
 	assert.equal(streamWatchdog(onceWrapped), onceWrapped, "default options wrap is idempotent");
@@ -309,10 +309,10 @@ test("E1: streamWatchdog is idempotent for default options, allows explicit re-w
 });
 
 // ---------------------------------------------------------------------------
-// E2: 0s dead stream, unclosed toolCall filtering, uncooperative iterator, empty end()
+// Dead streams, unclosed toolCall filtering, uncooperative iterator, empty end()
 // ---------------------------------------------------------------------------
 
-test("E2: 0s dead stream stalls after firstEventTimeoutMs and aborts inner signal", async () => {
+test("silent stream stalls after firstEventTimeoutMs and aborts inner signal", async () => {
 	const clock = new FakeClock();
 	let innerSignal!: AbortSignal;
 
@@ -342,7 +342,7 @@ test("E2: 0s dead stream stalls after firstEventTimeoutMs and aborts inner signa
 	if (terminal?.type === "error") assert.equal(terminal.reason, "error");
 });
 
-test("E2: mid-toolCall stall with uncooperative iterator filters unclosed toolCall, preserves usage & completed blocks, 0 unhandled rejections", async () => {
+test("mid-toolCall stall with uncooperative iterator filters unclosed toolCall, preserves usage & completed blocks, with no unhandled rejections", async () => {
 	const clock = new FakeClock();
 	const unhandled: unknown[] = [];
 	const onUnhandled = (reason: unknown) => unhandled.push(reason);
@@ -434,7 +434,7 @@ test("E2: mid-toolCall stall with uncooperative iterator filters unclosed toolCa
 	}
 });
 
-test("E2: empty source.end() without terminal event produces synthetic error instead of hanging", async () => {
+test("empty source.end() without terminal event produces synthetic error instead of hanging", async () => {
 	const clock = new FakeClock();
 	let source!: AssistantMessageEventStream;
 
@@ -462,11 +462,11 @@ test("E2: empty source.end() without terminal event produces synthetic error ins
 });
 
 // ---------------------------------------------------------------------------
-// E3: Pre-aborted fast path, sync throw, sync caller abort during innerFn,
-//     caller abort vs stall, 0 retry storm & retryDrops compatibility
+// Pre-aborted fast path, sync throw, sync caller abort during innerFn,
+// caller abort vs stall, zero auto-retries & retryDrops compatibility
 // ---------------------------------------------------------------------------
 
-test("E3: pre-aborted signal never invokes innerFn, starts 0 timers, and marks usage unadmitted", async () => {
+test("pre-aborted signal never invokes innerFn, starts 0 timers, and marks usage unadmitted", async () => {
 	const clock = new FakeClock();
 	let invoked = 0;
 	const wrapped = streamWatchdog(() => {
@@ -494,7 +494,7 @@ test("E3: pre-aborted signal never invokes innerFn, starts 0 timers, and marks u
 	if (terminal?.type === "error") assert.equal(terminal.reason, "aborted");
 });
 
-test("E3: synchronous innerFn throw cleans up timers and resolves both for-await and result() with error", async () => {
+test("synchronous innerFn throw cleans up timers and resolves both for-await and result() with error", async () => {
 	const clock = new FakeClock();
 	const wrapped = streamWatchdog(() => {
 		throw new Error("missing credentials");
@@ -515,7 +515,7 @@ test("E3: synchronous innerFn throw cleans up timers and resolves both for-await
 	assert.equal(terminal?.type, "error");
 });
 
-test("E3: synchronous caller abort during innerFn cleans up timers, stops source, and returns aborted", async () => {
+test("synchronous caller abort during innerFn cleans up timers, stops source, and returns aborted", async () => {
 	const clock = new FakeClock();
 	const caller = new AbortController();
 	let innerSignal!: AbortSignal;
@@ -545,7 +545,7 @@ test("E3: synchronous caller abort during innerFn cleans up timers, stops source
 	assert.equal(events.at(-1)?.type, "error");
 });
 
-test("E3: caller abort before timeout preserves native abort usage; stall stays error even if inner pushes aborted", async () => {
+test("caller abort before timeout preserves native abort usage; stall stays error even if inner pushes aborted", async () => {
 	// Part A: caller abort with native usage first-refusal
 	{
 		const clock = new FakeClock();
@@ -619,7 +619,7 @@ test("E3: caller abort before timeout preserves native abort usage; stall stays 
 	}
 });
 
-test("E3: Agent loop stops on stall with 0 auto-retries and retryDrops accepts the failed message", async () => {
+test("Agent loop stops on stall with 0 auto-retries and retryDrops accepts the failed message", async () => {
 	const clock = new FakeClock();
 	let calls = 0;
 
@@ -660,11 +660,11 @@ test("E3: Agent loop stops on stall with 0 auto-retries and retryDrops accepts t
 });
 
 // ---------------------------------------------------------------------------
-// E4: 0 timer leaks, paused-iterator .result(), result-only delta reset,
-//     early return()/end(), WorkerRequestStream queue & multi-turn handoff
+// Timer cleanup, paused-iterator .result(), result-only delta reset,
+// early return()/end(), WorkerRequestStream queue & multi-turn handoff
 // ---------------------------------------------------------------------------
 
-test("E4: normal completion clears timers without aborting inner signal; post-done end()/return() are no-ops", async () => {
+test("normal completion clears timers without aborting inner signal; post-done end()/return() are no-ops", async () => {
 	const clock = new FakeClock();
 	let source!: AssistantMessageEventStream;
 	let innerSignal!: AbortSignal;
@@ -698,7 +698,76 @@ test("E4: normal completion clears timers without aborting inner signal; post-do
 	assert.equal(innerSignal.aborted, false);
 });
 
-test("E4b: result-only consumer (no explicit for-await) resets timer on active deltas and completes", async () => {
+test("caller abort racing with normal source completion still yields terminal done event", async () => {
+	const clock = new FakeClock();
+	const caller = new AbortController();
+	let source!: AssistantMessageEventStream;
+
+	const wrapped = streamWatchdog(() => {
+		source = new AssistantMessageEventStream();
+		return source;
+	}, {
+		firstEventTimeoutMs: 120_000,
+		idleEventTimeoutMs: 60_000,
+		setTimeoutFn: clock.setTimeoutFn,
+		clearTimeoutFn: clock.clearTimeoutFn,
+	});
+
+	const stream = wrapped(MODEL, CONTEXT, { signal: caller.signal });
+	const iterator = stream[Symbol.asyncIterator]();
+
+	source.push({ type: "start", partial: makeMessage({ stopReason: "pending" }) });
+	const first = await iterator.next();
+	assert.equal(first.done, false);
+	assert.equal(first.value.type, "start");
+
+	// Resolve source.result() and abort callerSignal in the same synchronous turn
+	// so finishNormal() sets this.final before handleCallerAbort()'s microtask wakes events().
+	const doneMsg = makeMessage({ stopReason: "stop", content: [{ type: "text", text: "finished" }] });
+	source.push({ type: "done", reason: "stop", message: doneMsg });
+	caller.abort();
+	await tick();
+
+	const remaining: AssistantMessageEvent[] = [];
+	while (true) {
+		const step = await iterator.next();
+		if (step.done) break;
+		remaining.push(step.value);
+	}
+	const result = await stream.result();
+
+	assert.equal(result, doneMsg);
+	assert.equal(clock.activeCount, 0);
+	assert.equal(remaining.length, 1);
+	assert.deepEqual(remaining[0], { type: "done", reason: "stop", message: doneMsg });
+});
+
+test("stream.end(doneMessage) yields a single terminal done event for stop, length, and toolUse", async () => {
+	for (const reason of ["stop", "length", "toolUse"] as const) {
+		const clock = new FakeClock();
+		const wrapped = streamWatchdog(() => new AssistantMessageEventStream(), {
+			firstEventTimeoutMs: 120_000,
+			idleEventTimeoutMs: 60_000,
+			setTimeoutFn: clock.setTimeoutFn,
+			clearTimeoutFn: clock.clearTimeoutFn,
+		});
+
+		const stream = wrapped(MODEL, CONTEXT);
+		const eventsPromise = collect(stream);
+		await tick();
+
+		const doneMsg = makeMessage({ stopReason: reason, content: [{ type: "text", text: reason }] });
+		stream.end(doneMsg);
+
+		const [events, result] = await Promise.all([eventsPromise, stream.result()]);
+		assert.equal(result, doneMsg);
+		assert.equal(clock.activeCount, 0);
+		assert.equal(events.length, 1, `expected one terminal done event for stopReason=${reason}`);
+		assert.deepEqual(events[0], { type: "done", reason, message: doneMsg });
+	}
+});
+
+test("result-only consumer (no explicit for-await) resets timer on active deltas and completes", async () => {
 	const clock = new FakeClock();
 	let source!: AssistantMessageEventStream;
 
@@ -736,7 +805,7 @@ test("E4b: result-only consumer (no explicit for-await) resets timer on active d
 	assert.equal(clock.activeCount, 0);
 });
 
-test("E4c: early iterator.return() and early stream.end() clear timers and abort inner signal immediately", async () => {
+test("early iterator.return() and early stream.end() clear timers and abort inner signal immediately", async () => {
 	// Early unstarted iterator.return()
 	{
 		const clock = new FakeClock();
@@ -806,7 +875,7 @@ test("E4c: early iterator.return() and early stream.end() clear timers and abort
 	}
 });
 
-test("E4: queued WorkerRequestStream requests do not start watchdog timer until admitted", async () => {
+test("queued WorkerRequestStream requests do not start watchdog timer until admitted", async () => {
 	configureWorkerRequestAdmission(() => 1);
 	const clock = new FakeClock();
 	const sources: AssistantMessageEventStream[] = [];
@@ -858,7 +927,7 @@ test("E4: queued WorkerRequestStream requests do not start watchdog timer until 
 	}
 });
 
-test("E4a + E4 multi-turn: paused-iterator .result() resolves toolUse and iterator.return() retires parked Claude child; multi-turn handoff survives tool wait > firstEventTimeoutMs", { timeout: 10_000 }, async (t) => {
+test("paused-iterator .result() resolves toolUse and iterator.return() retires parked Claude child; multi-turn handoff survives tool wait > firstEventTimeoutMs", { timeout: 10_000 }, async (t) => {
 	const heldRead = { id: "toolu_wd_read", name: "read", arguments: { path: "notes.md" } };
 	const toolUseLines = [
 		streamEvent({ type: "message_start", message: { usage: {} } }),
@@ -934,10 +1003,10 @@ test("E4a + E4 multi-turn: paused-iterator .result() resolves toolUse and iterat
 });
 
 // ---------------------------------------------------------------------------
-// E5: Claude Code buffered toolInputDelta regression & hung CLI child kill
+// Claude Code buffered toolInputDelta regression & hung CLI child kill
 // ---------------------------------------------------------------------------
 
-test("E5: Claude Code buffered toolInputDelta chunks keep watchdog alive past idleEventTimeoutMs", { timeout: 10_000 }, async (t) => {
+test("Claude Code buffered toolInputDelta chunks keep watchdog alive past idleEventTimeoutMs", { timeout: 10_000 }, async (t) => {
 	const clock = new FakeClock();
 	const call = { id: "toolu_wd_big", name: "read", arguments: { path: "very/long/path.ts", extra: "123456" } };
 	const jsonChunks = [
@@ -999,7 +1068,7 @@ test("E5: Claude Code buffered toolInputDelta chunks keep watchdog alive past id
 	assert.equal(clock.activeCount, 0);
 });
 
-test("E5: hanging Claude CLI child triggers stall error and kills child process", { timeout: 10_000 }, async (t) => {
+test("hanging Claude CLI child triggers stall error and kills child process", { timeout: 10_000 }, async (t) => {
 	const clock = new FakeClock();
 	const { runClaude, children } = createFakeClaudeRun(t, [CHECKPOINT, HOLD]);
 	const watchedClaude = streamWatchdog(createClaudeCodeStreamFunction(runClaude), {

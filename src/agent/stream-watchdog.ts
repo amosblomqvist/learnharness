@@ -120,12 +120,7 @@ class WatchdogStream extends AssistantMessageEventStream {
 			source = innerFn(model, context, { ...options, signal: this.innerController.signal });
 		} catch (error) {
 			this.constructing = false;
-			const aborted = this.callerSignal?.aborted === true;
-			const msg = this.buildSyntheticMessage(
-				aborted ? "aborted" : "error",
-				aborted ? "Stream aborted" : error instanceof Error ? error.message : "Stream failed to start",
-			);
-			this.finalizeSynthetic(msg, true);
+			this.finalizeFailure(error, "Stream failed to start");
 			return;
 		}
 		this.constructing = false;
@@ -142,7 +137,7 @@ class WatchdogStream extends AssistantMessageEventStream {
 		// still resolve and hand off worker continuations without deadlock.
 		void Promise.resolve(this.source.result()).then(
 			(message) => this.finishNormal(message),
-			(error: unknown) => this.finishSourceFailure(error),
+			(error: unknown) => this.finalizeFailure(error, "Stream failed"),
 		).catch(() => {});
 
 		if (this.callerSignal?.aborted) {
@@ -246,14 +241,31 @@ class WatchdogStream extends AssistantMessageEventStream {
 		super.end(message);
 	}
 
-	private finishSourceFailure(error: unknown): void {
+	private finalizeFailure(error: unknown, fallbackMessage: string): void {
 		if (this.final) return;
 		const aborted = this.callerSignal?.aborted === true;
 		const msg = this.buildSyntheticMessage(
 			aborted ? "aborted" : "error",
-			aborted ? "Stream aborted" : error instanceof Error ? error.message : "Stream failed",
+			aborted ? "Stream aborted" : error instanceof Error ? error.message : fallbackMessage,
 		);
 		this.finalizeSynthetic(msg, true);
+	}
+
+	private terminalEvent(): Terminal | undefined {
+		if (this.syntheticTerminal) return this.syntheticTerminal;
+		if (!this.final) return undefined;
+		switch (this.final.stopReason) {
+			case "stop":
+			case "length":
+			case "toolUse":
+			case "deferred":
+				return { type: "done", reason: this.final.stopReason, message: this.final };
+			case "aborted":
+			case "error":
+				return { type: "error", reason: this.final.stopReason, error: this.final };
+			default:
+				return { type: "error", reason: "error", error: this.final };
+		}
 	}
 
 	private readonly onActivity = (kind: StreamActivityKind): void => {
@@ -343,11 +355,8 @@ class WatchdogStream extends AssistantMessageEventStream {
 				const step = await this.nextWithWake();
 				if (step === WOKE) {
 					terminal = true;
-					if (this.syntheticTerminal) {
-						yield this.syntheticTerminal;
-					} else if (this.final && (this.final.stopReason === "error" || this.final.stopReason === "aborted")) {
-						yield { type: "error", reason: this.final.stopReason, error: this.final };
-					}
+					const event = this.terminalEvent();
+					if (event) yield event;
 					return;
 				}
 				if (this.syntheticTerminal) {
@@ -402,22 +411,14 @@ class WatchdogStream extends AssistantMessageEventStream {
 				super.end(msg);
 			}
 			terminal = true;
-			if (this.syntheticTerminal) yield this.syntheticTerminal;
+			const event = this.terminalEvent();
+			if (event) yield event;
 		} catch (error) {
-			if (!this.final) {
-				const aborted = this.callerSignal?.aborted === true;
-				const msg = this.buildSyntheticMessage(
-					aborted ? "aborted" : "error",
-					aborted ? "Stream aborted" : error instanceof Error ? error.message : "Stream failed",
-				);
-				this.finalizeSynthetic(msg, true);
-			}
+			if (terminal) return;
+			this.finalizeFailure(error, "Stream failed");
 			terminal = true;
-			if (this.syntheticTerminal) {
-				yield this.syntheticTerminal;
-			} else if (this.final && (this.final.stopReason === "error" || this.final.stopReason === "aborted")) {
-				yield { type: "error", reason: this.final.stopReason, error: this.final };
-			}
+			const event = this.terminalEvent();
+			if (event) yield event;
 		} finally {
 			if (!terminal) this.abortEarly();
 		}
