@@ -634,7 +634,6 @@ export function activate(ctx) {
 }
 
 export async function verifyPluginServer(url, home, headers = {}) {
-	const directory = path.join(home, "data", "plugins", "native-smoke");
 	const dataDirectory = path.join(home, "data", "plugin-data", "native-smoke");
 	const activated = path.join(dataDirectory, "activated.txt");
 	const disabled = path.join(dataDirectory, "disabled.txt");
