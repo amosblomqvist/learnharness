@@ -26,14 +26,14 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 
 # Verify your work
 
-`npm run verify` is the definition of done. Run it before you report a task finished. It runs six steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step.
+`npm run verify` is the definition of done. Run it before you report a task finished, whether or not a hook runs it for you. It runs six steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step. See [Automatic checks](#automatic-checks) for the hooks that run it.
 
-- `npm run verify -- --failures-only` prints only the error lines of each failing step (tsc errors, ESLint problems, failing tests) and falls back to the raw tail when it finds none.
+- `npm run verify -- --failures-only` prints only the error lines of each failing step (tsc errors, ESLint problems, failing tests) and falls back to the raw tail when it finds none. The Stop hook uses it.
 - `npm run verify -- --full` runs the whole `npm test` in the `tests` step instead of `test:changed`. CI runs this, with `--stream`.
-- `--stream` pipes each step's output live, prefixed with `[<step>]` (or grouped with `::group::` when `GITHUB_ACTIONS` is set), so a hanging step is visible. It is on by default when `CI` is set; `--no-stream` turns it off.
+- `--stream` pipes each step's output live, prefixed with `[<step>]` (or grouped with `::group::` when `GITHUB_ACTIONS` is set), so a hanging step is visible. It is on by default when `CI` is set; `--no-stream` turns it off. The Stop hook never streams.
 - `--skip=<step>[,<step>]` skips named steps.
 - Exit codes: `0` all steps passed, `1` a step failed, `2` bad argument or lock/IO error (verify did not run), `3` lock wait timed out, `130`/`143`/`129` interrupted by SIGINT/SIGTERM/SIGHUP. On interrupt, verify stops the running step's whole process tree before it releases the lock.
-- One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes with exit code 3; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. A lock whose holder is dead, or older than 30 minutes, is taken over.
+- One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes with exit code 3; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. The Stop hook waits only 5 seconds, then warns that another verify holds the lock (pid N) and does not block. A lock whose holder is dead, or older than 30 minutes, is taken over.
 - `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When no test name matches a changed source file, it prints `[test:changed] no matching tests for: ...` and exits 0. Green does not mean tested: run the area script for the code you touched.
 - Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
 
@@ -52,6 +52,26 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 
 - `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a separate job.
 - To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
+
+## Automatic checks
+
+Claude Code, Codex and Antigravity run the same two hooks. After an edit, this checkout's ESLint checks each edited `.ts`/`.tsx`/`.js`/`.mjs`/`.jsx` file inside it; files in other repos are skipped. When the agent tries to stop with changed code files or new commits since session start, the Stop hook runs `npm run verify -- --failures-only` and sends the failures back, each failing step with its own tail. It blocks at most 3 times in a row on unchanged code, then lets the agent stop with a warning. Exit codes 2, 3 and 129/130/143 only warn: they mean verify could not start, the lock is held, or something other than the hook's own timeout interrupted verify, which the agent cannot fix by editing code, so the hook never blocks on them. If `git status` or `git diff HEAD` fails, the hook prints one `[stop-gate]` line on stderr and allows the stop.
+
+| Agent | Config | Per-file lint | Stop gate | Notes |
+| --- | --- | --- | --- | --- |
+| Claude Code | `.claude/settings.json` | `Edit`, `Write`, `MultiEdit`. Errors go back to the model | `decision: block` | Cap warning via `systemMessage` |
+| Codex | `.codex/hooks.json` | `apply_patch`. Errors arrive as `additionalContext`, the edit stands | `decision: block` | Shell edits are not linted, the Stop gate catches them |
+| Antigravity | `.agents/hooks.json` | `write_file`, `edit_file`. Errors replace the tool result, which says the edit was applied | `decision: continue` | Cap warning on stderr only. Not tested live |
+
+- Codex ignores project config until the project is trusted, then asks you to approve each hook. Review them with `/hooks`. For `codex exec`, pass `--trust`, plus `--dangerously-bypass-hook-trust` if the hooks were never approved. Editing a hook voids its approval.
+- Codex hooks did not fire in an untrusted linked worktree (`git worktree add`). Trusting the worktree may fix this, nobody has checked. If no hook runs, run `npm run verify` yourself.
+- The Codex and Antigravity hook commands run through POSIX `sh` (Linux, macOS, WSL or Git Bash). Claude Code's hooks call `node` directly.
+- Without `node_modules`, per-file lint is skipped and the Stop hook warns instead of blocking. Run `npm ci`.
+- If verify hits the Stop hook's 280 s limit, the hook warns and names the step that was running, so run that step yourself.
+- The Stop hook keeps its per-session state in `lh-stop-verify-<hash>.json` in the OS temp dir. The name is a hash of the session id. Files older than 7 days are deleted at session start.
+- Known limitations, not covered by tests against the real agents: Antigravity's `overwriteResult` (the per-file lint reply) has not been checked live; Codex hooks need a trusted project (`--trust` for `codex exec`) and per-file lint covers only `apply_patch`; both configs run through POSIX `sh -c`, so they do not run on native Windows.
+- `npm run hooks:doctor` checks that hooks can run in this checkout: git and a work tree, the Node version against `engines.node`, POSIX `sh`, `node_modules/.bin`, ESLint, that each agent config parses and points at existing adapters, and a session-start dry run per adapter. It is read-only and exits 1 when a required check fails. Run it when a hook seems silent.
+- Hook logic lives in `scripts/hooks/core/` (`lint-file.mjs`, `stop-gate.mjs`). The files in `scripts/hooks/adapters/` only translate each agent's payloads, so change behavior in core.
 
 # Generated files
 
