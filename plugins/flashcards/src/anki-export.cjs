@@ -52,12 +52,10 @@ function findClosingInlineMath(src, start) {
       continue;
     }
     if (ch === '$') {
-      if (src[j + 1] === '$') { j++; continue; }
+      if (src[j + 1] === '$') return -1;
       const prev = src[j - 1];
       const after = src[j + 1];
-      if (!/\s/.test(prev) && !(after !== undefined && after >= '0' && after <= '9')) {
-        return j;
-      }
+      return !/\s/.test(prev) && !(after !== undefined && after >= '0' && after <= '9') ? j : -1;
     }
   }
   return -1;

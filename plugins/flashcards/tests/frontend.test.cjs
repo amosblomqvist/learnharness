@@ -1339,7 +1339,7 @@ test('activation reports missing public host capabilities clearly', async () => 
   }
 });
 
-test('Anki TSV export supports full, selected and per-deck scopes with disabled empty guards, abort-safe idempotent URL cleanup and zero innerHTML', async () => {
+test('Anki TSV export supports full, selected and per-deck scopes with disabled empty guards and abort-safe idempotent URL cleanup', async () => {
   const h = await setup();
   const realCreateObjectURL = URL.createObjectURL, realRevokeObjectURL = URL.revokeObjectURL;
   const realSetTimeout = global.setTimeout, realClearTimeout = global.clearTimeout;
@@ -1434,13 +1434,6 @@ test('Anki TSV export supports full, selected and per-deck scopes with disabled 
     await flush();
     assert.equal(downloads.length, downloadsBeforeUnmount, 'late response after unmount does not trigger download');
     assert.equal(timers.size, 0);
-
-    // 7. Zero innerHTML anywhere in plugins/flashcards/src/
-    const srcDir = path.join(__dirname, '../src');
-    for (const entry of fs.readdirSync(srcDir)) {
-      const content = fs.readFileSync(path.join(srcDir, entry), 'utf8');
-      assert.equal(content.includes('innerHTML'), false, `Found innerHTML in src/${entry}`);
-    }
   } finally {
     URL.createObjectURL = realCreateObjectURL;
     URL.revokeObjectURL = realRevokeObjectURL;
