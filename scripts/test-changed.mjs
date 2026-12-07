@@ -1,47 +1,41 @@
 #!/usr/bin/env node
-import { execSync, spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveBase } from "./lib/base-ref.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-function getChangedFiles() {
+function git(args) {
+	return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+}
+
+function getChangedFiles(base) {
 	const files = new Set();
 
-	// 1. Uncommitted changes (staged, unstaged, untracked)
+	// 1. Uncommitted changes (staged, unstaged, untracked); NUL-separated so paths are never quoted.
 	try {
-		const status = execSync("git status --porcelain", { cwd: ROOT, encoding: "utf8" });
-		for (const line of status.split("\n")) {
-			if (!line.trim()) continue;
-			const parts = line.slice(3).trim().split(" -> ");
-			const filePath = parts[parts.length - 1];
-			if (filePath) files.add(filePath);
+		const tokens = git(["status", "--porcelain=v1", "-z"]).split("\0");
+		for (let i = 0; i < tokens.length; i++) {
+			const entry = tokens[i];
+			if (entry.length < 4) continue;
+			const xy = entry.slice(0, 2);
+			files.add(entry.slice(3));
+			if (xy.includes("R") || xy.includes("C")) i++;
 		}
 	} catch {
 		/* git status failed */
 	}
 
-	// 2. Uncommitted diff against HEAD
-	try {
-		const diff = execSync("git diff --name-only HEAD", { cwd: ROOT, encoding: "utf8" });
-		for (const line of diff.split("\n")) {
-			if (line.trim()) files.add(line.trim());
-		}
-	} catch {
-		/* git diff HEAD failed */
-	}
-
-	// 3. Committed branch changes against dev or origin/dev
-	for (const base of ["origin/dev...HEAD", "dev...HEAD"]) {
+	// 2. Committed branch changes against the base
+	if (base) {
 		try {
-			const branchDiff = execSync(`git diff --name-only ${base}`, { cwd: ROOT, encoding: "utf8" });
-			for (const line of branchDiff.split("\n")) {
-				if (line.trim()) files.add(line.trim());
+			for (const line of git(["diff", "--name-only", "-z", `${base.sha}...HEAD`]).split("\0")) {
+				if (line) files.add(line);
 			}
-			break;
 		} catch {
-			/* try next base */
+			/* diff failed */
 		}
 	}
 
@@ -91,7 +85,12 @@ function findMatchingTests(changedFiles) {
 	return Array.from(matched).sort();
 }
 
-const changed = getChangedFiles();
+const base = resolveBase(ROOT, { tool: "test:changed" });
+if (base?.error) {
+	console.error(`test:changed: ${base.error}`);
+	process.exit(2);
+}
+const changed = getChangedFiles(base);
 if (changed.length === 0) {
 	console.log("No modified or untracked files detected in working tree.");
 	process.exit(0);
@@ -99,9 +98,13 @@ if (changed.length === 0) {
 
 const matchedTests = findMatchingTests(changed);
 if (matchedTests.length === 0) {
-	console.log(`Changed files detected (${changed.length}), but no direct test files matched.`);
-	console.log("Consider running a targeted slice (e.g. npm run test:workspaces, npm run test:settings) or pass specific files:");
-	console.log("  node scripts/run-tests.mjs tests/<filename>.test.ts");
+	const sources = changed.filter((file) => /\.(?:ts|tsx|js|mjs|cjs|jsx)$/.test(file) && !file.startsWith("tests/"));
+	if (sources.length > 0) {
+		console.log(`[test:changed] no matching tests for: ${sources.join(", ")}`);
+		console.log("[test:changed] run the relevant test:* script (e.g. npm run test:settings), `node scripts/run-tests.mjs tests/<name>.test.ts`, or `npm test`.");
+	} else {
+		console.log(`[test:changed] ${changed.length} changed file(s), none of them source code with tests.`);
+	}
 	process.exit(0);
 }
 
