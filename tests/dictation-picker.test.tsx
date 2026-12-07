@@ -263,14 +263,27 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	const f = await fixture();
 	const { KeysSection } = await import("../components/settings/keys-section.tsx");
 	await f.render(<KeysSection />);
-	const select = document.querySelector<HTMLSelectElement>('[data-testid="dictation-engine"]')!;
-	assert.deepEqual([...select.querySelectorAll('option')].map(option => option.value), ["", "deepgram", "parakeet", "custom", "openai", "groq"]);
-	await act(async () => {
-		// linkedom's select value is getter-only; use the browser change event
-		// with the selected option reflected by the DOM.
-		Object.defineProperty(select, "value", { configurable: true, value: "parakeet" });
-		select.dispatchEvent(new window.Event("change", { bubbles: true }));
-	});
+	const select = byTest("dictation-engine");
+	assert.equal(select.tagName, "BUTTON");
+	assert.match(select.textContent!, /Choose an engine/);
+	await click(select);
+	let options = byTest("dictation-engine-menu");
+	assert(options.hasAttribute("data-lh-menu-options"));
+	assert.deepEqual([...options.querySelectorAll('button')].map(option => option.dataset.testid),
+		["deepgram", "parakeet", "custom", "openai", "groq"].map(id => `dictation-engine-${id}`));
+	await key(options, "ArrowDown");
+	assert.equal(document.activeElement, byTest("dictation-engine-deepgram"));
+	await key(byTest("dictation-engine-deepgram"), "ArrowDown");
+	assert.equal(document.activeElement, byTest("dictation-engine-parakeet"));
+	await key(byTest("dictation-engine-parakeet"), "Escape");
+	assert.equal(byTest("dictation-engine-menu"), null);
+	assert.equal(document.activeElement, select);
+	await click(select);
+	options = byTest("dictation-engine-menu");
+	assert(options);
+	await click(byTest("dictation-engine-parakeet"));
+	assert.equal(byTest("dictation-engine-menu"), null);
+	assert.match(select.textContent!, /Parakeet/);
 	assert.equal(f.state.record.dictation?.engine, "parakeet");
 	const group = byTest("group-dictation");
 	assert.match(group.textContent!, /Download.*670 MB/);
@@ -280,6 +293,32 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	assert.equal(select.disabled, true);
 	const download = [...group.querySelectorAll('button')].find(button => button.textContent === "Download")!;
 	assert.equal(download.disabled, true);
+});
+
+test("Groq model selection uses the same menu, and capture or an outside click dismisses it", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "groq", language: "pl" };
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	const engine = byTest("dictation-engine");
+	const model = byTest("dictation-groq-model");
+	assert.match(engine.textContent!, /Groq/);
+	assert.match(model.textContent!, /whisper-large-v3-turbo/);
+	await click(model);
+	assert(byTest("dictation-groq-model-menu"));
+	await act(async () => { setDictationActive(true); });
+	assert.equal(byTest("dictation-groq-model-menu"), null);
+	assert.equal(model.disabled, true);
+	await act(async () => { setDictationActive(false); });
+	await click(model);
+	await act(async () => { document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); });
+	assert.equal(byTest("dictation-groq-model-menu"), null);
+	await click(model);
+	await click(byTest("dictation-groq-model-whisper-large-v3"));
+	assert.equal(f.state.record.dictation?.groqModel, "whisper-large-v3");
+	assert.equal(f.state.record.dictation?.language, "pl");
+	assert.equal(f.state.record.dictation?.engine, "groq");
 });
 
 test("the shared model menu preserves ranking, provider identity, keyboard clamping, and row content", async () => {

@@ -4,7 +4,52 @@ import { useEffect, useRef, useState } from "react";
 import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { useDictationActive } from "@/components/dictation-state";
-import { SettingsRow, ThinSelect } from "./controls";
+import { SettingsMenuTrigger, SettingsRow } from "./controls";
+import { MenuShell } from "@/components/menu-shell";
+import { useInteractionLayers } from "@/components/interaction-layers";
+
+/** Small fixed catalog, using the same shell and keyboard behavior as the
+ * other settings menus. No search box needed for two or five choices. */
+function DictationChoiceMenu({ label, selected, choices, placeholder, testid, disabled, onPick }: {
+	label: string;
+	selected: string;
+	choices: readonly { id: string; label: string }[];
+	placeholder: string;
+	testid: string;
+	disabled: boolean;
+	onPick: (id: string) => void;
+}) {
+	const [open, setOpen] = useState(false);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const interactions = useInteractionLayers();
+	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+	useEffect(() => {
+		if (!open) return;
+		const dismiss = (event: PointerEvent) => {
+			const popup = interactions.getTopLayer();
+			if (popup?.kind !== "popup" || popup.anchorRef?.current !== triggerRef.current || !interactions.isElementEligible(popup.rootRef.current)) return;
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			if (!triggerRef.current?.contains(target) && !popup.rootRef.current?.contains(target)) setOpen(false);
+		};
+		document.addEventListener("pointerdown", dismiss);
+		return () => document.removeEventListener("pointerdown", dismiss);
+	}, [open, interactions]);
+	return <>
+		<SettingsMenuTrigger ref={triggerRef} value={choices.find(choice => choice.id === selected)?.label ?? placeholder}
+			aria-label={label} aria-expanded={open && !disabled} data-testid={testid} disabled={disabled}
+			className="min-w-20 max-w-[65%]" onClick={() => setOpen(value => !value)} />
+		{open && !disabled && <MenuShell anchorRef={triggerRef} testid={`${testid}-menu`} preferredSide="down"
+			menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+			onClose={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}>
+			{choices.map(choice => <button type="button" key={choice.id} data-testid={`${testid}-${choice.id}`}
+				className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-card-foreground ${selected === choice.id ? "bg-muted/60" : ""}`}
+				onClick={() => { setOpen(false); triggerRef.current?.focus(); onPick(choice.id); }}>
+				<span>{choice.label}</span>{selected === choice.id && <span aria-hidden>✓</span>}
+			</button>)}
+		</MenuShell>}
+	</>;
+}
 
 export function DictationEngineSetting({ deepgramReady }: { deepgramReady: boolean }) {
 	const preference = useDictationLanguage();
@@ -13,12 +58,10 @@ export function DictationEngineSetting({ deepgramReady }: { deepgramReady: boole
 	const disabled = active || preference.saving || preference.section === undefined;
 	return <>
 		<SettingsRow label="Engine" dimmed={active} testid="row-dictation-engine">
-			<ThinSelect value={selected} ariaLabel="Dictation engine" testid="dictation-engine" disabled={disabled} onChange={value => {
-				if (isDictationEngineId(value)) void preference.savePatch({ engine: value });
-			}}>
-				{!selected && <option value="" disabled>Choose an engine</option>}
-				{DICTATION_ENGINES.map(engine => <option key={engine.id} value={engine.id}>{engine.label}</option>)}
-			</ThinSelect>
+			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={DICTATION_ENGINES} placeholder="Choose an engine"
+				testid="dictation-engine" disabled={disabled} onPick={value => {
+					if (isDictationEngineId(value)) void preference.savePatch({ engine: value });
+				}} />
 		</SettingsRow>
 		{preference.error && <p role="alert" className="text-xs text-destructive">{preference.error}</p>}
 	</>;
@@ -28,11 +71,11 @@ export function GroqDictationModelSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
 	return <SettingsRow label="Model" dimmed={active}>
-		<ThinSelect ariaLabel="Groq dictation model" value={preference.section?.groqModel ?? GROQ_DICTATION_MODELS[0]} disabled={active || preference.saving} onChange={value => {
-			if (isGroqDictationModel(value)) void preference.savePatch({ groqModel: value });
-		}}>
-			{GROQ_DICTATION_MODELS.map(model => <option key={model} value={model}>{model}</option>)}
-		</ThinSelect>
+		<DictationChoiceMenu label="Groq dictation model" selected={preference.section?.groqModel ?? GROQ_DICTATION_MODELS[0]}
+			choices={GROQ_DICTATION_MODELS.map(model => ({ id: model, label: model }))} placeholder="Choose a model"
+			testid="dictation-groq-model" disabled={active || preference.saving} onPick={value => {
+				if (isGroqDictationModel(value)) void preference.savePatch({ groqModel: value });
+			}} />
 	</SettingsRow>;
 }
 
