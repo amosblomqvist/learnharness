@@ -67,3 +67,4 @@ export { antigravityBrowserResponse, antigravityInstallationResponse, antigravit
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
+export * from "./study-schedule.ts";
