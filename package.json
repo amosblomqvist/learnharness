@@ -43,6 +43,7 @@
 		"check:generated": "node scripts/check-generated.mjs",
 		"check:ratchet": "node scripts/check-ratchet.mjs",
 		"check:plugins": "node scripts/check-plugins.mjs",
+		"hooks:doctor": "node scripts/hooks/doctor.mjs",
 		"verify": "node scripts/verify.mjs",
 		"desktop:dev": "concurrently -k \"npm run dev\" \"LH_DEV_URL=http://localhost:3000 electron .\"",
 		"dev:fresh": "bash scripts/dev-fresh.sh",

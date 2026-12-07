@@ -1,14 +1,16 @@
 /**
  * verify.mjs tests: pure parts (argument parsing, failure extractors, failure printing), one real
  * run with a fast step that fails (ratchet with an unresolvable base), and signal handling against
- * a copy of verify.mjs whose steps are long-running fake scripts.
+ * a copy of verify.mjs whose steps are long-running fake scripts, plus one round trip of that run through
+ * the stop gate's parser.
  */
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { after } from "node:test";
+import { sessionStart, statePath, stopCheck } from "../scripts/hooks/core/stop-gate.mjs";
 import { EXTRACTORS, extractEslint, extractTests, extractTsc, formatFailure, parseArgs, resolveStream } from "../scripts/verify.mjs";
 
 type StepResult = { step: { name: string }; output: string };
@@ -19,12 +21,15 @@ const extractTscTyped = extractTsc as (lines: string[]) => string[];
 const extractEslintTyped = extractEslint as (lines: string[]) => string[];
 const extractTestsTyped = extractTests as (lines: string[]) => string[];
 const extractors = EXTRACTORS as Record<string, (lines: string[]) => string[]>;
+const stopCheckTyped = stopCheck as (input: { sessionId: string; cwd: string; verifyCommand?: string[]; verifyTimeoutMs?: number }) => Promise<{ action: string; reason?: string; message?: string }>;
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const IS_WINDOWS = process.platform === "win32";
 const tmpDirs: string[] = [];
+const sessions: string[] = [];
 
 after(() => {
+	for (const id of sessions) fs.rmSync((statePath as (id: string) => string)(id), { force: true });
 	for (const dir of tmpDirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -127,8 +132,8 @@ test("a real verify run reports a failing step and exits 1", () => {
  */
 async function interruptVerify(signal: "SIGINT" | "SIGTERM" | "SIGHUP", ignoreSignals: boolean) {
 	const dir = makeTmpDir("lh-verify-signal-");
-	fs.mkdirSync(path.join(dir, "scripts"));
-	for (const file of ["verify.mjs", "verify-lock.mjs"]) fs.copyFileSync(path.join(REPO_ROOT, "scripts", file), path.join(dir, "scripts", file));
+	fs.mkdirSync(path.join(dir, "scripts", "lib"), { recursive: true });
+	for (const file of ["verify.mjs", "verify-lock.mjs", "lib/kill-timing.mjs"]) fs.copyFileSync(path.join(REPO_ROOT, "scripts", file), path.join(dir, "scripts", file));
 	const pidFile = path.join(dir, "sleeper.pid");
 	const lockFile = path.join(dir, "verify.lock");
 	const ignore = ignoreSignals ? `process.on("SIGINT", () => {}); process.on("SIGTERM", () => {});` : "";
@@ -177,4 +182,40 @@ test("SIGINT escalates to SIGKILL when the step ignores the signal", async () =>
 	assert.equal(code, 130);
 	assert.equal(sleeperAlive, false, "step process should be gone when verify exits");
 	assert.equal(lockLeft, false, "lock should be released");
+});
+
+test("real verify run round-trips through the stop gate parser", async () => {
+	const dir = makeTmpDir("lh-verify-test-");
+	const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+	git("init", "-q", "-b", "main");
+	git("config", "user.email", "t@example.com");
+	git("config", "user.name", "t");
+	git("config", "commit.gpgsign", "false");
+	fs.writeFileSync(path.join(dir, "a.ts"), "export const a = 1;\n");
+	git("add", "-A");
+	git("commit", "-q", "-m", "init");
+	fs.mkdirSync(path.join(dir, "node_modules", ".bin"), { recursive: true });
+	fs.appendFileSync(path.join(dir, ".git", "info", "exclude"), "node_modules/\n");
+	const sessionId = `verify-test-${process.pid}-${Math.random().toString(36).slice(2)}`;
+	sessions.push(sessionId);
+	(sessionStart as (input: { sessionId: string; cwd: string }) => void)({ sessionId, cwd: dir });
+	fs.writeFileSync(path.join(dir, "a.ts"), "export const a = 2;\n");
+
+	const previousBase = process.env.LH_RATCHET_BASE;
+	process.env.LH_RATCHET_BASE = "lh-verify-test-no-such-ref";
+	const previousLock = process.env.LH_VERIFY_LOCK_FILE;
+	process.env.LH_VERIFY_LOCK_FILE = path.join(dir, "verify.lock");
+	try {
+		const verifyCommand = [process.execPath, path.join(REPO_ROOT, "scripts", "verify.mjs"), "--failures-only", "--no-stream", "--skip=typecheck,lint,generated,plugins,tests"];
+		const result = await stopCheckTyped({ sessionId, cwd: dir, verifyCommand, verifyTimeoutMs: 60_000 });
+		assert.equal(result.action, "block", result.reason ?? result.message);
+		const reason = result.reason ?? "";
+		assert.match(reason, /--- ratchet ---\ncheck-ratchet: base ref does not resolve to a merge-base with HEAD: lh-verify-test-no-such-ref/);
+		assert.match(reason, /verify: FAILED: ratchet \(0\/1 steps passed in [\d.]+s; skipped: typecheck, lint, generated, plugins, tests\)/);
+	} finally {
+		if (previousBase === undefined) delete process.env.LH_RATCHET_BASE;
+		else process.env.LH_RATCHET_BASE = previousBase;
+		if (previousLock === undefined) delete process.env.LH_VERIFY_LOCK_FILE;
+		else process.env.LH_VERIFY_LOCK_FILE = previousLock;
+	}
 });

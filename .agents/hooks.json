@@ -1,0 +1,31 @@
+{
+  "learnharness": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh -c 'd=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$d/scripts/hooks/adapters/antigravity.mjs\" ] || exit 0; exec node \"$d/scripts/hooks/adapters/antigravity.mjs\" session-start'",
+        "timeout": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'd=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$d/scripts/hooks/adapters/antigravity.mjs\" ] || exit 0; exec node \"$d/scripts/hooks/adapters/antigravity.mjs\" post-tool-use'",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh -c 'd=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$d/scripts/hooks/adapters/antigravity.mjs\" ] || exit 0; exec node \"$d/scripts/hooks/adapters/antigravity.mjs\" stop'",
+        "timeout": 300
+      }
+    ]
+  }
+}

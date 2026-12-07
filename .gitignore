@@ -31,5 +31,6 @@ xai-credentials.json*
 .fresh-data/
 .orch/
 
-# Claude Code: agent worktrees
+# Claude Code: agent worktrees and personal overrides
 .claude/worktrees/
+.claude/settings.local.json

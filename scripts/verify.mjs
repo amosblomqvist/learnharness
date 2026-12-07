@@ -26,6 +26,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { KILL_FORCED_WAIT_MS, KILL_GRACE_MS } from "./lib/kill-timing.mjs";
 import { acquireLock, LOCK_TIMEOUT_CODE, resolveLockPath } from "./verify-lock.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -42,8 +43,6 @@ const STEPS = [
 const STEP_NAMES = STEPS.map((step) => step.name);
 const SKIP_PREFIX = "--skip=";
 const IS_WINDOWS = process.platform === "win32";
-const KILL_GRACE_MS = 3000;
-const KILL_FORCED_WAIT_MS = 1000;
 /** 128 + signal number, the shell convention. */
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
 

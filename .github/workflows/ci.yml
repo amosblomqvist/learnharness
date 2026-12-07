@@ -74,8 +74,8 @@ jobs:
           node-version: "26"
           cache: npm
       - run: npm ci
-      # Tests for the cross-platform verify tooling. Hook tests (tests/hooks-core.test.ts) join this list when the hooks land.
-      - run: node scripts/run-tests.mjs tests/verify.test.ts tests/verify-lock.test.ts tests/check-ratchet.test.ts
+      # Tests for the cross-platform verify and hook tooling.
+      - run: node scripts/run-tests.mjs tests/verify.test.ts tests/verify-lock.test.ts tests/check-ratchet.test.ts tests/hooks-core.test.ts
 
   e2e:
     name: E2E smoke
