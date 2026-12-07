@@ -171,6 +171,42 @@ describe("GET /api/stt/token", () => {
 		assert.equal(body.message, "Deepgram unreachable");
 	});
 
+	it("names every failed connect attempt when happy-eyeballs gives up", async (t) => {
+		t.mock.method(console, "error", () => {});
+		process.env.DEEPGRAM_API_KEY = "dg-test-key-0123456789";
+		const cause = Object.assign(
+			new AggregateError([
+				Object.assign(new Error("connect ETIMEDOUT 4.53.203.19:443"), { code: "ETIMEDOUT", address: "4.53.203.19", port: 443 }),
+				Object.assign(new Error("connect ENETUNREACH 64:ff9b::435:cb13:443"), { code: "ENETUNREACH", address: "64:ff9b::435:cb13", port: 443 }),
+			]),
+			{ code: "ETIMEDOUT" },
+		);
+		globalThis.fetch = (async () => {
+			throw new TypeError("fetch failed", { cause });
+		}) as typeof fetch;
+
+		const res = await GET();
+		const body = (await res.json()) as { message?: string };
+
+		assert.equal(res.status, 502);
+		assert.equal(body.message, "Deepgram unreachable (ETIMEDOUT 4.53.203.19:443, ENETUNREACH 64:ff9b::435:cb13:443)");
+	});
+
+	it("names the host when DNS lookup fails", async (t) => {
+		t.mock.method(console, "error", () => {});
+		process.env.DEEPGRAM_API_KEY = "dg-test-key-0123456789";
+		const cause = Object.assign(new Error("getaddrinfo ENOTFOUND api.deepgram.com"), { code: "ENOTFOUND", hostname: "api.deepgram.com" });
+		globalThis.fetch = (async () => {
+			throw new TypeError("fetch failed", { cause });
+		}) as typeof fetch;
+
+		const res = await GET();
+		const body = (await res.json()) as { message?: string };
+
+		assert.equal(res.status, 502);
+		assert.equal(body.message, "Deepgram unreachable (ENOTFOUND api.deepgram.com)");
+	});
+
 	it("returns 200 with token when upstream 200 includes access_token", async () => {
 		process.env.DEEPGRAM_API_KEY = "dg-test-key-0123456789";
 		let capturedUrl = "";
