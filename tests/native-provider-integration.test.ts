@@ -90,7 +90,8 @@ const { nativeProviderStatuses, nativeProviderAvailable, nativeProviderPricingUn
 const { piModels, piEngineForSpec } = await import("../src/agent/models.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { MODEL_SLOTS } = await import("../src/core/settings.ts");
-const { normalizeContext, fauxAssistantMessage, fauxThinking, fauxText, fauxToolCall, Type } = await import("@earendil-works/pi-ai");
+const { normalizeContext, fauxAssistantMessage, fauxThinking, fauxText, fauxToolCall } = await import("@earendil-works/pi-ai");
+const { Type } = await import("typebox");
 // Keys/catalog/stores/route imports follow the standalone native query
 // assertion: stores sync the collection and keys also install provider sources.
 const state = (id = readyPin.provider) => control.states[id]!;
