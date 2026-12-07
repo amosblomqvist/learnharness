@@ -77,6 +77,22 @@ jobs:
       # Tests for the cross-platform verify tooling. Hook tests (tests/hooks-core.test.ts) join this list when the hooks land.
       - run: node scripts/run-tests.mjs tests/verify.test.ts tests/verify-lock.test.ts tests/check-ratchet.test.ts
 
+  e2e:
+    name: E2E smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - run: npm run plugins:setup
+      - run: npm run test:e2e
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
   standalone:
     name: Standalone (${{ matrix.platform }})
     strategy:
