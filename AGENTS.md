@@ -27,3 +27,7 @@ The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, created when the first term or decision is resolved. See `docs/agents/domain.md`.
+
+### Fork sync & upstream
+
+Merge `upstream/main` into fork `main` via dedicated sync PRs (never rebase/force-push `main`); prepare upstream candidates on clean `upstream/<topic>` branches off `upstream/main` without fork-only files. See `docs/agents/fork-sync.md` and `docs/adr/0003-fork-sync-and-upstream-workflow.md`.
