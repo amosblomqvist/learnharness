@@ -104,6 +104,58 @@ describe("check-plugins", () => {
 		}
 	});
 
+	it("asks for plugins:setup before building when a plugin's dependencies are not installed", () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-check-plugins-deps-"));
+		const errors: string[] = [];
+		const logError = console.error;
+		console.error = (...args: unknown[]) => errors.push(args.join(" "));
+		try {
+			writeValidPlugin(tmp, "plugins/alpha", "alpha");
+			fs.writeFileSync(path.join(tmp, "plugins/alpha/package.json"), JSON.stringify({ dependencies: { "@codemirror/view": "6.0.0" } }));
+			assert.equal(runCheckPlugins(["--all"], tmp), 1);
+			assert.ok(errors.some((line) => line.includes("plugins/alpha") && line.includes("npm run plugins:setup")));
+		} finally {
+			console.error = logError;
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	it("checks every core plugin's dependencies when only one core plugin changed", () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-check-plugins-core-deps-"));
+		const errors: string[] = [];
+		const logError = console.error;
+		console.error = (...args: unknown[]) => errors.push(args.join(" "));
+		try {
+			git(["init", "-b", "dev"], tmp);
+			git(["config", "user.email", "test@example.com"], tmp);
+			git(["config", "user.name", "Test"], tmp);
+			writeValidPlugin(tmp, "plugins/alpha", "alpha");
+			writeValidPlugin(tmp, "plugins/beta", "beta");
+			fs.writeFileSync(path.join(tmp, "plugins/beta/package.json"), JSON.stringify({ dependencies: { "@codemirror/view": "6.0.0" } }));
+			fs.writeFileSync(path.join(tmp, "core-plugins.json"), JSON.stringify(["alpha", "beta"]));
+			git(["add", "."], tmp);
+			git(["commit", "-m", "init"], tmp);
+			git(["checkout", "-b", "feat/test"], tmp);
+			fs.writeFileSync(path.join(tmp, "plugins/alpha/main.js"), `export function registerModeRenderer() { return () => null; }\n`);
+			assert.equal(runCheckPlugins([], tmp), 1);
+			assert.ok(errors.some((line) => line.includes("plugins/beta") && line.includes("npm run plugins:setup")));
+		} finally {
+			console.error = logError;
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	it("skips the dependency check when nothing is built", () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-check-plugins-nobuild-"));
+		try {
+			writeValidPlugin(tmp, "plugins/alpha", "alpha");
+			fs.writeFileSync(path.join(tmp, "plugins/alpha/package.json"), JSON.stringify({ dependencies: { "@codemirror/view": "6.0.0" } }));
+			assert.equal(runCheckPlugins(["--all"], tmp, { build: false }), 0);
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
 	it("fails with a clear message when the core plugin build fails", () => {
 		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-check-plugins-build-"));
 		try {

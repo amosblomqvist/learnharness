@@ -63,6 +63,7 @@ jobs:
 
   windows-scripts:
     name: Verify scripts on Windows
+    if: github.event_name != 'pull_request'
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -95,6 +96,8 @@ jobs:
 
   standalone:
     name: Standalone (${{ matrix.platform }})
+    # Push and workflow_dispatch only: pull requests skip the OS matrix.
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:

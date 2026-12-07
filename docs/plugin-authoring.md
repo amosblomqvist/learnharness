@@ -193,7 +193,7 @@ Keep the same project layout and build locally. Either copy the completed `dist/
    }
    ```
 
-3. From the plugin project, supply the directory shown in Settings:
+3. From the plugin project, run the `install:local` script from step 2 (a script in your plugin's `package.json`, not a LearnHarness root command), passing the directory shown in Settings:
 
    ```sh
    npm run install:local -- "<plugins-directory>"
