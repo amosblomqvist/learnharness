@@ -35,10 +35,11 @@ import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
+import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { parsePluginKindId } from "./session-kinds.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
+import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
@@ -165,7 +166,9 @@ export interface ProviderKeyMissing {
 }
 /** The refusal wording's invariant tail — the matcher below keys on it
  * (the label prefix varies by provider). */
-const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
+const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Providers";
+/** The tail before the section was renamed; job records saved then still carry it. */
+const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
@@ -181,7 +184,7 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE);
+	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE);
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
@@ -345,7 +348,22 @@ export interface GeneralSettings {
 
 /** One app-wide dictation preference, shared by every composer. */
 export interface DictationSettings {
+	/** Absent preserves existing Deepgram setups; selection is never inferred from other keys. */
+	engine?: DictationEngineId;
 	language?: DictationLanguage;
+	customBaseUrl?: string;
+	customModel?: string;
+	groqModel?: GroqDictationModel;
+}
+
+export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
+	const result: DictationSettings = {};
+	if (isDictationEngineId(raw.engine)) result.engine = raw.engine;
+	if (isDictationLanguage(raw.language)) result.language = raw.language;
+	if (typeof raw.customBaseUrl === "string" && raw.customBaseUrl.length <= 2048) result.customBaseUrl = normalizeBaseUrl(raw.customBaseUrl);
+	if (typeof raw.customModel === "string" && raw.customModel.length <= 256) result.customModel = raw.customModel.trim();
+	if (isGroqDictationModel(raw.groqModel)) result.groqModel = raw.groqModel;
+	return result;
 }
 
 /** Agent settings — everything about the non-conversation machinery. */
@@ -397,6 +415,18 @@ export interface MdRenderingSettings {
 	italicColor?: string | null;
 }
 
+/** The collapsible blocks whose starting state Appearance → Start expanded
+ *  sets (`expandByDefault` is the factory value) and whose chat shortcut
+ *  flips every block of the kind for the page load. */
+export const DISCLOSURES = {
+	userThinking: { expandByDefault: true, action: "toggle-user-thinking", label: "Your thinking" },
+	why: { expandByDefault: false, action: "toggle-why", label: "Why explanations" },
+	agentThinking: { expandByDefault: false, action: "toggle-agent-thinking", label: "Agent thinking" },
+} as const satisfies Record<string, { expandByDefault: boolean; action: KeyAction; label: string }>;
+
+export type DisclosureKind = keyof typeof DISCLOSURES;
+export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
+
 /** Appearance settings — theme, color overrides, type, markdown emphasis. */
 export interface AppearanceSettings {
 	/** The active theme id (core/themes.ts presets or a custom file under
@@ -431,6 +461,9 @@ export interface AppearanceSettings {
 	 *  expanded (wide content; question/answers side by side). Default true. */
 	adaptiveQuestions?: boolean;
 	mdRendering?: MdRenderingSettings;
+	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
+	 *  factory value. */
+	expandByDefault?: Partial<Record<DisclosureKind, boolean>>;
 }
 
 /** Transcript width bounds (rem). The minimum is the default composer
@@ -568,6 +601,7 @@ export interface FactorySettings {
 			boldColor: string | null;
 			italicColor: string | null;
 		};
+		expandByDefault: Record<DisclosureKind, boolean>;
 	};
 	graph: Required<GraphSettings>;
 	compaction: Required<CompactionSettings>;
@@ -577,7 +611,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
 	general: { autoUpdate: true },
-	dictation: { language: "en" },
+	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
 		background: null, // null = the active theme's background
@@ -590,6 +624,9 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
+		expandByDefault: Object.fromEntries(
+			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
+		) as Record<DisclosureKind, boolean>,
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
@@ -851,6 +888,15 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	const adaptiveQuestions = boolOrDrop(raw.adaptiveQuestions);
 	if (adaptiveQuestions !== undefined) out.adaptiveQuestions = adaptiveQuestions;
 	if (raw.mdRendering !== undefined) out.mdRendering = sanitizeMdRendering(raw.mdRendering);
+	if (raw.expandByDefault !== null && typeof raw.expandByDefault === "object" && !Array.isArray(raw.expandByDefault)) {
+		const stored = raw.expandByDefault as Record<string, unknown>;
+		const expandByDefault: NonNullable<AppearanceSettings["expandByDefault"]> = {};
+		for (const kind of DISCLOSURE_KINDS) {
+			const open = boolOrDrop(stored[kind]);
+			if (open !== undefined) expandByDefault[kind] = open;
+		}
+		out.expandByDefault = expandByDefault;
+	}
 	return out;
 }
 
@@ -926,9 +972,8 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.dictation !== undefined) {
 		const raw = r.dictation;
-		out.dictation = raw !== null && typeof raw === "object" && !Array.isArray(raw) &&
-			isDictationLanguage((raw as Record<string, unknown>).language)
-			? { language: (raw as DictationSettings).language }
+		out.dictation = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			? sanitizeDictationSettings(raw as Record<string, unknown>)
 			: {};
 	}
 	if (r.claudeCode !== undefined) {

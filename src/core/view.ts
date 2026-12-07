@@ -288,6 +288,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				if (block.type === "text") {
 					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" });
 				} else if (block.type === "thinking") {
+					if (!streamingMessage && block.thinking.trim().length === 0) continue;
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
@@ -340,7 +341,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				// round 3, 2026-10-02): the turn's first applied event can
 				// carry empty content — project ONE empty reasoning part so
 				// the message's ARRIVAL renders the thinking row (chat.tsx's
-				// Reasoning isStreamings the last part: the same spinner +
+				// Reasoning streams the active part: the same spinner +
 				// shimmer as the placeholder it replaces — the handoff is
 				// seamless and the two can never double). Settled empty
 				// messages stay hidden (presentation-only).

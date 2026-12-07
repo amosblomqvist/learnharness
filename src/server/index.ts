@@ -24,6 +24,7 @@ export { readRenderSettings, writeRenderSettings } from "../store/render-setting
 // seam they touch (the raw record, not the chat-section convenience view).
 export {
 	readSettings as readSettingsRecord,
+	readSettingsSnapshot,
 	writeSettings as writeSettingsRecord,
 	settingsStore,
 } from "../store/settings.ts";
@@ -42,8 +43,11 @@ export { effectivePromptSegments, allSegmentPaths, readPromptOverride } from "..
 // keeps its plain process.env reads (that seam is the point).
 export * from "./keys.ts";
 export * from "./search.ts";
-export { authStore } from "../store/auth.ts";
+export { authStore, AuthStorageError } from "../store/auth.ts";
 export * from "./settings-body.ts";
+export { batchTranscriptionPost } from "./batch-stt.ts";
+export { customSttKeyGet, customSttKeyMutation, clearCustomSttKey } from "./custom-stt-key.ts";
+export { localSttStatusResponse, localSttDownloadResponse, localSttRemoveResponse, transcribeParakeet } from "./local-stt/http.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";
@@ -57,7 +61,7 @@ export * from "./model-catalog.ts";
 export { refreshModelCatalog } from "./remote-model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
-export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport } from "./plugins.ts";
+export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport, communityPluginCatalog } from "./plugins.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 // Session/record kinds (stage B): kind resolution for routes and pages.
 export { resolveChatSessionKind, sessionKindStatus, sessionKindUnavailableResponse, sessionShape, type ChatSessionKind, type SessionKindStatus } from "./session-kinds.ts";

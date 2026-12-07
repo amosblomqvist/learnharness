@@ -22,6 +22,7 @@ after(() => { globalThis.fetch = originalFetch; fs.rmSync(DATA, { recursive: tru
 function fixture(t: TestContext) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-tool-fields-"));
 	const directory = path.join(root, "plugins"); fs.mkdirSync(directory);
+	fs.writeFileSync(path.join(root, "plugins-state.json"), JSON.stringify({ version: 1, enabled: {}, communityEnabled: true }));
 	const host = createPluginHost({ directory, appVersion: "0.3.7", createServices: () => ({
 		learning: {} as PluginLearningData, inference: {} as PluginInference,
 		agents: { dispose: async () => {} } as PluginAgentService,

@@ -45,6 +45,7 @@ const { POST: createChatRoute } = await import("../app/api/chats/route.ts");
 const { GET: getChatRoute } = await import("../app/api/chats/[id]/route.ts");
 
 const host = await getPluginHost();
+await host.setCommunityEnabled(true);
 await host.setEnabled(PLUGIN, true);
 const ctx = await host.call(PLUGIN, "context") as PluginBackendContext;
 type Control = { fail: boolean; gate: ((batch: PluginRecordBatch) => Promise<void>) | null };

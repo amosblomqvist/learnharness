@@ -38,6 +38,7 @@ const { PluginFrontendManager } = await import("../components/plugin-manager.ts"
 const { kindCatalog, kindsForRecord, recordOfKind, sessionFilters, matchesSessionFilter, graphPicksFor, sessionKindOf, showsComposer } = await import("../components/session-kind-catalog.ts");
 
 const host = await getPluginHost();
+await host.setCommunityEnabled(true);
 await host.setEnabled(PLUGIN, true);
 type Control = { fail: boolean; gate?: (batch: { chatId: string }) => Promise<void>; purgeGate?: (chatId: string) => Promise<void>; purgeFail: boolean; purged: string[] };
 const control = async () => await host.call(PLUGIN, "control") as Control;

@@ -101,6 +101,7 @@ async function startHost(t: { after(fn: () => unknown): void }) {
 	} });
 	t.after(() => host.dispose());
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled(ID, true);
 	assert.equal(host.list()[0]?.status, "active", JSON.stringify(host.list()));
 	assert.equal(worker.state.callCount, 0, "activation makes no model calls");

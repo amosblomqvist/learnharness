@@ -56,6 +56,7 @@ const { runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
 
 const host = await getPluginHost();
 disposeHost = () => host.dispose();
+await host.setCommunityEnabled(true);
 await host.setEnabled(PLUGIN, true);
 const notebookFile = path.join(install, "data", "takeaways.json");
 const notebook = async () => await host.call(PLUGIN, "list") as { chatId: string; title: string; entries: string[] }[];

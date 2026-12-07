@@ -28,6 +28,7 @@ const { stores } = await import("../src/server/stores.ts");
 const { sourceDirectory } = await import("../src/server/source-organization.ts");
 const { getPluginHost } = await import("../src/server/plugins.ts");
 const { Store } = await import("../plugins/language-learning/src/repository/db/store.ts");
+await (await getPluginHost()).setCommunityEnabled(true);
 after(async () => { await (await getPluginHost()).dispose(); globalThis.fetch = realFetch; fs.rmSync(root, { recursive: true, force: true }); });
 
 const remove = (id: string, mode: string) => DELETE(

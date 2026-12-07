@@ -11,14 +11,24 @@
  * Section writes go through PUT /api/settings/[section]; the chat defaults
  * also remain writable via the legacy /api/settings/defaults alias.
  * Resolution to concrete values is the client's/core's job
- * (core/settings-resolution.ts resolveSettings — browser-safe).
+ * (core/settings-resolution.ts resolveSettings — browser-safe). The response
+ * also carries a non-persisted dictationEngine selection (or null) resolved
+ * with live legacy Deepgram key presence.
  */
 
-import { settingsStore, fileAccessConfigurationError } from "@/src/server";
+import { readSettingsSnapshot, fileAccessConfigurationError, keyValue } from "@/src/server";
+import { selectedDictationEngine } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
 	const fileAccessError = fileAccessConfigurationError();
-	return Response.json({ settings: settingsStore.readSettings(), ...(fileAccessError ? { fileAccessError } : {}) });
+	const { settings, dictationRoutingValid } = readSettingsSnapshot();
+	// Runtime selection, not part of the saved record: only an explicit
+	// choice or an existing Deepgram key enables dictation. Reconfirmed
+	// by the recorder before it captures any audio.
+	const dictationEngine = dictationRoutingValid
+		? selectedDictationEngine(settings?.dictation?.engine, Boolean(keyValue("DEEPGRAM_API_KEY")?.trim()))
+		: undefined;
+	return Response.json({ settings, dictationEngine, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }

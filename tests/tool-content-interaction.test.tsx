@@ -60,6 +60,35 @@ test("actual select → submit → saved result → historical Why uses source d
 	} finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+test("half-open quiz option survives pending, selection, saving and the answered card (#398)", async () => {
+	const label = "(-∞, -2) ∪ [3, ∞)";
+	const input = { question: "Which interval is the solution?", options: [{ label, value: "right" }, { label: "None", value: "wrong" }], correctAnswer: "right", explanation: "The endpoints are excluded." };
+	const before = structuredClone(input);
+	let answer: QuestionAnswerData | undefined;
+	const host = document.createElement("div"); document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => root.render(<QuestionDock toolName="quiz" toolCallId="interval_quiz" input={input} expanded
+			dictationClaim={false} onExpand={() => {}} onSubmit={a => { answer = a; }} />));
+		const choice = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.querySelector(".lh-prose")?.textContent === label);
+		assert.ok(choice, "the original interval text is visible before submission");
+		await act(async () => choice.click());
+		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Submit answer"))!;
+		assert.equal(submit.disabled, false);
+		await act(async () => submit.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+		assert.ok(answer);
+		assert.equal(answer.correct, true);
+		assert.equal(answer.answers[0]!.value, "right");
+		assert.equal(answer.answers[0]!.label, label);
+		const persisted = JSON.parse(JSON.stringify(newAnswerResult("interval_quiz", "quiz", answer)));
+		const saved = structuredClone(persisted.details);
+		await act(async () => root.render(<AnsweredCard answer={persisted.details} input={input} />));
+		assert.ok([...host.querySelectorAll('[data-answered-option-label]')].some(option => option.textContent === label));
+		assert.deepEqual(persisted.details, saved);
+		assert.deepEqual(input, before);
+	} finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 test("committed-answer reveals keep the first paragraph inline without flattening later paragraphs", async () => {
 	const committed = String.raw`First paragraph.\n\nSecond paragraph with $\\nabla f$ and $\nu$.`;
 	const answer: QuestionAnswerData = { kind: "explain", questionText: "Explain the gradient.", answers: [], text: "Synthetic answer", committed, dontKnow: false, answeredAt: "2026-10-26T00:00:00.000Z" };

@@ -1,4 +1,10 @@
-import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
+import {
+	abortExtraction,
+	clearExtractionError,
+	extractionError,
+	extractionStatuses,
+	isChatExtractionRunning,
+} from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf, rawCoverageSlots } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -241,6 +247,7 @@ function finishChatRecordDeletion(chatId: string): number {
 	if (stores.chatStore.deleteChat(chatId)) {
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
+		clearExtractionError(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
 	}
 	return jobsRemoved;
@@ -262,10 +269,12 @@ export interface SessionCoverage {
 	uncoveredCount: number;
 	coveredTokens: number;
 	uncoveredTokens: number;
-	/** True while a chat-kind extraction run is registered for this session. */
+	/** True while a chat-kind extraction run is registered or starting for this session. */
 	running: boolean;
 	/** ISO of the newest fold in this session's coverage rows; null before any. */
 	lastFoldedAt: string | null;
+	/** Last sanitized extraction failure for this session; null when clear. */
+	lastError: string | null;
 	/** Plugin session kinds only (stage B): the record the session extracts
 	 *  into. Counts are over the RAW transcript; available false = the kind or
 	 *  record plugin is disabled/missing (counts read as nothing covered). */
@@ -300,8 +309,9 @@ export async function sessionCoverage(chatId: string): Promise<SessionCoverage |
 		uncoveredCount: cov.uncoveredCount,
 		coveredTokens: cov.coveredTokens,
 		uncoveredTokens: cov.uncoveredTokens,
-		running: extractionStatuses().some((run) => run.kind === "chat" && run.chatId === chatId),
+		running: isChatExtractionRunning(chatId),
 		lastFoldedAt,
+		lastError: extractionError(chatId),
 		...(pluginKind ? {
 			record: target.status === "plugin"
 				? { id: target.recordKindId, label: target.label, chunkTokens: target.chunkTokens, available: true, extraction: pluginRecordExtractionEnabled(target.recordKindId) }
@@ -309,5 +319,6 @@ export async function sessionCoverage(chatId: string): Promise<SessionCoverage |
 					? { id: target.recordKindId, label: target.label, chunkTokens: null, available: true }
 					: { id: target.status === "unavailable" ? target.recordKindId : null, label: null, chunkTokens: null, available: false },
 		} : {}),
+
 	};
 }
