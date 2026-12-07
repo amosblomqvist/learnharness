@@ -7,7 +7,7 @@
  * this process).
  */
 import assert from "node:assert/strict";
-import { createCanvas, loadImage } from "@napi-rs/canvas";
+import * as photon from "@silvia-odwyer/photon-node";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -19,12 +19,14 @@ const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
 /** A 64×64 pt page holding one 1-bit CCITT G4 image: a black square on white. */
 const SCANNED = path.join(import.meta.dirname, "fixtures", "scanned-ccitt.pdf");
 
-/** Red channel at (x, y) of a PNG, read back through the same Skia canvas. */
-async function redAt(png: Buffer, x: number, y: number): Promise<number> {
-	const image = await loadImage(png);
-	const ctx = createCanvas(image.width, image.height).getContext("2d");
-	ctx.drawImage(image, 0, 0);
-	return ctx.getImageData(x, y, 1, 1).data[0]!;
+/** Red channel at (x, y) of a PNG, decoded independently of the renderer. */
+function redAt(png: Buffer, x: number, y: number): number {
+	const image = photon.PhotonImage.new_from_byteslice(png);
+	try {
+		return image.get_raw_pixels()[(y * image.get_width() + x) * 4]!;
+	} finally {
+		image.free();
+	}
 }
 
 /** Minimal PNG chunk walk — returns IHDR dims and the IDAT chunk count. */
@@ -130,15 +132,15 @@ describe("native pdf_render (pdfjs paints, @napi-rs/canvas hosts)", () => {
 	it("decodes a scanned (CCITT) page instead of painting it blank", async () => {
 		const [page] = await realHeadless.renderPdfPages(SCANNED, [1], { dpi: 72 });
 		assert.ok(page);
-		assert.ok((await redAt(page.png, 32, 32)) < 20, "the scanned black square is painted");
-		assert.ok((await redAt(page.png, 2, 2)) > 240, "the page margin stays white");
+		assert.ok(redAt(page.png, 32, 32) < 20, "the scanned black square is painted");
+		assert.ok(redAt(page.png, 2, 2) > 240, "the page margin stays white");
 	});
 
 	it("decodes a scanned page opened from bytes too (the PDF figure path)", async () => {
 		const { doc, task } = await openPdfBytes(new Uint8Array(fs.readFileSync(SCANNED)));
 		try {
 			const png = await renderOpenPdfPage(await doc.getPage(1), { dpi: 72 });
-			assert.ok((await redAt(png, 32, 32)) < 20, "the scanned black square is painted");
+			assert.ok(redAt(png, 32, 32) < 20, "the scanned black square is painted");
 		} finally {
 			await task.destroy();
 		}

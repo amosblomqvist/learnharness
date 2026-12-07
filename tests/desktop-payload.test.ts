@@ -285,12 +285,17 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
-	it("still refuses missing runtime prompt assets, including the side brevity fragment and pdfjs's image decoders", () => {
-		for (const asset of [PROMPT, path.join("src", "agent", "prompts", "side-chat", "90-style.md"), path.join("node_modules", "pdfjs-dist", "wasm", "jbig2.wasm")]) withPayload(({ root, run }) => {
+	it("refuses missing runtime prompt and PDF.js WASM assets", () => {
+		for (const asset of [
+			PROMPT,
+			path.join("src", "agent", "prompts", "side-chat", "90-style.md"),
+			...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"].map((file) => path.join("node_modules", "pdfjs-dist", "wasm", file)),
+		]) withPayload(({ root, run }) => {
 			fs.rmSync(path.join(root, STANDALONE, asset));
 			const result = run();
 			assert.equal(result.status, 1);
-			assert.match(String(result.stderr), /prompt asset missing/);
+			assert.match(String(result.stderr), /runtime asset missing/);
+			assert.ok(String(result.stderr).includes(asset));
 		});
 	});
 });
