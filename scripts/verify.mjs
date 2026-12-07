@@ -313,6 +313,8 @@ async function runAll({ skipped, full, failuresOnly, stream }) {
 		results.push(result);
 		console.log(`${result.ok ? "✓" : "✗"} ${step.name} (${result.seconds.toFixed(1)}s)`);
 	}
+	// Returning would release the lock while the signal handler is still terminating the last step.
+	if (stopping) await new Promise(() => {});
 
 	const failed = results.filter((result) => !result.ok);
 	for (const result of failed) {

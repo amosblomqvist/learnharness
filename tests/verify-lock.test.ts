@@ -131,6 +131,35 @@ describe("verify lock", () => {
 		}
 	});
 
+	it("leaves a stale lock alone while another process is taking it over", async () => {
+		const { dir, file } = tmpLock();
+		try {
+			const stale = JSON.stringify({ pid: process.ppid, hostname: os.hostname(), startedAt: Date.now() - STALE_MS - 1000 });
+			fs.writeFileSync(file, stale);
+			fs.writeFileSync(`${file}.takeover`, "");
+			await assert.rejects(acquireLock(file, { pollMs: 20, timeoutMs: 150, log: () => {} }), /timed out/);
+			assert.equal(fs.readFileSync(file, "utf8"), stale);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("clears a takeover file left behind by a crash once it is older than the grace period", async () => {
+		const { dir, file } = tmpLock();
+		try {
+			fs.writeFileSync(file, JSON.stringify({ pid: process.ppid, hostname: os.hostname(), startedAt: Date.now() - STALE_MS - 1000 }));
+			fs.writeFileSync(`${file}.takeover`, "");
+			const old = new Date(Date.now() - GRACE_MS - 5000);
+			fs.utimesSync(`${file}.takeover`, old, old);
+			const release = await acquireLock(file, { pollMs: 20, timeoutMs: 1000, log: () => {} });
+			assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).pid, process.pid);
+			assert.equal(fs.existsSync(`${file}.takeover`), false);
+			release();
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("leaves exactly one holder when several processes take over a stale lock at once", async () => {
 		const { dir, file } = tmpLock();
 		try {
