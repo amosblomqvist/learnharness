@@ -16,7 +16,7 @@ import { describe, it } from "node:test";
 import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
-import { GraphChromeRow, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
+import { GraphChromeRow, GraphEmptyState, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 
@@ -50,8 +50,14 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 		assert.equal(html.split("graph-chrome-fade-in").length - 1, 1, "only the inventory button has the appearance animation");
 	});
 
-	it("empty graph uses the same session-first lead and secondary material guidance as home", () => {
+	it("before the first graph answer, no empty-graph prompt shows (it would flash over a populated graph)", () => {
 		const html = renderToStaticMarkup(createElement(ServerEventsProvider, { children: createElement(GraphView, {}) }));
+		assert.ok(!html.includes("Start a session to begin learning."));
+		assert.ok(html.includes('aria-busy="true"'));
+	});
+
+	it("empty graph uses the same session-first lead and secondary material guidance as home", () => {
+		const html = renderToStaticMarkup(createElement(GraphEmptyState));
 		assert.ok(html.includes("<p>Start a session to begin learning.</p>"));
 		assert.ok(html.includes("Attach your material with the paperclip or drag and drop.</p>"));
 		assert.ok(!html.includes("import notes to build"));
