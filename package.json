@@ -30,6 +30,7 @@
 		"test:graph": "node scripts/run-tests.mjs tests/graph*.test.ts* tests/topic*.test.ts tests/layout*.test.ts tests/chain*.test.ts* tests/render-graph-chrome.test.tsx tests/render-chain-table.test.tsx",
 		"test:all": "npm run test:workspaces && npm run test:directory && npm run test:sidebar && npm run test:svg && npm run test:graph",
 		"lint": "eslint .",
+		"lint:prune-suppressions": "eslint . --prune-suppressions",
 		"typecheck": "tsc --noEmit",
 		"plugins:setup": "node scripts/setup-plugins.mjs",
 		"plugins:build-authoring": "node scripts/build-plugin-authoring.mjs",
@@ -130,6 +131,7 @@
 		"eslint": "^9.39.5",
 		"eslint-import-resolver-typescript": "^4.4.5",
 		"eslint-plugin-import": "^2.32.0",
+		"eslint-plugin-react-hooks": "7.1.1",
 		"tailwindcss": "^4.3.3",
 		"tsx": "^4.19.0",
 		"typescript": "^5.6.0"
