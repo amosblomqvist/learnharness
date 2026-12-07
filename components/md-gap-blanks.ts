@@ -1,119 +1,109 @@
-/**
- * A gap written as underscores ("茶 ___ 水") is not emphasis, but Streamdown's
- * repair for markdown cut off mid-stream (remend) reads it as an unclosed `__`
- * and appends `__` to the text. This handler runs before remend's own and
- * escapes such a run: three or more underscores with no letter or digit on
- * either side, outside code. An escaped run renders as the same underscores.
- *
- * Code follows CommonMark closely enough for this: fenced blocks (``` or ~~~,
- * open until a closing fence of the same character and at least the same
- * length, or to the end while still streaming), indented code blocks (four
- * spaces or a tab, not inside a paragraph) and code spans (a run of N
- * backticks opens, the next run of exactly N closes; a span may cross lines
- * but not a blank line). A line indented by four spaces after a blank line is
- * taken as code even where it continues a list item: the run then stays as
- * written, so no backslash ever shows in code.
- *
- * A thematic break of underscores ("___", " _ _ _ ") stays a rule line. The
- * repair appends `_` after a spaced one, so it is written in its compact form,
- * which draws the same rule.
- */
-const WORD = /[\p{L}\p{N}]/u;
-const RUN = /_{3,}/g;
-const BLANK = /^[ \t]*$/;
-/** Up to 3 leading spaces, then 3 or more `_` with only spaces or tabs between and after. */
-const THEMATIC_BREAK = /^( {0,3})(?:_[ \t]*){3,}$/;
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const INDENTED = /^(?: {4}| {0,3}\t)/;
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { mathFromMarkdown } from "mdast-util-math";
+import { math } from "micromark-extension-math";
 
-/** The [start, end) ranges of the code spans in one paragraph. `last`: the
- *  paragraph ends the text, so an opening run with no closer may still be
- *  closed by text yet to stream; it then runs to the end. */
-function codeSpans(paragraph: string, last: boolean): [number, number][] {
-	const runs: { start: number; end: number }[] = [];
-	for (const match of paragraph.matchAll(/`+/g)) {
-		let start = match.index;
-		let backslashes = 0;
-		while (paragraph[start - 1 - backslashes] === "\\") backslashes++;
-		// An escaped backtick is literal; the rest of its run still counts.
-		if (backslashes % 2 === 1) start++;
-		const end = match.index + match[0].length;
-		if (start < end) runs.push({ start, end });
-	}
-	const spans: [number, number][] = [];
-	for (let i = 0; i < runs.length; i++) {
-		const opener = runs[i]!;
-		const length = opener.end - opener.start;
-		const close = runs.findIndex((run, j) => j > i && run.end - run.start === length);
-		if (close >= 0) {
-			spans.push([opener.start, runs[close]!.end]);
-			i = close;
-		} else if (last) {
-			spans.push([opener.start, paragraph.length]);
-			break;
-		}
-	}
-	return spans;
-}
-
-/** Escape the gap runs of one paragraph that sit outside its code spans. */
-function escapeParagraph(paragraph: string, last: boolean): string {
-	if (!paragraph.includes("___")) return paragraph;
-	const spans = codeSpans(paragraph, last);
-	return paragraph.replace(RUN, (run, offset: number) => {
-		const prev = paragraph[offset - 1] ?? "";
-		const next = paragraph[offset + run.length] ?? "";
-		if (prev === "\\" || WORD.test(prev) || WORD.test(next)) return run;
-		if (spans.some(([start, end]) => offset >= start && offset < end)) return run;
-		return "\\_".repeat(run.length);
+function parseMarkdown(text: string) {
+	return fromMarkdown(text, {
+		extensions: [math({ singleDollarTextMath: true })],
+		mdastExtensions: [mathFromMarkdown()],
 	});
 }
 
-function escapeGapBlanks(text: string): string {
-	if (!text.includes("_")) return text;
-	const out: string[] = [];
-	let paragraph: string[] = [];
-	let fence: { char: string; length: number } | null = null;
-	const flush = (last = false) => {
-		if (paragraph.length) out.push(escapeParagraph(paragraph.join("\n"), last));
-		paragraph = [];
-	};
-	for (const line of text.split("\n")) {
-		if (fence) {
-			out.push(line);
-			const close = FENCE_CLOSE.exec(line);
-			if (close && close[1]![0] === fence.char && close[1]!.length >= fence.length) fence = null;
-			continue;
+/** Does the final underscore run belong to literal fill-in-the-blank prose?
+ * Require a standalone run, not an emphasis opener with text attached. A
+ * sentence-ending punctuation mark immediately after a blank at the end of
+ * a paragraph is also common.
+ * Parse the original source to distinguish literal text from delimiters,
+ * thematic breaks, code, links and math (including nested Markdown blocks).
+ */
+function endsWithGap(text: string): boolean {
+	const end = text.lastIndexOf("_") + 1;
+	let start = end;
+	while (start > 0 && text[start - 1] === "_") start--;
+	if (end - start < 3) return false;
+	if (start > 0 && !/\s/u.test(text[start - 1]!)) return false;
+	const tail = text.slice(end);
+	if (!/^(?:$|\s)/u.test(tail) && !/^[.!?。！？][ \t]*(?:\r?\n[ \t]*\r?\n|\s*$)/u.test(tail)) return false;
+
+	const tree = parseMarkdown(text);
+	// Walk only the branch containing the run. An emphasis delimiter is outside
+	// its inner text node; an underscore inside a code/math value isn't text.
+	const pending: typeof tree.children[number][] = [...tree.children];
+	while (pending.length) {
+		const node = pending.pop()!;
+		const from = node.position?.start.offset;
+		const to = node.position?.end.offset;
+		if (from === undefined || to === undefined || start < from || end > to) continue;
+		// Unclosed inline math is still ordinary text to the Markdown parser.
+		// Be conservative when a possible opener occurs in this paragraph,
+		// especially because remend may close a $$ span in a later handler.
+		if (node.type === "paragraph" || node.type === "heading") {
+			const inline = [...node.children];
+			while (inline.length) {
+				const child = inline.pop()!;
+				const offset = child.position?.start.offset;
+				if (offset === undefined || offset >= start) continue;
+				const limit = child.position?.end.offset;
+				if (child.type === "text" && limit !== undefined && /(?<!\\)(?:\$|\\(?:\(|\[))/u.test(text.slice(offset, Math.min(start, limit)))) return false;
+				if ("children" in child) inline.push(...child.children);
+			}
 		}
-		if (BLANK.test(line)) {
-			flush();
-			out.push(line);
-			continue;
+		if (node.type === "text") {
+			// The appended pair could actually close a real, earlier opener
+			// (e.g. `__bold then ___ gap ___ text`). Keep that repair.
+			if (/_[^_ \t\r\n]/u.test(text.slice(0, start)) && closesEarlierEmphasis(text, start)) return false;
+			return true;
 		}
-		const open = FENCE_OPEN.exec(line);
-		// A backtick fence's info string has no backtick: "```a`" is a code span.
-		if (open && !(open[1]![0] === "`" && open[2]!.includes("`"))) {
-			flush();
-			fence = { char: open[1]![0]!, length: open[1]!.length };
-			out.push(line);
-			continue;
-		}
-		// Indented code cannot interrupt a paragraph: inside one, the line continues it.
-		if (!paragraph.length && INDENTED.test(line)) {
-			out.push(line);
-			continue;
-		}
-		const rule = THEMATIC_BREAK.exec(line);
-		if (rule) {
-			flush();
-			out.push(`${rule[1]}___`);
-			continue;
-		}
-		paragraph.push(line);
+		if (node.type === "link" || node.type === "linkReference") continue;
+		if ("children" in node) pending.push(...node.children);
 	}
-	flush(true);
-	return out.join("\n");
+	return false;
 }
 
-export const gapBlanksHandler = { name: "gap-blanks", priority: -1, handle: escapeGapBlanks };
+function closesEarlierEmphasis(text: string, gap: number): boolean {
+	const repaired = parseMarkdown(text + "__");
+	const pending: typeof repaired.children[number][] = [...repaired.children];
+	while (pending.length) {
+		const node = pending.pop()!;
+		const from = node.position?.start.offset;
+		const to = node.position?.end.offset;
+		if (from === undefined || to === undefined || from >= gap || to <= text.length) continue;
+		if (node.type === "emphasis" || node.type === "strong") return true;
+		if ("children" in node) pending.push(...node.children);
+	}
+	return false;
+}
+
+/** Bracket remend 1.3's double-underscore repair, which counts raw `__`
+ * pairs and can append a bogus closing `__` after a literal gap. Don't
+ * escape or otherwise change the input: the repair's own addition is the
+ * only text we may remove. The built-in runs at priority 40, before custom
+ * handlers with equal priority. Render tests pin that ordering.
+ *
+ * The caller exposes these through an options getter: remend reads handlers
+ * once per synchronous invocation, giving each invocation its own snapshot.
+ */
+export function gapBlanksHandlers() {
+	let before: string | undefined;
+	return [
+		{
+			name: "gap-blanks-before",
+			priority: 39,
+			handle(text: string) {
+				before = text;
+				return text;
+			},
+		},
+		{
+			name: "gap-blanks-after",
+			priority: 40,
+			handle(text: string) {
+				try {
+					return before !== undefined && text.length === before.length + 2 && text.endsWith("__") && text.startsWith(before) && endsWithGap(before) ? before : text;
+				} finally {
+					before = undefined;
+				}
+			},
+		},
+	];
+}
