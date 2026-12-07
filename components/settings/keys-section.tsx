@@ -30,7 +30,6 @@ import {
 	CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
 	CUSTOM_PROVIDER,
 	normalizeBaseUrl,
-	selectedDictationEngine,
 	type AuthKeyStatus,
 	type AuthProviderInfo,
 	type CustomModel,
@@ -398,7 +397,7 @@ export function KeysSection({
 }: {
 	initialRow?: string;
 }) {
-	const { section: dictation } = useDictationLanguage();
+	const { section: dictation, selectedEngine: engine, load: loadDictationConfig } = useDictationLanguage();
 	const [statuses, setStatuses] = useState<AuthKeyStatus[] | null>(null);
 	const [providers, setProviders] = useState<ProviderKeyInfo[] | undefined>(undefined);
 	const [loading, setLoading] = useState(true);
@@ -415,7 +414,6 @@ export function KeysSection({
 	const [custom, setCustom] = useState<CustomStatus | null>(null);
 	const [addingCustom, setAddingCustom] = useState(false);
 	const [customEditorMounted, setCustomEditorMounted] = useState(false);
-	const engine = selectedDictationEngine(dictation?.engine, statuses?.some(status => status.id === "DEEPGRAM_API_KEY" && status.present) ?? false);
 	const engineRow = engine === "custom" ? CUSTOM_DICTATION_ROW : DICTATION_KEY_ROWS.find(item => item.engine === engine)?.row;
 	const hiddenEditor = isDictationEditor(openRow) && engineRow !== openRow;
 	// A switch folds the old editor, but its mounted owner retains the draft.
@@ -468,7 +466,9 @@ export function KeysSection({
 
 	useEffect(() => {
 		void reload();
-	}, []);
+		// Settings might have changed in another window while this section was closed.
+		void loadDictationConfig(true).catch(() => {});
+	}, [loadDictationConfig]);
 
 	// The deep-link follow: a retarget while the section is open (the
 	// same while-open pattern the dialog's section nav uses) unfolds the
@@ -638,7 +638,7 @@ export function KeysSection({
 			</SettingsGroup>
 
 			<SettingsGroup label="Dictation" testid="group-dictation">
-				<DictationEngineSetting deepgramReady={deepgram.present} />
+				<DictationEngineSetting />
 				{DICTATION_KEY_ROWS.map(item => {
 					const status = item.engine === "deepgram" ? deepgram : statuses.find(value => value.id === item.id) ?? { id: item.id, info: null, present: false, masked: null, source: "none" as const, shadowedByEnv: false };
 					return <KeyTableRow key={item.row} visible={engine === item.engine}
@@ -650,7 +650,7 @@ export function KeysSection({
 				})}
 				<CustomDictationSettings shown={engine === "custom"} expanded={openRow === CUSTOM_DICTATION_ROW}
 					onToggle={() => toggleDictationEditor(CUSTOM_DICTATION_ROW)} onFold={() => foldDictationEditor(CUSTOM_DICTATION_ROW)} />
-				{engine === "parakeet" ? <ParakeetDictationSettings /> : engine !== null && <>
+				{engine === "parakeet" ? <ParakeetDictationSettings /> : engine != null && <>
 					{engine === "groq" && <GroqDictationModelSetting />}
 					<DictationLanguageSetting />
 					{engine === "deepgram" && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">

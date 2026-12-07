@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, selectedDictationEngine, type LocalSttStatus } from "@/src/core";
+import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { useDictationActive } from "@/components/dictation-state";
 import { SettingsMenuTrigger, SettingsRow } from "./controls";
@@ -52,14 +52,15 @@ function DictationChoiceMenu({ label, selected, choices, placeholder, testid, di
 	</>;
 }
 
-export function DictationEngineSetting({ deepgramReady }: { deepgramReady: boolean }) {
+export function DictationEngineSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
-	const selected = selectedDictationEngine(preference.section?.engine, deepgramReady) ?? "";
+	const selected = preference.selectedEngine ?? "";
+	const placeholder = preference.section === undefined ? "Loading…" : preference.selectedEngine === undefined ? "Engine not confirmed" : "Choose an engine";
 	const disabled = active || preference.saving || preference.section === undefined;
 	return <>
 		<SettingsRow label="Engine" dimmed={active} testid="row-dictation-engine">
-			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={DICTATION_ENGINES} placeholder="Choose an engine"
+			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={DICTATION_ENGINES} placeholder={placeholder}
 				testid="dictation-engine" disabled={disabled} onPick={value => {
 					if (isDictationEngineId(value)) void preference.savePatch({ engine: value });
 				}} />

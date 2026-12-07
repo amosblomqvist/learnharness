@@ -24,10 +24,9 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		snapshot = { ...snapshot, ...patch };
 		for (const listener of listeners) listener();
 	};
-	const publishSection = (section: DictationSettings) => publish({ section, language: resolve(section).language, error: null });
 
 	function loadConfig(refresh = false, preserveSaveError = false): Promise<DictationRunConfig> {
-		if (writing) return getConfig();
+		if (writing) return refresh ? writing.then(() => loadConfig(true, preserveSaveError)) : getConfig();
 		if (reading && !refresh) return reading;
 		if (!refresh && !needsRead && snapshot.section !== undefined) return Promise.resolve(resolve(snapshot.section));
 		const version = ++revision;
@@ -50,7 +49,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 			} catch {
 				if (version !== revision) return getConfig();
 				const message = "Could not load dictation settings. Try again.";
-				publish({ error: message });
+				publish({ selectedEngine: undefined, error: message });
 				throw new Error(message);
 			} finally {
 				if (version === revision) reading = null;
@@ -77,8 +76,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				if (!confirmed || JSON.stringify(sanitizeDictationSettings(confirmed as Record<string, unknown>)) !== JSON.stringify(desired)) throw new Error();
 				needsRead = false;
 				unconfirmedSelection = false;
-				publishSection(desired);
-				if (desired.engine) publish({ selectedEngine: desired.engine });
+				publish({ section: desired, language: resolve(desired).language, selectedEngine: desired.engine ?? snapshot.selectedEngine, error: null });
 				saved();
 				return true;
 			} catch {
@@ -139,7 +137,7 @@ function subscribe(listener: () => void) {
 	const off = store.subscribe(listener);
 	if (readers++ === 0) {
 		stopSignals = onSettingsSaved((section) => {
-			if (section === "dictation" && !announcingSave) void store.loadConfig(true).catch(() => {});
+			if ((section === "dictation" && !announcingSave) || section === "keys") void store.loadConfig(true).catch(() => {});
 		});
 		void store.getConfig().catch(() => {});
 	}

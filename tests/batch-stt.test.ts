@@ -18,6 +18,7 @@ const { writeSettings } = await import("../src/store/settings.ts");
 const { authStore, writeCustomSttAuth } = await import("../src/store/auth.ts");
 const { PUT: putSettings } = await import("../app/api/settings/[section]/route.ts");
 const { GET: getSettings } = await import("../app/api/settings/route.ts");
+const { SETTINGS_FILE } = await import("../config.ts");
 
 const defaults: Required<DictationSettings> = {
 	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo",
@@ -62,6 +63,36 @@ test("settings reports the live engine choice, without exposing credentials or p
 	assert.ok(!JSON.stringify(legacy).includes("fake-deepgram"));
 	writeSettings({ version: 1, dictation: { engine: "parakeet" } });
 	assert.equal((await (await getSettings()).json()).dictationEngine, "parakeet");
+});
+
+test("malformed persisted engine cannot fall back to a legacy Deepgram key", async () => {
+	fs.writeFileSync(authFile, JSON.stringify({ ...fakeKeys, DEEPGRAM_API_KEY: "fake-deepgram" }));
+	for (const raw of [
+		'{', 'null', '[]',
+		...([null, [], "parakeet", { engine: null }, { engine: "not-an-engine" }, { engine: 7 }].map(dictation => JSON.stringify({ version: 1, dictation }))),
+	]) {
+		fs.writeFileSync(SETTINGS_FILE, raw);
+		const body = await (await getSettings()).json();
+		assert.equal(body.dictationEngine, undefined, `invalid routing: ${raw}`);
+	}
+	fs.rmSync(SETTINGS_FILE);
+	assert.equal((await (await getSettings()).json()).dictationEngine, "deepgram", "genuinely absent settings are legacy eligible");
+});
+
+test("unreadable settings cannot fall back to a legacy Deepgram key", async (t) => {
+	fs.writeFileSync(authFile, JSON.stringify({ ...fakeKeys, DEEPGRAM_API_KEY: "fake-deepgram" }));
+	const read = fs.readFileSync;
+	// The independent file-access read succeeds. It must not serve as proof
+	// that the subsequent authoritative settings snapshot was readable.
+	let settingsReads = 0;
+	t.mock.method(fs, "readFileSync", (...args: unknown[]) => {
+		if (args[0] === SETTINGS_FILE && ++settingsReads > 1) throw Object.assign(new Error("synthetic unreadable settings"), { code: "EACCES" });
+		return Reflect.apply(read, fs, args);
+	});
+	const body = await (await getSettings()).json();
+	assert.equal(body.fileAccessError, undefined);
+	assert.equal(body.dictationEngine, undefined);
+	assert.equal(body.settings, null);
 });
 
 for (const engine of ["openai", "groq", "custom"] as const) {

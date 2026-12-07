@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { setDictationActive } from "../components/dictation-state.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
-import { AUTH_KEYS, DICTATION_LANGUAGES, type AuthKeyStatus, type ModelCatalogEntry, type UserSettings } from "../src/core/index.ts";
+import { AUTH_KEYS, DICTATION_LANGUAGES, selectedDictationEngine, type DictationEngineId, type AuthKeyStatus, type ModelCatalogEntry, type UserSettings } from "../src/core/index.ts";
 import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 let interactionController: InteractionLayersController | undefined;
@@ -48,6 +48,7 @@ async function fixture(failRead = false) {
 		writes: [] as string[], failWrite: false, outerEscapes: 0,
 		failRead,
 		keys: [] as AuthKeyStatus[],
+		selectedOverride: undefined as DictationEngineId | null | undefined,
 		nextWrite: undefined as Promise<Response> | undefined,
 	};
 	const previous = new Map<string, PropertyDescriptor | undefined>();
@@ -61,7 +62,7 @@ async function fixture(failRead = false) {
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/keys") return Response.json({ keys: state.keys, providers: [] });
 			if (url === "/api/stt/local") return Response.json({ model: { id: "parakeet", label: "Parakeet", state: "missing", totalBytes: 670_000_000 } });
-			if (url === "/api/settings") return state.failRead ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record });
+			if (url === "/api/settings") return state.failRead ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record, dictationEngine: state.selectedOverride === undefined ? selectedDictationEngine(state.record.dictation?.engine, state.keys.some(key => key.id === "DEEPGRAM_API_KEY" && key.present)) : state.selectedOverride });
 			assert.equal(url, "/api/settings/dictation");
 			const body = JSON.parse(init!.body as string);
 			state.writes.push(body.language);
@@ -262,6 +263,23 @@ for (const source of ["none", "file", "env"] as const) test(`Language is below t
 	assert.equal(menu(), null);
 	assert.equal(f.state.outerEscapes, 0);
 	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"), "first Escape closes only the menu");
+});
+
+test("engine display follows live selection metadata instead of stale key inventory", async () => {
+	const f = await fixture();
+	f.state.keys = [{ id: "DEEPGRAM_API_KEY", info: AUTH_KEYS.find(key => key.id === "DEEPGRAM_API_KEY")!, present: true, masked: "…test", source: "file", shadowedByEnv: false }];
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	assert.match(byTest("dictation-engine").textContent!, /Deepgram/);
+	// The key inventory stays stale, but the selection response is authoritative.
+	f.state.selectedOverride = null;
+	await act(async () => { notifySettingsSaved("keys"); });
+	assert.match(byTest("dictation-engine").textContent!, /Choose an engine/);
+	assert.equal(byTest("key-deepgram_api_key"), null);
+	f.state.selectedOverride = "parakeet";
+	await act(async () => { notifySettingsSaved("keys"); });
+	assert.match(byTest("dictation-engine").textContent!, /Parakeet/);
+	assert.equal(byTest("key-deepgram_api_key"), null);
 });
 
 test("choosing Parakeet saves one engine, offers an explicit download, and locks selection during recording", async () => {

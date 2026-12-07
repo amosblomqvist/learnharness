@@ -24,6 +24,7 @@ export { readRenderSettings, writeRenderSettings } from "../store/render-setting
 // seam they touch (the raw record, not the chat-section convenience view).
 export {
 	readSettings as readSettingsRecord,
+	readSettingsSnapshot,
 	writeSettings as writeSettingsRecord,
 	settingsStore,
 } from "../store/settings.ts";

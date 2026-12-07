@@ -33,7 +33,7 @@ test("dictation editors claim leaf Escape, retain drafts through folding and eng
 			if (path === "/api/stt/custom-key") { keyPresent = method === "PUT"; return Response.json({ keyPresent }); }
 			assert.fail(`unexpected write ${path}`);
 		}
-		if (path === "/api/settings") return Response.json({ settings: { version: 1, dictation: section } });
+		if (path === "/api/settings") return Response.json({ settings: { version: 1, dictation: section }, dictationEngine: section.engine ?? null });
 		if (path === "/api/keys") return Response.json({ keys: [], providers: [] });
 		if (path === "/api/stt/custom-key") return Response.json({ keyPresent });
 		return Response.json({});

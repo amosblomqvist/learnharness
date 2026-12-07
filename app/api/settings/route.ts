@@ -16,18 +16,19 @@
  * with live legacy Deepgram key presence.
  */
 
-import { settingsStore, fileAccessConfigurationError, keyValue } from "@/src/server";
+import { readSettingsSnapshot, fileAccessConfigurationError, keyValue } from "@/src/server";
 import { selectedDictationEngine } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
 	const fileAccessError = fileAccessConfigurationError();
-	const settings = settingsStore.readSettings();
+	const { settings, dictationRoutingValid } = readSettingsSnapshot();
 	// Runtime selection, not part of the saved record: only an explicit
 	// choice or an existing Deepgram key enables dictation. Reconfirmed
 	// by the recorder before it captures any audio.
-	const dictationEngine = settings === null && fileAccessError ? undefined
-		: selectedDictationEngine(settings?.dictation?.engine, Boolean(keyValue("DEEPGRAM_API_KEY")?.trim()));
+	const dictationEngine = dictationRoutingValid
+		? selectedDictationEngine(settings?.dictation?.engine, Boolean(keyValue("DEEPGRAM_API_KEY")?.trim()))
+		: undefined;
 	return Response.json({ settings, dictationEngine, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }
