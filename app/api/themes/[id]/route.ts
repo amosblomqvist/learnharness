@@ -5,12 +5,14 @@
  * every color override stays exactly as it was.
  */
 
-import { isBuiltinThemeId } from "@/src/core";
+import { ACTIVE_BRAND, isBuiltinThemeId } from "@/src/core";
 import { readSettingsRecord, themeStore, writeSettingsRecord } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 export async function DELETE(_request: Request, ctx: { params: Promise<{ id: string }> }) {
+	// BRAND PACKS: a branded build's look belongs to the pack.
+	if (ACTIVE_BRAND) return Response.json({ error: "themes are set by the brand pack in this build" }, { status: 403 });
 	const { id } = await ctx.params;
 	if (isBuiltinThemeId(id)) return Response.json({ error: `"${id}" is a built-in theme` }, { status: 400 });
 	const theme = themeStore.readTheme(id);

@@ -72,7 +72,8 @@ import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
 import Link from "next/link";
 import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import { ACTIVE_BRAND, graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import { BrandHero } from "@/components/brand-hero";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
@@ -1515,15 +1516,20 @@ export function GraphView({
 		<div className="relative h-full w-full">
 			{isEmpty ? (
 				// The empty graph keeps the first action clear without zero-valued statistics.
+				// BRAND PACKS: a branded build shows the college welcome here.
 				<div className="flex h-full w-full items-center justify-center px-4">
-					<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
-						<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-						<div className="text-lg font-medium text-foreground">Knowledge graph</div>
-						<div className="max-w-sm text-sm">
-							<p>Start a session to begin learning.</p>
-							<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
+					{ACTIVE_BRAND ? (
+						<BrandHero brand={ACTIVE_BRAND} />
+					) : (
+						<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
+							<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
+							<div className="text-lg font-medium text-foreground">Knowledge graph</div>
+							<div className="max-w-sm text-sm">
+								<p>Start a session to begin learning.</p>
+								<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
+							</div>
 						</div>
-					</div>
+					)}
 				</div>
 			) : (
 				<div ref={containerRef} className="relative h-full w-full">

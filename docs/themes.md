@@ -1,5 +1,10 @@
 # Themes
 
+> **Development only.** Builds now take their look from a college brand pack
+> ([brands.md](brands.md)), and students can only change the reading font size.
+> The theme picker described here appears only in a build with branding off
+> (`STUDY_BRAND=none`).
+
 **Settings → Appearance → Theme** sets the app's UI palette.
 LearnHarness ships eleven presets: Default (the original dark palette), Catppuccin
 Latte, Frappé, Macchiato and Mocha, Rosé Pine and Rosé Pine Dawn, Gruvbox Dark, Ivory, Pastel, and NvChad Onedark.

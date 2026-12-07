@@ -17,6 +17,14 @@ dist/
 # Generated offline authoring-skill download (dev/build preparation).
 /public/plugin-authoring/
 
+# Generated from brands/<id>/ by scripts/brand/generate.mjs (STUDY_BRAND).
+/src/core/brand-active.generated.ts
+/app/brand/*.generated.*
+/app/icon.svg
+/public/brand/
+/electron/brand.generated.cjs
+/build/brand/
+
 # Generated app-owned plugin packages and transactional staging.
 /core-plugins/
 /.core-plugins-*/
@@ -29,3 +37,4 @@ xai-credentials.json*
 
 # dev-fresh launcher scratch (fresh-user sim): disposable per launch
 .fresh-data/
+/.test-runtime/

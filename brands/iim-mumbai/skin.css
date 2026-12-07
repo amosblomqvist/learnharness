@@ -1,0 +1,419 @@
+/* ==========================================================================
+   IIM Mumbai skin: "Workshop".
+   Spec: brands/iim-mumbai/DESIGN.md. Ships only in STUDY_BRAND=iim-mumbai
+   builds (scripts/brand/generate.mjs appends it after the palette tokens).
+   Unlayered, so these rules win over Tailwind's utilities layer.
+
+   Signature: warm beige paper, a darker beige sidebar, ink outlines with
+   hard offset shadows on raised things, an orange primary pill, saturated
+   starter cards, a mascot on the empty home. Hover lift only.
+   ========================================================================== */
+
+:root {
+	--sk-line: 1.6px;
+	--sk-press: 120ms cubic-bezier(0.2, 0, 0, 1);
+	--sk-on-fill: #1f1a17;
+	--sk-orange: #f07a2a;
+	--sk-yellow: #ffd21f;
+	--sk-pink: #ff8fb8;
+	--sk-sky: #7ec4d9;
+	--sk-lavender: #b39cf0;
+	--sk-green: #5fb878;
+	--sk-peach: #fbd3b0;
+}
+
+:root.light {
+	--sk-outline: #1f1a17;
+	--sk-paper: #fbf6ee;
+	--sk-sidebar: #ecdcc8;
+	--sk-field: #fffdf9;
+}
+
+:root.dark {
+	--sk-outline: #f3e9dc;
+	--sk-paper: #26201a;
+	--sk-sidebar: #221d18;
+	--sk-field: #1f1a16;
+	/* Fills keep their hue but lose a little glare on espresso. */
+	--sk-orange: #f08a45;
+	--sk-yellow: #f2c84a;
+	--sk-pink: #f29bbd;
+	--sk-sky: #86c3d6;
+	--sk-lavender: #b9a6ee;
+	--sk-green: #6fbf86;
+	--sk-peach: #f0c49c;
+}
+
+:root {
+	--sk-shadow: 3px 3px 0 var(--sk-outline);
+	--sk-shadow-sm: 2px 2px 0 var(--sk-outline);
+	--sk-lift: 5px 5px 0 var(--sk-outline);
+}
+
+/* ---------- Type ---------------------------------------------------------- */
+
+.font-title {
+	font-family: var(--font-title);
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	line-height: 1.2;
+}
+
+/* ---------- Shape --------------------------------------------------------- */
+
+.rounded-lg {
+	border-radius: 12px;
+}
+.rounded-xl {
+	border-radius: 14px;
+}
+.rounded-2xl {
+	border-radius: 18px;
+}
+
+/* ---------- Raised surfaces: cards, dialogs, menus, popovers -------------- */
+
+.bg-card.border,
+.bg-popover.border,
+[role="dialog"].border,
+[role="menu"].border,
+[role="listbox"].border,
+.shadow-lg.border,
+.shadow-xl.border {
+	border-width: var(--sk-line);
+	border-color: var(--sk-outline);
+	box-shadow: var(--sk-shadow);
+}
+
+[role="dialog"].border,
+.shadow-xl.border {
+	background-color: var(--sk-paper);
+}
+
+.shadow-lg:not(.border),
+.shadow-xl:not(.border) {
+	box-shadow:
+		0 0 0 var(--sk-line) var(--sk-outline),
+		4px 4px 0 var(--sk-line) var(--sk-outline);
+}
+
+/* ---------- Buttons -------------------------------------------------------- */
+
+[data-slot="button"] {
+	border-radius: 999px;
+	font-weight: 600;
+	transition:
+		transform var(--sk-press),
+		box-shadow var(--sk-press),
+		background-color var(--sk-press);
+}
+
+[data-slot="button"][data-variant="default"],
+[data-slot="button"][data-variant="outline"],
+[data-slot="button"][data-variant="secondary"],
+[data-slot="button"][data-variant="destructive"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	box-shadow: var(--sk-shadow);
+}
+
+/* The primary action is the orange pill with ink text. */
+[data-slot="button"][data-variant="default"] {
+	background-color: var(--sk-orange);
+	color: var(--sk-on-fill);
+}
+
+[data-slot="button"][data-variant="outline"],
+[data-slot="button"][data-variant="secondary"] {
+	background-color: var(--sk-paper);
+	color: var(--foreground);
+}
+
+[data-slot="button"][data-variant="default"]:hover,
+[data-slot="button"][data-variant="outline"]:hover,
+[data-slot="button"][data-variant="secondary"]:hover,
+[data-slot="button"][data-variant="destructive"]:hover {
+	transform: translate(-1px, -1px);
+	box-shadow: var(--sk-lift);
+}
+
+[data-slot="button"][data-variant="default"]:active,
+[data-slot="button"][data-variant="outline"]:active,
+[data-slot="button"][data-variant="secondary"]:active,
+[data-slot="button"][data-variant="destructive"]:active {
+	transform: translate(2px, 2px);
+	box-shadow: 1px 1px 0 var(--sk-outline);
+}
+
+/* Bordered pills (header actions, pickers): ink outline, small shadow. */
+.rounded-full.border {
+	border-width: var(--sk-line);
+	border-color: var(--sk-outline);
+	box-shadow: var(--sk-shadow-sm);
+}
+
+/* The model and thinking pickers read as the screenshot's header badges. */
+[data-testid="stats-model"] {
+	background-color: var(--sk-lavender);
+	color: var(--sk-on-fill);
+}
+[data-testid="stats-thinking"] {
+	background-color: var(--sk-green);
+	color: var(--sk-on-fill);
+}
+[data-testid="stats-model"] *,
+[data-testid="stats-thinking"] * {
+	color: var(--sk-on-fill);
+}
+
+/* ---------- Fields --------------------------------------------------------- */
+
+[data-slot="input"],
+[data-testid="session-search"] {
+	border-width: var(--sk-line);
+	border-color: var(--sk-outline);
+	border-radius: 999px;
+	background-color: var(--sk-field);
+	box-shadow: none;
+}
+
+[data-slot="textarea"] {
+	border-width: var(--sk-line);
+	border-color: var(--sk-outline);
+	border-radius: 12px;
+	background-color: var(--sk-field);
+	box-shadow: none;
+}
+
+/* Composers (home form and chat dock). */
+:has(> [data-testid="composer"]),
+form[data-attachment-composer] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 18px;
+	background-color: var(--sk-paper);
+	box-shadow: var(--sk-shadow);
+}
+
+[data-testid="composer"] button.rounded-\[10px\],
+button.rounded-\[10px\].bg-primary {
+	border-radius: 999px;
+}
+
+/* Send / start: the orange pill. */
+button.rounded-\[10px\].bg-primary {
+	border: var(--sk-line) solid var(--sk-outline);
+	background-color: var(--sk-orange);
+	color: var(--sk-on-fill);
+	box-shadow: var(--sk-shadow-sm);
+}
+
+[data-testid="setup-cta-keys"] {
+	border-radius: 999px;
+	font-weight: 600;
+}
+
+/* ---------- Sidebar -------------------------------------------------------- */
+
+aside .border-r {
+	border-right: var(--sk-line) solid var(--sk-outline);
+	background-color: var(--sk-sidebar);
+}
+
+[data-testid="new-session"],
+[data-testid="new-session-practice"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 999px;
+	background-color: var(--sk-paper);
+	color: var(--foreground);
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	box-shadow: var(--sk-shadow-sm);
+	transition:
+		transform var(--sk-press),
+		box-shadow var(--sk-press);
+}
+
+/* "New teaching session" is the screenshot's orange "New chat" pill. */
+[data-testid="new-session"] {
+	justify-content: center;
+	background-color: var(--sk-orange);
+	color: var(--sk-on-fill);
+	box-shadow: var(--sk-shadow);
+}
+
+[data-testid="new-session"]:hover,
+[data-testid="new-session-practice"]:hover {
+	transform: translate(-1px, -1px);
+	box-shadow: var(--sk-lift);
+}
+
+[data-testid="session-kind-filter"],
+[data-testid="home-mode-switch"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 999px;
+	background-color: var(--sk-field);
+}
+
+[data-testid="session-kind-filter"] > button,
+[data-testid="home-mode-switch"] > button {
+	border-radius: 999px;
+	font-weight: 600;
+}
+
+/* Selected = a peach pill. */
+[data-testid="session-kind-filter"] > button.bg-accent,
+[data-testid="home-mode-switch"] > button.bg-accent,
+[data-testid="session-row"].bg-accent {
+	background-color: var(--sk-peach);
+	color: var(--sk-on-fill);
+	box-shadow: inset 0 0 0 var(--sk-line) var(--sk-outline);
+}
+
+[data-testid="session-row"] {
+	border-radius: 12px;
+}
+
+[data-testid="session-row"].bg-accent * {
+	color: var(--sk-on-fill);
+}
+
+/* ---------- Chat ----------------------------------------------------------- */
+
+[data-testid="user-message"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 14px;
+	background-color: var(--sk-paper);
+	box-shadow: var(--sk-shadow-sm);
+}
+
+[data-testid="plan-chip"],
+[data-testid="phase-chip"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 999px;
+	color: var(--sk-on-fill);
+}
+[data-testid="plan-chip"] {
+	background-color: var(--sk-lavender);
+}
+[data-testid="phase-chip"] {
+	padding: 3px 10px;
+	font-weight: 600;
+	background-color: var(--sk-green);
+}
+[data-testid="plan-chip"] *,
+[data-testid="phase-chip"] * {
+	color: var(--sk-on-fill);
+}
+
+/* ---------- Home: the workshop -------------------------------------------- */
+
+/* Centre the hero in the space the composer dock leaves free: clear the
+   top chrome row (Chains / Extract files) and the dock (setup pill,
+   composer, mode row), so the starter cards never run under the pill.
+   A short window scrolls instead of overlapping. */
+div:has(> [data-testid="brand-hero"][data-layout="workshop"]) {
+	align-items: safe center;
+	overflow-y: auto;
+	padding-top: 3.5rem;
+	padding-bottom: 11rem;
+}
+
+[data-testid="brand-hero"][data-layout="workshop"] {
+	gap: 10px;
+}
+
+[data-testid="brand-hero-art"] {
+	height: 132px;
+	margin-bottom: -8px;
+}
+
+[data-testid="brand-starters"] {
+	margin-top: 14px;
+	gap: 12px;
+}
+
+[data-testid="brand-starter"] [data-slot="starter-icon"] svg {
+	width: 18px;
+	height: 18px;
+}
+
+/* The tilted pink label sticker. */
+[data-testid="brand-badge"] {
+	position: relative;
+	z-index: 1;
+	transform: rotate(-4deg);
+	padding: 3px 12px;
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 8px;
+	background-color: var(--sk-pink);
+	color: var(--sk-on-fill);
+	font-weight: 600;
+	box-shadow: var(--sk-shadow-sm);
+}
+
+[data-testid="brand-hero"][data-layout="workshop"] h1 {
+	margin-top: 4px;
+	font-size: 1.875rem;
+}
+
+[data-testid="brand-starter"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 14px;
+	color: var(--sk-on-fill);
+	box-shadow: var(--sk-shadow);
+	cursor: pointer;
+	transition:
+		transform var(--sk-press),
+		box-shadow var(--sk-press);
+}
+
+[data-testid="brand-starter"] * {
+	color: var(--sk-on-fill);
+}
+
+[data-testid="brand-starter"] .text-xs {
+	opacity: 0.82;
+}
+
+[data-testid="brand-starter"]:hover {
+	transform: translate(-1px, -1px);
+	box-shadow: var(--sk-lift);
+}
+
+[data-testid="brand-starter"]:active {
+	transform: translate(2px, 2px);
+	box-shadow: 1px 1px 0 var(--sk-outline);
+}
+
+[data-testid="brand-starter"][data-color="yellow"] { background-color: var(--sk-yellow); }
+[data-testid="brand-starter"][data-color="pink"] { background-color: var(--sk-pink); }
+[data-testid="brand-starter"][data-color="sky"] { background-color: var(--sk-sky); }
+[data-testid="brand-starter"][data-color="lavender"] { background-color: var(--sk-lavender); }
+[data-testid="brand-starter"][data-color="green"] { background-color: var(--sk-green); }
+[data-testid="brand-starter"][data-color="orange"] { background-color: var(--sk-orange); }
+
+[data-testid="brand-starter"] [data-slot="starter-icon"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 10px;
+	width: 32px;
+	height: 32px;
+	background-color: #fffdf9;
+}
+
+/* ---------- Motion safety -------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+	[data-slot="button"],
+	[data-testid="new-session"],
+	[data-testid="new-session-practice"],
+	[data-testid="brand-starter"] {
+		transition: none;
+	}
+	[data-slot="button"]:hover,
+	[data-slot="button"]:active,
+	[data-testid="new-session"]:hover,
+	[data-testid="new-session-practice"]:hover,
+	[data-testid="brand-starter"]:hover,
+	[data-testid="brand-starter"]:active {
+		transform: none;
+	}
+}

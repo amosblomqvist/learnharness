@@ -9,16 +9,20 @@
  *          -2, -3, …), the file lands at <id>.json → 201 { theme }.
  */
 
-import { BUILTIN_THEMES, isBuiltinThemeId, isThemeId, parseThemeFile, themeIdFromName } from "@/src/core";
+import { ACTIVE_BRAND, BUILTIN_THEMES, isBuiltinThemeId, isThemeId, parseThemeFile, themeIdFromName } from "@/src/core";
 import { themeStore } from "@/src/server";
 
 export const dynamic = "force-dynamic";
+
+/** BRAND PACKS: a branded build's look belongs to the pack — no imports. */
+const BRAND_LOCKED_ERROR = "themes are set by the brand pack in this build";
 
 export async function GET() {
 	return Response.json({ themes: [...BUILTIN_THEMES, ...themeStore.listThemes()] });
 }
 
 export async function POST(request: Request) {
+	if (ACTIVE_BRAND) return Response.json({ error: BRAND_LOCKED_ERROR }, { status: 403 });
 	const body = await request.json().catch(() => undefined);
 	if (body === undefined) return Response.json({ error: "body must be JSON" }, { status: 400 });
 	const parsed = parseThemeFile(body);

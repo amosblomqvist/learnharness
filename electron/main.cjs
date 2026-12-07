@@ -44,14 +44,21 @@ const path = require("node:path");
 // renderer owns the number; this is the IPC widen target).
 const SIDEBAR_AUTOCLOSE = 928;
 
-const PRODUCT_NAME = "LearnHarness";
+// BRAND PACKS (college brand wave, 2026-11-28): generated from brands/<id>/
+// by scripts/brand/generate.mjs (BRAND = null when STUDY_BRAND=none).
+const { BRAND } = require("./brand.generated.cjs");
+const { migrateUserData } = require("./data-migration.cjs");
+
+/** The visible product name: "Study" in every build (owner ruling). */
+const PRODUCT_NAME = BRAND?.productName ?? "Study";
+/** The pre-rename app name, whose userData folder is migrated once. */
+const LEGACY_PRODUCT_NAME = "LearnHarness";
 
 // APP NAME → userData (owner, 2026-10-10): the Application Support dir is
-// exactly "LearnHarness" in dev AND packaged. Packaged Electron would
-// otherwise derive it from package.json "name" (now lowercase
-// "learnharness"), and productName metadata alone doesn't reach app.name.
-// Must run before the LH_DEV_URL suffix below — dev becomes
-// "LearnHarness-dev".
+// exactly PRODUCT_NAME in dev AND packaged. Packaged Electron would
+// otherwise derive it from package.json "name" (lowercase "learnharness"),
+// and productName metadata alone doesn't reach app.name. Must run before
+// the LH_DEV_URL suffix below — dev becomes "Study-dev".
 app.setName(PRODUCT_NAME);
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
@@ -129,6 +136,15 @@ if (process.argv.includes("--browser-service")) {
 	// localStorage, auth.json, or logs. Must run before the lock check.
 	if (process.env.LH_DEV_URL) {
 		app.setPath("userData", `${app.getPath("userData")}-dev`);
+	}
+	// The LearnHarness → Study rename moved the userData folder: copy the old
+	// one over once (never touching it) before anything reads the new one.
+	try {
+		const suffix = process.env.LH_DEV_URL ? "-dev" : "";
+		const result = migrateUserData(path.join(app.getPath("appData"), `${LEGACY_PRODUCT_NAME}${suffix}`), app.getPath("userData"));
+		if (result === "migrated") console.info(`[migration] copied ${LEGACY_PRODUCT_NAME}${suffix} data into ${app.getPath("userData")}`);
+	} catch (error) {
+		console.error("[migration] userData copy failed:", error);
 	}
 
 	// The whole normal boot — lock included — lives in this else: a helper is
@@ -322,6 +338,8 @@ function createWindow(url, beforeLoad) {
 	const win = new BrowserWindow({
 		width: 1440,
 		height: 900,
+		// The page's <title> must never rename the window (BRAND PACKS:
+		// the product name is the shell's; see page-title-updated below).
 		title: PRODUCT_NAME,
 		// Merged chrome (owner, 2026-09-17): the system title bar is gone;
 		// the app's own 60px header bands ARE the title bar. The traffic
@@ -405,6 +423,9 @@ function createWindow(url, beforeLoad) {
 	});
 
 	beforeLoad?.(win);
+	// Keep the window titled PRODUCT_NAME whatever the page's <title> says.
+	win.on("page-title-updated", (event) => event.preventDefault());
+
 	void win.loadURL(url);
 	// Zoom truth reaches the renderer for EVERY load (reload, nav): the
 	// renderer's --lh-zoom must never go stale. The fallback catcher below
@@ -702,8 +723,17 @@ async function main() {
 		devUrl: process.env.LH_DEV_URL, env: process.env,
 		packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, ".."),
 	});
-	appearance = readAppearance(dataDir);
-	nativeTheme.themeSource = themeSourceFor(appearance.mode);
+	// BRAND PACKS: a branded build follows the OS scheme — the native theme
+	// stays "system" (so the page's prefers-color-scheme tracks the OS) and
+	// the window background is the pack's color for that scheme.
+	if (BRAND) {
+		const mode = nativeTheme.shouldUseDarkColors ? "dark" : "light";
+		appearance = normalizeAppearance({ mode, background: BRAND.background[mode] });
+		nativeTheme.themeSource = "system";
+	} else {
+		appearance = readAppearance(dataDir);
+		nativeTheme.themeSource = themeSourceFor(appearance.mode);
+	}
 
 	// Dev mode: point at a running `next dev` server (LH_DEV_URL) — no
 	// spawn, no packaging, full HMR. The rest of this shell still applies
@@ -842,7 +872,9 @@ async function main() {
 	ipcMain.on("lh:appearance", (event, next) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return;
 		appearance = normalizeAppearance(next);
-		nativeTheme.themeSource = themeSourceFor(appearance.mode);
+		// Branded: the renderer reports the OS-following mode; pinning the
+		// native theme to it would freeze prefers-color-scheme.
+		nativeTheme.themeSource = BRAND ? "system" : themeSourceFor(appearance.mode);
 		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
 	});
 	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };

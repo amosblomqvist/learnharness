@@ -32,19 +32,45 @@ import {
 	useState,
 } from "react";
 import {
+	ACTIVE_BRAND,
+	BRAND_MODE_STORAGE_KEY,
+	brandTheme,
+	parseBrandMode,
 	BUILTIN_THEMES,
 	DISCLOSURE_KINDS,
 	effectiveColors,
 	FACTORY_SETTINGS,
 	resolveExpandByDefault,
+	lockedAppearance,
 	resolveTheme,
 	themeVars,
+	type ActiveBrand,
 	type AppearanceSettings,
 	type RenderedMode,
 	type Theme,
 	type ThemeColors,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
+
+/** The OS color scheme. In a branded build the layout's pre-paint script
+ *  already put it on <html>; read that so the first client render agrees. */
+function initialOsMode(): RenderedMode {
+	if (typeof document !== "undefined" && document.documentElement.classList.contains("dark")) return "dark";
+	if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+		return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+	}
+	return "light";
+}
+
+/** A branded build's stored light/dark pick (the sidebar toggle), or null. */
+function initialPinnedMode(): RenderedMode | null {
+	if (typeof window === "undefined") return null;
+	try {
+		return parseBrandMode(window.localStorage.getItem(BRAND_MODE_STORAGE_KEY));
+	} catch {
+		return null;
+	}
+}
 
 /** The resolved, fully-concrete appearance view (delta + factory merged). */
 export function resolveAppearance(delta: AppearanceSettings | undefined) {
@@ -137,6 +163,12 @@ interface AppearanceContextValue {
 	refreshThemes: () => Promise<void>;
 	/** Called by the settings page after a successful section PUT. */
 	onAppearanceChange: (delta: AppearanceSettings | undefined) => void;
+	/** True in a branded build: the pack owns the look, only reading size
+	 *  is the student's (Settings → Appearance shows just that row). */
+	branded: boolean;
+	/** Branded builds: pick the pack's light or dark palette (the sidebar
+	 *  toggle). Stored per browser; until set, the OS scheme decides. */
+	setBrandMode: (mode: RenderedMode) => void;
 }
 
 const DEFAULT_CONTEXT_THEME = resolveTheme(undefined);
@@ -150,6 +182,8 @@ const AppearanceContext = createContext<AppearanceContextValue>({
 	themes: [...BUILTIN_THEMES],
 	refreshThemes: async () => {},
 	onAppearanceChange: () => {},
+	branded: false,
+	setBrandMode: () => {},
 });
 
 export function useAppearance() {
@@ -160,22 +194,47 @@ export function AppearanceProvider({
 	children,
 	initialAppearance,
 	initialTheme,
+	brand = ACTIVE_BRAND,
 }: {
 	children: React.ReactNode;
 	/** The record's appearance delta, read server-side by the layout. */
 	initialAppearance: AppearanceSettings | undefined;
 	/** The active theme the layout resolved (a custom one included). */
 	initialTheme: Theme;
+	/** The build's brand pack (null = STUDY_BRAND=none, the theme picker). */
+	brand?: ActiveBrand | null;
 }) {
 	const [delta, setDelta] = useState<AppearanceSettings | undefined>(initialAppearance);
 	const [themes, setThemes] = useState<Theme[]>(() =>
 		initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme],
 	);
+	// BRAND PACKS: the OS scheme picks the pack's light or dark palette.
+	const [osMode, setOsMode] = useState<RenderedMode>(initialOsMode);
+	useEffect(() => {
+		if (!brand || typeof window.matchMedia !== "function") return;
+		const query = window.matchMedia("(prefers-color-scheme: dark)");
+		const sync = () => setOsMode(query.matches ? "dark" : "light");
+		sync();
+		query.addEventListener("change", sync);
+		return () => query.removeEventListener("change", sync);
+	}, [brand]);
+	// The sidebar toggle's pick wins over the OS scheme once made.
+	const [pinnedMode, setPinnedMode] = useState<RenderedMode | null>(initialPinnedMode);
+	const brandMode = pinnedMode ?? osMode;
+	const setBrandMode = useCallback((next: RenderedMode) => {
+		setPinnedMode(next);
+		try {
+			window.localStorage.setItem(BRAND_MODE_STORAGE_KEY, next);
+		} catch {
+			/* storage blocked: the pick lasts for this page only */
+		}
+	}, []);
 	const appliedRef = useRef<string>("");
-	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
+	// THE LOCK: a branded build keeps only the reading size from the record.
+	const appearance = useMemo(() => resolveAppearance(brand ? lockedAppearance(delta) : delta), [brand, delta]);
 	const activeTheme = useMemo(
-		() => resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
-		[appearance.theme, themes],
+		() => (brand ? brandTheme(brand, brandMode) : resolveTheme(appearance.theme, themes.filter((t) => !t.builtin))),
+		[brand, brandMode, appearance.theme, themes],
 	);
 	const mode = activeTheme.mode;
 	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
@@ -250,10 +309,12 @@ export function AppearanceProvider({
 		}
 	}, []);
 
-	// One catalog read per app load (the imported customs).
+	// One catalog read per app load (the imported customs). A branded build
+	// has no theme catalog to show.
 	useEffect(() => {
+		if (brand) return;
 		void refreshThemes();
-	}, [refreshThemes]);
+	}, [brand, refreshThemes]);
 
 	const onAppearanceChange = useCallback((next: AppearanceSettings | undefined) => {
 		// There is no startup settings GET to race this save: the layout
@@ -262,8 +323,8 @@ export function AppearanceProvider({
 	}, []);
 
 	const value = useMemo(
-		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange }),
-		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange],
+		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange, branded: brand !== null, setBrandMode }),
+		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange, brand, setBrandMode],
 	);
 	return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }

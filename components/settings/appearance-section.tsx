@@ -255,8 +255,11 @@ export function AppearanceSection({
 	/** PUT the whole appearance section; the page re-applies on success. */
 	onSectionChange: (next: AppearanceSettings) => boolean | Promise<boolean>;
 }) {
-	const { appearance: resolved, activeTheme, colors, themes, refreshThemes } = useAppearance();
+	const { appearance: resolved, activeTheme, colors, themes, refreshThemes, branded } = useAppearance();
 	const md = appearance?.mdRendering;
+	// BRAND PACKS: a branded build locks everything but the reading size, and
+	// its writes carry only that key (the server rejects anything else).
+	const base: AppearanceSettings = branded ? {} : { ...appearance };
 
 	// The font dropdown's open state + its enumeration cache. undefined =
 	// not enumerated yet (desktop: click-bound queryLocalFonts pending);
@@ -337,6 +340,38 @@ export function AppearanceSection({
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [fontMenuOpen, interactions]);
+
+	const proseSizeRow = (
+		<SettingsRow label="Reading font size" hint={`${resolved.proseFontSize}px`} testid="row-prose-size">
+			<CommitInput
+				type="number"
+				value={String(appearance?.proseFontSize ?? "")}
+				placeholder="16"
+				ariaLabel="prose font size"
+				testid="input-prose-size"
+				onCommit={(v) => {
+					// Empty = factory default (owner, fix wave): omit the key so the record
+					// UNSETS and the field stays empty (absence, not null, is the
+					// unset for numbers). Number("") is 0, so the old clamp wrote 12.
+					if (v === "") {
+						return onSectionChange({ ...base, proseFontSize: undefined });
+					}
+					const n = Number(v);
+					if (!Number.isFinite(n)) return false; // bad input: no write, factory stays
+					return onSectionChange({ ...base, proseFontSize: Math.min(24, Math.max(12, Math.round(n))) });
+				}}
+			/>
+		</SettingsRow>
+	);
+
+	if (branded) {
+		return (
+			<>
+				<p className="mb-2 text-xs uppercase tracking-widest text-muted-foreground">Typography</p>
+				{proseSizeRow}
+			</>
+		);
+	}
 
 	return (
 		<>
@@ -441,26 +476,7 @@ export function AppearanceSection({
 					)}
 				</span>
 			</SettingsRow>
-			<SettingsRow label="Reading font size" hint={`${resolved.proseFontSize}px`} testid="row-prose-size">
-				<CommitInput
-					type="number"
-					value={String(appearance?.proseFontSize ?? "")}
-					placeholder="16"
-					ariaLabel="prose font size"
-					testid="input-prose-size"
-					onCommit={(v) => {
-						// Empty = factory default (owner, fix wave): omit the key so the record
-						// UNSETS and the field stays empty (absence, not null, is the
-						// unset for numbers). Number("") is 0, so the old clamp wrote 12.
-						if (v === "") {
-							return onSectionChange({ ...appearance, proseFontSize: undefined });
-						}
-						const n = Number(v);
-						if (!Number.isFinite(n)) return false; // bad input: no write, factory stays
-						return onSectionChange({ ...appearance, proseFontSize: Math.min(24, Math.max(12, Math.round(n))) });
-					}}
-				/>
-			</SettingsRow>
+			{proseSizeRow}
 			<SettingsRow label="Code ligatures" testid="row-code-ligatures">
 				<Toggle
 					checked={resolved.codeLigatures}

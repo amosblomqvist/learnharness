@@ -43,7 +43,9 @@ it("no compiled font-family declaration bypasses the reading setting via the loa
 
 it("mono chrome/code and the independent serif title remain separate font contracts", () => {
 	for (const selector of [".font-ui", ".font-mono"]) {
-		assert.match(rules(selector)[0]!, /font-family:\s*var\(--font-jetbrains\), ui-monospace, SFMono-Regular, monospace;/);
+		// BRAND PACKS: the brand's --lh-font-ui/--lh-font-mono win when set;
+		// the fallback is still the JetBrains Mono chrome.
+		assert.match(rules(selector)[0]!, /font-family:\s*var\(--lh-font-(?:ui|mono), var\(--font-jetbrains\), ui-monospace, SFMono-Regular, monospace\);/);
 	}
 	assert.match(rules("body")[0]!, /font-family:\s*var\(--font-ui\);/);
 	assert.match(rules(".font-title").join("\n"), /font-family:\s*var\(--font-title\);/);

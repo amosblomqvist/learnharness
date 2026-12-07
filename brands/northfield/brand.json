@@ -1,0 +1,39 @@
+{
+	"id": "northfield",
+	"college": "Northfield Institute of Technology",
+	"domain": "study.northfield.ac.in",
+	"greeting": "Welcome to Study, Northfield",
+	"tagline": "Learn by doing.",
+	"fonts": { "heading": "Libre Baskerville", "body": "Inter", "mono": "IBM Plex Mono" },
+	"radius": 6,
+	"palettes": {
+		"light": {
+			"background": "#f5f6f9",
+			"surface": "#e9ecf3",
+			"border": "#c9cfdc",
+			"text": "#142036",
+			"textMuted": "#5a6478",
+			"accent": "#1f3a68",
+			"bold": "#1f3a68",
+			"italic": "#7a5a12",
+			"code": "#8c3b1f",
+			"error": "#b42318",
+			"success": "#1f7a4d",
+			"warning": "#9a6700"
+		},
+		"dark": {
+			"background": "#0f1626",
+			"surface": "#172036",
+			"border": "#2c3854",
+			"text": "#e6eaf2",
+			"textMuted": "#98a3b8",
+			"accent": "#d4a93a",
+			"bold": "#e5c46b",
+			"italic": "#9fb7e0",
+			"code": "#e9a27a",
+			"error": "#f07167",
+			"success": "#5fc58e",
+			"warning": "#e0b341"
+		}
+	}
+}
