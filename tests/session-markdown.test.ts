@@ -121,11 +121,33 @@ describe("messageMarkdown", () => {
 		)!;
 		assert.match(chosen, /^### Question · r1$/m);
 		assert.match(chosen, /The learner chose: second, also the third/);
+		const recorded = messageMarkdown(
+			result("r3", "a3", "ask_user_question", {
+				questionText: "Which way?",
+				answers: [{ label: "second", value: "b", index: 2 }, { label: "third", value: "c", index: 3 }],
+				other: "also the fourth",
+			}),
+			"r3",
+		)!;
+		assert.match(recorded, /The learner chose: second, third, also the fourth$/m, "stored option records render by label, followed by Other");
+		assert.doesNotMatch(recorded, /object Object/);
 		const free = messageMarkdown(
 			result("r2", "a2", "ask_user_question", { questionText: "Why?", text: "because" }),
 			"r2",
 		)!;
 		assert.match(free, /The learner answered: because/);
+	});
+
+	it("ask blocks: malformed option labels are not stringified", () => {
+		const md = messageMarkdown(
+			result("r1", "a1", "ask_user_question", {
+				questionText: "Which way?",
+				answers: [null, {}, { label: {} }, { label: 42 }, { label: "first", value: "a", index: 1 }],
+			}),
+			"r1",
+		)!;
+		assert.match(md, /The learner chose: first$/m);
+		assert.doesNotMatch(md, /object Object/);
 	});
 
 	it("other clean tool results: one line; failed calls and markers: nothing", () => {

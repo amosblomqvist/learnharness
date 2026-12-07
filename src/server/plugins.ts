@@ -16,6 +16,7 @@ import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin
 import { registerPluginWorkerActivity } from "./plugin-worker-activity.ts";
 import { deliverJobResult, setPluginJobRecovery } from "./jobs.ts";
 import { createPluginHost } from "./plugin-host.ts";
+import { createCommunityPluginCatalog } from "./community-plugin-catalog.ts";
 import { createPluginTransport } from "./plugin-transport.ts";
 import { createPluginDocumentConverter } from "./plugin-documents.ts";
 import type { AgentBuildOptions } from "../agent/teacher-agent.ts";
@@ -82,7 +83,7 @@ function runtime(): Runtime {
 			};
 		},
 		subscribeEvents: subscribe,
-		onChange: () => emit("plugins-changed", {}),
+		onChange: communityEnabled => emit("plugins-changed", { communityEnabled }),
 		onNotification: (notification) => emit("plugin-message", notification),
 	});
 	// Defer recovery/activation until the process-wide holder is published.
@@ -97,7 +98,8 @@ function runtime(): Runtime {
 		for (const [id, error] of Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData))) {
 			installationErrors[id] = `Task recovery failed: ${error}`;
 		}
-		await host.initialize();
+		// List and Off stay available during asynchronous saved community activation.
+		await host.initialize({ backgroundCommunity: true });
 	});
 	global.__lhPlugins = { host, ready };
 	return global.__lhPlugins;
@@ -118,3 +120,5 @@ export async function getPluginQuestionTypeResolver(): Promise<Host["resolveQues
 	return (await getPluginHost()).resolveQuestionType;
 }
 export const pluginTransport = createPluginTransport({ getHost: getPluginHost, directory: pluginDirectory });
+
+export const communityPluginCatalog = createCommunityPluginCatalog({ getHost: getPluginHost, appVersion: packageJson.version, coreIds: core.ids });

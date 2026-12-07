@@ -35,6 +35,10 @@ const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { chatStore } = await import("../src/store/chats.ts");
+const { graphStore } = await import("../src/store/graph.ts");
+const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
+const { copyPluginSubmissionHistory } = await import("../src/core/plugin-submissions.ts");
+const { projectView } = await import("../src/core/view.ts");
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/claude-code/fake-claude.mjs", import.meta.url));
 const TEXT_FIXTURE = fileURLToPath(new URL("./fixtures/claude-code/text.jsonl", import.meta.url));
@@ -114,16 +118,20 @@ function createClaudeCodeChat(t: TestContext): string {
 	return chat.id;
 }
 
-function createAgentFactory(fakeRun: FakeRun): Parameters<typeof handleChatRequest>[1] {
+function createAgentFactory(fakeRun: FakeRun, modelInputs?: string[]): Parameters<typeof handleChatRequest>[1] {
 	const model = CLAUDE_CODE_MODELS.find((candidate) => candidate.id === "sonnet");
 	assert.ok(model);
 
-	const engine: PiEngine = { model, streamFn: createClaudeCodeStreamFunction(fakeRun.runClaude) };
+	const stream = createClaudeCodeStreamFunction(fakeRun.runClaude);
+	const engine: PiEngine = { model, streamFn: (model, context, options) => {
+		modelInputs?.push(JSON.stringify(context.messages));
+		return stream(model, context, options);
+	} };
 
 	return (options) => createTeacherAgent(undefined, { engine, chatId: options.chatId, messages: options.messages });
 }
 
-async function runChatTurn(chatId: string, input: object, agentFactory: Parameters<typeof handleChatRequest>[1]): Promise<void> {
+async function runChatTurn(chatId: string, input: object, agentFactory: Parameters<typeof handleChatRequest>[1]): Promise<string> {
 	const request = new Request("http://test/api/chat", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
@@ -134,13 +142,14 @@ async function runChatTurn(chatId: string, input: object, agentFactory: Paramete
 	assert.equal(ack.status, 200, await ack.clone().text());
 
 	const handle = runningTurn(chatId);
-	if (handle) await new Response(handle.subscribe()).text();
+	const wire = handle ? await new Response(handle.subscribe()).text() : "";
 
 	const deadline = Date.now() + TURN_TIMEOUT_MS;
 	while (isTurnRunning(chatId)) {
 		assert.ok(Date.now() < deadline, "turn did not settle");
 		await sleep(10);
 	}
+	return wire;
 }
 
 function toAnswerInput(): object {
@@ -316,4 +325,91 @@ test("a question answered after the idle timeout starts a fresh CLI process that
 	assert.ok(replay.includes(ASK_INPUT.question), replay);
 	assert.ok(replay.includes("[tool result ask_user_question]"), replay);
 	assert.ok(replay.includes(ANSWER_TEXT), replay);
+});
+
+function toolUseLines(index: number, id: string, name: string, input: object | string): string[] {
+	return [
+		streamEvent({ type: "content_block_start", index, content_block: { type: "tool_use", id, name, input: {} } }),
+		streamEvent({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: typeof input === "string" ? input : JSON.stringify(input) } }),
+		streamEvent({ type: "content_block_stop", index }),
+	];
+}
+
+function toolBatch(...blocks: string[][]): string[] {
+	return [
+		streamEvent({ type: "message_start", message: { usage: {} } }),
+		...blocks.flat(),
+		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+		streamEvent({ type: "message_stop" }),
+	];
+}
+
+for (const rejection of ["bare-name", "invalid-json"] as const) test(`a send_to_user with ${rejection} rejection holds the question until the message is resent through MCP (#791)`, async (t) => {
+	const explanation = "A SYN carries the client's initial sequence number.";
+	const quiz = {
+		type: "check", nodeId: "tcp-syn", question: "What does a SYN carry?",
+		options: [{ label: "The client's initial sequence number" }, { label: "A port number" }],
+		correctAnswer: "The client's initial sequence number", explanation: "The SYN announces where the client's numbering starts.",
+	};
+	const rejectedId = "toolu_rejected_send";
+	const firstQuizId = "toolu_quiz_before_resend";
+	const resendId = "toolu_send_resent";
+	const quizId = "toolu_quiz_after_resend";
+	const bare = rejection === "bare-name";
+	const reasonText = bare ? "bare tool name" : "invalid JSON input";
+	const rejectedOutput = bare
+		? toolUseLines(0, rejectedId, "send_to_user", { message: explanation })
+		: toolUseLines(0, rejectedId, "mcp__learnharness__send_to_user", JSON.stringify({ message: explanation }).slice(0, -1));
+	const cliError = bare ? "Error: No such tool available: send_to_user"
+		: "InputValidationError: mcp__learnharness__send_to_user was called with input that could not be parsed as JSON.";
+	const scenario = [
+		// The CLI rejects the first message call itself; the valid question reaches MCP.
+		...toolBatch(rejectedOutput, toolUseLines(1, firstQuizId, "mcp__learnharness__quiz", quiz)),
+		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: rejectedId, is_error: true, content: `<tool_use_error>${cliError}</tool_use_error>` }] } }),
+		JSON.stringify({ fake: "call", id: firstQuizId, name: "quiz", arguments: quiz }),
+		// Its correction once both errors are back: the message through MCP, then the question.
+		...toolBatch(toolUseLines(0, resendId, "mcp__learnharness__send_to_user", { message: explanation }), toolUseLines(1, quizId, "mcp__learnharness__quiz", quiz)),
+		JSON.stringify({ fake: "call", id: resendId, name: "send_to_user", arguments: { message: explanation } }),
+		JSON.stringify({ fake: "start-call", id: quizId, name: "quiz", arguments: quiz }),
+		JSON.stringify({ fake: "hold" }),
+	];
+	const fakeRun = createFakeRun(t, [scenario]);
+	const chatId = createClaudeCodeChat(t);
+
+	const modelInputs: string[] = [];
+	const wire = await runChatTurn(chatId, { type: "text", text: "teach me the TCP handshake" }, createAgentFactory(fakeRun, modelInputs));
+
+	const messages = chatStore.getChat(chatId)?.messages ?? [];
+	assert.equal(danglingQuestionOf(messages)?.toolCallId, quizId, "the question waits only after the resent message");
+	const firstQuizResult = messages.find((message) => message.role === "toolResult" && message.toolCallId === firstQuizId);
+	assert.ok(firstQuizResult?.role === "toolResult" && firstQuizResult.isError, "the first question is rejected");
+	assert.ok(JSON.stringify(firstQuizResult.content).includes(reasonText));
+	const firstResponse = messages.find((message) => message.role === "assistant" && message.content.some((block) => block.type === "toolCall" && block.id === firstQuizId));
+	assert.ok(firstResponse?.role === "assistant");
+	assert.deepEqual(firstResponse.content.filter((block) => block.type === "toolCall").map((call) => call.id), [firstQuizId]);
+
+	// Inspect the actual outward carriers, not an isolated metadata stripper.
+	// The rejection result is ordinary model-facing feedback; the signal and
+	// skipped tool intent themselves never enter any message shape.
+	const disk = readFileSync(join(PATHS.chats, `${chatId}.json`), "utf8");
+	assert.ok(disk.includes(firstQuizId));
+	assert.ok(wire.includes(firstQuizId) && wire.includes(quizId), "subscribed to both responses");
+	assert.ok(modelInputs.some(input => input.includes(firstQuizId) && input.includes(reasonText)), "retry sees the rejected quiz result");
+	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore,
+		isBusy: isTurnRunning, isCompacting: () => false, readMetadata: () => null });
+	const pluginRecord = learning.getSession(chatId);
+	assert.deepEqual(pluginRecord?.messages, messages);
+	const pluginHistory = copyPluginSubmissionHistory(messages);
+	assert.equal(pluginHistory.length, messages.length);
+	for (const carrier of [disk, wire, ...modelInputs, JSON.stringify(pluginRecord), JSON.stringify(pluginHistory)]) {
+		assert.ok(!carrier.includes("cliRejectedBareCalls"), "private rejection metadata must not cross a message boundary");
+		assert.ok(!carrier.includes(rejectedId), "skipped call must not enter any outward carrier");
+	}
+
+	const parts = projectView(messages).flatMap((message) => message.parts);
+	const prose = parts.flatMap((part, index) => (part.type === "text" && part.text === explanation ? [index] : []));
+	const question = parts.findIndex((part) => part.type === "tool-quiz" && "toolCallId" in part && part.toolCallId === quizId);
+	assert.equal(prose.length, 1, "the learner sees the message once");
+	assert.ok(question > prose[0]!, "the message comes before the question");
+	assert.equal(fakeRun.children.length, 1);
 });

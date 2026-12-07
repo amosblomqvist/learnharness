@@ -28,6 +28,7 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
+	sendToUserText,
 	type ChatInput,
 	type LhMarkerMessage,
 	type LhMessage,
@@ -213,9 +214,35 @@ function sameDetails(a: unknown, b: unknown): boolean {
 	return JSON.stringify(a) === JSON.stringify(b);
 }
 
+// The wire carries full partial messages, not the individual token events.
+// The last native block is the best available indication of which Markdown
+// can still grow. Use its projected step, not the last displayed part:
+// projectView moves reasoning above prose and groups several native messages.
+function activeMarkdownPartId(message: LhMessage | undefined, view: readonly LhViewMessage[]): string | undefined {
+	if (message?.role !== "assistant") return undefined;
+	const block = message.content.at(-1);
+	const kind = !block || block.type === "thinking" ? "reasoning"
+		: block.type === "text" || sendToUserText(block) !== undefined ? "text" : undefined;
+	if (!kind) return undefined;
+	for (let i = view.length - 1; i >= 0; i--) {
+		let candidate: string | undefined;
+		const parts = view[i]!.parts;
+		for (let j = parts.length - 1; j >= 0; j--) {
+			const part = parts[j]!;
+			if (part.type === "step-start") {
+				if (part.sourceMessageId === message.id) return candidate;
+				candidate = undefined;
+			} else if (part.type === kind && candidate === undefined) candidate = part.id;
+		}
+	}
+	return undefined;
+}
+
 export interface SessionState {
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhViewMessage[];
+	/** Client-only presentation: the active Markdown part, distinct from turn/tool liveness. */
+	activeMarkdownPartId: string | undefined;
 	nativeMessages: LhMessage[];
 	canonicalMessages: LhMessage[];
 	/** Server-read history only; optimistic bubbles are not delivery proof. */
@@ -380,8 +407,12 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
+		const view = projectView(messages, live);
+		const activeMessage = live && this.streamingMessageId !== null
+			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
 		return {
-			messages: projectView(messages, live),
+			messages: view,
+			activeMarkdownPartId: activeMarkdownPartId(activeMessage, view),
 			nativeMessages: messages,
 			canonicalMessages: this.base,
 			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
@@ -671,6 +702,9 @@ export class SessionModel {
 						this.errorValue = null;
 					}
 				} else this.incompleteUsageIds.add(id);
+				// Set the active slot before notifying the view, including at the
+				// message_end boundary (the application turn may still be running).
+				if (agent.type === "message_end") this.streamingMessageId = null;
 				if (agent.type === "message_start") {
 					this.streamingMessageId = id;
 					this.streamingIds.add(id);
@@ -682,9 +716,6 @@ export class SessionModel {
 						const idx = this.tail.findIndex((m) => m.id === id);
 						this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
 					});
-				}
-				if (agent.type === "message_end") {
-					this.streamingMessageId = null; // slot done — next start mints fresh
 				}
 				return true; // a message event is view work, even empty content
 			}
@@ -760,6 +791,7 @@ export class SessionModel {
 			// A cancelled consume may finish after its replacement has entered
 			// Thinking. Only the current owner can settle shared state.
 			if (this.consumeAbort === controller) {
+				this.streamingMessageId = null;
 				this.streamingIds = new Set();
 				this.executions = new Map();
 				if (sawDone) {

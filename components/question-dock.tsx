@@ -272,7 +272,10 @@ export function QuestionDock({
 				<QuestionDockBar
 					toolName={canonical}
 					question={parsed.question}
-					onExpand={onExpand}
+					onExpand={() => {
+						if (isDictationActive()) void finishDictation().then(onExpand, () => {});
+						else onExpand();
+					}}
 					variant={reveal ? "reveal" : "collapsed"}
 					toolLabel={toolLabel}
 					label={
@@ -552,7 +555,8 @@ function QuestionDockForm({
 			doSubmit();
 			return;
 		}
-		void finishDictation().then(doSubmit);
+		// The recorder already displays the failure. Keep the answer editable.
+		void finishDictation().then(doSubmit, () => {});
 	};
 	const captureRequest = (): AnswerRequest => {
 		const { sel, other, confIdx } = formValues.current;
