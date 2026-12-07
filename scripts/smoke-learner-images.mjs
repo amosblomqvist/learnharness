@@ -74,6 +74,7 @@ const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev"
 let logs = "";
 server.stdout.on("data", chunk => { logs += chunk; }); server.stderr.on("data", chunk => { logs += chunk; });
 let browser;
+let cleanupFailed;
 let page;
 const errors = [];
 try {
@@ -213,6 +214,7 @@ try {
 	]);
 	server.stdout.destroy(); server.stderr.destroy();
 	const failed = cleanup.find(result => result.status === "rejected");
-	if (failed) { console.error(`Cleanup incomplete; preserving scratch ${home}`); throw failed.reason; }
-	fs.rmSync(home, { recursive: true, force: true });
+	if (failed) { console.error(`Cleanup incomplete; preserving scratch ${home}`); cleanupFailed = failed; }
+	else fs.rmSync(home, { recursive: true, force: true });
 }
+if (cleanupFailed) throw cleanupFailed.reason;
