@@ -36,6 +36,7 @@ const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { graphStore } = await import("../src/store/graph.ts");
+const { graphCoverage } = await import("../src/store/coverage.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
 const { copyPluginSubmissionHistory } = await import("../src/core/plugin-submissions.ts");
 const { projectView } = await import("../src/core/view.ts");
@@ -388,7 +389,7 @@ test("a bare send_to_user beside a question holds the question until the message
 	assert.ok(disk.includes(firstQuizId));
 	assert.ok(wire.includes(firstQuizId) && wire.includes(quizId), "subscribed to both responses");
 	assert.ok(modelInputs.some(input => input.includes(firstQuizId) && input.includes("bare tool name")), "retry sees the rejected quiz result");
-	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore,
+	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore, coverage: graphCoverage,
 		isBusy: isTurnRunning, isCompacting: () => false, readMetadata: () => null });
 	const pluginRecord = learning.getSession(chatId);
 	assert.deepEqual(pluginRecord?.messages, messages);

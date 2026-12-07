@@ -79,7 +79,7 @@ test("real hooks receive one complete detached frozen history before the first h
 	}), pluginId: "z-second" };
 	const runner = new PluginSubmissionRunner(), attempt = runner.begin(target, [second, first], () => true)!;
 	const pending = attempt.prepare(input, history); await entered.promise;
-	live[0]!.text = "after"; live[1]!.data = "newer image";
+	assert.ok(Reflect.set(live[0]!, "text", "after")); assert.ok(Reflect.set(live[1]!, "data", "newer image"));
 	gate.resolve(); await pending; assert.equal(calls, 2); assert.equal(reads, 1); attempt.accepted();
 });
 
