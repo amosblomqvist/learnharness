@@ -6,7 +6,10 @@ import { classContextVisitor, splitClasses, splitVariant, targetsOtherElement } 
  * A class list that makes its own element fully rounded (`rounded-full`,
  * `rounded-[9999px]`) and gives it horizontal padding (`px-*`, `pl-*`,
  * `pr-*`, `ps-*`, `pe-*`, except `-0`) is a text pill with hand-picked
- * padding: it must use `.lh-pill` instead.
+ * padding: it must use `.lh-pill` instead. Equal padding (`p-*`, `py-*`,
+ * `pt-*`, `pb-*`) counts only when the element holds static text, a JSX text
+ * child: a segmented-control track (`p-0.5`) holds buttons, not text, and an
+ * icon-only circle holds an icon.
  *
  * Out of scope, per the doc: icon circles, dots, spinners, sliders and
  * toggles. They carry no horizontal padding, or they are sized as a square
@@ -26,6 +29,7 @@ import { classContextVisitor, splitClasses, splitVariant, targetsOtherElement } 
 
 const FULLY_ROUNDED = /^rounded-(full|\[(9{3,}|\d{4,})px\])$/;
 const HORIZONTAL_PADDING = /^(px|pl|pr|ps|pe)-(?!0$)/;
+const EQUAL_PADDING = /^(p|py|pt|pb)-(?!0$)/;
 const SQUARE = /^(size-|aspect-square$)/;
 const FORBIDDEN_WITH_PILL = /^(h|p|px|py|pt|pb|pl|pr|ps|pe|rounded)-|^rounded$/;
 // `_` is Tailwind's escaped space: calc((var(--pill)_-_1rem)_/_2_-_var(--bw)) is the same formula.
@@ -34,6 +38,13 @@ const TRAILING_BUTTON_PADDING = /^(pr|pe)-\[calc\(\(var\(--pill\)_*-_*[^)]+\)_*\
 function isPillOverride({ utility, bare }) {
 	if (!FORBIDDEN_WITH_PILL.test(utility)) return false;
 	return !(bare && TRAILING_BUTTON_PADDING.test(utility));
+}
+
+/** The JSX element a `className` attribute belongs to, when it holds static text. */
+function holdsText(node) {
+	if (node.type !== "JSXAttribute") return false;
+	const element = node.parent?.parent;
+	return element?.type === "JSXElement" && element.children.some((c) => c.type === "JSXText" && c.value.trim() !== "");
 }
 
 function selfUtilities(pieces) {
@@ -73,7 +84,9 @@ export default {
 			}
 			if (!utilities.some((u) => FULLY_ROUNDED.test(u))) return;
 			if (utilities.some((u) => SQUARE.test(u))) return;
-			const padding = utilities.find((u) => HORIZONTAL_PADDING.test(u));
+			const padding =
+				utilities.find((u) => HORIZONTAL_PADDING.test(u)) ??
+				(holdsText(node) ? utilities.find((u) => EQUAL_PADDING.test(u)) : undefined);
 			if (padding) context.report({ node, messageId: "useLhPill", data: { padding } });
 		});
 	},

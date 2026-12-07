@@ -138,6 +138,18 @@ describe("eslint electron/** security rules", () => {
 		assert.equal(res.errorCount, 0);
 	});
 
+	it("requires explicit secure webPreferences on every BrowserWindow", async () => {
+		const bare = await lintElectron(`const win = new BrowserWindow({ show: false });`, "electron/main.cjs");
+		assert.equal(bare.errorCount, 1);
+		assert.equal(bare.messages[0]?.ruleId, "lh/electron-browser-window");
+
+		const secure = await lintElectron(
+			`const win = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });`,
+			"electron/main.cjs",
+		);
+		assert.equal(secure.errorCount, 0);
+	});
+
 	it("does not apply import-law or Next/lh rules to electron/**", async () => {
 		const res = await lintElectron(`
 			import { x } from "../src/server/index";
