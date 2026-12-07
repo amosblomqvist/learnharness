@@ -445,6 +445,23 @@ describe("steer helpers (contracts.ts)", () => {
 		const aborted = buildAbortSteer({ id: "ja", kind: "pdf", toolCallId: "ca" });
 		assert.ok(aborted.content.includes("PDF reading job"));
 	});
+
+	it("research and pdf steers direct selective lesson-goal use while annotated image steers keep mark references", () => {
+		const researchSteer = buildSubagentSteer({ id: "jr_scope", kind: "research", toolCallId: "cr" }, research);
+		assert.ok(researchSteer.content.includes("Use what fits the current lesson goal and cite its sources"));
+		assert.ok(!researchSteer.content.includes("Weave it into the lesson"));
+
+		const pdf: PdfResult = { path: "/tmp/doc.pdf", question: "q?", brief: "Key note on p. 3.", pagesRead: [3], pagesConsulted: [3] };
+		const pdfSteer = buildSubagentSteer({ id: "jp_scope", kind: "pdf", toolCallId: "cp" }, pdf);
+		assert.ok(pdfSteer.content.includes("Use what fits the current lesson goal and cite pages"));
+		assert.ok(!pdfSteer.content.includes("Weave it into the lesson"));
+
+		const annotatedVisual = buildSubagentSteer(
+			{ id: "jv_scope", kind: "visual", toolCallId: "cv" },
+			{ svg: "<svg/>", image: { path: "/tmp/diagram.png", snapshotId: "snap_1" }, notes: "annotated" },
+		);
+		assert.ok(annotatedVisual.content.includes("Reference its marks as you teach."));
+	});
 });
 
 // ─── fake deliver (the wake pipeline's stand-in for runner tests) ───────────
