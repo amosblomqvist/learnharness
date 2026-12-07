@@ -70,6 +70,9 @@ const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-2 text-
 const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
 const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
+// Number-key hint at a row's end. The layout probe's stand-in uses it too, so
+// a measured row is as wide as a live one.
+const QC_NUMBER_HINT = "ml-auto text-xs text-muted-foreground/60";
 const OTHER_PLACEHOLDER = "Type your own answer…";
 // The confidence row has no separator: its padding (CONFIDENCE_ROW_PAD,
 // question-layout.ts) centers the slider between the last option (whose
@@ -127,18 +130,25 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 	if (c.context) question.append(el("div", QC_CONTEXT, ...contents(c.context)));
 	const mark = (round: boolean) => el("span", cn(QC_OPTION_MARK, round ? "rounded-full" : "rounded-sm", "border-muted-foreground/40"));
 	const list = el("div", QC_OPTION_LIST);
+	// Number hints mirror the live rows exactly: the same classes, one per
+	// option up to 9, and the trailing rows only while options are under 9.
+	const hint = (n: number, last: boolean) => el("kbd", cn(last && "order-last", QC_NUMBER_HINT), String(n));
+	const trailingHint = c.options.length < 9;
 	for (const [i, option] of c.options.entries()) {
 		const icon = mark(!c.multiSelect);
 		const letter = c.optionLetters?.[i];
 		if (letter) icon.append(el("span", QC_OPTION_LETTER, letter));
-		list.append(el("button", QC_OPTION_ROW, icon, el("span", "", ...contents(option))));
+		const numbered = i < 9 ? [hint(i + 1, true)] : [];
+		list.append(el("button", QC_OPTION_ROW, icon, ...numbered, el("span", "", ...contents(option))));
 	}
-	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know")));
+	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know"),
+		...(trailingHint ? [hint(c.options.length + 1, false)] : [])));
 	if (c.kind === "ask") {
 		const input = el("div", cn(pathInputClassName(true), QC_OTHER_INPUT));
 		input.dataset.empty = "true";
 		input.dataset.placeholder = OTHER_PLACEHOLDER;
-		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), input));
+		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect),
+			...(trailingHint ? [hint(c.options.length + 1, true)] : []), input));
 	}
 	const options = el("div", "", list);
 	const confidence = c.kind === "quiz"
@@ -618,14 +628,14 @@ function QuestionDockForm({
 	const optionCount = qd.mode === "text" ? 0 : qd.options.length;
 	const rowCount = qd.mode === "text" ? 0 : optionCount + 1;
 
-	const kbdAct = (idx: number, focusOther = true) => {
+	const kbdAct = (idx: number) => {
 		if (idx < optionCount) toggle(idx);
 		else if (kind === "quiz")
 			setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
 		else {
-			// Space on the ask's Other row (owner refinement round,
+			// Space (or a digit) on the ask's Other row (owner refinement round,
 			// 2026-09-24): SELECTING it focuses the input for typing, but
-			// the Space that DESELECTS an already-selected Other must never
+			// the key that DESELECTS an already-selected Other must never
 			// drop the user back into the typing field — the core's
 			// toggleOther has no single-select off-path (it displaces), so
 			// the off-path lives here: clear the pick, keep the typed text,
@@ -633,7 +643,7 @@ function QuestionDockForm({
 			// the field.
 			if (sel.otherSelected) setSel((prev) => ({ ...prev, otherSelected: false, dontKnow: false }));
 			else {
-				if (focusOther) otherInputRef.current?.focus();
+				otherInputRef.current?.focus();
 				selectOther();
 			}
 		}
@@ -690,11 +700,21 @@ function QuestionDockForm({
 				// Number keys pick the row at that on-screen position; Enter still submits.
 				// Range inputs and selects are controls too: digits belong to them.
 				if (t?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+				// A held digit auto-repeats keydowns; each one would toggle the row again.
+				if (e.repeat) {
+					e.preventDefault();
+					return;
+				}
 				const idx = Number(e.key) - 1;
 				if (idx >= rowCount) return;
 				e.preventDefault();
+				// Deselecting Other keeps focus where it is (kbdAct's rule), so the
+				// walked row is not focused in that one case.
+				const deselectsOther = kind === "ask" && idx === optionCount && sel.otherSelected;
 				setKbdIdx(idx);
-				kbdAct(idx, false);
+				kbdAct(idx);
+				// Focus follows the walk while the user is IN the rows, as ↑/↓ do.
+				if (!deselectsOther && t?.closest?.("[data-kbdrow]")) focusRow(idx);
 			} else if (e.key === "ArrowDown") {
 				e.preventDefault();
 				const next = Math.min((kbdIdx ?? -1) + 1, rowCount - 1);
@@ -725,6 +745,8 @@ function QuestionDockForm({
 			} else if (e.key === " ") {
 				if (kbdIdx === null) return; // plain Space keeps scrolling the page
 				e.preventDefault();
+				// A held Space auto-repeats; only the first keydown acts.
+				if (e.repeat) return;
 				kbdAct(kbdIdx);
 			} else if (e.key === "Enter") {
 				if (kbdIdx === null || !canSubmit) return;
@@ -958,7 +980,7 @@ function QuestionDockForm({
 								)}
 							</span>
 							{/* Number-key hint (fork): flex order puts it at the row's end, while the label stays the last child. */}
-							{i < 9 && <kbd aria-hidden="true" className="order-last ml-auto text-xs text-muted-foreground/60">{i + 1}</kbd>}
+							{i < 9 && <kbd aria-hidden="true" className={cn("order-last", QC_NUMBER_HINT)}>{i + 1}</kbd>}
 							<span>
 								<ToolContentResponse>{opt.label}</ToolContentResponse>
 								{kind !== "quiz" && opt.description && (
@@ -1005,7 +1027,7 @@ function QuestionDockForm({
 							{sel.dontKnow && <span className="size-1.5 rounded-full bg-current" />}
 						</span>
 						<span>I don't know</span>
-						{optionCount < 9 && <kbd aria-hidden="true" className="ml-auto text-xs text-muted-foreground/60">{optionCount + 1}</kbd>}
+						{optionCount < 9 && <kbd aria-hidden="true" className={QC_NUMBER_HINT}>{optionCount + 1}</kbd>}
 					</button>
 				)}
 
@@ -1037,7 +1059,7 @@ function QuestionDockForm({
 								</span>
 							)}
 						</span>
-						{optionCount < 9 && <kbd aria-hidden="true" className="order-last ml-auto text-xs text-muted-foreground/60">{optionCount + 1}</kbd>}
+						{optionCount < 9 && <kbd aria-hidden="true" className={cn("order-last", QC_NUMBER_HINT)}>{optionCount + 1}</kbd>}
 						<PathInput
 							ref={otherInputRef}
 							singleLine

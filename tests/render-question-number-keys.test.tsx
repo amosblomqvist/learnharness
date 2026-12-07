@@ -3,15 +3,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { QuestionDock } from "../components/question-dock.tsx";
+import { QuestionDock, questionCardStandIn } from "../components/question-dock.tsx";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { React, window: dom.window, document: dom.document, Element: dom.window.Element,
 	HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+// linkedom has no focus model: record focus() calls so tests can assert where focus lands.
+let focused: Element | null = null;
+Object.defineProperty(dom.document, "activeElement", { configurable: true, get: () => focused ?? dom.document.body });
+Object.defineProperty(dom.window.HTMLElement.prototype, "focus", { configurable: true, writable: true, value(this: Element) { focused = this; } });
 
 async function exercise(toolName: "quiz" | "ask_user_question", multiSelect: boolean, run: (host: HTMLElement, key: (key: string, target?: HTMLElement, extra?: object) => Promise<void>, submits: () => number) => Promise<void>) {
 	const host = document.createElement("div"); document.body.append(host);
+	focused = null;
 	const root = createRoot(host); let submitted = 0;
 	try {
 		await act(async () => root.render(<QuestionDock toolName={toolName} toolCallId="number-keys" input={{ question: "Choose", options: [{ label: "Alpha", value: "a" }, { label: "Beta", value: "b" }], correctAnswer: "a", explanation: "A", multiSelect }} expanded dictationClaim={false} onExpand={() => {}} onSubmit={() => { submitted++; }} />));
@@ -57,4 +62,64 @@ test("typing, modifiers, composition, out-of-range keys and foreground dialogs l
 		try { await key("1", dialog); assert.equal(row(host, 0).getAttribute("aria-checked"), "false", "dialog"); } finally { dialog.remove(); }
 		assert.equal(row(host, 0).getAttribute("aria-checked"), "false"); assert.equal(row(host, 1).getAttribute("aria-checked"), "false"); assert.equal(row(host, 2).getAttribute("aria-pressed"), "false");
 	});
+});
+
+test("a digit that selects Other focuses its input, so Space in the field types instead of deselecting", async () => {
+	await exercise("ask_user_question", false, async (host, key) => {
+		await key("3");
+		const input = row(host, 2).querySelector<HTMLElement>("[data-file-path-input]")!;
+		Object.defineProperty(input, "isContentEditable", { value: true });
+		assert.equal(row(host, 2).getAttribute("aria-checked"), "true");
+		assert.ok(document.activeElement === input, "digit selection focuses the Other input");
+		await key(" ", input);
+		assert.equal(row(host, 2).getAttribute("aria-checked"), "true", "Space in the field keeps the Other row selected");
+	});
+});
+
+test("holding a digit or Space does not toggle the row again on auto-repeat", async () => {
+	await exercise("ask_user_question", true, async (host, key) => {
+		await key("2"); assert.equal(row(host, 1).getAttribute("aria-checked"), "true");
+		for (let i = 0; i < 3; i++) await key("2", document.body, { repeat: true });
+		assert.equal(row(host, 1).getAttribute("aria-checked"), "true", "digit repeats are ignored");
+		for (let i = 0; i < 3; i++) await key(" ", document.body, { repeat: true });
+		assert.equal(row(host, 1).getAttribute("aria-checked"), "true", "Space repeats are ignored");
+		await key("2"); assert.equal(row(host, 1).getAttribute("aria-checked"), "false", "a fresh press still toggles");
+	});
+});
+
+test("a digit moves DOM focus to the row it walks to, and deselecting Other leaves focus alone", async () => {
+	await exercise("quiz", false, async (host, key) => {
+		row(host, 0).focus();
+		await key("3", row(host, 0));
+		assert.equal(row(host, 2).getAttribute("aria-pressed"), "true");
+		assert.ok(document.activeElement === row(host, 2), "focus follows the digit, as ArrowDown does");
+	});
+	await exercise("ask_user_question", false, async (host, key) => {
+		await key("3");
+		assert.equal(row(host, 2).getAttribute("aria-checked"), "true");
+		row(host, 0).focus();
+		await key("3", row(host, 0));
+		assert.equal(row(host, 2).getAttribute("aria-checked"), "false", "the digit deselects Other");
+		assert.ok(document.activeElement === row(host, 0), "deselecting Other does not drop focus into the field");
+	});
+});
+
+test("the layout probe stand-in carries the same number hints as the live card", async () => {
+	const hints = (rows: Iterable<Element>) => [...rows].map(item => {
+		const kbd = item.querySelector("kbd");
+		return kbd ? { text: kbd.textContent, classes: kbd.className.split(/\s+/).sort() } : null;
+	});
+	const html = (markup: string) => { const el = document.createElement("div"); el.innerHTML = markup; return el; };
+	const cases = [["quiz", "quiz"], ["ask_user_question", "ask"]] as const;
+	for (const [toolName, kind] of cases) {
+		let live: unknown = null;
+		await exercise(toolName, false, async host => { live = hints(host.querySelectorAll("[data-kbdrow]")); });
+		const stand = questionCardStandIn(document as unknown as Document, {
+			label: "Check", kind, multiSelect: false, question: html("<p>Q</p>"), context: null,
+			options: [html("<p>A</p>"), html("<p>B</p>")],
+		});
+		const standRows = stand.options.firstElementChild!.children;
+		assert.deepEqual(hints(standRows), live, `${kind} hints match the live rows`);
+		assert.equal((live as Array<{ text: string | null }>).map(hint => hint?.text).join(","), "1,2,3");
+	}
 });
