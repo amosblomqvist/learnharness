@@ -117,6 +117,9 @@ export const GRAPH_FORMAT_FILE = path.join(/* turbopackIgnore: true */ PATHS.gra
  */
 export const SETTINGS_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "settings.json");
 
+/** Persisted weekly study routine & completion history (study-schedule feature). */
+export const STUDY_SCHEDULE_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "study-schedule.json");
+
 /**
  * User prompt-override files (settings-storage wave, 2026-09-19): the
  * per-segment system-prompt overrides mirroring the SOURCE layout
