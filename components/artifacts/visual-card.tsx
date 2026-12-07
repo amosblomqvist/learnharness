@@ -2,7 +2,9 @@
 
 import { useContext, useState } from "react";
 import { ChatActionsContext } from "@/components/chat";
-import { DownloadIcon, MaximizeIcon } from "lucide-react";
+import { DownloadIcon, MaximizeIcon, PinIcon } from "lucide-react";
+import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { useSessionFigure } from "@/components/figure-marginalia";
 import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { Toggle } from "@/components/settings/controls";
 import { useSessionMermaid } from "@/components/session-overlay";
@@ -55,6 +57,7 @@ export function VisualOutputCard({
 	const snapshot = useImageSnapshot(result?.image?.snapshotId);
 	const svg = result?.image && snapshot.image ? embedLearnerImage(result.svg, snapshot.image) : result?.svg ?? "";
 	const overlay = useSessionMermaid();
+	const figureCtx = useSessionFigure();
 	const actions = useContext(ChatActionsContext);
 	// Brightness inversion (owner, 2026-10-07): the switch state PERSISTS on
 	// the steer record (details.ui.inverted) — seeded here, written through
@@ -163,6 +166,21 @@ export function VisualOutputCard({
 					>
 						<DownloadIcon className="size-3.5" />
 					</button>
+					{figureCtx && messageId && (
+						<button
+							type="button"
+							aria-label="Pin figure"
+							title="Pin figure"
+							onClick={(e) => {
+								blurAfterPointerClick(e);
+								figureCtx.pinFigureByMatch({ messageId });
+							}}
+							data-testid="visual-pin"
+							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							<PinIcon className="size-3.5" />
+						</button>
+					)}
 					{overlay && (
 						<button
 							type="button"
