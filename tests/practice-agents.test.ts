@@ -407,6 +407,28 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.doesNotMatch(composeInstructions("practice"), /Use each answer to decide what to ask next/);
 	});
 
+	it("composes the post-probe priming, fresh-surface repair, steering, and consolidated practice wrap-up guards", () => {
+		const prober = composeInstructions("prober");
+		assert.match(prober, /Skip self-rated familiarity questions/);
+		assert.match(prober, /self-report is belief; one concrete question is evidence/);
+
+		const teacher = composeInstructions("teacher");
+		assert.match(teacher, /### Opening priming — frame before detail/);
+		assert.match(teacher, /never the `plan_init` turn/);
+		assert.match(teacher, /at most \*\*1–3 anchor terms\*\*/);
+		assert.match(teacher, /Name the wrong mental model.*recheck on a \*\*fresh surface\*\*/);
+		assert.match(teacher, /Honor learner steering\..*never jump nodes.*never trap the learner/);
+
+		const practice = composeInstructions("practice");
+		assert.match(practice, /Swapping names or numbers on the same skeleton is a repeat/);
+		assert.match(practice, /Keep each problem atomic.*never bundle unrelated multi-part/);
+		assert.match(practice, /prefer switching to confusable siblings or lookalikes over unrelated targets/);
+		assert.match(practice, /R0–R2 counts as hint-assisted success \(hold difficulty\); R3 and above surrenders retrieval/);
+		assert.match(practice, /Route the next demand on that target by miss class:/);
+		assert.match(practice, /Close with a consolidated recall wrap-up\..*never prose, never in the same turn as a prior `conclude`/);
+		assert.doesNotMatch(practice, /Close with retests\./);
+	});
+
 	it("the SHARED formatting guide composes (owner, 2026-10-04 late): LaTeX delimiters in every setting", () => {
 		const prompt = composeInstructions("practice");
 		// The standard delimiter law is shared by all three authoring agents.
