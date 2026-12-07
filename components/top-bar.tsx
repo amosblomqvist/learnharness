@@ -53,11 +53,11 @@ export function TopBar({
 	onMouseDown?: React.MouseEventHandler<HTMLElement>;
 	children?: ReactNode;
 	/** Host picker chrome: native clearance without changing sidebar state. */
-	sidebarToggle?: boolean;
+	sidebarToggle?: boolean | "with-home";
 }) {
 	const header = useRef<HTMLElement>(null);
 	useLayoutEffect(() => {
-		if (sidebarToggle || !header.current) return;
+		if (sidebarToggle || window.lh?.platform !== "darwin" || !header.current) return;
 		const element = header.current;
 		let previous: number | undefined;
 		const measure = () => {
@@ -84,7 +84,7 @@ export function TopBar({
 			onMouseDown={onMouseDown}
 			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-15 select-none items-center gap-3 border-b border-border px-3`}
 		>
-			{sidebarToggle && <SidebarToggle />}
+			{sidebarToggle && <SidebarToggle withHome={sidebarToggle === "with-home"} />}
 			{children}
 		</header>
 	);

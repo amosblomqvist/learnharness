@@ -222,6 +222,146 @@ body {
 	max-width: calc(var(--lh-transcript-max) + 1rem);
 }
 
+/* US Letter portrait. Both rails use the space outside the centered sheet. */
+[data-session-surface] {
+	position: relative;
+	--lh-sheet-width: min(100dvw, calc(100dvh * 8.5 / 11));
+	--lh-sheet-margin: calc((100dvw - var(--lh-sheet-width)) / 2);
+}
+.lh-reading-sheet {
+	position: absolute;
+	inset-block: 0;
+	right: var(--lh-sheet-margin);
+	width: var(--lh-sheet-width);
+}
+.lh-reading-sheet .lh-transcript-column { max-width: none; }
+
+/* Set the session layout once per toggle. Only move the fixed-width panel. */
+body:has(.lh-reading-layout) aside.sidebar-motion {
+	overflow: visible;
+	transition: none;
+}
+body:has(.lh-reading-layout) aside[aria-hidden="true"] > .lh-sidebar-panel {
+	transform: translateX(-100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+	body:has(.lh-reading-layout) .lh-sidebar-panel {
+		transition: transform var(--lh-sidebar-slide, 0s) ease-out;
+	}
+}
+.lh-session-header .sidebar-motion { transition: none; }
+
+.lh-session-header {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-start;
+}
+.lh-session-header > header:first-child {
+	min-width: 0;
+	height: auto;
+	min-height: 3.75rem;
+	padding-block: 0.5rem;
+	flex: 1;
+	padding-right: 0.75rem;
+}
+.lh-session-header [data-plugin-chrome-title] {
+	min-width: 0;
+	max-width: 100%;
+	flex-shrink: 1;
+}
+.lh-session-header > header:first-child:has(.lh-closed-toggle) {
+	align-items: flex-start;
+	gap: 0.5rem;
+	padding-top: 0.75rem;
+}
+.lh-session-header > header:last-child {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	align-content: center;
+	height: auto;
+	min-height: 3.75rem;
+	row-gap: 0.375rem;
+	padding-block: 0.5rem;
+}
+.lh-session-plan {
+	display: none;
+	position: absolute;
+	bottom: 0.75rem;
+	right: 0.75rem;
+	width: min(32rem, calc(var(--lh-sheet-margin) - 1.5rem));
+}
+.lh-session-plan svg[aria-label="Plan diagram"] {
+	max-height: 48dvh;
+}
+.lh-plan-title {
+	font-size: 1rem;
+}
+/* With sufficient margins, only the two side headers receive pointer input.
+   The middle stays selectable and scrollable all the way to the top edge. */
+@media (min-width: calc(100dvh * 8.5 / 11 + 26rem)) {
+	.lh-session-header {
+		position: absolute;
+		inset: 0 0 auto;
+		z-index: 2;
+		pointer-events: none;
+	}
+	.lh-session-header > header {
+		pointer-events: auto;
+		border-bottom: 0;
+	}
+	.lh-session-header > header:first-child {
+		flex: none;
+		width: calc(100% - 100dvw + var(--lh-sheet-margin));
+	}
+	.lh-session-header > header:first-child:has(.lh-closed-toggle) {
+		flex-direction: column;
+	}
+	body:has(aside.sidebar-motion[aria-hidden="false"]) .lh-session-header button[data-plugin-chrome-title] {
+		display: none;
+	}
+	.lh-session-header > header:last-child {
+		--lh-plugin-actions-layout: wrap;
+		width: var(--lh-sheet-margin);
+		justify-content: flex-end;
+		gap: 0.25rem 0.5rem;
+		padding-inline: 0.75rem;
+		padding-top: calc(env(titlebar-area-height, 0px) + 0.5rem);
+	}
+	.lh-session-header .lh-plugin-top-actions {
+		max-width: 100%;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+	.lh-session-plan:not([hidden]) { display: block; }
+	.lh-plan-popup {
+		position: fixed;
+		inset: auto 0.75rem 0.75rem auto;
+		width: min(64dvw, 68rem);
+		height: min(74dvh, 48rem);
+		border: 1px solid var(--border);
+		border-radius: 0.75rem;
+		background: var(--background);
+		box-shadow: 0 6px 32px rgb(0 0 0 / 14%);
+	}
+	[data-session-surface]:has(.lh-session-plan) [data-testid="plan-chip"] { display: none; }
+}
+/* At smaller sizes the navigation opens as a drawer and the two header
+   groups share a row above the page. Allow a second row on portrait screens. */
+@media (max-width: calc(100dvh * 8.5 / 11 + 42rem)) {
+	body:has(.lh-reading-layout) aside.sidebar-motion {
+		position: absolute;
+		inset-block: 0;
+		left: 0;
+		z-index: 20;
+	}
+}
+@media (max-width: 38rem) {
+	.lh-session-header { flex-direction: column; }
+	.lh-session-header > header { width: 100%; }
+	.lh-session-header > header:first-child { flex: none; }
+	.lh-session-header > header:last-child { min-height: 2.5rem; }
+}
+
 /* Session-name weight (owner, fix wave round 3): with the serif toggle
    OFF, --font-title resolves to the prose font — Source Sans 3 is loaded
    as a VARIABLE font, and without an explicit weight the titles render at
