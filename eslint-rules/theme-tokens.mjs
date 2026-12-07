@@ -14,8 +14,10 @@ import { classContextVisitor, collectClassStrings, splitClasses, splitVariant } 
  *   - Arbitrary values holding a literal color: `bg-[#fff]`,
  *     `shadow-[0_0_0_1px_rgba(0,0,0,.2)]`, `text-[color:oklch(…)]`.
  * Forbidden in JSX `style={{ … }}` object literals: string values holding a
- * literal color (#hex, rgb(a), hsl(a), oklch, oklab, lab, lch, hwb) or a CSS
- * named color (`red`, `white`) as a word of the value.
+ * literal color (#hex, rgb(a), hsl(a), oklch, oklab, lab, lch, hwb) in any
+ * property, or a CSS named color (`red`, `white`) as a word of the value of a
+ * color-bearing property (see `isColorProperty`), so `fontFamily: "Gold"` and
+ * `gridArea: "red"` stay valid.
  * Forbidden in SVG paint attributes (`fill`, `stroke`, `stopColor`): the same
  * literal and named colors, as a string or in an expression.
  *
@@ -45,6 +47,24 @@ const NAMED_COLORS = new Set(
 	).split(" "),
 );
 const PAINT_ATTRIBUTES = new Set(["fill", "stroke", "stopColor"]);
+const COLOR_SHORTHANDS = new Set([
+	"background",
+	"backgroundImage",
+	"fill",
+	"stroke",
+	"boxShadow",
+	"textShadow",
+	"textDecoration",
+	"columnRule",
+	"filter",
+	"mask",
+	"WebkitTextStroke",
+]);
+
+/** Style properties whose value can hold a named color: `*Color`, `border*`, `outline*` and color shorthands. */
+function isColorProperty(key) {
+	return /color$/i.test(key) || /^(border|outline)/.test(key) || COLOR_SHORTHANDS.has(key);
+}
 
 const COLOR_PREFIX =
 	"bg|text|border(?:-[xytrblse])?|ring(?:-offset)?|inset-ring|fill|stroke|from|via|to|outline|decoration|divide|placeholder|caret|accent|shadow|inset-shadow|drop-shadow|text-shadow";
@@ -85,12 +105,19 @@ function findForbiddenUtility(token) {
 	return null;
 }
 
-function styleValues(node, out = []) {
+function styleKey(prop) {
+	if (!prop.computed && prop.key.type === "Identifier") return prop.key.name;
+	if (prop.key.type === "Literal" && typeof prop.key.value === "string") return prop.key.value;
+	return null;
+}
+
+/** String pieces of a style object, each with the style property it belongs to. */
+function styleValues(node, key = null, out = []) {
 	if (!node) return out;
 	switch (node.type) {
 		case "ObjectExpression":
 			for (const prop of node.properties) {
-				if (prop.type === "Property") styleValues(prop.value, out);
+				if (prop.type === "Property") styleValues(prop.value, styleKey(prop), out);
 			}
 			break;
 		case "Literal":
@@ -100,7 +127,7 @@ function styleValues(node, out = []) {
 		case "BinaryExpression":
 		case "TSAsExpression":
 		case "TSSatisfiesExpression":
-			collectClassStrings(node, out);
+			for (const piece of collectClassStrings(node)) out.push({ ...piece, key });
 			break;
 		default:
 			break;
@@ -141,7 +168,9 @@ export default {
 			const name = node.name.name;
 			if (name === "style" && node.value.type === "JSXExpressionContainer") {
 				for (const piece of styleValues(node.value.expression)) {
-					const color = findColor(piece.value);
+					const color =
+						findLiteralColor(piece.value) ??
+						(piece.key !== null && isColorProperty(piece.key) ? findNamedColor(piece.value) : null);
 					if (color) context.report({ node: piece.node, messageId: "styleColor", data: { color } });
 				}
 			} else if (PAINT_ATTRIBUTES.has(name)) {

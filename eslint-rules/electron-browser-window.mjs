@@ -4,8 +4,10 @@
  * Every `new BrowserWindow(options)` must pass its security preferences
  * inline: `webPreferences: { contextIsolation: true, sandbox: true,
  * nodeIntegration: false }`. Electron's defaults are not relied on, so a
- * window that omits them, spreads them in, or passes an opaque options object
- * is reported.
+ * window that omits them or passes an opaque options object is reported. So is
+ * any spread that could override them: one inside `webPreferences`, or one in
+ * the options placed after `webPreferences`. Duplicate keys are read as at
+ * runtime: the last one wins.
  */
 
 const REQUIRED = [
@@ -20,11 +22,9 @@ function keyName(prop) {
 	return null;
 }
 
-function propertyValue(object, name) {
-	for (const prop of object.properties) {
-		if (prop.type === "Property" && keyName(prop) === name) return prop.value;
-	}
-	return null;
+/** The last property named `name` (runtime semantics for duplicate keys), or null. */
+function lastProperty(object, name) {
+	return object.properties.findLast((prop) => prop.type === "Property" && keyName(prop) === name) ?? null;
 }
 
 function isBrowserWindow(callee) {
@@ -40,10 +40,15 @@ function isBrowserWindow(callee) {
 /** @returns {string | null} why the window is not explicitly secure, or null when it is. */
 function insecureReason(options) {
 	if (options?.type !== "ObjectExpression") return "options are not an inline object";
-	const prefs = propertyValue(options, "webPreferences");
+	const prefsProp = lastProperty(options, "webPreferences");
+	const prefs = prefsProp?.value;
 	if (prefs?.type !== "ObjectExpression") return "webPreferences is not an inline object";
+	if (options.properties.slice(options.properties.indexOf(prefsProp) + 1).some((p) => p.type === "SpreadElement")) {
+		return "a spread after webPreferences may override it";
+	}
+	if (prefs.properties.some((p) => p.type === "SpreadElement")) return "webPreferences must not contain a spread";
 	for (const [name, expected] of REQUIRED) {
-		const value = propertyValue(prefs, name);
+		const value = lastProperty(prefs, name)?.value;
 		if (value?.type !== "Literal" || value.value !== expected) return `${name} must be ${expected}`;
 	}
 	return null;

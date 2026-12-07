@@ -132,6 +132,9 @@ tester.run("lh/theme-tokens", themeTokens, {
 		`<path fill="none" stroke="currentColor" />`,
 		`<stop stopColor="var(--accent)" fill={active ? "currentColor" : "var(--muted)"} />`,
 		`<path stroke="inherit" fill="transparent" d="M0 0" />`,
+		// Named-color words in style properties that do not hold a color.
+		`<div style={{ fontFamily: "Tan Sans, Gold", gridArea: "red", animationName: "pink" }} />`,
+		`<div style={{ gridTemplateAreas: "'red blue'", transitionProperty: "color", content: "'white'" }} />`,
 	],
 	invalid: [
 		{ code: `<div className="bg-zinc-800" />`, errors: [{ messageId: "paletteClass" }] },
@@ -157,6 +160,12 @@ tester.run("lh/theme-tokens", themeTokens, {
 		{ code: `<div style={{ color: "red" }} />`, errors: [{ messageId: "styleColor" }] },
 		{ code: `<div style={{ background: "White" }} />`, errors: [{ messageId: "styleColor" }] },
 		{ code: `<div style={{ border: "1px solid red" }} />`, errors: [{ messageId: "styleColor" }] },
+		{ code: `<div style={{ backgroundColor: on ? "navy" : "none" }} />`, errors: [{ messageId: "styleColor" }] },
+		{ code: `<div style={{ outline: "2px dashed gold", boxShadow: "0 0 2px black" }} />`, errors: 2 },
+		{ code: `<svg style={{ fill: "red", stroke: "blue", stopColor: "white" }} />`, errors: 3 },
+		{ code: `<div style={{ textDecorationColor: "pink", caretColor: "tan", accentColor: "lime" }} />`, errors: 3 },
+		// Literal colors are reported in any property.
+		{ code: `<div style={{ "--tone": "#fff" }} />`, errors: [{ messageId: "styleColor" }] },
 		// Literal colors in SVG paint attributes.
 		{ code: `<path fill="#abc" />`, errors: [{ messageId: "paintColor" }] },
 		{ code: `<path stroke="red" />`, errors: [{ messageId: "paintColor" }] },
@@ -173,6 +182,10 @@ tester.run("lh/electron-browser-window", electronBrowserWindow, {
 		`new BrowserWindow({ show: false, width: 800, ${SECURE_PREFS} });`,
 		`new BrowserWindow({ webPreferences: { preload: p, "contextIsolation": true, sandbox: true, "nodeIntegration": false, } });`,
 		`new electron.BrowserWindow({ ${SECURE_PREFS} });`,
+		// A spread before webPreferences cannot override it.
+		`new BrowserWindow({ ...base, ${SECURE_PREFS} });`,
+		// Duplicate keys: the last one wins at runtime.
+		`new BrowserWindow({ webPreferences: { contextIsolation: false, contextIsolation: true, sandbox: true, nodeIntegration: false } });`,
 		// Not a window.
 		`new Other({ show: false });`,
 	],
@@ -192,6 +205,23 @@ tester.run("lh/electron-browser-window", electronBrowserWindow, {
 			code: `new BrowserWindow({ webPreferences: { ...base } });`,
 			errors: [{ messageId: "insecureWindow" }],
 		},
+		// Any spread inside webPreferences may override the secure keys.
+		{
+			code: `new BrowserWindow({ webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, ...extra } });`,
+			errors: [{ messageId: "insecureWindow" }],
+		},
+		{
+			code: `new BrowserWindow({ webPreferences: { ...base, contextIsolation: true, sandbox: true, nodeIntegration: false } });`,
+			errors: [{ messageId: "insecureWindow" }],
+		},
+		// A spread after webPreferences may replace it.
+		{ code: `new BrowserWindow({ ${SECURE_PREFS}, ...overrides });`, errors: [{ messageId: "insecureWindow" }] },
+		// Duplicate keys: the last one wins at runtime.
+		{
+			code: `new BrowserWindow({ webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, sandbox: false } });`,
+			errors: [{ messageId: "insecureWindow" }],
+		},
+		{ code: `new BrowserWindow({ ${SECURE_PREFS}, webPreferences: {} });`, errors: [{ messageId: "insecureWindow" }] },
 		{ code: `new electron.BrowserWindow({ show: false });`, errors: [{ messageId: "insecureWindow" }] },
 	],
 });
