@@ -56,7 +56,9 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { SessionModel } = await import("../components/session-core.ts");
-const { deliverJobResult, discardChatDeliveries, listJobs, recoverStaleJobs, setTurnRunner } = await import("../src/server/jobs.ts");
+const { deliverJobResult, discardChatDeliveries, listJobs, noteSteersDurable, recoverStaleJobs, registerLiveAgent, setTurnRunner, unregisterLiveAgent } = await import("../src/server/jobs.ts");
+const { activityFeed } = await import("../src/server/observability.ts");
+const { stores } = await import("../src/server/stores.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { buildProbeHandoffSteer, buildSubagentSteer } = await import("../src/core/contracts.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
@@ -100,6 +102,18 @@ function openProbeQuestionMessage(): LhMessage {
 		], { stopReason: "toolUse" }),
 		id: "m-open-q",
 	} as LhMessage;
+}
+
+function concludedProbePair(): [LhMessage, Extract<LhMessage, { role: "toolResult" }>] {
+	const call = {
+		...fauxAssistantMessage([fauxToolCall("probe_done", { assessment: ASSESSMENT }, { id: "pd" })], { stopReason: "toolUse" }),
+		id: "pd-call",
+	} as LhMessage;
+	const result: Extract<LhMessage, { role: "toolResult" }> = {
+		role: "toolResult", id: "pd-result", toolCallId: "pd", toolName: "probe_done",
+		content: [{ type: "text", text: "Concluded." }], isError: false, details: { ok: true }, timestamp: Date.now(),
+	};
+	return [call, result];
 }
 
 describe("issue #461: prober stops cleanly after probe_done", () => {
@@ -464,14 +478,7 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 	}
 
 	it("mount recovery does not replay non-terminal, refused, unmatched or already delivered probe conclusions", async () => {
-		const call = {
-			...fauxAssistantMessage([fauxToolCall("probe_done", { assessment: ASSESSMENT }, { id: "pd" })], { stopReason: "toolUse" }),
-			id: "pd-call",
-		} as LhMessage;
-		const result: Extract<LhMessage, { role: "toolResult" }> = {
-			role: "toolResult", id: "pd-result", toolCallId: "pd", toolName: "probe_done",
-			content: [{ type: "text", text: "Concluded." }], isError: false, details: { ok: true }, timestamp: Date.now(),
-		};
+		const [call, result] = concludedProbePair();
 		const closing = { ...fauxAssistantMessage("The probe is complete."), id: "old-closing" } as LhMessage;
 		const withSibling = {
 			...fauxAssistantMessage([
@@ -509,6 +516,137 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 			for (const { id, original } of chats) assert.deepEqual(chatStore.getChat(id)!.messages, original);
 		} finally {
 			for (const { id } of chats) discardChatDeliveries(id);
+		}
+	});
+
+	it("activityFeed() does not wake unopened chats or run per-chat getChat recovery", async () => {
+		const chatId = chatStore.createChat("Unopened concluded probe").id;
+		chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		chatStore.saveMessages(chatId, concludedProbePair());
+		const originalGetChat = stores.chatStore.getChat;
+		let getChatCalls = 0;
+		let wakes = 0;
+		stores.chatStore.getChat = (id) => {
+			if (id === chatId) getChatCalls++;
+			return originalGetChat(id);
+		};
+		setTurnRunner(async () => {
+			wakes++;
+			return 200;
+		});
+		try {
+			activityFeed();
+			await delay(1100);
+			assert.equal(getChatCalls, 0, "activityFeed must not call stores.chatStore.getChat for unopened chats");
+			assert.equal(wakes, 0, "activityFeed must not wake unopened chats");
+		} finally {
+			stores.chatStore.getChat = originalGetChat;
+			setTurnRunner(async () => 500);
+			discardChatDeliveries(chatId);
+			chatStore.deleteChat(chatId);
+		}
+	});
+
+	it("failed probe-handoff recovery stays quiet across repeated listJobs polls until foreground reset or pending job wake", { timeout: 30_000 }, async () => {
+		const chatId = chatStore.createChat("Failed probe-handoff recovery").id;
+		chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		chatStore.saveMessages(chatId, concludedProbePair());
+		let wakes = 0;
+		let nextStatus = 503;
+		let capturedSteers: LhMessage[] = [];
+		setTurnRunner(async (cid, input) => {
+			wakes++;
+			if (nextStatus === 200 && input.type === "steers") {
+				capturedSteers = input.steers;
+				const current = chatStore.getChat(cid)!;
+				chatStore.saveMessages(cid, [...current.messages, ...input.steers]);
+				noteSteersDurable(cid, input.steers);
+			}
+			return nextStatus;
+		});
+		const fakeAgent = { steer: () => {} } as unknown as Parameters<typeof registerLiveAgent>[1];
+		const originalGetChat = stores.chatStore.getChat;
+		try {
+			listJobs(chatId);
+			for (let i = 0; i < 200 && wakes < 1; i++) await delay(25);
+			assert.equal(wakes, 1, "first mount poll attempts probe-handoff recovery once");
+			await delay(50);
+
+			let suppressedReads = 0;
+			stores.chatStore.getChat = (id) => {
+				if (id === chatId) suppressedReads++;
+				return originalGetChat(id);
+			};
+			listJobs(chatId);
+			listJobs(chatId);
+			listJobs(chatId);
+			stores.chatStore.getChat = originalGetChat;
+			await delay(1100);
+			assert.equal(wakes, 1, "repeated listJobs polls must not retry a failed handoff");
+			assert.equal(suppressedReads, 0, "suppressed listJobs polls must skip reading the full transcript");
+
+			// Background registration (allowDeferred = false) must NOT clear suppression.
+			registerLiveAgent(chatId, fakeAgent, false);
+			unregisterLiveAgent(chatId);
+			listJobs(chatId);
+			await delay(1100);
+			assert.equal(wakes, 1, "non-foreground registerLiveAgent(..., false) must keep failed handoff suppressed");
+
+			// Foreground registration (allowDeferred = true) resets suppression.
+			registerLiveAgent(chatId, fakeAgent, true);
+			unregisterLiveAgent(chatId);
+			listJobs(chatId);
+			for (let i = 0; i < 200 && wakes < 2; i++) await delay(25);
+			assert.equal(wakes, 2, "foreground registerLiveAgent(..., true) resets failed handoff suppression");
+			await delay(50);
+			listJobs(chatId);
+			await delay(1100);
+			assert.equal(wakes, 2, "a second failure re-suppresses repeated listJobs polls");
+
+			// A genuine pending job wake still prepends the owed handoff even while suppressed.
+			nextStatus = 200;
+			const result = { brief: "Late background research.", sources: [] };
+			const job = jobStore.createJob({ kind: "research", chatId, toolCallId: "after-failed-handoff" });
+			const doneJob = jobStore.updateJob(job.id, { status: "done", result, delivery: { kind: "result", status: "pending" } })!;
+			const jobSteer = buildSubagentSteer(doneJob, result);
+			await deliverJobResult(jobSteer);
+			assert.equal(wakes, 3);
+			assert.equal(capturedSteers.length, 2, "pending job wake must carry both handoff and job steer");
+			assert.ok(
+				capturedSteers[0]?.role === "custom" && capturedSteers[0].customType === "probe-handoff",
+				"owed probe-handoff must precede the job steer",
+			);
+			assert.equal(capturedSteers[1]!.id, jobSteer.id);
+		} finally {
+			stores.chatStore.getChat = originalGetChat;
+			setTurnRunner(async () => 500);
+			unregisterLiveAgent(chatId);
+			discardChatDeliveries(chatId);
+			jobStore.deleteJobsForChat(chatId);
+			chatStore.deleteChat(chatId);
+		}
+	});
+
+	it("direct deliverJobResult(probe-handoff) still rejects on failure and suppresses listJobs retries", async () => {
+		const chatId = chatStore.createChat("Direct probe-handoff failure").id;
+		chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		chatStore.saveMessages(chatId, concludedProbePair());
+		let wakes = 0;
+		setTurnRunner(async () => {
+			wakes++;
+			return 503;
+		});
+		try {
+			await assert.rejects(() => deliverJobResult(buildProbeHandoffSteer(chatId)), /status 503/);
+			assert.equal(wakes, 1);
+			listJobs(chatId);
+			listJobs(chatId);
+			await delay(1100);
+			assert.equal(wakes, 1, "subsequent listJobs polls must not retry a failed direct handoff");
+		} finally {
+			setTurnRunner(async () => 500);
+			discardChatDeliveries(chatId);
+			chatStore.deleteChat(chatId);
 		}
 	});
 
