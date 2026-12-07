@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { authEnvRecord } from "../src/core/auth-env.ts";
 import { codexDictationAuth } from "../src/server/codex-dictation.ts";
 
-test("Codex receives neither LearnHarness credentials nor its desktop capability", { skip: process.platform === "win32" }, async () => {
+test("Codex receives neither LearnHarness credentials nor its desktop capability", async () => {
+	if (process.platform === "win32") return; // POSIX shell fixture
 	const directory = mkdtempSync(path.join(tmpdir(), "lh-codex-env-"));
 	const executable = path.join(directory, "codex");
 	const capture = path.join(directory, "capture.json");

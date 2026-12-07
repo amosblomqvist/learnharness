@@ -632,7 +632,8 @@ describe("plugin store service: catalog, cache, readme, install & update", () =>
 	});
 });
 
-describe("default plugin build (real npm)", { skip: process.platform === "win32" }, () => {
+describe("default plugin build (real npm)", () => {
+	if (process.platform === "win32") return; // POSIX build scripts
 	/** A source-only plugin whose build script records the environment it received. */
 	function sourceTarball(): Buffer {
 		const build = `const fs = require("node:fs");

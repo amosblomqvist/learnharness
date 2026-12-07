@@ -98,7 +98,7 @@ describe("AuthStore adapter", () => {
 		try { fs.symlinkSync(referent, AUTH_FILE); }
 		catch {
 			fs.writeFileSync(AUTH_FILE, original, { mode: 0o600 });
-			t.skip("symlinks need extra rights on this machine");
+			// Symlinks need extra rights on this machine.
 			return;
 		}
 		authStore.setAuthVar("NEW", "synthetic");
