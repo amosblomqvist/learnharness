@@ -19,6 +19,7 @@ globalThis.fetch = async () => { throw Error("Unexpected external network"); };
 const PLUGIN = "kinds-fixture", LESSON = "kinds-fixture:lesson";
 const fixtureDist = path.join(root, "plugins", PLUGIN, "dist");
 fs.cpSync(path.resolve("tests/fixtures/session-kinds-plugin"), fixtureDist, { recursive: true });
+fs.writeFileSync(path.join(root, "plugins-state.json"), JSON.stringify({ version: 1, enabled: {}, communityEnabled: true }));
 const KEEP = new Set(["plugins", "plugins-state.json"]);
 const { DELETE } = await import("../app/api/graph/sources/folders/[id]/route.ts");
 const { stores } = await import("../src/server/stores.ts");
