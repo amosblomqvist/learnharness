@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { after } from "node:test";
+import { statePath } from "../scripts/hooks/core/stop-gate.mjs";
 
 type Agent = "claude" | "codex" | "antigravity";
 type Hook = { agent: Agent; event: string; matcher?: string; command: string; timeout?: number };
@@ -82,15 +83,15 @@ function matcherMatches(matcher: string, tool: string): boolean {
 	return new RegExp(`^(?:${matcher})$`).test(tool);
 }
 
+const statePathTyped = statePath as (sessionId: string) => string;
 const tmpRoots: string[] = [];
 const sessionIds: string[] = [];
 
 after(() => {
 	for (const dir of tmpRoots) fs.rmSync(dir, { recursive: true, force: true });
 	for (const sid of sessionIds) {
-		for (const prefix of ["", "codex:", "agy:"]) {
-			const safe = `${prefix}${sid}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80);
-			fs.rmSync(path.join(os.tmpdir(), `lh-stop-verify-${safe}.json`), { force: true });
+		for (const prefix of ["claude:", "codex:", "agy:"]) {
+			fs.rmSync(statePathTyped(`${prefix}${sid}`), { force: true });
 		}
 	}
 });
