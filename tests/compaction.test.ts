@@ -3,16 +3,22 @@ import { describe, it } from "node:test";
 import {
 	activeCompactionOf,
 	calculateContextTokens,
+	dismissedAnswer,
+	endsInDismissal,
 	estimateContextTokens,
 	estimateMessageTokens,
 	buildCompactionPrompt,
 	compactionCutIndex,
 	estimateTokens,
 	keptIndexFor,
+	needsContinuation,
+	newAnswerResult,
 	newCompactionMarker,
+	newPlanBlockMessage,
 	newUserMessage,
 	newUserSteer,
 	planTreeToText,
+	probeHandoffOwed,
 	serializeForSummary,
 	serializeCitation,
 	toLlmMessages,
@@ -516,5 +522,73 @@ describe("tutor citations leaving the record", () => {
 		assert.ok(text.includes("[LEARNER] [image]"));
 		assert.ok(text.includes("[LEARNER] check\n[image]"));
 		assert.ok(!text.includes("BASE64DATA"));
+	});
+});
+
+describe("continuation and dismissal state across compaction and plan-block markers", () => {
+	const marker = (firstKeptMessageId = "a1") =>
+		newCompactionMarker("SUMMARY", { firstKeptMessageId, tokensBefore: 200_000, at: "t" }) as unknown as LhMessage;
+
+	it("preserves needsContinuation when compaction lands between a posed quiz and the learner's answer", () => {
+		const posed = assistantWithCall("a1", "call_q1");
+		const answered = resultFor("call_q1", "option a");
+		assert.equal(needsContinuation([posed, marker(), answered]), true);
+	});
+
+	it("preserves needsContinuation when plan-block and compaction markers sit inside a mixed plan_init + quiz batch", () => {
+		const mixed: LhMessage = {
+			id: "a_mix",
+			role: "assistant",
+			content: [
+				{ type: "toolCall", id: "call_plan", name: "plan_init", arguments: { nodes: [] } },
+				{ type: "toolCall", id: "call_quiz", name: "quiz", arguments: { question: "Q?" } },
+			],
+			timestamp: 1,
+		} as never;
+		const planResult: LhMessage = {
+			id: "r_plan",
+			role: "toolResult",
+			toolCallId: "call_plan",
+			toolName: "plan_init",
+			content: [{ type: "text", text: "Plan created." }],
+			isError: false,
+			timestamp: 2,
+		} as never;
+		const planBlock = newPlanBlockMessage("call_plan", { nodes: [] }) as unknown as LhMessage;
+		const quizResult = resultFor("call_quiz", "option a");
+		assert.equal(needsContinuation([mixed, planResult, planBlock, marker("a_mix"), quizResult]), true);
+	});
+
+	it("preserves needsContinuation when compaction appends at the tail after an answered quiz", () => {
+		const posed = assistantWithCall("a1", "call_q2");
+		const answered = resultFor("call_q2", "option b");
+		assert.equal(needsContinuation([posed, answered, marker()]), true);
+	});
+
+	it("keeps dismissal pause and probe-handoff ownership intact when compaction appends after them", () => {
+		const posed = assistantWithCall("a1", "call_q3");
+		const dismissed = newAnswerResult("call_q3", "quiz", dismissedAnswer("quiz", "Q?"));
+		assert.equal(endsInDismissal([posed, dismissed, marker()]), true);
+		assert.equal(needsContinuation([posed, dismissed, marker()]), false);
+
+		const probeAssistant: LhMessage = {
+			id: "a_probe",
+			role: "assistant",
+			content: [{ type: "toolCall", id: "call_probe", name: "probe_done", arguments: {} }],
+			stopReason: "toolUse",
+			timestamp: 1,
+		} as never;
+		const probeResult: LhMessage = {
+			id: "r_probe",
+			role: "toolResult",
+			toolCallId: "call_probe",
+			toolName: "probe_done",
+			content: [{ type: "text", text: "done" }],
+			details: { ok: true },
+			isError: false,
+			timestamp: 2,
+		} as never;
+		assert.equal(probeHandoffOwed([probeAssistant, probeResult, marker("a_probe")]), true);
+		assert.equal(needsContinuation([probeAssistant, probeResult, marker("a_probe")]), false);
 	});
 });
