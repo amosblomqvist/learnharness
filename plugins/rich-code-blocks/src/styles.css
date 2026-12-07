@@ -30,3 +30,13 @@
 .rich-code-blocks--rendered[data-language="tikz"] > svg {
   max-width: none;
 }
+
+/* TikZ blue!70!black, used for highlighted paths and their labels.
+   prepareInk opts visible paint into this variable and freezes protected
+   mask/paint-server subtrees at the original color. */
+.rich-code-blocks[data-language="tikz"] {
+  --rich-code-blocks-tikz-blue: #0000b3;
+}
+:root:not(.light) .rich-code-blocks[data-language="tikz"] {
+  --rich-code-blocks-tikz-blue: #82baff;
+}
