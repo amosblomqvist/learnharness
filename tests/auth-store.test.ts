@@ -56,6 +56,8 @@ describe("AuthStore adapter", () => {
 	});
 
 	it("corrupt/non-object file = {} — never throws, looks like first boot", () => {
+		fs.rmSync(`${AUTH_FILE}.bak`, { force: true });
+		for (const f of fs.readdirSync(TMP)) if (f.startsWith("auth.json.corrupt-")) fs.rmSync(path.join(TMP, f), { force: true });
 		fs.writeFileSync(AUTH_FILE, "{not json");
 		assert.deepEqual(authStore.authVars(), {});
 		fs.writeFileSync(AUTH_FILE, JSON.stringify(["an", "array"]));

@@ -13,6 +13,7 @@ import {
 	type StudyScheduleConfig,
 } from "../core/study-schedule.ts";
 import { readStudySchedule, writeStudySchedule } from "../store/study-schedule.ts";
+import { CorruptStoreError } from "../store/storage-safety.ts";
 import { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
 import { stores } from "./stores.ts";
 
@@ -209,11 +210,18 @@ export async function studySchedulePutResponse(
 		const message = error instanceof CustomBodyLimitError ? "Request too large." : "Invalid JSON body";
 		return Response.json({ error: message }, { status, headers: NO_STORE_HEADERS });
 	}
-	const result = updateStudySchedule(body, now, opts);
-	if (!result.ok) {
-		return Response.json({ error: result.error }, { status: result.status, headers: NO_STORE_HEADERS });
+	try {
+		const result = updateStudySchedule(body, now, opts);
+		if (!result.ok) {
+			return Response.json({ error: result.error }, { status: result.status, headers: NO_STORE_HEADERS });
+		}
+		return Response.json(result.summary, { headers: NO_STORE_HEADERS });
+	} catch (error) {
+		if (error instanceof CorruptStoreError) {
+			return Response.json({ error: error.message, code: error.code }, { status: 409, headers: NO_STORE_HEADERS });
+		}
+		throw error;
 	}
-	return Response.json(result.summary, { headers: NO_STORE_HEADERS });
 }
 
 export async function studySchedulePostResponse(
@@ -229,11 +237,18 @@ export async function studySchedulePostResponse(
 		const message = error instanceof CustomBodyLimitError ? "Request too large." : "Invalid JSON body";
 		return Response.json({ error: message }, { status, headers: NO_STORE_HEADERS });
 	}
-	const result = mutateStudyScheduleAction(body, now, opts);
-	if (!result.ok) {
-		return Response.json({ error: result.error }, { status: result.status, headers: NO_STORE_HEADERS });
+	try {
+		const result = mutateStudyScheduleAction(body, now, opts);
+		if (!result.ok) {
+			return Response.json({ error: result.error }, { status: result.status, headers: NO_STORE_HEADERS });
+		}
+		return Response.json(result.summary, { headers: NO_STORE_HEADERS });
+	} catch (error) {
+		if (error instanceof CorruptStoreError) {
+			return Response.json({ error: error.message, code: error.code }, { status: 409, headers: NO_STORE_HEADERS });
+		}
+		throw error;
 	}
-	return Response.json(result.summary, { headers: NO_STORE_HEADERS });
 }
 
 /** Export the recurring study routine as an RFC 5545 .ics calendar attachment. */

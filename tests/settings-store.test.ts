@@ -31,6 +31,10 @@ after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
 afterEach(() => {
 	fs.rmSync(SETTINGS_FILE, { force: true });
+	fs.rmSync(`${SETTINGS_FILE}.bak`, { force: true });
+	for (const entry of fs.readdirSync(path.dirname(SETTINGS_FILE))) {
+		if (entry.startsWith("settings.json.corrupt-")) fs.rmSync(path.join(path.dirname(SETTINGS_FILE), entry), { force: true });
+	}
 });
 
 describe("the settings store", () => {

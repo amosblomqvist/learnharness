@@ -40,6 +40,8 @@ export interface ServerEvents {
 	"plugins-changed": Record<string, never>;
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
+	/** Storage health incidents changed (quarantine, backup restore, torn lines, or dismissal). */
+	"storage-health-changed": Record<string, never>;
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -60,6 +62,7 @@ export const SERVER_EVENT_TYPES = [
 	"side-chats-changed",
 	"plugins-changed",
 	"plugin-message",
+	"storage-health-changed",
 ] as const satisfies readonly ServerEventType[];
 
 /** One notification: distribute over the vocabulary so narrowing `type`

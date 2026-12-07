@@ -22,18 +22,95 @@ import type { AuthStore } from "../core/ports.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import {
+	clearStorageIncident,
+	CorruptStoreError,
+	recordStorageIncident,
+	recoverJsonFromBackupSync,
+	writeRollingBackupSync,
+} from "./storage-safety.ts";
+
+function isAuthObject(raw: unknown): raw is Record<string, unknown> {
+	return Boolean(raw) && typeof raw === "object" && !Array.isArray(raw);
+}
+
+function stringVarsOf(raw: Record<string, unknown>): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(raw).filter(([, v]) => typeof v === "string") as [string, string][],
+	);
+}
 
 /** The flat string→string map, or {} for absent/corrupt/non-object. */
 function readMap(): Record<string, string> {
+	const fileName = path.basename(AUTH_FILE);
+	let raw: string;
 	try {
-		const raw = JSON.parse(fs.readFileSync(AUTH_FILE, "utf-8"));
-		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-		return Object.fromEntries(
-			Object.entries(raw).filter(([, v]) => typeof v === "string") as [string, string][],
-		);
-	} catch {
-		return {}; // absent or corrupt — the documented state is "no keys yet"
+		raw = fs.readFileSync(AUTH_FILE, "utf-8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		recordStorageIncident({
+			store: "auth",
+			fileName,
+			kind: "unreadable",
+			message: `Could not read ${fileName}.`,
+		});
+		return {};
 	}
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (isAuthObject(parsed)) {
+			clearStorageIncident("auth", fileName, ["quarantined", "unreadable"]);
+			return stringVarsOf(parsed);
+		}
+	} catch {
+		// Fall through to backup recovery / quarantine.
+	}
+	const recovery = recoverJsonFromBackupSync<Record<string, unknown>>(
+		AUTH_FILE,
+		raw,
+		(bak) => (isAuthObject(bak) ? { valid: true, value: bak } : { valid: false }),
+		{ store: "auth", mode: 0o600, trailingNewline: true },
+	);
+	return recovery.recovered ? stringVarsOf(recovery.value) : {};
+}
+
+function readMapForWrite(): Record<string, unknown> {
+	const fileName = path.basename(AUTH_FILE);
+	let raw: string;
+	try {
+		raw = fs.readFileSync(AUTH_FILE, "utf-8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		recordStorageIncident({
+			store: "auth",
+			fileName,
+			kind: "unreadable",
+			message: `Could not read ${fileName}.`,
+		});
+		throw new CorruptStoreError("auth", fileName, `${fileName} is unreadable; refusing to overwrite.`);
+	}
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (isAuthObject(parsed)) {
+			clearStorageIncident("auth", fileName, ["quarantined", "unreadable"]);
+			return parsed;
+		}
+	} catch {
+		// Fall through to backup recovery / quarantine.
+	}
+	const recovery = recoverJsonFromBackupSync<Record<string, unknown>>(
+		AUTH_FILE,
+		raw,
+		(bak) => (isAuthObject(bak) ? { valid: true, value: bak } : { valid: false }),
+		{ store: "auth", mode: 0o600, trailingNewline: true },
+	);
+	if (recovery.recovered) return recovery.value;
+	throw new CorruptStoreError(
+		"auth",
+		fileName,
+		`${fileName} is corrupt and has no valid backup; refusing to overwrite.`,
+		recovery.quarantineFile,
+	);
 }
 
 /** Write the map atomically at mode 0600: a partial write must never
@@ -42,7 +119,9 @@ function readMap(): Record<string, string> {
  *  the mode never exists relaxed on the final path. */
 function writeMap(map: Record<string, unknown>): void {
 	fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
+	writeRollingBackupSync(AUTH_FILE, { mode: 0o600, validate: isAuthObject });
 	writeFileAtomicSync(AUTH_FILE, `${JSON.stringify(map, null, "\t")}\n`, { mode: 0o600 });
+	clearStorageIncident("auth", path.basename(AUTH_FILE), ["quarantined", "unreadable"]);
 }
 
 export const authStore: AuthStore = {
@@ -51,13 +130,13 @@ export const authStore: AuthStore = {
 	},
 	setAuthVar(name, value) {
 		assertOrdinaryVar(name);
-		const map = readMap();
+		const map = readMapForWrite();
 		map[name] = value;
 		writeMap(map);
 	},
 	deleteAuthVar(name) {
 		assertOrdinaryVar(name);
-		const map = readMap();
+		const map = readMapForWrite();
 		if (!(name in map)) return; // absent = silent success, idempotent
 		delete map[name];
 		writeMap(map);

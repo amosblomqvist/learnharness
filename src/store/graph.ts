@@ -32,11 +32,19 @@
  * sync fs, no framework.
  */
 
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import {
+	clearStorageIncident,
+	CorruptStoreError,
+	recordStorageIncident,
+	recoverJsonFromBackupSync,
+	removeBackupSync,
+	writeRollingBackupSync,
+} from "./storage-safety.ts";
 import type {
 	GraphChain,
 	GraphNode,
@@ -59,12 +67,25 @@ function appendLine<T>(file: string, record: T): void {
 
 function readRawLines(file: string): unknown[] {
 	let raw: string;
+	const fileName = path.basename(file);
 	try {
 		raw = fs.readFileSync(file, "utf-8");
-	} catch {
-		return []; // no ledger yet — nothing has ever been emitted
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			clearStorageIncident("graph-ledger", fileName, ["corrupt_lines", "unreadable"]);
+			return []; // no ledger yet — nothing has ever been emitted
+		}
+		recordStorageIncident({
+			store: "graph-ledger",
+			fileName,
+			kind: "unreadable",
+			message: `Could not read ${fileName}.`,
+		});
+		console.error(`[graph-store] could not read ${fileName}:`, error);
+		return [];
 	}
 	const out: unknown[] = [];
+	let corruptCount = 0;
 	for (const line of raw.split("\n")) {
 		const trimmed = line.trim();
 		if (trimmed.length === 0) continue;
@@ -73,7 +94,20 @@ function readRawLines(file: string): unknown[] {
 		} catch {
 			// Corrupt line: skip rather than fail the whole read — a torn
 			// append must never take the home graph down with it.
+			corruptCount++;
 		}
+	}
+	if (corruptCount > 0) {
+		console.warn(`[graph-store] ${fileName}: skipped ${corruptCount} corrupt line${corruptCount === 1 ? "" : "s"}`);
+		recordStorageIncident({
+			store: "graph-ledger",
+			fileName,
+			kind: "corrupt_lines",
+			corruptLineCount: corruptCount,
+			message: `${fileName} skipped ${corruptCount} corrupt line${corruptCount === 1 ? "" : "s"}.`,
+		});
+	} else {
+		clearStorageIncident("graph-ledger", fileName, ["corrupt_lines", "unreadable"]);
 	}
 	return out;
 }
@@ -167,27 +201,29 @@ export const graphStore: GraphStore = {
 
 	/** Upsert: keeps the existing record's usage log when re-importing. */
 	upsertSource(source: NotesSource): void {
-		const all = readSourceMap();
+		const all = readSourceMap(true);
 		const prev = all[source.id];
 		all[source.id] = prev ? { ...source, extractions: prev.extractions } : source;
 		writeSourceMap(all);
 	},
 	readSources(): NotesSource[] {
-		return Object.values(readSourceMap());
+		return Object.values(readSourceMap(false));
 	},
 	deleteSources(ids: ReadonlySet<string>): number {
 		if (ids.size === 0) return 0;
-		const all = readSourceMap();
+		const all = readSourceMap(true);
 		let removed = 0;
 		for (const id of ids) if (Object.hasOwn(all, id)) { delete all[id]; removed++; }
 		if (removed === 0) return 0;
 		writeFileAtomicSync(SOURCES_FILE, JSON.stringify(all, null, "\t"));
+		removeBackupSync(SOURCES_FILE);
 		removeLeftoverTemps(SOURCES_FILE); // crash leftovers would still hold the deleted sources
+		clearStorageIncident("sources", path.basename(SOURCES_FILE), ["quarantined", "unreadable"]);
 		return removed;
 	},
 	/** Idempotent per startedAt — same discipline as chats.appendExtractionUsage. */
 	appendSourceUsage(id: string, entry: ExtractionRunUsage): void {
-		const all = readSourceMap();
+		const all = readSourceMap(true);
 		const source = all[id];
 		if (!source) return; // no such source — nothing to bill against
 		source.extractions = source.extractions?.some((r) => r.startedAt === entry.startedAt)
@@ -266,33 +302,68 @@ function writePositionMap(positions: Record<string, Position>): void {
 const isPosition = (v: unknown): v is Position =>
 	isRecord(v) && typeof v.x === "number" && Number.isFinite(v.x) && typeof v.y === "number" && Number.isFinite(v.y);
 
+function parseSourceMapObject(parsed: unknown): { valid: true; value: Record<string, NotesSource> } | { valid: false } {
+	if (!isRecord(parsed) || Array.isArray(parsed)) return { valid: false };
+	const out: Record<string, NotesSource> = {};
+	for (const [id, value] of Object.entries(parsed)) {
+		if (isNotesSource(value)) out[id] = value;
+	}
+	return { valid: true, value: out };
+}
+
 /** sources.json — { id: NotesSource }. Read-modify-write, NOT append-only:
  *  the usage log lives inside the record (like a chat's JSON file). */
-function readSourceMap(): Record<string, NotesSource> {
+function readSourceMap(strictWrite = false): Record<string, NotesSource> {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
+	const fileName = path.basename(SOURCES_FILE);
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SOURCES_FILE, "utf-8");
-	} catch {
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		recordStorageIncident({
+			store: "sources",
+			fileName,
+			kind: "unreadable",
+			message: `Could not read ${fileName}.`,
+		});
+		if (strictWrite) {
+			throw new CorruptStoreError("sources", fileName, `${fileName} is unreadable; refusing to overwrite.`);
+		}
 		return {};
 	}
 	try {
 		const parsed: unknown = JSON.parse(raw);
-		if (!isRecord(parsed)) return {};
-		const out: Record<string, NotesSource> = {};
-		for (const [id, value] of Object.entries(parsed)) {
-			if (isNotesSource(value)) out[id] = value;
+		const checked = parseSourceMapObject(parsed);
+		if (checked.valid) {
+			clearStorageIncident("sources", fileName, ["quarantined", "unreadable"]);
+			return checked.value;
 		}
-		return out;
 	} catch {
-		return {};
+		// Fall through to backup recovery / quarantine.
 	}
+	const recovery = recoverJsonFromBackupSync(SOURCES_FILE, raw, parseSourceMapObject, {
+		store: "sources",
+		allowInPlaceFallback: true,
+	});
+	if (recovery.recovered) return recovery.value;
+	if (strictWrite) {
+		throw new CorruptStoreError(
+			"sources",
+			fileName,
+			`${fileName} is corrupt and has no valid backup; refusing to overwrite.`,
+			recovery.quarantineFile,
+		);
+	}
+	return {};
 }
 
 function writeSourceMap(map: Record<string, NotesSource>): void {
 	fs.mkdirSync(path.dirname(SOURCES_FILE), { recursive: true });
 	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
+	writeRollingBackupSync(SOURCES_FILE, { validate: (parsed) => parseSourceMapObject(parsed).valid });
 	writeFileAtomicSync(SOURCES_FILE, JSON.stringify(map, null, "\t"), { allowInPlaceFallback: true });
+	clearStorageIncident("sources", path.basename(SOURCES_FILE), ["quarantined", "unreadable"]);
 }
 
 // ─── one-way purges at adapter load: dead ledgers are exactly the confusion

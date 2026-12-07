@@ -34,6 +34,7 @@ import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { StartupMessage, type StartupMessageOffer } from "@/components/startup-message";
 import { StudyReminderWatcher, StudyRoutineCard } from "@/components/study-routine-card";
+import { StorageHealthBanner } from "@/components/storage-health-banner";
 
 /**
  * Toggleable sidebar — NOT a modal drawer: no backdrop, no focus theft. It
@@ -1207,6 +1208,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				<PluginWidgets />
 				<StartupMessage />
 				<StudyReminderWatcher />
+				<StorageHealthBanner />
 			</SettingsDialogProvider></InteractionLayersProvider>
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>

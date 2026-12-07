@@ -100,9 +100,12 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
 	const file = comparisonPath(absolute);
 	if (path.relative(comparisonPath(directory), path.dirname(file)) !== "") return false;
 	const name = path.basename(file);
-	const prefix = `${authBasename}.tmp-`;
+	const lower = name.toLowerCase();
+	const baseLower = authBasename.toLowerCase();
+	if (lower === `${baseLower}.bak` || lower.startsWith(`${baseLower}.corrupt-`)) return true;
+	const prefix = `${baseLower}.tmp-`;
 	return CREDENTIAL_TEMP.test(name) ||
-		(name.toLowerCase().startsWith(prefix.toLowerCase()) && ATOMIC_TEMP_UUID.test(name.slice(prefix.length)));
+		(lower.startsWith(prefix) && ATOMIC_TEMP_UUID.test(name.slice(prefix.length)));
 }
 
 /** String-only check, also usable with synthetic home/credential locations.

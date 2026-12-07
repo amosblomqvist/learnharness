@@ -196,14 +196,11 @@ describe("buildStudyScheduleIcs", () => {
 });
 
 describe("study schedule store, server actions, and Electron permission", () => {
-	it("persists study-schedule.json atomically and falls back cleanly on missing or corrupt files", () => {
+	it("persists study-schedule.json atomically and quarantines/blocks unrecovered corrupt files", () => {
 		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-sched-store-"));
 		const file = path.join(tmp, "study-schedule.json");
 		try {
 			assert.deepEqual(readStudySchedule(file), DEFAULT_STUDY_SCHEDULE);
-			fs.writeFileSync(file, "{corrupt json", "utf-8");
-			assert.deepEqual(readStudySchedule(file), DEFAULT_STUDY_SCHEDULE);
-
 			const written = writeStudySchedule(
 				{ ...DEFAULT_STUDY_SCHEDULE, enabled: true, days: [2, 4], time: "08:15", durationMinutes: 45 },
 				file,
@@ -211,6 +208,16 @@ describe("study schedule store, server actions, and Electron permission", () => 
 			assert.equal(written.enabled, true);
 			assert.deepEqual(readStudySchedule(file).days, [2, 4]);
 			assert.equal(readStudySchedule(file).time, "08:15");
+
+			// Corrupt without backup quarantines copy, returns defaults on read, and refuses overwrite.
+			fs.writeFileSync(file, "{corrupt json", "utf-8");
+			assert.deepEqual(readStudySchedule(file), DEFAULT_STUDY_SCHEDULE);
+			assert.equal(fs.readdirSync(tmp).some((f) => f.startsWith("study-schedule.json.corrupt-")), true);
+			assert.throws(
+				() => writeStudySchedule({ ...DEFAULT_STUDY_SCHEDULE, enabled: true }, file),
+				{ name: "CorruptStoreError" },
+			);
+			assert.equal(fs.readFileSync(file, "utf-8"), "{corrupt json");
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}
