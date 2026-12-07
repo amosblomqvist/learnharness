@@ -16,6 +16,7 @@ const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d];
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const ALLOWED_PDF_MIMES = new Set(["", "application/pdf", "application/x-pdf", "application/octet-stream"]);
 const CONTROL = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/;
+const CONTROL_ALL = new RegExp(CONTROL.source, "g");
 
 function baseMime(value: string): string {
 	return (value.split(";")[0] ?? "").trim().toLowerCase();
@@ -186,7 +187,7 @@ export function createPluginDocumentConverter(deps: {
 					const meta = typeof doc.getMetadata === "function" ? await doc.getMetadata().catch(() => null) : null;
 					signal.throwIfAborted();
 					const rawTitle = (meta?.info as Record<string, unknown> | undefined)?.Title;
-					const title = typeof rawTitle === "string" && rawTitle.trim() ? rawTitle.trim() : undefined;
+					const title = typeof rawTitle === "string" ? rawTitle.replace(CONTROL_ALL, "").trim() || undefined : undefined;
 					return {
 						pageCount,
 						...(title ? { title } : {}),

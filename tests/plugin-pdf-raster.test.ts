@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as photon from "@silvia-odwyer/photon-node";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -25,6 +26,20 @@ import { tinyPdf } from "./helpers/tiny-pdf.ts";
 const origin = "http://localhost";
 const tick = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const ONE_BY_ONE_PNG = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+	"base64",
+);
+const SCANNED_CCITT_FIXTURE = path.join(import.meta.dirname, "fixtures", "scanned-ccitt.pdf");
+
+function redAt(png: Buffer, x: number, y: number): number {
+	const image = photon.PhotonImage.new_from_byteslice(png);
+	try {
+		return image.get_raw_pixels()[(y * image.get_width() + x) * 4]!;
+	} finally {
+		image.free();
+	}
+}
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -135,6 +150,28 @@ describe("host PDF rasterization plugin API", () => {
 		assert.deepEqual(f.statuses, [200, 200, 200, 200]);
 	});
 
+	it("renders scanned CCITT PDF fixture via WASM decoders without blank output", async t => {
+		const f = await integrationFixture(t);
+		const ctx = f.contexts.get("pdf-one")!;
+		const scannedBytes = fs.readFileSync(SCANNED_CCITT_FIXTURE);
+		const file = new File([scannedBytes], "scanned-ccitt.pdf", { type: "application/pdf" });
+
+		const info = await ctx.documents.pdfInfo(file);
+		assert.equal(info.pageCount, 1);
+
+		const rendered = await ctx.documents.renderPdfPage(file, { page: 1, scale: 1 });
+		assert.equal(rendered.page, 1);
+		assert.equal(rendered.pageCount, 1);
+		assert.equal(rendered.mimeType, "image/png");
+		assert.equal(rendered.width, 64);
+		assert.equal(rendered.height, 64);
+
+		const png = Buffer.from(rendered.dataBase64, "base64");
+		assert.ok(png.subarray(0, 8).equals(PNG_MAGIC), "rendered output must be a valid PNG");
+		assert.ok(redAt(png, 32, 32) < 20, "scanned CCITT black square must be decoded, not blank");
+		assert.ok(redAt(png, 2, 2) > 240, "page margin must remain white");
+	});
+
 	it("rejects non-PDF, corrupt PDF, out-of-range page, bad scale, and oversized uploads", async t => {
 		const f = await integrationFixture(t);
 		const ctx = f.contexts.get("pdf-one")!;
@@ -173,7 +210,7 @@ describe("host PDF rasterization plugin API", () => {
 		assert.equal(overRes.status, 413);
 	});
 
-	it("shares the 1-slot concurrency gate across endpoints, destroys loadingTask on abort, and blocks disabled plugins", async t => {
+	it("shares the 1-slot concurrency gate across endpoints, releases slot on pre-open abort, and blocks disabled plugins", async t => {
 		const entered = deferred<void>();
 		const gate = deferred<void>();
 		let destroyCalls = 0;
@@ -227,6 +264,112 @@ describe("host PDF rasterization plugin API", () => {
 			{ params: Promise.resolve({ id: "pdf-two" }) },
 		);
 		assert.equal(disabledRes.status, 409);
+	});
+
+	it("destroys loadingTask, runs page.cleanup(), and frees the slot on post-open abort", async t => {
+		const metaEntered = deferred<void>();
+		const metaGate = deferred<void>();
+		const renderEntered = deferred<void>();
+		const renderGate = deferred<void>();
+		let blockMetadata = true;
+		let blockRender = true;
+		let destroyCalls = 0;
+		let cleanupCalls = 0;
+
+		const f = await integrationFixture(t, {
+			openPdf: async () => ({
+				doc: {
+					numPages: 1,
+					getMetadata: async () => {
+						if (blockMetadata) {
+							blockMetadata = false;
+							metaEntered.resolve();
+							await metaGate.promise;
+						}
+						return { info: { Title: "Post-Open Deck" } };
+					},
+					getPage: async () => ({
+						cleanup() { cleanupCalls++; },
+					}),
+				} as never,
+				task: {
+					destroy: async () => { destroyCalls++; },
+				},
+			}),
+			renderPage: async (_page, _opts, signal) => {
+				if (blockRender) {
+					blockRender = false;
+					renderEntered.resolve();
+					await renderGate.promise;
+					signal?.throwIfAborted();
+				}
+				return ONE_BY_ONE_PNG;
+			},
+		});
+		const one = f.contexts.get("pdf-one")!;
+		const two = f.contexts.get("pdf-two")!;
+		const pdfBytes = tinyPdf([{ runs: [{ text: "Abort", x: 72, y: 700 }] }]);
+
+		// 1. Post-open abort while pdfInfo is awaiting doc.getMetadata()
+		const metaAbort = new AbortController();
+		const metaInflight = one.documents.pdfInfo(new File([pdfBytes], "meta.pdf"), { signal: metaAbort.signal });
+		const metaRejected = assert.rejects(metaInflight, { name: "AbortError" });
+		await metaEntered.promise;
+
+		await assert.rejects(two.documents.pdfInfo(new File([pdfBytes], "busy.pdf")), /busy/i);
+		metaAbort.abort();
+		metaGate.resolve();
+		await metaRejected;
+		assert.equal(destroyCalls, 1, "withOpenPdf must destroy loadingTask on post-open pdfInfo abort");
+
+		// Slot is cleanly released after post-open pdfInfo abort
+		const afterMeta = await two.documents.pdfInfo(new File([pdfBytes], "ok.pdf"));
+		assert.equal(afterMeta.title, "Post-Open Deck");
+		assert.equal(destroyCalls, 2);
+
+		// 2. Post-open abort while renderPdfPage is awaiting renderPage()
+		const renderAbort = new AbortController();
+		const renderInflight = one.documents.renderPdfPage(new File([pdfBytes], "render.pdf"), { page: 1, signal: renderAbort.signal });
+		const renderRejected = assert.rejects(renderInflight, { name: "AbortError" });
+		await renderEntered.promise;
+
+		await assert.rejects(two.documents.renderPdfPage(new File([pdfBytes], "busy.pdf"), { page: 1 }), /busy/i);
+		renderAbort.abort();
+		renderGate.resolve();
+		await renderRejected;
+		assert.equal(cleanupCalls, 1, "renderPdfPage must call page.cleanup() on abort");
+		assert.equal(destroyCalls, 3, "withOpenPdf must destroy loadingTask on post-open render abort");
+
+		// Slot is cleanly released after post-open render abort
+		const afterRender = await two.documents.renderPdfPage(new File([pdfBytes], "ok.pdf"), { page: 1 });
+		assert.equal(afterRender.width, 1);
+		assert.equal(afterRender.height, 1);
+		assert.equal(cleanupCalls, 2);
+		assert.equal(destroyCalls, 4);
+	});
+
+	it("strips control characters from PDF Title metadata and omits control-only titles", async t => {
+		const titles = ["  Lecture\x00 1\x1b[31m\x7f  ", "\x00\x07\x1f   "];
+		let idx = 0;
+		const f = await integrationFixture(t, {
+			openPdf: async () => ({
+				doc: {
+					numPages: 1,
+					getMetadata: async () => ({ info: { Title: titles[idx++] } }),
+					getPage: async () => ({ cleanup() {} }),
+				} as never,
+				task: { destroy: async () => {} },
+			}),
+		});
+		const ctx = f.contexts.get("pdf-one")!;
+		const pdfBytes = tinyPdf([{ runs: [{ text: "Title test", x: 72, y: 700 }] }]);
+
+		const sanitized = await ctx.documents.pdfInfo(new File([pdfBytes], "deck.pdf", { type: "application/pdf" }));
+		assert.equal(sanitized.title, "Lecture 1[31m");
+
+		const emptyAfterStrip = await ctx.documents.pdfInfo(new File([pdfBytes], "blank-title.pdf", { type: "application/pdf" }));
+		assert.equal(emptyAfterStrip.title, undefined);
+		assert.equal("title" in emptyAfterStrip, false);
 	});
 
 	it("Proxy matcher exempts exact pdf-info/pdf-page routes and routes enforce all-method desktop-access policy", async t => {
