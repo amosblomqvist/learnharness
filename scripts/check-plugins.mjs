@@ -219,21 +219,27 @@ export function runCheckPlugins(argv = process.argv.slice(2), cwd = DEFAULT_ROOT
 		return 0;
 	}
 
-	const missing = pluginsMissingDependencies(cwd, targets);
-	if (missing.length > 0) {
-		console.error(`[check:plugins] error: dependencies are not installed for ${missing.join(", ")}; run npm run plugins:setup first`);
-		return 1;
-	}
-
-	if (options.build !== false && targets.some((dir) => dir.startsWith("plugins/")) && !buildCorePlugins(cwd)) {
-		return 1;
-	}
-
+	const build = options.build !== false;
 	const coreIds = new Set(readCoreIds(cwd));
+	const buildsCore = build && targets.some((dir) => dir.startsWith("plugins/"));
+	if (build) {
+		// plugins:build-core builds every core plugin, so all of them need their dependencies, not only the changed ones.
+		const toBuild = buildsCore ? [...new Set([...targets, ...[...coreIds].map((id) => `plugins/${id}`)])] : targets;
+		const missing = pluginsMissingDependencies(cwd, toBuild);
+		if (missing.length > 0) {
+			console.error(`[check:plugins] error: dependencies are not installed for ${missing.join(", ")}; run npm run plugins:setup first`);
+			return 1;
+		}
+	}
+
+	if (buildsCore && !buildCorePlugins(cwd)) {
+		return 1;
+	}
+
 	let anyFailed = false;
 	for (const dir of targets) {
 		let validateDir = dir;
-		if (options.build !== false && dir.startsWith("plugins/") && !coreIds.has(dir.slice("plugins/".length))) {
+		if (build && dir.startsWith("plugins/") && !coreIds.has(dir.slice("plugins/".length))) {
 			const built = buildStandalonePlugin(cwd, dir);
 			if (!built.ok) {
 				console.log(`[check:plugins] ${dir}: FAIL (build failed)`);
