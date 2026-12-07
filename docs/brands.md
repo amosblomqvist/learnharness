@@ -11,7 +11,7 @@ Three packs ship:
 |---|---|
 | `study` | The base design, used when no pack is named. Warm academic: cream and ink in light mode, warm charcoal in dark mode; Fraunces, Source Sans 3 and JetBrains Mono. |
 | `northfield` | A fictional demo college ("Northfield Institute of Technology") showing a full customization. It uses no real college marks. |
-| `iim-mumbai` | IIM Mumbai. A calm take on the Pulse student site's design language: warm cream and navy ink with a coral accent; DM Serif Display, Atkinson Hyperlegible and IBM Plex Mono. Original monogram logo, no official marks. See `brands/iim-mumbai/DESIGN.md`. |
+| `iim-mumbai` | IIM Mumbai. A full-app skin in the Pulse student site's design language, toned down: sky page, cream cards, ink outlines with hard offset shadows, pill buttons, a static original wave on home; Bagel Fat One, Atkinson Hyperlegible and IBM Plex Mono. Original monogram logo, no official marks. See `brands/iim-mumbai/DESIGN.md`. |
 
 ## Choosing a pack
 
@@ -34,7 +34,13 @@ brands/<id>/
   brand.json           required, schema below
   logo.svg             required: sidebar logo, favicon and desktop icon
   hero.webp|jpg|png    optional welcome-banner image, at most 1 MB
+  skin.css             optional extra stylesheet for restyling a palette can't express
 ```
+
+`skin.css` is appended after the generated palette, so it loads only in that pack's
+build. It must be self-contained. `@import`, remote `url()` and script-like values fail
+generation, so inline any images as `data:` URIs. Hook selectors onto stable attributes
+(`data-slot`, `data-variant`, `data-testid`, `role`) rather than layout classes.
 
 `brand.json`:
 
@@ -78,6 +84,7 @@ follows it too.
   the graph has its first node. It contains the logo, greeting, tagline, the
   optional hero image and the first-step hint.
 - **Colors, fonts and corners:** the whole interface.
+- **Skin:** if the pack has a `skin.css`, whatever it restyles.
 
 ## Tools
 
@@ -98,7 +105,7 @@ These files are rewritten on every generation. They are gitignored, so don't edi
 |---|---|
 | `src/core/brand-active.generated.ts` | `ACTIVE_BRAND`, the pack (or `null`) |
 | `app/brand/fonts.generated.ts` | `next/font/google` loaders for the pack's fonts |
-| `app/brand/brand.generated.css` | Both palettes, the font roles and the radius ladder |
+| `app/brand/brand.generated.css` | Both palettes, the font roles, the radius ladder and the pack's `skin.css` |
 | `app/icon.svg`, `public/brand/` | Favicon, logo and hero image |
 | `electron/brand.generated.cjs` | The desktop shell's name and background colors |
 | `build/brand/` | Desktop icons (`icon-1024.png`, `icon.png`, `icon.ico`) |

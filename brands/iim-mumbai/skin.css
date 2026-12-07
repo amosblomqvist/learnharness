@@ -1,0 +1,368 @@
+/* ==========================================================================
+   IIM Mumbai skin: "Pulse structure, calmer".
+   Spec: brands/iim-mumbai/DESIGN.md. Ships only in STUDY_BRAND=iim-mumbai
+   builds (scripts/brand/generate.mjs appends it after the palette tokens).
+   Unlayered, so these rules win over Tailwind's utilities layer.
+
+   Signature: 1.6px ink outlines + hard 3px offset shadows (no blur) on
+   raised things, pill buttons and chips, Bagel Fat One headings, pastel
+   highlights for "selected", hover lift. No marquee, nothing floats.
+   Artwork (wave, doodles) is original and static, home only.
+   ========================================================================== */
+
+:root {
+	--sk-line: 1.6px;
+	--sk-press: 120ms cubic-bezier(0.2, 0, 0, 1);
+	--sk-yellow: #fedf89;
+	--sk-pink: #ffc4e8;
+	--sk-mint: #a8ecd3;
+	--sk-lilac: #e2d6ff;
+	--sk-sky: #bfe3ff;
+	--sk-on-pastel: #151b31;
+}
+
+:root.light {
+	--sk-outline: #151b31;
+	--sk-paper: #fbf8f1;
+	--sk-field: #ffffff;
+	--sk-primary-bg: #151b31;
+	--sk-primary-fg: #fbf8f1;
+}
+
+:root.dark {
+	--sk-outline: #f3efe4;
+	--sk-paper: #1b1e2e;
+	--sk-field: #151826;
+	--sk-primary-bg: #fedf89;
+	--sk-primary-fg: #151b31;
+	--sk-yellow: #f5d886;
+	--sk-pink: #f7bfe2;
+	--sk-mint: #a6e8d0;
+	--sk-lilac: #d9cdfb;
+}
+
+:root {
+	--sk-shadow: 3px 3px 0 var(--sk-outline);
+	--sk-shadow-sm: 2px 2px 0 var(--sk-outline);
+	--sk-lift: 5px 5px 0 var(--sk-outline);
+}
+
+/* ---------- Type ---------------------------------------------------------- */
+
+/* Bagel Fat One ships one weight; never fake-bold it. */
+.font-title {
+	font-family: var(--font-title);
+	font-weight: 400;
+	letter-spacing: 0;
+	line-height: 1.15;
+}
+
+/* ---------- Shape --------------------------------------------------------- */
+
+.rounded-lg {
+	border-radius: 14px;
+}
+.rounded-xl {
+	border-radius: 20px;
+}
+.rounded-2xl {
+	border-radius: 24px;
+}
+
+/* ---------- Raised surfaces: cards, dialogs, menus, popovers -------------- */
+
+.bg-card.border,
+.bg-popover.border,
+[role="dialog"].border,
+[role="menu"].border,
+[role="listbox"].border,
+.shadow-lg.border,
+.shadow-xl.border {
+	border-width: var(--sk-line);
+	border-color: var(--sk-outline);
+	box-shadow: var(--sk-shadow);
+}
+
+[role="dialog"].border,
+.shadow-xl.border {
+	background-color: var(--sk-paper);
+}
+
+/* Floating things without a border class still read as cut paper. */
+.shadow-lg:not(.border),
+.shadow-xl:not(.border) {
+	box-shadow:
+		0 0 0 var(--sk-line) var(--sk-outline),
+		4px 4px 0 var(--sk-line) var(--sk-outline);
+}
+
+/* ---------- Buttons -------------------------------------------------------- */
+
+[data-slot="button"] {
+	border-radius: 999px;
+	font-weight: 700;
+	transition:
+		transform var(--sk-press),
+		box-shadow var(--sk-press),
+		background-color var(--sk-press);
+}
+
+[data-slot="button"][data-variant="default"],
+[data-slot="button"][data-variant="outline"],
+[data-slot="button"][data-variant="secondary"],
+[data-slot="button"][data-variant="destructive"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	box-shadow: var(--sk-shadow);
+}
+
+[data-slot="button"][data-variant="default"] {
+	background-color: var(--sk-primary-bg);
+	color: var(--sk-primary-fg);
+}
+
+[data-slot="button"][data-variant="outline"],
+[data-slot="button"][data-variant="secondary"] {
+	background-color: var(--sk-paper);
+	color: var(--foreground);
+}
+
+[data-slot="button"][data-variant="default"]:hover,
+[data-slot="button"][data-variant="outline"]:hover,
+[data-slot="button"][data-variant="secondary"]:hover,
+[data-slot="button"][data-variant="destructive"]:hover {
+	transform: translate(-1px, -1px);
+	box-shadow: var(--sk-lift);
+}
+
+[data-slot="button"][data-variant="default"]:active,
+[data-slot="button"][data-variant="outline"]:active,
+[data-slot="button"][data-variant="secondary"]:active,
+[data-slot="button"][data-variant="destructive"]:active {
+	transform: translate(2px, 2px);
+	box-shadow: 1px 1px 0 var(--sk-outline);
+}
+
+/* Pills that already carry a border (header actions, model pickers,
+   stats chips): ink outline + a small offset shadow. */
+.rounded-full.border {
+	border-width: var(--sk-line);
+	border-color: var(--sk-outline);
+	box-shadow: var(--sk-shadow-sm);
+}
+
+/* ---------- Fields --------------------------------------------------------- */
+
+[data-slot="input"],
+[data-testid="session-search"] {
+	border-width: var(--sk-line);
+	border-color: var(--sk-outline);
+	border-radius: 999px;
+	background-color: var(--sk-field);
+	box-shadow: none;
+}
+
+[data-slot="textarea"] {
+	border-width: var(--sk-line);
+	border-color: var(--sk-outline);
+	border-radius: 14px;
+	background-color: var(--sk-field);
+	box-shadow: none;
+}
+
+/* The composer: the one big cream card at the bottom of every screen. */
+:has(> [data-testid="composer"]) {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 24px;
+	background-color: var(--sk-paper);
+	box-shadow: var(--sk-shadow);
+}
+
+[data-testid="composer"] button.rounded-\[10px\],
+button.rounded-\[10px\].bg-primary {
+	border-radius: 999px;
+}
+
+/* The send / start button: the primary pill. */
+button.rounded-\[10px\].bg-primary {
+	border: var(--sk-line) solid var(--sk-outline);
+	background-color: var(--sk-primary-bg);
+	color: var(--sk-primary-fg);
+	box-shadow: var(--sk-shadow-sm);
+}
+
+[data-testid="setup-cta-keys"] {
+	border-radius: 999px;
+	font-weight: 700;
+}
+
+/* ---------- Sidebar -------------------------------------------------------- */
+
+aside .border-r {
+	border-right: var(--sk-line) solid var(--sk-outline);
+	background-color: var(--sk-paper);
+}
+
+[data-testid="new-session"],
+[data-testid="new-session-practice"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 999px;
+	background-color: var(--sk-field);
+	color: var(--foreground);
+	font-weight: 700;
+	box-shadow: var(--sk-shadow-sm);
+	transition:
+		transform var(--sk-press),
+		box-shadow var(--sk-press);
+}
+
+[data-testid="new-session"] {
+	background-color: var(--sk-yellow);
+	color: var(--sk-on-pastel);
+}
+
+[data-testid="new-session"]:hover,
+[data-testid="new-session-practice"]:hover {
+	transform: translate(-1px, -1px);
+	box-shadow: var(--sk-shadow);
+}
+
+[data-testid="session-kind-filter"],
+[data-testid="home-mode-switch"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 999px;
+	background-color: var(--sk-field);
+}
+
+[data-testid="session-kind-filter"] > button,
+[data-testid="home-mode-switch"] > button {
+	border-radius: 999px;
+	font-weight: 700;
+}
+
+/* Selected = a yellow sticker. */
+[data-testid="session-kind-filter"] > button.bg-accent,
+[data-testid="home-mode-switch"] > button.bg-accent,
+[data-testid="session-row"].bg-accent {
+	background-color: var(--sk-yellow);
+	color: var(--sk-on-pastel);
+	box-shadow: inset 0 0 0 var(--sk-line) var(--sk-outline);
+}
+
+[data-testid="session-row"] {
+	border-radius: 14px;
+}
+
+[data-testid="session-row"].bg-accent * {
+	color: var(--sk-on-pastel);
+}
+
+/* ---------- Chat ----------------------------------------------------------- */
+
+/* The learner's message: a cream card with an ink outline. */
+[data-testid="user-message"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 20px;
+	background-color: var(--sk-paper);
+	box-shadow: var(--sk-shadow-sm);
+}
+
+[data-testid="plan-chip"],
+[data-testid="phase-chip"] {
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 999px;
+	background-color: var(--sk-lilac);
+	color: var(--sk-on-pastel);
+}
+
+[data-testid="plan-chip"] *,
+[data-testid="phase-chip"] * {
+	color: var(--sk-on-pastel);
+}
+
+/* The phase chip is bare text in the base app; give the pill room. */
+[data-testid="phase-chip"] {
+	padding: 3px 10px;
+	font-weight: 700;
+}
+
+/* ---------- Home: original wave + doodles (static) ------------------------- */
+
+main[data-testid="file-path-drop-zone"]:has([data-testid="brand-hero"]) {
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%232f7fe0'/%3E%3Cstop offset='.55' stop-color='%234da2ff'/%3E%3Cstop offset='1' stop-color='%232f7fe0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M-80 760 C 180 600 300 300 560 330 S 900 760 1140 640 S 1380 240 1540 200' fill='none' stroke='url(%23g)' stroke-width='78' stroke-linecap='round'/%3E%3Cpath d='M-80 742 C 180 582 300 282 560 312 S 900 742 1140 622 S 1380 222 1540 182' fill='none' stroke='%23a9d4ff' stroke-width='10' stroke-linecap='round' opacity='.85'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-size: 100% 100%;
+}
+
+/* Dark: the same wave, sunk into the navy so it never competes. */
+:root.dark main[data-testid="file-path-drop-zone"]:has([data-testid="brand-hero"])::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	pointer-events: none;
+	background: color-mix(in srgb, var(--background) 55%, transparent);
+}
+
+[data-testid="brand-hero"] {
+	position: relative;
+	z-index: 1;
+	padding: 28px 32px;
+	border: var(--sk-line) solid var(--sk-outline);
+	border-radius: 24px;
+	background-color: var(--sk-paper);
+	box-shadow: var(--sk-shadow);
+}
+
+[data-testid="brand-hero"] h1 {
+	font-size: 2.25rem;
+	line-height: 1.1;
+	padding-bottom: 10px;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 10'%3E%3Cpath d='M2 6 Q 17 1 32 6 T 62 6 T 92 6 T 118 6' fill='none' stroke='%23e0434a' stroke-width='2.4' stroke-linecap='round' opacity='.75'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: center bottom;
+	background-size: 46% 10px;
+}
+
+/* A star (top-left) and a spark (top-right): original doodles. */
+[data-testid="brand-hero"]::before,
+[data-testid="brand-hero"]::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	background-repeat: no-repeat;
+	background-size: contain;
+}
+
+[data-testid="brand-hero"]::before {
+	top: -22px;
+	left: -18px;
+	width: 44px;
+	height: 44px;
+	transform: rotate(-12deg);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M20 3 L24.6 14.8 L37 15.6 L27.4 23.6 L30.6 36 L20 29 L9.4 36 L12.6 23.6 L3 15.6 L15.4 14.8 Z' fill='%23fedf89' stroke='%23151b31' stroke-width='2.2' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+[data-testid="brand-hero"]::after {
+	top: -16px;
+	right: -14px;
+	width: 34px;
+	height: 34px;
+	transform: rotate(10deg);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M18 2 L7 18 H15 L13 30 L25 13 H17 Z' fill='%23ffc4e8' stroke='%23151b31' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* ---------- Motion safety -------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+	[data-slot="button"],
+	[data-testid="new-session"],
+	[data-testid="new-session-practice"] {
+		transition: none;
+	}
+	[data-slot="button"]:hover,
+	[data-slot="button"]:active,
+	[data-testid="new-session"]:hover,
+	[data-testid="new-session-practice"]:hover {
+		transform: none;
+	}
+}

@@ -161,6 +161,33 @@ describe("brand generation", () => {
 		assert.doesNotMatch(String(out.get(generate.GENERATED.css)), /--background/);
 	});
 
+	it("appends a pack's skin.css after the palettes, and only for that pack", () => {
+		const iim = String(generate.buildBrandOutputs("iim-mumbai").get(generate.GENERATED.css));
+		const skinAt = iim.indexOf("brands/iim-mumbai/skin.css");
+		assert.ok(skinAt > iim.indexOf(":root.dark {"), "skin comes after the dark palette");
+		assert.match(iim.slice(skinAt), /\[data-slot="button"\]/);
+		assert.doesNotMatch(String(generate.buildBrandOutputs("northfield").get(generate.GENERATED.css)), /skin\.css|--sk-/);
+	});
+
+	it("rejects an unsafe skin", () => {
+		assert.equal(generate.skinProblem(".a { color: red; }"), null);
+		assert.equal(generate.skinProblem(`.a { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"); }`), null);
+		assert.match(generate.skinProblem('@import "x.css";'), /@import/);
+		assert.match(generate.skinProblem(".a { background: url(https://example.com/a.png); }"), /remote url/);
+		assert.match(generate.skinProblem(".a { background: url('//cdn.example/a.png'); }"), /remote url/);
+		assert.match(generate.skinProblem(".a { width: expression(alert(1)); }"), /script-like/);
+		const root = tmp("brand-skin-");
+		try {
+			fs.mkdirSync(path.join(root, "brands", "alpha"), { recursive: true });
+			fs.writeFileSync(path.join(root, "brands", "alpha", "brand.json"), JSON.stringify({ ...readPack("study"), id: "alpha" }));
+			fs.copyFileSync(path.join(ROOT, "brands", "study", "logo.svg"), path.join(root, "brands", "alpha", "logo.svg"));
+			fs.writeFileSync(path.join(root, "brands", "alpha", "skin.css"), '@import "evil.css";');
+			assert.throws(() => generate.loadBrand("alpha", root), /brands\/alpha\/skin\.css: @import/);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("fails clearly for a missing pack, a folder mismatch and an unknown font", () => {
 		assert.throws(() => generate.buildBrandOutputs("nope"), /no folder brands\/nope/);
 		const root = tmp("brand-root-");

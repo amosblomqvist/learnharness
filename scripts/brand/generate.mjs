@@ -9,6 +9,7 @@
 //   app/brand/brand.generated.css       palettes (light/dark), fonts, radii
 //   app/icon.svg                        favicon (Next.js icon convention)
 //   public/brand/logo.svg, hero.*       served images
+//   (brands/<id>/skin.css, when present, is appended to the generated CSS)
 //   electron/brand.generated.cjs        name + palettes for the desktop shell
 //   build/brand/icon.png, icon.ico      desktop icons (electron-builder)
 //
@@ -68,11 +69,32 @@ export function loadBrand(id, root = ROOT) {
 	if (!/<svg[\s>]/i.test(logo)) throw new Error(`brands/${id}/logo.svg is not an SVG document`);
 	if (/<script[\s>]/i.test(logo) || /\son[a-z]+\s*=/i.test(logo)) throw new Error(`brands/${id}/logo.svg must not contain scripts or event handlers`);
 	const heroFile = BRAND_HERO_FILES.find((f) => existsSync(path.join(dir, f))) ?? null;
+	const skinPath = path.join(dir, BRAND_SKIN_FILE);
+	const skin = existsSync(skinPath) ? readFileSync(skinPath, "utf8") : null;
+	if (skin !== null) {
+		const problem = skinProblem(skin);
+		if (problem) throw new Error(`brands/${id}/${BRAND_SKIN_FILE}: ${problem}`);
+	}
 	const fonts = googleFontData();
 	for (const [role, family] of Object.entries(parsed.brand.fonts)) {
 		if (!fonts[family]) throw new Error(`brands/${id}/brand.json: fonts.${role} "${family}" is not a Google Fonts family next/font knows`);
 	}
-	return { brand: parsed.brand, logo, heroFile, dir };
+	return { brand: parsed.brand, logo, heroFile, skin, dir };
+}
+
+/** A pack's optional extra stylesheet (brands/<id>/skin.css): component
+ *  restyling a palette can't express. Appended after the generated
+ *  tokens, so it ships only in that pack's build. */
+export const BRAND_SKIN_FILE = "skin.css";
+
+/** Pure: why a skin is unsafe to ship, or null. It must be self-contained:
+ *  no @import, no remote url() (inline assets as data: URIs), nothing
+ *  script-like. */
+export function skinProblem(css) {
+	if (/@import\b/i.test(css)) return "@import is not allowed (the skin must be self-contained)";
+	if (/url\(\s*["']?\s*(?:https?:|\/\/)/i.test(css)) return "remote url() is not allowed (inline assets as data: URIs)";
+	if (/javascript:|expression\s*\(|<\/style/i.test(css)) return "script-like content is not allowed";
+	return null;
 }
 
 /** One next/font/google call per distinct family: loader name + options. */
@@ -114,7 +136,7 @@ export function buildBrandOutputs(selection, root = ROOT) {
 		out.set(GENERATED.iconDir, null);
 		return out;
 	}
-	const { brand, logo, heroFile, dir } = loadBrand(selection, root);
+	const { brand, logo, heroFile, skin, dir } = loadBrand(selection, root);
 	const heroSrc = heroFile ? `/brand/${heroFile}` : null;
 	const active = { ...brand, logoSrc: "/brand/logo.svg", heroSrc };
 	out.set(
@@ -160,6 +182,7 @@ export function buildBrandOutputs(selection, root = ROOT) {
 			cssBlock(":root", root_),
 			cssBlock(":root.light", { "color-scheme": "light", ...themeVars(brand.palettes.light, "light") }),
 			cssBlock(":root.dark", { "color-scheme": "dark", ...themeVars(brand.palettes.dark, "dark") }),
+			...(skin === null ? [] : [`/* brands/${brand.id}/${BRAND_SKIN_FILE}, appended verbatim */`, skin]),
 		].join("\n"),
 	);
 
