@@ -35,7 +35,7 @@ import { Type } from "typebox";
 
 import { parseCliLine } from "../src/agent/claude-code/cli-events.ts";
 import { ClaudeCodeError } from "../src/agent/claude-code/constants.ts";
-import { hasRejectedSendToUser } from "../src/agent/claude-code/rejected-output.ts";
+import { rejectedSendToUserReason } from "../src/agent/claude-code/rejected-output.ts";
 import { LIVE_PROCESS_IDLE_TIMEOUT_MS, liveProcessIdleTimeoutMs } from "../src/agent/claude-code/live-processes.ts";
 import { CLAUDE_CODE_MODELS, createClaudeCodeProvider } from "../src/agent/claude-code/provider.ts";
 import { authEnvRecord } from "../src/core/auth-env.ts";
@@ -451,7 +451,7 @@ test("a harness tool called by its bare name is left to the CLI, and the prefixe
 	const toolMessage = await runTurn(streamFunction, [HI]);
 
 	assert.deepEqual(toolMessage.content, [{ type: "toolCall", id: retry.id, name: "read", arguments: { path: "a" } }]);
-	assert.equal(hasRejectedSendToUser(toolMessage), false, "other bare calls do not trigger the output guard");
+	assert.equal(rejectedSendToUserReason(toolMessage), undefined, "other bare calls do not trigger the output guard");
 	const reply = await runTurn(streamFunction, [HI, toolMessage, toToolResult(retry, "contents of a")]);
 	assert.equal(getText(reply), "contents of a");
 	await assertCleanedUp(getOnlyCall(calls));
@@ -495,14 +495,14 @@ test("bare send_to_user is signaled privately for the admitted response only (#7
 	const first = await collectEvents(streamFunction(getModel(), normalizeContext({ messages: [HI], tools }), { sessionId: SESSION_ID }));
 	const done = getLastEvent(first);
 	assert.ok(done.type === "done");
-	assert.equal(hasRejectedSendToUser(done.message), true);
-	assert.equal(hasRejectedSendToUser(structuredClone(done.message)), false);
+	assert.equal(rejectedSendToUserReason(done.message), "bare-name");
+	assert.equal(rejectedSendToUserReason(structuredClone(done.message)), undefined);
 	assert.deepEqual(done.message.content, [{ type: "toolCall", ...prefixed }]);
 	assert.doesNotMatch(JSON.stringify(first), /cliRejectedBareCalls|toolu_bare_recorded/);
 	const next = await collectEvents(streamFunction(getModel(), normalizeContext({ messages: [HI, done.message, toToolResult(prefixed, "contents of a")], tools }), { sessionId: SESSION_ID }));
 	const reply = getLastEvent(next);
 	assert.ok(reply.type === "done");
-	assert.equal(hasRejectedSendToUser(reply.message), false);
+	assert.equal(rejectedSendToUserReason(reply.message), undefined);
 	assert.doesNotMatch(JSON.stringify(next), /cliRejectedBareCalls/);
 	await assertCleanedUp(getOnlyCall(calls));
 });
@@ -610,11 +610,10 @@ test("a bare name from a removed tool is not tolerated when no tools are declare
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-test("cancellation after a bare-only rejection aborts the wait and cleans up the process", async (t) => {
-	const bare: ToolUse = { id: "toolu_bare_cancelled", name: "read", arguments: {} };
-	const fake = createFakeRun(t, [
-		...toBareToolUseMessage([bare]), rejectBareCall(bare), JSON.stringify({ fake: "checkpoint" }), HOLD,
-	]);
+for (const rejection of ["bare-name", "invalid-json"] as const) test(`cancellation after a ${rejection} rejection aborts the wait and cleans up the process`, async (t) => {
+	const rejected: ToolUse = { id: "toolu_cancelled", name: "read", arguments: {} };
+	const lines = rejection === "bare-name" ? [...toBareToolUseMessage([rejected]), rejectBareCall(rejected)] : toUnparsedToolUseMessage(rejected);
+	const fake = createFakeRun(t, [...lines, JSON.stringify({ fake: "checkpoint" }), HOLD]);
 	const controller = new AbortController();
 	t.after(() => controller.abort());
 	let checkpointSeen = false;
@@ -634,10 +633,11 @@ test("cancellation after a bare-only rejection aborts the wait and cleans up the
 	await assertCleanedUp(getOnlyCall(fake.calls));
 });
 
-// Inputs the CLI cannot parse. It parses strictly: pi's parser would repair the second one.
+// Inputs the CLI cannot parse. Pi's parser would repair a raw newline in a string.
 const UNPARSED_INPUTS = {
 	"a second argument format inside the JSON": '{"path": \n<parameter name="path">"a"',
 	"a raw newline inside a string": '{"path": "a\nb"}',
+	"whitespace-only input": ' \n ',
 };
 const UNPARSED_INPUT = UNPARSED_INPUTS["a second argument format inside the JSON"];
 
@@ -670,8 +670,21 @@ for (const [name, input] of Object.entries(UNPARSED_INPUTS)) test(`a call with $
 	const stream = createClaudeCodeStreamFunction(runClaude);
 	const message = await runTurn(stream, [HI]);
 	assert.deepEqual(message.content, [{ type: "toolCall", ...retry }]);
+	assert.equal(rejectedSendToUserReason(message), undefined, "other malformed calls do not trigger the output guard");
 	const reply = await runTurn(stream, [HI, message, toToolResult(retry, "contents of a")]);
 	assert.equal(getText(reply), "contents of a");
+	await assertCleanedUp(getOnlyCall(calls));
+});
+
+test("a tool with empty arguments and no input deltas retains its normal lifecycle", async (t) => {
+	const call: ToolUse = { id: "toolu_empty_input", name: "get_weather", arguments: {} };
+	const message = toToolUseMessage([call]);
+	// No input_json_delta is needed for the empty object.
+	message.splice(2, 1);
+	const { events, calls } = await runScenario(t, [...message, callTool(call), HOLD], { sessionId: undefined });
+	const done = getLastEvent(events);
+	assert.ok(done.type === "done");
+	assert.deepEqual(done.message.content, [{ type: "toolCall", ...call }]);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
@@ -855,14 +868,20 @@ test("a tool call from an abandoned attempt is never admitted; the retried call 
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-for (const priorRejection of [false, true]) {
-	test(`abandoned response rolls back its bare output signal (earlier bare-only rejection: ${priorRejection})`, async (t) => {
-		const bare: ToolUse = { id: "toolu_abandoned_output", name: "send_to_user", arguments: { message: "lost" } };
-		const prior: ToolUse = { ...bare, id: "toolu_prior_output" };
+for (const [abandonedReason, priorReason] of [
+	["bare-name", undefined], ["bare-name", "bare-name"], ["invalid-json", undefined], ["bare-name", "invalid-json"],
+] as const) {
+	test(`abandoned response rolls back its ${abandonedReason} output signal (earlier rejection: ${priorReason})`, async (t) => {
+		const rejected: ToolUse = { id: "toolu_abandoned_output", name: "send_to_user", arguments: { message: "lost" } };
+		const prior: ToolUse = { ...rejected, id: "toolu_prior_output" };
 		const prefixed: ToolUse = { id: "toolu_retry_read", name: "read", arguments: { path: "a" } };
+		const invalidOutput = '{"message": "lost"';
+		const priorLines = priorReason === "bare-name" ? [...toBareToolUseMessage([prior]), rejectBareCall(prior)]
+			: priorReason === "invalid-json" ? toUnparsedToolUseMessage(prior, invalidOutput) : [];
+		const abandonedBlocks = abandonedReason === "bare-name" ? bareToolUse(0, rejected) : unparsedToolUse(0, rejected, invalidOutput);
 		const { runClaude, calls } = createFakeRun(t, [
-			...(priorRejection ? [...toBareToolUseMessage([prior]), rejectBareCall(prior)] : []),
-			...abandonedAttempt([...bareToolUse(0, bare), OPEN_THINKING.replace('"index":0', '"index":1')], 1),
+			...priorLines,
+			...abandonedAttempt([...abandonedBlocks, OPEN_THINKING.replace('"index":0', '"index":1')], 1),
 			...toToolUseMessage([prefixed]), callTool(prefixed), REPLY,
 		]);
 		const tools: Tool[] = ["read", "send_to_user"].map((name) => ({ name, description: "Test harness tool", parameters: { type: "object", properties: {} } }));
@@ -871,7 +890,7 @@ for (const priorRejection of [false, true]) {
 		const done = getLastEvent(first);
 		assert.ok(done.type === "done");
 		assert.deepEqual(done.message.content, [{ type: "toolCall", ...prefixed }]);
-		assert.equal(hasRejectedSendToUser(done.message), priorRejection);
+		assert.equal(rejectedSendToUserReason(done.message), priorReason);
 		const next = await collectEvents(stream(getModel(), normalizeContext({ messages: [HI, done.message, toToolResult(prefixed, "contents of a")], tools }), { sessionId: SESSION_ID }));
 		assert.equal(getLastEvent(next).type, "done");
 		await assertCleanedUp(getOnlyCall(calls));

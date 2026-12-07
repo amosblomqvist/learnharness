@@ -33,7 +33,7 @@ import { ClaudeCodeError } from "./constants.ts";
 import { ContextWindowProbe } from "./context-window.ts";
 import { addLiveProcess, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
-import { markRejectedSendToUser } from "./rejected-output.ts";
+import { markRejectedSendToUser, type SendToUserRejection } from "./rejected-output.ts";
 import { BRIDGE_SERVER_NAME, createToolBridge, toolNameFromMcp, type PendingToolCall, type ToolBridge } from "./tool-bridge.ts";
 import { toClaudeInput, toStreamJsonLine } from "./transcript.ts";
 
@@ -153,9 +153,9 @@ function formatRefusalMessage(details?: CliStopDetails): string {
 	return explanation ? `${label}: ${explanation}` : label;
 }
 
-/** Whether the CLI can parse a finished call's input. Unlike pi's parser, the CLI repairs nothing. */
+/** A finished input must parse without repair; absent input deltas represent empty arguments. */
 function isParsableToolInput(json: string): boolean {
-	if (!json.trim()) return true;
+	if (json === "") return true;
 	try {
 		JSON.parse(json);
 		return true;
@@ -171,11 +171,11 @@ class ClaudeTurn {
 	private readonly toolBlocks = new Map<number, ToolCall>();
 	private readonly intents: ToolCall[] = [];
 	/** Where the current CLI message began, so an abandoned attempt can be rolled back. */
-	private messageStart: { content: number; intents: number; stopReason: StopReason; rejectedSendToUser: boolean } = {
-		content: 0, intents: 0, stopReason: "pending", rejectedSendToUser: false,
+	private messageStart: { content: number; intents: number; stopReason: StopReason; rejectedSendToUser: SendToUserRejection | undefined } = {
+		content: 0, intents: 0, stopReason: "pending", rejectedSendToUser: undefined,
 	};
-	/** Lost learner-facing output in this Pi response, including bare-only CLI retries. */
-	private rejectedSendToUser = false;
+	/** Lost learner-facing output in this Pi response, including CLI-local validation failures. */
+	private rejectedSendToUser: SendToUserRejection | undefined;
 	private refusalDetails: CliStopDetails | undefined;
 	private messageOpen = false;
 	private assistantRefused = false;
@@ -327,7 +327,7 @@ class ClaudeTurn {
 			this.stream.push({ type: "toolcall_end", contentIndex, toolCall: call, partial: this.output });
 		}
 		this.output.stopReason = "toolUse";
-		if (this.rejectedSendToUser) markRejectedSendToUser(this.output);
+		if (this.rejectedSendToUser) markRejectedSendToUser(this.output, this.rejectedSendToUser);
 		this.finish();
 	}
 
@@ -394,7 +394,7 @@ class ClaudeTurn {
 					// tool, answers it with an error result and the model retries under the MCP name.
 					if (this.harnessToolNames.has(block.name)) {
 						this.skippedBareCall = true;
-						if (block.name === SEND_TO_USER_TOOL) this.rejectedSendToUser = true;
+						if (block.name === SEND_TO_USER_TOOL) this.rejectedSendToUser = "bare-name";
 						return;
 					}
 					this.fail("claude CLI emitted an unsupported native tool call", "error");
@@ -435,10 +435,11 @@ class ClaudeTurn {
 				const json = this.partialJson.get(index) ?? "";
 				this.partialJson.delete(index);
 				this.toolBlocks.delete(index);
-				// The CLI never sends a call it cannot parse to MCP. It answers that call with an error
-				// result, during or after the message, and the model retries with valid input.
+				// The CLI rejects unparsable inputs locally instead of sending a call to MCP.
+				// Let it handle that validation error without publishing the rejected call.
 				if (!isParsableToolInput(json)) {
 					this.skippedUnparsedCall = true;
+					if (block.name === SEND_TO_USER_TOOL) this.rejectedSendToUser ??= "invalid-json";
 					return;
 				}
 				Object.assign(block, parseToolCallArguments(json));
@@ -730,7 +731,7 @@ class ClaudeProcess implements LiveProcess {
 		if (this.turn.finished) { this.kill(); return; }
 		if (event.type === "messageStop" && this.turn.waitingForAdmission) {
 			const intents = this.turn.getIntents();
-			// Only calls the CLI rejects itself: keep the turn open for the model's retry in its next message.
+			// Only calls the CLI rejects itself: keep the turn open for the CLI's next message.
 			if (intents.length === 0 && (this.turn.skippedBareCall || this.turn.skippedUnparsedCall)) return;
 			if (intents.length === 0 || new Set(intents.map((call) => call.id)).size !== intents.length) {
 				this.fail("claude CLI emitted an invalid tool batch");
