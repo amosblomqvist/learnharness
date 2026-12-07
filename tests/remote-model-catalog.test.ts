@@ -38,14 +38,14 @@ const xai = {
 	inputLimits: { maxRequestBytes: 20_000_000, images: { maxPerRequest: 10, resize: { maxWidth: 1600, maxHeight: 1700, maxBytes: 2_000_000, jpegQuality: 85 } } },
 };
 
-function startupModels(snapshotPath: string) {
+function startupModels(snapshotPath: string, models: readonly { provider: string; id: string }[] = [row, baseten, xai]) {
 	const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
 		let fetches = 0;
 		globalThis.fetch = () => { fetches++; throw new Error("startup must not fetch"); };
 		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
 		const { piModels } = await import("./src/agent/models.ts");
 		initializeModelCatalog();
-		const coordinates = ${JSON.stringify([row, baseten, xai].map(({ provider, id }) => [provider, id]))};
+		const coordinates = ${JSON.stringify(models.map(({ provider, id }) => [provider, id]))};
 		const models = coordinates.map(([provider, id]) => piModels().getModel(provider, id));
 		if (fetches) throw new Error("startup attempted to fetch");
 		console.log(JSON.stringify(models));
@@ -266,15 +266,25 @@ test("Pi 1.7.0 compat flags validate cleanly for Google and Mistral feeds and re
 		assert.deepEqual(requests.sort(), ["google", "mistral"]);
 		const pickedGoogle = modelCatalog().models.find((m) => m.provider === "google" && m.id === googleModel.id);
 		assert.ok(pickedGoogle, "google pi.dev model should surface in modelCatalog()");
-		assert.deepEqual(piEngineForSpec({ provider: "google", id: googleModel.id }).model.compat, googleModel.compat);
-		assert.deepEqual(piEngineForSpec({ provider: "mistral", id: mistralModel.id }).model.compat, mistralModel.compat);
+		const liveGoogle = piEngineForSpec({ provider: "google", id: googleModel.id }).model;
+		const liveMistral = piEngineForSpec({ provider: "mistral", id: mistralModel.id }).model;
+		assert.deepEqual(liveGoogle.compat, googleModel.compat);
+		assert.deepEqual(liveMistral.compat, mistralModel.compat);
+		const [restoredGoogle, restoredMistral] = startupModels(scratch, [googleModel, mistralModel]);
+		assert.deepEqual(restoredGoogle.compat, googleModel.compat);
+		assert.deepEqual(restoredMistral.compat, mistralModel.compat);
 
 		const saved = fs.readFileSync(snapshot, "utf-8");
-		shards.set("google", [{ ...googleModel, id: "gemini-bad-compat", compat: { unsupportedGoogleFlag: true } }]);
 		shards.set("mistral", [{ ...mistralModel, id: "mistral-pending" }]);
-		await assert.rejects(refreshModelCatalog());
-		assert.equal(fs.readFileSync(snapshot, "utf-8"), saved);
-		assert.equal(piModels().getModel("mistral", "mistral-pending"), undefined);
+		for (const compat of [{ unsupportedGoogleFlag: true }, { supportsStrictMode: "true" }]) {
+			shards.set("google", [{ ...googleModel, id: "gemini-bad-compat", compat }]);
+			await assert.rejects(refreshModelCatalog());
+			assert.equal(fs.readFileSync(snapshot, "utf-8"), saved);
+			assert.equal(piModels().getModel("google", googleModel.id), liveGoogle);
+			assert.equal(piModels().getModel("mistral", mistralModel.id), liveMistral);
+			assert.equal(piModels().getModel("google", "gemini-bad-compat"), undefined);
+			assert.equal(piModels().getModel("mistral", "mistral-pending"), undefined);
+		}
 	} finally {
 		delete process.env.GEMINI_API_KEY;
 		delete process.env.MISTRAL_API_KEY;
