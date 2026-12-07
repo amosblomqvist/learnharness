@@ -1,5 +1,6 @@
 import { crc32, inflateRawSync } from "node:zlib";
 import { COMMUNITY_ZIP_LIMIT } from "../core/community-catalog.ts";
+import { PLUGIN_ID_PATTERN } from "../core/plugins.ts";
 
 const FILE_LIMIT = 16 * 1024 * 1024;
 const EXPANDED_LIMIT = 48 * 1024 * 1024;
@@ -12,6 +13,11 @@ const bad = (why: string): never => { throw new Error(`Invalid plugin ZIP: ${why
 /** Strict single-volume, non-ZIP64 stored/deflated ZIP subset. Central records
  * bind each local record before data is read. No platform/archive extraction. */
 export function readCommunityPluginZip(zip: Buffer, id: string): Map<string, Buffer> {
+	return readCommunityPluginArchive(zip, id).files;
+}
+
+/** In discovery mode the archive must identify one eligible manifest layout. */
+export function readCommunityPluginArchive(zip: Buffer, id?: string): { files: Map<string, Buffer>; wrappedId?: string } {
 	const u16 = (at: number) => zip.readUInt16LE(at);
 	const u32 = (at: number) => zip.readUInt32LE(at);
 	if (zip.length < 22 || zip.length > COMMUNITY_ZIP_LIMIT) bad("archive size");
@@ -68,8 +74,14 @@ export function readCommunityPluginZip(zip: Buffer, id: string): Map<string, Buf
 		expectedOffset = entry.limit;
 	}
 	if (expectedOffset !== start) bad("unexpected archive data");
-	const wrapped = `${id}/dist/`;
-	const prefixes = ["", wrapped].filter(prefix => entries.some(entry => !entry.dir && entry.name === `${prefix}manifest.json`));
+	const prefixes = id !== undefined
+		? ["", `${id}/dist/`].filter(prefix => entries.some(entry => !entry.dir && entry.name === `${prefix}manifest.json`))
+		: entries.flatMap(entry => {
+			if (entry.dir) return [];
+			if (entry.name === "manifest.json") return [""];
+			const match = /^([^/]+)\/dist\/manifest\.json$/.exec(entry.name);
+			return match && PLUGIN_ID_PATTERN.test(match[1]!) ? [`${match[1]}/dist/`] : [];
+		});
 	if (prefixes.length !== 1) bad("expected one built manifest at the root or <id>/dist/");
 	const files = new Map<string, Buffer>(), prefix = prefixes[0]!;
 	for (const entry of entries) {
@@ -84,5 +96,5 @@ export function readCommunityPluginZip(zip: Buffer, id: string): Map<string, Buf
 		if (contents.length !== entry.size || crc32(contents) !== entry.crc) bad("corrupt member");
 		files.set(name, contents);
 	}
-	return files;
+	return { files, ...(prefix ? { wrappedId: prefix.split("/")[0]! } : {}) };
 }

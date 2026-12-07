@@ -101,9 +101,14 @@ The website repository owns the public community catalog and its pinned release 
 Browse reads `https://learnharness.ai/community-plugins.json` (schema version 1);
 there is no app-side listing seed. The app's parser and Core ID list define the
 consumer contract: `tsx scripts/sync-community-catalog.ts [--check] <website-checkout>`
-validates the feed in place and generates the website's `plugins/catalog-contract.js`.
-It never copies or changes listing data. The website maintainer README documents
-curation and publication.
+validates the feed in place and generates the website's `plugins/catalog-contract.js`
+and Node-only maintenance verifier under `plugins/catalog/`. The verifier is generated
+from the same ZIP and manifest validation used by the app installer; it reads bytes
+in memory and never executes plugin code. Discovery without a known ID requires one
+eligible built manifest layout, and may validate a package whose minimum app version
+is newer than the installed app. Compatibility selection is separate. Sync never
+copies or changes listing data. The website maintainer README documents curation
+and publication.
 
 Browse chooses the highest compatible listed release and refetches the catalog before
 installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
