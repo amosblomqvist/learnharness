@@ -28,6 +28,26 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 
 `docs/plugin-api/` is generated. Never edit it by hand. Run `npm run generate:plugin-api` and commit the result. `npm run check:generated` fails when the committed files drift.
 
+# Lint baseline and ratchet
+
+ESLint (`eslint.config.mjs`, local rules in `eslint-rules/`) enforces the import law, React hooks rules, `lh/pill-class` and `lh/theme-tokens`. Existing violations are frozen in `eslint-suppressions.json`. `reportUnusedDisableDirectives` is an error, so a stale `eslint-disable` fails lint.
+
+- Never add entries to `eslint-suppressions.json`. Do not run `eslint --suppress-all` or `--suppress-rule` to silence new code.
+- After fixing a frozen violation, run `npm run lint:prune-suppressions` and commit the smaller file.
+- Never add `eslint-disable` comments to get around these rules without the user's approval.
+
+`npm run check:ratchet` (`scripts/check-ratchet.mjs`) fails when a debt marker count grows in any file that differs from the base (see below). It counts per file:
+
+- entries in `eslint-suppressions.json`
+- `eslint-disable` comments that name `lh/*` or `react-hooks/*`, or name no rule
+- `@ts-expect-error` and `@ts-ignore`
+- skipped and todo tests
+- `any` types, found with the TypeScript AST (markers inside strings do not count)
+
+`check:ratchet`, `check:plugins` and `test:changed` share one base (`scripts/lib/base-ref.mjs`): the merge-base of `HEAD` with `--base <ref>` (not available on `test:changed`), else `LH_RATCHET_BASE`, else `origin/dev`, else `dev`. With no default base they warn and skip (exit 0). An explicit ref that does not resolve exits 2. Exit 1 means a count grew, exit 2 means a bad argument, an unresolvable explicit base or no git repo.
+
+Never suppress, disable or skip to get green. Fix the cause: the lint error, the type error, the failing test. A test that only applies to one platform returns early (`if (IS_WINDOWS) return;`) instead of using `skip`, because the ratchet counts every skip.
+
 # Plugin checks
 
 `npm run check:plugins` (`scripts/check-plugins.mjs`, the `plugins` verify step) validates the plugins under `plugins/` and `examples/plugins/` that differ from the shared base. `--all` validates every plugin; `--base <ref>` overrides the base (an unresolvable one exits 2). Before validating, it runs `plugins:build-core` when a `plugins/*` plugin is in scope, and `npm run build` in each non-core `plugins/*` package that has a `build` script. Exit 1 on any failure.
