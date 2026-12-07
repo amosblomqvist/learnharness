@@ -76,6 +76,8 @@ export * from "./file-access.ts";
 // presets and the theme → CSS-token adapter — pure, shared by the layout,
 // the provider, Settings and the themes API.
 export * from "./themes.ts";
+// artifact-theme.ts: the theme as --lh-* variables for opted-in demos.
+export * from "./artifact-theme.ts";
 export * from "./dictation.ts";
 export * from "./local-stt.ts";
 // graph-deletion.ts (wave 6): the whole module is PURE but storage-port
