@@ -306,6 +306,17 @@ aside .border-r {
 
 /* ---------- Home: the workshop -------------------------------------------- */
 
+/* Centre the hero in the space the composer dock leaves free: clear the
+   top chrome row (Chains / Extract files) and the dock (setup pill,
+   composer, mode row), so the starter cards never run under the pill.
+   A short window scrolls instead of overlapping. */
+div:has(> [data-testid="brand-hero"][data-layout="workshop"]) {
+	align-items: safe center;
+	overflow-y: auto;
+	padding-top: 3.5rem;
+	padding-bottom: 11rem;
+}
+
 [data-testid="brand-hero"][data-layout="workshop"] {
 	gap: 10px;
 }
@@ -316,8 +327,8 @@ aside .border-r {
 }
 
 [data-testid="brand-starters"] {
-	margin-top: 6px;
-	gap: 10px;
+	margin-top: 14px;
+	gap: 12px;
 }
 
 [data-testid="brand-starter"] [data-slot="starter-icon"] svg {
