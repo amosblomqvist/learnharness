@@ -13,10 +13,10 @@
 			"border": "#e3ddcf",
 			"text": "#151b31",
 			"textMuted": "#4b5068",
-			"accent": "#d6343c",
+			"accent": "#cf2f37",
 			"bold": "#151b31",
 			"italic": "#4b5068",
-			"code": "#d6343c",
+			"code": "#cf2f37",
 			"error": "#a3202a",
 			"success": "#0b7a50",
 			"warning": "#9a6400"

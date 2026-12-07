@@ -170,7 +170,7 @@ leaving them out is what makes the result minimal.
 | Decision | Choice | Pulse source |
 |---|---|---|
 | Paper | Warm cream | `body.desk` paper/card/rule/ink |
-| Accent | Coral red `#d6343c` / dark `#ff7a7a` | `--alert` / `--hl` emphasis red |
+| Accent | Coral red `#cf2f37` / dark `#ff7a7a` | `--alert` / `--hl` emphasis red |
 | Error | Deeper crimson `#a3202a` / dark `#ff9a9a`, kept distinct from the accent | derived |
 | Prose emphasis | Mostly ink: bold = ink, italic = muted ink, code = coral | `--ink`, `--ink-2` |
 | Success / warning | `#0b7a50` / `#9a6400`; dark `#5fd4a4` / `#f5d886` | `--drop`; amber derived from `--yellow` |
@@ -191,10 +191,12 @@ Final palettes:
 | border | `#e3ddcf` | `#2c3046` |
 | text | `#151b31` | `#f3efe4` |
 | textMuted | `#4b5068` | `#b9bccc` |
-| accent | `#d6343c` | `#ff7a7a` |
+| accent | `#cf2f37` | `#ff7a7a` |
 | bold | `#151b31` | `#f3efe4` |
 | italic | `#4b5068` | `#b9bccc` |
-| code | `#d6343c` | `#ff7a7a` |
+| code | `#cf2f37` | `#ff7a7a` |
 | error | `#a3202a` | `#ff9a9a` |
 | success | `#0b7a50` | `#5fd4a4` |
 | warning | `#9a6400` | `#f5d886` |
+
+Light-mode coral is `#cf2f37`, a touch darker than Pulse's `#d6343c`, so it clears WCAG AA (4.5:1) on both the cream page (4.81:1) and the white surface (5.1:1), and cream text on a coral fill also reaches 4.81:1.
