@@ -11,7 +11,7 @@ const {
   buildAnkiTsv,
 } = require('../src/anki-export.cjs');
 
-test('E1: Anki 2.1.54+ headers, 5-column TSV invariant, RFC-4180 quoting and strict tag/slug sanitization', () => {
+test('Anki 2.1.54+ headers, 5-column TSV invariant, RFC-4180 quoting and strict tag/slug sanitization', () => {
   assert.deepEqual(ANKI_HEADERS, [
     '#separator:tab',
     '#html:true',
@@ -69,15 +69,15 @@ test('E1: Anki 2.1.54+ headers, 5-column TSV invariant, RFC-4180 quoting and str
   }
 });
 
-test('E3: domain-neutral HTML escaping, tab expansion and CRLF to <br> conversion', () => {
+test('domain-neutral HTML escaping, tab expansion and CRLF to <br> conversion', () => {
   assert.equal(escapeHtml('a < 10 & b > 5 "ok"'), 'a &lt; 10 &amp; b &gt; 5 &quot;ok&quot;');
-  const raw = 'a < 10 & b > 5 "ok"\tval\r\nsor2';
+  const raw = 'a < 10 & b > 5 "ok"\tval\r\nline2';
   const formatted = formatAnkiField(raw);
-  assert.equal(formatted, 'a &lt; 10 &amp; b &gt; 5 &quot;ok&quot;    val<br>sor2');
+  assert.equal(formatted, 'a &lt; 10 &amp; b &gt; 5 &quot;ok&quot;    val<br>line2');
   assert.equal(/["\t\r\n]/.test(formatted), false);
 });
 
-test('E4: MathJax conversion, code blocks/inline code with info-string stripping, escaped dollar and currency safety', () => {
+test('MathJax conversion, code blocks/inline code with info-string stripping, escaped dollar and currency safety', () => {
   assert.equal(formatAnkiField('$x < y$'), '\\(x &lt; y\\)');
   assert.equal(formatAnkiField('$$\n\\frac{a}{b}\n$$'), '\\[ \\frac{a}{b} \\]');
   assert.equal(formatAnkiField('$$a < b &\nc > "d"$$'), '\\[a &lt; b &amp; c &gt; &quot;d&quot;\\]');
@@ -90,14 +90,20 @@ test('E4: MathJax conversion, code blocks/inline code with info-string stripping
   );
   assert.equal(formatAnkiField('\\$5'), '$5');
   assert.equal(formatAnkiField('Costs $5 and $10'), 'Costs $5 and $10');
+  assert.equal(formatAnkiField('$5 to $10'), '$5 to $10');
+  assert.equal(formatAnkiField('Costs $5 and $x$'), 'Costs $5 and \\(x\\)');
+  assert.equal(formatAnkiField('Save $10 on $a + b$'), 'Save $10 on \\(a + b\\)');
+  assert.equal(formatAnkiField('$5-$10 and $x$'), '$5-$10 and \\(x\\)');
+  assert.equal(formatAnkiField('$2x + 1$ and $1 + 2 = 3$'), '\\(2x + 1\\) and \\(1 + 2 = 3\\)');
   assert.equal(formatAnkiField('Math $a + b$ and Costs $5 and $10 and \\$20'), 'Math \\(a + b\\) and Costs $5 and $10 and $20');
 });
 
-test('E4: unclosed delimiters fall back literally with zero forward swallowing', () => {
+test('unclosed delimiters fall back literally with zero forward swallowing', () => {
   assert.equal(formatAnkiField('```unclosed\n$x$'), '```unclosed<br>\\(x\\)');
   assert.equal(formatAnkiField('`unclosed $x$'), '`unclosed \\(x\\)');
   assert.equal(formatAnkiField('$$unclosed\n$x$'), '$$unclosed<br>\\(x\\)');
   assert.equal(formatAnkiField('$unclosed\n$x$'), '$unclosed<br>\\(x\\)');
   assert.equal(formatAnkiField('$unclosed and $$x$$'), '$unclosed and \\[x\\]');
+  assert.equal(formatAnkiField('$unclosed and $$x$$ and $y$'), '$unclosed and \\[x\\] and \\(y\\)');
   assert.equal(formatAnkiField('$$\n\\frac{a}{b}\n\\$$'), '$$<br>\\frac{a}{b}<br>$$');
 });
