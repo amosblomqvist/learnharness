@@ -47,7 +47,7 @@ export default defineConfig([
 		linterOptions: { reportUnusedDisableDirectives: "error" },
 	},
 	{
-		files: ["**/*.{js,jsx,mjs,ts,tsx}"],
+		files: ["**/*.{js,jsx,mjs,cjs,ts,tsx}"],
 		ignores: ["scripts/**", "electron/**"],
 		languageOptions: {
 			parser: tsParser,
@@ -96,6 +96,34 @@ export default defineConfig([
 		},
 	},
 	{
+		// Type-position import() is not an ImportDeclaration, so no-restricted-paths
+		// misses it: the same barrels are enforced on TSImportType here.
+		files: ["components/**/*.{js,jsx,ts,tsx}"],
+		rules: {
+			"no-restricted-syntax": [
+				"error",
+				{
+					selector: "TSImportType[source.value=/^(@\\x2fsrc\\x2f(?!core$)|(\\.\\.?\\x2f)+src\\x2f)/]",
+					message:
+						"Browser shell imports ONLY the pure core barrel: `import(\"@/src/core\")` (architecture: docs/architecture.md).",
+				},
+			],
+		},
+	},
+	{
+		files: ["app/**/*.{js,jsx,ts,tsx}"],
+		rules: {
+			"no-restricted-syntax": [
+				"error",
+				{
+					selector: "TSImportType[source.value=/^(@\\x2fsrc\\x2f(?!core$|server$)|(\\.\\.?\\x2f)+src\\x2f)/]",
+					message:
+						"app/ imports ONLY the barrels `@/src/core` and `@/src/server`, also in import() types (architecture: docs/architecture.md).",
+				},
+			],
+		},
+	},
+	{
 		files: ["components/**/*.{js,jsx,ts,tsx}", "app/**/*.{js,jsx,ts,tsx}"],
 		plugins: { "react-hooks": reactHooks },
 		rules: {
@@ -128,6 +156,7 @@ export default defineConfig([
 		},
 		plugins: { lh: lhPlugin },
 		rules: {
+			"lh/electron-browser-window": "error",
 			"lh/electron-open-external": [
 				"error",
 				{

@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import tsParser from "@typescript-eslint/parser";
 import { ESLint, RuleTester } from "eslint";
 
+import electronBrowserWindow from "../eslint-rules/electron-browser-window.mjs";
 import electronOpenExternal from "../eslint-rules/electron-open-external.mjs";
 import pillClass from "../eslint-rules/pill-class.mjs";
 import themeTokens from "../eslint-rules/theme-tokens.mjs";
@@ -58,6 +59,11 @@ tester.run("lh/pill-class", pillClass, {
 		`<span className={cn("lh-pill", onRemove && "pr-[calc((var(--pill)-1rem)/2-var(--bw))]")} />`,
 		`<span className="lh-pill pe-[calc((var(--pill)-1rem)/2-var(--bw))]" />`,
 		`<span className="lh-pill pr-[calc((var(--pill)_-_1rem)_/_2_-_var(--bw))]" />`,
+		// Equal padding needs text: icon-only, empty and container pills stay valid (docs/pill-buttons.md).
+		`<div className="flex h-7 items-center gap-0.5 rounded-full border p-0.5"><button>All</button></div>`,
+		`<button className="rounded-full p-2"><Icon /></button>`,
+		`<span className="rounded-full p-2" />`,
+		`<button className="rounded-full p-0">Save</button>`,
 	],
 	invalid: [
 		{ code: `<button className="rounded-full px-3 py-1 text-xs" />`, errors: [{ messageId: "useLhPill" }] },
@@ -90,6 +96,11 @@ tester.run("lh/pill-class", pillClass, {
 		},
 		// A callback inside a className is checked on its own, once.
 		{ code: `<div className={items.map((i) => cn("rounded-full px-2", i))} />`, errors: [{ messageId: "useLhPill" }] },
+		// Equal padding on an element that holds text.
+		{ code: `<button className="rounded-full p-2">Save</button>`, errors: [{ messageId: "useLhPill" }] },
+		{ code: `<button className="rounded-full py-1 text-xs">Study</button>`, errors: [{ messageId: "useLhPill" }] },
+		{ code: `<span className="rounded-full pt-1 pb-1">Go {count}</span>`, errors: [{ messageId: "useLhPill" }] },
+		{ code: `<span className={cn("rounded-full", "p-2")}>Go</span>`, errors: [{ messageId: "useLhPill" }] },
 	],
 });
 
@@ -114,6 +125,13 @@ tester.run("lh/theme-tokens", themeTokens, {
 		`<path d="M0 0" data-tone="bg-red-500" />`,
 		// Interpolated shade.
 		"<div className={`bg-${tone}-500`} />",
+		// Style keywords that are not colors, and theme tokens.
+		`<div style={{ color: "transparent", background: "currentColor", borderColor: "inherit" }} />`,
+		`<div style={{ fontFamily: "Inter, sans-serif", border: "1px solid var(--border)" }} />`,
+		// SVG paint: none, currentColor, inherit, transparent and tokens.
+		`<path fill="none" stroke="currentColor" />`,
+		`<stop stopColor="var(--accent)" fill={active ? "currentColor" : "var(--muted)"} />`,
+		`<path stroke="inherit" fill="transparent" d="M0 0" />`,
 	],
 	invalid: [
 		{ code: `<div className="bg-zinc-800" />`, errors: [{ messageId: "paletteClass" }] },
@@ -135,6 +153,46 @@ tester.run("lh/theme-tokens", themeTokens, {
 		{ code: `<div style={{ background: on ? "hsl(0 0% 50%)" : "rgba(0,0,0,.5)" }} />`, errors: 2 },
 		{ code: "<div style={{ boxShadow: `0 0 0 1px #abc` }} />", errors: [{ messageId: "styleColor" }] },
 		{ code: `<div style={{ color: "oklch(0.7 0.1 200)" as string }} />`, errors: 1 },
+		// CSS named colors in style objects.
+		{ code: `<div style={{ color: "red" }} />`, errors: [{ messageId: "styleColor" }] },
+		{ code: `<div style={{ background: "White" }} />`, errors: [{ messageId: "styleColor" }] },
+		{ code: `<div style={{ border: "1px solid red" }} />`, errors: [{ messageId: "styleColor" }] },
+		// Literal colors in SVG paint attributes.
+		{ code: `<path fill="#abc" />`, errors: [{ messageId: "paintColor" }] },
+		{ code: `<path stroke="red" />`, errors: [{ messageId: "paintColor" }] },
+		{ code: `<stop stopColor="rgb(0 0 0)" />`, errors: [{ messageId: "paintColor" }] },
+		{ code: `<path fill={on ? "blue" : "none"} />`, errors: [{ messageId: "paintColor" }] },
+	],
+});
+
+const SECURE_PREFS = `webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false }`;
+
+tester.run("lh/electron-browser-window", electronBrowserWindow, {
+	valid: [
+		`new BrowserWindow({ ${SECURE_PREFS} });`,
+		`new BrowserWindow({ show: false, width: 800, ${SECURE_PREFS} });`,
+		`new BrowserWindow({ webPreferences: { preload: p, "contextIsolation": true, sandbox: true, "nodeIntegration": false, } });`,
+		`new electron.BrowserWindow({ ${SECURE_PREFS} });`,
+		// Not a window.
+		`new Other({ show: false });`,
+	],
+	invalid: [
+		{ code: `new BrowserWindow({ show: false });`, errors: [{ messageId: "insecureWindow" }] },
+		{ code: `new BrowserWindow();`, errors: [{ messageId: "insecureWindow" }] },
+		{ code: `new BrowserWindow(options);`, errors: [{ messageId: "insecureWindow" }] },
+		{
+			code: `new BrowserWindow({ webPreferences: { contextIsolation: true, sandbox: true } });`,
+			errors: [{ messageId: "insecureWindow" }],
+		},
+		{
+			code: `new BrowserWindow({ webPreferences: { contextIsolation: false, sandbox: true, nodeIntegration: false } });`,
+			errors: [{ messageId: "insecureWindow" }],
+		},
+		{
+			code: `new BrowserWindow({ webPreferences: { ...base } });`,
+			errors: [{ messageId: "insecureWindow" }],
+		},
+		{ code: `new electron.BrowserWindow({ show: false });`, errors: [{ messageId: "insecureWindow" }] },
 	],
 });
 
@@ -401,6 +459,41 @@ tester.run("lh/electron-open-external", electronOpenExternal, {
 			errors: [{ messageId: "disallowed" }],
 		},
 	],
+});
+
+describe("eslint.config.mjs import law", () => {
+	async function lintRule(code: string, filePath: string, ruleId: string) {
+		const eslint = new ESLint();
+		const [result] = await eslint.lintText(code, { filePath });
+		return (result?.messages ?? []).filter((m) => m.ruleId === ruleId);
+	}
+
+	it("forbids type-position import() outside the allowed barrels", async () => {
+		const cases: [string, string, number][] = [
+			[`export type A = import("@/src/core").Foo;`, "components/x.tsx", 0],
+			[`export type A = import("@/src/core/plugin-ui").Foo;`, "components/x.tsx", 1],
+			[`export type A = import("../src/core/plugin-submissions.ts").Foo;`, "components/x.tsx", 1],
+			[`export type A = import("./session-view-readers").Foo;`, "components/x.tsx", 0],
+			[`export type A = import("@earendil-works/pi-ai").Foo;`, "components/x.tsx", 0],
+			[`export type A = import("@/src/core").Foo;`, "app/x.tsx", 0],
+			[`export type A = import("@/src/server").Foo;`, "app/x.tsx", 0],
+			[`export type A = import("@/src/server/stores").Foo;`, "app/x.tsx", 1],
+			[`export type A = import("@/src/store/x").Foo;`, "app/x.tsx", 1],
+		];
+		for (const [code, filePath, expected] of cases) {
+			const messages = await lintRule(code, filePath, "no-restricted-syntax");
+			assert.equal(messages.length, expected, `${filePath}: ${code}`);
+		}
+	});
+
+	it("covers the .cjs files of the agent layer", async () => {
+		const messages = await lintRule(
+			`const stores = require("../server/stores");`,
+			"src/agent/antigravity-provider.cjs",
+			"import/no-restricted-paths",
+		);
+		assert.equal(messages.length, 1);
+	});
 });
 
 describe("eslint.config.mjs .jsx coverage", () => {

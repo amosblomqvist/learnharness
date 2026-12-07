@@ -14,12 +14,37 @@ import { classContextVisitor, collectClassStrings, splitClasses, splitVariant } 
  *   - Arbitrary values holding a literal color: `bg-[#fff]`,
  *     `shadow-[0_0_0_1px_rgba(0,0,0,.2)]`, `text-[color:oklch(…)]`.
  * Forbidden in JSX `style={{ … }}` object literals: string values holding a
- * literal color (#hex, rgb(a), hsl(a), oklch, oklab, lab, lch, hwb).
+ * literal color (#hex, rgb(a), hsl(a), oklch, oklab, lab, lch, hwb) or a CSS
+ * named color (`red`, `white`) as a word of the value.
+ * Forbidden in SVG paint attributes (`fill`, `stroke`, `stopColor`): the same
+ * literal and named colors, as a string or in an expression.
  *
  * Allowed: white, black, transparent, current, inherit, every theme token,
  * `var(--…)` (including inside rgb()/color-mix()), and Tailwind's
- * `bg-(--token)` shorthand.
+ * `bg-(--token)` shorthand. In style objects and SVG paint, `white` and
+ * `black` are named colors and are reported; `transparent`, `currentColor`,
+ * `inherit` and `none` are allowed.
  */
+
+const NAMED_COLORS = new Set(
+	(
+		"aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood " +
+		"cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod " +
+		"darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon " +
+		"darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray " +
+		"dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green " +
+		"greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon " +
+		"lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon " +
+		"lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen " +
+		"magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue " +
+		"mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy " +
+		"oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip " +
+		"peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown " +
+		"seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal " +
+		"thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
+	).split(" "),
+);
+const PAINT_ATTRIBUTES = new Set(["fill", "stroke", "stopColor"]);
 
 const COLOR_PREFIX =
 	"bg|text|border(?:-[xytrblse])?|ring(?:-offset)?|inset-ring|fill|stroke|from|via|to|outline|decoration|divide|placeholder|caret|accent|shadow|inset-shadow|drop-shadow|text-shadow";
@@ -39,6 +64,16 @@ export function findLiteralColor(value) {
 		if (!match[2].includes("var(")) return match[0];
 	}
 	return null;
+}
+
+/** A CSS named color as a word of the value (`red`, `1px solid red`), or null. */
+export function findNamedColor(value) {
+	return value.toLowerCase().split(/[\s,]+/).find((word) => NAMED_COLORS.has(word)) ?? null;
+}
+
+/** A literal color in a style or paint value (hex, color function or named color), or null. */
+function findColor(value) {
+	return findLiteralColor(value) ?? findNamedColor(value);
 }
 
 function findForbiddenUtility(token) {
@@ -86,6 +121,8 @@ export default {
 				"`{{utility}}` hardcodes a color outside the theme: use a theme token (bg-card, text-muted-foreground, border-border, text-destructive, …) or var(--…). See docs/themes.md.",
 			styleColor:
 				"Literal color `{{color}}` in a style object: use a theme token via var(--…). See docs/themes.md.",
+			paintColor:
+				"Literal color `{{color}}` in an SVG paint attribute: use a theme token via var(--…), currentColor or none. See docs/themes.md.",
 		},
 	},
 	create(context) {
@@ -100,11 +137,18 @@ export default {
 		const onAttribute = visitor.JSXAttribute;
 		visitor.JSXAttribute = (node) => {
 			onAttribute(node);
-			if (node.name.type !== "JSXIdentifier" || node.name.name !== "style") return;
-			if (node.value?.type !== "JSXExpressionContainer") return;
-			for (const piece of styleValues(node.value.expression)) {
-				const color = findLiteralColor(piece.value);
-				if (color) context.report({ node: piece.node, messageId: "styleColor", data: { color } });
+			if (node.name.type !== "JSXIdentifier" || !node.value) return;
+			const name = node.name.name;
+			if (name === "style" && node.value.type === "JSXExpressionContainer") {
+				for (const piece of styleValues(node.value.expression)) {
+					const color = findColor(piece.value);
+					if (color) context.report({ node: piece.node, messageId: "styleColor", data: { color } });
+				}
+			} else if (PAINT_ATTRIBUTES.has(name)) {
+				for (const piece of collectClassStrings(node.value)) {
+					const color = findColor(piece.value);
+					if (color) context.report({ node: piece.node, messageId: "paintColor", data: { color } });
+				}
 			}
 		};
 		return visitor;
