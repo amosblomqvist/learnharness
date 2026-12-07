@@ -37,6 +37,7 @@
 		"plugins:build-core": "node scripts/build-core-plugins.mjs",
 		"generate:plugin-api": "node scripts/build-plugin-types.mjs && node scripts/build-plugin-api-reference.mjs dist/plugin-sdk docs/plugin-api",
 		"check:generated": "node scripts/check-generated.mjs",
+		"check:ratchet": "node scripts/check-ratchet.mjs",
 		"check:plugins": "node scripts/check-plugins.mjs",
 		"desktop:dev": "concurrently -k \"npm run dev\" \"LH_DEV_URL=http://localhost:3000 electron .\"",
 		"dev:fresh": "bash scripts/dev-fresh.sh",
