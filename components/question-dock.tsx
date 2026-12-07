@@ -618,7 +618,7 @@ function QuestionDockForm({
 	const optionCount = qd.mode === "text" ? 0 : qd.options.length;
 	const rowCount = qd.mode === "text" ? 0 : optionCount + 1;
 
-	const kbdAct = (idx: number) => {
+	const kbdAct = (idx: number, focusOther = true) => {
 		if (idx < optionCount) toggle(idx);
 		else if (kind === "quiz")
 			setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
@@ -633,7 +633,7 @@ function QuestionDockForm({
 			// the field.
 			if (sel.otherSelected) setSel((prev) => ({ ...prev, otherSelected: false, dontKnow: false }));
 			else {
-				otherInputRef.current?.focus();
+				if (focusOther) otherInputRef.current?.focus();
 				selectOther();
 			}
 		}
@@ -685,8 +685,17 @@ function QuestionDockForm({
 			}
 			// Keys from a typing surface keep their meaning (arrows move
 			// the caret, space types).
-			if (typing || modded) return;
-			if (e.key === "ArrowDown") {
+			if (typing || modded || e.isComposing) return;
+			if (/^[1-9]$/.test(e.key)) {
+				// Number keys pick the row at that on-screen position; Enter still submits.
+				// Range inputs and selects are controls too: digits belong to them.
+				if (t?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+				const idx = Number(e.key) - 1;
+				if (idx >= rowCount) return;
+				e.preventDefault();
+				setKbdIdx(idx);
+				kbdAct(idx, false);
+			} else if (e.key === "ArrowDown") {
 				e.preventDefault();
 				const next = Math.min((kbdIdx ?? -1) + 1, rowCount - 1);
 				setKbdIdx(next);
@@ -948,6 +957,8 @@ function QuestionDockForm({
 									</span>
 								)}
 							</span>
+							{/* Number-key hint (fork): flex order puts it at the row's end, while the label stays the last child. */}
+							{i < 9 && <kbd aria-hidden="true" className="order-last ml-auto text-xs text-muted-foreground/60">{i + 1}</kbd>}
 							<span>
 								<ToolContentResponse>{opt.label}</ToolContentResponse>
 								{kind !== "quiz" && opt.description && (
@@ -994,6 +1005,7 @@ function QuestionDockForm({
 							{sel.dontKnow && <span className="size-1.5 rounded-full bg-current" />}
 						</span>
 						<span>I don't know</span>
+						{optionCount < 9 && <kbd aria-hidden="true" className="ml-auto text-xs text-muted-foreground/60">{optionCount + 1}</kbd>}
 					</button>
 				)}
 
@@ -1025,6 +1037,7 @@ function QuestionDockForm({
 								</span>
 							)}
 						</span>
+						{optionCount < 9 && <kbd aria-hidden="true" className="order-last ml-auto text-xs text-muted-foreground/60">{optionCount + 1}</kbd>}
 						<PathInput
 							ref={otherInputRef}
 							singleLine
