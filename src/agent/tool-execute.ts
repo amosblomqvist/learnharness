@@ -1,7 +1,6 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Static, TSchema } from "typebox";
 import { CONCLUDE_ACK_TEXT } from "../core/contracts/chat.ts";
-import type { AnyAgentTool } from "../core/plugin-agents.ts";
 
 /**
  * tool-execute — the execution machinery every server-side lh tool shares,
@@ -31,6 +30,9 @@ import type { AnyAgentTool } from "../core/plugin-agents.ts";
  * schema can carry (quizInputProblems, the live-tree nodeId check) run at
  * the top of the tool's own execute and throw ToolInputError.
  */
+
+/** Any tool in a heterogeneous list: TypeBox Static<any> collapses, so only AgentTool<any> accepts every schema. */
+export type AnyAgentTool = AgentTool<any>;
 
 /**
  * System-level per-call timeout (2026-09-19, the abort-cascade fix): pi

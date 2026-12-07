@@ -2370,11 +2370,11 @@ A fresh native Pi loadout per conversation turn; no private app imports.
 ```ts
 export interface PluginTools {
     agents: PluginAgentKind[];
-    create(context: PluginToolContext): AnyAgentTool[];
+    create(context: PluginToolContext): AgentTool<any>[];
 }
 ```
 
-**Related types:** [AnyAgentTool](plugin-agents.md#anyagenttool), [PluginAgentKind](plugins.md#pluginagentkind), [PluginToolContext](plugins.md#plugintoolcontext).
+**Related types:** [PluginAgentKind](plugins.md#pluginagentkind), [PluginToolContext](plugins.md#plugintoolcontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2394,14 +2394,14 @@ Factory/admission errors omit this plugin's contribution for that turn rather
 than replacing host tools. Honor each tool execution's cancellation signal.
 
 ```ts
-create(context: PluginToolContext): AnyAgentTool[];
+create(context: PluginToolContext): AgentTool<any>[];
 ```
 
 | Parameter | Type |
 | --- | --- |
 | `context` | `PluginToolContext` |
 
-**Returns:** `AnyAgentTool[]`.
+**Returns:** `AgentTool<any>[]`.
 
 ## PluginView
 

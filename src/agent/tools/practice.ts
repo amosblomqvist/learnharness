@@ -28,7 +28,7 @@ import { activeProblemOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { concludeResult, invalidInputResult, problemResult } from "../tool-execute.ts";
 import { healEncodedArguments, healToolRecord } from "./heal.ts";
-import type { AnyAgentTool } from "../../core/plugin-agents.ts";
+import type { AnyAgentTool } from "../tool-execute.ts";
 
 
 /** The record-reading context the gates need (the plan-tools idiom). */

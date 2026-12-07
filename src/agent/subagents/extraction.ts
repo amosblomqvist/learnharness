@@ -38,7 +38,7 @@ import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
 import { runTopicAssign } from "./topic-assign.ts";
-import type { AnyAgentTool } from "../../core/plugin-agents.ts";
+import type { AnyAgentTool } from "../tool-execute.ts";
 
 /**
  * The extraction pipeline (vision §1 construction, 2026-09-02 redesign;

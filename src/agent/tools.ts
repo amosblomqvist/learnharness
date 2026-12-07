@@ -26,7 +26,7 @@ import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
 import { healToolRecord } from "./tools/heal.ts";
 import type { GraphStore } from "../core/ports.ts";
-import type { AnyAgentTool } from "../core/plugin-agents.ts";
+import type { AnyAgentTool } from "./tool-execute.ts";
 
 export { jobTools };
 export type { ProbeDoneContext } from "./tools/probe.ts";

@@ -9,7 +9,7 @@ export type { WebSearchResult };
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
-import type { AnyAgentTool } from "../../core/plugin-agents.ts";
+import type { AnyAgentTool } from "../tool-execute.ts";
 
 /**
  * Server-side web tools for the researcher sub-agent — a minimal port of the

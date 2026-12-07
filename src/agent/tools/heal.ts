@@ -24,7 +24,7 @@
 
 
 import { healEncodedArguments } from "../../core/argument-heal.ts";
-import type { AnyAgentTool } from "../../core/plugin-agents.ts";
+import type { AnyAgentTool } from "../tool-execute.ts";
 
 export { healEncodedArguments };
 

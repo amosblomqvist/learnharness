@@ -7,7 +7,7 @@ import { resolveTargetId } from "../core/chains.ts";
 import { admitPracticeProblem, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
 import { healEncodedArguments } from "./tools/heal.ts";
 import { invalidInputResult, problemResult } from "./tool-execute.ts";
-import type { AnyAgentTool } from "../core/plugin-agents.ts";
+import type { AnyAgentTool } from "./tool-execute.ts";
 
 export interface NativePluginProblemContribution {
   pluginId: string;

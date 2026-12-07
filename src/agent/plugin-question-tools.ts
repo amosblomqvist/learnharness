@@ -7,7 +7,7 @@ import {
 } from "../core/plugin-questions.ts";
 import { newMessageId } from "../core/native-messages.ts";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
-import type { AnyAgentTool } from "../core/plugin-agents.ts";
+import type { AnyAgentTool } from "./tool-execute.ts";
 
 /** Heterogeneous host registry: schemas are validated dynamically before these callbacks run.
  * TypeBox's Static<any> is unknown, so erase the callback payload explicitly, not the public SDK generic. */

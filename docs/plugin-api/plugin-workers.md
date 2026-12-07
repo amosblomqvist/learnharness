@@ -490,12 +490,12 @@ export interface PluginWorkerDefinition {
     id: string;
     instructions: string;
     resultSchema: TSchema;
-    tools?: (context: PluginWorkerContext) => AnyAgentTool[];
+    tools?: (context: PluginWorkerContext) => AgentTool<any>[];
     validateResult?: (result: unknown, context: PluginWorkerContext) => void | Promise<void>;
 }
 ```
 
-**Related types:** [AnyAgentTool](plugin-agents.md#anyagenttool), [PluginWorkerContext](plugin-workers.md#pluginworkercontext).
+**Related types:** [PluginWorkerContext](plugin-workers.md#pluginworkercontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -530,14 +530,14 @@ resultSchema: TSchema;
 Create native tools for this accepted task; result submission is host-owned.
 
 ```ts
-tools?: (context: PluginWorkerContext) => AnyAgentTool[];
+tools?: (context: PluginWorkerContext) => AgentTool<any>[];
 ```
 
 | Parameter | Type |
 | --- | --- |
 | `context` | `PluginWorkerContext` |
 
-**Returns:** `AnyAgentTool[]`.
+**Returns:** `AgentTool<any>[]`.
 
 ### PluginWorkerDefinition validateResult
 

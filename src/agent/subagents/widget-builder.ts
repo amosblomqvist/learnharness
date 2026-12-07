@@ -7,7 +7,7 @@ import { runSubagent } from "./pi-run.ts";
 import { MAX_WIDGET_HTML_BYTES, utf8Bytes, type WidgetSpec } from "../../core/widgets.ts";
 import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
 import { healToolRecord } from "../tools/heal.ts";
-import type { AnyAgentTool } from "../../core/plugin-agents.ts";
+import type { AnyAgentTool } from "../tool-execute.ts";
 
 /**
  * The widget-builder sub-agent (vision §2.5 "sub-agents verify; they never

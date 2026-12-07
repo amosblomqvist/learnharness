@@ -386,12 +386,6 @@ export function useDictation({ append, destination = "primary", disabled = false
 	return provider === undefined || effectiveDisabled ? { ...selected, toggle: () => {} } : selected;
 }
 
-/**
- * Shared capture engine with one synchronous window-wide recording owner.
- * Each primary run captures its main/question or explicit side destination.
- * Explicit plugin controllers never claim the primary target or finisher;
- * their asynchronous transcript delivery is part of finishing.
- */
 type DeepgramResults = { type?: unknown; is_final?: boolean; channel?: { alternatives?: { transcript?: string }[] } };
 
 /** A Deepgram `Results` frame; non-JSON or any other message type yields null. */
@@ -405,6 +399,12 @@ function parseResultsFrame(data: unknown): DeepgramResults | null {
 	return typeof msg === "object" && msg !== null && "type" in msg && msg.type === "Results" ? msg : null;
 }
 
+/**
+ * Shared capture engine with one synchronous window-wide recording owner.
+ * Each primary run captures its main/question or explicit side destination.
+ * Explicit plugin controllers never claim the primary target or finisher;
+ * their asynchronous transcript delivery is part of finishing.
+ */
 export function useDeepgramDictation({ append, destination = "primary", disabled = false, enabled = true }: {
 	append: (text: string) => void;
 	/** Explicit destinations never register or consult the core primary target. */

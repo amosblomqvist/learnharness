@@ -30,7 +30,7 @@ import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
-import type { AnyAgentTool } from "../core/plugin-agents.ts";
+import type { AnyAgentTool } from "./tool-execute.ts";
 
 /**
  * The two teaching-side agents: the PROBER and
