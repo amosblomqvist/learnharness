@@ -623,6 +623,30 @@ describe("teacher chat flow (scripted model)", () => {
 		assert.equal(settled.length, 1, "a settled empty message renders nothing");
 	});
 
+	it("streamed empty reasoning blocks share one waiting row until visible content arrives", () => {
+		const id = "a_streamed_reasoning";
+		const live = {
+			executions: new Map(),
+			inFlight: true,
+			streamingIds: new Set([id]),
+		};
+		const emptyBlocks = [fauxThinking(""), fauxThinking(" "), fauxThinking("")];
+		const visibleParts = (content: Parameters<typeof fauxAssistantMessage>[0]) => {
+			const message = { ...fauxAssistantMessage(content), id };
+			return projectView([message], live)[0]!.parts
+				.filter((part) => part.type !== "step-start")
+				.map(({ type, text }) => ({ type, text }));
+		};
+
+		assert.deepEqual(visibleParts(emptyBlocks), [{ type: "reasoning", text: "" }]);
+		assert.deepEqual(visibleParts([...emptyBlocks, fauxThinking("Checked the example."), fauxThinking("")]), [
+			{ type: "reasoning", text: "Checked the example." },
+		]);
+		assert.deepEqual(visibleParts([...emptyBlocks, fauxText("Here is the answer.")]), [
+			{ type: "text", text: "Here is the answer." },
+		]);
+	});
+
 	it("a cancelled view NEVER aborts the turn — it runs to completion (owner ruling 2026-09-25)", async () => {
 		let release!: () => void;
 		const gate = new Promise<void>((r) => (release = r));
