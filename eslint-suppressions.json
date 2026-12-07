@@ -1,25 +1,10 @@
 {
-  "components/chain-table.tsx": {
-    "lh/pill-class": {
-      "count": 1
-    }
-  },
-  "components/chat-organization-interactions.tsx": {
-    "lh/theme-tokens": {
-      "count": 1
-    }
-  },
   "components/chat.tsx": {
     "react-hooks/exhaustive-deps": {
       "count": 5
     }
   },
   "components/lh-mark.tsx": {
-    "lh/theme-tokens": {
-      "count": 1
-    }
-  },
-  "components/plan-block.tsx": {
     "lh/theme-tokens": {
       "count": 1
     }
@@ -54,52 +39,8 @@
       "count": 1
     }
   },
-  "components/study-hub-store.tsx": {
-    "lh/theme-tokens": {
-      "count": 4
-    }
-  },
   "examples/plugins/study-mode-template/dist/main.js": {
     "lh/pill-class": {
-      "count": 1
-    }
-  },
-  "scripts/smoke-demo-runtime.mjs": {
-    "no-undef": {
-      "count": 2
-    },
-    "no-unsafe-finally": {
-      "count": 1
-    }
-  },
-  "scripts/smoke-file-paths.mjs": {
-    "no-empty": {
-      "count": 1
-    },
-    "no-undef": {
-      "count": 53
-    }
-  },
-  "scripts/smoke-learner-images.mjs": {
-    "no-undef": {
-      "count": 23
-    },
-    "no-unsafe-finally": {
-      "count": 1
-    }
-  },
-  "scripts/smoke-opening-prompt.mjs": {
-    "no-undef": {
-      "count": 32
-    }
-  },
-  "scripts/smoke-plugin-browser.mjs": {
-    "no-undef": {
-      "count": 137
-    }
-  },
-  "scripts/smoke-plugin-runtime.mjs": {
-    "no-unused-vars": {
       "count": 1
     }
   }
