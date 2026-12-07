@@ -13,7 +13,8 @@
  * runs on renderer input.
  * Known limits: shell passed as a function argument (`((s) => s.openExternal(u))(shell)`),
  * runtime-computed keys (`shell[k]`, `"open" + "External"`), object literals
- * mutated after creation, and IPC handlers passed by name instead of inline
+ * mutated after creation, IPC handlers passed by name instead of inline, and
+ * IPC registrations on `webContents.ipc` or on an alias not named `ipcMain`/`*Ipc`
  * are not tracked.
  */
 
