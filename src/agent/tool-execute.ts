@@ -1,6 +1,7 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { Static, TSchema } from "typebox";
 import { CONCLUDE_ACK_TEXT } from "../core/contracts/chat.ts";
+import type { AnyAgentTool } from "../core/plugin-agents.ts";
 
 /**
  * tool-execute — the execution machinery every server-side lh tool shares,
@@ -202,10 +203,10 @@ export function serverExecute<P extends TSchema>(
 	toolName: string,
 	schema: P,
 	run: (input: Static<P>, ctx: ToolExecuteContext) => unknown,
-): AgentTool<any>["execute"] {
+): AnyAgentTool["execute"] {
 	// The returned execute is deliberately typed loose (params: unknown) so
 	// it satisfies every AgentTool slot — heterogeneous registries type
-	// AgentTool<any>, whose Static is unknown, and strictFunctionTypes
+	// AnyAgentTool, whose Static is unknown, and strictFunctionTypes
 	// rejects a params-narrower function against it. The loop has already
 	// validated arguments against `schema` (runtime) and `run` keeps the
 	// precise Static<P> input; `schema` exists in the signature precisely so

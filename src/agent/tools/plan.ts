@@ -1,10 +1,11 @@
 import { Type } from "typebox";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+
 import { serverExecute } from "../tool-execute.ts";
 import type { PlanToolResult, PlanTree } from "../../core/contracts.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { createTree, PlanTreeError } from "../../core/plan-tree.ts";
 import { parseMermaidPlan } from "./mermaid-plan.ts";
+import type { AnyAgentTool } from "../../core/plugin-agents.ts";
 
 /** The binding-id reminder riding plan_init's slim content (owner,
  *  2026-10-09): plan_init is the exact moment the node ids become
@@ -59,7 +60,7 @@ const planInitInput = Type.Object({
 	}),
 });
 
-export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> {
+export function planTools(ctx: PlanToolContext): Record<string, AnyAgentTool> {
 	return {
 		plan_init: {
 			name: "plan_init",

@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+
 import { serverExecute } from "../tool-execute.ts";
 import { safeFetch } from "./safe-fetch.ts";
 // The search-hit shape lives in the core port since the search wave
@@ -9,6 +9,7 @@ export type { WebSearchResult };
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
+import type { AnyAgentTool } from "../../core/plugin-agents.ts";
 
 /**
  * Server-side web tools for the researcher sub-agent — a minimal port of the
@@ -147,7 +148,7 @@ const webFetchInput = Type.Object({
 	url: Type.String({ description: "The URL to fetch" }),
 });
 
-export function createWebTools(search: () => SearchProvider | null): Record<string, AgentTool<any>> {
+export function createWebTools(search: () => SearchProvider | null): Record<string, AnyAgentTool> {
 	return {
 		web_search: {
 			name: "web_search",

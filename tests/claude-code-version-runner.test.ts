@@ -32,12 +32,14 @@ process.stdout.write("2.1.310 (Claude Code)\\n");
 	return { dir, binary };
 }
 
-test("production version runner directly executes a spaced/metacharacter filename with only --version", { skip: unsupportedShebang }, async (t) => {
+test("production version runner directly executes a spaced/metacharacter filename with only --version", async (t) => {
+	if (unsupportedShebang) return; // needs a POSIX shebang
 	const { binary } = fixture(t, "normal", "claude ; fixture");
 	assert.equal(await readClaudeVersion(binary), "2.1.310 (Claude Code)\n");
 });
 
-test("production version probe excludes desktop authority but retains native CLI auth", { skip: unsupportedShebang }, async (t) => {
+test("production version probe excludes desktop authority but retains native CLI auth", async (t) => {
+	if (unsupportedShebang) return; // needs a POSIX shebang
 	const names = ["LH_DESKTOP_API_SECRET", "LH_DESKTOP_SERVER", "ANTHROPIC_AUTH_TOKEN"] as const;
 	const saved = names.map((name) => [name, process.env[name]] as const);
 	t.after(() => {
@@ -54,12 +56,14 @@ test("production version probe excludes desktop authority but retains native CLI
 	assert.equal(process.env.LH_DESKTOP_SERVER, "1", "the probe cannot change the parent mode");
 });
 
-test("production version runner bounds stdout", { skip: unsupportedShebang }, async (t) => {
+test("production version runner bounds stdout", async (t) => {
+	if (unsupportedShebang) return; // needs a POSIX shebang
 	const { binary } = fixture(t, "oversize");
 	await assert.rejects(readClaudeVersion(binary), (error: NodeJS.ErrnoException) => error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER");
 });
 
-test("relative PATH is resolved at server cwd and stays the same for probe and model launch", { skip: unsupportedShebang }, async (t) => {
+test("relative PATH is resolved at server cwd and stays the same for probe and model launch", async (t) => {
+	if (unsupportedShebang) return; // needs a POSIX shebang
 	const { dir, binary } = fixture(t, "normal");
 	const found = resolveClaudeBinary({ env: { PATH: "./bin" }, homeDir: dir, platform: process.platform, cwd: dir,
 		isExecutable: (path) => { try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; } },

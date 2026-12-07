@@ -17,7 +17,7 @@ export type { PdfResult, ResearchResult } from "./contracts/jobs.ts";
 export type { SearchHit, SearchStatus } from "./search.ts";
 export type { ModelSlotName } from "./settings.ts";
 import type { ServerEvent } from "./events.ts";
-import type { PluginAgentService, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
+import type { AnyAgentTool, PluginAgentService, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
 import type { PluginBackgroundMeta, PluginBackgroundTool, PluginWorkerService } from "./plugin-workers.ts";
 export type * from "./plugin-workers.ts";
 import type { PluginQuestionRenderer, PluginQuestionTypeDefinition } from "./plugin-questions.ts";
@@ -154,7 +154,7 @@ export interface PluginTools {
 	/** Create fresh native tools for the matching turn's frozen chat/agent context.
 	 * Factory/admission errors omit this plugin's contribution for that turn rather
 	 * than replacing host tools. Honor each tool execution's cancellation signal. */
-	create(context: PluginToolContext): AgentTool<any>[];
+	create(context: PluginToolContext): AnyAgentTool[];
 }
 /** Backend activation scope, once per enabled plugin per server, not per window.
  * Trusted Node code must cooperate with cancellation; no forced process isolation. */

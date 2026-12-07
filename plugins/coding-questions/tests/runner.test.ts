@@ -255,7 +255,8 @@ test("already aborted signals reject AbortError without any filesystem effects",
   await assert.rejects(access(f.dataDirectory));
 });
 
-test("unexpected signal termination is an error observation", { skip: process.platform === "win32" }, async (t) => {
+test("unexpected signal termination is an error observation", async (t) => {
+  if (process.platform === "win32") return; // POSIX signals
   const f = await fixture(t);
   const result = await runTests({ ...f, tests: nodeTests("process.kill(process.pid, 'SIGTERM')") });
   assert.equal(result.status, "error");
@@ -263,7 +264,8 @@ test("unexpected signal termination is an error observation", { skip: process.pl
   assert.match(result.message!, /SIGTERM/);
 });
 
-test("kills inherited-pipe descendants when their driver exits", { skip: process.platform === "win32", timeout: 5000 }, async (t) => {
+test("kills inherited-pipe descendants when their driver exits", { timeout: 5000 }, async (t) => {
+  if (process.platform === "win32") return; // POSIX pipes and process groups
   const f = await fixture(t);
   const result = await runTests({ ...f, tests: nodeTests(descendantSource, ["", "exit"]) });
   assert.equal(result.status, "passed");
@@ -286,7 +288,8 @@ test("abort rejects only after driver/descendant and workspace cleanup; sibling 
   await assertEmptyWorkspace(f.dataDirectory, f.questionId);
 });
 
-test("abort settles and cleans its workspace even after an exited driver leaves an escaped pipe holder", { skip: process.platform === "win32", timeout: 8000 }, async (t) => {
+test("abort settles and cleans its workspace even after an exited driver leaves an escaped pipe holder", { timeout: 8000 }, async (t) => {
+  if (process.platform === "win32") return; // POSIX pipes and process groups
   const f = await fixture(t);
   const marker = path.join(f.root, "escaped-pids.json");
   const controller = new AbortController();
@@ -318,7 +321,8 @@ test("fixed 30 second timeout settles with ordinary and escaped inherited-pipe d
       assert.equal(await readFile(marker, "utf8"), result.stdout);
       await assertEmptyWorkspace(f.dataDirectory, f.questionId);
     }),
-    t.test("settles independently of EOF from an escaped descendant", { skip: process.platform === "win32" }, async (t) => {
+    t.test("settles independently of EOF from an escaped descendant", async (t) => {
+      if (process.platform === "win32") return; // POSIX pipes and process groups
       const f = await fixture(t);
       const marker = path.join(f.root, "escaped-pids.json");
       const started = Date.now();

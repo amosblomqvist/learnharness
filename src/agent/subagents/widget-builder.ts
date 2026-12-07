@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+
 import type { Usage } from "@earendil-works/pi-ai";
 import { serverExecute } from "../tool-execute.ts";
 import type { PiEngine } from "../models.ts";
@@ -7,6 +7,7 @@ import { runSubagent } from "./pi-run.ts";
 import { MAX_WIDGET_HTML_BYTES, utf8Bytes, type WidgetSpec } from "../../core/widgets.ts";
 import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
 import { healToolRecord } from "../tools/heal.ts";
+import type { AnyAgentTool } from "../../core/plugin-agents.ts";
 
 /**
  * The widget-builder sub-agent (vision §2.5 "sub-agents verify; they never
@@ -151,7 +152,7 @@ function createWidgetBuilderTools(
 	state: BuilderState,
 	headless: HeadlessApi,
 	onActivity?: (line: string) => void,
-): Record<string, AgentTool<any>> {
+): Record<string, AnyAgentTool> {
 	return healToolRecord({
 		write_widget: {
 			name: "write_widget",

@@ -102,7 +102,8 @@ for (const phase of ["sync", "rename"] as const) {
 
 // Same rule as subscription-store.cjs. Symlink creation and POSIX modes are
 // not portable to Windows test hosts, where the mode check is skipped anyway.
-test("reads refuse symlinks and credentials readable by group/other", { skip: process.platform === "win32" }, async () => {
+test("reads refuse symlinks and credentials readable by group/other", async () => {
+	if (process.platform === "win32") return; // symlinks and POSIX modes
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-chatgpt-mode-"));
 	const file = path.join(dir, "chatgpt-credentials.json");
 	try {

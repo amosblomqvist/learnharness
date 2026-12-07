@@ -3,7 +3,7 @@ import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Static, TSchema } from "typebox";
 import type { JobUsage } from "./contracts/jobs.ts";
-import type { PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
+import type { AnyAgentTool, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
 import type { PluginInferenceOptions, PluginToolContext } from "./plugins.ts";
 
 export interface PluginWorkerContext {
@@ -20,7 +20,7 @@ export interface PluginWorkerDefinition {
 	/** The host exposes submit_result({ result: <this schema> }). */
 	resultSchema: TSchema;
 	/** Create native tools for this accepted task; result submission is host-owned. */
-	tools?: (context: PluginWorkerContext) => AgentTool<any>[];
+	tools?: (context: PluginWorkerContext) => AnyAgentTool[];
 	/** Throw useful correction feedback. This validator must not have side effects. */
 	validateResult?: (result: unknown, context: PluginWorkerContext) => void | Promise<void>;
 }

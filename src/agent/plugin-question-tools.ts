@@ -1,4 +1,4 @@
-import type { Agent, AgentEvent, AgentMessage, AgentTool, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
+import type { Agent, AgentEvent, AgentMessage, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import {
 	createPluginQuestionParameters, validatePluginQuestionInput, freezePluginQuestionValue,
 	type PluginQuestionTypeDefinition, type PluginQuestionVariant, type PluginQuestionAttempt,
@@ -7,6 +7,7 @@ import {
 } from "../core/plugin-questions.ts";
 import { newMessageId } from "../core/native-messages.ts";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
+import type { AnyAgentTool } from "../core/plugin-agents.ts";
 
 /** Heterogeneous host registry: schemas are validated dynamically before these callbacks run.
  * TypeBox's Static<any> is unknown, so erase the callback payload explicitly, not the public SDK generic. */
@@ -40,7 +41,7 @@ export class PluginQuestionLedger {
 	private readonly acknowledgments = new WeakSet<object>();
 	private readonly validatedCalls = new WeakMap<object, { epoch: Epoch; index: number; toolCallId: string; toolName: string }>();
 	private current?: Epoch;
-	readonly tools: AgentTool<any>[];
+	readonly tools: AnyAgentTool[];
 
 	constructor(contributions: readonly NativePluginQuestionContribution[], private readonly chatId: string,
 		private readonly nodeExists?: (nodeId: string) => boolean) {

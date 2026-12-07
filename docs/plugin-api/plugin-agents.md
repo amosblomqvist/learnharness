@@ -4,6 +4,7 @@
 
 [API index](README.md) · [Managed agents](../plugin-authoring.md#managed-conversational-agents)
 
+- [AnyAgentTool](#anyagenttool)
 - [PluginAgentDefinition](#pluginagentdefinition)
 - [PluginAgentInputOptions](#pluginagentinputoptions)
 - [PluginAgentRecord](#pluginagentrecord)
@@ -13,6 +14,16 @@
 - [PluginCallPurpose](#plugincallpurpose)
 - [PluginModelSpec](#pluginmodelspec)
 - [PluginPendingInput](#pluginpendinginput)
+
+## AnyAgentTool
+
+Public SDK type, exported as `AnyAgentTool`. Import with `import type`; the SDK has no runtime exports.
+
+Any tool in a heterogeneous list: TypeBox Static<any> collapses, so only AgentTool<any> accepts every schema.
+
+```ts
+export type AnyAgentTool = AgentTool<any>;
+```
 
 ## PluginAgentDefinition
 
@@ -430,7 +441,7 @@ export type PluginAgentTool = {
     name: string;
     description: string;
     parameters: TSchema;
-    prepareArguments?: AgentTool<any>["prepareArguments"];
+    prepareArguments?: AnyAgentTool["prepareArguments"];
     resultSchema?: TSchema;
     formatResult?: (value: unknown) => AgentToolResult<unknown>;
 } & ({
@@ -439,10 +450,12 @@ export type PluginAgentTool = {
     endRun?: never;
 } | {
     kind?: "server";
-    execute: AgentTool<any>["execute"];
+    execute: AnyAgentTool["execute"];
     endRun?: boolean;
 });
 ```
+
+**Related types:** [AnyAgentTool](plugin-agents.md#anyagenttool).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -477,7 +490,7 @@ parameters: TSchema;
 ### PluginAgentTool prepareArguments
 
 ```ts
-prepareArguments?: AgentTool<any>["prepareArguments"];
+prepareArguments?: AnyAgentTool["prepareArguments"];
 ```
 
 ### PluginAgentTool resultSchema
@@ -517,7 +530,7 @@ execute?: never;
 ```
 
 ```ts
-execute: AgentTool<any>["execute"];
+execute: AnyAgentTool["execute"];
 ```
 
 ### PluginAgentTool endRun

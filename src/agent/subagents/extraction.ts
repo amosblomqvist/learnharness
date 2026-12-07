@@ -1,6 +1,6 @@
 import * as crypto from "node:crypto";
 import type { Usage } from "@earendil-works/pi-ai";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+
 import { Type, type Static, type TSchema } from "typebox";
 import { toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
@@ -38,6 +38,7 @@ import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
 import { runTopicAssign } from "./topic-assign.ts";
+import type { AnyAgentTool } from "../../core/plugin-agents.ts";
 
 /**
  * The extraction pipeline (vision §1 construction, 2026-09-02 redesign;
@@ -598,7 +599,7 @@ function runAuditor(
 	prompt: string,
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
-	tools: Record<string, AgentTool<any>>,
+	tools: Record<string, AnyAgentTool>,
 ): Promise<AuditVerdicts> {
 	return runSubmitAgent({
 		role: "auditor",

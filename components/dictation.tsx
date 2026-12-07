@@ -392,6 +392,19 @@ export function useDictation({ append, destination = "primary", disabled = false
  * Explicit plugin controllers never claim the primary target or finisher;
  * their asynchronous transcript delivery is part of finishing.
  */
+type DeepgramResults = { type?: unknown; is_final?: boolean; channel?: { alternatives?: { transcript?: string }[] } };
+
+/** A Deepgram `Results` frame; non-JSON or any other message type yields null. */
+function parseResultsFrame(data: unknown): DeepgramResults | null {
+	let msg: unknown;
+	try {
+		msg = JSON.parse(data as string);
+	} catch {
+		return null;
+	}
+	return typeof msg === "object" && msg !== null && "type" in msg && msg.type === "Results" ? msg : null;
+}
+
 export function useDeepgramDictation({ append, destination = "primary", disabled = false, enabled = true }: {
 	append: (text: string) => void;
 	/** Explicit destinations never register or consult the core primary target. */
@@ -541,19 +554,13 @@ export function useDeepgramDictation({ append, destination = "primary", disabled
 			});
 			ws.addEventListener("message", (ev) => {
 				if (gen !== genRef.current) return;
-				let msg: any;
-				try {
-					msg = JSON.parse(ev.data as string);
-				} catch {
-					return;
-				}
-				if (msg.type === "Results") {
-					const text: string | undefined = msg.channel?.alternatives?.[0]?.transcript;
-					// Only finals stream (interim_results=false). DEFERRED (owner
-					// round 2): they buffer here and reach the input once, at
-					// teardown — the meter is the only live feedback.
-					if (msg.is_final && text) bufferRef.current.push(text);
-				}
+				const frame = parseResultsFrame(ev.data);
+				if (!frame) return;
+				const text: string | undefined = frame.channel?.alternatives?.[0]?.transcript;
+				// Only finals stream (interim_results=false). DEFERRED (owner
+				// round 2): they buffer here and reach the input once, at
+				// teardown — the meter is the only live feedback.
+				if (frame.is_final && text) bufferRef.current.push(text);
 			});
 			ws.addEventListener("close", (ev) => {
 				if (gen !== genRef.current) return;

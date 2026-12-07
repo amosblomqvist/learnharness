@@ -173,7 +173,8 @@ function installFetch(routes: {
 	return calls;
 }
 
-describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW ? true : undefined }, () => {
+describe("postInputEvent (the 409 identity-retry)", () => {
+	if (process.env.NO_SLOW) return; // opt-out for slow runs
 	it("the model's default fetch is RECEIVER-SAFE (the browser 'Illegal invocation' pin)", async () => {
 		// The live empty-session bug (2026-09-26): storing globalThis.fetch
 		// UNBOUND and calling it as this.fetch(...) throws "Illegal

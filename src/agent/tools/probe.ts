@@ -1,9 +1,10 @@
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+
 import { serverExecute } from "../tool-execute.ts";
 import { probeDoneInputSchema, PROBE_DONE_ACK_TEXT } from "../../core/contracts.ts";
 import { hasUnresolvedQuestion, hasProbeDone, type LhMessage } from "../../core/native-messages.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { buildProbeHandoffSteer, type SteerMessage } from "../../core/contracts.ts";
+import type { AnyAgentTool } from "../../core/plugin-agents.ts";
 
 /** What the probe_done tool closes over. */
 export interface ProbeDoneContext {
@@ -46,7 +47,7 @@ function probeConcluded(messages: readonly LhMessage[]): boolean {
  * result) is also the construction seam: from that result on, every request
  * builds the TEACHER agent. Bare calls and refused results keep probing.
  */
-export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<any>> {
+export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AnyAgentTool> {
 	return {
 		probe_done: {
 			name: "probe_done",

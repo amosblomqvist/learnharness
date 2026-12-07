@@ -1,4 +1,4 @@
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+
 import { randomUUID } from "node:crypto";
 import { createPluginProblemParameters, validatePluginProblemInput, readPluginProblemSnapshot,
   type NativePluginProblemDefinition, type PluginProblemSnapshot } from "../core/plugin-problems.ts";
@@ -7,6 +7,7 @@ import { resolveTargetId } from "../core/chains.ts";
 import { admitPracticeProblem, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
 import { healEncodedArguments } from "./tools/heal.ts";
 import { invalidInputResult, problemResult } from "./tool-execute.ts";
+import type { AnyAgentTool } from "../core/plugin-agents.ts";
 
 export interface NativePluginProblemContribution {
   pluginId: string;
@@ -15,7 +16,7 @@ export interface NativePluginProblemContribution {
   requireActive(): void;
 }
 export function pluginProblemTools(contributions: readonly NativePluginProblemContribution[], chatId: string,
-  gate: PracticeGate, graphNodes?: PracticeToolContext["graphNodes"]): AgentTool<any>[] {
+  gate: PracticeGate, graphNodes?: PracticeToolContext["graphNodes"]): AnyAgentTool[] {
   return contributions.map(contribution => {
     const { definition, pluginId } = contribution;
     const parameters = createPluginProblemParameters(definition);

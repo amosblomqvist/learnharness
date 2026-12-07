@@ -1,10 +1,11 @@
 import { Type, type Static } from "typebox";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+
 import { serverExecute } from "../tool-execute.ts";
 import type { JobRecord } from "../../core/contracts.ts";
 import type { JobStore } from "../../core/ports.ts";
 import { checkLearnerImage } from "./learner-image.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
+import type { AnyAgentTool } from "../../core/plugin-agents.ts";
 
 /**
  * Async sub-agent job tools (vision §2.5; W2/W6 kinds + the pi-model
@@ -115,7 +116,7 @@ const PDF_DESCRIPTION =
  * Research remains available without a search-provider key; the role's
  * existing user-toggle filtering still applies outside this registry.
  */
-export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
+export function jobTools(ctx: JobToolContext): Record<string, AnyAgentTool> {
 	return {
 		research: {
 			name: "research",

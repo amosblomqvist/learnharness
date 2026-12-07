@@ -8,7 +8,7 @@
  */
 
 import type { Usage } from "@earendil-works/pi-ai";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+
 import type { TSchema } from "typebox";
 import { invalidInputResult, toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
@@ -16,6 +16,7 @@ import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
 import { healToolRecord } from "../tools/heal.ts";
 import { healEncodedArguments } from "../../core/argument-heal.ts";
+import type { AnyAgentTool } from "../../core/plugin-agents.ts";
 
 // ── the weak-model string-heal (owner, 2026-09-28; moved here from
 // extraction.ts with the digest-aware redesign, 2026-09-30 — the heal
@@ -61,7 +62,7 @@ export async function runSubmitAgent<T>(opts: {
 	neverSubmitted: string;
 	/** Extra tools beside the submit call (the auditor's graph-exploration
 	 *  set, 2026-09-27): a small agentic loop instead of a bare retry. */
-	extraTools?: Record<string, AgentTool<any>>;
+	extraTools?: Record<string, AnyAgentTool>;
 	/** Optional assistant-turn cap; omitted = no turn-count limit. */
 	maxTurns?: number;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
@@ -103,7 +104,7 @@ export async function runSubmitAgent<T>(opts: {
 					submitted = value;
 					return toToolResult(submitted);
 				},
-			} satisfies AgentTool<any>,
+			} satisfies AnyAgentTool,
 		],
 		{
 			role: opts.role,

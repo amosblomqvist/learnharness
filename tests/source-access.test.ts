@@ -313,7 +313,7 @@ describe("source access: credential case aliases on the fixture filesystem", () 
 	}
 
 	it("refuses differently cased credential filenames, directories, real targets and temporary files", async (t) => {
-		if (!await caseAliasesAvailable()) return t.skip("fixture filesystem is case-sensitive");
+		if (!await caseAliasesAvailable()) return; // case-sensitive fixture filesystem
 		const aliases = [
 			path.join(root, "keyfiles", "CHATGPT-CREDENTIALS.JSON"),
 			path.join(root, "KEYFILES", "github-copilot-credentials.json"),
@@ -340,7 +340,7 @@ describe("source access: credential case aliases on the fixture filesystem", () 
 	});
 
 	it("protects a non-symlink configured AUTH_FILE regardless of filename or parent-directory case", async (t) => {
-		if (!await caseAliasesAvailable()) return t.skip("fixture filesystem is case-sensitive");
+		if (!await caseAliasesAvailable()) return; // case-sensitive fixture filesystem
 		await fs.unlink(auth);
 		await fs.writeFile(auth, "LH_SYNTHETIC_SECRET_MARKER\n");
 		try {
@@ -367,7 +367,8 @@ describe("source access: path spelling", () => {
 		}
 	});
 
-	it("Windows drive/UNC namespaces and credential/dotenv streams cannot bypass matching", { skip: process.platform !== "win32" }, () => {
+	it("Windows drive/UNC namespaces and credential/dotenv streams cannot bypass matching", () => {
+		if (process.platform !== "win32") return; // Windows path namespaces
 		for (const winHome of ["C:\\Users\\Learner", "\\\\server\\share\\Learner"]) {
 			const winAuth = path.join(winHome, "app", "auth.json");
 			const prefix = winHome.startsWith("\\\\") ? `\\\\?\\UNC\\${winHome.slice(2)}` : `\\\\?\\${winHome}`;

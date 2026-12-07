@@ -1,5 +1,9 @@
 /** Public managed-agent contract. Records belong to a plugin, never data/chats. */
 import type { AgentMessage, AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+
+/** Any tool in a heterogeneous list: TypeBox Static<any> collapses, so only AgentTool<any> accepts every schema. */
+export type AnyAgentTool = AgentTool<any>;
+
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { TSchema } from "typebox";
 import type { ChatSettings } from "./contracts/chat.ts";
@@ -10,7 +14,7 @@ export type PluginAgentTool = {
 	name: string;
 	description: string;
 	parameters: TSchema;
-	prepareArguments?: AgentTool<any>["prepareArguments"];
+	prepareArguments?: AnyAgentTool["prepareArguments"];
 	resultSchema?: TSchema;
 	formatResult?: (value: unknown) => AgentToolResult<unknown>;
 } & (
@@ -22,7 +26,7 @@ export type PluginAgentTool = {
 	}
 	| {
 		kind?: "server";
-		execute: AgentTool<any>["execute"];
+		execute: AnyAgentTool["execute"];
 		/** A successful ordinary tool may return its result and pause the run. */
 		endRun?: boolean;
 	}
