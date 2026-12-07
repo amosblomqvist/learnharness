@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 import { acquireLock, GRACE_MS, LOCK_TIMEOUT_CODE, resolveLockPath, STALE_MS } from "../scripts/verify-lock.mjs";
 
 function tmpLock() {
@@ -136,7 +137,7 @@ describe("verify lock", () => {
 			const dead = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
 			await new Promise((resolve) => dead.on("close", resolve));
 			fs.writeFileSync(file, JSON.stringify({ pid: dead.pid, hostname: os.hostname(), startedAt: Date.now() }));
-			const lockModule = path.resolve("scripts/verify-lock.mjs");
+			const lockModule = pathToFileURL(path.resolve("scripts/verify-lock.mjs")).href;
 			const script = `
 				import(${JSON.stringify(lockModule)}).then(async ({ acquireLock }) => {
 					try {
