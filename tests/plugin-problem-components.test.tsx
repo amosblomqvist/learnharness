@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { PluginProblemDockContent } from "../components/plugin-problem-dock.tsx";
+import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
+import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
 import { PluginProblemSubmittedContent } from "../components/plugin-problem-submitted.tsx";
 import { PluginSubmissionRunner } from "../components/plugin-submission-runner.ts";
 import { capturePluginQuestionKey } from "../components/plugin-question-keys.ts";
 import type { PluginProblemDraft } from "../components/session-core.ts";
 import type { ProblemRendererRegistration } from "../components/plugin-manager.ts";
-import type { PluginProblemSnapshot, PluginProblemEditorProps, PluginProblemRenderer, PluginProblemSubmission, PluginSubmissionTarget, PluginSurfaceTarget } from "../src/core/index.ts";
+import type { PluginProblemSnapshot, PluginProblemEditorProps, PluginProblemRenderer, PluginProblemSubmission, PluginSubmissionTarget, PluginSurfaceTarget, PluginQuestionEditorKey } from "../src/core/index.ts";
 import type { PreparePluginProblemSubmission } from "../components/plugin-submission-adapters.ts";
 
 const snapshot: PluginProblemSnapshot = { protocolVersion: 1, problemId: "problem-one", pluginId: "fixture", typeId: "code", label: "Coding problem", contractVersion: 1,
@@ -33,20 +35,27 @@ async function dom() {
   cleanup = async () => { await act(async () => { root.unmount(); }); };
   return async (element: React.ReactNode) => { await act(async () => { root.render(element); }); };
 }
-async function fixture(options: { missing?: boolean; available?: boolean; ready?: boolean; prepare?: PreparePluginProblemSubmission } = {}) {
+async function fixture(options: { missing?: boolean; available?: boolean; ready?: boolean; prepare?: PreparePluginProblemSubmission; choiceEditor?: boolean; handleKeyDown?: (key: PluginQuestionEditorKey) => "handled" | "pass" } = {}) {
   const renderRoot = await dom();
   const draft: PluginProblemDraft = { submission: { status: "empty" }, thinking: "original thinking" };
+  const uiStore = createPluginUiStore(), activation = new AbortController(), ui = uiStore.createUi({ signal: activation.signal });
   const state = { expanded: true, ready: options.ready ?? true, available: options.available ?? true, mounts: 0, disposals: 0, inputs: [] as unknown[], updates: [] as boolean[] };
   let editorProps!: PluginProblemEditorProps;
   let registration: ProblemRendererRegistration | undefined = options.missing ? undefined : { pluginId: "fixture", renderer: { id: "code", supportedContractVersions: [1], mountSubmissionEditor(container, props) {
     state.mounts++; editorProps = props;
+    if (options.choiceEditor) {
+      const editor = mountChoiceEditor(ui, container, props.signal, props.submission, props.active, props.onChange, options.handleKeyDown);
+      return { ...editor, update(value) { state.updates.push(value.active); editor.update(value.submission, value.active); } };
+    }
     const textarea = container.ownerDocument.createElement("textarea"); textarea.id = "code-editor"; textarea.value = "initial code";
     textarea.addEventListener("input", () => props.onChange({ status: "ready", value: textarea.value })); container.append(textarea);
     props.onChange({ status: "ready", value: "initial code" });
     return { update(value) { state.updates.push(value.active); }, focus() { textarea.focus(); }, dispose() { state.disposals++; } };
   } } };
   const prepare: PreparePluginProblemSubmission = options.prepare ?? (async (capture, valid, accepted) => { assert.equal(valid(), true); state.inputs.push(capture()); accepted(); return true; });
-  const render = () => renderRoot(<PluginProblemDockContent snapshot={snapshot} occurrence={occurrence} chatId="chat" draft={draft} expanded={state.expanded} ready={state.ready} available={state.available} reconciliation="ready" registration={registration} onExpand={() => { state.expanded = true; }} prepareSubmission={prepare} send={async () => { throw Error("interceptors must not be bypassed"); }} />);
+  const render = () => renderRoot(<><PluginProblemDockContent snapshot={snapshot} occurrence={occurrence} chatId="chat" draft={draft} expanded={state.expanded} ready={state.ready} available={state.available} reconciliation="ready" registration={registration} onExpand={() => { state.expanded = true; }} prepareSubmission={prepare} send={async () => { throw Error("interceptors must not be bypassed"); }} />
+    {options.choiceEditor && <PluginUiHost store={uiStore} />}</>);
+  const priorCleanup = cleanup; cleanup = async () => { await act(async () => activation.abort()); await priorCleanup?.(); };
   await render();
   const submit = async () => { await act(async () => { (document.querySelector('[data-testid="practice-send"]') as HTMLElement).click(); }); };
   return { state, draft, render, submit, get editorProps() { return editorProps; }, replaceRegistration(next?: ProblemRendererRegistration) { registration = next; } };
@@ -139,6 +148,29 @@ for (const loss of ["problem", "ready", "available", "cancel"] as const) test(`p
   assert.deepEqual(f.draft.submission, { status: "ready", value: "initial code" });
   assert.equal(f.draft.thinking, "original thinking");
   assert.equal(f.runner.occupied, false);
+});
+
+test("native plugin problem editor composes choice widget focus and selection with existing submit ownership", async () => {
+  const calls: string[] = [];
+  const f = await fixture({ choiceEditor: true, handleKeyDown(key) { calls.push(key); return key === "Enter" ? "handled" : "pass"; } });
+  const press = async (key: string, extra = {}) => {
+    const target = document.activeElement!, event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key, ...extra });
+    Object.defineProperty(event, "target", { configurable: true, value: target });
+    await act(async () => { capturePluginQuestionKey(event as unknown as KeyboardEvent); target.dispatchEvent(event); });
+    return event;
+  };
+  await press("Tab");
+  const a = document.querySelector<HTMLElement>('[role="radio"][aria-label="Choice A"]')!, b = document.querySelector<HTMLElement>('[role="radio"][aria-label="Choice B"]')!;
+  assert.ok(document.activeElement === a); assert.equal((await press("ArrowDown")).defaultPrevented, true); assert.ok(document.activeElement === b);
+  assert.equal((await press(" ")).defaultPrevented, false); await act(async () => b.click());
+  assert.deepEqual(f.draft.submission, { status: "ready", value: "b" });
+  assert.equal((await press("Enter")).defaultPrevented, true); assert.equal(f.state.inputs.length, 0, "editor explicitly claimed Enter; no activation is synthesized");
+  assert.equal((await press("Enter", { metaKey: true })).defaultPrevented, true); assert.equal(f.state.inputs.length, 1);
+  assert.deepEqual(calls, ["Enter"]); assert.deepEqual(f.state.inputs[0], { type: "plugin-problem-submission", problemId: snapshot.problemId, occurrence, submission: "b", thinking: "original thinking" });
+  await press("Tab"); assert.ok(document.activeElement === document.querySelector('[data-testid="practice-thinking-field"] [data-file-path-input]'));
+  await press("Tab"); assert.ok(document.activeElement === b);
+  f.state.ready = false; await f.render(); assert.ok(b.hasAttribute("disabled"));
+  assert.equal((await press("Enter", { ctrlKey: true })).defaultPrevented, false); assert.equal(f.state.inputs.length, 1);
 });
 
 test("practice dock orders statement/editor/thinking, submits separately and retains the editor value", async () => {

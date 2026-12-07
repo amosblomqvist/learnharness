@@ -10,7 +10,7 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 | Start here | Role | What to learn |
 | --- | --- | --- |
 | [Hello plugin](../examples/plugins/hello-plugin/README.md) | Minimal starter; no build | Frontend activation, a view, explicit action placements, a host button/dialog and per-mount cleanup |
-| [UI Showcase](../plugins/ui-showcase/README.md) | Runnable Community developer gallery | All 15 public UI methods, controlled values, family-local Reset and overlay ownership |
+| [UI Showcase](../plugins/ui-showcase/README.md) | Runnable Community developer gallery | All 27 public UI methods, controlled values, family-local Reset and overlay ownership |
 | [Flashcards](../plugins/flashcards/README.md) | Core source reference | A complete feature: knowledge/document input, durable worker outcomes, plugin-owned storage, tree, review surfaces and settings |
 | [Coding questions](../plugins/coding-questions/README.md) | Core source reference | Teaching questions and repeated practice submissions, controlled editors, processing observations and saved-result rendering |
 | [Drawing Pad](../plugins/drawing-pad/README.md) | Core source reference | Session-context actions, shortcuts, surfaces, learner-submission image attachment and acknowledgment-aware draft consumption |
@@ -227,21 +227,24 @@ transparent appearance and the distinction between static drawing and simulation
 Rendering makes no model request. TeX Worker bounds and SVG sanitization are local
 feature safeguards, not a sandbox for arbitrary plugin JavaScript.
 
-### UI Showcase: all 15 UI methods
+### UI Showcase: all 27 UI methods
 
 The [README gallery map](../plugins/ui-showcase/README.md#gallery-map) groups all methods
-into 12 families. Start in [`src/gallery.ts`](../plugins/ui-showcase/src/gallery.ts):
+into 14 families. Start in [`src/gallery.ts`](../plugins/ui-showcase/src/gallery.ts):
 
 | Area | Methods |
 | --- | --- |
 | Pickers | `mountModelPicker`, `mountThinkingPicker`, `mountKnowledgePicker` |
 | Writing | `mountComposer`, `mountDictation`, `mountStandardComposer` |
 | Controls/content | `mountButton`, `mountBadge`, `mountSettingsRows`, `mountMarkdown`, `mountTree`, `mountWorkerResult` |
+| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountDisclosure` |
+| Options/confidence | `mountOptionList`, `mountAnsweredOptions`, `mountConfidencePicker`, `mountConfidenceReadout` |
 | Overlays | `openMenu`, `openDialog`, `openSurface` |
 
 Then read [`src/main.ts`](../plugins/ui-showcase/src/main.ts) for capability checks and
 placements, [`src/tree.ts`](../plugins/ui-showcase/src/tree.ts) for occurrence-local
-state and drafts, [`src/surfaces.ts`](../plugins/ui-showcase/src/surfaces.ts) for
+state and drafts, [`src/controls.ts`](../plugins/ui-showcase/src/controls.ts) for
+standalone controls, option selection, explicit feedback and confidence, [`src/surfaces.ts`](../plugins/ui-showcase/src/surfaces.ts) for
 page-body/native-target and nested ownership, and
 [`src/dom.ts`](../plugins/ui-showcase/src/dom.ts) for scoped cleanup. Compare
 [`tests/fixture.ts`](../plugins/ui-showcase/tests/fixture.ts) with

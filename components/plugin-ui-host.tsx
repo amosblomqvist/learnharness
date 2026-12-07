@@ -2,7 +2,11 @@
 
 import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
+	PluginOptionList, PluginAnsweredOptions, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
+	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateDisclosure,
+	validateOptionList, validateAnsweredOptions, validateConfidencePicker, validateConfidenceReadout } from "./plugin-ui-controls";
 import type { Dictation } from "@/components/dictation";
 import { PluginComposer, PluginDictation, PluginStandardComposer } from "@/components/plugin-composer";
 import { PluginModelPicker, PluginThinkingPicker } from "@/components/plugin-model-picker";
@@ -22,6 +26,7 @@ export { PluginSettingsRows } from "@/components/plugin-settings-rows";
 
 export interface PluginUiFactoryOptions { signal: AbortSignal; pluginId?: string; onError?: (error: unknown) => void }
 interface Runtime {
+	target: HTMLElement;
 	signal: AbortSignal;
 	report(error: unknown): void;
 	dispose(): void;
@@ -122,7 +127,7 @@ export function createPluginUiStore() {
 					target.remove();
 					publish();
 				};
-				const runtime: Runtime = { signal: scope.signal, report, dispose };
+				const runtime: Runtime = { target, signal: scope.signal, report, dispose };
 				// Resolve callbacks from the latest controlled props, even when update()
 				// happens inside an async transcript callback before React's next render.
 				type CallbackPathPart = string | number | { key: string };
@@ -181,6 +186,20 @@ export function createPluginUiStore() {
 					dispose,
 				};
 			}
+			function focusable<Props extends { disabled?: boolean }>(container: HTMLElement, props: Props, options: PluginWidgetOptions,
+				render: (props: Props, runtime: Runtime, current: () => Props) => ReactNode, validate: (props: Props) => void,
+				selector: string, selectedSelector?: string): PluginFocusableWidgetHandle<Props> {
+				let current = () => props;
+				const focus = { current: null as (() => void) | null };
+				const disabled = () => !!current().disabled;
+				const handle = mount(container, props, options, (props, runtime) => <PluginWidgetFocus target={runtime.target} selector={selector}
+					selectedSelector={selectedSelector} action={focus} disabled={disabled}>{render(props, runtime, current)}</PluginWidgetFocus>,
+				undefined, false, validate, [], (runtime, getCurrent) => {
+					current = getCurrent;
+					runtime.signal.addEventListener("abort", () => { focus.current = null; }, { once: true });
+				});
+				return { ...handle, focus() { focus.current?.(); } };
+			}
 			return {
 				mountModelPicker: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginModelPicker {...props} onError={runtime.report} />),
 				mountThinkingPicker: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginThinkingPicker {...props} onError={runtime.report} />),
@@ -204,6 +223,22 @@ export function createPluginUiStore() {
 					{!props.iconOnly && props.label}
 				</Button>, undefined, false, validateButton),
 				mountBadge: (target, props, options) => mount(target, props, options, props => <StatusBadge {...props} />, undefined, false, validateBadge),
+				mountToggle: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginToggle {...props} report={runtime.report} />, validateToggle, 'button[role="switch"]'),
+				mountSelect: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSelect {...props} report={runtime.report} />, validateSelect, "select"),
+				mountSlider: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSlider {...props} report={runtime.report} />, validateSlider, 'input[type="range"]'),
+				mountSegmentedControl: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSegmentedControl {...props} report={runtime.report} />, validateSelect, 'button[role="radio"]', 'button[role="radio"][aria-checked="true"]'),
+				mountCheckbox: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginCheckbox {...props} report={runtime.report} />, validateCheckbox, 'input[type="checkbox"]'),
+				mountInput: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginInput {...props} report={runtime.report} />, validateInput, "input"),
+				mountTextarea: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginTextarea {...props} report={runtime.report} />, validateTextarea, "textarea"),
+				mountDisclosure: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginDisclosure {...props} report={runtime.report}
+					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, validateDisclosure, 'button[data-state]'),
+				mountOptionList: (target, props, options) => focusable(target, props, options, (props, runtime, current) => <PluginOptionList props={props}
+					current={current} report={runtime.report} renderContent={content => <PluginContent content={content} runtime={runtime} />} />,
+					validateOptionList, 'button[data-plugin-choice]', 'button[data-plugin-choice][aria-checked="true"]'),
+				mountAnsweredOptions: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginAnsweredOptions {...props}
+					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, undefined, false, validateAnsweredOptions),
+				mountConfidencePicker: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginConfidencePicker {...props} report={runtime.report} />, validateConfidencePicker, 'input[type="range"]'),
+				mountConfidenceReadout: (target, props, options) => mount(target, props, options, props => <PluginConfidenceReadout {...props} />, undefined, false, validateConfidenceReadout),
 				mountSettingsRows: (target, props, options) => mount(target, props, options, (schema, runtime) => <PluginSettingsRows schema={schema} onError={runtime.report} />),
 				mountMarkdown: (target, props, options) => mount(target, props, options, props => <HostMarkdown text={props.text} />),
 				mountTree: (target, tree, options) => mount(target, tree, options, (tree, runtime) => <PluginTree {...tree} signal={runtime.signal} onError={runtime.report}

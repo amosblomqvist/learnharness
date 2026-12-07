@@ -6,6 +6,8 @@ import { openSurfaceDemo } from "./surfaces.ts";
 export const REQUIRED_UI_METHODS = [
   "mountModelPicker", "mountThinkingPicker", "mountKnowledgePicker", "mountComposer",
   "mountDictation", "mountStandardComposer", "mountButton", "mountBadge", "mountSettingsRows",
+  "mountToggle", "mountSelect", "mountSlider", "mountSegmentedControl", "mountCheckbox", "mountInput", "mountTextarea", "mountDisclosure",
+  "mountOptionList", "mountAnsweredOptions", "mountConfidencePicker", "mountConfidenceReadout",
   "mountMarkdown", "mountTree", "mountWorkerResult", "openMenu", "openDialog", "openSurface",
 ] as const satisfies readonly (keyof PluginUi)[];
 

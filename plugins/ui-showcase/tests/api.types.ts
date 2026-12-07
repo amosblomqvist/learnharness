@@ -3,6 +3,7 @@
 import type {
   PluginBackendContext, PluginBadgeProps, PluginButtonColors, PluginButtonColorState, PluginButtonProps, PluginFrontendContext, PluginKnowledgePickerProps, PluginSettingsRow,
   PluginStandardComposerProps, PluginSurfaceProps, PluginSurfaceTarget, PluginTreeProps, PluginUi, PluginWidgetHandle, PluginWidgetOptions,
+  PluginFocusableWidgetHandle, PluginOptionListProps, PluginAnsweredOptionsProps, PluginConfidencePickerProps, PluginConfidenceReadoutProps, PluginInputProps,
 } from "learnharness-plugin-api";
 import type { mountGallery } from "../src/gallery.ts";
 import type { REQUIRED_UI_METHODS } from "../src/main.ts";
@@ -39,6 +40,14 @@ export type SettingsCoverFiveTypes = Assert<Equal<PluginSettingsRow["type"], "to
 export type PresetReadinessRemainsOptional = Assert<Equal<PluginStandardComposerProps["composer"]["canSend"], boolean | undefined>>;
 export type TreeMountConsumesPublicProps = Assert<Equal<Parameters<PluginUi["mountTree"]>[1], PluginTreeProps>>;
 export type TreeUpdatesRemainControlled = Assert<Equal<Parameters<ReturnType<PluginUi["mountTree"]>["update"]>[0], Partial<PluginTreeProps>>>;
+export type ChoicesAreFocusableAndControlled = Assert<Equal<ReturnType<PluginUi["mountOptionList"]>, PluginFocusableWidgetHandle<PluginOptionListProps>>>;
+export type ChoiceKeysAreReadonly = Assert<Equal<PluginOptionListProps["selected"], readonly string[]>>;
+export type AnsweredChoicesOnlyPresent = Assert<Equal<ReturnType<PluginUi["mountAnsweredOptions"]>, PluginWidgetHandle<PluginAnsweredOptionsProps>>>;
+export type ConfidenceSelectionHasSixNativeStops = Assert<Equal<PluginConfidencePickerProps["value"], 0 | 30 | 50 | 70 | 90 | 100>>;
+export type ReadoutAllowsAnyPercentage = Assert<Equal<PluginConfidenceReadoutProps["value"], number>>;
+export type NumberInputUsesStringValue = Assert<Equal<PluginInputProps["value"], string>>;
+export type InteractiveNewMounts = "mountToggle" | "mountSelect" | "mountSlider" | "mountSegmentedControl" | "mountCheckbox" | "mountInput" | "mountTextarea" | "mountDisclosure" | "mountOptionList" | "mountConfidencePicker";
+export type AllNewControlsHaveFocus = Assert<Equal<{ [K in InteractiveNewMounts]: ReturnType<PluginUi[K]> extends { focus(): void } ? true : false }[InteractiveNewMounts], true>>;
 
 export type DocumentsHaveOnlyTheApprovedHelper = Assert<Equal<keyof PluginFrontendContext["documents"], "toMarkdown">>;
 export type DocumentConversionHasExactAsyncShape = Assert<Equal<PluginFrontendContext["documents"]["toMarkdown"],

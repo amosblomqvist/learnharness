@@ -237,6 +237,14 @@ provided. Without either, microphone stays visible/disabled, never routes to a h
 composer. Folding does not erase/redirect it. Finish before reveal/submit; transcript
 callbacks must publish before resolving. Settle/cancel obsolete capture destinations.
 
+For plugin-defined editor bodies and historical feedback, reuse the controlled
+[`ctx.ui` option, confidence and standalone controls](plugin-authoring.md#controlled-host-ui).
+They provide native presentation, not grading, confidence persistence or submission
+authority. Bind widgets to the editor's `signal` and `active`, publish draft changes
+explicitly, and delegate the editor's `focus()` to an interactive widget's `focus()`.
+Widget arrows and Space are local; Enter/Tab/Escape and Mod+Enter retain the host
+routing above even when the focused element was mounted by `ctx.ui`.
+
 Reuse native dock/card/stats/toolbar/reveal machinery, not a rewrite of builtin forms.
 Thinking uses the native frame with compact 40px minimum and natural growth. Healthy
 questions have no Dismiss; it is recovery-only. Unknown/sync-failed availability is not

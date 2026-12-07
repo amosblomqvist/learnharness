@@ -4,34 +4,114 @@
 
 [API index](README.md) · [Controlled host UI](../plugin-authoring.md#controlled-host-ui)
 
+- [PluginAnsweredOption](#pluginansweredoption)
+- [PluginAnsweredOptionsProps](#pluginansweredoptionsprops)
 - [PluginBadgeProps](#pluginbadgeprops)
 - [PluginButtonColors](#pluginbuttoncolors)
 - [PluginButtonColorState](#pluginbuttoncolorstate)
 - [PluginButtonProps](#pluginbuttonprops)
+- [PluginCheckboxProps](#plugincheckboxprops)
+- [PluginChoiceContent](#pluginchoicecontent)
+- [PluginChoiceOption](#pluginchoiceoption)
 - [PluginComposerProps](#plugincomposerprops)
+- [PluginConfidencePickerProps](#pluginconfidencepickerprops)
+- [PluginConfidenceReadoutProps](#pluginconfidencereadoutprops)
+- [PluginConfidenceValue](#pluginconfidencevalue)
 - [PluginDialogProps](#plugindialogprops)
 - [PluginDictationHandle](#plugindictationhandle)
 - [PluginDictationProps](#plugindictationprops)
+- [PluginDisclosureProps](#plugindisclosureprops)
+- [PluginFocusableWidgetHandle](#pluginfocusablewidgethandle)
+- [PluginInputProps](#plugininputprops)
 - [PluginKnowledgePickerProps](#pluginknowledgepickerprops)
 - [PluginMarkdownProps](#pluginmarkdownprops)
 - [PluginMenuItem](#pluginmenuitem)
 - [PluginMenuProps](#pluginmenuprops)
 - [PluginModelPickerProps](#pluginmodelpickerprops)
 - [PluginModelValue](#pluginmodelvalue)
+- [PluginOptionListProps](#pluginoptionlistprops)
+- [PluginSelectOption](#pluginselectoption)
+- [PluginSelectProps](#pluginselectprops)
 - [PluginSettingsRow](#pluginsettingsrow)
 - [PluginSettingsRowBase](#pluginsettingsrowbase) — supporting declaration
 - [PluginSettingsSchema](#pluginsettingsschema)
+- [PluginSliderProps](#pluginsliderprops)
 - [PluginStandardComposerProps](#pluginstandardcomposerprops)
 - [PluginSurfaceProps](#pluginsurfaceprops)
 - [PluginSurfaceTarget](#pluginsurfacetarget)
 - [pluginSurfaceTargetBrand](#pluginsurfacetargetbrand) — supporting declaration
+- [PluginTextareaProps](#plugintextareaprops)
+- [PluginTextFieldProps](#plugintextfieldprops)
 - [PluginThinkingPickerProps](#pluginthinkingpickerprops)
+- [PluginToggleProps](#plugintoggleprops)
 - [PluginUi](#pluginui)
 - [PluginUiCallback](#pluginuicallback)
 - [PluginUiContent](#pluginuicontent)
 - [PluginWidgetHandle](#pluginwidgethandle)
 - [PluginWidgetOptions](#pluginwidgetoptions)
 - [PluginWorkerResultProps](#pluginworkerresultprops)
+
+## PluginAnsweredOption
+
+Public SDK type, exported as `PluginAnsweredOption`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginAnsweredOption extends PluginChoiceContent {
+    selected: boolean;
+    correct?: boolean;
+}
+```
+
+**Related types:** [PluginChoiceContent](plugin-ui.md#pluginchoicecontent).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [selected](#pluginansweredoption-selected)
+- [correct](#pluginansweredoption-correct)
+
+### PluginAnsweredOption selected
+
+```ts
+selected: boolean;
+```
+
+### PluginAnsweredOption correct
+
+Omit for ungraded presentation. Explicit paint only, not a host verdict.
+
+```ts
+correct?: boolean;
+```
+
+## PluginAnsweredOptionsProps
+
+Public SDK type, exported as `PluginAnsweredOptionsProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginAnsweredOptionsProps {
+    label: string;
+    options: readonly PluginAnsweredOption[];
+}
+```
+
+**Related types:** [PluginAnsweredOption](plugin-ui.md#pluginansweredoption).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#pluginansweredoptionsprops-label)
+- [options](#pluginansweredoptionsprops-options)
+
+### PluginAnsweredOptionsProps label
+
+```ts
+label: string;
+```
+
+### PluginAnsweredOptionsProps options
+
+```ts
+options: readonly PluginAnsweredOption[];
+```
 
 ## PluginBadgeProps
 
@@ -256,6 +336,156 @@ size?: "default" | "xs" | "sm" | "lg" | "icon" | "icon-xs" | "icon-sm" | "icon-l
 title?: string;
 ```
 
+## PluginCheckboxProps
+
+Public SDK type, exported as `PluginCheckboxProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginCheckboxProps {
+    label: string;
+    checked: boolean;
+    indeterminate?: boolean;
+    onChange: PluginUiCallback<boolean>;
+    disabled?: boolean;
+}
+```
+
+**Related types:** [PluginUiCallback](plugin-ui.md#pluginuicallback).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#plugincheckboxprops-label)
+- [checked](#plugincheckboxprops-checked)
+- [indeterminate](#plugincheckboxprops-indeterminate)
+- [onChange](#plugincheckboxprops-onchange)
+- [disabled](#plugincheckboxprops-disabled)
+
+### PluginCheckboxProps label
+
+Accessible name; supply any visible label in your own layout.
+
+```ts
+label: string;
+```
+
+### PluginCheckboxProps checked
+
+```ts
+checked: boolean;
+```
+
+### PluginCheckboxProps indeterminate
+
+```ts
+indeterminate?: boolean;
+```
+
+### PluginCheckboxProps onChange
+
+```ts
+onChange: PluginUiCallback<boolean>;
+```
+
+### PluginCheckboxProps disabled
+
+```ts
+disabled?: boolean;
+```
+
+## PluginChoiceContent
+
+Public SDK type, exported as `PluginChoiceContent`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginChoiceContent {
+    key: string;
+    label: string;
+    letter?: string;
+    description?: string;
+    markdown?: string;
+    content?: PluginUiContent;
+}
+```
+
+**Related types:** [PluginUiContent](plugin-ui.md#pluginuicontent).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [key](#pluginchoicecontent-key)
+- [label](#pluginchoicecontent-label)
+- [letter](#pluginchoicecontent-letter)
+- [description](#pluginchoicecontent-description)
+- [markdown](#pluginchoicecontent-markdown)
+- [content](#pluginchoicecontent-content)
+
+### PluginChoiceContent key
+
+Stable unique occurrence key.
+
+```ts
+key: string;
+```
+
+### PluginChoiceContent label
+
+Accessible name, also rendered as plain text unless overridden.
+
+```ts
+label: string;
+```
+
+### PluginChoiceContent letter
+
+```ts
+letter?: string;
+```
+
+### PluginChoiceContent description
+
+Optional secondary Markdown.
+
+```ts
+description?: string;
+```
+
+### PluginChoiceContent markdown
+
+Built-in Markdown in place of the visible label. Mutually exclusive with content.
+
+```ts
+markdown?: string;
+```
+
+### PluginChoiceContent content
+
+Rich noninteractive presentation in place of the visible label.
+
+```ts
+content?: PluginUiContent;
+```
+
+## PluginChoiceOption
+
+Public SDK type, exported as `PluginChoiceOption`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginChoiceOption extends PluginChoiceContent {
+    disabled?: boolean;
+}
+```
+
+**Related types:** [PluginChoiceContent](plugin-ui.md#pluginchoicecontent).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [disabled](#pluginchoiceoption-disabled)
+
+### PluginChoiceOption disabled
+
+```ts
+disabled?: boolean;
+```
+
 ## PluginComposerProps
 
 Public SDK type, exported as `PluginComposerProps`. Import with `import type`; the SDK has no runtime exports.
@@ -336,6 +566,92 @@ placeholder?: string;
 
 ```ts
 autoFocus?: boolean;
+```
+
+## PluginConfidencePickerProps
+
+Public SDK type, exported as `PluginConfidencePickerProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginConfidencePickerProps {
+    label: string;
+    value: PluginConfidenceValue;
+    onChange: PluginUiCallback<PluginConfidenceValue>;
+    disabled?: boolean;
+}
+```
+
+**Related types:** [PluginConfidenceValue](plugin-ui.md#pluginconfidencevalue), [PluginUiCallback](plugin-ui.md#pluginuicallback).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#pluginconfidencepickerprops-label)
+- [value](#pluginconfidencepickerprops-value)
+- [onChange](#pluginconfidencepickerprops-onchange)
+- [disabled](#pluginconfidencepickerprops-disabled)
+
+### PluginConfidencePickerProps label
+
+```ts
+label: string;
+```
+
+### PluginConfidencePickerProps value
+
+```ts
+value: PluginConfidenceValue;
+```
+
+### PluginConfidencePickerProps onChange
+
+```ts
+onChange: PluginUiCallback<PluginConfidenceValue>;
+```
+
+### PluginConfidencePickerProps disabled
+
+```ts
+disabled?: boolean;
+```
+
+## PluginConfidenceReadoutProps
+
+Public SDK type, exported as `PluginConfidenceReadoutProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginConfidenceReadoutProps {
+    label: string;
+    value: number;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#pluginconfidencereadoutprops-label)
+- [value](#pluginconfidencereadoutprops-value)
+
+### PluginConfidenceReadoutProps label
+
+Accessible name.
+
+```ts
+label: string;
+```
+
+### PluginConfidenceReadoutProps value
+
+Finite percentage from 0–100.
+
+```ts
+value: number;
+```
+
+## PluginConfidenceValue
+
+Public SDK type, exported as `PluginConfidenceValue`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export type PluginConfidenceValue = 0 | 30 | 50 | 70 | 90 | 100;
 ```
 
 ## PluginDialogProps
@@ -465,6 +781,137 @@ disabled?: boolean;
 
 ```ts
 onTranscript: PluginUiCallback<string>;
+```
+
+## PluginDisclosureProps
+
+Public SDK type, exported as `PluginDisclosureProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginDisclosureProps {
+    label: string;
+    expanded: boolean;
+    onChange: PluginUiCallback<boolean>;
+    content: PluginUiContent;
+    disabled?: boolean;
+}
+```
+
+**Related types:** [PluginUiCallback](plugin-ui.md#pluginuicallback), [PluginUiContent](plugin-ui.md#pluginuicontent).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#plugindisclosureprops-label)
+- [expanded](#plugindisclosureprops-expanded)
+- [onChange](#plugindisclosureprops-onchange)
+- [content](#plugindisclosureprops-content)
+- [disabled](#plugindisclosureprops-disabled)
+
+### PluginDisclosureProps label
+
+```ts
+label: string;
+```
+
+### PluginDisclosureProps expanded
+
+```ts
+expanded: boolean;
+```
+
+### PluginDisclosureProps onChange
+
+```ts
+onChange: PluginUiCallback<boolean>;
+```
+
+### PluginDisclosureProps content
+
+Collapsing unmounts content and aborts its signal. Retain drafts yourself.
+
+```ts
+content: PluginUiContent;
+```
+
+### PluginDisclosureProps disabled
+
+```ts
+disabled?: boolean;
+```
+
+## PluginFocusableWidgetHandle
+
+Public SDK type, exported as `PluginFocusableWidgetHandle`. Import with `import type`; the SDK has no runtime exports.
+
+Interactive widget focus, suitable for a question/problem editor's focus hook.
+Does nothing before render, after disposal, or when disabled or covered.
+
+```ts
+export interface PluginFocusableWidgetHandle<Props> extends PluginWidgetHandle<Props> {
+    focus(): void;
+}
+```
+
+**Related types:** [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [focus](#pluginfocusablewidgethandle-focus)
+
+### PluginFocusableWidgetHandle focus
+
+```ts
+focus(): void;
+```
+
+**Returns:** `void`.
+
+## PluginInputProps
+
+Public SDK type, exported as `PluginInputProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginInputProps extends PluginTextFieldProps {
+    type?: "text" | "number";
+    min?: number;
+    max?: number;
+    step?: number;
+}
+```
+
+**Related types:** [PluginTextFieldProps](plugin-ui.md#plugintextfieldprops).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [type](#plugininputprops-type)
+- [min](#plugininputprops-min)
+- [max](#plugininputprops-max)
+- [step](#plugininputprops-step)
+
+### PluginInputProps type
+
+Number input uses the browser's number editor, still exposing string values.
+
+```ts
+type?: "text" | "number";
+```
+
+### PluginInputProps min
+
+```ts
+min?: number;
+```
+
+### PluginInputProps max
+
+```ts
+max?: number;
+```
+
+### PluginInputProps step
+
+```ts
+step?: number;
 ```
 
 ## PluginKnowledgePickerProps
@@ -687,6 +1134,164 @@ provider: string;
 id: string;
 ```
 
+## PluginOptionListProps
+
+Public SDK type, exported as `PluginOptionListProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginOptionListProps {
+    label: string;
+    mode: "single" | "multiple";
+    options: readonly PluginChoiceOption[];
+    selected: readonly string[];
+    onChange: PluginUiCallback<readonly string[]>;
+    disabled?: boolean;
+}
+```
+
+**Related types:** [PluginChoiceOption](plugin-ui.md#pluginchoiceoption), [PluginUiCallback](plugin-ui.md#pluginuicallback).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#pluginoptionlistprops-label)
+- [mode](#pluginoptionlistprops-mode)
+- [options](#pluginoptionlistprops-options)
+- [selected](#pluginoptionlistprops-selected)
+- [onChange](#pluginoptionlistprops-onchange)
+- [disabled](#pluginoptionlistprops-disabled)
+
+### PluginOptionListProps label
+
+Accessible group name, not a visible heading.
+
+```ts
+label: string;
+```
+
+### PluginOptionListProps mode
+
+```ts
+mode: "single" | "multiple";
+```
+
+### PluginOptionListProps options
+
+```ts
+options: readonly PluginChoiceOption[];
+```
+
+### PluginOptionListProps selected
+
+Explicit selection by key. Single mode permits zero or one key.
+
+```ts
+selected: readonly string[];
+```
+
+### PluginOptionListProps onChange
+
+```ts
+onChange: PluginUiCallback<readonly string[]>;
+```
+
+### PluginOptionListProps disabled
+
+```ts
+disabled?: boolean;
+```
+
+## PluginSelectOption
+
+Public SDK type, exported as `PluginSelectOption`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectOption {
+    value: string;
+    label: string;
+    disabled?: boolean;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [value](#pluginselectoption-value)
+- [label](#pluginselectoption-label)
+- [disabled](#pluginselectoption-disabled)
+
+### PluginSelectOption value
+
+```ts
+value: string;
+```
+
+### PluginSelectOption label
+
+```ts
+label: string;
+```
+
+### PluginSelectOption disabled
+
+```ts
+disabled?: boolean;
+```
+
+## PluginSelectProps
+
+Public SDK type, exported as `PluginSelectProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectProps {
+    label: string;
+    value: string;
+    options: readonly PluginSelectOption[];
+    onChange: PluginUiCallback<string>;
+    disabled?: boolean;
+}
+```
+
+**Related types:** [PluginSelectOption](plugin-ui.md#pluginselectoption), [PluginUiCallback](plugin-ui.md#pluginuicallback).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#pluginselectprops-label)
+- [value](#pluginselectprops-value)
+- [options](#pluginselectprops-options)
+- [onChange](#pluginselectprops-onchange)
+- [disabled](#pluginselectprops-disabled)
+
+### PluginSelectProps label
+
+Accessible name; supply any visible label in your own layout.
+
+```ts
+label: string;
+```
+
+### PluginSelectProps value
+
+```ts
+value: string;
+```
+
+### PluginSelectProps options
+
+```ts
+options: readonly PluginSelectOption[];
+```
+
+### PluginSelectProps onChange
+
+```ts
+onChange: PluginUiCallback<string>;
+```
+
+### PluginSelectProps disabled
+
+```ts
+disabled?: boolean;
+```
+
 ## PluginSettingsRow
 
 Public SDK type, exported as `PluginSettingsRow`. Import with `import type`; the SDK has no runtime exports.
@@ -863,6 +1468,94 @@ export interface PluginSettingsSchema {
 rows: PluginSettingsRow[];
 ```
 
+## PluginSliderProps
+
+Public SDK type, exported as `PluginSliderProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSliderProps {
+    label: string;
+    value: number;
+    min: number;
+    max: number;
+    step?: number;
+    display?: string;
+    showLabel?: boolean;
+    onChange: PluginUiCallback<number>;
+    disabled?: boolean;
+}
+```
+
+**Related types:** [PluginUiCallback](plugin-ui.md#pluginuicallback).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#pluginsliderprops-label)
+- [value](#pluginsliderprops-value)
+- [min](#pluginsliderprops-min)
+- [max](#pluginsliderprops-max)
+- [step](#pluginsliderprops-step)
+- [display](#pluginsliderprops-display)
+- [showLabel](#pluginsliderprops-showlabel)
+- [onChange](#pluginsliderprops-onchange)
+- [disabled](#pluginsliderprops-disabled)
+
+### PluginSliderProps label
+
+```ts
+label: string;
+```
+
+### PluginSliderProps value
+
+```ts
+value: number;
+```
+
+### PluginSliderProps min
+
+```ts
+min: number;
+```
+
+### PluginSliderProps max
+
+```ts
+max: number;
+```
+
+### PluginSliderProps step
+
+```ts
+step?: number;
+```
+
+### PluginSliderProps display
+
+Override the visible numeric value, not the controlled range value.
+
+```ts
+display?: string;
+```
+
+### PluginSliderProps showLabel
+
+```ts
+showLabel?: boolean;
+```
+
+### PluginSliderProps onChange
+
+```ts
+onChange: PluginUiCallback<number>;
+```
+
+### PluginSliderProps disabled
+
+```ts
+disabled?: boolean;
+```
+
 ## PluginStandardComposerProps
 
 Public SDK type, exported as `PluginStandardComposerProps`. Import with `import type`; the SDK has no runtime exports.
@@ -997,6 +1690,92 @@ Supporting declaration used by a public type. This is not an additional runtime 
 declare const pluginSurfaceTargetBrand: unique symbol;
 ```
 
+## PluginTextareaProps
+
+Public SDK type, exported as `PluginTextareaProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTextareaProps extends PluginTextFieldProps {
+    rows?: number;
+}
+```
+
+**Related types:** [PluginTextFieldProps](plugin-ui.md#plugintextfieldprops).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [rows](#plugintextareaprops-rows)
+
+### PluginTextareaProps rows
+
+```ts
+rows?: number;
+```
+
+## PluginTextFieldProps
+
+Public SDK type, exported as `PluginTextFieldProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginTextFieldProps {
+    label: string;
+    value: string;
+    onChange: PluginUiCallback<string>;
+    placeholder?: string;
+    disabled?: boolean;
+    readOnly?: boolean;
+}
+```
+
+**Related types:** [PluginUiCallback](plugin-ui.md#pluginuicallback).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#plugintextfieldprops-label)
+- [value](#plugintextfieldprops-value)
+- [onChange](#plugintextfieldprops-onchange)
+- [placeholder](#plugintextfieldprops-placeholder)
+- [disabled](#plugintextfieldprops-disabled)
+- [readOnly](#plugintextfieldprops-readonly)
+
+### PluginTextFieldProps label
+
+```ts
+label: string;
+```
+
+### PluginTextFieldProps value
+
+Live browser string, including empty strings. No trimming or coercion.
+
+```ts
+value: string;
+```
+
+### PluginTextFieldProps onChange
+
+```ts
+onChange: PluginUiCallback<string>;
+```
+
+### PluginTextFieldProps placeholder
+
+```ts
+placeholder?: string;
+```
+
+### PluginTextFieldProps disabled
+
+```ts
+disabled?: boolean;
+```
+
+### PluginTextFieldProps readOnly
+
+```ts
+readOnly?: boolean;
+```
+
 ## PluginThinkingPickerProps
 
 Public SDK type, exported as `PluginThinkingPickerProps`. Import with `import type`; the SDK has no runtime exports.
@@ -1043,6 +1822,62 @@ onChange: PluginUiCallback<ThinkingLevel>;
 disabled?: boolean;
 ```
 
+## PluginToggleProps
+
+Public SDK type, exported as `PluginToggleProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginToggleProps {
+    label: string;
+    checked: boolean;
+    onChange: PluginUiCallback<boolean>;
+    disabled?: boolean;
+    title?: string;
+}
+```
+
+**Related types:** [PluginUiCallback](plugin-ui.md#pluginuicallback).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#plugintoggleprops-label)
+- [checked](#plugintoggleprops-checked)
+- [onChange](#plugintoggleprops-onchange)
+- [disabled](#plugintoggleprops-disabled)
+- [title](#plugintoggleprops-title)
+
+### PluginToggleProps label
+
+Accessible name; supply any visible label in your own layout.
+
+```ts
+label: string;
+```
+
+### PluginToggleProps checked
+
+```ts
+checked: boolean;
+```
+
+### PluginToggleProps onChange
+
+```ts
+onChange: PluginUiCallback<boolean>;
+```
+
+### PluginToggleProps disabled
+
+```ts
+disabled?: boolean;
+```
+
+### PluginToggleProps title
+
+```ts
+title?: string;
+```
+
 ## PluginUi
 
 Public SDK type, exported as `PluginUi`. Import with `import type`; the SDK has no runtime exports.
@@ -1062,6 +1897,18 @@ export interface PluginUi {
     mountStandardComposer(container: HTMLElement, props: PluginStandardComposerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginStandardComposerProps>;
     mountButton(container: HTMLElement, props: PluginButtonProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginButtonProps>;
     mountBadge(container: HTMLElement, props: PluginBadgeProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginBadgeProps>;
+    mountToggle(container: HTMLElement, props: PluginToggleProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginToggleProps>;
+    mountSelect(container: HTMLElement, props: PluginSelectProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginSelectProps>;
+    mountSlider(container: HTMLElement, props: PluginSliderProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginSliderProps>;
+    mountSegmentedControl(container: HTMLElement, props: PluginSelectProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginSelectProps>;
+    mountCheckbox(container: HTMLElement, props: PluginCheckboxProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginCheckboxProps>;
+    mountInput(container: HTMLElement, props: PluginInputProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginInputProps>;
+    mountTextarea(container: HTMLElement, props: PluginTextareaProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginTextareaProps>;
+    mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginDisclosureProps>;
+    mountOptionList(container: HTMLElement, props: PluginOptionListProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginOptionListProps>;
+    mountAnsweredOptions(container: HTMLElement, props: PluginAnsweredOptionsProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnsweredOptionsProps>;
+    mountConfidencePicker(container: HTMLElement, props: PluginConfidencePickerProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginConfidencePickerProps>;
+    mountConfidenceReadout(container: HTMLElement, props: PluginConfidenceReadoutProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginConfidenceReadoutProps>;
     mountSettingsRows(container: HTMLElement, props: PluginSettingsSchema, options: PluginWidgetOptions): PluginWidgetHandle<PluginSettingsSchema>;
     mountMarkdown(container: HTMLElement, props: PluginMarkdownProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMarkdownProps>;
     mountTree(container: HTMLElement, tree: PluginTreeProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginTreeProps>;
@@ -1073,7 +1920,7 @@ export interface PluginUi {
 }
 ```
 
-**Related types:** [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
+**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -1085,6 +1932,18 @@ export interface PluginUi {
 - [mountStandardComposer](#pluginui-mountstandardcomposer)
 - [mountButton](#pluginui-mountbutton)
 - [mountBadge](#pluginui-mountbadge)
+- [mountToggle](#pluginui-mounttoggle)
+- [mountSelect](#pluginui-mountselect)
+- [mountSlider](#pluginui-mountslider)
+- [mountSegmentedControl](#pluginui-mountsegmentedcontrol)
+- [mountCheckbox](#pluginui-mountcheckbox)
+- [mountInput](#pluginui-mountinput)
+- [mountTextarea](#pluginui-mounttextarea)
+- [mountDisclosure](#pluginui-mountdisclosure)
+- [mountOptionList](#pluginui-mountoptionlist)
+- [mountAnsweredOptions](#pluginui-mountansweredoptions)
+- [mountConfidencePicker](#pluginui-mountconfidencepicker)
+- [mountConfidenceReadout](#pluginui-mountconfidencereadout)
 - [mountSettingsRows](#pluginui-mountsettingsrows)
 - [mountMarkdown](#pluginui-mountmarkdown)
 - [mountTree](#pluginui-mounttree)
@@ -1233,6 +2092,199 @@ mountBadge(container: HTMLElement, props: PluginBadgeProps, options: PluginWidge
 | `options` | `PluginWidgetOptions` |
 
 **Returns:** `PluginWidgetHandle<PluginBadgeProps>`.
+
+### PluginUi mountToggle
+
+Standalone native settings-style switch.
+
+```ts
+mountToggle(container: HTMLElement, props: PluginToggleProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginToggleProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginToggleProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginToggleProps>`.
+
+### PluginUi mountSelect
+
+Standalone thin native dropdown.
+
+```ts
+mountSelect(container: HTMLElement, props: PluginSelectProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginSelectProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginSelectProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginSelectProps>`.
+
+### PluginUi mountSlider
+
+Standalone native range with optional visible value display.
+
+```ts
+mountSlider(container: HTMLElement, props: PluginSliderProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginSliderProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginSliderProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginSliderProps>`.
+
+### PluginUi mountSegmentedControl
+
+Standalone native segmented single-choice control; local arrow navigation.
+
+```ts
+mountSegmentedControl(container: HTMLElement, props: PluginSelectProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginSelectProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginSelectProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginSelectProps>`.
+
+### PluginUi mountCheckbox
+
+Native checkbox; indeterminate state is explicitly controlled.
+
+```ts
+mountCheckbox(container: HTMLElement, props: PluginCheckboxProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginCheckboxProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginCheckboxProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginCheckboxProps>`.
+
+### PluginUi mountInput
+
+Live controlled native text/number input, not a settings commit field.
+
+```ts
+mountInput(container: HTMLElement, props: PluginInputProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginInputProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginInputProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginInputProps>`.
+
+### PluginUi mountTextarea
+
+Live controlled native multiline input.
+
+```ts
+mountTextarea(container: HTMLElement, props: PluginTextareaProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginTextareaProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginTextareaProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginTextareaProps>`.
+
+### PluginUi mountDisclosure
+
+Controlled inline disclosure. No modal layer or persisted expansion.
+
+```ts
+mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginDisclosureProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginDisclosureProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginDisclosureProps>`.
+
+### PluginUi mountOptionList
+
+Native question-option presentation and local selection mechanics only.
+No assessment, native question submission, or inferred special options.
+
+```ts
+mountOptionList(container: HTMLElement, props: PluginOptionListProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginOptionListProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginOptionListProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginOptionListProps>`.
+
+### PluginUi mountAnsweredOptions
+
+Native answered-option paint with caller-supplied selected/correct flags.
+
+```ts
+mountAnsweredOptions(container: HTMLElement, props: PluginAnsweredOptionsProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnsweredOptionsProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginAnsweredOptionsProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginAnsweredOptionsProps>`.
+
+### PluginUi mountConfidencePicker
+
+Native six-stop confidence control. No automatic submission/persistence.
+
+```ts
+mountConfidencePicker(container: HTMLElement, props: PluginConfidencePickerProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginConfidencePickerProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginConfidencePickerProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginFocusableWidgetHandle<PluginConfidencePickerProps>`.
+
+### PluginUi mountConfidenceReadout
+
+Static native confidence rail and percentage, not an assessment.
+
+```ts
+mountConfidenceReadout(container: HTMLElement, props: PluginConfidenceReadoutProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginConfidenceReadoutProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginConfidenceReadoutProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginConfidenceReadoutProps>`.
 
 ### PluginUi mountSettingsRows
 

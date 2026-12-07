@@ -6,9 +6,10 @@ import type {
 import { Scope, button, element, example, family, note, readout, row } from "./dom.ts";
 import { mountOverlayExamples, openPageSurfaceDemo } from "./surfaces.ts";
 import { mountTreeDemo } from "./tree.ts";
+import { mountControls, mountChoices } from "./controls.ts";
 
 type Thinking = PluginThinkingPickerProps["value"];
-export const FAMILY_IDS = ["pickers", "composer", "dictation", "standard-composer", "buttons", "settings", "markdown", "tree", "worker-results", "menus", "dialogs", "surfaces"] as const;
+export const FAMILY_IDS = ["pickers", "composer", "dictation", "standard-composer", "buttons", "settings", "controls", "choices", "markdown", "tree", "worker-results", "menus", "dialogs", "surfaces"] as const;
 
 export function mountGallery(container: HTMLElement, ctx: PluginFrontendContext, signal: AbortSignal): () => void {
   const scope = new Scope(signal);
@@ -170,6 +171,9 @@ export function mountGallery(container: HTMLElement, ctx: PluginFrontendContext,
     function render() { settings.update(schema()); show({ enabled, text, choice, count, amount, lastCallback }); }
     render();
   });
+
+  family(ui, root, scope, "controls", "Standalone controls", (body, life) => mountControls(ui, body, life));
+  family(ui, root, scope, "choices", "Options and confidence", (body, life) => mountChoices(ui, body, life));
 
   family(ui, root, scope, "markdown", "Markdown", (body, life) => {
     note(body, "Static host rendering: prose, code, table, math and Mermaid. No images, remote resources or model calls.");

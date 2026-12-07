@@ -168,6 +168,11 @@ keys stay with the editor; unhandled Enter submits, Shift+Enter is native editin
 Tab cycles host fields, and unhandled Escape moves directly from editor to thinking.
 The reserved Ctrl/Cmd+Enter chord submits. Escape outside the editor retains native
 practice discard-confirmation precedence. The host still owns thinking dictation.
+Use the [controlled `ctx.ui` widgets](plugin-authoring.md#controlled-host-ui) with the
+editor mount signal and `active` state. Option lists, confidence and controls provide
+presentation only: the editor still owns draft publication and the host still owns
+submission. Delegate `focus()` to a widget's focus handle rather than searching private
+host DOM; local arrows/Space do not replace the existing editor key contract.
 
 `mountSubmitted` is optional and receives the exact accepted `submission` plus optional
 `processing`; thinking/images stay host-owned presentation channels. Its optional readonly
