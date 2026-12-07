@@ -1000,7 +1000,7 @@ export function ChainTableBody({
 				<div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center pb-4">
 					<div
 						data-testid="chain-selection-bar"
-						className="lh-pill pointer-events-auto flex [--pill:2.875rem] items-center gap-3 border bg-card pr-2 shadow-lg"
+						className="lh-pill pointer-events-auto flex [--pill:2.875rem] items-center gap-3 border bg-card shadow-lg"
 					>
 						<span data-testid="chain-selected-summary" className="text-xs font-medium">
 							{selectMode ? <>{selection.size} {selection.size === 1 ? "node" : "nodes"} → {derived.length} {derived.length === 1 ? "chain" : "chains"}</>
