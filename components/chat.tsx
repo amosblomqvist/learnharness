@@ -69,10 +69,17 @@ import {
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
+import { FigureMarginalia, FigurePopover, SessionFigureContext, type SessionFigureMatch } from "@/components/figure-marginalia";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
-import type { PlanBlockData } from "@/src/core";
+import { ArrowRightIcon, DumbbellIcon, ImageIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import {
+	extractSessionFigures,
+	referencedFigureForQuestion,
+	resolveSessionFigureSelection,
+	stepSessionFigureId,
+	type PlanBlockData,
+} from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
@@ -482,7 +489,7 @@ export function Chat({
 			const target = escAbortTarget({
 				abortAsk: abortAskRef.current !== null,
 				sideThread: sideThreadOpenRef.current,
-				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
+				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null || figurePopoverOpenRef.current,
 				planOpen: planOpenRef.current,
 				setupOpen: setupOpenRef.current,
 				pending: pendingRef.current !== null || pluginQuestion !== null,
@@ -493,7 +500,11 @@ export function Chat({
 			else if (target === "question") { pluginAbortTarget.current = pluginQuestion; setAbortAsk("question"); }
 			else if (target === "problem") setAbortAsk("problem");
 			else if (target === "turn") setAbortAsk("turn");
-			else if (target === "mermaid") setMermaidFocus(null);
+			else if (target === "mermaid") {
+				setMermaidFocus(null);
+				setFigureFocus(null);
+				setFigurePopoverOpen(false);
+			}
 			else if (target === "plan") setPlanOpen(false);
 			// setup closes itself; null = nothing to do — both claimed.
 		};
@@ -1276,6 +1287,19 @@ export function Chat({
 	// document level by the overlay itself); the window chain must stay out.
 	const figureFocusRef = useRef(figureFocus);
 	figureFocusRef.current = figureFocus;
+	const [figurePinned, setFigurePinned] = useState(true);
+	const [manualFigureId, setManualFigureId] = useState<string | null>(null);
+	const [figurePopoverOpen, setFigurePopoverOpen] = useState(false);
+	const figurePopoverOpenRef = useRef(figurePopoverOpen);
+	figurePopoverOpenRef.current = figurePopoverOpen;
+	const [figureHighlight, setFigureHighlight] = useState(false);
+	const figureHighlightTimerRef = useRef<number | undefined>(undefined);
+	useEffect(() => () => window.clearTimeout(figureHighlightTimerRef.current), []);
+	const pulseFigureFlank = useCallback(() => {
+		setFigureHighlight(true);
+		window.clearTimeout(figureHighlightTimerRef.current);
+		figureHighlightTimerRef.current = window.setTimeout(() => setFigureHighlight(false), 750);
+	}, []);
 	const planOpenRef = useRef(planOpen);
 	planOpenRef.current = planOpen;
 	const setupOpenRef = useRef(setupOpen);
@@ -1283,6 +1307,58 @@ export function Chat({
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
+	const figures = useMemo(() => extractSessionFigures(messages), [messages]);
+	const lastFigureId = figures.at(-1)?.id ?? null;
+	const prevLastFigureIdRef = useRef<string | null>(null);
+	useEffect(() => {
+		if (lastFigureId && lastFigureId !== prevLastFigureIdRef.current) {
+			setManualFigureId(null);
+		}
+		prevLastFigureIdRef.current = lastFigureId;
+	}, [lastFigureId]);
+	const pendingInputObj = pending?.input as { question?: unknown; details?: unknown } | undefined;
+	const pendingQuestionText = typeof pendingInputObj?.question === "string" ? pendingInputObj.question : undefined;
+	const pendingQuestionDetails = typeof pendingInputObj?.details === "string" ? pendingInputObj.details : undefined;
+	const referencedFigure = useMemo(
+		() => referencedFigureForQuestion(figures, pendingQuestionText, pendingQuestionDetails),
+		[figures, pendingQuestionText, pendingQuestionDetails],
+	);
+	const prevPendingForFigureRef = useRef<string | null>(null);
+	useEffect(() => {
+		const key = pending?.key ?? null;
+		if (key !== prevPendingForFigureRef.current) {
+			prevPendingForFigureRef.current = key;
+			if (referencedFigure) setManualFigureId(null);
+		}
+	}, [pending?.key, referencedFigure]);
+	const activeFigure = useMemo(
+		() => resolveSessionFigureSelection(figures, { manualId: manualFigureId, referencedId: referencedFigure?.id ?? null }),
+		[figures, manualFigureId, referencedFigure],
+	);
+	useEffect(() => {
+		if (figures.length === 0 && figurePopoverOpen) setFigurePopoverOpen(false);
+	}, [figures.length, figurePopoverOpen]);
+	const stepFigure = useCallback(
+		(delta: -1 | 1) => {
+			setManualFigureId(stepSessionFigureId(figures, activeFigure?.id ?? null, delta));
+		},
+		[figures, activeFigure?.id],
+	);
+	const pinFigureByMatch = useCallback(
+		(match: SessionFigureMatch) => {
+			const found = figures.find(
+				(f) =>
+					(match.messageId && f.kind === "visual" && f.messageId === match.messageId) ||
+					(match.snapshotId && ((f.kind === "image" && f.snapshotId === match.snapshotId) || (f.kind === "visual" && f.snapshotId === match.snapshotId))) ||
+					(match.chart && f.kind === "mermaid" && f.chart === match.chart),
+			);
+			if (!found) return;
+			setManualFigureId(found.id);
+			setFigurePinned(true);
+			pulseFigureFlank();
+		},
+		[figures, pulseFigureFlank],
+	);
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1631,6 +1707,13 @@ export function Chat({
 				openImage: image => setFigureFocus({ image }),
 			}}
 		>
+		<SessionFigureContext.Provider
+			value={{
+				activeFigureId: activeFigure?.id ?? null,
+				pinned: figurePinned,
+				pinFigureByMatch,
+			}}
+		>
 		<JobsContext.Provider value={jobs}>
 		<CitationActionsContext.Provider value={citationActions}>
 		{/* The session surface: the transcript column (header + scroller) and
@@ -1723,6 +1806,22 @@ export function Chat({
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
+					{activeFigure && (
+						<Hint label="Show pinned figure" side="bottom">
+							<button
+								type="button"
+								data-testid="figure-chip"
+								onClick={(e) => {
+									blurAfterPointerClick(e);
+									setFigurePopoverOpen((open) => !open);
+								}}
+								className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 px-2 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+							>
+								<ImageIcon className="size-3.5 text-primary" aria-hidden />
+								{figures.length > 1 ? `Figure ${activeFigure.index}/${figures.length}` : "Figure"}
+							</button>
+						</Hint>
+					)}
 					{planTree && (
 						<Hint label="Open the full plan" side="bottom">
 <button
@@ -2096,6 +2195,22 @@ export function Chat({
 					onModelChange={recordSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
 					onOpenPlan={() => setPlanOpen(true)}
+					figureFlank={
+						activeFigure ? (
+							<FigureMarginalia
+								figure={activeFigure}
+								total={figures.length}
+								highlighted={figureHighlight}
+								onPrev={() => stepFigure(-1)}
+								onNext={() => stepFigure(1)}
+								onUnpin={() => setFigurePinned(false)}
+							/>
+						) : undefined
+					}
+					figurePinned={figurePinned}
+					figureMeta={activeFigure ? { index: activeFigure.index, total: figures.length, label: activeFigure.label } : null}
+					onOpenFigurePopover={() => setFigurePopoverOpen((open) => !open)}
+					onPulseFigureFlank={pulseFigureFlank}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
@@ -2226,6 +2341,18 @@ export function Chat({
 					/>
 				)}
 				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{figurePopoverOpen && activeFigure && (
+					<FigurePopover
+						figure={activeFigure}
+						total={figures.length}
+						pinned={figurePinned}
+						canPin={true}
+						onPrev={() => stepFigure(-1)}
+						onNext={() => stepFigure(1)}
+						onTogglePin={() => setFigurePinned((p) => !p)}
+						onClose={() => setFigurePopoverOpen(false)}
+					/>
+				)}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover
@@ -2248,6 +2375,7 @@ export function Chat({
 		</div>
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>
+		</SessionFigureContext.Provider>
 		</SessionMermaidContext.Provider>
 		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
 		    persistent CTA, the refused-send interception, and the job cards'
@@ -2425,6 +2553,11 @@ export function DockOverlay({
 	onReserve,
 	plan,
 	onOpenPlan,
+	figureFlank,
+	figurePinned = false,
+	figureMeta = null,
+	onOpenFigurePopover,
+	onPulseFigureFlank,
 	dictationSlot,
 	dictationCancel,
 	setupCta,
@@ -2492,6 +2625,12 @@ export function DockOverlay({
 	plan?: React.ReactNode;
 	/** Opens the full-DAG popup (the marginalia + chip share it). */
 	onOpenPlan: () => void;
+	/** Pinned figure marginalia rendered in the dock band's left flank. */
+	figureFlank?: React.ReactNode;
+	figurePinned?: boolean;
+	figureMeta?: { index: number; total: number; label: string } | null;
+	onOpenFigurePopover?: () => void;
+	onPulseFigureFlank?: () => void;
 	/** The dictation strip (STT wave): rendered in the stats bar's middle
 	 *  slot — the mic button + live meter (components/dictation.tsx). */
 	dictationSlot?: React.ReactNode;
@@ -2690,6 +2829,7 @@ export function DockOverlay({
 		: null;
 	const dockW = Math.min(adaptedW ?? DOCK_W, blockW || Infinity);
 	const flankW = Math.round(blockW / 2 - dockW / 2 - 2 * MARGIN_GAP);
+	const showFigureFlank = Boolean(figureFlank && figurePinned && flankW >= MARGIN_MIN_W && (ownsDock ? expanded : isAtBottom));
 	const dockRef = useRef<HTMLDivElement>(null);
 	const widthMorphRef = useRef<ReturnType<typeof createDockWidthMorph> | null>(null);
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
@@ -2928,6 +3068,25 @@ export function DockOverlay({
 					    rounding starts, truncated, no background, no container. A
 					    line dies when its card lands (visibleQueuedSteers). */}
 					<QueuedSteersBody steers={queuedSteers} />
+					{figureMeta && !showFigureFlank && (ownsDock || !isAtBottom || flankW < MARGIN_MIN_W) && (
+						<div className="mb-1.5 flex justify-center">
+							<button
+								type="button"
+								data-testid="dock-figure-pill"
+								onClick={(e) => {
+									blurAfterPointerClick(e);
+									onOpenFigurePopover?.();
+								}}
+								className="pointer-events-auto inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-sm transition-colors hover:bg-accent"
+							>
+								<ImageIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+								<span className="truncate">
+									{figureMeta.total > 1 ? `Figure ${figureMeta.index}/${figureMeta.total}` : "Figure"}
+									{figureMeta.label && figureMeta.label !== "Figure" ? ` · ${figureMeta.label}` : ""}
+								</span>
+							</button>
+						</div>
+					)}
 					{/* The reading-thinking field (owner 2026-10-03): mounted while a
 					    teach-phase check waits — the same cue that collapses it. It
 					    claims dictated speech until the learner reveals the check
@@ -2989,6 +3148,15 @@ export function DockOverlay({
 									compactionRunning={compactionRunning}
 									layoutRequest={layoutRequest}
 									onLayout={setQuestionLayout}
+									figureReference={
+										figureMeta
+											? {
+												...figureMeta,
+												pinnedVisible: showFigureFlank,
+												onClick: () => (showFigureFlank ? onPulseFigureFlank?.() : onOpenFigurePopover?.()),
+											}
+											: undefined
+									}
 								/>
 							) : pluginPractice ? (
 								<PluginProblemDock {...pluginPractice} viewReader={customViewReader} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
@@ -3051,6 +3219,19 @@ export function DockOverlay({
 				    the flank; below MARGIN_MIN_W it FADES (never pops away — no
 				    mid-question unmount), and widening past the floor fades it
 				    back in. */}
+				{figureFlank && (
+					<div
+						data-testid="figure-marginalia"
+						style={{ right: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
+						className={`absolute bottom-5 left-4 flex max-h-[min(280px,40dvh)] flex-col justify-end transition-[filter,opacity] duration-300 ease-out ${
+							showFigureFlank
+								? "pointer-events-auto opacity-100 blur-0"
+								: "pointer-events-none opacity-0 blur-md"
+						}`}
+					>
+						{figureFlank}
+					</div>
+				)}
 				{(pending || pluginQuestion) && plan && (
 					<Hint label="Open the full plan" side="bottom">
 <button
