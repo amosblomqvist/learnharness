@@ -28,7 +28,16 @@ const { GET } = await import("../app/api/settings/route.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const stored = async (value: unknown) => fs.writeFile(SETTINGS_FILE, JSON.stringify(value));
 const put = (section: string, value: unknown) => PUT(new Request(`http://localhost/api/settings/${section}`, { method: "PUT", body: JSON.stringify(value), headers: { "Content-Type": "application/json" } }), { params: Promise.resolve({ section }) });
-beforeEach(async () => { await fs.rm(SETTINGS_FILE, { recursive: true, force: true }); setFileAccessPolicy(fileAccessPolicy); });
+beforeEach(async () => {
+	await fs.rm(SETTINGS_FILE, { recursive: true, force: true });
+	await fs.rm(`${SETTINGS_FILE}.bak`, { force: true });
+	try {
+		for (const entry of await fs.readdir(data)) {
+			if (entry.startsWith("settings.json.corrupt-")) await fs.rm(path.join(data, entry), { force: true });
+		}
+	} catch { /* data dir may be removed temporarily by a test */ }
+	setFileAccessPolicy(fileAccessPolicy);
+});
 after(async () => {
 	setFileAccessPolicy(() => ({ restricted: false, folders: [] }));
 	for (const [key, value] of Object.entries(prior)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }

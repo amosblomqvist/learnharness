@@ -96,6 +96,7 @@ it("malformed, oversized and failed streams refuse before metadata writes", asyn
 
 it("newer/corrupt data refuses reads and writes without overwriting its bytes", async () => {
 	const before = fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8");
+	fs.rmSync(`${SOURCE_ORGANIZATION_FILE}.bak`, { force: true });
 	try {
 		for (const value of ["{", '{"version":2,"folders":[],"placements":{}}']) {
 			fs.writeFileSync(SOURCE_ORGANIZATION_FILE, value);
@@ -103,5 +104,13 @@ it("newer/corrupt data refuses reads and writes without overwriting its bytes", 
 			assert.equal((await change({ action: "create-folder", name: "Do not overwrite", parentId: null })).status, 500);
 			assert.equal(fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8"), value);
 		}
-	} finally { fs.writeFileSync(SOURCE_ORGANIZATION_FILE, before); }
+	} finally {
+		fs.writeFileSync(SOURCE_ORGANIZATION_FILE, before);
+		fs.rmSync(`${SOURCE_ORGANIZATION_FILE}.bak`, { force: true });
+		for (const entry of fs.readdirSync(path.dirname(SOURCE_ORGANIZATION_FILE))) {
+			if (entry.startsWith(`${path.basename(SOURCE_ORGANIZATION_FILE)}.corrupt-`)) {
+				fs.rmSync(path.join(path.dirname(SOURCE_ORGANIZATION_FILE), entry), { force: true });
+			}
+		}
+	}
 });

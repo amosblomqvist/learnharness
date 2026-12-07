@@ -27,6 +27,13 @@ import {
 import type { SettingsStore } from "../core/ports.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
+import {
+	clearStorageIncident,
+	quarantineCorruptFileSync,
+	recordStorageIncident,
+	recoverJsonFromBackupSync,
+	writeRollingBackupSync,
+} from "./storage-safety.ts";
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
 
@@ -81,46 +88,100 @@ export function readFileAccessSettings(): FileAccessSettingsResult {
 	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
 }
 
+function enforceFailClosedRecoveredSettings(parsed: unknown): { valid: true; value: UserSettings } | { valid: false } {
+	const sanitized = sanitizeUserSettings(parsed);
+	if (!sanitized) return { valid: false };
+	const access = fileAccessFromRecord(parsed);
+	if (!access.ok || !access.settings.restricted) {
+		sanitized.agent = { ...sanitized.agent, fileAccess: { restricted: true, folders: [] } };
+	}
+	return { valid: true, value: sanitized };
+}
+
 /** The persisted record, or null when none exists (first boot). Runs the
  *  migration chain on every read — cheap: a no-op file check when current. */
 export function readSettings(): UserSettings | null {
+	const fileName = path.basename(SETTINGS_FILE);
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
-	} catch {
-		return null; // no settings.json yet — first boot, all factory defaults
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; // no settings.json yet — first boot
+		recordStorageIncident({
+			store: "settings",
+			fileName,
+			kind: "unreadable",
+			message: `Could not read ${fileName}.`,
+		});
+		return null;
 	}
-	let parsed: unknown;
 	try {
-		parsed = JSON.parse(raw);
+		const parsed: unknown = JSON.parse(raw);
+		const record = sanitizeUserSettings(parsed);
+		if (record) {
+			if (!fileAccessFromRecord(parsed).ok) {
+				// Unrelated section writes carry this safe placeholder, not a dropped
+				// malformed policy that would silently restore unrestricted reads.
+				record.agent = { ...record.agent, fileAccess: { restricted: true, folders: [] } };
+			}
+			clearStorageIncident("settings", fileName, ["quarantined", "unreadable"]);
+			// Version chain (empty today): a future v2 migration slots in here —
+			// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
+			// versions pass through untouched (the sanitizer preserved unknowns).
+			return record;
+		}
 	} catch {
-		return null; // corrupt → first-boot semantics (all factory defaults)
+		// Fall through to backup recovery / quarantine.
 	}
-	const record = sanitizeUserSettings(parsed);
-	if (!record) return null;
-	if (!fileAccessFromRecord(parsed).ok) {
-		// Unrelated section writes carry this safe placeholder, not a dropped
-		// malformed policy that would silently restore unrestricted reads.
-		record.agent = { ...record.agent, fileAccess: { restricted: true, folders: [] } };
-	}
-	// Version chain (empty today): a future v2 migration slots in here —
-	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
-	// versions pass through untouched (the sanitizer preserved unknowns).
-	return record;
+
+	const recovery = recoverJsonFromBackupSync(
+		SETTINGS_FILE,
+		raw,
+		enforceFailClosedRecoveredSettings,
+		{ store: "settings", allowInPlaceFallback: true },
+	);
+	return recovery.recovered ? recovery.value : null;
 }
 
 /** Persist the record (sanitized). Returns what was written. */
 export function writeSettings(raw: unknown): UserSettings {
 	const settings = sanitizeUserSettings(raw);
 	if (!settings) throw new Error("settings record must be a JSON object");
-	if (!readFileAccessSettings().ok && settings.agent?.fileAccess === undefined) {
+	const accessResult = readFileAccessSettings();
+	if (!accessResult.ok && settings.agent?.fileAccess === undefined) {
 		// A whole-file corruption cannot be carried by readSettings (null).
 		// Saving another preference repairs it into a BLOCKED policy unless
 		// the write explicitly supplies a valid file-access preference.
 		settings.agent = { ...settings.agent, fileAccess: { restricted: true, folders: [] } };
 	}
+
+	const stat = fs.lstatSync(/* turbopackIgnore: true */ SETTINGS_FILE, { throwIfNoEntry: false });
+	if (stat && !stat.isSymbolicLink() && stat.isFile()) {
+		try {
+			const rawDisk = fs.readFileSync(SETTINGS_FILE, "utf-8");
+			let parsedDisk: unknown;
+			let validDisk = false;
+			try {
+				parsedDisk = JSON.parse(rawDisk);
+				validDisk = sanitizeUserSettings(parsedDisk) !== null;
+			} catch {
+				validDisk = false;
+			}
+			if (!validDisk) {
+				quarantineCorruptFileSync(SETTINGS_FILE, rawDisk, { move: false });
+			} else if (accessResult.ok) {
+				writeRollingBackupSync(SETTINGS_FILE, {
+					validate: (parsed) => sanitizeUserSettings(parsed) !== null,
+				});
+			}
+		} catch {
+			// Let the atomic write attempt handle any underlying read failure.
+		}
+	}
+
 	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
 	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
+	clearStorageIncident("settings", path.basename(SETTINGS_FILE), ["quarantined", "unreadable"]);
 	return settings;
 }
 
