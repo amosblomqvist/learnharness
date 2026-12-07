@@ -1,9 +1,9 @@
 /**
  * THE PRACTICE TOOLS (practice sessions, owner design 2026-10-04): the
- * practice agent's ENTIRE toolset — `problem` (pose: terminates the turn;
+ * practice agent's interaction tools — `problem` (pose: terminates the turn;
  * the commitment rides the call's arguments, hidden from the learner UI)
- * and `conclude` (end the problem: normal result, the turn continues so
- * the same reply can reveal + pose the next). The gating law (owner
+ * and `conclude` (end the problem: normal result, allowing closing prose).
+ * The registry also carries side tools. The gating law (owner
  * ruling): an agent cannot pose while a problem is active and cannot
  * conclude with nothing active — activeProblemOf is the single fold both
  * gates read.
@@ -197,9 +197,9 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 	// ONE gate per turn, shared by native/plugin poses and conclude.
 	// THE RARELY-NEEDED SET (owner round 10): read/ls/find/grep over the
 	// learner's files (always — the same read-only set the teacher and
-	// prober carry), the research + pdf jobs (available without search
-	// keys; demo/visual stay teach-only), and
-	// the prober's map readers when the settings gate opened. None are
+	// prober carry), show_image when the snapshot port is present, the
+	// research + pdf jobs (available without search keys; demo/visual stay
+	// teach-only), and the prober's map readers when the settings gate opened. None are
 	// toggle-filtered: problem/conclude are the session; these are
 	// exceptions the doctrine says to reach for rarely.
 	const jobs = ctx.jobs ? jobTools(ctx.jobs) : null;

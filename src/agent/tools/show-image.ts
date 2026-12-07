@@ -8,12 +8,12 @@ import type { ChatStore } from "../../core/ports.ts";
 /**
  * show_image (issue #363): put one of the learner's image files into the
  * lesson as-is — the instant, model-free twin of `visual` with an image.
- * Teacher only, always on like the learner-filesystem set.
+ * Teaching and practice, always on when the snapshot port is available.
  *
  * The picture lands in the record only (`details` → the tool part's
- * output → ImageCard). The teacher's result is ONE text line (owner
+ * output → ImageCard). The agent's result is ONE text line (owner
  * decision): the image is never re-sent on later turns; read is how the
- * teacher looks at it.
+ * agent looks at it.
  */
 
 const showImageInput = Type.Object({
