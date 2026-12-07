@@ -506,9 +506,10 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
 /**
  * The PRACTITIONER (practice sessions, owner design 2026-10-04): built
  * from turn 1 of a kind:"practice" session — no prober→teacher split,
- * no plan tools, no question tools. Its ENTIRE registry is
- * problem + conclude (tools/practice.ts); the doctrine prompt
- * (prompts/practice/) carries the method. A successful problem pose ends
+ * no plan tools, no question tools. Its registry is problem + conclude
+ * alongside file, image-display, research/PDF and gated graph-reader tools
+ * (tools/practice.ts); the doctrine prompt (prompts/practice/) carries the
+ * method. A successful problem pose ends
  * the run, natively for a problem-only batch and via the shared stop hook
  * for a mixed batch (including caller-injected legacy output tools).
  * Practice uses ordinary final prose, not the explicit output tool.
