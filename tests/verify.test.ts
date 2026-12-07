@@ -184,6 +184,36 @@ test("SIGINT escalates to SIGKILL when the step ignores the signal", async () =>
 	assert.equal(lockLeft, false, "lock should be released");
 });
 
+test("a signal keeps the lock until processes that outlive the step are gone", async () => {
+	if (IS_WINDOWS) return;
+	const dir = makeTmpDir("lh-verify-straggler-");
+	fs.mkdirSync(path.join(dir, "scripts", "lib"), { recursive: true });
+	for (const file of ["verify.mjs", "verify-lock.mjs", "lib/kill-timing.mjs"]) fs.copyFileSync(path.join(REPO_ROOT, "scripts", file), path.join(dir, "scripts", file));
+	const pidFile = path.join(dir, "straggler.pid");
+	const lockFile = path.join(dir, "verify.lock");
+	fs.writeFileSync(
+		path.join(dir, "straggler.mjs"),
+		`import * as fs from "node:fs";\nprocess.on("SIGTERM", () => {});\nfs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`,
+	);
+	fs.writeFileSync(path.join(dir, "step.mjs"), `import { spawn } from "node:child_process";\nspawn(process.execPath, ["straggler.mjs"], { stdio: "ignore" });\nsetInterval(() => {}, 1000);\n`);
+	fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "lh-verify-straggler", private: true, scripts: { typecheck: "node step.mjs" } }));
+
+	const verify = spawn(process.execPath, [path.join(dir, "scripts", "verify.mjs"), "--no-stream", "--skip=lint,generated,ratchet,plugins,tests"], {
+		cwd: dir,
+		env: { ...process.env, LH_VERIFY_LOCK_FILE: lockFile },
+		stdio: "ignore",
+	});
+	const exited = new Promise<number | null>((resolve) => verify.on("exit", (code) => resolve(code)));
+	await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8") !== "", 20_000);
+	const stragglerPid = Number(fs.readFileSync(pidFile, "utf8"));
+	verify.kill("SIGTERM");
+	await waitFor(() => !fs.existsSync(lockFile), 20_000);
+	const aliveAtRelease = pidAlive(stragglerPid);
+	if (aliveAtRelease) process.kill(stragglerPid, "SIGKILL");
+	assert.equal(await exited, 143);
+	assert.equal(aliveAtRelease, false, "lock was released while a step process was still running");
+});
+
 test("real verify run round-trips through the stop gate parser", async () => {
 	const dir = makeTmpDir("lh-verify-test-");
 	const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });

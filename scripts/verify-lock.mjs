@@ -2,9 +2,9 @@
  * Per-checkout verify lock: a file in the checkout's git dir (each worktree has its own) that
  * serializes `npm run verify` runs. Holder info is pid + hostname + start time. A lock is stale
  * when its holder pid is dead on this host, or when it is older than STALE_MS. The lock is created
- * atomically with its content (temp file + hard link), and a stale lock is taken over by renaming it
- * away first, so exactly one process wins a takeover. An empty or unreadable lock counts as live
- * until its mtime is older than GRACE_MS.
+ * atomically with its content (temp file + hard link). Only the process holding `<lock>.takeover` may
+ * remove a stale lock, after reading it again, so a replacement lock is never removed. An empty or
+ * unreadable lock counts as live until its mtime is older than GRACE_MS; so does a leftover takeover file.
  */
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -74,22 +74,22 @@ function tryCreate(file) {
 	}
 }
 
-/** Removes a stale lock by renaming it away; only the process whose rename succeeds proceeds. */
-function takeOver(file, info) {
-	const moved = `${file}.stale.${uniqueSuffix()}`;
+/** Removes the lock if it is still stale. False when another process is already taking it over. */
+function takeOver(file) {
+	const guard = `${file}.takeover`;
 	try {
-		fs.renameSync(file, moved);
-	} catch {
-		return;
+		fs.writeFileSync(guard, "", { flag: "wx" });
+	} catch (error) {
+		if (error.code !== "EEXIST") throw error;
+		if (isStale(guard, null, Date.now())) fs.rmSync(guard, { force: true });
+		return false;
 	}
-	if (JSON.stringify(readLock(moved)) !== JSON.stringify(info)) {
-		try {
-			fs.linkSync(moved, file);
-		} catch {
-			// EEXIST: another process already holds a fresh lock, which stays theirs.
-		}
+	try {
+		if (isStale(file, readLock(file), Date.now())) fs.rmSync(file, { force: true });
+		return true;
+	} finally {
+		fs.rmSync(guard, { force: true });
 	}
-	fs.rmSync(moved, { force: true });
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -108,10 +108,7 @@ export async function acquireLock(file, options = {}) {
 	for (;;) {
 		if (tryCreate(file)) break;
 		const info = readLock(file);
-		if (isStale(file, info, Date.now())) {
-			takeOver(file, info);
-			continue;
-		}
+		if (isStale(file, info, Date.now()) && takeOver(file)) continue;
 		const holder = info?.pid ?? "unknown";
 		if (announced !== holder) {
 			log(`[verify] waiting for lock held by pid ${holder}`);
