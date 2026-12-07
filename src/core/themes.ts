@@ -156,7 +156,7 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 	builtin("Catppuccin Latte", "light", {
 		background: "#eff1f5", surface: "#e6e9ef", border: "#ccd0da", text: "#4c4f69", textMuted: "#6c6f85",
 		accent: "#8839ef", bold: "#7287fd", italic: "#ea76cb", code: "#fe640b",
-		error: "#d20f39", success: "#40a02b", warning: "#df8e1d",
+		error: "#d20f39", success: "#307820", warning: "#df8e1d",
 	}),
 	builtin("Catppuccin Frappé", "dark", {
 		background: "#303446", surface: "#414559", border: "#51576d", text: "#c6d0f5", textMuted: "#a5adce",
@@ -181,7 +181,7 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 	builtin("Rosé Pine Dawn", "light", {
 		background: "#faf4ed", surface: "#fffaf3", border: "#dfdad9", text: "#575279", textMuted: "#797593",
 		accent: "#907aa9", bold: "#907aa9", italic: "#d7827e", code: "#ea9d34",
-		error: "#b4637a", success: "#56949f", warning: "#ea9d34",
+		error: "#b4637a", success: "#467881", warning: "#ea9d34",
 	}),
 	builtin("Gruvbox Dark", "dark", {
 		background: "#282828", surface: "#32302f", border: "#504945", text: "#ebdbb2", textMuted: "#a89984",
@@ -191,12 +191,12 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 	builtin("Ivory", "light", {
 		background: "#faf9f5", surface: "#f0eee6", border: "#e0ddd2", text: "#3d3d3a", textMuted: "#83827d",
 		accent: "#d97757", bold: "#3266c9", italic: "#3f8f6b", code: "#c4613f",
-		error: "#c43d3d", success: "#3f8f6b", warning: "#b8822a",
+		error: "#c43d3d", success: "#35785a", warning: "#b8822a",
 	}),
 	builtin("Pastel", "light", {
 		background: "#f2f0e8", surface: "#e8e6dc", border: "#d6d3c6", text: "#4a4842", textMuted: "#8f8b80",
 		accent: "#4f8a46", bold: "#4f8a46", italic: "#8a5cb5", code: "#b8623b",
-		error: "#c0533f", success: "#4f8a46", warning: "#b8862c",
+		error: "#c0533f", success: "#41723a", warning: "#b8862c",
 	}),
 	builtin("NvChad Onedark", "dark", {
 		background: "#1e222a", surface: "#282c34", border: "#42464e", text: "#abb2bf", textMuted: "#565c64",

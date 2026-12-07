@@ -149,6 +149,10 @@ export default defineConfig([
 		...js.configs.recommended,
 	},
 	{
+		files: ["scripts/smoke-*.mjs"],
+		languageOptions: { globals: globals.browser },
+	},
+	{
 		files: ["electron/**/*.{js,cjs,mjs,ts,tsx}"],
 		languageOptions: {
 			parser: tsParser,
