@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
@@ -261,19 +261,20 @@ export function QuestionDockBar({
 				type="button"
 				data-testid="teach-check-reveal"
 				onClick={onExpand}
-				className="dock-variant flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/40"
+				className="dock-variant group flex w-full flex-col gap-3 px-5 py-5 text-left transition-colors hover:bg-accent/40"
 			>
-				<span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-					<PlayIcon className="size-3.5" />
-				</span>
-				<span className="min-w-0 flex-1">
-					<span className="block text-sm font-medium">Check your understanding</span>
-					<span className="block text-xs text-muted-foreground">
-						<QuestionPreview>{question}</QuestionPreview>
+				<span className="flex items-center gap-3">
+					<span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+						<PlayIcon className="size-4" />
 					</span>
+					<span className="text-base font-medium">Check your understanding</span>
 				</span>
-				<span className="flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-					Open <ChevronRightIcon className="size-3.5" />
+				<span className="text-sm text-muted-foreground">
+					Read back over the lesson, then open the question when you&apos;re ready.
+				</span>
+				{/* The whole card is the button; this is its visible call to action. */}
+				<span className="flex h-9 items-center gap-1.5 self-end rounded-sm bg-foreground px-4 font-ui text-sm font-medium text-background transition-colors duration-100 group-hover:bg-foreground/90">
+					Open question <ArrowRightIcon className="size-4" />
 				</span>
 			</button>
 		);

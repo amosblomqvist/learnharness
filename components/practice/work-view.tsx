@@ -6,13 +6,15 @@ import { PaperView } from "./paper-view";
 import { FileDrop, FileRow, WORK_ACCEPT } from "./file-drop";
 import { MathInline, MathText } from "./math-text";
 import { practiceActions, type SetResponse } from "./practice-api";
+import type { WorkMode } from "./mode-chooser";
 
 const quietButton = "rounded-sm border border-border px-3 py-1.5 font-ui text-[13px] text-foreground transition-colors hover:bg-jlt-hover";
 const primaryButton = "rounded-sm bg-foreground px-3.5 py-1.5 font-ui text-[13px] font-medium text-background transition-[opacity,transform] hover:opacity-90 active:scale-[0.97] disabled:bg-jlt-active disabled:text-jlt-faint";
 
-export function WorkView({ set, elapsed, onChange }: { set: PracticeSet; elapsed: number; onChange: (next: SetResponse) => void }) {
+const changeMode = "font-ui text-[13px] text-jlt-mute underline-offset-2 transition-colors hover:text-foreground hover:underline";
+
+export function WorkView({ set, elapsed, mode, onMode, onChange }: { set: PracticeSet; elapsed: number; mode: WorkMode; onMode: (mode: WorkMode | null) => void; onChange: (next: SetResponse) => void }) {
 	const sub = set.submission;
-	const [inApp, setInApp] = useState(() => !!sub && "answers" in sub);
 	const [files, setFiles] = useState<PracticeFile[]>(() => (sub && "files" in sub ? sub.files : []));
 	const [error, setError] = useState<string | null>(null);
 	const [sending, setSending] = useState(false);
@@ -27,7 +29,7 @@ export function WorkView({ set, elapsed, onChange }: { set: PracticeSet; elapsed
 	};
 	const failedGrading = set.status === "failed" && set.error?.during === "grading";
 
-	if (inApp) return <AnswerForm set={set} onChange={onChange} onPaper={() => setInApp(false)} />;
+	if (mode === "app") return <AnswerForm set={set} onChange={onChange} onChangeMode={() => onMode(null)} />;
 	return (
 		<div className="flex min-h-0 flex-1">
 			<div className="min-w-0 flex-1 overflow-auto bg-jlt-sunk px-8 py-8">
@@ -36,8 +38,7 @@ export function WorkView({ set, elapsed, onChange }: { set: PracticeSet; elapsed
 					<a href={`/api/practice/${set.id}/pdf?download=1`} className={quietButton}>Download PDF</a>
 					<a href={`/api/practice/${set.id}/tex`} className={quietButton}>Download .tex</a>
 					<span className="flex-1" />
-					<button type="button" data-testid="answer-in-app" onClick={() => setInApp(true)} disabled={grading}
-						className="font-ui text-[13px] text-jlt-mute underline-offset-2 transition-colors hover:text-foreground hover:underline">Answer in the app instead</button>
+					<button type="button" data-testid="change-mode" onClick={() => onMode(null)} disabled={grading} className={changeMode}>Change how you take it</button>
 				</div>
 			</div>
 			<aside className="flex w-[min(22rem,45vw)] shrink-0 flex-col gap-2 border-l border-border px-4 py-5">
@@ -74,7 +75,7 @@ function readDraft(id: string): Record<string, InAppAnswer> {
 }
 
 /** Drafts survive a reload. */
-function AnswerForm({ set, onChange, onPaper }: { set: PracticeSet; onChange: (next: SetResponse) => void; onPaper: () => void }) {
+function AnswerForm({ set, onChange, onChangeMode }: { set: PracticeSet; onChange: (next: SetResponse) => void; onChangeMode: () => void }) {
 	const sub = set.submission;
 	const [answers, setAnswers] = useState<Record<string, InAppAnswer>>(() => (sub && "answers" in sub ? sub.answers : {}));
 	const [error, setError] = useState<string | null>(null);
@@ -98,7 +99,7 @@ function AnswerForm({ set, onChange, onPaper }: { set: PracticeSet; onChange: (n
 			<div className="mx-auto w-full max-w-[44rem] px-8 py-8">
 				<div className="mb-6 flex items-baseline justify-between">
 					<p className="font-ui text-[13px] text-jlt-mute">{`${answered} of ${set.problems.length} answered`}</p>
-					<button type="button" onClick={onPaper} disabled={grading} className="font-ui text-[13px] text-jlt-mute underline-offset-2 hover:text-foreground hover:underline">Work on paper instead</button>
+					<button type="button" data-testid="change-mode" onClick={onChangeMode} disabled={grading} className={changeMode}>Change how you take it</button>
 				</div>
 				{set.problems.map((p) => {
 					const a = answers[String(p.n)] ?? {};

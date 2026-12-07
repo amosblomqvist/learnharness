@@ -8,6 +8,7 @@ import { formatClock, timeLeftMs, type PracticeSet } from "@/src/core";
 import { practiceActions, usePracticeSet, type SetResponse } from "./practice-api";
 import { WorkView } from "./work-view";
 import { ResultsView } from "./results-view";
+import { ModeChooser, type WorkMode } from "./mode-chooser";
 
 /** Elapsed seconds since `from` (ISO), ticking. */
 export function useElapsed(from: string | undefined, running: boolean): number {
@@ -49,13 +50,20 @@ export function PracticeScreen({ id, initial }: { id: string; initial?: SetRespo
 	const [rework, setRework] = useState(false);
 	useEffect(() => { if (set?.status === "grading") setRework(false); }, [set?.status]);
 	const started = useRef(false);
+	// This visit's pick, keyed by set so "Retake similar" asks again. Until one is made, a submitted
+	// set opens in the mode it was handed in.
+	const [pick, setPick] = useState<{ id: string; mode: WorkMode | null } | null>(null);
+	const picked = pick?.id === id ? pick.mode : undefined;
+	const setPicked = (next: WorkMode | null) => setPick({ id, mode: next });
+	const sub = set?.submission;
+	const mode: WorkMode | null = picked !== undefined ? picked : sub ? ("answers" in sub ? "app" : "paper") : null;
 
-	// An exam's clock starts the first time its work screen opens.
+	// An exam's clock starts the first time a way to take it is picked.
 	useEffect(() => {
-		if (!set || started.current || set.status !== "ready" || set.kind !== "exam" || !set.config.timeLimitMin || set.startedAt) return;
+		if (!set || mode === null || started.current || set.status !== "ready" || set.kind !== "exam" || !set.config.timeLimitMin || set.startedAt) return;
 		started.current = true;
 		void practiceActions.start(id).then(setData).catch(() => {});
-	}, [set, id, setData]);
+	}, [set, mode, id, setData]);
 
 	const retake = async () => {
 		if (retaking) return;
@@ -100,7 +108,9 @@ export function PracticeScreen({ id, initial }: { id: string; initial?: SetRespo
 					</Centered>
 				)}
 				{set && (set.status === "ready" || set.status === "grading" || (set.status === "failed" && set.problems.length > 0) || (set.status === "graded" && rework)) && (
-					<WorkView set={set} elapsed={elapsed} onChange={setData} />
+					mode === null
+						? <ModeChooser set={set} onPick={setPicked} />
+						: <WorkView set={set} elapsed={elapsed} mode={mode} onMode={setPicked} onChange={setData} />
 				)}
 				{set?.status === "graded" && !rework && <ResultsView set={set} onRework={() => setRework(true)} />}
 			</div>
