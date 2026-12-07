@@ -226,6 +226,11 @@ test("capture locks the row and dismisses an open language menu until capture en
 
 for (const source of ["none", "file", "env"] as const) test(`Language is below the full key row for ${source}-owned keys, including editing`, async () => {
 	const f = await fixture();
+	if (source === "none") {
+		// Without an existing key, Deepgram is no longer implicitly selected.
+		f.state.record.dictation = { ...f.state.record.dictation, engine: "deepgram" };
+		await act(async () => { notifySettingsSaved("dictation"); });
+	}
 	f.state.keys = [{
 		id: "DEEPGRAM_API_KEY", info: AUTH_KEYS.find((key) => key.id === "DEEPGRAM_API_KEY")!,
 		present: source !== "none", masked: source === "none" ? null : "…test (32 chars)",
@@ -266,6 +271,8 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	const select = byTest("dictation-engine");
 	assert.equal(select.tagName, "BUTTON");
 	assert.match(select.textContent!, /Choose an engine/);
+	assert.equal(byTest("key-deepgram_api_key"), null);
+	assert.equal(byTest("row-dictation-language"), null);
 	await click(select);
 	let options = byTest("dictation-engine-menu");
 	assert(options.hasAttribute("data-lh-menu-options"));
@@ -371,4 +378,39 @@ test("clearing each search restores the complete catalog order with Multilingual
 		await search("");
 		assert.deepEqual(order(), expected, `catalog order after clearing ${query}`);
 	}
+});
+
+for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} shows generic language hints without rewriting a saved Deepgram locale`, async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "deepgram", language: "zh-HK" };
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	assert.match(trigger().textContent!, /Cantonese, Traditional/);
+	await click(byTest("dictation-engine"));
+	await click(byTest(`dictation-engine-${engine}`));
+	assert.equal(f.state.record.dictation?.engine, engine);
+	assert.equal(f.state.record.dictation?.language, "zh-HK");
+	assert.deepEqual(f.state.writes, ["zh-HK"], "only engine selection wrote settings");
+	assert.match(byTest("row-dictation-language").textContent!, /Language hint/);
+	assert.match(byTest("row-dictation-language").textContent!, engine === "custom" ? /support depends on your server/ : /no regional or script selection/);
+	assert.match(trigger().textContent!, /Chinese/);
+	assert.doesNotMatch(trigger().textContent!, /Cantonese|Mandarin|Traditional|Simplified/);
+	await click(trigger());
+	const options = [...menu()!.querySelectorAll('[data-testid="dictation-language-list"] button')];
+	assert.equal(options[0]!.textContent, "Automatic (detect language)");
+	assert.ok(options.every(item => /^dictation-language-(multi|[a-z]{2})$/.test(item.getAttribute("data-testid")!)));
+	assert.equal(byTest("dictation-language-zh").textContent, "Chinese");
+	assert.match(byTest("dictation-language-zh").className, /bg-muted\/60/);
+	await key(input(), "Escape");
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-deepgram"));
+	assert.match(trigger().textContent!, /Cantonese, Traditional/);
+	assert.equal(f.state.record.dictation?.language, "zh-HK");
+	await click(byTest("dictation-engine"));
+	await click(byTest(`dictation-engine-${engine}`));
+	await click(trigger());
+	await click(byTest("dictation-language-multi"));
+	assert.equal(f.state.record.dictation?.language, "multi");
+	assert.match(trigger().textContent!, /Automatic/);
 });

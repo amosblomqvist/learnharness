@@ -29,7 +29,7 @@ Sessions are saved locally, including earlier messages when context is compacted
 
 ## Dictation
 
-Choose an engine under **Settings → Providers → Dictation**. Existing Deepgram setups continue to work without changing settings.
+Choose an engine under **Settings → Providers → Dictation**. Existing Deepgram setups continue to work without changing settings; otherwise choose an engine explicitly, even if you already have API keys for other services.
 
 | Engine | Setup and audio processing |
 | --- | --- |
@@ -39,7 +39,7 @@ Choose an engine under **Settings → Providers → Dictation**. Existing Deepgr
 | OpenAI | Add an OpenAI API key or reuse your existing OpenAI model key. Audio is sent to OpenAI. |
 | Groq | Add a Groq API key or reuse your existing Groq model key. Choose a Whisper model. Audio is sent to Groq. |
 
-Use the microphone or **Mod+D** to start and stop. Review the text before sending. **Esc cancellation discards the pending transcript**; stop normally to keep it. The language selector offers automatic recognition via **Multilingual** (where supported by the configured service); Parakeet selects its language automatically. Engines other than Deepgram transcribe the recording after you stop, with a ten-minute recording limit. No recording silently falls back to another engine.
+Use the microphone or **Mod+D** to start and stop. Review the text before sending. **Esc cancellation discards the pending transcript**; stop normally to keep it. Deepgram's language selector offers its supported regional choices and **Multilingual** recognition. OpenAI, Groq and custom servers receive a generic language hint (for example English rather than British English); **Automatic** sends no hint, and support depends on the model or server. Switching engines retains your saved language choice. Parakeet selects its language automatically. Engines other than Deepgram transcribe the recording after you stop, with a ten-minute recording limit. The selected engine is checked before capture starts. No recording silently falls back to another engine. If transcription fails during a send, the send stops and the error and existing draft remain; already finalized Deepgram words are kept.
 
 ## Use local files in a session
 

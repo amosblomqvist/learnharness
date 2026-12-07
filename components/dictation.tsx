@@ -8,7 +8,7 @@ import { DICTATION_SAMPLE_RATE } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
-import { DICTATION_KEYLESS, DictationSetupError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
+import { DICTATION_KEYLESS, DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
 export { isDictationActive } from "@/components/dictation-state";
 export { DICTATION_KEYLESS, WARM_TOKEN_TTL_MS, createWarmMinter, type WarmMinter } from "@/components/dictation-engines";
 
@@ -134,7 +134,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 }): Dictation {
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
-	const { getConfig, section } = useDictationLanguage();
+	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage();
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
 	const setPhase = useCallback((next: DictationPhase) => { phaseRef.current = next; setPhaseState(next); }, []);
@@ -164,12 +164,11 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const waitersRef = useRef<Array<{ resolve: () => void; reject: (error: unknown) => void }>>([]);
 	const appendFailureRef = useRef<{ error: unknown } | null>(null);
 	const appendPendingRef = useRef(false);
-	const selectedEngine = section === undefined ? undefined : section.engine ?? "deepgram";
 	const selectedRef = useRef(selectedEngine);
 	selectedRef.current = selectedEngine;
 	// Warm only the selected streaming engine, not every mounted input.
 	useEffect(() => { if (selectedEngine === "deepgram") warmDeepgram(); }, [selectedEngine]);
-	useEffect(() => { setError(null); setSetupRow(null); }, [selectedEngine]);
+	useEffect(() => { if (phaseRef.current === "idle") { setError(null); setSetupRow(null); } }, [selectedEngine]);
 
 	const stopMic = useCallback(() => {
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
@@ -178,7 +177,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		sourceRef.current = null;
 	}, []);
 
-	/** Tear down once; only a successful transport result may append. */
+	/** Tear down once; preserve finalized streaming words even on failure. */
 	const cleanup = useCallback((text = "", failure?: { error: unknown }, warmNext = true) => {
 		const endGen = ++genRef.current;
 		const wasOwner = recordingOwner === owner;
@@ -191,7 +190,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		let deliveryFailure = appendPendingRef.current;
 		if (deliveryFailure) failure = { error: new DOMException("Dictation transcript delivery canceled", "AbortError") };
 		appendPendingRef.current = false;
-		if (text && !failure) {
+		if (text && !deliveryFailure) {
 			try { appended = (destinationRef.current?.append ?? appendRef.current)(text); }
 			catch (error) { failure = { error }; deliveryFailure = true; }
 		}
@@ -215,7 +214,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		if (appended && typeof (appended as PromiseLike<unknown>).then === "function") {
 			appendPendingRef.current = true;
 			setPhase("stopping");
-			void Promise.resolve(appended).then(() => complete(), (error: unknown) => { deliveryFailure = true; complete({ error }); });
+			void Promise.resolve(appended).then(() => complete(failure), (error: unknown) => { deliveryFailure = true; complete({ error }); });
 		} else complete(failure);
 	}, [owner, setPhase, stopMic]);
 
@@ -256,8 +255,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const controller = new AbortController();
 		controllerRef.current = controller;
 		try {
-			const config = await getConfig();
+			const config = await confirmRecordingConfig();
 			if (gen !== genRef.current) return;
+			if (!config) throw new DictationSetupError("Choose a dictation engine in Settings.", "dictation");
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
@@ -267,7 +267,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			void session.result.then(text => {
 				if (gen === genRef.current) cleanup(text);
 			}, error => {
-				if (gen === genRef.current) cleanup("", { error });
+				if (gen === genRef.current) cleanup(error instanceof DictationTransportError ? error.transcript : "", { error });
 			});
 			const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
 			if (gen !== genRef.current) { for (const track of stream.getTracks()) track.stop(); return; }
@@ -301,7 +301,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				? "Microphone permission denied" : error instanceof Error ? error.message : "Dictation unavailable";
 			cleanup("", { error: new Error(message) });
 		}
-	}, [getConfig, cleanup, owner, primary, setPhase, stop]);
+	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop]);
 
 	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup(); }, [cleanup]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {

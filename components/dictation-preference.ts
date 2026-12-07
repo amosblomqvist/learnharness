@@ -2,14 +2,14 @@
 
 import { useSyncExternalStore } from "react";
 import {
-	FACTORY_SETTINGS, sanitizeDictationSettings, sanitizeUserSettings,
-	type DictationLanguage, type DictationSettings, type UserSettings,
+	FACTORY_SETTINGS, sanitizeDictationSettings, sanitizeUserSettings, isDictationEngineId,
+	type DictationEngineId, type DictationLanguage, type DictationSettings, type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 
 export type DictationRunConfig = Required<DictationSettings>;
 const resolve = (section: DictationSettings): DictationRunConfig => ({ ...FACTORY_SETTINGS.dictation, ...section });
-const INITIAL = { section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, saving: false, error: null as string | null };
+const INITIAL = { section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, selectedEngine: undefined as DictationEngineId | null | undefined, saving: false, error: null as string | null };
 
 /** One confirmed section and one write in flight, shared by every surface. */
 export function createDictationLanguageStore(request: typeof fetch, saved: () => void = () => {}) {
@@ -26,7 +26,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	};
 	const publishSection = (section: DictationSettings) => publish({ section, language: resolve(section).language, error: null });
 
-	function loadConfig(refresh = false): Promise<DictationRunConfig> {
+	function loadConfig(refresh = false, preserveSaveError = false): Promise<DictationRunConfig> {
 		if (writing) return getConfig();
 		if (reading && !refresh) return reading;
 		if (!refresh && !needsRead && snapshot.section !== undefined) return Promise.resolve(resolve(snapshot.section));
@@ -34,9 +34,9 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		needsRead = true;
 		reading = Promise.resolve().then(async () => {
 			try {
-				const res = await request("/api/settings");
+				const res = await request("/api/settings", { cache: "no-store" });
 				if (!res.ok) throw new Error();
-				const body = await res.json() as { settings: UserSettings | null };
+				const body = await res.json() as { settings: UserSettings | null; dictationEngine?: unknown };
 				if (!("settings" in body)) throw new Error();
 				const record = sanitizeUserSettings(body.settings);
 				if (body.settings !== null && record === null) throw new Error();
@@ -44,7 +44,8 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				const section = record?.dictation ?? {};
 				needsRead = false;
 				unconfirmedSelection = false;
-				publishSection(section);
+				const selectedEngine = isDictationEngineId(body.dictationEngine) || body.dictationEngine === null ? body.dictationEngine : undefined;
+				publish({ section, language: resolve(section).language, selectedEngine, error: preserveSaveError && snapshot.error === "Could not save dictation settings. Try again." ? snapshot.error : null });
 				return resolve(section);
 			} catch {
 				if (version !== revision) return getConfig();
@@ -77,6 +78,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				needsRead = false;
 				unconfirmedSelection = false;
 				publishSection(desired);
+				if (desired.engine) publish({ selectedEngine: desired.engine });
 				saved();
 				return true;
 			} catch {
@@ -102,7 +104,19 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		}
 	}
 
+	/** Preferences can remain cached for UI/navigation, but audio routing
+	 * must use a fresh server snapshot at each start. Failed engine writes
+	 * remain fail-closed until a confirmed save/explicit refresh. */
+	async function confirmRecordingConfig(): Promise<DictationRunConfig | null> {
+		await getConfig();
+		await loadConfig(true, true);
+		const config = await getConfig();
+		if (snapshot.selectedEngine === undefined) throw new Error("Could not confirm dictation engine. Try again.");
+		return snapshot.selectedEngine === null ? null : { ...config, engine: snapshot.selectedEngine };
+	}
+
 	return {
+		confirmRecordingConfig,
 		load: async (refresh = false) => (await loadConfig(refresh)).language,
 		save: (language: DictationLanguage) => savePatch({ language }),
 		getLanguage: async () => (await getConfig()).language,
@@ -134,5 +148,5 @@ function subscribe(listener: () => void) {
 
 export function useDictationLanguage() {
 	const snapshot = useSyncExternalStore(subscribe, store.getSnapshot, store.getServerSnapshot);
-	return { ...snapshot, load: store.load, save: store.save, getLanguage: store.getLanguage, getConfig: store.getConfig, savePatch: store.savePatch };
+	return { ...snapshot, load: store.load, save: store.save, getLanguage: store.getLanguage, getConfig: store.getConfig, confirmRecordingConfig: store.confirmRecordingConfig, savePatch: store.savePatch };
 }

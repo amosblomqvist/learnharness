@@ -1,5 +1,5 @@
 import {
-	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, isDictationEngineId, isDictationLanguage, isGroqDictationModel,
+	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, batchDictationLanguageHint, isDictationEngineId, isDictationLanguage, isGroqDictationModel,
 } from "../core/dictation.ts";
 import { normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
@@ -169,7 +169,8 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 		form.append("file", wav(pcm), "dictation.wav");
 		form.append("model", engine === "openai" ? "gpt-transcribe" : engine === "groq" ? config.groqModel : config.customModel);
 		form.append("response_format", "json");
-		if (config.language !== "multi") form.append("language", config.language.split("-")[0]!);
+		const languageHint = batchDictationLanguageHint(config.language);
+		if (languageHint) form.append("language", languageHint);
 		const upstream = await deps.fetchFn(endpoint, {
 			method: "POST", redirect: "error", cache: "no-store", signal,
 			headers: key ? { Authorization: `Bearer ${key.trim()}` } : undefined,

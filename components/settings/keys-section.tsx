@@ -30,6 +30,7 @@ import {
 	CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
 	CUSTOM_PROVIDER,
 	normalizeBaseUrl,
+	selectedDictationEngine,
 	type AuthKeyStatus,
 	type AuthProviderInfo,
 	type CustomModel,
@@ -169,6 +170,7 @@ function KeyTableRow({
 	label,
 	docsUrl,
 	status,
+	visible = true,
 	expanded,
 	onToggle,
 	onSave,
@@ -180,6 +182,8 @@ function KeyTableRow({
 	/** The "Get a key ↗" target — curated keys carry one. */
 	docsUrl?: string;
 	status: AuthKeyStatus;
+	/** Keep the owner mounted while its dictation engine is not selected. */
+	visible?: boolean;
 	expanded: boolean;
 	onToggle: () => void;
 	onSave: (value: string) => Promise<string | null>;
@@ -212,6 +216,9 @@ function KeyTableRow({
 		if (err) setError(err);
 		setBusy(false);
 	}
+
+	// Retain the draft owner but no focus targets while another engine is selected.
+	if (!visible) return null;
 
 	// INLINE editing (owner, fix wave: "type the keys in line — more
 	// table-like"): the expanded row becomes the editor itself — label
@@ -374,6 +381,14 @@ function AddProviderRow({
 	);
 }
 
+const DICTATION_KEY_ROWS = [
+	{ engine: "deepgram", id: "DEEPGRAM_API_KEY", row: "DEEPGRAM_API_KEY", label: "Deepgram API key", testid: "key-deepgram_api_key" },
+	{ engine: "openai", id: "OPENAI_API_KEY", row: "dictation:OPENAI_API_KEY", label: "OpenAI API key", testid: "dictation-key-openai" },
+	{ engine: "groq", id: "GROQ_API_KEY", row: "dictation:GROQ_API_KEY", label: "Groq API key", testid: "dictation-key-groq" },
+] as const;
+const CUSTOM_DICTATION_ROW = "dictation:custom";
+const isDictationEditor = (row: string | null) => row === CUSTOM_DICTATION_ROW || DICTATION_KEY_ROWS.some(item => item.row === row);
+
 export function KeysSection({
 	/** A deep-linked row to unfold on arrival (zero-keys wave): the
 	 *  dictation error's click lands here on DEEPGRAM_API_KEY. Followed
@@ -400,10 +415,17 @@ export function KeysSection({
 	const [custom, setCustom] = useState<CustomStatus | null>(null);
 	const [addingCustom, setAddingCustom] = useState(false);
 	const [customEditorMounted, setCustomEditorMounted] = useState(false);
+	const engine = selectedDictationEngine(dictation?.engine, statuses?.some(status => status.id === "DEEPGRAM_API_KEY" && status.present) ?? false);
+	const engineRow = engine === "custom" ? CUSTOM_DICTATION_ROW : DICTATION_KEY_ROWS.find(item => item.engine === engine)?.row;
+	const hiddenEditor = isDictationEditor(openRow) && engineRow !== openRow;
+	// A switch folds the old editor, but its mounted owner retains the draft.
+	useEffect(() => {
+		if (hiddenEditor && dictation !== undefined && statuses !== null) setOpenRow(null);
+	}, [hiddenEditor, dictation, statuses]);
 	const editorScopeRef = useRef<HTMLDivElement>(null);
 	useInteractionLayer({
 		kind: "view", rootRef: editorScopeRef,
-		enabled: openRow !== null || adding !== null || addingCustom,
+		enabled: (openRow !== null && !hiddenEditor) || adding !== null || addingCustom,
 		onClose: () => {
 			setOpenRow(null);
 			setAdding(null);
@@ -411,6 +433,14 @@ export function KeysSection({
 			return "closed";
 		},
 	});
+	function toggleDictationEditor(row: string) {
+		setAdding(null);
+		setAddingCustom(false);
+		setOpenRow(previous => previous === row ? null : row);
+	}
+	function foldDictationEditor(row: string) {
+		setOpenRow(previous => previous === row ? null : previous);
+	}
 	const discardCustomEditor = () => { setAddingCustom(false); setCustomEditorMounted(false); };
 	const discardProviderEditor = (id: string) => {
 		setAdding(null);
@@ -497,13 +527,8 @@ export function KeysSection({
 	}
 
 	const { providerRows, toolRows, unknownRows, addable } = classifyKeys(statuses, providers);
-	const engine = dictation?.engine ?? "deepgram";
 	const deepgram = toolRows.find(status => status.id === "DEEPGRAM_API_KEY")!;
-	const dictationKey = engine === "deepgram" ? deepgram : engine === "openai" || engine === "groq" ? (() => {
-		const id = engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY";
-		return statuses.find(status => status.id === id) ?? { id, info: null, present: false, masked: null, source: "none" as const, shadowedByEnv: false };
-	})() : null;
-	const dictationKeyRow = engine === "deepgram" ? "DEEPGRAM_API_KEY" : `dictation:${dictationKey?.id}`;
+
 
 	async function saveNewProvider(p: ProviderKeyInfo, value: string) {
 		const err = await saveKey(p.envVar, value);
@@ -539,7 +564,7 @@ export function KeysSection({
 					<CustomEndpointRow
 						status={custom}
 						expanded={addingCustom}
-						onToggle={() => { setCustomEditorMounted(true); setAddingCustom((v) => !v); }}
+						onToggle={() => { setOpenRow(row => isDictationEditor(row) ? null : row); setCustomEditorMounted(true); setAddingCustom((v) => !v); }}
 					/>
 				)}
 				{customEditorMounted && (
@@ -574,6 +599,7 @@ export function KeysSection({
 					<AddProviderRow
 						addable={custom?.baseUrl ? addable : [...addable, CUSTOM_PROVIDER_INFO]}
 						onPick={(p) => {
+							setOpenRow(row => isDictationEditor(row) ? null : row);
 							setAddError(null);
 							if (p.id === CUSTOM_PROVIDER.id) {
 								setAdding(null);
@@ -613,20 +639,18 @@ export function KeysSection({
 
 			<SettingsGroup label="Dictation" testid="group-dictation">
 				<DictationEngineSetting deepgramReady={deepgram.present} />
-				{dictationKey && <KeyTableRow
-					key={dictationKey.id}
-					label={dictationKey.info?.label ?? (engine === "openai" ? "OpenAI API key" : engine === "groq" ? "Groq API key" : dictationKey.id)}
-					docsUrl={dictationKey.info?.docsUrl}
-					status={dictationKey}
-					expanded={openRow === dictationKeyRow}
-					onToggle={() => setOpenRow(openRow === dictationKeyRow ? null : dictationKeyRow)}
-					onSave={async value => { const err = await saveKey(dictationKey.id, value); if (!err) setOpenRow(null); return err; }}
-					onCancel={() => setOpenRow(null)}
-					onDelete={() => deleteKey(dictationKey.id)}
-					testid={engine === "deepgram" ? "key-deepgram_api_key" : `dictation-key-${engine}`}
-				/>}
-				{engine === "parakeet" ? <ParakeetDictationSettings /> : <>
-					{engine === "custom" && <CustomDictationSettings />}
+				{DICTATION_KEY_ROWS.map(item => {
+					const status = item.engine === "deepgram" ? deepgram : statuses.find(value => value.id === item.id) ?? { id: item.id, info: null, present: false, masked: null, source: "none" as const, shadowedByEnv: false };
+					return <KeyTableRow key={item.row} visible={engine === item.engine}
+						label={status.info?.label ?? item.label} docsUrl={status.info?.docsUrl} status={status}
+						expanded={openRow === item.row} onToggle={() => toggleDictationEditor(item.row)}
+						onSave={async value => { const err = await saveKey(item.id, value); if (!err) foldDictationEditor(item.row); return err; }}
+						onCancel={() => foldDictationEditor(item.row)} onDelete={() => deleteKey(item.id)} testid={item.testid}
+					/>;
+				})}
+				<CustomDictationSettings shown={engine === "custom"} expanded={openRow === CUSTOM_DICTATION_ROW}
+					onToggle={() => toggleDictationEditor(CUSTOM_DICTATION_ROW)} onFold={() => foldDictationEditor(CUSTOM_DICTATION_ROW)} />
+				{engine === "parakeet" ? <ParakeetDictationSettings /> : engine !== null && <>
 					{engine === "groq" && <GroqDictationModelSetting />}
 					<DictationLanguageSetting />
 					{engine === "deepgram" && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">

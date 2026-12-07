@@ -17,6 +17,7 @@ const { customSttKeyGet, customSttKeyMutation } = await import("../src/server/cu
 const { writeSettings } = await import("../src/store/settings.ts");
 const { authStore, writeCustomSttAuth } = await import("../src/store/auth.ts");
 const { PUT: putSettings } = await import("../app/api/settings/[section]/route.ts");
+const { GET: getSettings } = await import("../app/api/settings/route.ts");
 
 const defaults: Required<DictationSettings> = {
 	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo",
@@ -46,6 +47,22 @@ function mutation(method: string, body: object) {
 	}));
 }
 const getKey = () => customSttKeyGet(new Request("http://localhost/api/stt/custom-key"));
+
+test("settings reports the live engine choice, without exposing credentials or persisting defaults", async () => {
+	writeSettings({ version: 1, dictation: { language: "pl" } });
+	const first = await getSettings();
+	assert.equal(first.headers.get("cache-control"), "no-store");
+	const absent = await first.json();
+	assert.equal(absent.dictationEngine, null, "unrelated API keys never select dictation");
+	assert.equal(absent.settings.dictation.engine, undefined);
+	fs.writeFileSync(authFile, JSON.stringify({ ...fakeKeys, DEEPGRAM_API_KEY: "fake-deepgram" }));
+	const legacy = await (await getSettings()).json();
+	assert.equal(legacy.dictationEngine, "deepgram");
+	assert.equal(legacy.settings.dictation.engine, undefined);
+	assert.ok(!JSON.stringify(legacy).includes("fake-deepgram"));
+	writeSettings({ version: 1, dictation: { engine: "parakeet" } });
+	assert.equal((await (await getSettings()).json()).dictationEngine, "parakeet");
+});
 
 for (const engine of ["openai", "groq", "custom"] as const) {
 	test(`${engine} receives one WAV multipart request with correct model/language and own credential`, async () => {
@@ -95,6 +112,16 @@ test("keyless custom and multilingual omit authorization and language; other clo
 		return Response.json({ text: "" });
 	}));
 	assert.equal(called, true);
+	assert.equal(res.status, 200);
+});
+
+test("a saved Chinese regional preference is sent only as the generic batch language hint", async () => {
+	const config = { ...defaults, language: "zh-HK" } as const;
+	writeSettings({ version: 1, dictation: config });
+	const res = await batchTranscriptionPost(recording(config), "openai", deps(async (_url, init) => {
+		assert.equal((init?.body as FormData).get("language"), "zh");
+		return Response.json({ text: "文字" });
+	}));
 	assert.equal(res.status, 200);
 });
 

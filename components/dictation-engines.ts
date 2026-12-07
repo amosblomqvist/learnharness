@@ -52,6 +52,14 @@ export interface DictationSession {
 }
 interface SessionEvents { ready(): void; limit(): void }
 
+/** A terminal streaming failure can still carry finalized speech. Unlike
+ * cancel, transport failure must deliver these words before rejecting Finish. */
+export class DictationTransportError extends Error {
+	constructor(readonly transcript: string, cause: unknown) {
+		super(cause instanceof Error ? cause.message : "Deepgram connection lost", { cause });
+	}
+}
+
 function completion() {
 	let resolve!: (text: string) => void;
 	let reject!: (error: unknown) => void;
@@ -81,8 +89,9 @@ function deepgramSession(config: DictationRunConfig, token: Promise<string>, eve
 		if (ended) return;
 		ended = true;
 		close();
-		if (error) done.reject(error);
-		else done.resolve(finals.join(" "));
+		const text = finals.join(" ");
+		if (error) done.reject(text ? new DictationTransportError(text, error) : error);
+		else done.resolve(text);
 	}
 	function closeStream() {
 		if (!socket || socket.readyState !== WebSocket.OPEN) return;
