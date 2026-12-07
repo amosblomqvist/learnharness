@@ -78,7 +78,9 @@ function closesEarlierEmphasis(text: string, gap: number): boolean {
  * pairs and can append a bogus closing `__` after a literal gap. Don't
  * escape or otherwise change the input: the repair's own addition is the
  * only text we may remove. The built-in runs at priority 40, before custom
- * handlers with equal priority. Render tests pin that ordering.
+ * handlers with equal priority. This is deliberately conservative, not a
+ * complete underscore repair. On remend upgrades, keep the ordering probe
+ * and the streaming render regressions (including partial table rows) passing.
  *
  * The caller exposes these through an options getter: remend reads handlers
  * once per synchronous invocation, giving each invocation its own snapshot.

@@ -480,6 +480,39 @@ describe("render — a gap written as underscores", () => {
 			assert.equal(live(md), expected, JSON.stringify(md));
 		}
 	});
+	it("shows exactly the underscores received at each partial run while streaming", () => {
+		for (let count = 1; count <= 6; count++) {
+			const md = `Fill: ${"_".repeat(count)}`;
+			assert.ok(live(md).includes(`<p>${md}</p>`), JSON.stringify(md));
+		}
+	});
+	it("keeps a partial table row's next cell empty rather than injecting underscores", () => {
+		const row = "| a ___ text |";
+		assert.ok(live(row).includes(`<p>${row}</p>`));
+		const md = `| A | B |\n| --- | --- |\n${row}`;
+		const cells = [...live(md).matchAll(/<td\b[^>]*>(.*?)<\/td>/g)].map(match => match[1]);
+		assert.deepEqual(cells, ["a ___ text", ""]);
+	});
+	it("limitation: a later matched underscore delimiter hides an earlier gap from the repair guard", () => {
+		const md = "One ___ and __bold__ text";
+		const html = live(md);
+		assert.equal(html, mainLive(md));
+		assert.match(html, /One ___ and <strong[^>]*>bold<\/strong> text__<\/p>/);
+	});
+	it("limitation: currency before a gap is conservatively treated as possible unclosed math", () => {
+		const md = "It costs $5; fill ___ now";
+		const html = live(md);
+		assert.equal(html, mainLive(md));
+		assert.ok(html.includes(`<p>${md}__</p>`));
+	});
+	for (const suffix of [", please", "? Then answer."]) {
+		it(`limitation: punctuation opener in "Fill: ___${suffix}" keeps main's emphasis repair`, () => {
+			const md = `Fill: ___${suffix}`;
+			const html = live(md);
+			assert.equal(html, mainLive(md));
+			assert.ok(html.includes("<p>Fill: _<strong") && html.includes(`>${suffix}</strong></p>`), html);
+		});
+	}
 	it("still closes bold cut off mid-stream, and leaves underscores in code alone", () => {
 		assert.ok(live("plain **bold").includes("<strong"), "the repair still runs");
 		assert.ok(live("a `x ___ y` b").includes("x ___ y"), "inline code is untouched");
