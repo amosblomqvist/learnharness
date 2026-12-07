@@ -493,11 +493,28 @@ test("generated website verifier shares package acceptance, metadata, errors and
 	fs.writeFileSync(path.join(site, "package.json"), JSON.stringify({ type: "module" }));
 	const publicFeed = JSON.stringify({ schemaVersion: 1, plugins: [] });
 	fs.writeFileSync(path.join(site, "community-plugins.json"), publicFeed);
+	const runSync = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("../scripts/sync-community-catalog.ts", import.meta.url)), ...args, site], { encoding: "utf8" });
 	const sync = (...args: string[]) => {
-		const result = spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("../scripts/sync-community-catalog.ts", import.meta.url)), ...args, site], { encoding: "utf8" });
+		const result = runSync(...args);
 		assert.equal(result.status, 0, result.stderr || result.stdout);
 	};
 	sync(); sync("--check");
+	const verifierPath = path.join(site, "plugins/catalog/package-verifier.js");
+	const originalVerifier = fs.readFileSync(verifierPath, "utf8");
+	const driftedVerifier = `${originalVerifier}\n// Local drift\n`;
+	fs.writeFileSync(verifierPath, driftedVerifier);
+	const assertDrift = () => {
+		const result = runSync("--check");
+		assert.notEqual(result.status, 0);
+		assert.match(result.stderr, /Website catalog artifact is out of sync: plugins\/catalog\/package-verifier\.js/);
+	};
+	assertDrift();
+	assert.equal(fs.readFileSync(verifierPath, "utf8"), driftedVerifier, "check never repairs an artifact");
+	fs.rmSync(verifierPath);
+	assertDrift();
+	assert.equal(fs.existsSync(verifierPath), false, "check never creates a missing artifact");
+	sync(); sync("--check");
+	assert.equal(fs.readFileSync(verifierPath, "utf8"), originalVerifier);
 	assert.equal(fs.readFileSync(path.join(site, "community-plugins.json"), "utf8"), publicFeed);
 	const generated: { verifyCommunityPluginPackage: typeof verifyCommunityPluginPackage } = await import(pathToFileURL(path.join(site, "plugins/catalog/package-verifier.js")).href);
 	const valid = (prefix = "", fields = {}) => zip([[`${prefix}manifest.json`, manifest("1.0.0", { backend: undefined, ...fields })], [`${prefix}main.js`, "// inert fixture"], [`${prefix}assets/example.txt`, "asset"], [`${prefix}docs/example.txt`, "documentation"]]);
