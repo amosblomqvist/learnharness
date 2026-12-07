@@ -150,4 +150,40 @@ for (const asset of [
 	}
 }
 
+// The native dictation worker is outside Next's module graph. The pinned
+// addon expects its platform package as a sibling; check the actual closure
+// (including the shared libraries) rather than merely the .node entrypoint.
+const sherpaPlatform = `sherpa-onnx-${process.platform === "win32" ? "win" : process.platform}-${process.arch}`;
+const sherpaLibs = process.platform === "win32"
+	? ["onnxruntime_providers_shared.dll", "onnxruntime.dll", "sherpa-onnx-c-api.dll", "sherpa-onnx-cxx-api.dll"]
+	: ["libonnxruntime", "libsherpa-onnx-c-api", "libsherpa-onnx-cxx-api"].map((name) => `${name}.${process.platform === "darwin" ? "dylib" : "so"}`);
+const sherpaFiles = [
+	"package.json", "addon.js", "addon-static-import.js", "sherpa-onnx.js", "audio-tagg.js", "keyword-spotter.js",
+	"non-streaming-asr.js", "non-streaming-speaker-diarization.js", "non-streaming-speech-denoiser.js", "non-streaming-tts.js",
+	"online-speech-denoiser.js", "punctuation.js", "resampler.js", "speaker-identification.js", "spoken-language-identification.js",
+	"streaming-asr.js", "types.js", "vad.js",
+];
+for (const asset of [
+	"src/server/local-stt/worker.cjs", "src/server/local-stt/split.cjs",
+	...sherpaFiles.map((name) => `node_modules/sherpa-onnx-node/${name}`),
+	...["sherpa-onnx.node", "package.json", ...sherpaLibs].map((name) => `node_modules/${sherpaPlatform}/${name}`),
+]) {
+	const target = path.join(STANDALONE, asset);
+	if (!exists(target) || !fs.lstatSync(target).isFile()) {
+		console.error(`[build-server] native dictation asset missing or not a regular file: ${asset}`);
+		process.exit(1);
+	}
+}
+for (const pkg of ["sherpa-onnx-node", sherpaPlatform]) {
+	if (!fs.lstatSync(path.join(STANDALONE, "node_modules", pkg)).isDirectory()) {
+		console.error(`[build-server] REFUSING: node_modules/${pkg} is not a real directory; installer link flattening would break its sibling lookup.`);
+		process.exit(1);
+	}
+}
+const hashedModules = path.join(STANDALONE, ".next", "node_modules");
+if (exists(hashedModules) && fs.readdirSync(hashedModules).some((name) => name.startsWith("sherpa-onnx"))) {
+	console.error("[build-server] REFUSING: app bundle imports sherpa-onnx; only the unbundled worker may load it.");
+	process.exit(1);
+}
+
 console.log("[build-server] server payload ready:", STANDALONE);
