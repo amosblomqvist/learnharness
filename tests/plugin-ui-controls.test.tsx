@@ -73,7 +73,11 @@ test("all standalone mounts render shared native semantics, explicit acknowledge
 	}
 	const outside = document.getElementById("outside")!; outside.focus(); target.setAttribute("inert", "");
 	input.focus(); assert.equal(document.activeElement, outside); target.removeAttribute("inert");
-	await act(async () => input.update({ disabled: true })); input.focus(); assert.equal(document.activeElement, outside);
+	await act(async () => {
+		toggle.update({ disabled: true }); button.click(); toggle.focus();
+		assert.equal(errors.length, 1, "a newly disabled control cannot publish from stale DOM"); assert.ok(document.activeElement === outside);
+		input.update({ disabled: true }); input.focus(); assert.ok(document.activeElement === outside);
+	});
 	await act(async () => input.dispose()); input.focus(); assert.equal(document.activeElement, outside); assert.equal(textSlot.children.length, 0);
 }));
 
@@ -85,11 +89,13 @@ test("option selection stays controlled by stable keys, uses local walking, and 
 	await mounted(() => ui.mountAnsweredOptions(answered, { label: "Result", options: [
 		{ key: "a", label: "selected right", correct: true, selected: true }, { key: "b", label: "selected wrong", correct: false, selected: true },
 		{ key: "c", label: "unselected right", correct: true, selected: false }, { key: "d", label: "unselected wrong", correct: false, selected: false },
-		{ key: "e", label: "ungraded selected", selected: true }, { key: "f", label: "ungraded unselected", selected: false },
+		{ key: "e", label: "ungraded selected", selected: true, description: "Feedback detail" }, { key: "f", label: "ungraded unselected", selected: false },
 	] }, options));
 	const [a, b, c] = [...live.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
 	assert.equal(a!.getAttribute("aria-checked"), "true"); assert.equal(b!.disabled, true);
-	assert.equal(c!.querySelector("a"), null, "markdown links inside an option are inert presentation"); assert.match(c!.textContent!, /Link.*math/s);
+	assert.equal(c!.querySelector("a"), null, "markdown links inside an option are passive presentation"); assert.match(c!.textContent!, /Link.*math/s);
+	const description = document.getElementById(c!.getAttribute("aria-describedby")!);
+	assert.equal(description?.textContent, "Details"); assert.equal(description?.closest("[inert]"), null);
 	handle.focus(); assert.equal(document.activeElement, a);
 	await act(async () => { assert.equal(key(a!, "ArrowDown").defaultPrevented, true); }); assert.equal(document.activeElement, c); assert.deepEqual(chosen, []);
 	assert.equal(key(c!, "Enter").defaultPrevented, false, "the editor/host retains Enter ownership");
@@ -102,6 +108,8 @@ test("option selection stays controlled by stable keys, uses local walking, and 
 	assert.match(resultRows[0]!.className, /border-success\/60 bg-success\/10/); assert.match(resultRows[1]!.className, /border-error\/60 bg-error\/10/);
 	assert.match(resultRows[2]!.className, /border-success\/40/); assert.match(resultRows[4]!.className, /border-primary bg-accent/);
 	assert.equal(resultRows[2]!.getAttribute("aria-label"), "unselected right, not selected, correct option");
+	const feedbackDetail = document.getElementById(resultRows[4]!.getAttribute("aria-describedby")!);
+	assert.equal(feedbackDetail?.textContent, "Feedback detail"); assert.equal(feedbackDetail?.closest("[inert]"), null);
 }));
 
 test("confidence uses native geometry and six focused stops; readouts accept historical non-stop percentages", () => fixture(async ({ ui, target, options }) => {
@@ -121,7 +129,31 @@ test("confidence uses native geometry and six focused stops; readouts accept his
 	assert.match(live.textContent!, /—/); assert.equal(range.disabled, true); assert.match(staticSlot.textContent!, /100%/);
 }));
 
-test("rich option/disclosure mounts preserve stable identities, and abort and clean on removal/collapse/dispose", () => fixture(async ({ ui, target, options }) => {
+test("same-turn focus uses accepted choice identities, order, selection and disabled state before React commits", () => fixture(async ({ ui, target, options }) => {
+	const choices = [{ value: "a", label: "A" }, { value: "b", label: "B" }, { value: "c", label: "C" }];
+	const segmentSlot = slot(target), listSlot = slot(target); const changes: unknown[] = [];
+	const onChange = (value: unknown) => { changes.push(value); };
+	const rows = choices.map(choice => ({ key: choice.value, label: choice.label }));
+	const { segment, list } = await mounted(() => ({
+		segment: ui.mountSegmentedControl(segmentSlot, { label: "Segment", options: choices, value: "a", onChange }, options),
+		list: ui.mountOptionList(listSlot, { label: "List", mode: "single", options: rows, selected: ["a"], onChange }, options),
+	}));
+	const [sa, sb, sc] = [...segmentSlot.querySelectorAll<HTMLButtonElement>("button")];
+	const [la, lb, lc] = [...listSlot.querySelectorAll<HTMLButtonElement>("button")];
+	await act(async () => {
+		segment.update({ options: [choices[2]!, { ...choices[0]!, disabled: true }, choices[1]!] }); segment.focus();
+		assert.ok(document.activeElement === sc, "skip newly disabled selection and use latest option order");
+		sa!.click(); assert.deepEqual(changes, []);
+		segment.update({ options: [choices[1]!, choices[2]!], value: "b" }); segment.focus(); assert.ok(document.activeElement === sb);
+		list.update({ options: [rows[2]!, { ...rows[0]!, disabled: true }, rows[1]!] }); list.focus(); assert.ok(document.activeElement === lc);
+		la!.click(); assert.deepEqual(changes, []);
+		list.update({ options: [rows[1]!, rows[2]!], selected: ["b"] }); list.focus(); assert.ok(document.activeElement === lb);
+		list.update({ disabled: true }); lc!.click(); list.focus(); assert.ok(document.activeElement === lb); assert.deepEqual(changes, []);
+		segment.update({ disabled: true }); sc!.click(); segment.focus(); assert.ok(document.activeElement === lb); assert.deepEqual(changes, []);
+	});
+}));
+
+for (const strict of [false, true]) test(`rich option/disclosure mounts abort and clean every generation on removal/collapse/dispose (${strict ? "StrictMode replay" : "stable production identity"})`, () => fixture(async ({ ui, target, options }) => {
 	const optionSlot = slot(target), disclosureSlot = slot(target), records: { signal: AbortSignal; cleanups: number; resolve: (cleanup: () => void) => void; node: Element }[] = [];
 	const rich: PluginUiContent = (container, signal) => {
 		const node = document.createElement("em"); node.textContent = "rich"; container.append(node);
@@ -136,16 +168,23 @@ test("rich option/disclosure mounts preserve stable identities, and abort and cl
 		disclosure = ui.mountDisclosure(disclosureSlot, { label: "Detail", expanded: true, content: rich, onChange(value) { disclosure.update({ expanded: value }); } }, options);
 	});
 	const live = () => records.filter(record => !record.signal.aborted);
-	assert.equal(live().length, 2); const [optionContent, disclosureContent] = live();
-	assert.ok(optionSlot.contains(optionContent!.node)); assert.ok(disclosureSlot.contains(disclosureContent!.node));
-	await act(async () => list.update({ options: [other, row], selected: ["rich"] })); assert.equal(live().length, 2); assert.ok(optionSlot.querySelector("em") === optionContent!.node, `stable content identity; old aborted=${optionContent!.signal.aborted}; mounts=${records.length}; DOM=${optionSlot.innerHTML}`);
+	assert.equal(live().length, 2); const old = live().find(record => optionSlot.contains(record.node))!;
+	assert.ok(old); assert.ok(live().some(record => disclosureSlot.contains(record.node)));
+	await act(async () => list.update({ options: [other, row], selected: ["rich"] })); assert.equal(live().length, 2);
+	const optionContent = live().find(record => optionSlot.contains(record.node))!, disclosureContent = live().find(record => disclosureSlot.contains(record.node))!;
+	assert.ok(optionContent && disclosureContent);
+	// React dev effect replay may retire a reordered portal's content mount.
+	// Production retains identity; in either mode every retired mount is aborted.
+	if (!strict) assert.ok(optionContent.node === old.node, "stable production content identity");
+	else if (optionContent !== old) assert.equal(old.signal.aborted, true);
 	const trigger = disclosureSlot.querySelector<HTMLButtonElement>("button")!;
 	disclosure.focus(); assert.ok(document.activeElement === trigger, `focus should target disclosure trigger: ${trigger?.outerHTML}`);
 	await act(async () => trigger.click()); assert.equal(disclosureContent!.signal.aborted, true); assert.ok(!disclosureSlot.querySelector("em"), "collapsed content removed");
 	await act(async () => list.update({ options: [other], selected: [] })); assert.equal(optionContent!.signal.aborted, true); assert.ok(!optionSlot.querySelector("em"), "removed option content removed");
+	assert.ok(records.every(record => record.signal.aborted));
 	await act(async () => { for (const record of records) record.resolve(() => { record.cleanups++; }); }); assert.ok(records.every(record => record.cleanups === 1));
 	await act(async () => { list.dispose(); disclosure.dispose(); }); assert.ok(records.every(record => record.cleanups === 1));
-}, false));
+}, strict));
 
 test("all new validators reject bad mounts and updates atomically; aborted mounts/focus are inert", () => fixture(async ({ ui, target, options, store }) => {
 	const callback = () => {}, optionsList = [{ label: "One", value: "one" }], choiceList = [{ key: "one", label: "One" }];

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible, isPluginWidgetLocalKey } from "./plugin-input-focus";
 import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -667,7 +667,7 @@ function QuestionDockForm({
 			}
 			// Keys from a typing surface keep their meaning (arrows move
 			// the caret, space types).
-			if (typing || modded) return;
+			if (typing || modded || isPluginWidgetLocalKey(e)) return;
 			if (e.key === "ArrowDown") {
 				e.preventDefault();
 				const next = Math.min((kbdIdx ?? -1) + 1, rowCount - 1);

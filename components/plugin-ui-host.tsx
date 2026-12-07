@@ -90,6 +90,14 @@ function validateSurfaceBackground({ background }: PluginSurfaceProps) {
 	}
 }
 
+const SPACE_KEYS = [" "];
+const RANGE_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+const OPTION_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown"];
+function orderedChoiceKeys<T>(options: readonly T[], key: (option: T) => string, eligible: (option: T) => boolean, selected: (option: T) => boolean): string[] {
+	const enabled = options.filter(eligible);
+	return [...enabled.filter(selected), ...enabled.filter(option => !selected(option))].map(key);
+}
+
 /** Imperative plugin calls become portals in the host tree, never isolated React roots. */
 export function createPluginUiStore() {
 	let serial = 0;
@@ -107,7 +115,7 @@ export function createPluginUiStore() {
 			};
 			// Identity is this UI owner's exact element, not a plugin id or selector.
 			const menus = new WeakMap<HTMLElement, { close(): boolean }>();
-			function mount<Props>(container: HTMLElement, props: Props, options: PluginWidgetOptions, render: (props: Props, runtime: Runtime) => ReactNode, nativeSignal?: AbortSignal, surface = false, validate?: (props: Props) => void, contentRecords: readonly string[] = [], onMount?: (runtime: Runtime, current: () => Props) => void): PluginWidgetHandle<Props> {
+			function mount<Props>(container: HTMLElement, props: Props, options: PluginWidgetOptions, render: (props: Props, runtime: Runtime) => ReactNode, nativeSignal?: AbortSignal, surface = false, validate?: (props: Props) => void, contentRecords: readonly string[] = [], onMount?: (runtime: Runtime, current: () => Props) => void, admitChange?: (props: Props, value: unknown) => boolean): PluginWidgetHandle<Props> {
 				const scope = new AbortController();
 				const target = container.ownerDocument.createElement("div");
 				target.dataset.pluginUiWidget = "";
@@ -134,7 +142,7 @@ export function createPluginUiStore() {
 				function protect(value: unknown, path: CallbackPathPart[] = []): unknown {
 					if (typeof value === "function" && String(path.at(-1)).startsWith("on")) {
 						return (...args: unknown[]) => {
-							if (scope.signal.aborted) return;
+							if (scope.signal.aborted || (path.length === 1 && path[0] === "onChange" && admitChange && !admitChange(current, args[0]))) return;
 							let callback: unknown = current;
 							for (const part of path) {
 								if (typeof part === "object") {
@@ -188,16 +196,23 @@ export function createPluginUiStore() {
 			}
 			function focusable<Props extends { disabled?: boolean }>(container: HTMLElement, props: Props, options: PluginWidgetOptions,
 				render: (props: Props, runtime: Runtime, current: () => Props) => ReactNode, validate: (props: Props) => void,
-				selector: string, selectedSelector?: string): PluginFocusableWidgetHandle<Props> {
+				selector: string, localKeys = SPACE_KEYS, choice?: { attribute: string; order(props: Props): readonly string[] }, admitValue?: (props: Props, value: unknown) => boolean): PluginFocusableWidgetHandle<Props> {
 				let current = () => props;
 				const focus = { current: null as (() => void) | null };
 				const disabled = () => !!current().disabled;
+				// Props are accepted synchronously; React may not yet have committed.
+				// Resolve choice identity/order from accepted props, then find only
+				// currently rendered, eligible elements with those identities.
+				const orderedCandidates = choice && ((elements: HTMLElement[]) => {
+					const byKey = new Map(elements.map(element => [element.getAttribute(choice.attribute), element]));
+					return choice.order(current()).flatMap(key => byKey.get(key) ?? []);
+				});
 				const handle = mount(container, props, options, (props, runtime) => <PluginWidgetFocus target={runtime.target} selector={selector}
-					selectedSelector={selectedSelector} action={focus} disabled={disabled}>{render(props, runtime, current)}</PluginWidgetFocus>,
+					orderedCandidates={orderedCandidates} localKeys={localKeys} action={focus} disabled={disabled}>{render(props, runtime, current)}</PluginWidgetFocus>,
 				undefined, false, validate, [], (runtime, getCurrent) => {
 					current = getCurrent;
 					runtime.signal.addEventListener("abort", () => { focus.current = null; }, { once: true });
-				});
+				}, (props, value) => !props.disabled && (!admitValue || admitValue(props, value)));
 				return { ...handle, focus() { focus.current?.(); } };
 			}
 			return {
@@ -224,20 +239,20 @@ export function createPluginUiStore() {
 				</Button>, undefined, false, validateButton),
 				mountBadge: (target, props, options) => mount(target, props, options, props => <StatusBadge {...props} />, undefined, false, validateBadge),
 				mountToggle: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginToggle {...props} report={runtime.report} />, validateToggle, 'button[role="switch"]'),
-				mountSelect: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSelect {...props} report={runtime.report} />, validateSelect, "select"),
-				mountSlider: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSlider {...props} report={runtime.report} />, validateSlider, 'input[type="range"]'),
-				mountSegmentedControl: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSegmentedControl {...props} report={runtime.report} />, validateSelect, 'button[role="radio"]', 'button[role="radio"][aria-checked="true"]'),
+				mountSelect: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSelect {...props} report={runtime.report} />, validateSelect, "select", RANGE_KEYS, undefined, (props, value) => props.options.some(option => option.value === value && !option.disabled)),
+				mountSlider: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSlider {...props} report={runtime.report} />, validateSlider, 'input[type="range"]', RANGE_KEYS),
+				mountSegmentedControl: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginSegmentedControl {...props} report={runtime.report} />, validateSelect, 'button[role="radio"]', RANGE_KEYS, { attribute: "data-option-value", order: props => orderedChoiceKeys(props.options, option => option.value, option => !option.disabled, option => option.value === props.value) }, (props, value) => props.options.some(option => option.value === value && !option.disabled)),
 				mountCheckbox: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginCheckbox {...props} report={runtime.report} />, validateCheckbox, 'input[type="checkbox"]'),
 				mountInput: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginInput {...props} report={runtime.report} />, validateInput, "input"),
 				mountTextarea: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginTextarea {...props} report={runtime.report} />, validateTextarea, "textarea"),
 				mountDisclosure: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginDisclosure {...props} report={runtime.report}
-					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, validateDisclosure, 'button[data-state]'),
+					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, validateDisclosure, 'button[data-plugin-disclosure-trigger]'),
 				mountOptionList: (target, props, options) => focusable(target, props, options, (props, runtime, current) => <PluginOptionList props={props}
 					current={current} report={runtime.report} renderContent={content => <PluginContent content={content} runtime={runtime} />} />,
-					validateOptionList, 'button[data-plugin-choice]', 'button[data-plugin-choice][aria-checked="true"]'),
+					validateOptionList, 'button[data-plugin-choice]', OPTION_KEYS, { attribute: "data-plugin-choice", order: props => orderedChoiceKeys(props.options, option => option.key, option => !option.disabled, option => props.selected.includes(option.key)) }),
 				mountAnsweredOptions: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginAnsweredOptions {...props}
 					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, undefined, false, validateAnsweredOptions),
-				mountConfidencePicker: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginConfidencePicker {...props} report={runtime.report} />, validateConfidencePicker, 'input[type="range"]'),
+				mountConfidencePicker: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginConfidencePicker {...props} report={runtime.report} />, validateConfidencePicker, 'input[type="range"]', RANGE_KEYS),
 				mountConfidenceReadout: (target, props, options) => mount(target, props, options, props => <PluginConfidenceReadout {...props} />, undefined, false, validateConfidenceReadout),
 				mountSettingsRows: (target, props, options) => mount(target, props, options, (schema, runtime) => <PluginSettingsRows schema={schema} onError={runtime.report} />),
 				mountMarkdown: (target, props, options) => mount(target, props, options, props => <HostMarkdown text={props.text} />),

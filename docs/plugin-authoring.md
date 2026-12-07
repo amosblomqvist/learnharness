@@ -459,7 +459,9 @@ values and include the controlled value; they may be individually disabled. A ch
 All interactive new mounts return `PluginFocusableWidgetHandle` with `focus()` in addition
 to update/dispose. Focus goes to the real control (selected or first enabled option for a
 choice group), does nothing before render or after disposal, and cannot steal focus
-from a hidden, disabled or covered surface. There is no autofocus on update or change to
+from a hidden, disabled or covered surface. Choice focus resolves the accepted keys and
+order even between `update` and the next render, considering only currently rendered,
+eligible controls. There is no autofocus on update or change to
 the app-wide Tab/Shift+Tab policy. Labels supply required nonblank accessible names;
 toggle/select/checkbox/input/textarea labels are not automatically visible headings.
 The segmented labels and disclosure trigger show visible text. Focused segmented
@@ -473,13 +475,16 @@ shell and selection marks. It accepts options with unique stable `key`, accessib
 `label` (plain visible text by default), optional `letter`, `description` (Markdown),
 `disabled`, and either `markdown` or `content` as a visual label override. The latter
 is the usual signal-scoped `PluginUiContent`; it is a *noninteractive* slot, not a nested
-editor/button. Option Markdown uses the built-in renderer with passive links. Keep mount
+editor/button. Option Markdown uses the built-in renderer with passive links;
+descriptions remain accessible alongside the option's name. Keep mount
 function identities stable and retain drafts outside content DOM. Row removal/content
 replacement/disposal abort the relevant content mount. The plugin owns order and selected
 keys; single mode allows zero or one and clicking an option picks it; multiple mode
 allows independent toggles. Use Up/Down to walk enabled rows when focused and Space to
 activate; normal button Enter behavior remains subject to host submission rules in
-native sessions. This is not the
+native sessions. A widget's local Space/arrow operations take precedence over the
+unrelated native question's row/rail shortcuts when that widget is focused, without
+changing the host's Tab, Enter or Escape rules. This is not the
 native dock's global keyboard machine and it adds no special “Other” or “I don't know”
 answer semantics.
 

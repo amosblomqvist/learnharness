@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { CONFIDENCE_STOPS, type PluginAnsweredOptionsProps, type PluginCheckboxProps, type PluginChoiceContent,
 	type PluginConfidencePickerProps, type PluginConfidenceReadoutProps, type PluginConfidenceValue, type PluginDisclosureProps,
@@ -16,7 +16,7 @@ import { Button } from "./ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
 import { HostMarkdown } from "./host-markdown";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible, claimPluginWidgetKeys } from "./plugin-input-focus";
 import { composingQuestionKey } from "./plugin-question-keys";
 import { cn } from "@/lib/utils";
 
@@ -107,20 +107,22 @@ export function validateConfidenceReadout(props: PluginConfidenceReadoutProps) {
 /** Each new focus handle locates only its own actual native control, including
  * the selected or first enabled choice in a group. Use host interaction
  * eligibility to avoid stealing focus from covered surfaces. */
-export function PluginWidgetFocus({ target, selector, selectedSelector, disabled, action, children }: {
-	target: HTMLElement; selector: string; selectedSelector?: string; disabled(): boolean;
+export function PluginWidgetFocus({ target, selector, orderedCandidates, localKeys, disabled, action, children }: {
+	target: HTMLElement; selector: string; orderedCandidates?: (elements: HTMLElement[]) => HTMLElement[]; localKeys: readonly string[]; disabled(): boolean;
 	action: { current: (() => void) | null }; children: ReactNode;
 }) {
 	const controller = useOptionalInteractionLayers();
 	useLayoutEffect(() => {
+		const release = claimPluginWidgetKeys(target, selector, localKeys);
 		const focus = () => {
 			if (disabled()) return;
-			const candidates = [ ...(selectedSelector ? target.querySelectorAll<HTMLElement>(selectedSelector) : []), ...target.querySelectorAll<HTMLElement>(selector) ];
+			const elements = [...target.querySelectorAll<HTMLElement>(selector)];
+			const candidates = orderedCandidates ? orderedCandidates(elements) : elements;
 			candidates.find(element => isInteractionScopeEligible(element, controller))?.focus();
 		};
 		action.current = focus;
-		return () => { if (action.current === focus) action.current = null; };
-	}, [target, selector, selectedSelector, disabled, action, controller]);
+		return () => { release(); if (action.current === focus) action.current = null; };
+	}, [target, selector, orderedCandidates, localKeys, disabled, action, controller]);
 	return children;
 }
 
@@ -154,7 +156,7 @@ export function PluginTextarea({ label, value, onChange, report, disabled, readO
 }
 export function PluginDisclosure({ label, expanded, disabled, onChange, content, report, renderContent }: PluginDisclosureProps & { report: Report; renderContent: RenderContent }) {
 	return <Collapsible open={expanded} onOpenChange={next => request(onChange, next, report)} disabled={disabled}>
-		<CollapsibleTrigger asChild><Button type="button" variant="ghost" size="sm" disabled={disabled}>
+		<CollapsibleTrigger asChild><Button data-plugin-disclosure-trigger="" type="button" variant="ghost" size="sm" disabled={disabled}>
 			<ChevronRightIcon aria-hidden className={cn("transition-transform", expanded && "rotate-90")} />{label}
 		</Button></CollapsibleTrigger>
 		{expanded && <CollapsibleContent>{renderContent(content)}</CollapsibleContent>}
@@ -181,33 +183,39 @@ export function PluginSegmentedControl(props: PluginSelectProps & { report: Repo
 	const walk = useChoiceWalk('button[role="radio"]', button => button.click());
 	return <div onKeyDown={walk}><SettingsSegmentedControl {...props} onChange={value => request(props.onChange, value, props.report)} /></div>;
 }
-function ChoiceLabel({ option, renderContent }: { option: PluginChoiceContent; renderContent: RenderContent }) {
-	return <span inert>{option.content !== undefined ? renderContent(option.content) : option.markdown !== undefined ? <HostMarkdown text={option.markdown} passiveLinks /> : option.label}
-		{option.description !== undefined && <span className="lh-prose block text-xs text-muted-foreground"><HostMarkdown text={option.description} passiveLinks /></span>}
-	</span>;
+function ChoiceLabel({ option, renderContent, descriptionId }: { option: PluginChoiceContent; renderContent: RenderContent; descriptionId: string }) {
+	return <>{option.content !== undefined ? <span inert>{renderContent(option.content)}</span> : option.markdown !== undefined ? <HostMarkdown text={option.markdown} passiveLinks /> : option.label}
+		{option.description !== undefined && <span id={descriptionId} className="lh-prose block text-xs text-muted-foreground"><HostMarkdown text={option.description} passiveLinks /></span>}
+	</>;
 }
 export function PluginOptionList({ props, current, report, renderContent }: { props: PluginOptionListProps; current(): PluginOptionListProps; report: Report; renderContent: RenderContent }) {
 	const controller = useOptionalInteractionLayers();
 	const walk = useChoiceWalk('button[data-plugin-choice]');
+	const descriptionPrefix = useId();
 	return <div role={props.mode === "single" ? "radiogroup" : "group"} aria-label={props.label} className={QC_OPTION_LIST} onKeyDown={walk}>
-		{props.options.map(option => {
-			const selected = props.selected.includes(option.key);
+		{props.options.map((option, index) => {
+			const selected = props.selected.includes(option.key), descriptionId = `${descriptionPrefix}-${index}`;
 			return <QuestionOptionRow key={option.key} multiple={props.mode === "multiple"} selected={selected} letter={option.letter}
-				aria-label={option.label} data-plugin-choice="" disabled={props.disabled || option.disabled}
+				aria-label={option.label} aria-describedby={option.description !== undefined ? descriptionId : undefined} data-plugin-choice={option.key} disabled={props.disabled || option.disabled}
 				className={cn(!selected && "focus-visible:ring-1 focus-visible:ring-border focus-visible:bg-accent/40", "disabled:opacity-40 disabled:cursor-not-allowed")}
 				onClick={event => {
 					const latest = current();
 					if (latest.disabled || !latest.options.some(item => item.key === option.key && !item.disabled) || !isInteractionScopeEligible(event.currentTarget, controller)) return;
 					const next = latest.mode === "single" ? [option.key] : latest.selected.includes(option.key) ? latest.selected.filter(key => key !== option.key) : [...latest.selected, option.key];
 					request(props.onChange, next, report);
-				}}><ChoiceLabel option={option} renderContent={renderContent} /></QuestionOptionRow>;
+				}}><ChoiceLabel option={option} renderContent={renderContent} descriptionId={descriptionId} /></QuestionOptionRow>;
 		})}
 	</div>;
 }
 export function PluginAnsweredOptions({ label, options, renderContent }: PluginAnsweredOptionsProps & { renderContent: RenderContent }) {
-	return <div role="list" aria-label={label} className={ANSWERED_OPTION_LIST}>{options.map(option => <AnsweredOptionRow key={option.key}
-		role="listitem" aria-label={`${option.label}, ${option.selected ? "selected" : "not selected"}${option.correct === undefined ? "" : option.correct ? ", correct option" : ", incorrect option"}`}
-		selected={option.selected} correct={option.correct} letter={option.letter}><ChoiceLabel option={option} renderContent={renderContent} /></AnsweredOptionRow>)}</div>;
+	const descriptionPrefix = useId();
+	return <div role="list" aria-label={label} className={ANSWERED_OPTION_LIST}>{options.map((option, index) => {
+		const descriptionId = `${descriptionPrefix}-${index}`;
+		return <AnsweredOptionRow key={option.key} role="listitem" aria-label={`${option.label}, ${option.selected ? "selected" : "not selected"}${option.correct === undefined ? "" : option.correct ? ", correct option" : ", incorrect option"}`}
+			aria-describedby={option.description !== undefined ? descriptionId : undefined} selected={option.selected} correct={option.correct} letter={option.letter}>
+			<ChoiceLabel option={option} renderContent={renderContent} descriptionId={descriptionId} />
+		</AnsweredOptionRow>;
+	})}</div>;
 }
 export function PluginConfidencePicker(props: PluginConfidencePickerProps & { report: Report }) {
 	const controller = useOptionalInteractionLayers();
