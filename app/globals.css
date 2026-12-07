@@ -30,6 +30,22 @@
 	outline: none;
 }
 
+/* Dropdown option feedback matches the session-list row: an immediate
+   accent fill on hover or keyboard focus, never a color fade. MenuShell
+   marks option panels, while the two bespoke file menus use menuitem roles.
+   Search fields, general popover content and disabled options are excluded. */
+:is([data-lh-menu-options] button, [role="menu"] [role="menuitem"]) {
+	transition: none;
+}
+:is([data-lh-menu-options] button, [role="menu"] [role="menuitem"]):not(:disabled):not([aria-disabled="true"]):focus-visible {
+	background-color: var(--accent);
+}
+@media (hover: hover) {
+	:is([data-lh-menu-options] button, [role="menu"] [role="menuitem"]):not(:disabled):not([aria-disabled="true"]):hover {
+		background-color: var(--accent);
+	}
+}
+
 /* Palette (owner's hexes): main #141414, raised #1C1C1C, edges #434343.
    Mono chrome = JetBrains Mono; prose = Source Sans 3; titles = CMU Serif.
    Dark is the default variant (:root) and the `.dark` class on <html>.
