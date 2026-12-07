@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -18,20 +18,64 @@ env:
 
 jobs:
   quality:
-    name: Typecheck, tests, lint
+    name: Verify (typecheck, lint, generated, ratchet, plugins, tests)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
           cache: npm
       - run: npm ci
+      # Installs each plugins/* package's own dependencies; typecheck and check:plugins need them.
       - run: npm run plugins:setup
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run lint
+      # The ratchet, check:plugins and test:changed compare HEAD with this base (scripts/lib/base-ref.mjs).
+      # Pull requests: the PR's own base branch, so stacked PRs are compared with the PR below them.
+      # Pushes: the commit before the push; when it is not available (new branch, force push), HEAD's first parent.
+      # workflow_dispatch: empty, so base-ref.mjs falls back to origin/dev.
+      # A base that does not resolve makes the ratchet exit 2 and fails this job.
+      - name: Resolve ratchet base
+        id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags origin "+$BASE_REF:refs/remotes/origin/$BASE_REF"
+            echo "ref=origin/$BASE_REF" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              echo "ref=$BEFORE" >> "$GITHUB_OUTPUT"
+            else
+              echo "ref=HEAD^" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "ref=" >> "$GITHUB_OUTPUT"
+          fi
+      - run: npm run verify -- --full --stream
+        env:
+          LH_RATCHET_BASE: ${{ steps.base.outputs.ref }}
+
+  windows-scripts:
+    name: Verify scripts on Windows
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      # Tests for the cross-platform verify tooling. Hook tests (tests/hooks-core.test.ts) join this list when the hooks land.
+      - run: node scripts/run-tests.mjs tests/verify.test.ts tests/verify-lock.test.ts tests/check-ratchet.test.ts
 
   standalone:
     name: Standalone (${{ matrix.platform }})

@@ -11,6 +11,9 @@
 	"description": "An agent harness for learning: adaptive teaching, practice, and a persistent knowledge graph.",
 	"type": "module",
 	"private": true,
+	"engines": {
+		"node": ">=26"
+	},
 	"main": "electron/main.cjs",
 	"scripts": {
 		"dev": "npm run plugins:build-core && npm run plugins:build-authoring && next dev -H localhost",
@@ -39,6 +42,7 @@
 		"check:generated": "node scripts/check-generated.mjs",
 		"check:ratchet": "node scripts/check-ratchet.mjs",
 		"check:plugins": "node scripts/check-plugins.mjs",
+		"verify": "node scripts/verify.mjs",
 		"desktop:dev": "concurrently -k \"npm run dev\" \"LH_DEV_URL=http://localhost:3000 electron .\"",
 		"dev:fresh": "bash scripts/dev-fresh.sh",
 		"dev:test-ui": "bash scripts/dev-test-ui.sh",

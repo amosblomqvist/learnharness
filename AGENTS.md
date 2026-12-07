@@ -24,6 +24,32 @@ Only when editing `electron/` or `electron-builder.yml`, read [`docs/electron-se
 
 ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: true`, `contextIsolation: false`, `webSecurity: false` or `sandbox: false`. A further rule, `lh/electron-open-external`, allows `shell.openExternal` only as a direct call inside the functions listed for each file in its `allow` option in `eslint.config.mjs`. Today that is `openExternalLink` and `openExternalFromMain` in `electron/main.cjs`. The rule also covers references, aliases of `shell`, `.call`/`.apply`/`.bind`, destructured `openExternal` and `shell` stored in an object literal (known limits: `shell` passed as a function argument, runtime-computed keys, and IPC handlers passed by name). Functions in its `mainOnly` option (today `openExternalFromMain`) are errors, called or passed as a value, inside an inline `ipcMain`/`*Ipc` `.handle`/`.on`/`.once` callback; a justified exception needs a one-line `eslint-disable-next-line` with a reason. Renderer links go through `openExternalLink`. Do not widen that list to get green.
 
+# Verify your work
+
+`npm run verify` is the definition of done. Run it before you report a task finished. It runs six steps in order: `typecheck`, `lint`, `generated` (`check:generated`), `ratchet` (`check:ratchet`), `plugins` (`check:plugins`) and `tests` (`test:changed`). It keeps going after a failure and prints the tail of each failing step.
+
+- `npm run verify -- --failures-only` prints only the error lines of each failing step (tsc errors, ESLint problems, failing tests) and falls back to the raw tail when it finds none.
+- `npm run verify -- --full` runs the whole `npm test` in the `tests` step instead of `test:changed`. CI runs this, with `--stream`.
+- `--stream` pipes each step's output live, prefixed with `[<step>]` (or grouped with `::group::` when `GITHUB_ACTIONS` is set), so a hanging step is visible. It is on by default when `CI` is set; `--no-stream` turns it off.
+- `--skip=<step>[,<step>]` skips named steps.
+- Exit codes: `0` all steps passed, `1` a step failed, `2` bad argument or lock/IO error (verify did not run), `3` lock wait timed out, `130`/`143`/`129` interrupted by SIGINT/SIGTERM/SIGHUP. On interrupt, verify stops the running step's whole process tree before it releases the lock.
+- One verify run per checkout at a time. A lock file in the git dir (`lh-verify.lock`) makes a second run print `[verify] waiting for lock held by pid N` and wait. It gives up after 10 minutes with exit code 3; set `LH_VERIFY_LOCK_TIMEOUT_MS` to change that. A lock whose holder is dead, or older than 30 minutes, is taken over.
+- `test:changed` (`scripts/test-changed.mjs`) picks tests by file name. When no test name matches a changed source file, it prints `[test:changed] no matching tests for: ...` and exits 0. Green does not mean tested: run the area script for the code you touched.
+- Full `npm test` takes about 4 to 5 minutes. Prefer the area script:
+
+| Area | Script |
+| --- | --- |
+| Settings, models, file access | `npm run test:settings` |
+| Chat, side chat | `npm run test:chat` |
+| Notes | `npm run test:notes` |
+| Workspaces, Study Hub | `npm run test:workspaces` |
+| Directory, sources | `npm run test:directory` |
+| Plugins | `npm run test:plugins` |
+| Sidebar, archive | `npm run test:sidebar` |
+| SVG | `npm run test:svg` |
+| Providers, subscriptions | `npm run test:providers` |
+| Graph, topics, chains, layout | `npm run test:graph` |
+
 # Generated files
 
 `docs/plugin-api/` is generated. Never edit it by hand. Run `npm run generate:plugin-api` and commit the result. `npm run check:generated` fails when the committed files drift.
@@ -36,7 +62,7 @@ ESLint (`eslint.config.mjs`, local rules in `eslint-rules/`) enforces the import
 - After fixing a frozen violation, run `npm run lint:prune-suppressions` and commit the smaller file.
 - Never add `eslint-disable` comments to get around these rules without the user's approval.
 
-`npm run check:ratchet` (`scripts/check-ratchet.mjs`) fails when a debt marker count grows in any file that differs from the base (see below). It counts per file:
+`npm run check:ratchet` (`scripts/check-ratchet.mjs`, the `ratchet` verify step) fails when a debt marker count grows in any file that differs from the base (see below). It counts per file:
 
 - entries in `eslint-suppressions.json`
 - `eslint-disable` comments that name `lh/*` or `react-hooks/*`, or name no rule
@@ -51,3 +77,17 @@ Never suppress, disable or skip to get green. Fix the cause: the lint error, the
 # Plugin checks
 
 `npm run check:plugins` (`scripts/check-plugins.mjs`, the `plugins` verify step) validates the plugins under `plugins/` and `examples/plugins/` that differ from the shared base. `--all` validates every plugin; `--base <ref>` overrides the base (an unresolvable one exits 2). Before validating, it runs `plugins:build-core` when a `plugins/*` plugin is in scope, and `npm run build` in each non-core `plugins/*` package that has a `build` script. Exit 1 on any failure.
+
+# Tests and fixtures
+
+- Never hand-edit golden fixtures to make a test pass. See [`tests/fixtures/golden-data/README.md`](tests/fixtures/golden-data/README.md).
+- Never delete or skip a failing test to get green. Ask the user. `check:ratchet` fails on new skips.
+
+# Code map
+
+Boundaries: [`docs/architecture.md`](docs/architecture.md). Setup and workflow: [`docs/development.md`](docs/development.md). Lint enforces the layers:
+
+- `components/` imports only the `@/src/core` barrel.
+- `app/` imports only the `@/src/core` and `@/src/server` barrels.
+- `src/core/` is pure: no imports from `src/agent`, `src/server` or `src/store`.
+- `src/agent/` never imports `src/server` or `src/store`; its dependencies arrive through factories.
