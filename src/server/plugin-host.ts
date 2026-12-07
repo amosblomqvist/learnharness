@@ -3,7 +3,6 @@ import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { z } from "zod";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
 import { validatePluginSchema } from "../core/plugin-validation.ts";
@@ -13,6 +12,7 @@ import type { NativePluginQuestionDefinition } from "../agent/plugin-question-to
 import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../core/plugin-problems.ts";
 import type { NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
 import type { PluginAgentKind, PluginBackendContext, PluginBackendDocumentService, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginSubagentService, PluginToolContext, PluginTools, PluginWebService } from "../core/plugins.ts";
+import type { AnyAgentTool } from "../agent/tool-execute.ts";
 import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
@@ -94,7 +94,7 @@ export type PluginQuestionResolution =
 export type PluginProblemResolution =
 	| { status: "available"; definition: NativePluginProblemDefinition; signal: AbortSignal; requireActive(): void }
 	| { status: "incompatible" | "unavailable" };
-export interface PluginAgentContributions { instructions: string[]; tools: AgentTool<any>[]; questionTypes?: PluginQuestionContribution[]; problemTypes?: NativePluginProblemContribution[] }
+export interface PluginAgentContributions { instructions: string[]; tools: AnyAgentTool[]; questionTypes?: PluginQuestionContribution[]; problemTypes?: NativePluginProblemContribution[] }
 interface Activation {
 	controller: AbortController;
 	cleanups: PluginCleanup[];
@@ -748,7 +748,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		for (const { pkg, activation, instructions, factories, questions, problems } of contributions) {
 			try {
 				const texts = instructions.filter(item => item.agents.has(turn.agent)).map(item => item.text);
-				const tools: AgentTool<any>[] = [];
+				const tools: AnyAgentTool[] = [];
 				const packageNames = new Set<string>();
 				for (const factory of factories.filter(item => item.agents.has(turn.agent))) {
 					if (!live(pkg, activation)) break;
@@ -758,7 +758,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						if (created && typeof (created as { then?: unknown }).then === "function") void Promise.resolve(created).catch(() => {});
 						throw new Error("Plugin tool factory must synchronously return a native tool array");
 					}
-					for (const tool of created as AgentTool<any>[]) {
+					for (const tool of created as AnyAgentTool[]) {
 						if (!tool || typeof tool.name !== "string" || !nativeToolName.test(tool.name)) throw new Error("Invalid native plugin tool name (letter/underscore first, letters/digits/_/-, max 64 characters)");
 						if (names.has(tool.name) || packageNames.has(tool.name)) throw new Error(`Plugin tool name collision: ${tool.name}`);
 						if (typeof tool.execute !== "function" || typeof tool.label !== "string" || typeof tool.description !== "string" ||

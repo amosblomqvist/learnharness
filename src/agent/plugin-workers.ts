@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { AgentEvent, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { PluginTaskRecordStore } from "../core/ports.ts";
+import type { AnyAgentTool } from "./tool-execute.ts";
 import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.ts";
 import type { PluginInferenceOptions } from "../core/plugins.ts";
 import type { PluginTaskError, PluginTaskOutcome, PluginTaskRecord, PluginTaskSnapshot, PluginWorkerContext, PluginWorkerDefinition, PluginWorkerService, PluginWorkerStartOptions } from "../core/plugin-workers.ts";
@@ -166,7 +167,7 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 			const context: PluginWorkerContext = Object.freeze({ taskId: t.record.id, input: freeze(json(t.record.input)), signal: t.controller.signal });
 			const resultValidator = validatePluginSchema(d.resultSchema);
 			const names = new Set(["submit_result"]);
-			const tools = (d.tools?.(context) ?? []).map((tool): AgentTool<any> => {
+			const tools = (d.tools?.(context) ?? []).map((tool): AnyAgentTool => {
 				if (typeof tool.name !== "string" || !tool.name.length) throw new Error("Worker tool name is required");
 				if (names.has(tool.name)) throw new Error(`Duplicate/reserved worker tool name: ${tool.name}`);
 				names.add(tool.name); validatePluginSchema(tool.parameters);

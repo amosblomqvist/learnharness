@@ -31,6 +31,9 @@ import { CONCLUDE_ACK_TEXT } from "../core/contracts/chat.ts";
  * the top of the tool's own execute and throw ToolInputError.
  */
 
+/** Any tool in a heterogeneous list: TypeBox Static<any> collapses, so only AgentTool<any> accepts every schema. */
+export type AnyAgentTool = AgentTool<any>;
+
 /**
  * System-level per-call timeout (2026-09-19, the abort-cascade fix): pi
  * passes every run's AbortSignal to tool execute, but the signal only
@@ -202,10 +205,10 @@ export function serverExecute<P extends TSchema>(
 	toolName: string,
 	schema: P,
 	run: (input: Static<P>, ctx: ToolExecuteContext) => unknown,
-): AgentTool<any>["execute"] {
+): AnyAgentTool["execute"] {
 	// The returned execute is deliberately typed loose (params: unknown) so
 	// it satisfies every AgentTool slot — heterogeneous registries type
-	// AgentTool<any>, whose Static is unknown, and strictFunctionTypes
+	// AnyAgentTool, whose Static is unknown, and strictFunctionTypes
 	// rejects a params-narrower function against it. The loop has already
 	// validated arguments against `schema` (runtime) and `run` keeps the
 	// precise Static<P> input; `schema` exists in the signature precisely so

@@ -23,7 +23,8 @@ describe("learner-image smoke owned lifetimes", () => {
 		assert.deepEqual(await boundedSmokeOperation(async () => ({ text: "synthetic" }), 100, null), { text: "synthetic" });
 	});
 
-	it("does not confuse a transient EPERM group probe with group exit", { skip: process.platform === "win32" }, async () => {
+	it("does not confuse a transient EPERM group probe with group exit", async () => {
+		if (process.platform === "win32") return; // POSIX process groups
 		const signals: (number | string | undefined)[] = [];
 		let probes = 0;
 		// Fully stubbed signal function: no real process or group is addressed.

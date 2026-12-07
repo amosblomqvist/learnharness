@@ -30,6 +30,7 @@ import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
+import type { AnyAgentTool } from "./tool-execute.ts";
 
 /**
  * The two teaching-side agents: the PROBER and
@@ -144,12 +145,12 @@ export interface AgentBuildOptions {
 	validateContext?: (messages: readonly AgentMessage[]) => void;
 	/** Tests may pass a bare tool registry to drive deterministic flows.
 	 *  An explicit registry is NEVER toggle-filtered — the caller owns it. */
-	tools?: Record<string, AgentTool<any>>;
+	tools?: Record<string, AnyAgentTool>;
 	/** Server-owned per-turn resolver. Additive only; explicit tools test overrides
 	 * bypass contributions entirely. No conversation identity means no factory call. */
 	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[]) => {
 		instructions: readonly string[];
-		tools: readonly AgentTool<any>[];
+		tools: readonly AnyAgentTool[];
 		questionTypes?: readonly NativePluginQuestionContribution[];
 		problemTypes?: readonly NativePluginProblemContribution[];
 	};
@@ -245,7 +246,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [
 		...tools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
-			? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
+			? { ...tool, execute: createReadTool(engine.model).execute as AnyAgentTool["execute"] }
 			: tool),
 		...(sendToUserApplies(kind, engine.model, opts.tools !== undefined)
 			? [withArgumentHeal(sendToUserTool)]
@@ -390,10 +391,10 @@ export function createTeacherAgent(
  *  invalidInputResult isError result the model retries on, pi 1.0
  *  convention) but NO per-session nodeId check (no record to read),
  *  plus ask. */
-export function bareQuestionTools(): Record<string, AgentTool<any>> {
+export function bareQuestionTools(): Record<string, AnyAgentTool> {
 	// A typed const (not an inline literal): the specific AgentTool typing
 	// gives execute its precise Static input; heterogeneous records take
-	// AgentTool<any>, whose loose Static would smudge it to unknown.
+	// AnyAgentTool, whose loose Static would smudge it to unknown.
 	const quiz: AgentTool<typeof quizInputObject> = {
 		name: "quiz",
 		label: "quiz",

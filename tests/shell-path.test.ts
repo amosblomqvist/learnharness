@@ -15,7 +15,8 @@ const HOME = "/fixture/home";
 const COMMON = `/opt/homebrew/bin:/usr/local/bin:${HOME}/.docker/bin:${HOME}/.orbstack/bin`;
 const FALLBACK = `${LAUNCHD}:${COMMON}`;
 
-describe("login shell PATH", { skip: process.platform === "win32" }, () => {
+describe("login shell PATH", () => {
+	if (process.platform === "win32") return; // POSIX shells only
 	const root = mkdtempSync(path.join(tmpdir(), "lh-shell-path-"));
 	after(() => rmSync(root, { recursive: true, force: true }));
 
