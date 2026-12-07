@@ -68,6 +68,7 @@ export interface ServerEvents {
         topic: string;
         data?: unknown;
     };
+    "storage-health-changed": Record<string, never>;
 }
 ```
 
@@ -95,6 +96,7 @@ export interface ServerEvents {
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
 - ["plugin-message".data](#serverevents-plugin-messagedata)
+- ["storage-health-changed"](#serverevents-storage-health-changed)
 
 ### ServerEvents "turn-started"
 
@@ -275,6 +277,14 @@ topic: string;
 
 ```ts
 data?: unknown;
+```
+
+### ServerEvents "storage-health-changed"
+
+Storage health incidents changed (quarantine, backup restore, torn lines, or dismissal).
+
+```ts
+"storage-health-changed": Record<string, never>;
 ```
 
 ## ServerEventType

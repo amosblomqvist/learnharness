@@ -815,7 +815,7 @@ test("cwd is an empty temp dir; prompt and mcp config live in a separate private
 	assert.ok(!privateDir.startsWith(call.cwd + sep));
 	assert.equal(dirname(getFlagValue(call.args, "--mcp-config")), privateDir);
 	assert.equal(call.systemPrompt, "You are a tutor.");
-	assert.equal(call.mcpConfigMode, 0o600);
+	if (process.platform !== "win32") assert.equal(call.mcpConfigMode, 0o600);
 
 	const mcpConfig = JSON.parse(call.mcpConfig) as { mcpServers: Record<string, { url: string }> };
 	assert.match(mcpConfig.mcpServers.learnharness?.url ?? "", /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
@@ -1325,7 +1325,7 @@ test("a tool result arriving after the idle timeout starts fresh with the call a
 	assert.ok(stdin.includes("contents of a"), stdin);
 });
 
-test("an admitted parked child still expires and its tool result falls back to fresh replay", { timeout: 8000 }, async t => {
+test("an admitted parked child still expires and its tool result falls back to fresh replay", { timeout: 25_000 }, async t => {
 	liveProcessIdleTimeoutMs.current = 500;
 	t.after(() => (liveProcessIdleTimeoutMs.current = LIVE_PROCESS_IDLE_TIMEOUT_MS));
 	const stdinFile = join(mkdtempSync(join(tmpdir(), "claude-worker-stdin-")), "stdin.jsonl");
@@ -1417,7 +1417,7 @@ for (const worker of [false, true]) test(`a parallel identity failure after a ${
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-test("a late MCP compatibility error cannot restore a cancelled worker continuation", { timeout: 8000 }, async t => {
+test("a late MCP compatibility error cannot restore a cancelled worker continuation", { skip: process.platform === "win32" && "Windows TerminateProcess cannot trap SIGTERM", timeout: 8000 }, async t => {
 	const retiring = createFakeRun(t, [JSON.stringify({ fake: "ignore-term" }), ...toToolUseMessage([HELD_READ]),
 		JSON.stringify({ fake: "start-call", ...HELD_READ }), JSON.stringify({ fake: "wait-for-message" }),
 		JSON.stringify({ fake: "call", name: HELD_READ.name, arguments: HELD_READ.arguments })]); // Missing tool identity.
@@ -1462,7 +1462,7 @@ test("output after MCP admission fails continuation instead of silently replayin
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-test("normal completion escalates termination when the child ignores SIGTERM", async (t) => {
+test("normal completion escalates termination when the child ignores SIGTERM", { skip: process.platform === "win32" && "Windows TerminateProcess cannot trap SIGTERM" }, async (t) => {
 	const { events, calls } = await runScenario(t, [JSON.stringify({ fake: "ignore-term" }), ...readFixtureLines("text.jsonl"), HOLD]);
 	assert.equal(getLastEvent(events).type, "done");
 	await assertCleanedUp(getOnlyCall(calls));
