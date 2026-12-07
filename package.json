@@ -20,6 +20,7 @@
 		"build": "npm run plugins:build-core && npm run plugins:build-authoring && next build",
 		"start": "next start -H localhost",
 		"test": "node scripts/run-tests.mjs",
+		"test:e2e": "tsx --test --test-concurrency=1 --test-timeout=600000 tests/e2e/*.e2e.ts",
 		"test:changed": "node scripts/test-changed.mjs",
 		"test:settings": "node scripts/run-tests.mjs tests/settings*.test.ts* tests/file-access-settings.test.ts tests/models-settings-repair.test.ts tests/render-settings.test.*",
 		"test:chat": "node scripts/run-tests.mjs tests/chat*.test.ts* tests/side-chat*.test.ts*",
@@ -45,7 +46,6 @@
 		"verify": "node scripts/verify.mjs",
 		"desktop:dev": "concurrently -k \"npm run dev\" \"LH_DEV_URL=http://localhost:3000 electron .\"",
 		"dev:fresh": "bash scripts/dev-fresh.sh",
-		"dev:test-ui": "bash scripts/dev-test-ui.sh",
 		"desktop:dist": "rm -rf dist .next/standalone && npm run build && node scripts/smoke-provider-runtime.mjs && node scripts/build-server.mjs && node scripts/smoke-server.mjs && DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer} APPLE_KEYCHAIN_PROFILE=LH_NOTARY APPLE_TEAM_ID=JS6XN22HY6 electron-builder --mac --arm64",
 		"desktop:dist:linux": "rm -rf dist .next/standalone && npm run build && node scripts/smoke-provider-runtime.mjs && node scripts/build-server.mjs && node scripts/smoke-server.mjs && electron-builder --linux AppImage"
 	},
