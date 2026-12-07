@@ -42,13 +42,13 @@ import lhPlugin from "./eslint-rules/index.mjs";
 export default defineConfig([
 	// electron/** — the desktop shell: plain Node, no framework, outside the
 	// import law (same rationale as scripts/).
-	globalIgnores([".next/**", "**/.next/**", ".claude/worktrees/**", "node_modules/**", "data/**", "next-env.d.ts", "electron/**", "dist/**"]),
+	globalIgnores([".next/**", "**/.next/**", ".claude/worktrees/**", "node_modules/**", "data/**", "next-env.d.ts", "dist/**"]),
 	{
 		linterOptions: { reportUnusedDisableDirectives: "error" },
 	},
 	{
 		files: ["**/*.{js,jsx,mjs,ts,tsx}"],
-		ignores: ["scripts/**"],
+		ignores: ["scripts/**", "electron/**"],
 		languageOptions: {
 			parser: tsParser,
 			parserOptions: { ecmaVersion: "latest", sourceType: "module" },
@@ -119,5 +119,41 @@ export default defineConfig([
 			globals: globals.node,
 		},
 		...js.configs.recommended,
+	},
+	{
+		files: ["electron/**/*.{js,cjs,mjs,ts,tsx}"],
+		languageOptions: {
+			parser: tsParser,
+			parserOptions: { ecmaVersion: "latest", sourceType: "module" },
+		},
+		plugins: { lh: lhPlugin },
+		rules: {
+			"lh/electron-open-external": [
+				"error",
+				{
+					allow: [{ file: "electron/main.cjs", functions: ["openExternalLink", "openExternalFromMain"] }],
+					mainOnly: ["openExternalFromMain"],
+				},
+			],
+			"no-restricted-syntax": [
+				"error",
+				{
+					selector: "Property[key.name='nodeIntegration'][value.value=true], Property[key.value='nodeIntegration'][value.value=true]",
+					message: "Electron security: nodeIntegration must not be true (docs/electron-security.md).",
+				},
+				{
+					selector: "Property[key.name='contextIsolation'][value.value=false], Property[key.value='contextIsolation'][value.value=false]",
+					message: "Electron security: contextIsolation must not be false (docs/electron-security.md).",
+				},
+				{
+					selector: "Property[key.name='webSecurity'][value.value=false], Property[key.value='webSecurity'][value.value=false]",
+					message: "Electron security: webSecurity must not be false (docs/electron-security.md).",
+				},
+				{
+					selector: "Property[key.name='sandbox'][value.value=false], Property[key.value='sandbox'][value.value=false]",
+					message: "Electron security: sandbox must not be false (docs/electron-security.md).",
+				},
+			],
+		},
 	},
 ]);
