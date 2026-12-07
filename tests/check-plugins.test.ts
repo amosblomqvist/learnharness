@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import {
 	getChangedPaths,
 	getPluginDirs,
@@ -32,6 +32,15 @@ function writeValidPlugin(root: string, relDir: string, id: string) {
 }
 
 describe("check-plugins", () => {
+	// The temp repos below use their own `dev` base; an LH_RATCHET_BASE from the caller (CI sets it) would not resolve there.
+	const savedBase = process.env.LH_RATCHET_BASE;
+	before(() => {
+		delete process.env.LH_RATCHET_BASE;
+	});
+	after(() => {
+		if (savedBase !== undefined) process.env.LH_RATCHET_BASE = savedBase;
+	});
+
 	it("maps changed paths to existing plugin dirs and ignores non-plugin files", () => {
 		const available = ["plugins/flashcards", "examples/plugins/algo-visualizer"];
 		const mapped = mapPathsToPluginDirs(
