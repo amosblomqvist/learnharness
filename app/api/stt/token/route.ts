@@ -26,6 +26,29 @@ function formatTokenGrantError(status: number, detail: string): string {
 	return `Deepgram token grant failed (${status}): ${detail.slice(0, 200)}`;
 }
 
+type ConnectFailure = { code: string; address?: string; port?: number; hostname?: string };
+
+function parseConnectFailures(cause: unknown): ConnectFailure[] {
+	const attempts: unknown[] = cause instanceof AggregateError ? cause.errors : [cause];
+	return attempts.flatMap((attempt) => {
+		if (typeof attempt !== "object" || attempt === null) return [];
+		const { code, address, port, hostname } = attempt as Record<string, unknown>;
+		if (typeof code !== "string") return [];
+		return [{
+			code,
+			address: typeof address === "string" ? address : undefined,
+			port: typeof port === "number" ? port : undefined,
+			hostname: typeof hostname === "string" ? hostname : undefined,
+		}];
+	});
+}
+
+function formatConnectFailure({ code, address, port, hostname }: ConnectFailure): string {
+	if (address !== undefined && port !== undefined) return `${code} ${address}:${port}`;
+	if (hostname !== undefined) return `${code} ${hostname}`;
+	return code;
+}
+
 export async function GET() {
 	const key = keyValue("DEEPGRAM_API_KEY");
 	if (!key) {
@@ -53,7 +76,13 @@ export async function GET() {
 			return Response.json({ message: "Deepgram grant returned no token" }, { status: 502 });
 		}
 		return Response.json({ token: data.access_token });
-	} catch {
-		return Response.json({ message: "Deepgram unreachable" }, { status: 502 });
+	} catch (error) {
+		console.error("[stt] Deepgram token grant failed:", error);
+		const failures = error instanceof Error ? parseConnectFailures(error.cause) : [];
+		const detail = failures.map(formatConnectFailure).join(", ");
+		return Response.json(
+			{ message: detail ? `Deepgram unreachable (${detail})` : "Deepgram unreachable" },
+			{ status: 502 },
+		);
 	}
 }
