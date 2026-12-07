@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import fsDefault, * as fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
@@ -12,6 +14,7 @@ import { communityReadmeReferences } from "../src/server/community-readme-refere
 import { createPluginHost, type PluginHostDependencies } from "../src/server/plugin-host.ts";
 import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
+import { verifyCommunityPluginPackage } from "../src/server/community-plugin-package.ts";
 import { publishCatalogFiles, removeCatalogFiles } from "../src/server/community-plugin-files.ts";
 import coreIds from "../core-plugins.json";
 import { recoverPluginTaskRecords } from "../src/store/plugin-task-records.ts";
@@ -439,10 +442,19 @@ test("bad feed selection, partial data, unexpected redirects and invalid package
 	const f = fixture(t); await f.host.setCommunityEnabled(true);
 	assert.equal((await f.install("Install", "0".repeat(64))).status, 409);
 	assert.deepEqual(f.fetched, [COMMUNITY_FEED_URL]);
-	f.setResponse(new Response("partial")); assert.equal((await f.install()).status, 409);
+	f.setResponse(new Response("partial"));
+	const badChecksum = await f.install();
+	assert.equal(badChecksum.status, 409);
+	assert.deepEqual(await badChecksum.json(), { error: "The release ZIP does not match the catalog checksum. No plugin files changed." });
 	f.setResponse(new Response(null, { status: 302, headers: { location: "https://example.invalid/artifact" } })); assert.equal((await f.install()).status, 503);
-	f.setResponse(); f.setBuild(build("1.0.0", "", [], manifest("2.0.0"))); assert.equal((await f.install()).status, 409);
-	f.setBuild(build("1.0.0", "", [], manifest("1.0.0", { main: "missing.js" }))); assert.equal((await f.install()).status, 409);
+	f.setResponse(); f.setBuild(build("1.0.0", "", [], manifest("2.0.0")));
+	const badVersion = await f.install();
+	assert.equal(badVersion.status, 409);
+	assert.deepEqual(await badVersion.json(), { error: "Cannot install this package: Manifest does not match the catalog release. No plugin files changed." });
+	f.setBuild(build("1.0.0", "", [], manifest("1.0.0", { main: "missing.js" })));
+	const missingEntry = await f.install();
+	assert.equal(missingEntry.status, 409);
+	assert.deepEqual(await missingEntry.json(), { error: "Cannot install this package: Missing or empty build file: missing.js. No plugin files changed." });
 	assert.equal(fs.existsSync(path.join(f.directory, id)), false);
 	f.setBuild(build()); assert.equal((await f.install()).status, 200);
 	f.setBuild(build("1.1.0"), "1.1.0");
@@ -472,6 +484,64 @@ test("ZIP reader admits documented builds but rejects invalid paths, conflicting
 		assert.throws(() => readCommunityPluginZip(build("1.0.0", "", [entry]), id), /Invalid plugin ZIP/);
 	}
 	const bytes = build(); assert.throws(() => readCommunityPluginZip(bytes.subarray(0, -1), id), /missing directory/);
+});
+
+test("generated website verifier shares package acceptance, metadata, errors and exact install files", async t => {
+	const site = fs.mkdtempSync(path.join(tmpdir(), "lh-catalog-sync-"));
+	t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+	fs.writeFileSync(path.join(site, "wrangler.jsonc"), JSON.stringify({ name: "learnharness-web" }));
+	fs.writeFileSync(path.join(site, "package.json"), JSON.stringify({ type: "module" }));
+	const publicFeed = JSON.stringify({ schemaVersion: 1, plugins: [] });
+	fs.writeFileSync(path.join(site, "community-plugins.json"), publicFeed);
+	const runSync = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(new URL("../scripts/sync-community-catalog.ts", import.meta.url)), ...args, site], { encoding: "utf8" });
+	const sync = (...args: string[]) => {
+		const result = runSync(...args);
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+	};
+	sync(); sync("--check");
+	const verifierPath = path.join(site, "plugins/catalog/package-verifier.js");
+	const originalVerifier = fs.readFileSync(verifierPath, "utf8");
+	const driftedVerifier = `${originalVerifier}\n// Local drift\n`;
+	fs.writeFileSync(verifierPath, driftedVerifier);
+	const assertDrift = () => {
+		const result = runSync("--check");
+		assert.notEqual(result.status, 0);
+		assert.match(result.stderr, /Website catalog artifact is out of sync: plugins\/catalog\/package-verifier\.js/);
+	};
+	assertDrift();
+	assert.equal(fs.readFileSync(verifierPath, "utf8"), driftedVerifier, "check never repairs an artifact");
+	fs.rmSync(verifierPath);
+	assertDrift();
+	assert.equal(fs.existsSync(verifierPath), false, "check never creates a missing artifact");
+	sync(); sync("--check");
+	assert.equal(fs.readFileSync(verifierPath, "utf8"), originalVerifier);
+	assert.equal(fs.readFileSync(path.join(site, "community-plugins.json"), "utf8"), publicFeed);
+	const generated: { verifyCommunityPluginPackage: typeof verifyCommunityPluginPackage } = await import(pathToFileURL(path.join(site, "plugins/catalog/package-verifier.js")).href);
+	const valid = (prefix = "", fields = {}) => zip([[`${prefix}manifest.json`, manifest("1.0.0", { backend: undefined, ...fields })], [`${prefix}main.js`, "// inert fixture"], [`${prefix}assets/example.txt`, "asset"], [`${prefix}docs/example.txt`, "documentation"]]);
+	const root = valid(), wrapped = valid(`${id}/dist/`);
+	const outcomes = [verifyCommunityPluginPackage, generated.verifyCommunityPluginPackage];
+	for (const verify of outcomes) {
+		for (const bytes of [root, wrapped]) {
+			const candidate = verify(bytes, { expectedVersion: "1.0.0" });
+			assert.equal(candidate.manifest.id, id);
+			assert.equal(candidate.sha256, release(bytes).sha256);
+			assert.deepEqual(candidate.files, readCommunityPluginZip(bytes, id));
+			assert.deepEqual([...candidate.files.keys()], ["manifest.json", "main.js", "assets/example.txt"]);
+			assert.deepEqual(verify(bytes, { expectedId: id, expectedVersion: "1.0.0", expectedApiVersion: 1, expectedMinAppVersion: "0.7.0", expectedSha256: candidate.sha256, appVersion: "0.7.0" }), candidate);
+		}
+		const future = valid("", { minAppVersion: "2.0.0" });
+		assert.equal(verify(future, {}).manifest.minAppVersion, "2.0.0");
+		assert.throws(() => verify(future, { appVersion: "0.7.0" }), /Requires LearnHarness 2.0.0/);
+		assert.throws(() => verify(valid("", { apiVersion: 2 }), {}), /Unsupported plugin apiVersion/);
+		assert.throws(() => verify(valid("", { main: "missing.js" }), {}), /Missing or empty build file: missing.js/);
+		assert.throws(() => verify(valid("other-plugin/dist/"), {}), /Plugin id must match/);
+		assert.throws(() => verify(root, { expectedVersion: "2.0.0" }), /Manifest does not match the catalog release/);
+		assert.throws(() => verify(root, { expectedSha256: "0".repeat(64) }), /does not match the catalog checksum/);
+		assert.throws(() => verify(zip([["manifest.json", "not JSON"]]), {}), SyntaxError);
+		const ambiguous = zip([["manifest.json", manifest("1.0.0", { backend: undefined })], ["main.js", "// inert fixture"], ["other-plugin/dist/manifest.json", manifest("1.0.0", { id: "other-plugin" })]]);
+		assert.throws(() => verify(ambiguous, {}), /expected one built manifest/);
+		assert.equal(verify(ambiguous, { expectedId: id }).manifest.id, id, "known-ID mode preserves existing install layout selection");
+	}
 });
 
 test("staged publication rolls back the old build if state commit fails", t => {
