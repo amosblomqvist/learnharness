@@ -500,6 +500,47 @@ test("external dictation append/reset and drop at an unfocused saved selection",
 	assert.equal(f.value, "");
 });
 
+test("unfocused dictation appends wait for focus, then place the caret at the end", async () => {
+	const f = await fixture("one two  ");
+	f.select(3);
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("one two spoken");
+	await f.external("one two spoken again");
+	assert.equal(f.doc.activeElement, elsewhere, "question dictation must not steal focus");
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	// Native Tab/programmatic focus may initially put the selection at zero.
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: f.value.length, focus: f.value.length });
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "one two spoken");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "one two  ");
+});
+
+test("mouse caret placement and controlled resets do not inherit an old dictation caret", async () => {
+	const f = await fixture("one two");
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	f.select(3);
+	elsewhere.focus();
+	await f.external("one two spoken");
+	await f.event("pointerdown");
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 1, focus: 1 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 1, focus: 1 });
+	elsewhere.focus();
+	await f.external("one two spoken again");
+	await f.external("Another draft");
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 0, focus: 0 });
+});
+
 test("plaintext paste ignores HTML and copy/cut use full token source in either direction", async () => {
 	const source = "read `/deep/course/notes.pdf` now";
 	const f = await fixture(source);
