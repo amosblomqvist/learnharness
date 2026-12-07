@@ -33,7 +33,9 @@ import {
 } from "react";
 import {
 	ACTIVE_BRAND,
+	BRAND_MODE_STORAGE_KEY,
 	brandTheme,
+	parseBrandMode,
 	BUILTIN_THEMES,
 	DISCLOSURE_KINDS,
 	effectiveColors,
@@ -58,6 +60,16 @@ function initialOsMode(): RenderedMode {
 		return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 	}
 	return "light";
+}
+
+/** A branded build's stored light/dark pick (the sidebar toggle), or null. */
+function initialPinnedMode(): RenderedMode | null {
+	if (typeof window === "undefined") return null;
+	try {
+		return parseBrandMode(window.localStorage.getItem(BRAND_MODE_STORAGE_KEY));
+	} catch {
+		return null;
+	}
 }
 
 /** The resolved, fully-concrete appearance view (delta + factory merged). */
@@ -154,6 +166,9 @@ interface AppearanceContextValue {
 	/** True in a branded build: the pack owns the look, only reading size
 	 *  is the student's (Settings → Appearance shows just that row). */
 	branded: boolean;
+	/** Branded builds: pick the pack's light or dark palette (the sidebar
+	 *  toggle). Stored per browser; until set, the OS scheme decides. */
+	setBrandMode: (mode: RenderedMode) => void;
 }
 
 const DEFAULT_CONTEXT_THEME = resolveTheme(undefined);
@@ -168,6 +183,7 @@ const AppearanceContext = createContext<AppearanceContextValue>({
 	refreshThemes: async () => {},
 	onAppearanceChange: () => {},
 	branded: false,
+	setBrandMode: () => {},
 });
 
 export function useAppearance() {
@@ -202,12 +218,23 @@ export function AppearanceProvider({
 		query.addEventListener("change", sync);
 		return () => query.removeEventListener("change", sync);
 	}, [brand]);
+	// The sidebar toggle's pick wins over the OS scheme once made.
+	const [pinnedMode, setPinnedMode] = useState<RenderedMode | null>(initialPinnedMode);
+	const brandMode = pinnedMode ?? osMode;
+	const setBrandMode = useCallback((next: RenderedMode) => {
+		setPinnedMode(next);
+		try {
+			window.localStorage.setItem(BRAND_MODE_STORAGE_KEY, next);
+		} catch {
+			/* storage blocked: the pick lasts for this page only */
+		}
+	}, []);
 	const appliedRef = useRef<string>("");
 	// THE LOCK: a branded build keeps only the reading size from the record.
 	const appearance = useMemo(() => resolveAppearance(brand ? lockedAppearance(delta) : delta), [brand, delta]);
 	const activeTheme = useMemo(
-		() => (brand ? brandTheme(brand, osMode) : resolveTheme(appearance.theme, themes.filter((t) => !t.builtin))),
-		[brand, osMode, appearance.theme, themes],
+		() => (brand ? brandTheme(brand, brandMode) : resolveTheme(appearance.theme, themes.filter((t) => !t.builtin))),
+		[brand, brandMode, appearance.theme, themes],
 	);
 	const mode = activeTheme.mode;
 	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
@@ -296,8 +323,8 @@ export function AppearanceProvider({
 	}, []);
 
 	const value = useMemo(
-		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange, branded: brand !== null }),
-		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange, brand],
+		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange, branded: brand !== null, setBrandMode }),
+		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange, brand, setBrandMode],
 	);
 	return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }

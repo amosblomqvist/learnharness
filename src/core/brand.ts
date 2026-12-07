@@ -86,6 +86,15 @@ export interface ActiveBrand extends BrandPack {
 	heroSrc: string | null;
 }
 
+/** A branded build's light/dark pick, per browser (the sidebar toggle).
+ *  Absent = follow the OS scheme. Read before first paint by app/layout.tsx. */
+export const BRAND_MODE_STORAGE_KEY = "study:brand-mode";
+
+/** The stored pick, or null when unset or unreadable. */
+export function parseBrandMode(value: unknown): ThemeMode | null {
+	return value === "light" || value === "dark" ? value : null;
+}
+
 /** Hero image file names the build step accepts, in lookup order. */
 export const BRAND_HERO_FILES = ["hero.svg", "hero.webp", "hero.jpg", "hero.png"] as const;
 
