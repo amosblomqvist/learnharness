@@ -424,6 +424,7 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 			assert.doesNotMatch(instructions, /Dry register/);
 			assert.match(instructions, /never clinical textbook jargon/);
 			assert.match(instructions, /make the concrete everyday picture click in plain words first/);
+			assert.match(instructions, /drop the framing that missed/);
 			assert.match(instructions, /Never wrap math delimiters in backticks/);
 			assert.match(instructions, /Avoid Mermaid reserved keywords \(`end`, `class`, `subgraph`, `style`, `click`\)/);
 		}
