@@ -345,6 +345,11 @@ function openExternalLink(target) {
 	log(`external link blocked (scheme ${scheme.slice(0, 40)})`);
 }
 
+// opens main-process-generated URLs only (OAuth / subscription); never pass renderer input
+function openExternalFromMain(target) {
+	return shell.openExternal(target);
+}
+
 /** Security posture (all defaults asserted explicitly; the guards are the
  *  checklist's own recommendations for localhost-app shells):
  *  - deny-by-default permission handler allowing only our loopback origin
@@ -769,7 +774,7 @@ async function main() {
 		});
 		chatgpt = createChatGPT({
 			store: fileStore(path.join(app.getPath("userData"), "chatgpt-credentials.json")),
-			openExternal: (target) => shell.openExternal(target),
+			openExternal: openExternalFromMain,
 			onChange: (value) => {
 				chatgptChild?.send(value);
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:chatgpt:changed");
@@ -778,7 +783,7 @@ async function main() {
 		subscriptions = createSubscriptions({
 			directory: app.getPath("userData"),
 			loadSDK: () => loadSubscriptionSDK(path.dirname(serverEntry())),
-			openExternal: (target) => shell.openExternal(target),
+			openExternal: openExternalFromMain,
 			onChange: (snapshot) => {
 				subscriptionChild?.send(snapshot);
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
@@ -837,7 +842,8 @@ async function main() {
 	// Next server may be resolved here; never accept an arbitrary external URL.
 	trustedIpc.handle("lh:subscriptions:web-browser", async (_event, action) => {
 		if (!devUrl) throw new Error("Untrusted development request.");
-		await openWebSubscriptionBrowser(action, appOrigin, { openExternal: (target) => shell.openExternal(target) });
+		// eslint-disable-next-line lh/electron-open-external -- dev-only; the action is regex-validated and the URL comes from the Next server's 303
+		await openWebSubscriptionBrowser(action, appOrigin, { openExternal: openExternalFromMain });
 	});
 
 	trustedIpc.handle("lh:attachment:pick", (event, mode) => pickAttachmentPath(event, mode, {

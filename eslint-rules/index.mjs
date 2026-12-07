@@ -1,3 +1,4 @@
+import electronOpenExternal from "./electron-open-external.mjs";
 import pillClass from "./pill-class.mjs";
 import themeTokens from "./theme-tokens.mjs";
 
@@ -5,6 +6,7 @@ import themeTokens from "./theme-tokens.mjs";
 export default {
 	meta: { name: "lh" },
 	rules: {
+		"electron-open-external": electronOpenExternal,
 		"pill-class": pillClass,
 		"theme-tokens": themeTokens,
 	},
