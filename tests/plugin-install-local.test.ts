@@ -141,12 +141,24 @@ it("the documented npm command builds and installs without a checkout, and build
 	write("source project/package.json", JSON.stringify({ private: true, scripts: { build: 'node -e "process.exit(Number(process.env.FAIL_BUILD || 0))"', "install:local": "npm run build && node scripts/install-plugin-local.mjs" } }));
 	const npm = process.env.npm_execpath;
 	assert.ok(npm, "test must run under npm");
-	const execute = (fail: string) => spawnSync(process.execPath, [npm, "run", "install:local", "--", directory], { cwd: project, encoding: "utf8", env: { ...process.env, HOME: root, FAIL_BUILD: fail } });
+	const npmTargetDir = process.platform === "win32" ? path.join(root, "plugins") : directory;
+	if (process.platform === "win32") {
+		fs.cpSync(directory, npmTargetDir, { recursive: true });
+	}
+	const execute = (fail: string, targetDir = npmTargetDir) => spawnSync(process.execPath, [npm, "run", "install:local", "--", targetDir], { cwd: project, encoding: "utf8", env: { ...process.env, HOME: root, USERPROFILE: root, FAIL_BUILD: fail } });
 	const failed = execute("1"); assert.equal(failed.status, 1, failed.stderr); unchanged(installed);
 	const success = execute("0"); assert.equal(success.status, 0, success.stderr);
 	assert.match(success.stdout, /Installed:/);
-	assert.equal(fs.readFileSync(path.join(installed, "dist/assets/chunk.js"), "utf8"), "new asset");
-	assert.equal(fs.readFileSync(path.join(installed, "data/private.json"), "utf8"), "installed data");
+	const npmInstalled = path.join(npmTargetDir, "test-plugin");
+	assert.equal(fs.readFileSync(path.join(npmInstalled, "dist/assets/chunk.js"), "utf8"), "new asset");
+	assert.equal(fs.readFileSync(path.join(npmInstalled, "data/private.json"), "utf8"), "installed data");
+	if (process.platform === "win32") {
+		const spacedRun = spawnSync(process.execPath, [helper, directory], { cwd: project, encoding: "utf8" });
+		assert.equal(spacedRun.status, 0, spacedRun.stderr);
+		assert.match(spacedRun.stdout, /Installed:/);
+		assert.equal(fs.readFileSync(path.join(installed, "dist/assets/chunk.js"), "utf8"), "new asset");
+		assert.equal(fs.readFileSync(path.join(installed, "data/private.json"), "utf8"), "installed data");
+	}
 	const missing = spawnSync(process.execPath, [helper], { cwd: project, encoding: "utf8" });
 	assert.equal(missing.status, 1); assert.match(missing.stderr, /Usage:/);
 }));

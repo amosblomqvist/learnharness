@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, it } from "node:test";
@@ -130,7 +130,7 @@ describe("desktop appearance boot and IPC", () => {
 		};
 		runInNewContext(mainSource, context, { filename: mainFile });
 		await runInNewContext("main()", context);
-		assert.equal(bootDirectory, "/fixture/server-data");
+		assert.equal(bootDirectory, resolve("/fixture/server-data"));
 		assert.equal(nativeTheme.themeSource, "light");
 		const win = windows[0]!;
 		assert.equal(win.options.backgroundColor, "#faf9f5");
@@ -310,8 +310,8 @@ describe("workflow action versions", () => {
 	type Workflow = { jobs: Record<string, { steps: Step[] }> };
 	const yaml = require("js-yaml") as { load(source: string): Workflow };
 
-	for (const filename of ["ci.yml", "release.yml"]) {
-		it(`${filename} uses supported Action runtimes without changing the app's Node 26`, () => {
+	for (const [filename, expectedNode] of [["ci.yml", "24"], ["release.yml", "26"]] as const) {
+		it(`${filename} uses supported Action runtimes cleanly on Node ${expectedNode}`, () => {
 			const workflow = yaml.load(readFileSync(new URL(`../.github/workflows/${filename}`, import.meta.url), "utf8"));
 			const expected = ["actions/checkout@v7", "actions/setup-node@v7"];
 			if (filename === "release.yml") {
@@ -324,7 +324,7 @@ describe("workflow action versions", () => {
 					assert.ok(expected.includes(step.uses), `unexpected Action reference: ${step.uses}`);
 					observed.add(step.uses);
 					if (step.uses === "actions/setup-node@v7") {
-						assert.equal(step.with?.["node-version"], "26");
+						assert.equal(step.with?.["node-version"], expectedNode);
 						assert.equal(step.with?.cache, "npm");
 					}
 					if (step.uses === "actions/upload-artifact@v7") {

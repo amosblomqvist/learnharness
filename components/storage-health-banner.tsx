@@ -67,11 +67,11 @@ export function StorageHealthBanner({
 		<div
 			role="status"
 			data-testid="storage-health-banner"
-			className="fixed bottom-4 right-4 z-40 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-amber-500/40 bg-card/95 p-3 text-xs shadow-lg backdrop-blur"
+			className="fixed bottom-4 right-4 z-40 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-warning/40 bg-card/95 p-3 text-xs shadow-lg backdrop-blur"
 		>
 			<div className="flex items-start justify-between gap-2">
 				<div className="flex min-w-0 items-start gap-2">
-					<AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" />
+					<AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
 					<div className="min-w-0 space-y-1">
 						<div className="font-semibold text-foreground">Storage recovery notice</div>
 						<ul className="space-y-1 text-muted-foreground">

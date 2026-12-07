@@ -60,7 +60,17 @@ function nativeCatalogFor(model: { provider: string; id: string }): ModelCatalog
 async function closed<T>(run: () => Promise<T>): Promise<T> {
 	const env = process.env;
 	const fetch = globalThis.fetch;
-	process.env = { NODE_ENV: "test", HOME: "/nonexistent/session-identity", OPENROUTER_API_KEY: "dummy-router", OPENCODE_API_KEY: "dummy-go", OPENAI_API_KEY: "dummy-openai" };
+	process.env = {
+		NODE_ENV: "test",
+		HOME: "/nonexistent/session-identity",
+		...(env.TEMP ? { TEMP: env.TEMP } : {}),
+		...(env.TMP ? { TMP: env.TMP } : {}),
+		...(env.SystemRoot ? { SystemRoot: env.SystemRoot } : {}),
+		...(env.LOCALAPPDATA ? { LOCALAPPDATA: env.LOCALAPPDATA } : {}),
+		OPENROUTER_API_KEY: "dummy-router",
+		OPENCODE_API_KEY: "dummy-go",
+		OPENAI_API_KEY: "dummy-openai",
+	};
 	globalThis.fetch = async () => { throw new Error("CLOSED: unexpected fetch"); };
 	try { return await run(); } finally { process.env = env; globalThis.fetch = fetch; }
 }

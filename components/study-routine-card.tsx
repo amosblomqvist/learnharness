@@ -287,7 +287,7 @@ function StudyRoutineDialogForm({
 					/>
 				</label>
 				{notificationHint && (
-					<p className="text-[11px] text-amber-500">{notificationHint}</p>
+					<p className="text-[11px] text-warning">{notificationHint}</p>
 				)}
 				<div className="pt-1">
 					<a
@@ -428,7 +428,7 @@ export function StudyRoutineCard({ initialSummary }: { initialSummary?: StudyRou
 
 					<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
 						<span>{status.completedThisWeek}/{status.targetThisWeek} wk</span>
-						<span className="inline-flex items-center gap-0.5 text-amber-500">
+						<span className="inline-flex items-center gap-0.5 text-warning">
 							<Flame className="size-3" />
 							{status.streak}d streak
 						</span>

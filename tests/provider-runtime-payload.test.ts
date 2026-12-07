@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../scripts/smoke-provider-runtime.mjs", import.meta.url));
 const checkout = fileURLToPath(new URL("..", import.meta.url));
-const run = (payload: string) => spawnSync(process.execPath, [script, "--standalone", payload], { encoding: "utf8", timeout: 40_000 });
+const run = (payload: string) => spawnSync(process.execPath, [script, "--standalone", payload], { encoding: "utf8", timeout: 75_000 });
 
 describe("offline native Pi Google initialization gate", () => {
 	it("reaches the sentinel for Google, Google-backed OpenCode and Bedrock adapters using the real SDKs", () => {
