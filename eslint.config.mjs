@@ -1,12 +1,32 @@
 import { defineConfig, globalIgnores } from "eslint/config";
+import js from "@eslint/js";
+import globals from "globals";
 import nextPlugin from "@next/eslint-plugin-next";
 import tsParser from "@typescript-eslint/parser";
 import importPlugin from "eslint-plugin-import";
+import reactHooks from "eslint-plugin-react-hooks";
+import lhPlugin from "./eslint-rules/index.mjs";
 
 /**
- * ESLint with one job here: ENFORCE THE IMPORT LAW (the shell/core
- * architecture, docs/architecture.md). Everything else stays out of the
- * way — this is not a style linter.
+ * ESLint enforces written project rules, not taste. Formatting and general
+ * style stay out of the way. The rules:
+ *
+ *   1. THE IMPORT LAW (the shell/core architecture, docs/architecture.md),
+ *      below.
+ *   2. React hooks: rules-of-hooks + exhaustive-deps (components/, app/ —
+ *      the only React code). The React Compiler rules stay off.
+ *   3. lh/pill-class: fully rounded text elements use `.lh-pill`
+ *      (docs/pill-buttons.md). Local plugin in eslint-rules/.
+ *   4. lh/theme-tokens: no Tailwind palette or literal colors in class lists
+ *      and JSX style objects; theme tokens only (docs/themes.md).
+ *   5. scripts/: Node scripts get `js.configs.recommended` only (outside the
+ *      import law and UI rules).
+ *
+ * Existing violations of 2-5 are frozen in eslint-suppressions.json (ESLint
+ * bulk suppressions): new ones fail. After fixing some, shrink the baseline
+ * with `npm run lint:prune-suppressions`.
+ *
+ * The import law:
  *
  *   components/**  →  "@/src/core"  (the pure core barrel) — ONLY
  *   app/**         →  "@/src/core" + "@/src/server" (the server barrel) — ONLY
@@ -16,15 +36,19 @@ import importPlugin from "eslint-plugin-import";
  *                    the storage ports, the composition — arrive via
  *                    factories/closures from the chat-handler)
  *
- * tests/ and scripts/ are internal — unrestricted.
+ * tests/ is internal — unrestricted.
  */
 
 export default defineConfig([
 	// electron/** — the desktop shell: plain Node, no framework, outside the
-// import law (same rationale as scripts/).
-	globalIgnores([".next/**", "**/.next/**", ".claude/worktrees/**", "node_modules/**", "data/**", "next-env.d.ts", "scripts/**", "electron/**", "dist/**"]),
+	// import law (same rationale as scripts/).
+	globalIgnores([".next/**", "**/.next/**", ".claude/worktrees/**", "node_modules/**", "data/**", "next-env.d.ts", "electron/**", "dist/**"]),
 	{
-		files: ["**/*.{js,mjs,ts,tsx}"],
+		linterOptions: { reportUnusedDisableDirectives: "error" },
+	},
+	{
+		files: ["**/*.{js,jsx,mjs,ts,tsx}"],
+		ignores: ["scripts/**"],
 		languageOptions: {
 			parser: tsParser,
 			parserOptions: { ecmaVersion: "latest", sourceType: "module" },
@@ -70,5 +94,30 @@ export default defineConfig([
 				},
 			],
 		},
+	},
+	{
+		files: ["components/**/*.{js,jsx,ts,tsx}", "app/**/*.{js,jsx,ts,tsx}"],
+		plugins: { "react-hooks": reactHooks },
+		rules: {
+			"react-hooks/rules-of-hooks": "error",
+			"react-hooks/exhaustive-deps": "error",
+		},
+	},
+	{
+		files: ["{components,app,src,lib,plugins,examples}/**/*.{js,jsx,mjs,ts,tsx}"],
+		plugins: { lh: lhPlugin },
+		rules: {
+			"lh/pill-class": "error",
+			"lh/theme-tokens": "error",
+		},
+	},
+	{
+		files: ["scripts/**/*.{js,mjs}"],
+		languageOptions: {
+			ecmaVersion: "latest",
+			sourceType: "module",
+			globals: globals.node,
+		},
+		...js.configs.recommended,
 	},
 ]);

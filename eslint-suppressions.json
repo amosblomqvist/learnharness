@@ -1,0 +1,154 @@
+{
+  "components/chain-table.tsx": {
+    "lh/pill-class": {
+      "count": 1
+    },
+    "react-hooks/exhaustive-deps": {
+      "count": 2
+    }
+  },
+  "components/chat-organization-interactions.tsx": {
+    "lh/theme-tokens": {
+      "count": 1
+    }
+  },
+  "components/chat.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 9
+    }
+  },
+  "components/citation-comment-popover.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/codex-dictation.ts": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/lh-mark.tsx": {
+    "lh/theme-tokens": {
+      "count": 1
+    }
+  },
+  "components/model-picker.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/new-session.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/plan-block.tsx": {
+    "lh/theme-tokens": {
+      "count": 1
+    }
+  },
+  "components/plugin-problem-dock.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/plugin-problem-submitted.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/plugin-question-dock.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 2
+    }
+  },
+  "components/plugin-question-slots.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/session.ts": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/settings/chatgpt-connection.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/settings/subscription-connections.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 2
+    }
+  },
+  "components/sidebar.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/study-hub-catalog.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 3
+    }
+  },
+  "components/study-hub-store.tsx": {
+    "lh/theme-tokens": {
+      "count": 4
+    }
+  },
+  "components/study-time-overlay.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/use-side-thread.ts": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "examples/plugins/study-mode-template/dist/main.js": {
+    "lh/pill-class": {
+      "count": 1
+    }
+  },
+  "scripts/smoke-demo-runtime.mjs": {
+    "no-undef": {
+      "count": 2
+    },
+    "no-unsafe-finally": {
+      "count": 1
+    }
+  },
+  "scripts/smoke-file-paths.mjs": {
+    "no-empty": {
+      "count": 1
+    },
+    "no-undef": {
+      "count": 53
+    }
+  },
+  "scripts/smoke-learner-images.mjs": {
+    "no-undef": {
+      "count": 23
+    },
+    "no-unsafe-finally": {
+      "count": 1
+    }
+  },
+  "scripts/smoke-opening-prompt.mjs": {
+    "no-undef": {
+      "count": 32
+    }
+  },
+  "scripts/smoke-plugin-browser.mjs": {
+    "no-undef": {
+      "count": 137
+    }
+  },
+  "scripts/smoke-plugin-runtime.mjs": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  }
+}
