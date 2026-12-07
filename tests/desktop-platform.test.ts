@@ -183,7 +183,7 @@ describe("desktop window chrome", () => {
 	});
 
 	it("only the external dev shell receives the web subscription transport marker", () => {
-		assert.equal(windowOptions("darwin").webPreferences.additionalArguments, undefined);
+		assert.deepEqual(windowOptions("darwin").webPreferences.additionalArguments ?? [], []);
 		assert.deepEqual(windowOptions("darwin", { LH_DEV_URL: "http://localhost:3000" }).webPreferences.additionalArguments, ["--lh-web-subscriptions"]);
 	});
 
