@@ -9,7 +9,7 @@
  * StudyTimeOverlay owns the fetches. It mounts as the LAST child of its
  * root (the drag-area DOM-order law, same as ChainTableOverlay).
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { XIcon } from "lucide-react";
 import { TopBar } from "@/components/top-bar";
 import { cn } from "@/lib/utils";
@@ -265,12 +265,12 @@ export function StudyTimeOverlay({ open, onClose }: { open: boolean; onClose: ()
 	const [titles, setTitles] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [state, setState] = useState<StudyTimeState>("loading");
 
-	const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-	const fetchSummary = async (key: StudyRangeKey): Promise<StudySummary> => {
-		const res = await fetch(`/api/study?tz=${encodeURIComponent(tz())}&range=${key}`, { cache: "no-store" });
+	const fetchSummary = useCallback(async (key: StudyRangeKey): Promise<StudySummary> => {
+		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		const res = await fetch(`/api/study?tz=${encodeURIComponent(tz)}&range=${key}`, { cache: "no-store" });
 		if (!res.ok) throw new Error(`study ${res.status}`);
 		return (await res.json()) as StudySummary;
-	};
+	}, []);
 
 	useEffect(() => {
 		if (!open) return;
@@ -298,7 +298,7 @@ export function StudyTimeOverlay({ open, onClose }: { open: boolean; onClose: ()
 		return () => {
 			cancelled = true;
 		};
-	}, [open]);
+	}, [open, fetchSummary]);
 
 	useEffect(() => {
 		if (!open) return;

@@ -134,7 +134,8 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 		};
 		void refresh();
 		const off = bridge?.onChange(() => void refresh());
-		return () => { mounted.current = false; generation.current++; loginAttempt.current = null; off?.(); };
+		const counter = generation;
+		return () => { mounted.current = false; counter.current++; loginAttempt.current = null; off?.(); };
 	}, [bridge]);
 
 	const managed = dialog?.kind === "manage" ? status.accounts.find((a) => a.id === dialog.accountId) ?? dialog.account : undefined;

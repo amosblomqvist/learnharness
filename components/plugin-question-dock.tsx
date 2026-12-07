@@ -138,7 +138,7 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 		// an already-captured final must survive reconciliation or compaction.
 		if (snapshot.showThinking) { draft.thinking = joinDictation(draft.thinking, text); render(); }
 		else if (!failed && speechLease === lease.current && now.registration && leaseRegistration.current === now.registration && now.available) await speechLease?.append(text);
-	}, [key, snapshot.showThinking, speechLease, reveal, failed, draft]);
+	}, [key, snapshot.showThinking, speechLease, failed, draft]);
 	usePluginQuestionDictationTarget(append, !reveal);
 	const micAvailable = reveal || snapshot.showThinking || (!!registration && leaseRegistration.current === registration && !!lease.current?.speech && available && !failed);
 	useEffect(() => { onMicAvailable(micAvailable); return () => onMicAvailable(false); }, [micAvailable, onMicAvailable]);

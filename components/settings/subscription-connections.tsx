@@ -60,7 +60,8 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 	useEffect(() => {
 		mounted.current = true; void refresh();
 		const off = bridge?.onChange(() => { void refresh(); notifySettingsSaved("keys"); });
-		return () => { mounted.current = false; generation.current++; off?.(); };
+		const counter = generation;
+		return () => { mounted.current = false; counter.current++; off?.(); };
 		// The root-lifetime subscriber reads current state through refs.
 	}, [bridge]);
 	useEffect(() => { setPromptValue(""); }, [prompt?.id]);

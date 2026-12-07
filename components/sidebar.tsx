@@ -1369,7 +1369,7 @@ export function SessionsSidebar({
 			window.removeEventListener("lh:kbd-toggle-archive", onToggleArchive);
 			window.removeEventListener("lh:kbd-toggle-study-hub", onToggleStudyHub);
 		};
-	}, [pathname, router]);
+	}, [pathname, router, studyHubEnabled]);
 
 	useEffect(() => {
 		if (kbdIndex === null || !shown || kbdIndex >= shown.length) return;

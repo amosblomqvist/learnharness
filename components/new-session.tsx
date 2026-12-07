@@ -268,6 +268,7 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 	const [styleGone, setStyleGone] = useState(false);
 	const teachingStyles = useTeachingStyles(mode === "teach");
 	const styleId = teachingStyles.styleId;
+	const { reload: reloadStyles } = teachingStyles;
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
 	// snapshot the standalone chain-table picker reads. Lazy — the graph
 	// is fetched on FIRST open only, then reused.
@@ -338,13 +339,13 @@ export function NewSession({ initialConfigured, mode = "teach", folderId = null 
 			.catch(async () => {
 				startingRef.current = false;
 				setBusy(false);
-				if (mode === "teach" && styleId && !(await teachingStyles.reload()).some((style) => style.id === styleId)) {
+				if (mode === "teach" && styleId && !(await reloadStyles()).some((style) => style.id === styleId)) {
 					setStyleGone(true);
 					return;
 				}
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode, folderId, styleId, teachingStyles.reload]);
+	}, [router, configured, zeroKeys, catalog, mode, folderId, styleId, reloadStyles]);
 
 	return (
 		<>

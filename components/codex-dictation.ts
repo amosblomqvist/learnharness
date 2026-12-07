@@ -157,7 +157,7 @@ export function useCodexDictation({
 				cleanup();
 			}
 		})();
-	}, [cleanup, releaseMedia, transition]);
+	}, [cleanup, releaseMedia, transition, providerLabel]);
 
 	stopRef.current = stop;
 

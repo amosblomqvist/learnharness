@@ -51,6 +51,8 @@ import {
 } from "lucide-react";
 
 /** Stably identify a mode by its canonical (pluginId, modeId) pair to prevent collisions. */
+const NO_ITEMS: never[] = [];
+
 export function getModeKey(pluginId: string, modeId: string): string {
 	return `${pluginId}:${modeId}`;
 }
@@ -614,14 +616,14 @@ export function StudyHubCatalog({
 		setReadmeContent(fallbackLines.join("\n"));
 	};
 
-	const activeModes = propModes ?? snapshot?.modes ?? [];
+	const activeModes = propModes ?? snapshot?.modes ?? NO_ITEMS;
 	const activeModesRef = useRef(activeModes);
 	activeModesRef.current = activeModes;
 	const isLoading = propIsLoading ?? snapshot?.loading ?? false;
 	const errorMessage = retryError ?? propError ?? snapshot?.error;
 
-	const activeModeRenderers = propModeRenderers ?? snapshot?.modeRenderers ?? [];
-	const activePlugins = propPlugins ?? snapshot?.plugins ?? [];
+	const activeModeRenderers = propModeRenderers ?? snapshot?.modeRenderers ?? NO_ITEMS;
+	const activePlugins = propPlugins ?? snapshot?.plugins ?? NO_ITEMS;
 
 	const storeModes = useMemo(
 		() => flattenStoreModes(storeCatalog?.plugins ?? []),
@@ -1044,6 +1046,8 @@ export function StudyHubCatalog({
 		}
 	};
 
+	const handleLaunchRef = useRef(handleLaunch);
+	handleLaunchRef.current = handleLaunch;
 	useEffect(() => {
 		const errorEntries = Object.keys(activationErrors);
 		if (errorEntries.length > 0) {
@@ -1091,7 +1095,7 @@ export function StudyHubCatalog({
 					return next;
 				});
 				if (entry.launchAfter) {
-					void handleLaunch(entry.launchAfter, { allowStoreMode: true });
+					void handleLaunchRef.current(entry.launchAfter, { allowStoreMode: true });
 				}
 				continue;
 			}
