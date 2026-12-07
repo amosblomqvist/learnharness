@@ -104,6 +104,22 @@ describe("check-plugins", () => {
 		}
 	});
 
+	it("asks for plugins:setup before building when a plugin's dependencies are not installed", () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-check-plugins-deps-"));
+		const errors: string[] = [];
+		const logError = console.error;
+		console.error = (...args: unknown[]) => errors.push(args.join(" "));
+		try {
+			writeValidPlugin(tmp, "plugins/alpha", "alpha");
+			fs.writeFileSync(path.join(tmp, "plugins/alpha/package.json"), JSON.stringify({ dependencies: { "@codemirror/view": "6.0.0" } }));
+			assert.equal(runCheckPlugins(["--all"], tmp), 1);
+			assert.ok(errors.some((line) => line.includes("plugins/alpha") && line.includes("npm run plugins:setup")));
+		} finally {
+			console.error = logError;
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
 	it("fails with a clear message when the core plugin build fails", () => {
 		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-check-plugins-build-"));
 		try {

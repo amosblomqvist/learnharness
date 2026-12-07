@@ -139,6 +139,21 @@ function buildCorePlugins(cwd) {
 	return false;
 }
 
+/** plugins/* packages whose declared dependencies are not installed; plugins:setup installs them. */
+function pluginsMissingDependencies(cwd, dirs) {
+	return dirs.filter((dir) => {
+		if (!dir.startsWith("plugins/")) return false;
+		const pkgFile = path.join(cwd, dir, "package.json");
+		if (!fs.existsSync(pkgFile) || fs.existsSync(path.join(cwd, dir, "node_modules"))) return false;
+		try {
+			const pkg = JSON.parse(fs.readFileSync(pkgFile, "utf8"));
+			return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0;
+		} catch {
+			return false;
+		}
+	});
+}
+
 function readCoreIds(cwd) {
 	try {
 		const ids = JSON.parse(fs.readFileSync(path.join(cwd, "core-plugins.json"), "utf8"));
@@ -202,6 +217,12 @@ export function runCheckPlugins(argv = process.argv.slice(2), cwd = DEFAULT_ROOT
 	if (targets.length === 0) {
 		console.log("[check:plugins] no plugin directories found");
 		return 0;
+	}
+
+	const missing = pluginsMissingDependencies(cwd, targets);
+	if (missing.length > 0) {
+		console.error(`[check:plugins] error: dependencies are not installed for ${missing.join(", ")}; run npm run plugins:setup first`);
+		return 1;
 	}
 
 	if (options.build !== false && targets.some((dir) => dir.startsWith("plugins/")) && !buildCorePlugins(cwd)) {
