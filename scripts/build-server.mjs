@@ -99,6 +99,41 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 	}
 }
 
+// 2d) External-module links (#897): Next links each externalized server
+// package into .next/node_modules/<name>-<hash>,
+// a symlink to the traced package. The Windows installer copies that link as
+// a plain directory, so the package then finds its dependencies only by
+// walking up to standalone/node_modules. That works when the target is a
+// top-level package there. A nested target (0.7.0: shiki under
+// @streamdown/code/node_modules) loses its sibling dependencies. The server
+// 500s on Windows while every symlink-preserving smoke passes.
+const externalLinks = (directory) =>
+	!exists(directory)
+		? []
+		: fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+				const full = path.join(directory, entry.name);
+				if (entry.isSymbolicLink()) return [full];
+				return entry.isDirectory() && entry.name.startsWith("@") ? externalLinks(full) : [];
+			});
+const tracedModules = path.join(fs.realpathSync(STANDALONE), "node_modules");
+for (const link of externalLinks(path.join(STANDALONE, ".next", "node_modules"))) {
+	let target;
+	try {
+		target = path.relative(tracedModules, fs.realpathSync(link));
+	} catch {
+		console.error(`[build-server] REFUSING: external module link ${path.relative(STANDALONE, link)} has an unresolvable target.`);
+		process.exit(1);
+	}
+	const parts = target.split(path.sep);
+	const topLevel = !path.isAbsolute(target) && parts[0] !== ".." && parts.length === (parts[0].startsWith("@") ? 2 : 1);
+	if (!topLevel) {
+		console.error(`[build-server] REFUSING: external module link ${path.relative(STANDALONE, link)} → node_modules/${target} is not a top-level package.`);
+		console.error("             Installers that copy links as directories leave it unable to load its nested dependencies.");
+		console.error("             Make the package resolvable from the project root (e.g. a direct dependency).");
+		process.exit(1);
+	}
+}
+
 // 3) Sanity: the runtime-read prompt assets must be present (the teacher
 //    agent reads them from disk at request time).
 for (const asset of [
@@ -113,6 +148,42 @@ for (const asset of [
 		console.error(`[build-server] prompt asset missing from the trace: ${asset}`);
 		process.exit(1);
 	}
+}
+
+// The native dictation worker is outside Next's module graph. The pinned
+// addon expects its platform package as a sibling; check the actual closure
+// (including the shared libraries) rather than merely the .node entrypoint.
+const sherpaPlatform = `sherpa-onnx-${process.platform === "win32" ? "win" : process.platform}-${process.arch}`;
+const sherpaLibs = process.platform === "win32"
+	? ["onnxruntime_providers_shared.dll", "onnxruntime.dll", "sherpa-onnx-c-api.dll", "sherpa-onnx-cxx-api.dll"]
+	: ["libonnxruntime", "libsherpa-onnx-c-api", "libsherpa-onnx-cxx-api"].map((name) => `${name}.${process.platform === "darwin" ? "dylib" : "so"}`);
+const sherpaFiles = [
+	"package.json", "addon.js", "addon-static-import.js", "sherpa-onnx.js", "audio-tagg.js", "keyword-spotter.js",
+	"non-streaming-asr.js", "non-streaming-speaker-diarization.js", "non-streaming-speech-denoiser.js", "non-streaming-tts.js",
+	"online-speech-denoiser.js", "punctuation.js", "resampler.js", "speaker-identification.js", "spoken-language-identification.js",
+	"streaming-asr.js", "types.js", "vad.js",
+];
+for (const asset of [
+	"src/server/local-stt/worker.cjs", "src/server/local-stt/split.cjs",
+	...sherpaFiles.map((name) => `node_modules/sherpa-onnx-node/${name}`),
+	...["sherpa-onnx.node", "package.json", ...sherpaLibs].map((name) => `node_modules/${sherpaPlatform}/${name}`),
+]) {
+	const target = path.join(STANDALONE, asset);
+	if (!exists(target) || !fs.lstatSync(target).isFile()) {
+		console.error(`[build-server] native dictation asset missing or not a regular file: ${asset}`);
+		process.exit(1);
+	}
+}
+for (const pkg of ["sherpa-onnx-node", sherpaPlatform]) {
+	if (!fs.lstatSync(path.join(STANDALONE, "node_modules", pkg)).isDirectory()) {
+		console.error(`[build-server] REFUSING: node_modules/${pkg} is not a real directory; installer link flattening would break its sibling lookup.`);
+		process.exit(1);
+	}
+}
+const hashedModules = path.join(STANDALONE, ".next", "node_modules");
+if (exists(hashedModules) && fs.readdirSync(hashedModules).some((name) => name.startsWith("sherpa-onnx"))) {
+	console.error("[build-server] REFUSING: app bundle imports sherpa-onnx; only the unbundled worker may load it.");
+	process.exit(1);
 }
 
 console.log("[build-server] server payload ready:", STANDALONE);

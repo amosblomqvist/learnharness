@@ -3,18 +3,21 @@ import { after, before, test } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { piModels } from "../src/agent/models.ts";
-import { toLlmMessages } from "../src/core/native-messages.ts";
-import { buildSubagentSteer } from "../src/core/contracts.ts";
+import { hasProbeDone, toLlmMessages } from "../src/core/native-messages.ts";
+import { buildSubagentSteer, type SteerMessage } from "../src/core/contracts.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../src/core/contracts/subscriptions.ts";
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-subscription-background-"));
 process.env.LH_DATA_DIR = path.join(directory, "data"); process.env.LH_AUTH_FILE = path.join(directory, "auth.json"); fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const { stores } = await import("../src/server/stores.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
-const { deliverJobResult, registerLiveAgent, unregisterLiveAgent, setTurnRunner, settleSteers, steerLiveChat, automaticFollowUpAllowed } = await import("../src/server/jobs.ts");
+const { deliverJobResult, discardChatDeliveries, listJobs, registerLiveAgent, unregisterLiveAgent, setTurnRunner, settleSteers, steerLiveChat, automaticFollowUpAllowed } = await import("../src/server/jobs.ts");
 const { persistTurn } = await import("../src/server/turn-service.ts");
+const { createProberAgent } = await import("../src/agent/teacher-agent.ts");
 const originalSend = Object.getOwnPropertyDescriptor(process, "send"), originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
 const marker = process.env.LH_DESKTOP_SERVER, secret = process.env.LH_DESKTOP_API_SECRET;
 let revision = 0;
@@ -59,4 +62,70 @@ for (const p of NATIVE_SUBSCRIPTIONS) for (const revokeAfterQueue of [false, tru
 	unregisterLiveAgent(chat.id); endTurn(chat.id); settleSteers(chat.id, persisted); await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(wakes, 0); assert.equal(stores.jobStore.getJob(job.id)!.status, "done"); assert.equal(stores.jobStore.getJob(job.id)!.delivery?.status, "pending");
 	connection(p.providerId, true); await delivered; assert.equal(wakes, 1); assert.equal(stores.jobStore.getJob(job.id)!.status, "done");
+});
+
+for (const restarted of [false, true]) test(`a concluded probe keeps its ${restarted ? "recovered" : "live"} handoff queued while subscription automatic follow-up is off`, { timeout: 10_000 }, async () => {
+	const p = NATIVE_SUBSCRIPTIONS[0]!;
+	connection(p.providerId, false);
+	const chat = stores.chatStore.createChat("Probe handoff with background off");
+	const modelId = piModels().getModels(p.providerId)[0]!.id;
+	stores.chatStore.saveSettings(chat.id, { model: { provider: p.logicalId, id: modelId } });
+	const faux = createFauxCore({ provider: p.logicalId, models: [{ id: modelId }] });
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("probe_done", {
+			assessment: { strands: [{ strand: "Tangent slopes", assessment: "Secants understood; limits untested." }] },
+		}, { id: "probe-done" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("Unwanted closing response."),
+	]);
+	const queued: SteerMessage[] = [];
+	let delivered = false;
+	let delivery: Promise<void> | undefined;
+	const prober = createProberAgent({
+		chatId: chat.id, chatStore: stores.chatStore, jobStore: stores.jobStore,
+		spawn: () => assert.fail("unexpected background job"),
+		deliver: (steer) => {
+			queued.push(steer);
+			if (!restarted) delivery = deliverJobResult(steer).then(() => { delivered = true; });
+		},
+	}, { engine: { model: faux.getModel(), streamFn: faux.streamSimple } });
+	let wakes = 0;
+	setTurnRunner(async (chatId, input) => {
+		assert.equal(chatId, chat.id);
+		assert.equal(input.type, "steers");
+		assert.deepEqual(input.steers.map(steer => steer.id), queued.map(steer => steer.id));
+		wakes++;
+		stores.chatStore.saveMessages(chatId, [...stores.chatStore.getChat(chatId)!.messages, ...input.steers]);
+		return 200;
+	});
+	assert.ok(beginTurn(chat.id));
+	registerLiveAgent(chat.id, prober);
+	try {
+		assert.equal(automaticFollowUpAllowed(chat.id, prober), false);
+		await prober.prompt("I understand secants now.");
+		assert.equal(faux.state.callCount, 1);
+		assert.equal(queued.length, 1);
+		assert.equal(queued[0]!.customType, "probe-handoff");
+		const persisted = persistTurn(stores.chatStore, chat.id, 0, prober.state.messages, false);
+		assert.ok(hasProbeDone(persisted));
+		unregisterLiveAgent(chat.id);
+		endTurn(chat.id);
+		settleSteers(chat.id, persisted);
+		listJobs(chat.id);
+		listJobs(chat.id);
+		assert.equal(automaticFollowUpAllowed(chat.id), false);
+		await delay(1600);
+		assert.equal(wakes, 0);
+		assert.equal(delivered, false);
+		assert.ok(!stores.chatStore.getChat(chat.id)!.messages.some((m) => m.id === queued[0]!.id));
+
+		connection(p.providerId, true);
+		if (delivery) await delivery;
+		else for (let i = 0; i < 100 && wakes === 0; i++) await delay(25);
+		assert.equal(wakes, 1, "the same handoff fires when consent returns");
+		assert.equal(stores.chatStore.getChat(chat.id)!.messages.filter((m) => m.id === queued[0]!.id).length, 1);
+	} finally {
+		unregisterLiveAgent(chat.id);
+		endTurn(chat.id);
+		discardChatDeliveries(chat.id);
+	}
 });
