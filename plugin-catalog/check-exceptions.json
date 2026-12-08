@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "exceptions": [
+    {
+      "id": "math-formula",
+      "version": "0.1.0",
+      "rule": "obfuscation",
+      "file": "backend.cjs",
+      "reason": "new Function is @cortex-js/compute-engine compiling expressions"
+    }
+  ]
+}
