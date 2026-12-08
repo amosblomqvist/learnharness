@@ -115,6 +115,32 @@ test("holding a digit or Space does not toggle the row again on auto-repeat", as
 	});
 });
 
+test("holding a digit or Space that focuses Other does not type the shortcut into it", async () => {
+	for (const [shortcut, code] of [["3", "Digit3"], [" ", "Space"]] as const) {
+		await exercise("ask_user_question", false, async (host, key) => {
+			if (shortcut === " ") await key("ArrowUp"); // walk to Other
+			await key(shortcut, document.body, { code });
+			const input = row(host, 2).querySelector<HTMLElement>("[data-file-path-input]")!;
+			Object.defineProperty(input, "isContentEditable", { value: true });
+			assert.equal(row(host, 2).getAttribute("aria-checked"), "true");
+			assert.equal(document.activeElement, input);
+			assert.equal((await key(shortcut, input, { code, repeat: true })).defaultPrevented, true, "held shortcut retargets the focused input");
+			assert.equal((await key("4", input, { code: "Digit4" })).defaultPrevented, false);
+			assert.equal((await key("4", input, { code: "Digit4", repeat: true })).defaultPrevented, false, "unrelated typing remains native");
+			assert.equal((await key(shortcut, input, { code, repeat: true, ctrlKey: true })).defaultPrevented, false);
+			assert.equal((await key(shortcut, input, { code, repeat: true, isComposing: true })).defaultPrevented, false);
+			// Space exercises normal release, the digit exercises a missed keyup.
+			if (shortcut === " ") {
+				const release = new dom.window.Event("keyup", { bubbles: true });
+				Object.assign(release, { key: shortcut, code });
+				await act(async () => input.dispatchEvent(release));
+			}
+			assert.equal((await key(shortcut, input, { code })).defaultPrevented, false, "a fresh press belongs to typing");
+			assert.equal((await key(shortcut, input, { code, repeat: true })).defaultPrevented, false, "repeated typing remains native");
+		});
+	}
+});
+
 test("a digit moves DOM focus to the row it walks to, and deselecting Other leaves focus alone", async () => {
 	await exercise("quiz", false, async (host, key) => {
 		row(host, 0).focus();

@@ -622,6 +622,9 @@ function QuestionDockForm({
 	   expanded — collapsed, the bar's native Enter expands it. */
 	const [kbdIdx, setKbdIdx] = useState<number | null>(null);
 	const otherInputRef = useRef<HTMLDivElement>(null);
+	// Selecting Other moves focus into its input during keydown. Remember only
+	// that physical shortcut's repeats, not fresh typing in the newly focused field.
+	const otherFocusKey = useRef<string | null>(null);
 	const thinkingRef = useRef<HTMLDivElement>(null);
 	// One row past the options is the trailing row: quiz → don't-know,
 	// ask → Other (a question never has both). Text mode (ask/explain)
@@ -629,7 +632,7 @@ function QuestionDockForm({
 	const optionCount = qd.mode === "text" ? 0 : qd.options.length;
 	const rowCount = qd.mode === "text" ? 0 : optionCount + 1;
 
-	const kbdAct = (idx: number) => {
+	const kbdAct = (idx: number, event: KeyboardEvent) => {
 		if (idx < optionCount) toggle(idx);
 		else if (kind === "quiz")
 			setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
@@ -644,6 +647,7 @@ function QuestionDockForm({
 			// the field.
 			if (sel.otherSelected) setSel((prev) => ({ ...prev, otherSelected: false, dontKnow: false }));
 			else {
+				otherFocusKey.current = event.code || event.key;
 				otherInputRef.current?.focus();
 				selectOther();
 			}
@@ -660,8 +664,17 @@ function QuestionDockForm({
 	};
 
 	useEffect(() => {
-		if (!active || rowCount === 0) return;
+		if (!active || rowCount === 0) {
+			otherFocusKey.current = null;
+			return;
+		}
+		const onKeyUp = (e: KeyboardEvent) => {
+			if (otherFocusKey.current === (e.code || e.key)) otherFocusKey.current = null;
+		};
 		const onKeyDown = (e: KeyboardEvent) => {
+			const key = e.code || e.key;
+			// A fresh press is also a release boundary if keyup was missed.
+			if (!e.repeat && otherFocusKey.current === key) otherFocusKey.current = null;
 			// Tab is already default-prevented by provider capture; do not
 			// treat that as a claim. Eligibility, not focus alone, owns rows.
 			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
@@ -678,6 +691,13 @@ function QuestionDockForm({
 			// Alt/Cmd/Ctrl combos are never ours (Alt+arrows cycle sessions
 			// globally — they must not ALSO walk the question rows).
 			const modded = e.altKey || e.metaKey || e.ctrlKey;
+			// The shortcut's own repeat can now target Other rather than a row.
+			// Consume it before the typing guard, without claiming ordinary editing.
+			if (e.repeat && otherFocusKey.current === key && t && otherInputRef.current?.contains(t)
+				&& !modded && !e.defaultPrevented && !pluginQuestionKeySuppressed(e) && !composingQuestionKey(e)) {
+				e.preventDefault();
+				return;
+			}
 			// Plain Tab toggles focus: rows → thinking. The confidence
 			// slider takes NO focus at all (owner, UI round 2026-10-01) —
 			// global ←/→ own its keyboard, so it never joins the chain.
@@ -712,7 +732,7 @@ function QuestionDockForm({
 				// walked row is not focused in that one case.
 				const deselectsOther = kind === "ask" && idx === optionCount && sel.otherSelected;
 				setKbdIdx(idx);
-				kbdAct(idx);
+				kbdAct(idx, e);
 				// Focus follows the walk while the user is IN the rows, as ↑/↓ do.
 				if (!deselectsOther && t?.closest?.("[data-kbdrow]")) focusRow(idx);
 			} else if (e.key === "ArrowDown") {
@@ -747,7 +767,7 @@ function QuestionDockForm({
 				e.preventDefault();
 				// A held Space auto-repeats; only the first keydown acts.
 				if (e.repeat) return;
-				kbdAct(kbdIdx);
+				kbdAct(kbdIdx, e);
 			} else if (e.key === "Enter") {
 				if (kbdIdx === null || !canSubmit) return;
 				e.preventDefault();
@@ -755,7 +775,11 @@ function QuestionDockForm({
 			}
 		};
 		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
+		document.addEventListener("keyup", onKeyUp, true);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown);
+			document.removeEventListener("keyup", onKeyUp, true);
+		};
 	});
 
 	// Keep the walked row visible (the question area scrolls internally).
