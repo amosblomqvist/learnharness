@@ -1,7 +1,9 @@
 /**
  * THE SESSION MARKDOWN EXPORT (owner, release polish 2026-10-06): the
  * User-facing, anchorless session export, with recorded learner thinking,
- * selected options, confidence and UTC timestamps (not model reasoning).
+ * selected and correct options, confidence, revealed answers and timestamps
+ * in the server process's local time zone (the user's machine in desktop
+ * mode), to seconds with the numeric UTC offset. No model reasoning.
  *
  * GET /api/chats/:id/markdown → the main session as one markdown file
  * (Content-Disposition attachment; filename from the slugified title).

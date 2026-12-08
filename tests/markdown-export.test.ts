@@ -18,6 +18,7 @@ import { after, before, describe, it } from "node:test";
 // ── the seam, BEFORE any config-loading import ──────────────────────────────
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-md-export-"));
 process.env.LH_DATA_DIR = TMP_DATA;
+process.env.TZ = "Europe/Helsinki";
 
 /** The route handler + the store seam, loaded AFTER the env is set. */
 type Get = (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
@@ -34,6 +35,12 @@ before(async () => {
 	saveMessages = (id, messages) => chatStore.saveMessages(id, messages as never);
 });
 
+function assertCreationTime(body: string, createdAt: string): void {
+	const timestamp = body.match(/^\*\*Created:\*\* (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+0[23]:00)$/m)?.[1];
+	assert.ok(timestamp, "creation time in Helsinki, with seconds and its numeric offset");
+	assert.equal(Date.parse(timestamp), Math.floor(Date.parse(createdAt) / 1000) * 1000);
+}
+
 describe("GET /api/chats/:id/markdown", () => {
 	it("404s an unknown chat", async () => {
 		const res = await GET(new Request("http://x/api/chats/nope/markdown"), { params: Promise.resolve({ id: "nope" }) });
@@ -46,7 +53,7 @@ describe("GET /api/chats/:id/markdown", () => {
 			{ id: "m1", role: "user", content: "Teach me joins", timestamp: 1796716800000 },
 			{ id: "m2", role: "assistant", content: "A join combines rows.", timestamp: 1796716801000 },
 			{ id: "m3", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 1796716802000,
-				details: { questionText: "What does a join combine?", options: [{ index: 1, label: "Rows" }, { index: 2, label: "Tablespaces" }], optionOrder: { A: 2, B: 1 }, answers: [{ index: 1, label: "Rows", value: "row" }], correct: true, confidence: 90, thinking: "I pictured matching rows.", readingThinking: "The key connects them." } },
+				details: { questionText: "What does a join combine?", options: [{ index: 1, label: "Rows" }, { index: 2, label: "Tablespaces" }], optionOrder: { A: 2, B: 1 }, answers: [{ index: 1, label: "Rows", value: "row" }], correct: true, correctIndices: [1], explanation: "A join combines matching rows from its input relations.", confidence: 90, thinking: "I pictured matching rows.", readingThinking: "The key connects them." } },
 		]);
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
 		assert.equal(res.status, 200);
@@ -59,10 +66,11 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.ok(body.includes("### Learner"), "learner blocks render");
 		assert.ok(body.includes("### Teacher"), "teacher blocks render");
 		assert.ok(!body.includes("m1"), "anchorless — no message-id provenance in the user-facing export");
-		assert.ok(body.includes(`**Created:** ${new Date(chat.createdAt).toISOString().replace(/Z$/, "+00:00")}`));
-		assert.match(body, /### Learner · 2026-12-08T08:00:00\.000\+00:00/);
+		assertCreationTime(body, chat.createdAt);
+		assert.match(body, /### Learner · 2026-12-08T10:00:00\+02:00/);
 		assert.match(body, /\*\*Confidence:\*\* 90%/);
-		assert.match(body, /- A\. \*\(chosen\)\* Rows/);
+		assert.match(body, /- A\. \*\(chosen\)\* \*\(correct\)\* Rows/);
+		assert.match(body, /\*\*Explanation:\*\*\n\n> A join combines matching rows from its input relations\./);
 		assert.match(body, /I pictured matching rows\./);
 		assert.match(body, /The key connects them\./);
 	});
@@ -88,7 +96,7 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.equal(res.status, 200);
 		const body = await res.text();
 		assert.match(body, /### Problem · .*\n\nIntegrate x\./);
-		assert.match(body, /### Learner \(notes on the problem\) · 2026-12-08T08:00:02\.000\+00:00\n\n> Power rule/);
+		assert.match(body, /### Learner \(notes on the problem\) · 2026-12-08T10:00:02\+02:00\n\n> Power rule/);
 		assert.match(body, /### Concluded · .*\n\n\*\*Solved\.\*\* Correct\./);
 		assert.match(body, /x²\/2 \+ C/);
 	});
@@ -98,7 +106,8 @@ describe("GET /api/chats/:id/markdown", () => {
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
 		assert.equal(res.status, 200);
 		const body = await res.text();
-		assert.equal(body, `# Quiet one\n\n**Created:** ${new Date(chat.createdAt).toISOString().replace(/Z$/, "+00:00")}`);
+		assert.match(body, /^# Quiet one\n\n\*\*Created:\*\* [^\n]+$/);
+		assertCreationTime(body, chat.createdAt);
 	});
 });
 

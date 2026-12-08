@@ -10,6 +10,8 @@ import type { LhMarkerMessage, LhMessage } from "../src/core/native-messages.ts"
 import type { PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
 import type { PluginProblemSnapshot } from "../src/core/plugin-problems.ts";
 
+process.env.TZ = "Europe/Helsinki";
+
 const at = "2026-11-08T00:00:00.000Z";
 const question: PluginQuestionSnapshot = {
 	protocolVersion: 2, requiresGrading: true, pluginId: "fixture", typeId: "code", label: "Code", variant: "teach", questionId: "question", contractVersion: 1,
@@ -79,7 +81,7 @@ test("the learner-record export retains plugin practice submissions and the disp
 	const messages = [...problemMessages(), submission()];
 	const legacy = sessionMarkdown(messages, { anchors: false });
 	const exported = sessionMarkdown(messages, { anchors: false, learnerRecord: true });
-	assert.match(exported, /### Learner · 1970-01-01T00:00:00\.000\+00:00/);
+	assert.match(exported, /### Learner · 1970-01-01T02:00:00\+02:00/);
 	assert.match(exported, /Solve the public practice statement/);
 	assert.match(exported, /Public practice thinking/);
 	assert.match(exported, /SECRET-SUBMISSION/);

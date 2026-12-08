@@ -15,9 +15,12 @@ import { serializeCitation } from "../src/core/citations.ts";
 import { messageViewLines } from "../src/core/coverage.ts";
 import { coverageSlots } from "../src/core/coverage.ts";
 import { newThinkingMessage, newAnswerResult } from "../src/core/native-messages.ts";
-import { buildAnswer, questionDisplayOptions, type AnswerRequest, type QuestionData } from "../src/core/question-core.ts";
+import { buildAnswer, questionDisplayOptions, resolveCorrect, dismissedAnswer, type AnswerRequest, type QuestionData } from "../src/core/question-core.ts";
 import { sideChatLessonDocument } from "../src/core/side-chat.ts";
 import { fromMarkdown } from "mdast-util-from-markdown";
+
+// Each test file runs in its own process. Pin the server's local time zone.
+process.env.TZ = "Europe/Helsinki";
 
 function user(id: string, text: string): LhMessage {
 	return { id, role: "user", content: text, timestamp: Date.now() } as never;
@@ -391,7 +394,7 @@ describe("learner record exports", () => {
 		assert.doesNotMatch(md, /private-problem-id|private model-facing marker|private reasoning|failed call output/);
 	});
 
-	it("timestamps every emitted block and the title in UTC, retaining millisecond precision", () => {
+	it("timestamps every emitted block and the title in server-local time with seconds and numeric offset", () => {
 		const timestamp = Date.parse("2026-12-08T08:30:01.234+01:00");
 		const me = { ...user("u1", "hello"), timestamp };
 		const reply = { ...teacher("a1", "hi"), timestamp: timestamp + 1 };
@@ -399,15 +402,103 @@ describe("learner record exports", () => {
 		const md = sessionMarkdown([me, reply, { ...result("r", "q", "quiz", { questionText: "Q?" }), timestamp: timestamp + 2 }], {
 			title: "Learning", anchors: false, learnerRecord: true, createdAt: "2026-12-08T08:00:00+01:00",
 		});
-		assert.match(md, /^# Learning\n\n\*\*Created:\*\* 2026-12-08T07:00:00\.000\+00:00/);
+		assert.match(md, /^# Learning\n\n\*\*Created:\*\* 2026-12-08T09:00:00\+02:00/);
 		assert.deepEqual(md.match(/^### .*$/gm), [
-			"### Learner · 2026-12-08T07:30:01.234+00:00",
-			"### Teacher · 2026-12-08T07:30:01.235+00:00",
-			"### Teacher · 2026-12-08T07:30:01.235+00:00",
-			"### Quiz · 2026-12-08T07:30:01.236+00:00",
+			"### Learner · 2026-12-08T09:30:01+02:00",
+			"### Teacher · 2026-12-08T09:30:01+02:00",
+			"### Teacher · 2026-12-08T09:30:01+02:00",
+			"### Quiz · 2026-12-08T09:30:01+02:00",
 		]);
 		const old = { ...me, timestamp: undefined } as unknown as LhMessage;
 		assert.match(exportSession([old]), /### Learner · time unavailable/);
+	});
+
+	it("computes the local offset separately for each message across a daylight-saving transition", () => {
+		// Helsinki changes from summer time to standard time at 01:00 UTC.
+		// These two distinct instants therefore have the exact same local clock.
+		const before = "2026-10-25T00:30:00.912Z";
+		const after = "2026-10-25T01:30:00.912Z";
+		const md = sessionMarkdown([
+			{ ...user("u1", "Before"), timestamp: Date.parse(before) },
+			{ ...teacher("a1", "After"), timestamp: Date.parse(after) },
+		], { title: "DST", createdAt: before, learnerRecord: true, anchors: false });
+		assert.match(md, /\*\*Created:\*\* 2026-10-25T03:30:00\+03:00/);
+		assert.match(md, /### Learner · 2026-10-25T03:30:00\+03:00/);
+		assert.match(md, /### Teacher · 2026-10-25T03:30:00\+02:00/);
+	});
+
+	for (const tool of ["quiz", "probe"]) {
+		it(`${tool}: marks correct indices in recorded display order and reveals the same Why text as the answered card`, () => {
+			const authored = [{ label: "Mercury", value: "m" }, { label: "Venus", value: "v" }, { label: "Earth", value: "e" }];
+			const args = { question: "Which planets?", options: authored, correctAnswer: ["v", "e"], multiSelect: true, explanation: "The displayed explanation." };
+			const displayed = questionDisplayOptions(authored, "quiz", true, "q2");
+			assert.notDeepEqual(displayed.options, authored);
+			const q: QuestionData = { id: "q2", kind: "quiz", question: args.question, mode: "multi-select", ...displayed, correctIndices: resolveCorrect(args.correctAnswer, displayed.options).indices, explanation: "Old snapshot explanation.", createdAt: "2026-01-01" };
+			const call = callMsg("a1", q.id, tool, args);
+			const answer = newAnswerResult(q.id, tool, buildAnswer(q, { values: ["m", "v"] }, tool));
+			const md = exportSession([call, answer]);
+			assert.equal(sessionMarkdown([call, answer], { anchors: false }), `### ${tool === "quiz" ? "Quiz" : "Probe"}\n\n**Q:** Which planets?\n\nThe learner answered incorrectly.`);
+			assert.ok(md.includes(displayed.options.map(o => `- ${o.value !== "e" ? "*(chosen)* " : ""}${o.value !== "m" ? "*(correct)* " : ""}${o.label}`).join("\n")));
+			assert.match(md, /\*\*Explanation:\*\*\n\n> The displayed explanation\./);
+			assert.doesNotMatch(md, /Old snapshot explanation/);
+			assert.match(exportSession([answer]), /Old snapshot explanation\./);
+			const unknown = newAnswerResult(q.id, tool, buildAnswer(q, { dontKnow: true }, tool));
+			const unknownMd = exportSession([call, unknown]);
+			assert.match(unknownMd, /The learner did not know/);
+			assert.match(unknownMd, /\*\(correct\)\* Venus/);
+			assert.match(unknownMd, /The displayed explanation/);
+			assert.doesNotMatch(unknownMd, /\*\(chosen\)\*|Confidence/);
+			// The card cannot mark a key from missing historical correctIndices,
+			// even with a valid call. It can still display the saved/public Why.
+			const old = newAnswerResult(q.id, tool, { ...buildAnswer(q, { values: ["v"] }, tool), correctIndices: undefined });
+			const oldMd = exportSession([call, old]);
+			assert.doesNotMatch(oldMd, /\*\(correct\)\*/);
+			assert.match(oldMd, /The displayed explanation/);
+			const late = callMsg("a2", q.id, tool, { ...args, explanation: "Private later explanation" });
+			assert.doesNotMatch(exportSession([call, answer, late]), /Private later explanation/);
+			assert.match(exportSession([call, answer, late]), /The displayed explanation/);
+		});
+	}
+
+	for (const tool of ["explain", "recall"]) {
+		it(`${tool}: reveals the committed answer from the card's source or its historical snapshot`, () => {
+			const args = { question: "Why?", correctAnswer: "The reference answer, with reasoning." };
+			const q: QuestionData = { id: "ref", kind: "explain", question: args.question, mode: "text", options: [], committedAnswer: "Historical reference.", createdAt: "2026-01-01" };
+			const answer = newAnswerResult(q.id, tool, buildAnswer(q, { text: "My answer" }, tool));
+			const call = callMsg("a1", q.id, tool, args);
+			assert.match(exportSession([call, answer]), /\*\*The answer:\*\*\n\n> The reference answer, with reasoning\./);
+			assert.doesNotMatch(exportSession([call, answer]), /Historical reference/);
+			assert.match(exportSession([answer]), /\*\*The answer:\*\*\n\n> Historical reference\./);
+			assert.doesNotMatch(sessionMarkdown([call, answer]), /reference answer|Historical reference/);
+			assert.doesNotMatch(exportSession([call]), /reference answer/);
+			assert.doesNotMatch(exportSession([call, newAnswerResult(q.id, tool, dismissedAnswer("explain", args.question))]), /reference answer/);
+		});
+	}
+
+	it("never reveals solutions for open, skipped, errored, or ungraded ask questions", () => {
+		const args = { question: "Which?", options: [{ label: "First", value: "a" }, { label: "Second", value: "b" }], correctAnswer: "a", explanation: "Hidden explanation" };
+		const call = callMsg("a1", "q1", "quiz", args);
+		assert.doesNotMatch(exportSession([call]), /Hidden explanation|\*\(correct\)\*/);
+		for (const details of [null, {}, { questionText: "Which?" }]) {
+			assert.doesNotMatch(exportSession([call, result("ack", "q1", "quiz", details)]), /Hidden explanation|\*\(correct\)\*/);
+		}
+		const skipped = newAnswerResult("q1", "quiz", { ...dismissedAnswer("quiz", args.question), options: [{ index: 1, label: "First" }], correctIndices: [1], explanation: "Hidden snapshot" });
+		const md = exportSession([call, skipped]);
+		assert.match(md, /The learner skipped this check/);
+		assert.doesNotMatch(md, /Hidden explanation|Hidden snapshot|\*\(correct\)\*/);
+		assert.doesNotMatch(exportSession([call, result("r", "q1", "quiz", { questionText: "Which?", correctIndices: [1], explanation: "Hidden snapshot" }, true)]), /Hidden explanation|Hidden snapshot|\*\(correct\)\*/);
+		assert.doesNotMatch(exportSession([result("r", "a", "ask_user_question", { questionText: "Which?", options: [{ index: 1, label: "First" }], correctIndices: [1], explanation: "Hidden explanation" })]), /Hidden explanation|\*\(correct\)\*/);
+	});
+
+	it("uses the card's recovered option labels, but binds legacy choices and correct indices to the saved rows", () => {
+		const a = String.raw`$\begin{pmatrix}a&b\\c&d\end{pmatrix}$`;
+		const b = String.raw`$\begin{pmatrix}p&q\\r&s\end{pmatrix}$`;
+		const brokenB = b.replace(String.raw`\\r`, String.raw`\r`);
+		const args = { question: "Which?", options: [{ label: a, value: "a" }, { label: b, value: "b" }], correctAnswer: "a", explanation: a };
+		const call = callMsg("a1", "q1", "quiz", args);
+		const md = exportSession([call, result("r1", "q1", "quiz", { questionText: "Which?", options: [{ index: 1, label: brokenB }, { index: 2, label: a }], answers: [brokenB], correctIndices: [2], correct: false })]);
+		assert.ok(md.includes(`- A. *(chosen)* ${b}\n- B. *(correct)* ${a}`));
+		assert.ok(md.includes(`**Explanation:**\n\n> ${a}`));
 	});
 
 	it("keeps learner Markdown (including unclosed fences and headings) within its own block", () => {
