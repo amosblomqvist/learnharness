@@ -213,6 +213,15 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
+	it("refuses a repository-wide trace rather than shipping development files", () => {
+		withPayload(({ write, run }) => {
+			write(path.join(STANDALONE, "tests", "fixture.test.ts"));
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /REFUSING: standalone contains unexpected repository entry: tests/);
+		});
+	});
+
 	it("accepts a clean payload and is idempotent", () => {
 		withPayload(({ run }) => {
 			for (let i = 0; i < 2; i++) {

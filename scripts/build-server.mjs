@@ -99,6 +99,17 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 	}
 }
 
+// A dynamic path can widen Turbopack's trace to the entire repository (#1206).
+// These repo-root entries are not runtime assets: application code is bundled
+// in .next, the desktop shell ships separately, and authoring docs have their
+// own curated directory. Fail instead of masking a trace regression by pruning.
+for (const extra of fs.readdirSync(STANDALONE)) {
+	if (["AGENTS.md", "app", "components", "docs", "electron", "tests"].includes(extra)) {
+		console.error(`[build-server] REFUSING: standalone contains unexpected repository entry: ${extra}`);
+		process.exit(1);
+	}
+}
+
 // 2d) External-module links (#897): Next links each externalized server
 // package into .next/node_modules/<name>-<hash>,
 // a symlink to the traced package. The Windows installer copies that link as
