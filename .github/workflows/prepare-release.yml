@@ -1,0 +1,429 @@
+name: Prepare release
+
+run-name: Prepare ${{ inputs.bump }} release from ${{ inputs.ref }}
+
+# Merges a branch into main as a release commit, runs CI on it, then
+# fast-forwards main, tags it, syncs dev and packages the draft release.
+#
+# Two tokens, kept apart on purpose:
+# - RELEASE_TOKEN (fine-grained PAT, Contents + Workflows read/write) is used
+#   only for the branch pushes: release/vX.Y.Z, main and dev. GITHUB_TOKEN
+#   cannot push commits that change .github/workflows/. Those pushes trigger
+#   the normal CI workflow on main and dev.
+# - GITHUB_TOKEN does everything else: checkouts, the tag push, API and PR
+#   calls. Pushes made with it do not trigger workflows, so the tag push does
+#   not start a second Desktop release run. GitHub accepts that tag push once
+#   RELEASE_TOKEN has pushed the commit to main (probe: run 48007081225).
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump.
+        type: choice
+        options: [patch, minor, major]
+        required: true
+      ref:
+        description: Branch to release (merged into main).
+        type: string
+        default: dev
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+jobs:
+  # Builds the release commit on release/vX.Y.Z. main is not touched here.
+  prepare:
+    name: Build release commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      base: ${{ steps.base.outputs.sha }}
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+      previous_tag: ${{ steps.next.outputs.previous_tag }}
+    steps:
+      - name: Require RELEASE_TOKEN
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          if [ -z "$RELEASE_TOKEN" ]; then
+            echo "::error::Missing repository secret RELEASE_TOKEN. Create a fine-grained personal access token with access to only $GITHUB_REPOSITORY and the repository permissions Contents: Read and write and Workflows: Read and write, then add it under Settings > Secrets and variables > Actions as RELEASE_TOKEN."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26"
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+      - name: Record main before the release
+        id: base
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          # Read before the merge: the planner lets package.json equal the next version only
+          # when main already has it (a pipeline release that was abandoned after its tag).
+          version=$(git show origin/main:package.json | node -e 'let s = ""; process.stdin.on("data", (d) => s += d).on("end", () => console.log(JSON.parse(s).version))')
+          echo "main is at $sha, package.json $version"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Merge ${{ inputs.ref }} into main (not committed yet)
+        env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          if ! git check-ref-format --branch "$REF" >/dev/null 2>&1; then
+            echo "::error::'$REF' is not a valid branch name."
+            exit 1
+          fi
+          authed_git fetch --no-tags origin "+refs/heads/$REF:refs/remotes/origin/$REF"
+          if git merge-base --is-ancestor "origin/$REF" HEAD; then
+            echo "::error::origin/$REF has nothing that main does not already have; nothing to release."
+            exit 1
+          fi
+          # The commit waits until the version is known, so its message can name it.
+          if ! git merge --no-ff --no-commit "origin/$REF"; then
+            echo "::error::Merging origin/$REF into main conflicts. Resolve it on $REF (merge main into $REF), then run Prepare release again."
+            git diff --name-only --diff-filter=U
+            git merge --abort
+            exit 1
+          fi
+      - name: Collect remote tags and releases
+        env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          authed_git ls-remote --tags origin > "$RUNNER_TEMP/tags.txt"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+      # Reads the merged package.json and package-lock.json.
+      - name: Compute the next version
+        id: next
+        env:
+          BUMP: ${{ inputs.bump }}
+          MAIN_VERSION: ${{ steps.base.outputs.version }}
+        run: >-
+          node scripts/release/next-version.mjs
+          --bump "$BUMP"
+          --main-version "$MAIN_VERSION"
+          --remote-tags "$RUNNER_TEMP/tags.txt"
+          --releases "$RUNNER_TEMP/releases.json"
+          --github-output "$GITHUB_OUTPUT"
+      - name: Commit the merge and the version bump
+        id: commit
+        env:
+          REF: ${{ inputs.ref }}
+          VERSION: ${{ steps.next.outputs.version }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git commit --no-edit -m "Merge $REF into main for $TAG"
+          current=$(node -p 'require("./package.json").version')
+          if [ "$current" = "$VERSION" ]; then
+            # Retry of an abandoned release: main already carries this version.
+            echo "package.json is already at $VERSION; no version bump needed."
+            git commit --allow-empty -m "release: $TAG"
+          else
+            # Only rewrites package.json and package-lock.json; no install, no lifecycle scripts.
+            npm version "$VERSION" --no-git-tag-version --ignore-scripts
+            git add package.json package-lock.json
+            git commit -m "release: $TAG"
+          fi
+          sha=$(git rev-parse HEAD)
+          echo "Release commit $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Push release/${{ steps.next.outputs.tag }}
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Pushes as RELEASE_TOKEN, which can push commits that change .github/workflows/.
+          # The checkout's GITHUB_TOKEN header is reset for this one command only:
+          # the token goes through env (not argv) and is never written to .git/config.
+          release_push() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$RELEASE_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth"
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git push "$@"
+          }
+          release_push --force origin "HEAD:refs/heads/release/$TAG"
+
+  ci:
+    name: CI on the release commit
+    needs: prepare
+    permissions:
+      contents: read
+    uses: $/.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      base: ${{ needs.prepare.outputs.base }}
+
+  # Fast-forwards main to the release commit and tags it.
+  promote:
+    name: Promote to main and tag
+    needs: [prepare, ci]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+      - name: Push main
+        id: main
+        env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          BASE: ${{ needs.prepare.outputs.base }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          # Pushes as RELEASE_TOKEN, which can push commits that change .github/workflows/.
+          # The checkout's GITHUB_TOKEN header is reset for this one command only:
+          # the token goes through env (not argv) and is never written to .git/config.
+          release_push() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$RELEASE_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth"
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git push "$@"
+          }
+          authed_git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/release/$TAG:refs/remotes/origin/release/$TAG"
+          if [ "$(git rev-parse "origin/release/$TAG")" != "$SHA" ]; then
+            echo "::error::release/$TAG no longer points at $SHA; rerun Prepare release."
+            exit 1
+          fi
+          # The commit an existing tag points at. ls-remote lists the peeled ^{} line of an
+          # annotated tag only when asked for it by name.
+          tagged=$(authed_git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk -v plain="refs/tags/$TAG" -v peeled="refs/tags/$TAG^{}" \
+            '$2 == peeled { p = $1 } $2 == plain { q = $1 } END { print (p != "" ? p : q) }')
+          if [ -n "$tagged" ] && [ "$tagged" != "$SHA" ]; then
+            echo "::error::Tag $TAG already exists on origin and points at $tagged, not $SHA."
+            exit 1
+          fi
+          if [ -n "$tagged" ]; then
+            # A rerun after the tag was already pushed.
+            echo "Tag $TAG already points at $SHA."
+            echo "tag_present=true" >> "$GITHUB_OUTPUT"
+          fi
+          main=$(git rev-parse origin/main)
+          if [ "$main" = "$SHA" ]; then
+            # A rerun after main was already promoted.
+            echo "main is already at $SHA."
+          elif [ "$main" != "$BASE" ]; then
+            echo "::error::main moved during release ($BASE -> $main); rerun Prepare release."
+            exit 1
+          else
+            # Not --force: the server refuses anything but a fast-forward.
+            release_push origin "$SHA:refs/heads/main"
+          fi
+      # GITHUB_TOKEN on purpose: this push must not trigger Desktop release.
+      # Runs after the main push, so the commit is already on main.
+      - name: Push the tag
+        env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TAG_PRESENT: ${{ steps.main.outputs.tag_present }}
+        run: |
+          set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          if [ "$TAG_PRESENT" = "true" ]; then
+            echo "Tag $TAG is already on origin at $SHA; skipping the tag push."
+            exit 0
+          fi
+          git tag -a "$TAG" -m "Release $TAG" "$SHA"
+          authed_git push origin "refs/tags/$TAG"
+
+  # Brings main's release commit back into dev. Packaging does not wait for it.
+  sync-dev:
+    name: Sync main into dev
+    needs: [prepare, promote]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+      - name: Fast-forward or merge dev
+        id: dev
+        env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          # Pushes as RELEASE_TOKEN, which can push commits that change .github/workflows/.
+          # The checkout's GITHUB_TOKEN header is reset for this one command only:
+          # the token goes through env (not argv) and is never written to .git/config.
+          release_push() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$RELEASE_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth"
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git push "$@"
+          }
+          authed_git fetch --no-tags origin "+refs/heads/dev:refs/remotes/origin/dev"
+          if git merge-base --is-ancestor origin/dev "$SHA"; then
+            echo "Fast-forwarding dev to $SHA."
+            release_push origin "$SHA:refs/heads/dev"
+            exit 0
+          fi
+          git checkout -B dev origin/dev
+          if git merge --no-ff "$SHA" -m "Merge main into dev after $TAG"; then
+            release_push origin HEAD:refs/heads/dev
+            exit 0
+          fi
+          git merge --abort
+          # Never use main itself as the pull request head: resolving conflicts on the
+          # web would then write dev into main. RELEASE_TOKEN because the release commit
+          # can change .github/workflows/.
+          branch="sync/$TAG-main-into-dev"
+          # Never overwrite work on an existing sync branch: a rerun may only move it forward (no --force: the server rejects a non-fast-forward).
+          existing=$(authed_git ls-remote origin "refs/heads/$branch" | cut -f1)
+          if [ -n "$existing" ] && [ "$existing" != "$SHA" ]; then
+            authed_git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+            if ! git merge-base --is-ancestor "origin/$branch" "$SHA"; then
+              echo "::error::$branch has commits that are not in the $TAG release commit. Merge or resolve them, or delete the branch, then re-run this job."
+              exit 1
+            fi
+          fi
+          release_push origin "$SHA:refs/heads/$branch"
+          echo "conflict=true" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+      - name: Open a sync pull request into dev
+        if: steps.dev.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BRANCH: ${{ steps.dev.outputs.branch }}
+        run: |
+          set -euo pipefail
+          existing=$(gh pr list --repo "$GITHUB_REPOSITORY" --base dev --head "$BRANCH" --state open --json url --jq '.[0].url // ""')
+          if [ -n "$existing" ]; then
+            echo "::warning::Merging main into dev conflicts; a $BRANCH -> dev pull request is already open: $existing"
+            exit 0
+          fi
+          echo "::warning::Merging main into dev conflicts; opening a pull request from $BRANCH instead."
+          gh pr create --repo "$GITHUB_REPOSITORY" --base dev --head "$BRANCH" \
+            --title "Sync main into dev after $TAG" \
+            --body "Merging main into dev after $TAG conflicts. $BRANCH points at the $TAG release commit on main. Resolve the conflicts on that branch, not on main. Delete the branch after merging."
+
+  package:
+    name: Package
+    needs: [prepare, promote]
+    permissions:
+      contents: write
+      # The called workflow's gate job requests actions: read.
+      actions: read
+    uses: $/.github/workflows/release.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+      sha: ${{ needs.prepare.outputs.sha }}
+      previous_tag: ${{ needs.prepare.outputs.previous_tag }}
+    secrets:
+      MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+  # On failure the branch stays for diagnosis.
+  cleanup:
+    name: Delete the release branch
+    needs: [prepare, package]
+    if: success()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Delete release/${{ needs.prepare.outputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/release/$TAG"
