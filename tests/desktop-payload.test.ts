@@ -95,7 +95,7 @@ function withPayload(test: (fixture: {
 			"node_modules/@earendil-works/pi-ai/dist/utils/sleep.js",
 			"node_modules/gcp-metadata/package.json", "node_modules/gcp-metadata/build/src/index.js", "node_modules/gcp-metadata/build/src/gcp-residency.js",
 			"node_modules/json-bigint/package.json", "node_modules/json-bigint/index.js", "node_modules/json-bigint/lib/parse.js", "node_modules/json-bigint/lib/stringify.js",
-			"node_modules/bignumber.js/package.json", "node_modules/bignumber.js/bignumber.js", "node_modules/bignumber.js/bignumber.mjs",
+			"node_modules/bignumber.js/package.json", "node_modules/bignumber.js/bignumber.js",
 		]) write(path.join(STANDALONE, file));
 		for (const binary of [CANVAS_BINARY, RESVG_BINARY]) {
 			const manifest = path.join(path.dirname(binary), "package.json");

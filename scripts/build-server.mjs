@@ -186,7 +186,7 @@ for (const asset of [
 	...fs.globSync("node_modules/@earendil-works/pi-agent-core/dist/**/*.json", { cwd: ROOT }),
 	"node_modules/gcp-metadata/package.json", "node_modules/gcp-metadata/build/src/index.js", "node_modules/gcp-metadata/build/src/gcp-residency.js",
 	"node_modules/json-bigint/package.json", "node_modules/json-bigint/index.js", "node_modules/json-bigint/lib/parse.js", "node_modules/json-bigint/lib/stringify.js",
-	"node_modules/bignumber.js/package.json", "node_modules/bignumber.js/bignumber.js", "node_modules/bignumber.js/bignumber.mjs",
+	"node_modules/bignumber.js/package.json", "node_modules/bignumber.js/bignumber.js",
 ].map((asset) => path.normalize(asset))) requireAsset(asset);
 
 // Canvas and resvg load platform-specific optional packages. Read their
