@@ -24,6 +24,9 @@ export * from "./source-selection.ts";
 export * from "./session-folders.ts";
 export * from "./source-label.ts";
 export * from "./render-settings.ts";
+// The app's toolchain PATH: a desktop launch's PATH misses the learner's own
+// tools, and the app's child processes need them (src/core/toolchain-path.ts).
+export * from "./toolchain-path.ts";
 
 export * from "./question-core.ts";
 // The event bus (push architecture, 2026-10-02): vocabulary + emit/subscribe
