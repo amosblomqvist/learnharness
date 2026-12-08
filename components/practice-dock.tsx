@@ -47,7 +47,6 @@ export interface PracticeDockProps {
 	/** text — POST {type:"thinking"} (one lane; the register is read from the text). */
 	onSubmit: (text: string) => void;
 	onPrepareSubmission?: PrepareThinkingSubmission;
-	clipboard?: ReturnType<typeof useQuestionImageClipboard>;
 	/** Host-owned alternative editor. The native statement/thinking/controls stay shared. */
 	customInput?: {
 		editor: ReactNode;
@@ -67,10 +66,9 @@ export interface PracticeDockProps {
 	compactionRunning?: boolean;
 }
 
-export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, clipboard: parentClipboard, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
-	const localClipboard = useQuestionImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput && !parentClipboard), problemCallId);
-	const clipboard = parentClipboard ?? localClipboard;
+	const clipboard = useQuestionImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
 	const custom = useRef(customInput); custom.current = customInput;
@@ -109,7 +107,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			let capturedRevision = editRevision.current;
 			prepare(() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); }, captured => {
 				if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) { thinkingRef.current = ""; setThinking(""); }
-			}, clipboard.capture);
+			}, customInput ? undefined : clipboard.capture);
 			return;
 		}
 		const text = thinkingRef.current.trim();
@@ -143,7 +141,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 
 	/* ── the expanded form ── */
 	return (
-		<div ref={element => { rootRef.current = element; }} data-testid="practice-dock" data-problem={problemCallId} {...clipboard.scope}>
+		<div ref={element => { rootRef.current = element; }} data-testid="practice-dock" data-problem={problemCallId}>
 			{!expanded && bar}
 			<div hidden={!expanded}>
 			{/* The agent's half: the 'Problem' eyebrow (mirroring the quiz
@@ -170,6 +168,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				</div>
 				<QuestionImageStrip clipboard={clipboard} />
 				<PathInput
+					onPasteImages={clipboard.onPasteImages}
 					value={thinking}
 					onValueChange={(value) => {
 						thinkingRef.current = value; editRevision.current++;

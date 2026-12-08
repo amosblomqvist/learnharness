@@ -73,8 +73,10 @@ fallback Esc cancellation.
 
 - In the **chat composer**, **question answer/thinking fields**, and **practice
   thinking field**, **Enter submits**; **Shift+Enter** inserts a newline;
-  **Mod+Enter** also submits. A question still needs an answer, and practice
-  needs nonempty thinking. Submission is disabled during compaction.
+  **Mod+Enter** also submits. Select questions still need a valid selection,
+  Other answer or I don't know, as applicable. Text answers and native practice
+  thinking can submit text, pasted images, or both. Submission is disabled
+  during compaction.
 - The composer's action follows its state: send text (or steer a running turn),
   Stop when busy with no sendable text, or **Next problem** when empty in the
   practice pause.
@@ -105,8 +107,13 @@ While a select question is expanded and active:
   combinations do not walk the dock. In Other, **Esc** leaves the input but
   keeps the answer selected.
 
-Text-only questions have no answer-row machine; their answer field uses the
-submission conventions above.
+Open text questions have no answer-row machine; their answer field uses the
+submission conventions above. In native question and practice editors, paste
+PNG, JPEG, WebP or GIF clipboard images with Mod+V. Remove an attachment with
+its thumbnail's X. A select question's images accompany its thinking, not its
+selection. Accepted submissions clear their captured attachments; unaccepted
+submissions keep them for retry. The attachments are in-memory drafts, not
+saved across navigation or restart.
 
 ## Chains view
 

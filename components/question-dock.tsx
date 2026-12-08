@@ -43,6 +43,7 @@ import {
 } from "@/src/core";
 import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { QuestionImageStrip, useQuestionImageClipboard } from "./question-image-clipboard";
+import type { ClipboardImageDraft } from "./clipboard-images";
 import { CONFIDENCE_COLORS, confidenceRailStyle } from "@/components/confidence-rail";
 import {
 	ANSWER_COLUMN_FRAME,
@@ -190,7 +191,7 @@ export interface QuestionDockProps {
 	onExpand: () => void;
 	onSubmit: (output: QuestionAnswerData) => void;
 	onPrepareSubmission?: PrepareBuiltinSubmission;
-	clipboard?: ReturnType<typeof useQuestionImageClipboard>;
+	imageDraft?: ClipboardImageDraft;
 	hasPendingInput?: (question: QuestionData) => boolean;
 	preparing?: boolean;
 	/** Restore only this call's unconfirmed submission after recovery. */
@@ -234,7 +235,7 @@ export function QuestionDock({
 	onExpand,
 	onSubmit,
 	onPrepareSubmission,
-	clipboard,
+	imageDraft,
 	hasPendingInput,
 	preparing,
 	initialDraft,
@@ -298,7 +299,7 @@ export function QuestionDock({
 					active={expanded}
 					onSubmit={onSubmit}
 					onPrepareSubmission={onPrepareSubmission}
-					clipboard={clipboard}
+					imageDraft={imageDraft}
 					hasPendingInput={hasPendingInput}
 					preparing={preparing}
 					initialDraft={initialDraft}
@@ -394,7 +395,7 @@ function QuestionDockForm({
 	active,
 	onSubmit,
 	onPrepareSubmission,
-	clipboard: parentClipboard,
+	imageDraft,
 	hasPendingInput,
 	preparing,
 	initialDraft,
@@ -408,8 +409,7 @@ function QuestionDockForm({
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
-	const localClipboard = useQuestionImageClipboard(Boolean(active && onPrepareSubmission && !parentClipboard), toolCallId);
-	const clipboard = parentClipboard ?? localClipboard;
+	const clipboard = useQuestionImageClipboard(Boolean(active && onPrepareSubmission), imageDraft);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const questionPartRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
@@ -1080,7 +1080,7 @@ function QuestionDockForm({
 	);
 
 	return (
-		<div ref={rootRef} data-testid="question-dock" data-question-layout={columns ? "columns" : "stacked"} className="relative" {...clipboard.scope}>
+		<div ref={rootRef} data-testid="question-dock" data-question-layout={columns ? "columns" : "stacked"} className="relative">
 			{/* ONE subtree for both arrangements (identity is what keeps focus,
 			    the Other caret, scroll positions and an active drag across a
 			    layout switch): only classes and attributes change.
@@ -1141,6 +1141,7 @@ function QuestionDockForm({
 					<QuestionImageStrip clipboard={clipboard} />
 					{qd.mode === "text" ? (
 						<PathInput
+							onPasteImages={clipboard.onPasteImages}
 							value={text}
 							onValueChange={(value) => {
 								answerTextRef.current = value;
@@ -1170,6 +1171,7 @@ function QuestionDockForm({
 						/>
 					) : (
 						<PathInput
+							onPasteImages={clipboard.onPasteImages}
 							ref={thinkingRef}
 							value={thinking}
 							onValueChange={(value) => {

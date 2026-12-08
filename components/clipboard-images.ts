@@ -1,3 +1,7 @@
+import { isSubmissionImageMimeType } from "@/src/core";
+import { MAX_IMPORT_BODY_BYTES } from "@/lib/notes-import-limits";
+import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
+
 /** Clipboard files and items can expose the same native file through separate
  * JS wrappers. Keep one copy across the two lists and preserve repeats within
  * a list when the learner actually copied the same image more than once. */
@@ -25,4 +29,44 @@ export function claimClipboardImages(event: ClipboardEvent, receive?: (files: Fi
 	event.preventDefault();
 	receive(files);
 	return true;
+}
+
+export type NotebookImage = { id: number; file: File };
+
+/** In-memory only, owned by the existing question draft or practice form.
+ * Preview URLs belong to the mounted thumbnails, not to this draft. */
+export class ClipboardImageDraft {
+	images: NotebookImage[] = [];
+	notice = "";
+	private nextId = 0;
+
+	add(files: File[]) {
+		const next = [...this.images];
+		// The existing Next proxy limit also applies to /api/chat's JSON body.
+		// Check encoded size (not just original file size); the final request
+		// including other channels is checked after preparation.
+		const encodedSize = (file: File) => 4 * Math.ceil(file.size / 3);
+		let size = next.reduce((sum, image) => sum + encodedSize(image.file), 0);
+		const notices = new Set<string>();
+		for (const file of files) {
+			if (!file.size || !isSubmissionImageMimeType(file.type)) notices.add("Paste a PNG, JPEG, WebP, or GIF image.");
+			else if (size + encodedSize(file) >= MAX_IMPORT_BODY_BYTES) notices.add("The pasted images are too large to submit together. Remove an image or paste a smaller one.");
+			else { next.push({ id: ++this.nextId, file }); size += encodedSize(file); }
+		}
+		this.images = next;
+		this.notice = [...notices].join(" ");
+	}
+
+	remove(ids: ReadonlySet<number>) {
+		this.images = this.images.filter(image => !ids.has(image.id));
+		this.notice = "";
+	}
+
+	capture(onChange: () => void): ReturnType<CaptureClipboardSubmission> {
+		const captured = this.images;
+		return { files: captured.map(image => image.file), accepted: () => {
+			this.remove(new Set(captured.map(image => image.id)));
+			onChange();
+		} };
+	}
 }

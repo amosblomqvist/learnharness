@@ -1,5 +1,6 @@
 import type { AnswerRequest, ChatInput, PluginSubmission, PluginSubmissionImages, QuestionData } from "../src/core/index.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import { MAX_IMPORT_BODY_BYTES } from "@/lib/notes-import-limits";
 
 export type CaptureClipboardSubmission = () => { files: readonly File[]; accepted(): void };
 export interface BuiltinSubmissionCapture {
@@ -18,6 +19,24 @@ export function submissionImages(input: Extract<PluginSubmission, { type: "answe
 	return Object.keys(images).length ? images : undefined;
 }
 
+/** Capture raw learner channels before asynchronous file encoding. The
+ * select-question editor is the thinking channel, not the graded answer. */
+export async function builtinClipboardSubmission(question: QuestionData, raw: AnswerRequest, readingThinking: string, files: readonly File[], signal: AbortSignal): Promise<PluginSubmission> {
+	const images = await encodeClipboardImages(files, signal);
+	return { type: "answer", answer: {
+		...(raw.dontKnow !== undefined ? { dontKnow: raw.dontKnow } : {}), ...(raw.values !== undefined ? { values: raw.values } : {}),
+		...(raw.other !== undefined ? { other: raw.other } : {}), ...(raw.text !== undefined ? { text: raw.text } : {}),
+		...(raw.confidence !== undefined ? { confidence: raw.confidence } : {}), images: question.mode === "text" ? images : [],
+	}, thinking: { text: raw.thinking ?? "", images: question.mode === "text" ? [] : images }, readingThinking: { text: readingThinking, images: [] } };
+}
+
+/** The existing proxy bounds the encoded JSON request, not just each File.
+ * Check the final clipboard-bearing payload without changing plugin-only sends. */
+export function assertClipboardSubmissionFits(chatId: string, input: ChatInput): void {
+	if (new Blob([JSON.stringify({ chatId, input })]).size > MAX_IMPORT_BODY_BYTES)
+		throw new Error("The submission is too large. Remove an image or paste a smaller one. Your input has been kept.");
+}
+
 export async function encodeClipboardImages(files: readonly File[], signal: AbortSignal): Promise<ImageContent[]> {
 	const images: ImageContent[] = [];
 	for (const file of files) {
@@ -33,8 +52,9 @@ export async function encodeClipboardImages(files: readonly File[], signal: Abor
 				if (typeof url !== "string" || separator < 0) return reject(new Error("Could not read the pasted image. Your input has been kept."));
 				resolve(url.slice(separator + 1));
 			};
-			reader.readAsDataURL(file);
 			signal.addEventListener("abort", abort, { once: true });
+			try { reader.readAsDataURL(file); }
+			catch (error) { signal.removeEventListener("abort", abort); reject(error); }
 		});
 		images.push({ type: "image", mimeType: file.type, data });
 	}
