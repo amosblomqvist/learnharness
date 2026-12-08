@@ -15,8 +15,8 @@
  * Keyboard machine (owner polish, 2026-09-17): focus STAYS in the search
  * field — ↑/↓ walk the filtered results (clamped, no wrap), Enter picks
  * the walked row (or the first result when nothing is walked).
- * stopPropagation keeps these keys out of every other listener while the
- * menu is open.
+ * In a no-match model search, ↓ can focus the explicit catalog refresh
+ * button; ↑ or activation returns focus to search.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -25,26 +25,6 @@ import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } 
 import { formatTokens } from "@/components/usage-format";
 import { CATALOG_REFRESH_MESSAGES, refreshRemoteModelCatalog } from "@/components/model-catalog";
 import { SearchMenuList } from "./search-menu-list";
-
-/** No-match escape hatch (#1041): a model newer than the bundled catalog
- *  is one explicit pi.dev check away. Same POST as the Agent settings row;
- *  the shared catalog republishes, so the open search re-filters in place. */
-function CatalogRefreshAction() {
-	const [state, setState] = useState<keyof typeof CATALOG_REFRESH_MESSAGES>();
-	const pending = state === "pending";
-	async function refresh() {
-		setState("pending");
-		try { setState(await refreshRemoteModelCatalog()); }
-		catch { setState("failed"); }
-	}
-	return <div className="mt-2 flex flex-col items-center gap-1">
-		<button type="button" data-testid="model-catalog-refresh" aria-busy={pending} disabled={pending} onClick={() => void refresh()}
-			className="rounded-md border px-2 py-1 text-xs text-card-foreground transition-colors hover:bg-muted disabled:opacity-60">
-			Check Pi for new models
-		</button>
-		{state && <span role="status" className={`text-xs ${state === "failed" ? "text-destructive" : ""}`}>{CATALOG_REFRESH_MESSAGES[state]}</span>}
-	</div>;
-}
 
 function priceLabel(cost: ModelCatalogEntry["cost"]): string {
 	if (!cost) return "Unpriced";
@@ -81,6 +61,17 @@ export function ModelMenuList({
 	 *  Image-capable ones float to the top. */
 	vision?: boolean;
 }) {
+	// No-match escape hatch (#1041): use the same explicit POST as Agent
+	// settings. Keep the pending state for the open menu, even if the user
+	// changes the query to one with matches while the check is in flight.
+	const [refreshState, setRefreshState] = useState<keyof typeof CATALOG_REFRESH_MESSAGES>();
+	const pending = refreshState === "pending";
+	async function refresh() {
+		if (pending) return;
+		setRefreshState("pending");
+		try { setRefreshState(await refreshRemoteModelCatalog()); }
+		catch { setRefreshState("failed"); }
+	}
 	// Vision slot: built-ins must report image input; custom-endpoint models
 	// stay selectable (the endpoint may not report a modality). Image-capable
 	// ones float to the top of the list.
@@ -103,7 +94,20 @@ export function ModelMenuList({
 				placeholder="Search models…"
 				loading="Loading models…"
 				empty="No models match."
-				emptyAction={<CatalogRefreshAction />}
+				emptyAction={(buttonRef, focusSearch) => <div className="mt-2 flex flex-col items-center gap-1">
+					<button ref={buttonRef} type="button" data-testid="model-catalog-refresh" aria-busy={pending} disabled={pending}
+						onClick={() => { focusSearch(); void refresh(); }}
+						onKeyDown={(event) => {
+							if (event.key !== "ArrowUp") return;
+							event.preventDefault();
+							event.stopPropagation();
+							focusSearch();
+						}}
+						className="rounded-md border px-2 py-1 text-xs text-card-foreground transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60">
+						Check Pi for new models
+					</button>
+					{refreshState && <span role="status" className={`text-xs ${refreshState === "failed" ? "text-destructive" : ""}`}>{CATALOG_REFRESH_MESSAGES[refreshState]}</span>}
+				</div>}
 				renderItem={(m) => <>
 					<span className="flex items-center justify-between gap-2">
 						<span className="truncate text-card-foreground">{m.name}</span>

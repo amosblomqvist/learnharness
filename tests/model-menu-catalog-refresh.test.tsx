@@ -41,9 +41,10 @@ async function fixture(post: () => Response | Promise<Response>) {
 	const { createRoot } = await import("react-dom/client");
 	const { useModelCatalog } = await import("../components/model-catalog.ts");
 	const { ModelMenuList } = await import("../components/settings/model-menu.tsx");
+	const picked: string[] = [];
 	function Picker() {
 		const { catalog: current } = useModelCatalog();
-		return <ModelMenuList models={current?.models} effectiveId={undefined} onPick={() => {}} />;
+		return <ModelMenuList models={current?.models} effectiveId={undefined} onPick={(entry) => picked.push(entry.id)} />;
 	}
 	const root = createRoot(doc.getElementById("root")!);
 	await act(async () => { root.render(<Picker />); });
@@ -54,7 +55,7 @@ async function fixture(post: () => Response | Promise<Response>) {
 			else delete (globalThis as Record<string, unknown>)[name];
 		}
 	};
-	return { requests };
+	return { requests, picked };
 }
 
 const q = <T extends Element>(selector: string) => document.querySelector<T>(selector);
@@ -67,8 +68,15 @@ async function search(value: string) {
 	});
 }
 
-test("a no-match search offers a pi.dev refresh that surfaces the newer model in place", async () => {
-	const f = await fixture(() => Response.json({ outcome: "updated", catalog: catalog(["glm-5.3", "glm-5.4"]) }));
+async function key(target: Element, value: string) {
+	const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+	Object.assign(event, { key: value });
+	await act(async () => { target.dispatchEvent(event); });
+}
+
+test("a no-match search offers an explicit keyboard-accessible refresh that surfaces the newer model in place", async () => {
+	let finish!: (response: Response) => void;
+	const f = await fixture(() => new Promise<Response>((resolve) => { finish = resolve; }));
 	assert.deepEqual(optionIds(), ["model-option-glm-5_3"]);
 	assert.equal(q('[data-testid="model-catalog-refresh"]'), null, "no refresh offer while results exist");
 
@@ -78,11 +86,40 @@ test("a no-match search offers a pi.dev refresh that surfaces the newer model in
 	const button = q<HTMLButtonElement>('[data-testid="model-catalog-refresh"]')!;
 	assert.equal(button.textContent!.trim(), "Check Pi for new models");
 
+	const input = q<HTMLInputElement>('[data-testid="model-search"]')!;
+	assert.equal(document.activeElement, input);
+	await key(input, "Enter");
+	await key(input, "ArrowDown");
+	assert.equal(document.activeElement, button);
+	await key(button, "ArrowUp");
+	assert.equal(document.activeElement, input);
+	assert.deepEqual(f.requests, ["GET /api/models"], "typing, Enter and focus movement never refresh remotely");
+
+	await key(input, "ArrowDown");
+	assert.equal(document.activeElement, button);
+	// Linkedom does not perform native Enter activation. Click the focused
+	// native button as the browser would, rather than synthesizing a POST.
 	await act(async () => { button.click(); });
-	assert.ok(f.requests.includes("POST /api/models"));
+	assert.equal(document.activeElement, input);
+	assert.deepEqual(f.requests, ["GET /api/models", "POST /api/models"]);
+	assert.equal(button.disabled, true);
+	assert.equal(button.getAttribute("aria-busy"), "true");
+	assert.match(q('[role="status"]')!.textContent!, /Refreshing/);
+	await search("glm-5.3");
+	assert.equal(q('[data-testid="model-catalog-refresh"]'), null);
+	await search("glm-5.4");
+	assert.equal(q<HTMLButtonElement>('[data-testid="model-catalog-refresh"]')!.disabled, true, "editing the query cannot re-enable an in-flight refresh");
+	await key(input, "ArrowDown");
+	assert.equal(document.activeElement, input);
+	assert.deepEqual(f.requests, ["GET /api/models", "POST /api/models"]);
+
+	await act(async () => { finish(Response.json({ outcome: "updated", catalog: catalog(["glm-5.3", "glm-5.4"]) })); });
 	// The shared catalog republished; the open search kept its query and now matches.
-	assert.equal(q<HTMLInputElement>('[data-testid="model-search"]')!.value, "glm-5.4");
+	assert.equal(input.value, "glm-5.4");
+	assert.equal(document.activeElement, input);
 	assert.deepEqual(optionIds(), ["model-option-glm-5_4"]);
+	await key(input, "Enter");
+	assert.deepEqual(f.picked, ["glm-5.4"]);
 });
 
 test("a failed refresh says so and keeps the current catalog", async () => {
@@ -92,4 +129,17 @@ test("a failed refresh says so and keeps the current catalog", async () => {
 	assert.match(q('[role="status"]')!.textContent!, /Could not refresh\. Your current catalog is still available\./);
 	await search("glm");
 	assert.deepEqual(optionIds(), ["model-option-glm-5_3"]);
+});
+
+for (const [outcome, message] of [
+	["unchanged", "No catalog changes found."],
+	["no-providers", "No configured providers support catalog refresh."],
+] as const) test(`a ${outcome} refresh reports the result and allows another manual check`, async () => {
+	const f = await fixture(() => Response.json({ outcome, catalog: catalog(["glm-5.3"]) }));
+	await search("glm-9");
+	const button = q<HTMLButtonElement>('[data-testid="model-catalog-refresh"]')!;
+	await act(async () => { button.click(); });
+	assert.equal(q('[role="status"]')!.textContent, message);
+	assert.equal(button.disabled, false);
+	assert.deepEqual(f.requests, ["GET /api/models", "POST /api/models"]);
 });
