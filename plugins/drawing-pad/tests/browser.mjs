@@ -286,6 +286,10 @@ try {
   await call("navigate", "practice", "practice", problem); await open(); await stroke(); const practiceInk = await ink();
   let result = await call("submit"); assert.equal(images(result).length, 1); assert.equal(await ink(), practiceInk); assert.equal(await label(), "Draw");
   result = await call("submit"); assert.equal(images(result).length, 0); assert.equal(await ink(), practiceInk);
+  await button("Clear"); assert.equal(await ink(), 0); assert.equal(await label(), "Draw");
+  assert.equal(images(await call("submit")).length, 0, "a cleared board has no image");
+  await button("Undo"); assert.equal(await ink(), practiceInk); assert.equal(await label(), "Draw");
+  assert.equal(images(await call("submit")).length, 0, "Undo restores the acknowledged board without resending");
   await stroke(-.2); result = await call("submit"); assert.equal(images(result).length, 1); assert.ok(await ink() > practiceInk);
   result = await call("submit"); assert.equal(images(result).length, 0);
   group("practice retains board/undo across submissions and sends only changed images");
@@ -354,7 +358,9 @@ try {
   await open(); assert.equal((await run(() => window.fixture.markdownLog)).length, logBefore); await stroke();
   const blankBackground = await bg(); await close(); await call("setInput", question); await open(); assert.equal(await bg(), blankBackground);
   await button("Clear"); await close(); await open(); assert.ok((await run(() => window.fixture.markdownLog)).length > logBefore);
-  group("unrevealed checks start blank; existing ink freezes the original blank reference");
+  assert.notEqual(await bg(), blankBackground, "closing after Clear captures the newly revealed reference");
+  assert.equal(await ink(), 0); assert.deepEqual(await editButtons(), [[true, "0.4"], [true, "0.4"]], "a fresh sheet cannot Undo the old Clear");
+  group("unrevealed checks start blank; existing ink freezes the original blank reference until close after Clear");
 
   await call("navigate", "custom", "teaching", { type: "plugin-question-answer", question: { occurrence: occurrence("q-custom"), questionId: "custom" } });
   await open(); await stroke(); result = await call("submit"); assert.equal(result.answer, false); assert.equal(result.answerImages.length, 1); assert.equal(await ink(), 0);
@@ -452,7 +458,11 @@ try {
   assert.ok(await ink() > committedInk, "the held stroke still commits");
   await button("Undo"); assert.equal(await ink(), committedInk, "neither blocked command removed the earlier stroke");
   await button("Clear"); assert.equal(await ink(), 0);
-  assert.deepEqual(await editButtons(), [[true, "0.4"], [true, "0.4"]], "clearing restores the normal disabled appearance");
+  assert.deepEqual(await editButtons(), [[false, "1"], [true, "0.4"]], "Clear disables itself; Undo stays available");
+  await button("Undo"); assert.equal(await ink(), committedInk, "Undo brings the cleared ink back");
+  assert.deepEqual(await editButtons(), available, "both commands are available again after undoing Clear");
+  await button("Undo"); assert.equal(await ink(), 0);
+  assert.deepEqual(await editButtons(), [[true, "0.4"], [true, "0.4"]], "an empty history restores the normal disabled appearance");
   group("Undo and Clear stay visually steady but disabled during a stroke");
 
   const firstPen = await page.createCDPSession();
@@ -473,6 +483,17 @@ try {
   group("a pressure gap during the first pen gesture keeps editing controls dim until release");
 
   const activeBox = await (await page.$(".drawing-pad-ink")).boundingBox();
+  const clearedButtons = [[false, "1"], [true, "0.4"]], lockedClearedButtons = [[true, "1"], [true, "0.4"]];
+  await page.mouse.move(activeBox.x + activeBox.width * .3, activeBox.y + activeBox.height * .7);
+  await page.mouse.down({ button: "right" });
+  assert.deepEqual(await editButtons(), lockedClearedButtons, "panning after Clear must not brighten Clear");
+  await page.mouse.up({ button: "right" }); assert.deepEqual(await editButtons(), clearedButtons);
+  await page.mouse.down();
+  await page.mouse.move(activeBox.x + activeBox.width * .5, activeBox.y + activeBox.height * .75, { steps: 8 });
+  assert.deepEqual(await editButtons(), lockedClearedButtons, "drawing after Clear must not brighten Clear before release");
+  await page.mouse.up(); assert.deepEqual(await editButtons(), available);
+  await button("Undo"); assert.equal(await ink(), 0); assert.deepEqual(await editButtons(), clearedButtons);
+  group("a cleared sheet maintains each button's pre-gesture opacity during pan and drawing");
   await page.mouse.move(activeBox.x + activeBox.width * .3, activeBox.y + activeBox.height * .7); await page.mouse.down();
   await page.mouse.move(activeBox.x + activeBox.width * .5, activeBox.y + activeBox.height * .75, { steps: 8 });
   await call("replayContent"); await page.mouse.up(); await waitForSheet(); assert.ok(await ink() > 100);
@@ -544,7 +565,9 @@ try {
   assert.equal(await focused(), "Undo", "an Undo that leaves ink keeps keyboard focus on Undo");
   await clickTool("Undo"); assert.equal(await focused(), "Drawing sheet");
   await chord("h", true); assert.equal(await selectedTool(), "Hand"); await button("Pen");
-  await stroke(); await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
+  await stroke(); const beforeClear = await ink(); await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
+  await chord("z"); assert.equal(await ink(), beforeClear, "Mod+Z immediately after Clear brings the ink back without refocusing");
+  await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
   await chord("e", true); assert.equal(await selectedTool(), "Eraser"); await button("Pen");
   group("Undo/Clear keep focus while enabled and hand it to the sheet once they disable themselves, so shortcuts keep working");
 
