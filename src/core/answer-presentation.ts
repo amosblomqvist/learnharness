@@ -8,7 +8,7 @@ import { repairMathForDisplay } from "./math-delims.ts";
 /** Read-only lettering for the transcript and the side-chat lesson view.
  *  Older rows already have their display indices; the call only verifies
  *  eligibility. Never shuffle again or synthesize a model-result mapping. */
-export function answeredOptionLetters(answer: QuestionAnswerData, input: unknown): ReadonlyMap<number, string> {
+export function answeredOptionLetters(answer: Pick<QuestionAnswerData, "kind" | "options" | "optionOrder" | "dismissed">, input: unknown): ReadonlyMap<number, string> {
 	const letters = new Map<number, string>();
 	const options = answer.options;
 	if (answer.dismissed || !options?.length) return letters;
@@ -26,7 +26,15 @@ export function answeredOptionLetters(answer: QuestionAnswerData, input: unknown
 	return letters;
 }
 
-export function answerForPresentation(answer: QuestionAnswerData, input: unknown): QuestionAnswerData {
+/** The export can encounter older, partial answer records, including
+ * string choices. Only recorded option identities participate in recovery. */
+type PresentableAnswer = Pick<QuestionAnswerData, "kind"> & Partial<Omit<QuestionAnswerData, "kind" | "answers">> & {
+	answers?: ReadonlyArray<string | { index?: unknown; value?: unknown } | null>;
+};
+
+export function answerForPresentation(answer: QuestionAnswerData, input: unknown): QuestionAnswerData;
+export function answerForPresentation(answer: PresentableAnswer, input: unknown): PresentableAnswer;
+export function answerForPresentation(answer: PresentableAnswer, input: unknown): PresentableAnswer {
 	if (answer.dismissed) return answer;
 	const quiz = answer.kind === "quiz" ? parseQuizInput(input) : undefined;
 	const explain = answer.kind === "explain" ? parseExplainInput(input) : undefined;
@@ -57,7 +65,8 @@ export function answerForPresentation(answer: QuestionAnswerData, input: unknown
 	// Selected-answer values are stable identities when the record retained
 	// them. Do not normalize those values, recompute a shuffle, or regrade.
 	bindUnique(saved.map((option) => {
-		const values = answer.answers.filter((a) => a.index === option.index).map((a) => a.value);
+		const values = (Array.isArray(answer.answers) ? answer.answers : []).flatMap(a =>
+			typeof a === "object" && a !== null && a.index === option.index ? [a.value] : []);
 		return original.flatMap((o, oi) => values.includes(o.value) ? [oi] : []);
 	}));
 	const recoveredLabels = original.map((o) => repairMathForDisplay(o.label));

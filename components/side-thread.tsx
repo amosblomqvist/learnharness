@@ -95,7 +95,10 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	}, [state.messages, state.streamText]);
 	const submit = async () => {
 		if (state.answering || !isInteractionScopeEligible(inputRef.current, controller)) return;
-		if (dictation?.active) await dictation.finish();
+		if (dictation?.active) {
+			try { await dictation.finish(); }
+			catch { return; } // Keep the draft and inline dictation error.
+		}
 		if (!isInteractionScopeEligible(inputRef.current, controller)) return;
 		// A dictation flush updates the saved draft synchronously, before
 		// React commits its new prop. Never submit the pre-flush local text.
@@ -136,7 +139,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					</div>
 				))}
 				{state.answering && <div data-testid="side-streaming-answer" className="text-sm">
-					{state.streamText ? <MessageResponse>{state.streamText}</MessageResponse> : <BrailleSpinner label="Answering" />}
+					{state.streamText ? <MessageResponse streaming>{state.streamText}</MessageResponse> : <BrailleSpinner label="Answering" />}
 				</div>}
 				{state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
 				{!state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (

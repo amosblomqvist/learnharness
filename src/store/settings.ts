@@ -25,6 +25,7 @@ import {
 	type UserSettings,
 } from "../core/settings.ts";
 import type { SettingsStore } from "../core/ports.ts";
+import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
 
@@ -81,23 +82,35 @@ export function readFileAccessSettings(): FileAccessSettingsResult {
 	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
 }
 
-/** The persisted record, or null when none exists (first boot). Runs the
- *  migration chain on every read — cheap: a no-op file check when current. */
-export function readSettings(): UserSettings | null {
+/** Validate the unsanitized routing choice: a genuinely absent engine is
+ * eligible for the legacy Deepgram default; a malformed explicit choice
+ * must never be silently converted to that default. */
+function dictationRoutingValid(raw: unknown): boolean {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+	const dictation = (raw as Record<string, unknown>).dictation;
+	if (dictation === undefined) return true;
+	if (!dictation || typeof dictation !== "object" || Array.isArray(dictation)) return false;
+	const engine = (dictation as Record<string, unknown>).engine;
+	return engine === undefined || isDictationEngineId(engine);
+}
+
+/** One disk snapshot. Keep the ordinary settings API's sanitized defaults,
+ * but report whether the raw engine choice can safely determine audio routing. */
+export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
-	} catch {
-		return null; // no settings.json yet — first boot, all factory defaults
+	} catch (error) {
+		return { settings: null, dictationRoutingValid: (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent() };
 	}
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
-		return null; // corrupt → first-boot semantics (all factory defaults)
+		return { settings: null, dictationRoutingValid: false };
 	}
 	const record = sanitizeUserSettings(parsed);
-	if (!record) return null;
+	if (!record) return { settings: null, dictationRoutingValid: false };
 	if (!fileAccessFromRecord(parsed).ok) {
 		// Unrelated section writes carry this safe placeholder, not a dropped
 		// malformed policy that would silently restore unrestricted reads.
@@ -106,7 +119,12 @@ export function readSettings(): UserSettings | null {
 	// Version chain (empty today): a future v2 migration slots in here —
 	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
 	// versions pass through untouched (the sanitizer preserved unknowns).
-	return record;
+	return { settings: record, dictationRoutingValid: dictationRoutingValid(parsed) };
+}
+
+/** The persisted record, retaining its historical null/default semantics. */
+export function readSettings(): UserSettings | null {
+	return readSettingsSnapshot().settings;
 }
 
 /** Persist the record (sanitized). Returns what was written. */
