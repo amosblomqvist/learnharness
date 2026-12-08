@@ -1005,7 +1005,7 @@ export function GraphView({
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const { resolvedMode, colors } = useAppearance();
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
-	// Until the first /api/graph answer, the graph is unknown, not empty.
+	// Until the first successful /api/graph answer, the graph is unknown, not empty.
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [selected, setSelected] = useState<Selection | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
@@ -1131,7 +1131,10 @@ export function GraphView({
 	useEffect(() => {
 		let cancelled = false;
 		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
+			.then((res) => {
+				if (!res.ok) throw new Error(`Graph request failed (${res.status})`);
+				return res.json() as Promise<GraphSnapshot>;
+			})
 			.then((data) => {
 				if (!cancelled) { setSnapshot(data); setLoadFailed(false); }
 			})
@@ -1538,6 +1541,10 @@ export function GraphView({
 			{loading ? (
 				// Not loaded yet: the empty-graph prompt would flash over a graph that has nodes.
 				<div className="h-full w-full" aria-busy="true" />
+			) : snapshot === null ? (
+				<div className="flex h-full w-full items-center justify-center px-4 text-center text-sm text-muted-foreground" role="status">
+					Unable to load knowledge graph.
+				</div>
 			) : isEmpty ? (
 				<GraphEmptyState />
 			) : (
