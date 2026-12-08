@@ -298,4 +298,9 @@ describe("the graph channel gates (the wave's seam honoring)", () => {
 		const off = resolveSettings({ version: 1, agent: { graphTools: { enabled: false } } });
 		assert.deepEqual(off.agent.graphTools, { enabled: false });
 	});
+
+	it("mcp defaults to disabled on port 3333 and resolves explicit overrides", () => {
+		assert.deepEqual(resolveSettings(null).mcp, { enabled: false, port: 3333 });
+		assert.deepEqual(resolveSettings({ version: 1, mcp: { enabled: true, port: 4444 } }).mcp, { enabled: true, port: 4444 });
+	});
 });

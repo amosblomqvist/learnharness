@@ -548,6 +548,16 @@ export interface CompactionSettings {
 	includeReasoning?: boolean;
 }
 
+/** Opt-in loopback Streamable HTTP MCP server settings (non-secret). */
+export const MCP_DEFAULT_PORT = 3333;
+export const MCP_PORT_MIN = 1024;
+export const MCP_PORT_MAX = 65535;
+
+export interface McpSettings {
+	enabled?: boolean;
+	port?: number;
+}
+
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 export interface UserSettings {
@@ -556,6 +566,7 @@ export interface UserSettings {
 	dictation?: DictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
+	mcp?: McpSettings;
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -598,6 +609,7 @@ export interface FactorySettings {
 	};
 	graph: Required<GraphSettings>;
 	compaction: Required<CompactionSettings>;
+	mcp: Required<McpSettings>;
 }
 
 export const FACTORY_SETTINGS: FactorySettings = {
@@ -623,6 +635,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
+	mcp: { enabled: false, port: MCP_DEFAULT_PORT },
 };
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens
@@ -936,6 +949,16 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
 	return out;
 }
 
+function sanitizeMcp(raw: Record<string, unknown>): McpSettings {
+	const out: McpSettings = {};
+	const enabled = boolOrDrop(raw.enabled);
+	if (enabled !== undefined) out.enabled = enabled;
+	if (typeof raw.port === "number" && Number.isInteger(raw.port) && raw.port >= MCP_PORT_MIN && raw.port <= MCP_PORT_MAX) {
+		out.port = raw.port;
+	}
+	return out;
+}
+
 /**
  * Coerce arbitrary JSON (disk file, network body) into a valid delta record:
  * known fields validated strictly (invalid ones drop/clamp per module doc),
@@ -981,6 +1004,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.compaction !== undefined && r.compaction !== null && typeof r.compaction === "object") {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
+	}
+	if (r.mcp !== null && typeof r.mcp === "object" && !Array.isArray(r.mcp)) {
+		out.mcp = sanitizeMcp(r.mcp as Record<string, unknown>);
 	}
 	// Unknown top-level keys ride along untouched (forward-compat). One
 	// known-DEAD key is stripped instead of riding: `chat` (the old

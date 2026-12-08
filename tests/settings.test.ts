@@ -252,4 +252,11 @@ describe("sanitizeUserSettings", () => {
 			"sideQuestion",
 		]);
 	});
+
+	it("mcp section keeps valid boolean/port and drops out-of-range or non-integer ports", () => {
+		assert.deepEqual(FACTORY_SETTINGS.mcp, { enabled: false, port: 3333 });
+		assert.deepEqual(sanitizeUserSettings({ version: 1, mcp: { enabled: true, port: 4321 } })?.mcp, { enabled: true, port: 4321 });
+		assert.deepEqual(sanitizeUserSettings({ version: 1, mcp: { enabled: "yes", port: 80 } })?.mcp, {});
+		assert.deepEqual(sanitizeUserSettings({ version: 1, mcp: { enabled: true, port: 65536 } })?.mcp, { enabled: true });
+	});
 });
