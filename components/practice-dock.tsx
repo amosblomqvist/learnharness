@@ -2,7 +2,7 @@
 
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef } from "./session-view-readers";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, ChevronUpIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
@@ -43,6 +43,7 @@ export interface PracticeDockProps {
 	/** Collapse state, owned by the DockOverlay. */
 	expanded: boolean;
 	onExpand: () => void;
+	onCollapse?: () => void;
 	/** text — POST {type:"thinking"} (one lane; the register is read from the text). */
 	onSubmit: (text: string) => void;
 	onPrepareSubmission?: PrepareThinkingSubmission;
@@ -65,9 +66,9 @@ export interface PracticeDockProps {
 	compactionRunning?: boolean;
 }
 
-export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onCollapse, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
-	const rootRef = useRef<HTMLElement>(null);
+	const rootRef = useRef<HTMLDivElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
 	const custom = useRef(customInput); custom.current = customInput;
 	const thinking = customInput ? customInput.thinking : nativeThinking;
@@ -123,95 +124,129 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 
 	/* ── the collapsed bar ── */
 	const bar = (
-			<button
-				ref={element => { if (!customInput) rootRef.current = element; }}
-				type="button"
-				data-testid="practice-dock-bar"
-				onClick={onExpand}
-				className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
-			>
-				<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
-				<span className="font-medium">Problem</span>
-				<span className="min-w-0 flex-1 truncate">{input.statement}</span>
-			</button>
-		);
-	if (!expanded && !customInput) return bar;
+		<button
+			type="button"
+			data-testid="practice-dock-bar"
+			aria-expanded={false}
+			onClick={onExpand}
+			className={cn(
+				"flex w-full min-w-0 cursor-pointer items-center gap-2 px-4 py-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground active:bg-accent/60",
+				!customInput && "border-b border-border/50",
+			)}
+		>
+			<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
+			<span className="shrink-0 font-medium">Problem</span>
+			<span className="min-w-0 flex-1 truncate">{input.statement}</span>
+		</button>
+	);
 
-	/* ── the expanded form ── */
+	/* The agent's half: the 'Problem' eyebrow (mirroring the quiz
+	 * cards' label row — owner round, 2026-10-05) + the statement,
+	 * markdown + LaTeX rendered, capped by the measured column
+	 * (--dock-max-h; the old fixed 40vh cut long problems short). */
+	const statementArea = (
+		<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
+			<div className="mb-1 flex items-center justify-between gap-2">
+				<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
+				{!customInput && onCollapse && (
+					<button
+						type="button"
+						data-testid="practice-dock-collapse"
+						aria-expanded={true}
+						aria-label="Hide problem statement"
+						onClick={onCollapse}
+						className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:scale-[0.97] motion-reduce:active:scale-100"
+					>
+						<ChevronUpIcon className="size-3.5 shrink-0" />
+						Hide
+					</button>
+				)}
+			</div>
+			<div className="lh-prose text-[15px]">
+				<ToolContentResponse>{input.statement}</ToolContentResponse>
+			</div>
+		</div>
+	);
+
+	/* The learner's half: Enter SENDS (owner round 2, 2026-10-05);
+	 * Shift+Enter makes a newline — less to decide about. */
+	const thinkingField = (
+		<div
+			data-testid="practice-thinking-field"
+			className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+		>
+			<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+				YOUR THINKING
+			</div>
+			<PathInput
+				value={thinking}
+				onValueChange={(value) => {
+					thinkingRef.current = value; editRevision.current++;
+					setThinking(value);
+				}}
+				onKeyDown={(e) => {
+					if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
+					// Esc ends dictation — stopPropagation claims it (the
+					// keyboard machine) so the window chain doesn't also fire.
+					if (e.key === "Escape" && onEscape) {
+						controller?.claimEscape(e);
+						e.preventDefault();
+						e.stopPropagation();
+						onEscape();
+						return;
+					}
+					// Enter SENDS — the single lane (owner round 2, 2026-10-05);
+					// Shift+Enter is the newline, ⌘/Ctrl+Enter the chord too.
+					if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+						e.preventDefault();
+						submit();
+					}
+				}}
+				placeholder="Work here, think out loud."
+				className={cn(
+					"field-sizing-content lh-input max-h-64 min-h-16 w-full resize-none bg-transparent px-2.5 pb-2 outline-none placeholder:text-muted-foreground",
+				)}
+			/>
+			{/* The submit row (owner round 4, 2026-10-05): IDENTICAL to the
+			    question dock's — hint left, the SAME Button (h-9, px-3.5),
+			    one p-1 row. Corner radii concentric: shell 16 − m-1.5 (6) =
+			    field 10 − p-1 (4) = button 6. */}
+			<div className="flex items-center justify-between gap-2 p-1">
+				<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
+					{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+				</span>
+				<Button
+					type="button"
+					data-testid="practice-send"
+					disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput)) || compactionRunning || preparing}
+					onClick={() => submit()}
+					className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+				>
+					{customInput ? "Submit" : "Submit thinking"}
+				</Button>
+			</div>
+		</div>
+	);
+
+	// Native practice keeps the root and thinking field mounted across collapse
+	// so typing, focus, caret, and useEnterSubmits survive toggling the statement.
+	if (!customInput) {
+		return (
+			<div ref={rootRef} data-testid="practice-dock" data-problem={problemCallId}>
+				{expanded ? statementArea : bar}
+				{thinkingField}
+			</div>
+		);
+	}
+
+	/* ── the expanded form (custom plugin input keeps whole-dock hidden toggle) ── */
 	return (
-		<div ref={element => { rootRef.current = element; }} data-testid="practice-dock" data-problem={problemCallId}>
+		<div ref={rootRef} data-testid="practice-dock" data-problem={problemCallId}>
 			{!expanded && bar}
 			<div hidden={!expanded}>
-			{/* The agent's half: the 'Problem' eyebrow (mirroring the quiz
-			    cards' label row — owner round, 2026-10-05) + the statement,
-			    markdown + LaTeX rendered, capped by the measured column
-			    (--dock-max-h; the old fixed 40vh cut long problems short). */}
-			<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
-				<div className="lh-prose text-[15px]">
-					<ToolContentResponse>{input.statement}</ToolContentResponse>
-				</div>
-			</div>
-
-			{customInput?.editor}
-
-			{/* The learner's half: Enter SENDS (owner round 2, 2026-10-05);
-			    Shift+Enter makes a newline — less to decide about. */}
-			<div
-				data-testid="practice-thinking-field"
-				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
-			>
-				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-					YOUR THINKING
-				</div>
-				<PathInput
-					value={thinking}
-					onValueChange={(value) => {
-						thinkingRef.current = value; editRevision.current++;
-						setThinking(value);
-					}}
-					onKeyDown={(e) => {
-						if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-						// Esc ends dictation — stopPropagation claims it (the
-						// keyboard machine) so the window chain doesn't also fire.
-						if (e.key === "Escape" && onEscape) {
-							controller?.claimEscape(e);
-							e.preventDefault();
-							e.stopPropagation();
-							onEscape();
-							return;
-						}
-						// Enter SENDS — the single lane (owner round 2, 2026-10-05);
-						// Shift+Enter is the newline, ⌘/Ctrl+Enter the chord too.
-						if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
-							e.preventDefault();
-							submit();
-						}
-					}}
-					placeholder="Work here, think out loud."
-					className={cn(
-						"field-sizing-content lh-input max-h-64 min-h-16 w-full resize-none bg-transparent px-2.5 pb-2 outline-none placeholder:text-muted-foreground",
-					)}
-				/>
-				{/* The submit row (owner round 4, 2026-10-05): IDENTICAL to the
-				    question dock's — hint left, the SAME Button (h-9, px-3.5),
-				    one p-1 row. Corner radii concentric: shell 16 − m-1.5 (6) =
-				    field 10 − p-1 (4) = button 6. */}
-				<div className="flex items-center justify-between gap-2 p-1">
-					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-						{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
-					</span>
-					<Button
-						type="button"
-						data-testid="practice-send"
-						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput)) || compactionRunning || preparing}
-						onClick={() => submit()}
-						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
-					>
-						{customInput ? "Submit" : "Submit thinking"}
-					</Button>
-				</div>
-			</div>
+				{statementArea}
+				{customInput.editor}
+				{thinkingField}
 			</div>
 		</div>
 	);
