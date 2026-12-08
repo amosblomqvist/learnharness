@@ -50,8 +50,9 @@ import {
 import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
+import { LanguageSettings } from "./language-settings.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
-import type { ModelsSettings } from "@/src/core";
+import { SYSTEM_LANGUAGE, type ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { KeysSection } from "./keys-section.tsx";
@@ -509,6 +510,12 @@ export function SettingsDialogBody({
 									title="General"
 									testid="section-general"
 								>
+									<LanguageSettings
+										language={record.general?.language ?? SYSTEM_LANGUAGE}
+										onLanguageChange={(next) =>
+											void write("general", { ...record.general, language: next })
+										}
+									/>
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) =>
