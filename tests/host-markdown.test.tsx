@@ -9,6 +9,7 @@ import { code, type HighlightResult } from "@streamdown/code";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { HostMarkdown } from "../components/host-markdown.tsx";
+import { PassiveMarkdown } from "../components/passive-markdown.tsx";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { PluginsProvider, createPluginWindowOwner } from "../components/plugins.tsx";
@@ -35,6 +36,7 @@ async function fixture(frontend?: PluginFrontendModule) {
 		window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 		Element: dom.window.Element, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver,
 		HTMLInputElement: dom.window.HTMLInputElement, HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
+		localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
 		IS_REACT_ACT_ENVIRONMENT: true,
 	};
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -161,6 +163,29 @@ it("synchronous diagram updates replace prior SVG output immediately without sta
 		assert.ok(!svg?.textContent?.includes("First chart"));
 		await f.render(<p>Unmounted</p>);
 		assert.equal(document.querySelector("#root")?.textContent, "Unmounted"); noControls(document);
+	} finally { await f.close(); }
+});
+
+it("passive document code stays independent of asynchronous session highlighting", async t => {
+	const callbacks = new Map<string, (result: HighlightResult) => void>();
+	t.mock.method(code, "highlight", (options: Parameters<typeof code.highlight>[0], callback?: (result: HighlightResult) => void) => { if (callback) callbacks.set(options.code, callback); return null; });
+	const remoteSource = "const count = 42;";
+	const sessionSource = "const count = 17;";
+	const fenced = (value: string) => `\`\`\`js\n${value}\n\`\`\``;
+	const f = await fixture();
+	try {
+		await f.render(<><div id="remote"><PassiveMarkdown markdown={fenced(remoteSource)} /></div><div id="session"><HostMarkdown text={fenced(sessionSource)} /></div></>);
+		assert.ok(callbacks.has(sessionSource), "session highlighting still loads");
+		assert.equal(callbacks.has(remoteSource), false, "passive code never enters the shared highlighter");
+		const rendered = (id: string) => document.querySelector(`#${id} [data-streamdown='code-block-body'] pre code`)?.textContent?.trim();
+		assert.equal(rendered("remote"), remoteSource);
+		assert.equal(rendered("session"), sessionSource);
+		await act(async () => callbacks.get(sessionSource)!(highlighted(sessionSource)));
+		assert.equal(rendered("remote"), remoteSource);
+		assert.equal(rendered("session"), sessionSource);
+		assert.ok(document.querySelector('#session pre code [style*="#aabbcc"]'), "the asynchronous tokens reached the session");
+		assert.equal(document.querySelector('#remote pre code [style*="#aabbcc"]'), null);
+		assert.equal(callbacks.has(remoteSource), false);
 	} finally { await f.close(); }
 });
 

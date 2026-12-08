@@ -169,9 +169,41 @@ describe("learner image source safety", () => {
 		const tools = jobTools({ chatId: "x", jobStore: store, spawn: () => spawned++ });
 		const p = await file("idempotent.png", picture());
 		const a = await tools.visual!.execute("same", { brief: "mark it", image: p });
+		assert.deepEqual(job?.input, { brief: "mark it", image: p });
 		await fs.unlink(p);
 		assert.deepEqual(await tools.visual!.execute("same", { brief: "mark it", image: p }), a);
 		assert.equal(spawned, 1);
+	});
+
+	it("treats a blank image path as no image, which the annotation tool refuses without a pdf", async () => {
+		const saved: unknown[] = [];
+		const inputs: unknown[] = [];
+		const store = {
+			findJobByToolCallId: () => undefined,
+			createJob: (record: Pick<JobRecord, "input">) => {
+				saved.push(record.input);
+				return { ...record, id: `job_${saved.length}` } as JobRecord;
+			},
+		} as unknown as JobStore;
+		const tools = jobTools({ chatId: "x", jobStore: store, spawn: (_job, input) => inputs.push(input) });
+		for (const [id, image] of [["empty", ""], ["spaces", " \t\n"]] as const) {
+			const args = { brief: "draw it", image };
+			await assert.rejects(tools.visual!.execute(id, args), /Pass image or pdf\./);
+			assert.deepEqual(args, { brief: "draw it", image });
+		}
+		assert.deepEqual(inputs, []);
+		assert.deepEqual(saved, []);
+	});
+
+	it("does not dispatch an aborted visual call with a blank image", async () => {
+		const store = {
+			findJobByToolCallId: () => undefined,
+			createJob: () => assert.fail("must not create an aborted job"),
+		} as unknown as JobStore;
+		const tools = jobTools({ chatId: "x", jobStore: store, spawn: () => assert.fail("must not spawn") });
+		const controller = new AbortController();
+		controller.abort();
+		await assert.rejects(tools.visual!.execute("aborted", { brief: "draw it", image: "", pdf: { path: "slides.pdf", page: 1 } }, controller.signal), { name: "AbortError" });
 	});
 });
 

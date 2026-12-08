@@ -2,11 +2,12 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
+import { DICTATION_SUBSCRIPTION_MAX_SECONDS } from "../core/dictation.ts";
 import { externalCliEnv } from "../core/auth-env.ts";
 import WebSocket from "ws";
 import { codexBinary } from "./codex-binary.ts";
 
-export const MAX_DICTATION_BYTES = 24_000 * 2 * 120;
+export const MAX_DICTATION_BYTES = 24_000 * 2 * DICTATION_SUBSCRIPTION_MAX_SECONDS;
 const LOGIN_ERROR = "Sign in to Codex on this PC to use dictation.";
 
 function isRecord(val: unknown): val is Record<string, unknown> {

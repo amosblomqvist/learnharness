@@ -221,12 +221,12 @@ function MermaidInline({ chart }: { chart: string }) {
  *  hover-copy wrapper, with NO children so its sticky button row never
  *  mounts. The container/look is CSS-melted in globals.css
  *  (data-streamdown="code-block"…). */
-export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
+export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { passive?: boolean }) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const chatWidgets = useContext(ChatWidgetsContext);
 	const widgetSource = useContext(WidgetSourceContext);
 	const incomplete = useIsCodeFenceIncomplete();
-	const { children, className, node, ...rest } = props;
+	const { children, className, node, passive, ...rest } = props;
 
 	// Inline code: no data-block (the pre handler stamps block fences only).
 	if (!("data-block" in props)) {
@@ -241,14 +241,16 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 	const meta = (node?.properties?.metastring as string | undefined) ?? "";
 	const source = codeSource(children);
 
-	if (language === BUILTIN_MERMAID_LANGUAGE) return <MermaidInline chart={source} />;
+	// Remote documents use the same code presentation but never dispatch
+	// charts or third-party fence renderers.
+	if (language === BUILTIN_MERMAID_LANGUAGE && !passive) return <MermaidInline chart={source} />;
 
 	const startMatch = /startLine=(\d+)/.exec(meta);
 	const startLine = startMatch ? Number.parseInt(startMatch[1]!, 10) : undefined;
 	const lineNumbers = !/\bnoLineNumbers\b/.test(meta);
 	const fallback = (
 		<div className="group/md relative" data-testid="md-code">
-			{!displayOnly && <CopyCorner className="absolute top-1.5 right-2 z-10" getText={() => source} label="Copy code" />}
+			{!displayOnly && !passive && <CopyCorner className="absolute top-1.5 right-2 z-10" getText={() => source} label="Copy code" />}
 			<CodeBlock
 				code={source}
 				language={language}
@@ -261,11 +263,11 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 	);
 	// Widget fences only in a chat's assistant text; the parser, not the
 	// language tag alone, decides. Anywhere else it stays a code block.
-	if (language === "widget-spec" && chatWidgets && widgetSource && !displayOnly) {
+	if (language === "widget-spec" && chatWidgets && widgetSource && !displayOnly && !passive) {
 		const fence = resolveWidgetFence(widgetSource.text, meta);
 		if (fence) return <InlineWidget chat={chatWidgets} source={widgetSource} fence={fence} fallback={fallback} />;
 	}
-	return displayOnly ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback} />;
+	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback} />;
 }
 
 // ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────

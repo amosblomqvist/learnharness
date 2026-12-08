@@ -673,7 +673,7 @@ describe("job runners", () => {
 // ─── 6. registry wiring ──────────────────────────────────────────────────────
 
 describe("tool + renderer registry wiring", () => {
-	it("the job tools are SERVER-EXECUTED dispatch tools with the contract schemas; demo is gone", () => {
+	it("the job tools are SERVER-EXECUTED dispatch tools with the contract schemas; demo is gone", async () => {
 		const { runner } = testRunner();
 		const tools = jobTools({ chatId: "chat_registry", jobStore, spawn: (job) => void runner.runJob(job.id) });
 		assert.deepEqual(Object.keys(tools).sort(), ["pdf", "research", "visual"]);
@@ -681,7 +681,8 @@ describe("tool + renderer registry wiring", () => {
 			assert.equal(typeof (tools[name] as { execute?: unknown }).execute, "function", `${name} executes server-side — fire-and-forget ack per THE ASYNC PROTOCOL`);
 		}
 		assert.equal(Value.Check(visualInputSchema, { brief: "b", image: "a.png" }), true);
-		assert.equal(Value.Check(visualInputSchema, { brief: "b" }), false, "visual only annotates: image is required");
+		assert.equal(Value.Check(visualInputSchema, { brief: "b", pdf: { path: "a.pdf", page: 1 } }), true);
+		await assert.rejects(tools.visual!.execute!("neither", { brief: "b" }), /Pass image or pdf\./, "visual only annotates: image or pdf is required");
 		assert.equal(Value.Check(visualInputSchema, { image: "a.png" }), false, "visual requires a brief");
 		assert.equal(Value.Check(pdfInputSchema, { path: "/tmp/doc.pdf", question: "q" }), true);
 		assert.equal(Value.Check(pdfInputSchema, { question: "q" }), false, "pdf requires a path");

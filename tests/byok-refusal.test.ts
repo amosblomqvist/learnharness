@@ -132,6 +132,10 @@ describe("isProviderKeyRefusal — the job-record matcher (provider-key interlud
 		assert.equal(isProviderKeyRefusal("FAILED: headless crashed"), false);
 		assert.equal(isProviderKeyRefusal(modelsNotConfigured(["strong"]).error), false, "the models refusal is a different failure");
 	});
+	it("names the Providers section, and still matches job records saved with the old Keys wording", () => {
+		assert.equal(providerKeyMissing("openai", ["cheap"]).error, "No OpenAI key is set — add one in Settings → Providers");
+		assert.equal(isProviderKeyRefusal("No OpenAI key is set — add one in Settings → Keys"), true);
+	});
 });
 
 describe("prefillFromSlots — the SetupDialog prefill (BYOK wave)", () => {

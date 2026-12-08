@@ -75,22 +75,20 @@ export async function stageSessionDocuments(files: readonly File[]): Promise<{ o
 }
 
 /** Feed the staged documents into the ordinary notes-import pipeline —
- * registered in the source organization, then one background importNotes
- * run per file (NOT awaited: extractor + auditor are model calls). A
- * refusal (e.g. models not configured yet, or the same source already
+ * one background importNotes run per file (NOT awaited: extractor +
+ * auditor are model calls), registered in the source organization only once
+ * admitted. A refusal (e.g. models not configured yet, or the same source already
  * importing) is logged and swallowed: the graph simply accumulates the
  * document later, on the next explicit import of the same name — the
  * session's own teaching never depends on this run. */
 export function startDocumentExtraction(documents: readonly StagedDocument[]): void {
 	for (const doc of documents) {
-		try {
+		const register = () => {
 			sourceDirectory.registerImport(doc.name);
-			void extraction.importNotes({ filePath: doc.name, text: doc.text }).catch((err: unknown) => {
-				console.error(`[session-documents ${doc.sourceId}] background import failed:`, err instanceof Error ? err.message : err);
-			});
-		} catch (err) {
-			console.error(`[session-documents ${doc.sourceId}] registration failed:`, err instanceof Error ? err.message : err);
-		}
+			emit("sources-changed", {});
+		};
+		void extraction.importNotes({ filePath: doc.name, text: doc.text }, register).catch((err: unknown) => {
+			console.error(`[session-documents ${doc.sourceId}] background import failed:`, err instanceof Error ? err.message : err);
+		});
 	}
-	if (documents.length > 0) emit("sources-changed", {});
 }

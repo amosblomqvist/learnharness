@@ -1,104 +1,43 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DICTATION_LANGUAGES, type DictationLanguage } from "@/src/core";
+import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, batchDictationLanguageHint, type DictationLanguage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
-import { SettingsMenuTrigger, SettingsRow, ThinSelect } from "@/components/settings/controls";
+import { SettingsMenuTrigger, SettingsRow } from "@/components/settings/controls";
 import { SearchMenuList } from "@/components/settings/search-menu-list";
 import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
-import { onSettingsSaved } from "@/components/settings-signal";
-
-export interface DictationProvidersAvailability {
-	deepgram: boolean;
-	codex: boolean;
-	antigravity: boolean;
-}
-
-export function useDictationProviders() {
-	const [providers, setProviders] = useState<DictationProvidersAvailability | undefined>(undefined);
-	useEffect(() => {
-		let cancelled = false;
-		const load = () => {
-			fetch("/api/stt/providers")
-				.then((res) => (res.ok ? res.json() : null))
-				.then((data) => {
-					if (!cancelled && data && typeof data === "object") {
-						setProviders({
-							deepgram: Boolean((data as Record<string, unknown>).deepgram),
-							codex: Boolean((data as Record<string, unknown>).codex),
-							antigravity: Boolean((data as Record<string, unknown>).antigravity),
-						});
-					}
-				})
-				.catch(() => {});
-		};
-		load();
-		return onSettingsSaved((section) => {
-			if (section === "dictation" || section === "models" || section === "general") load();
-		});
-	}, []);
-	return { providers };
-}
 
 type LanguagePreference = ReturnType<typeof useDictationLanguage>;
 
 export function DictationLanguageSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
-	return <SettingsRow label="Language" testid="row-dictation-language" dimmed={active}>
-		<DictationLanguagePicker preference={preference} disabled={active} />
+	const engine = preference.section?.engine;
+	const batch = engine !== undefined && engine !== "deepgram" && engine !== "parakeet";
+	return <SettingsRow label={batch ? "Language hint" : "Dictation language"} testid="row-dictation-language" dimmed={active}
+		hint={batch ? engine === "custom" ? "Base language only; support depends on your server." : "Base language only; no regional or script selection." : undefined}>
+		<DictationLanguagePicker preference={preference} disabled={active} batch={batch} />
 	</SettingsRow>;
 }
 
-export function DictationProviderSetting() {
-	const { provider, saving, saveProvider, error } = useDictationLanguage();
-	const active = useDictationActive();
-	const { providers } = useDictationProviders();
-
-	const deepgramAvailable = providers?.deepgram ?? true;
-	const codexAvailable = providers?.codex ?? true;
-	const antigravityAvailable = providers?.antigravity ?? true;
-
-	return <>
-		<SettingsRow label="Dictation provider" testid="row-dictation-provider" dimmed={active}>
-			<ThinSelect
-				value={provider ?? "deepgram"}
-				ariaLabel="Dictation provider"
-				testid="dictation-provider"
-				disabled={active || saving || provider === undefined}
-				onChange={(value) => {
-					if (value === "codex" || value === "deepgram" || value === "antigravity") {
-						void saveProvider(value);
-					}
-				}}
-			>
-				<option value="deepgram" disabled={providers !== undefined && !deepgramAvailable}>
-					Deepgram{providers !== undefined && !deepgramAvailable ? " (no key)" : ""}
-				</option>
-				<option value="codex" disabled={providers !== undefined && !codexAvailable}>
-					Codex CLI{providers !== undefined && !codexAvailable ? " (not connected)" : ""}
-				</option>
-				<option value="antigravity" disabled={providers !== undefined && !antigravityAvailable}>
-					Google Antigravity{providers !== undefined && !antigravityAvailable ? " (not connected)" : ""}
-				</option>
-			</ThinSelect>
-		</SettingsRow>
-		{error && <p role="alert" className="px-1 text-xs text-destructive">{error}</p>}
-	</>;
-}
-
-function DictationLanguagePicker({ preference, disabled }: {
+function DictationLanguagePicker({ preference, disabled, batch }: {
 	preference: LanguagePreference;
 	disabled: boolean;
+	batch: boolean;
 }) {
 	const { language, saving, error, load, save } = preference;
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const interactions = useInteractionLayers();
-	const label = DICTATION_LANGUAGES.find((item) => item.code === language)?.label ?? "—";
+	const options = batch ? BATCH_DICTATION_LANGUAGES : DICTATION_LANGUAGES;
+	// Display what this engine receives, not an unsupported locale alias.
+	// The original saved preference survives unless the learner picks a value.
+	const selected = batch && language !== undefined ? batchDictationLanguageHint(language) ?? "multi" : language;
+	const label = options.find((item) => item.code === selected)?.label ?? "—";
+	const controlLabel = batch ? "Dictation language hint" : "Dictation language";
 
 	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 	useEffect(() => {
@@ -122,12 +61,12 @@ function DictationLanguagePicker({ preference, disabled }: {
 	};
 
 	return <>
-		<Hint label={error ?? `Dictation language: ${label}`} side="top">
+		<Hint label={error ?? `${controlLabel}: ${label}`} side="top">
 			<SettingsMenuTrigger
 				ref={triggerRef}
 				value={label}
 				data-testid="dictation-language"
-				aria-label={`Dictation language: ${label}`}
+				aria-label={`${controlLabel}: ${label}`}
 				aria-expanded={open && !disabled}
 				disabled={disabled || saving}
 				onClick={() => {
@@ -154,10 +93,10 @@ function DictationLanguagePicker({ preference, disabled }: {
 			}}>
 				{error && <div role="alert" className="mb-1.5 text-destructive">{error}</div>}
 				<SearchMenuList
-					items={DICTATION_LANGUAGES}
+					items={options}
 					itemKey={(item) => item.code}
 					searchTerms={(item) => [item.code, item.label]}
-					isSelected={(item) => item.code === language}
+					isSelected={(item) => item.code === selected}
 					onPick={(item) => { void pick(item.code); }}
 					disabled={saving || language === undefined}
 					searchTestid="dictation-language-search"

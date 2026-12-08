@@ -16,6 +16,7 @@ import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin
 import { registerPluginWorkerActivity } from "./plugin-worker-activity.ts";
 import { deliverJobResult, setPluginJobRecovery } from "./jobs.ts";
 import { createPluginHost, recordTrustedCommunityPlugin, trustedPluginsPathFor } from "./plugin-host.ts";
+import { createCommunityPluginCatalog } from "./community-plugin-catalog.ts";
 import { setRestoreSwapping } from "../core/restore-gate.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { configureDirectoryAvailabilityResolver, directoryService } from "./directory.ts";
@@ -102,7 +103,7 @@ function runtime(): Runtime {
 			};
 		},
 		subscribeEvents: subscribe,
-		onChange: () => emit("plugins-changed", {}),
+		onChange: communityEnabled => emit("plugins-changed", { communityEnabled }),
 		onNotification: (notification) => emit("plugin-message", notification),
 		onApproveCommunityPlugin(id, revision) {
 			recordTrustedCommunityPlugin(trustedPluginsPathFor(pluginDirectory), id, revision);
@@ -143,7 +144,8 @@ function runtime(): Runtime {
 		for (const [id, error] of Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData))) {
 			installationErrors[id] = `Task recovery failed: ${error}`;
 		}
-		await host.initialize();
+		// List and Off stay available during asynchronous saved community activation.
+		await host.initialize({ backgroundCommunity: true });
 		// The shared directory resolves workspace availability through the
 		// live host (synchronous once ready; until this line every workspace
 		// reports the conservative "plugin-missing" fallback).
@@ -206,3 +208,5 @@ export async function getPluginQuestionTypeResolver(): Promise<Host["resolveQues
 	return (await getPluginHost()).resolveQuestionType;
 }
 export const pluginTransport = createPluginTransport({ getHost: getPluginHost, directory: pluginDirectory });
+
+export const communityPluginCatalog = createCommunityPluginCatalog({ getHost: getPluginHost, appVersion: packageJson.version, coreIds: core.ids });

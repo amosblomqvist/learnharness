@@ -5,6 +5,7 @@ import { BoxIcon, AlertTriangleIcon } from "lucide-react";
 import type { WorkspaceDirectoryEntry } from "@/src/core";
 import { timeAgo } from "@/components/sidebar";
 import { cn } from "@/lib/utils";
+import { useAppearance } from "@/components/settings/appearance";
 import { Hint } from "@/components/ui/hint";
 
 export interface WorkspaceRowProps {
@@ -32,6 +33,7 @@ export function WorkspaceRow({
 	folderPath,
 	style,
 }: WorkspaceRowProps) {
+	const { appearance: { compactSessionList: compact } } = useAppearance();
 	const isUnavailable = workspace.availability && workspace.availability !== "available";
 
 	return (
@@ -62,7 +64,8 @@ export function WorkspaceRow({
 				<div className="flex h-5 items-center justify-between gap-1.5 min-w-0">
 					<span
 						className={cn(
-							"truncate font-prose text-sm leading-snug text-foreground min-w-0",
+							"truncate text-sm leading-snug text-foreground min-w-0",
+							compact ? "font-ui" : "font-prose",
 							isUnavailable && "text-muted-foreground",
 						)}
 					>
@@ -112,6 +115,7 @@ export function RenameWorkspaceRow({
 	onCancel: () => void;
 	style?: CSSProperties;
 }) {
+	const { appearance: { compactSessionList: compact } } = useAppearance();
 	const [draft, setDraft] = useState(workspace.title);
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	const committedRef = useRef(false);
@@ -168,7 +172,7 @@ export function RenameWorkspaceRow({
 						}}
 						aria-label="Rename workspace"
 						data-testid="workspace-rename-input"
-						className="w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 font-prose text-sm leading-snug text-foreground outline-none"
+						className={cn("w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 text-sm leading-snug text-foreground outline-none", compact ? "font-ui" : "font-prose")}
 					/>
 					<div className="flex items-center gap-1.5 shrink-0 ml-auto pl-1.5">
 						<BoxIcon className="size-3 shrink-0 text-muted-foreground/60" aria-label="Workspace" />

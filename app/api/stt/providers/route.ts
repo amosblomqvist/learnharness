@@ -1,16 +1,9 @@
-import { checkAntigravityAvailable, checkCodexAvailable, keyValue } from "@/src/server";
+import { checkAntigravityAvailable, checkCodexAvailable } from "@/src/server";
 
 export const runtime = "nodejs";
 
+/** Subscription dictation engines are usable only while their sign-in is. */
 export async function GET() {
-	const deepgram = !!keyValue("DEEPGRAM_API_KEY");
-	const [codex, antigravity] = await Promise.all([
-		checkCodexAvailable(),
-		checkAntigravityAvailable(),
-	]);
-
-	return Response.json(
-		{ deepgram, codex, antigravity },
-		{ headers: { "Cache-Control": "no-store" } },
-	);
+	const [codex, antigravity] = await Promise.all([checkCodexAvailable(), checkAntigravityAvailable()]);
+	return Response.json({ codex, antigravity }, { headers: { "Cache-Control": "no-store" } });
 }

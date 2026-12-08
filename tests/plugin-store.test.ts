@@ -239,6 +239,7 @@ describe("plugin store service: catalog, cache, readme, install & update", () =>
 		repos?: Array<{ id: string; url: string; label?: string; enabled?: boolean }>;
 		fetchFn: typeof fetch;
 		buildPlugin?: (pluginDir: string) => Promise<void>;
+		communityEnabled?: boolean;
 	}) {
 		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-store-test-"));
 		const pluginsDir = path.join(tmp, "plugins");
@@ -250,11 +251,9 @@ describe("plugin store service: catalog, cache, readme, install & update", () =>
 		const host: PluginStoreHost = {
 			list: () => pluginList,
 			conflicts: () => [],
+			communityEnabled: () => options.communityEnabled ?? true,
 			refresh: async () => {
 				calls.push("refresh");
-			},
-			setEnabled: async (id, enabled) => {
-				calls.push({ setEnabled: id, enabled });
 			},
 		};
 
@@ -443,6 +442,29 @@ describe("plugin store service: catalog, cache, readme, install & update", () =>
 		}
 	});
 
+	it("refuses browsing and installing while community plugins are off, without downloading", async () => {
+		let tarballFetched = false;
+		const fixture = makeFixture({
+			communityEnabled: false,
+			fetchFn: async (input) => {
+				if (String(input).endsWith("/registry.json")) {
+					return new Response(JSON.stringify({ plugins: [{ id: "sample-plugin", name: "Sample", version: "1.0.0", minAppVersion: "0.7.0", path: "plugins/sample-plugin" }] }), { status: 200 });
+				}
+				tarballFetched = true;
+				return new Response(new Uint8Array(), { status: 200 });
+			},
+		});
+		try {
+			const off = (err: unknown) => err instanceof PluginStoreError && err.status === 409;
+			await assert.rejects(() => fixture.service.getStoreCatalog(), off);
+			await assert.rejects(() => fixture.service.installStorePlugin({ sourceUrl: "https://github.com/MrJoelao/learnharness-plugins", pluginId: "sample-plugin" }), off);
+			assert.equal(tarballFetched, false);
+			assert.equal(fs.existsSync(path.join(fixture.pluginsDir, "sample-plugin")), false);
+		} finally {
+			fixture.cleanup();
+		}
+	});
+
 	it("rejects tarballs with path traversal or symlinks before extracting", async () => {
 		for (const badTar of [
 			createTarBuffer([{ name: "../escape.txt", content: "bad" }]),
@@ -488,7 +510,7 @@ describe("plugin store service: catalog, cache, readme, install & update", () =>
 		}
 	});
 
-	it("installs new plugin (enabling it, restartRequired=false) and updates loaded plugin (preserving data, restartRequired=true)", async () => {
+	it("installs new plugin (left off, restartRequired=false) and updates loaded plugin (preserving data, restartRequired=true)", async () => {
 		const tarV1 = createValidPluginTarGz({ version: "1.0.0" });
 		const tarV2 = createValidPluginTarGz({ version: "1.2.0" });
 		let currentTar = tarV1;
@@ -524,7 +546,7 @@ describe("plugin store service: catalog, cache, readme, install & update", () =>
 			});
 			assert.equal(installRes.ok, true);
 			assert.equal(installRes.restartRequired, false);
-			assert.deepEqual(fixture.calls, ["refresh", { setEnabled: "sample-plugin", enabled: true }]);
+			assert.deepEqual(fixture.calls, ["refresh"]);
 			assert.equal(
 				fs.existsSync(path.join(fixture.pluginsDir, "sample-plugin/dist/manifest.json")),
 				true,
@@ -651,7 +673,7 @@ fs.writeFileSync("dist/env.json", JSON.stringify(process.env));`;
 		const pluginsDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-store-npm-"));
 		const tar = sourceTarball();
 		const store = createPluginStoreService({
-			getHost: async () => ({ list: () => [], conflicts: () => [], refresh: async () => {}, setEnabled: async () => {} }),
+			getHost: async () => ({ list: () => [], conflicts: () => [], refresh: async () => {} }),
 			getRepositories: () => [{ id: "default", url: "https://github.com/MrJoelao/learnharness-plugins", enabled: true }],
 			pluginsDirectory: pluginsDir,
 			appVersion: "0.7.1",

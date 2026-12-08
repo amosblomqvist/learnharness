@@ -73,6 +73,7 @@ import { jobStore } from "../src/store/jobs.ts";
 import { createJobRunner, pdfModelOverride, researchModelOverride } from "../src/agent/subagents/runner.ts";
 import { providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import type { PiEngine } from "../src/agent/models.ts";
+import { tinyPdf } from "./helpers/tiny-pdf.ts";
 import type { SearchProvider } from "../src/core/search.ts";
 import { PATHS } from "../config.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
@@ -498,6 +499,38 @@ function researchCallingTeacher(): PiEngine {
 }
 
 describe("dispatch (async protocol §2)", () => {
+	it("visual dispatch saves normalized job input without changing the tool call in history", async () => {
+		const chat = chatStore.createChat("Test: blank visual image dispatch");
+		trackChat(chat.id);
+		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		const slides = path.join(os.tmpdir(), `lh-jobs-blank-image-${process.pid}.pdf`);
+		fs.writeFileSync(slides, tinyPdf([{ runs: [{ text: "Triangle", x: 72, y: 700, size: 12 }] }]));
+		const pdf = { path: slides, page: 1 };
+		const args = { brief: "Draw a triangle.", image: "", pdf };
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("visual", args, { id: "call-visual" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Here is the next step.")]),
+		]);
+		const spawned: unknown[] = [];
+		const tools = createTeacherTools({ chatId: chat.id, chatStore, jobStore, spawn: (job, input) => {
+			trackJob(job.id);
+			assert.deepEqual(jobStore.getJob(job.id)?.input, { brief: args.brief, pdf });
+			spawned.push(input);
+		} });
+		const agent: Parameters<typeof handleChatRequest>[1] = (opts) =>
+			createTeacherAgent(undefined, { engine, tools, messages: opts.messages });
+
+		await drainTurn(post(chat.id, { type: "text", text: "teach me geometry" }), agent);
+
+		assert.deepEqual(spawned, [{ brief: args.brief, pdf }]);
+		const call = chatStore.getChat(chat.id)!.messages.flatMap((message) =>
+			message.role === "assistant" ? message.content : [],
+		).find((part) => part.type === "toolCall" && part.id === "call-visual");
+		assert.ok(call?.type === "toolCall");
+		assert.deepEqual(call.arguments, { brief: "Draw a triangle.", image: "", pdf });
+		fs.rmSync(slides);
+	});
+
 	it("the research call resolves immediately with an ack; the turn continues and the runner steers", async () => {
 		const chat = chatStore.createChat("Test: research dispatch");
 		trackChat(chat.id);

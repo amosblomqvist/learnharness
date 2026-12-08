@@ -88,6 +88,8 @@ it("end-to-end acceptance: executes complete 19-step acceptance scenario from sp
 
 	await host.initialize();
 
+	await host.setCommunityEnabled(true);
+
 	// ─── Step 1: Enable sample plugin
 	await host.setEnabled("acceptance-plugin", true);
 
@@ -207,6 +209,7 @@ it("end-to-end acceptance: executes complete 19-step acceptance scenario from sp
 		createServices: () => ({} as any),
 	});
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("acceptance-plugin", true);
 
 	// ─── Step 15: Verify recovery of workspaces and their respective states

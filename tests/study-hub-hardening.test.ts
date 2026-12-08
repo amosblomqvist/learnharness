@@ -66,6 +66,7 @@ it("P1: deletion phase 1 failure leaves workspace metadata, journal, and placeme
 		createServices: () => ({} as any),
 	});
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 
 	let err: any;
 	try {
@@ -123,6 +124,7 @@ it("P1: deletion phase 2 failure records state-deleted in journal and keeps meta
 		createServices: () => ({} as any),
 	});
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 
 	let err: any;
 	try {
@@ -169,6 +171,7 @@ it("P1: deletion phase 3 failure records metadata-deleted in journal and leaves 
 		createServices: () => ({} as any),
 	});
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 
 	let err: any;
 	try {
@@ -220,6 +223,7 @@ it("P1: idempotent repetition completes an interrupted deletion and cleans up jo
 		createServices: () => ({} as any),
 	});
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 
 	// First attempt fails at Phase 3
 	await assert.rejects(() => host.deleteWorkspace(targetId), /Failed to remove workspace placement/);
@@ -269,6 +273,7 @@ it("P1: system restart with incomplete deletion automatically recovers and clean
 
 	// Booting the host triggers initializeInternal() which recovers interrupted deletions
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 
 	assert.equal(placementCleaned, true, "Interrupted deletion was resumed and placement removed on restart");
 	assert.equal(store.readDeletionJournal?.().length, 0, "Journal was cleared on recovery");
@@ -300,6 +305,7 @@ it("P2: recovery endpoint identifies issues, recovers orphan, and removes missin
 		createServices: () => ({} as any),
 	});
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 
 	const transport = createPluginTransport({
 		getHost: async () => host,
@@ -358,6 +364,7 @@ it("P2: recovery endpoint rejects invalid actions and does not overwrite corrupt
 		createServices: () => ({} as any),
 	});
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 
 	const transport = createPluginTransport({
 		getHost: async () => host,
@@ -762,6 +769,8 @@ it("backward compatibility: legacy v1 plugin activates and registerView retains 
 	});
 
 	await host.initialize();
+
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("legacy-plugin", true);
 	const list = host.list();
 	assert.equal(list.length, 1);
@@ -861,6 +870,7 @@ function setupEventHost(subDir: string, options: {
 it("event invalidation: completed workspace creation emits workspaces-changed exactly once", async () => {
 	const { host } = setupEventHost("ev-create");
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("event-plugin", true);
 
 	let eventCount = 0;
@@ -881,6 +891,7 @@ it("event invalidation: completed workspace creation emits workspaces-changed ex
 it("event invalidation: completed rename emits workspaces-changed exactly once", async () => {
 	const { host } = setupEventHost("ev-rename");
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("event-plugin", true);
 
 	const ws = await host.createWorkspace({ pluginId: "event-plugin", modeId: "event-mode", title: "Original Title" });
@@ -903,6 +914,7 @@ it("event invalidation: completed rename emits workspaces-changed exactly once",
 it("event invalidation: deletion emits workspaces-changed even without a placement", async () => {
 	const { host, store } = setupEventHost("ev-delete-no-placement");
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("event-plugin", true);
 
 	const ws = await host.createWorkspace({ pluginId: "event-plugin", modeId: "event-mode", title: "To Delete" });
@@ -931,6 +943,7 @@ it("event invalidation: deletion phase 3 placement cleanup failure still emits w
 		},
 	});
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("event-plugin", true);
 
 	const ws = await host.createWorkspace({ pluginId: "event-plugin", modeId: "event-mode", title: "P3 Fail WS" });
@@ -957,6 +970,7 @@ it("event invalidation: deletion phase 3 placement cleanup failure still emits w
 it("event invalidation: recovery operations modifying records emit workspaces-changed", async () => {
 	const { host, dir, store } = setupEventHost("ev-recovery");
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("event-plugin", true);
 
 	// 1. Orphan recovery: create record file not in index
@@ -993,6 +1007,7 @@ it("event invalidation: recovery operations modifying records emit workspaces-ch
 it("event invalidation: failed creation with successful rollback does not emit workspaces-changed", async () => {
 	const { host, store } = setupEventHost("ev-failed-create");
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("event-plugin", true);
 
 	let eventCount = 0;
@@ -1024,6 +1039,7 @@ it("event invalidation: failed creation with incomplete rollback emits workspace
 		workspaceStateStore: failingStateStore as any,
 	});
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("event-plugin", true);
 
 	let eventCount = 0;
@@ -1059,6 +1075,7 @@ it("event invalidation: failed creation with incomplete rollback emits workspace
 it("event invalidation: validation errors do not emit workspaces-changed", async () => {
 	const { host } = setupEventHost("ev-validation-errors");
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("event-plugin", true);
 
 	const ws = await host.createWorkspace({ pluginId: "event-plugin", modeId: "event-mode", title: "Valid WS" });
@@ -1091,6 +1108,7 @@ it("event invalidation: validation errors do not emit workspaces-changed", async
 it("event invalidation: single operations do not produce duplicate notifications", async () => {
 	const { host } = setupEventHost("ev-no-duplicates");
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("event-plugin", true);
 
 	let eventCount = 0;
