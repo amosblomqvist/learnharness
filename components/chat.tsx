@@ -552,6 +552,16 @@ export function Chat({
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
 		return () => window.removeEventListener("lh:kbd-abort-turn", onAbort);
 	}, [controller]);
+	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
+	 * thinking while reading the teaching prose, mounted while a check waits
+	 * behind its reveal, riding the check answer (or its dismissal) as the
+	 * separate `readingThinking` field. Reset per pending question. */
+	const [readingThinkingSeed, setReadingThinkingSeed] = useState({ questionId: null as string | null, value: "", revision: 0 });
+	const readingThinkingRef = useRef("");
+	const clearReadingThinking = useCallback(() => {
+		readingThinkingRef.current = "";
+		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
+	}, []);
 	const confirmAbort = useCallback(
 		(mode: AbortMode) => {
 			const pluginQuestion = pluginAbortTarget.current;
@@ -595,7 +605,7 @@ export function Chat({
 				if (busyRef.current) abortInFlightTurn();
 			}
 		},
-		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk],
+		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk, clearReadingThinking],
 	);
 	// Mount continuation: if the stored transcript ends with a fulfilled tool
 	// (a job result landed while no client was open), resume the lesson — the
@@ -694,13 +704,6 @@ export function Chat({
 	// question's phase.
 	const requiresReveal = pendingPlugin ? pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check" : pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
 
-	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
-	 * thinking while reading the teaching prose, mounted while a check waits
-	 * behind its reveal, riding the check answer (or its dismissal) as the
-	 * separate `readingThinking` field. Reset per pending question. */
-	const [readingThinkingSeed, setReadingThinkingSeed] = useState({ questionId: null as string | null, value: "", revision: 0 });
-	const readingThinkingRef = useRef("");
-
 	const { expandByDefault } = useAppearance().appearance;
 	useEffect(() => {
 		const unsubscribes = DISCLOSURE_KINDS.map((kind) => {
@@ -719,10 +722,6 @@ export function Chat({
 	}, [controller, expandByDefault]);
 	const applyReadingThinking = useCallback((v: string) => {
 		readingThinkingRef.current = v;
-	}, []);
-	const clearReadingThinking = useCallback(() => {
-		readingThinkingRef.current = "";
-		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
 	}, []);
 	const pendingQuestionId = pendingPlugin ? pluginQuestionOccurrenceKey(pendingPlugin.occurrence) : pending?.key ?? null;
 	useLayoutEffect(() => {
@@ -887,6 +886,8 @@ export function Chat({
 			return send({ type: "text", text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, attempt.refused);
 		});
 	};
+	const prepareTextRef = useRef(prepareText);
+	prepareTextRef.current = prepareText;
 
 	const deliverOpeningPrompt = (prompt: string, captureNative = false) => {
 		let submitted = prompt;
@@ -1064,25 +1065,28 @@ export function Chat({
 		return workingRef.current;
 	});
 	const sideNavigation = useRef(0);
+	const { finishFor, active: recordingActive, destinationId: recordingDestination } = recording;
+	const { state: sideState, open: openSide, close: closeSide } = sideThread;
+	const sideThreadId = sideState?.threadId;
 	const closeSideThread = useCallback(() => {
-		const id = sideThread.state?.threadId;
+		const id = sideThreadId;
 		if (!id) return;
 		const navigation = ++sideNavigation.current;
-		void recording.finishFor(`side:${id}`).then(() => {
-			if (navigation === sideNavigation.current) sideThread.close(id);
+		void finishFor(`side:${id}`).then(() => {
+			if (navigation === sideNavigation.current) closeSide(id);
 		});
-	}, [recording.finishFor, sideThread.state?.threadId, sideThread.close]);
+	}, [finishFor, sideThreadId, closeSide]);
 	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
 		const navigation = ++sideNavigation.current;
-		const current = sideThread.state;
+		const current = sideState;
 		const source = args.sourceMessageId ?? args.passage?.sourceMessageId ?? (args.questionCallId ? nativeMessages.find((message) => message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
-		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
-			void recording.finishFor(`side:${current.threadId}`).then(() => {
-				if (navigation === sideNavigation.current) sideThread.open(args);
+		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recordingActive && recordingDestination === `side:${current.threadId}`) {
+			void finishFor(`side:${current.threadId}`).then(() => {
+				if (navigation === sideNavigation.current) openSide(args);
 			});
-		} else sideThread.open(args);
-	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state]);
+		} else openSide(args);
+	}, [nativeMessages, recordingActive, recordingDestination, finishFor, openSide, sideState]);
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
 		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
 	const sideDictationFor = (id: string) => {
@@ -1197,7 +1201,7 @@ export function Chat({
 		);
 	const sendNext = useCallback(() => {
 		if (!nextReady || submissionRunner.occupied) return;
-		if (pendingTextInput) { void prepareText(); return; }
+		if (pendingTextInput) { void prepareTextRef.current(); return; }
 		void send({ type: "next" });
 	}, [nextReady, send, submissionRunner, pendingTextInput]);
 

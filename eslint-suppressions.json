@@ -1,36 +1,11 @@
 {
-  "components/chain-table.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 2
-    }
-  },
   "components/chat.tsx": {
     "react-hooks/exhaustive-deps": {
-      "count": 9
-    }
-  },
-  "components/citation-comment-popover.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    }
-  },
-  "components/codex-dictation.ts": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
+      "count": 5
     }
   },
   "components/lh-mark.tsx": {
     "lh/theme-tokens": {
-      "count": 1
-    }
-  },
-  "components/model-picker.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    }
-  },
-  "components/new-session.tsx": {
-    "react-hooks/exhaustive-deps": {
       "count": 1
     }
   },
@@ -46,7 +21,7 @@
   },
   "components/plugin-question-dock.tsx": {
     "react-hooks/exhaustive-deps": {
-      "count": 2
+      "count": 1
     }
   },
   "components/plugin-question-slots.tsx": {
@@ -59,32 +34,7 @@
       "count": 1
     }
   },
-  "components/settings/chatgpt-connection.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    }
-  },
   "components/settings/subscription-connections.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 2
-    }
-  },
-  "components/sidebar.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    }
-  },
-  "components/study-hub-catalog.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 3
-    }
-  },
-  "components/study-time-overlay.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    }
-  },
-  "components/use-side-thread.ts": {
     "react-hooks/exhaustive-deps": {
       "count": 1
     }

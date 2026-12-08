@@ -1162,9 +1162,11 @@ export function ChainTableOverlay({
 	}, []);
 	useEffect(() => {
 		if (open) void readDirectory();
+		const versionRef = requestVersion;
+		const openingRef = directoryOpening;
 		return () => {
-			requestVersion.current++;
-			directoryOpening.current++;
+			versionRef.current++;
+			openingRef.current++;
 			directoryRequest.current?.abort();
 			directoryRequest.current = null;
 			// Keep cached organization, but require fresh source kinds on EACH opening.
