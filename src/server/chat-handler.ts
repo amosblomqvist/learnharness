@@ -56,7 +56,7 @@ import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } fr
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
-import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
+import { readPluginQuestionAnswer, samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
@@ -694,6 +694,11 @@ export async function handleChatInput(
 		engine,
 		callPurpose,
 		requestCycle,
+		questionRecoveryAnswerId: (input.type === "answer" || input.type === "plugin-question-answer") && !hasUnresolvedQuestion(merged)
+			? appends.findLast(message => message.role === "toolResult" && !message.isError &&
+				(input.type === "plugin-question-answer" ? readPluginQuestionAnswer(message.details) !== null :
+					message.toolName === "quiz" || message.toolName === "explain"))?.id
+			: undefined,
 		messages: asAgentMessages(agentMessages),
 		validateContext: (messages) => {
 			// This is the SDK's ACTUAL request, after both prepared references
