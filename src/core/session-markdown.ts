@@ -27,7 +27,8 @@ import {
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
 import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById } from "./plugin-problems.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
-import { displayedOptionLetter, type QuestionAnswerData } from "./question-core.ts";
+import type { QuestionAnswerData, QuestionKind } from "./question-core.ts";
+import { answeredOptionLetters } from "./answer-presentation.ts";
 
 /** The practice join context (owner-approved, 2026-10-06 export round):
  *  practice tool RESULTS are acks — the statement, outcome, and verdict
@@ -42,11 +43,18 @@ export interface MarkdownContext {
 	failedOutputCalls?: ReadonlySet<string>;
 	/** Explicit export-only projection; omitted by model-facing callers. */
 	learnerRecord?: boolean;
+	/** The preceding matching call per result, never a later reuse of its id. */
+	answeredInputs?: ReadonlyMap<ToolResultMessage, Record<string, unknown>>;
 }
 
-function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
+function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boolean): MarkdownContext {
 	const calls: MarkdownContext["calls"] = new Map();
+	const answeredInputs = learnerRecord ? new Map<ToolResultMessage, Record<string, unknown>>() : undefined;
 	for (const message of messages) {
+		if (answeredInputs && message.role === "toolResult" && !message.isError) {
+			const call = calls.get(message.toolCallId);
+			if (call?.name === message.toolName && call.args) answeredInputs.set(message, call.args);
+		}
 		if ((message as { role?: string }).role !== "assistant") continue;
 		const content = (message as { content?: unknown }).content;
 		if (!Array.isArray(content)) continue;
@@ -60,7 +68,7 @@ function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages) };
+	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -105,11 +113,12 @@ function appendThinking(body: BodyLine[], answer: SavedAnswer | undefined, learn
 }
 
 /** The snapshot's indices and array order are DISPLAY order, not authored
- * positions. optionOrder records whether those indices had letters. Never
- * reconstruct a shuffle from a tool call or print internal option values.
- * Older string answers bind by label only when it uniquely identifies an
- * offered option; otherwise retain the recorded choice as text. */
-function optionBody(answer: SavedAnswer | undefined): BodyLine[] {
+ * positions. Let the answered-card projection interpret saved letters
+ * and verify eligibility on older rows. Never reconstruct a shuffle or
+ * print internal option values. Older string answers bind by label only
+ * when it uniquely identifies an offered option; otherwise retain each
+ * recorded choice separately as text. */
+function optionBody(answer: SavedAnswer | undefined, kind: QuestionKind, input: unknown): BodyLine[] {
 	const options = Array.isArray(answer?.options) ? answer.options.filter(option => option && typeof option.index === "number" && typeof option.label === "string") : [];
 	const selected = new Set<number>();
 	const unbound: string[] = [];
@@ -125,12 +134,13 @@ function optionBody(answer: SavedAnswer | undefined): BodyLine[] {
 		}
 	}
 	const body: BodyLine[] = [];
+	const letters = answeredOptionLetters({ kind, options, optionOrder: answer?.optionOrder, dismissed: answer?.dismissed }, input);
 	if (options.length > 0) body.push("**Options:**", options.map(option => {
-		const letter = displayedOptionLetter(answer?.optionOrder, option.index);
+		const letter = letters.get(option.index);
 		const label = option.label.replace(/\r\n?|\n/g, "\n  ");
-		return `- ${letter ? `${letter}. ` : ""}${label}${selected.has(option.index) ? " *(chosen)*" : ""}`;
+		return `- ${letter ? `${letter}. ` : ""}${selected.has(option.index) ? "*(chosen)* " : ""}${label}`;
 	}).join("\n"));
-	if (unbound.length > 0) body.push({ learnerText: `The learner chose: ${unbound.join(", ")}` });
+	if (unbound.length > 0) body.push("**Chosen options (recorded text):**", ...unbound.map(learnerText => ({ learnerText })));
 	return body;
 }
 
@@ -176,7 +186,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
 		const body: BodyLine[] = [`**Q:** ${question}`];
 		const isChoice = result.toolName === "quiz" || result.toolName === "probe";
-		if (learnerRecord && isChoice) body.push(...optionBody(out));
+		if (learnerRecord && isChoice) body.push(...optionBody(out, "quiz", ctx?.answeredInputs?.get(result)));
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
 		else if (out?.dontKnow === true) body.push("The learner did not know.");
 		else if (out?.correct === true) body.push("The learner answered correctly.");
@@ -222,14 +232,21 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	if (result.toolName === "ask_user_question") {
 		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
 		const body: BodyLine[] = [`**Q:** ${question}`];
-		const chosen = [
-			...(Array.isArray(out?.answers) ? out.answers.map(answerLabel).filter(Boolean) : []),
-			...(typeof out?.other === "string" && out.other.trim() ? [out.other.trim()] : []),
-		];
-		const response = typeof out?.text === "string" && out.text.trim() ? `The learner answered: ${out.text.trim()}`
-			: chosen.length > 0 ? `The learner chose: ${chosen.join(", ")}` : undefined;
-		if (response !== undefined) body.push(learnerRecord ? { learnerText: response } : response);
-		else if (out?.dismissed === true) body.push("The learner skipped this question.");
+		if (learnerRecord) {
+			body.push(...optionBody(out, "ask", ctx?.answeredInputs?.get(result)));
+			if (typeof out?.text === "string" && out.text.trim()) body.push({ learnerText: `The learner answered: ${out.text.trim()}` });
+			if (typeof out?.other === "string" && out.other.trim()) body.push("**Other:**", { learnerText: out.other });
+			if (out?.dismissed === true) body.push("The learner skipped this question.");
+		} else {
+			const chosen = [
+				...(Array.isArray(out?.answers) ? out.answers.map(answerLabel).filter(Boolean) : []),
+				...(typeof out?.other === "string" && out.other.trim() ? [out.other.trim()] : []),
+			];
+			const response = typeof out?.text === "string" && out.text.trim() ? `The learner answered: ${out.text.trim()}`
+				: chosen.length > 0 ? `The learner chose: ${chosen.join(", ")}` : undefined;
+			if (response !== undefined) body.push(response);
+			else if (out?.dismissed === true) body.push("The learner skipped this question.");
+		}
 		appendThinking(body, out, learnerRecord);
 		return { heading: "Question", body };
 	}
@@ -302,8 +319,7 @@ export function sessionMarkdown(
 	const blocks: string[] = [];
 	if (opts.title !== undefined && opts.title.length > 0) blocks.push(`# ${opts.title}`);
 	if (opts.learnerRecord && opts.createdAt !== undefined) blocks.push(`**Created:** ${formattedTime(opts.createdAt)}`);
-	const ctx = markdownContext(messages);
-	ctx.learnerRecord = opts.learnerRecord;
+	const ctx = markdownContext(messages, opts.learnerRecord);
 	for (const message of messages) {
 		const block = messageMarkdown(message, (message as { id?: string }).id ?? "", opts.anchors ?? true, ctx);
 		if (block !== null) blocks.push(block);

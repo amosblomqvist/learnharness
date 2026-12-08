@@ -14,7 +14,8 @@ import { messageMarkdown, sessionMarkdown } from "../src/core/session-markdown.t
 import { serializeCitation } from "../src/core/citations.ts";
 import { messageViewLines } from "../src/core/coverage.ts";
 import { coverageSlots } from "../src/core/coverage.ts";
-import { newThinkingMessage } from "../src/core/native-messages.ts";
+import { newThinkingMessage, newAnswerResult } from "../src/core/native-messages.ts";
+import { buildAnswer, questionDisplayOptions, type AnswerRequest, type QuestionData } from "../src/core/question-core.ts";
 import { sideChatLessonDocument } from "../src/core/side-chat.ts";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
@@ -295,7 +296,7 @@ describe("learner record exports", () => {
 			answers: [{ index: 2, label: "Heavy object", value: "private-value" }],
 			correct: false,
 		})]);
-		assert.match(md, /- A\. Neither\n- B\. Heavy object \*\(chosen\)\*\n- C\. Light object/);
+		assert.match(md, /- A\. Neither\n- B\. \*\(chosen\)\* Heavy object\n- C\. Light object/);
 		assert.doesNotMatch(md, /private-value/);
 	});
 
@@ -308,9 +309,9 @@ describe("learner record exports", () => {
 			result("r2", "p2", "quiz", { questionText: "Old?", options: [{ index: 1, label: "Old first" }, { index: 2, label: "Old second" }], answers: ["Old second"] }),
 			result("r3", "p3", "quiz", { questionText: "Older?", answers: ["No snapshot", { label: "Another choice" }] }),
 		]);
-		assert.match(md, /- First \*\(chosen\)\*\n- Second\n- Third \*\(chosen\)\*/);
-		assert.match(md, /- Old first\n- Old second \*\(chosen\)\*/);
-		assert.match(md, /The learner chose: No snapshot, Another choice/);
+		assert.match(md, /- \*\(chosen\)\* First\n- Second\n- \*\(chosen\)\* Third/);
+		assert.match(md, /- Old first\n- \*\(chosen\)\* Old second/);
+		assert.match(md, /\*\*Chosen options \(recorded text\):\*\*\n\n> No snapshot\n\n> Another choice/);
 		assert.doesNotMatch(md, /- [A-Z]\. /);
 	});
 
@@ -319,7 +320,7 @@ describe("learner record exports", () => {
 			result("r1", "q1", "quiz", { questionText: "Which?", options: [{ index: 1, label: "Same" }, { index: 2, label: "Same" }], answers: ["Same"] }),
 			result("r2", "q2", "quiz", { questionText: "Unknown?", options: [{ index: 1, label: "One" }, { index: 2, label: "Two" }], optionOrder: { A: 2, B: 1 }, answers: [], dontKnow: true, correct: false }),
 		]);
-		assert.match(md, /- Same\n- Same[\s\S]*The learner chose: Same/);
+		assert.match(md, /- Same\n- Same[\s\S]*\*\*Chosen options \(recorded text\):\*\*\n\n> Same/);
 		assert.match(md, /- A\. One\n- B\. Two[\s\S]*The learner did not know\./);
 		assert.doesNotMatch(md, /\*\(chosen\)\*|Confidence/);
 	});
@@ -330,9 +331,54 @@ describe("learner record exports", () => {
 			result("r2", "q2", "recall", { questionText: "Why?", text: "In my own words" }),
 			result("r3", "q3", "ask_user_question", { questionText: "Explain?", text: "My answer" }),
 		]);
-		assert.match(md, /The learner chose: First, Second, Something else/);
+		assert.match(md, /\*\*Chosen options \(recorded text\):\*\*\n\n> First\n\n> Second/);
+		assert.match(md, /\*\*Other:\*\*\n\n> Something else/);
 		assert.match(md, /The learner answered in his own words: In my own words/);
 		assert.match(md, /The learner answered: My answer/);
+	});
+
+	it("uses real ask answer records to distinguish duplicate labels, comma labels, and Other", () => {
+		const authored = [{ label: "Same", value: "first" }, { label: "Same", value: "second" }, { label: "A, B", value: "third" }];
+		function makeAnswer(multiSelect: boolean, request: AnswerRequest): LhMessage[] {
+			const input = { question: "Which?", options: authored, multiSelect };
+			const q: QuestionData = { id: "ask1", kind: "ask", question: input.question, mode: multiSelect ? "multi-select" : "single-select", ...questionDisplayOptions(authored, "ask", multiSelect, "ask1"), createdAt: "2026-01-01" };
+			return [callMsg("a1", q.id, "ask_user_question", input), newAnswerResult(q.id, "ask_user_question", buildAnswer(q, request, "ask_user_question"))];
+		}
+		const duplicate = makeAnswer(false, { values: ["second"] });
+		assert.match(exportSession(duplicate), /- A\. Same\n- B\. \*\(chosen\)\* Same\n- C\. A, B/);
+		assert.equal(sessionMarkdown(duplicate, { anchors: false }), "### Question\n\n**Q:** Which?\n\nThe learner chose: Same");
+		const other = exportSession(makeAnswer(false, { other: "A, B" }));
+		assert.match(other, /- A\. Same\n- B\. Same\n- C\. A, B\n\n\*\*Other:\*\*\n\n> A, B/);
+		assert.doesNotMatch(other, /\*\(chosen\)\*/);
+		const multi = makeAnswer(true, { values: ["first", "third"], other: "A" });
+		assert.match(exportSession(multi), /- \*\(chosen\)\* Same\n- Same\n- \*\(chosen\)\* A, B\n\n\*\*Other:\*\*\n\n> A/);
+		assert.equal(sessionMarkdown(multi, { anchors: false }), "### Question\n\n**Q:** Which?\n\nThe learner chose: Same, A, B, A");
+	});
+
+	for (const tool of ["quiz", "probe", "ask_user_question"]) {
+		it(`${tool}: older answers infer letters from the preceding matching call, never from a later reused id`, () => {
+			const kind = tool === "ask_user_question" ? "ask" : "quiz";
+			const authored = [{ label: "Mercury", value: "m" }, { label: "Venus", value: "v" }, { label: "Earth", value: "e" }];
+			const args = { question: "Which planet?", options: authored, correctAnswer: "v", explanation: "Why." };
+			const q: QuestionData = { id: "q2", kind, question: args.question, mode: "single-select", ...questionDisplayOptions(authored, kind, false, "q2"), optionOrder: undefined, createdAt: "2026-01-01" };
+			if (kind === "quiz") assert.notDeepEqual(q.options, authored, "exercise a nonidentity shuffle");
+			const answer = newAnswerResult(q.id, tool, buildAnswer(q, { values: ["v"] }, tool));
+			const single = callMsg("a1", q.id, tool, args);
+			const multi = callMsg("a2", q.id, tool, { ...args, multiSelect: "true" });
+			const lines = q.options.map((o, i) => `- ${String.fromCharCode(65 + i)}. ${o.value === "v" ? "*(chosen)* " : ""}${o.label}`).join("\n");
+			assert.ok(exportSession([single, answer, multi]).includes(lines));
+			assert.doesNotMatch(exportSession([multi, answer, single]), /^- [A-Z]\. /m);
+			assert.doesNotMatch(exportSession([answer, single]), /^- [A-Z]\. /m);
+			assert.doesNotMatch(exportSession([callMsg("wrong", q.id, "other_tool", args), answer, single]), /^- [A-Z]\. /m);
+		});
+	}
+
+	it("puts the chosen marker before a multiline Markdown label", () => {
+		const md = exportSession([result("r1", "q1", "quiz", {
+			questionText: "Which?", options: [{ index: 1, label: "**Formula**\n\n```\nx = 1" }, { index: 2, label: "Next option" }], optionOrder: { A: 1, B: 2 }, answers: [{ index: 1, label: "**Formula**\n\n```\nx = 1" }], correct: true,
+		})]);
+		assert.match(md, /- A\. \*\(chosen\)\* \*\*Formula\*\*\n  \n  ```\n  x = 1\n- B\. Next option/);
+		assert.equal(fromMarkdown(md).children.filter(node => node.type === "heading").length, 1);
 	});
 
 	it("includes practice thinking in order without marker ids, private marker text, or model reasoning", () => {

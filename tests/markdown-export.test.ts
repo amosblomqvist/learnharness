@@ -62,7 +62,7 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.ok(body.includes(`**Created:** ${new Date(chat.createdAt).toISOString().replace(/Z$/, "+00:00")}`));
 		assert.match(body, /### Learner · 2026-12-08T08:00:00\.000\+00:00/);
 		assert.match(body, /\*\*Confidence:\*\* 90%/);
-		assert.match(body, /- A\. Rows \*\(chosen\)\*/);
+		assert.match(body, /- A\. \*\(chosen\)\* Rows/);
 		assert.match(body, /I pictured matching rows\./);
 		assert.match(body, /The key connects them\./);
 	});

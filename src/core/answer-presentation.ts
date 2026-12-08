@@ -8,7 +8,7 @@ import { repairMathForDisplay } from "./math-delims.ts";
 /** Read-only lettering for the transcript and the side-chat lesson view.
  *  Older rows already have their display indices; the call only verifies
  *  eligibility. Never shuffle again or synthesize a model-result mapping. */
-export function answeredOptionLetters(answer: QuestionAnswerData, input: unknown): ReadonlyMap<number, string> {
+export function answeredOptionLetters(answer: Pick<QuestionAnswerData, "kind" | "options" | "optionOrder" | "dismissed">, input: unknown): ReadonlyMap<number, string> {
 	const letters = new Map<number, string>();
 	const options = answer.options;
 	if (answer.dismissed || !options?.length) return letters;
