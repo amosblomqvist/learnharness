@@ -1,23 +1,18 @@
 /**
  * Session → markdown — the ONE formatting engine (owner ruling 2026-09-27).
  *
- * The extractor's view of a teaching session and the future user-facing
- * session export share this engine: a session is rendered as clean,
- * readable markdown — speaker headers, quiz/check-in blocks, tool notes —
- * with optional message-id anchors. Since the submit-schema slim
- * (2026-09-28) propositions no longer report message ids — the extractor
- * renders anchorless and provenance is chat-level — so the anchors today
- * serve only the future user-facing export; `anchors: false` mints the
- * same document without them.
+ * Native messages in (LhMessage), readable markdown out: speaker
+ * headers, check blocks and practice outcomes, with optional id anchors.
+ * The export route opts into `learnerRecord` for recorded thinking,
+ * selections, confidence, revealed answers and timestamps, without ids.
+ * Export times use the server process's local time zone (the user's
+ * machine in desktop mode), with an ISO numeric offset per instant.
+ * The default rendering remains unchanged for model-facing callers (side-chat).
  *
- * Pure core: native messages in (LhMessage), string out. Content parity
- * with the coverage line builder (core/coverage.ts messageViewLines) is
- * deliberate — every message that produces view lines produces a markdown
- * block, in the same order — but the formats are SEPARATE by design
- * (2026-09-27): coverage fingerprints hash the line format and stay stable
- * (no mass re-extraction when presentation changes); markdown is
- * presentation. A failed tool call renders nothing (retry context, not
- * learning evidence); custom markers are invisible, same as the view.
+ * Coverage fingerprints hash the separate coverage line format, not
+ * this presentation. Failed tool calls and model reasoning never render;
+ * custom markers stay invisible except recorded learner submissions
+ * (plugin problems, and practice thinking in the learner record).
  */
 
 import { citationsToReadableText } from "./citations.ts";
@@ -34,6 +29,8 @@ import {
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
 import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById } from "./plugin-problems.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import type { QuestionAnswerData, QuestionKind } from "./question-core.ts";
+import { answeredOptionLetters, answerForPresentation } from "./answer-presentation.ts";
 
 /** The practice join context (owner-approved, 2026-10-06 export round):
  *  practice tool RESULTS are acks — the statement, outcome, and verdict
@@ -46,11 +43,20 @@ export interface MarkdownContext {
 	/** toolCallId → the call part's name + arguments. */
 	calls: Map<string, { name: string; args: Record<string, unknown> | undefined }>;
 	failedOutputCalls?: ReadonlySet<string>;
+	/** Explicit export-only projection; omitted by model-facing callers. */
+	learnerRecord?: boolean;
+	/** The preceding matching call per result, never a later reuse of its id. */
+	answeredInputs?: ReadonlyMap<ToolResultMessage, Record<string, unknown>>;
 }
 
-function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
+function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boolean): MarkdownContext {
 	const calls: MarkdownContext["calls"] = new Map();
+	const answeredInputs = learnerRecord ? new Map<ToolResultMessage, Record<string, unknown>>() : undefined;
 	for (const message of messages) {
+		if (answeredInputs && message.role === "toolResult" && !message.isError) {
+			const call = calls.get(message.toolCallId);
+			if (call?.name === message.toolName && call.args) answeredInputs.set(message, call.args);
+		}
 		if ((message as { role?: string }).role !== "assistant") continue;
 		const content = (message as { content?: unknown }).content;
 		if (!Array.isArray(content)) continue;
@@ -64,7 +70,7 @@ function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages) };
+	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -73,8 +79,88 @@ function outcomeLabel(outcome: string): string {
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+type BodyLine = string | { quotedText: string };
+
+/** Keep learner and reveal Markdown readable but contained: a heading or
+ * unclosed fence in quoted text cannot become a transcript-level block.
+ * Expand citations BEFORE quoting, since that expansion adds newlines. */
+function quotedMarkdown(text: string): string {
+	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => `> ${line}`).join("\n");
+}
+
+function formattedTime(value: string | number | undefined): string {
+	const date = new Date(value ?? NaN);
+	if (!Number.isFinite(date.getTime())) return "time unavailable";
+	const pad = (n: number) => String(n).padStart(2, "0");
+	// Ask the zone for this instant, not for today's offset: a session can
+	// cross a daylight-saving transition (even repeat a local clock hour).
+	const offset = -date.getTimezoneOffset();
+	const sign = offset < 0 ? "-" : "+";
+	const absoluteOffset = Math.abs(offset);
+	return `${String(date.getFullYear()).padStart(4, "0")}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}${sign}${pad(Math.floor(absoluteOffset / 60))}:${pad(absoluteOffset % 60)}`;
+}
+
+/** Historical answers could contain strings instead of option records. */
+type SavedAnswer = Partial<Omit<QuestionAnswerData, "answers">> & {
+	answers?: Array<string | { label?: unknown; index?: unknown; value?: unknown } | null>;
+};
+
+function answerLabel(answer: NonNullable<SavedAnswer["answers"]>[number]): string {
+	return typeof answer === "string" ? answer : typeof answer?.label === "string" ? answer.label : "";
+}
+
+function appendThinking(body: BodyLine[], answer: SavedAnswer | undefined, learnerRecord: boolean): void {
+	if (learnerRecord) {
+		if (typeof answer?.readingThinking === "string" && answer.readingThinking.trim()) {
+			body.push("**Reading thinking:**", { quotedText: answer.readingThinking });
+		}
+		const thinking = answer?.thinking ?? answer?.note;
+		if (typeof thinking === "string" && thinking.trim()) body.push("**Thinking:**", { quotedText: thinking });
+	} else if (typeof answer?.note === "string" && answer.note) {
+		body.push(`*(his thinking: ${answer.note})*`);
+	}
+}
+
+function savedOptions(answer: SavedAnswer | undefined): NonNullable<QuestionAnswerData["options"]> {
+	return Array.isArray(answer?.options) ? answer.options.filter(option => option && typeof option.index === "number" && typeof option.label === "string") : [];
+}
+
+/** The snapshot's indices and array order are DISPLAY order, not authored
+ * positions. Let the answered-card projection interpret saved letters
+ * and verify eligibility on older rows. Never reconstruct a shuffle or
+ * print internal option values. Older string answers bind by label only
+ * when it uniquely identifies an offered option; otherwise retain each
+ * recorded choice separately as text. */
+function optionBody(answer: SavedAnswer | undefined, kind: QuestionKind, input: unknown, projected?: Pick<QuestionAnswerData, "options" | "correctIndices">): BodyLine[] {
+	const options = savedOptions(answer);
+	const selected = new Set<number>();
+	const unbound: string[] = [];
+	for (const choice of Array.isArray(answer?.answers) ? answer.answers : []) {
+		const label = answerLabel(choice);
+		const index = typeof choice === "object" && choice !== null ? choice.index : undefined;
+		const byIndex = options.find(option => option.index === index);
+		if (byIndex) selected.add(byIndex.index);
+		else if (label) {
+			const matches = options.filter(option => option.label === label);
+			if (matches.length === 1) selected.add(matches[0]!.index);
+			else unbound.push(label);
+		}
+	}
+	const body: BodyLine[] = [];
+	const letters = answeredOptionLetters({ kind, options, optionOrder: answer?.optionOrder, dismissed: answer?.dismissed }, input);
+	const correct = new Set(kind === "quiz" && !answer?.dismissed && Array.isArray(projected?.correctIndices) ? projected.correctIndices : []);
+	if (options.length > 0) body.push("**Options:**", (projected?.options ?? options).map(option => {
+		const letter = letters.get(option.index);
+		const label = option.label.replace(/\r\n?|\n/g, "\n  ");
+		return `- ${letter ? `${letter}. ` : ""}${selected.has(option.index) ? "*(chosen)* " : ""}${correct.has(option.index) ? "*(correct)* " : ""}${label}`;
+	}).join("\n"));
+	if (unbound.length > 0) body.push("**Chosen options (recorded text):**", ...unbound.map(quotedText => ({ quotedText })));
+	return body;
+}
+
 /** One tool result's learner-visible outcome, rendered as body lines. */
-function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: string[] } {
+function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: BodyLine[] } {
+	const learnerRecord = ctx?.learnerRecord === true;
 	const pluginAnswer = readPluginQuestionAnswer(result.details);
 	const cancellation = readPluginQuestionCancellation(result.details);
 	if (pluginAnswer || cancellation) {
@@ -85,23 +171,17 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		}));
 		if (!bound) return { heading: "Question", body: ["Question unavailable"] };
 		if (cancellation) return { heading: "Question", body: ["The question was cancelled without a learner answer."] };
-		const body = [`**Answer:** ${typeof pluginAnswer!.answer === "string" ? pluginAnswer!.answer : JSON.stringify(pluginAnswer!.answer)}`];
-		if (pluginAnswer!.thinking !== undefined) body.push(`**Thinking:** ${pluginAnswer!.thinking}`);
-		if (pluginAnswer!.readingThinking !== undefined) body.push(`**Reading thinking:** ${pluginAnswer!.readingThinking}`);
+		const body: BodyLine[] = [];
+		const answer = typeof pluginAnswer!.answer === "string" ? pluginAnswer!.answer : JSON.stringify(pluginAnswer!.answer);
+		for (const [label, text] of [["Answer", answer], ["Thinking", pluginAnswer!.thinking], ["Reading thinking", pluginAnswer!.readingThinking]] as const) {
+			if (text !== undefined) {
+				if (learnerRecord) body.push(`**${label}:**`, { quotedText: text });
+				else body.push(`**${label}:** ${text}`);
+			}
+		}
 		return { heading: "Learner answer", body };
 	}
-	const out = result.details as
-		| Partial<{
-				questionText: string;
-				correct: boolean;
-				dontKnow: boolean;
-				note: string;
-				text: string;
-				answers: Array<string | { label?: unknown }>;
-				other: string;
-				dismissed: boolean;
-		  }>
-		| undefined;
+	const out = result.details as SavedAnswer | undefined;
 
 	if (
 		result.toolName === "quiz" ||
@@ -117,14 +197,33 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 					: result.toolName === "recall"
 						? "Recall"
 						: "Recall check"; // explain — the teach free-recall name
-		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
-		const body = [`**Q:** ${question}`];
+		const isChoice = result.toolName === "quiz" || result.toolName === "probe";
+		const input = ctx?.answeredInputs?.get(result);
+		const kind = isChoice ? "quiz" : "explain";
+		// The answered card's projection may recover the public Why/reference
+		// answer, question and old display labels from the preceding call. Never derive
+		// a key from that call or reveal a skipped/unanswered question.
+		const hasAnswer = out && typeof out.questionText === "string" && (Array.isArray(out.answers) || typeof out.correct === "boolean"
+			|| out.dontKnow === true || typeof out.text === "string" || typeof out.explanation === "string" || typeof out.committed === "string");
+		const presented = learnerRecord && hasAnswer && !out.dismissed && (out.kind === undefined || out.kind === kind)
+			? answerForPresentation({ ...out, kind, options: savedOptions(out) }, input) : undefined;
+		const question = presented?.questionText ?? out?.questionText;
+		const body: BodyLine[] = [`**Q:** ${typeof question === "string" && question ? question : "(no question text)"}`];
+		if (learnerRecord && isChoice) body.push(...optionBody(out, "quiz", input, presented));
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
 		else if (out?.dontKnow === true) body.push("The learner did not know.");
 		else if (out?.correct === true) body.push("The learner answered correctly.");
 		else if (out?.correct === false) body.push("The learner answered incorrectly.");
-		else if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered in his own words: ${out.text.trim()}`);
-		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
+		else if (typeof out?.text === "string" && out.text.trim()) {
+			const text = `The learner answered in his own words: ${out.text.trim()}`;
+			body.push(learnerRecord ? { quotedText: text } : text);
+		}
+		if (learnerRecord && isChoice && !out?.dismissed && !out?.dontKnow && typeof out?.confidence === "number" && Number.isFinite(out.confidence)) {
+			body.push(`**Confidence:** ${out.confidence}%`);
+		}
+		appendThinking(body, out, learnerRecord);
+		if (isChoice && typeof presented?.explanation === "string" && presented.explanation.trim()) body.push("**Explanation:**", { quotedText: presented.explanation });
+		if (!isChoice && typeof presented?.committed === "string" && presented.committed.trim()) body.push("**The answer:**", { quotedText: presented.committed });
 		return { heading, body };
 	}
 
@@ -157,18 +256,23 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 
 	if (result.toolName === "ask_user_question") {
 		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
-		const body = [`**Q:** ${question}`];
-		const chosen = [
-			// Stored answers are option records ({ label, value, index }); older ones are strings.
-			...(Array.isArray(out?.answers)
-				? out.answers.map((a) => typeof a === "string" ? a : typeof a?.label === "string" ? a.label : "").filter(Boolean)
-				: []),
-			...(typeof out?.other === "string" && out.other.trim() ? [out.other.trim()] : []),
-		];
-		if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered: ${out.text.trim()}`);
-		else if (chosen.length > 0) body.push(`The learner chose: ${chosen.join(", ")}`);
-		else if (out?.dismissed === true) body.push("The learner skipped this question.");
-		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
+		const body: BodyLine[] = [`**Q:** ${question}`];
+		if (learnerRecord) {
+			body.push(...optionBody(out, "ask", ctx?.answeredInputs?.get(result)));
+			if (typeof out?.text === "string" && out.text.trim()) body.push({ quotedText: `The learner answered: ${out.text.trim()}` });
+			if (typeof out?.other === "string" && out.other.trim()) body.push("**Other:**", { quotedText: out.other });
+			if (out?.dismissed === true) body.push("The learner skipped this question.");
+		} else {
+			const chosen = [
+				...(Array.isArray(out?.answers) ? out.answers.map(answerLabel).filter(Boolean) : []),
+				...(typeof out?.other === "string" && out.other.trim() ? [out.other.trim()] : []),
+			];
+			const response = typeof out?.text === "string" && out.text.trim() ? `The learner answered: ${out.text.trim()}`
+				: chosen.length > 0 ? `The learner chose: ${chosen.join(", ")}` : undefined;
+			if (response !== undefined) body.push(response);
+			else if (out?.dismissed === true) body.push("The learner skipped this question.");
+		}
+		appendThinking(body, out, learnerRecord);
 		return { heading: "Question", body };
 	}
 
@@ -188,15 +292,19 @@ export function messageMarkdown(
 	ctx?: MarkdownContext,
 ): string | null {
 	const role = (message as { role?: string }).role;
-	const anchor = anchors ? ` · ${mid}` : "";
+	const learnerRecord = ctx?.learnerRecord === true;
+	const anchor = (anchors ? ` · ${mid}` : "") + (learnerRecord ? ` · ${formattedTime(message.timestamp)}` : "");
 	const parts: string[] = [];
 
 	if (message.role === "custom" && message.customType === "plugin-problem-submission") {
 		const submitted = readPluginProblemSubmission(message.details);
 		if (submitted) parts.push(`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``);
+	} else if (learnerRecord && message.role === "custom" && message.customType === "practice-thinking") {
+		const text = (message.details as { text?: unknown } | null)?.text;
+		if (typeof text === "string" && text.trim()) parts.push(`### Learner (notes on the problem)${anchor}\n\n${quotedMarkdown(text)}`);
 	} else if (role === "user") {
 		for (const text of userFacingTextOf((message as { content: unknown }).content)) {
-			parts.push(`### Learner${anchor}\n\n${citationsToReadableText(text).trim()}`);
+			parts.push(`### Learner${anchor}\n\n${learnerRecord ? quotedMarkdown(text) : citationsToReadableText(text).trim()}`);
 		}
 	} else if (role === "assistant") {
 		for (const text of userFacingTextOf((message as { content: unknown }).content, ctx?.failedOutputCalls ?? failedOutputCallIds([message]))) {
@@ -213,10 +321,13 @@ export function messageMarkdown(
 		const result = message as ToolResultMessage;
 		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
 		const { heading, body } = toolResultBody(result, ctx);
-		parts.push(`### ${heading}${anchor}\n\n${citationsToReadableText(body.join("\n\n"))}`);
+		const rendered = learnerRecord
+			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText)).join("\n\n")
+			: citationsToReadableText(body.join("\n\n"));
+		parts.push(`### ${heading}${anchor}\n\n${rendered}`);
 	}
 
-	// custom markers are invisible, same as the extraction view.
+	// All other custom markers are invisible.
 	return parts.length > 0 ? parts.join("\n\n") : null;
 }
 
@@ -228,11 +339,12 @@ export function messageMarkdown(
  */
 export function sessionMarkdown(
 	messages: ReadonlyArray<LhMessage>,
-	opts: { title?: string; anchors?: boolean } = {},
+	opts: { title?: string; anchors?: boolean; learnerRecord?: boolean; createdAt?: string } = {},
 ): string {
 	const blocks: string[] = [];
 	if (opts.title !== undefined && opts.title.length > 0) blocks.push(`# ${opts.title}`);
-	const ctx = markdownContext(messages);
+	if (opts.learnerRecord && opts.createdAt !== undefined) blocks.push(`**Created:** ${formattedTime(opts.createdAt)}`);
+	const ctx = markdownContext(messages, opts.learnerRecord);
 	for (const message of messages) {
 		const block = messageMarkdown(message, (message as { id?: string }).id ?? "", opts.anchors ?? true, ctx);
 		if (block !== null) blocks.push(block);
