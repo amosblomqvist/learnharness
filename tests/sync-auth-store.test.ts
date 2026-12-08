@@ -90,7 +90,7 @@ test("writeSyncAuth / readSyncAuth / deleteSyncAuth round-trip and preserve ordi
 
 test("strict error semantics on corrupt auth.json and invalid sync records", () => {
 	fs.writeFileSync(authFile, "{not-valid-json");
-	assert.throws(() => readSyncAuth("google-drive"), /unavailable/i);
+	assert.throws(() => readSyncAuth("google-drive"), { message: "Sync authorization storage unavailable" });
 	assert.throws(() => writeSyncAuth("google-drive", { clientId: "x" }), /unavailable/i);
 	assert.throws(() => deleteSyncAuth("google-drive"), /unavailable/i);
 	assert.equal(fs.readFileSync(authFile, "utf8"), "{not-valid-json");

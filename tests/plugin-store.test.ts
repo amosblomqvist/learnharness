@@ -442,15 +442,12 @@ describe("plugin store service: catalog, cache, readme, install & update", () =>
 		}
 	});
 
-	it("refuses browsing and installing while community plugins are off, without downloading", async () => {
-		let tarballFetched = false;
+	it("refuses browsing and installing while community plugins are off, without any request", async () => {
+		let fetchCalls = 0;
 		const fixture = makeFixture({
 			communityEnabled: false,
-			fetchFn: async (input) => {
-				if (String(input).endsWith("/registry.json")) {
-					return new Response(JSON.stringify({ plugins: [{ id: "sample-plugin", name: "Sample", version: "1.0.0", minAppVersion: "0.7.0", path: "plugins/sample-plugin" }] }), { status: 200 });
-				}
-				tarballFetched = true;
+			fetchFn: async () => {
+				fetchCalls++;
 				return new Response(new Uint8Array(), { status: 200 });
 			},
 		});
@@ -458,7 +455,8 @@ describe("plugin store service: catalog, cache, readme, install & update", () =>
 			const off = (err: unknown) => err instanceof PluginStoreError && err.status === 409;
 			await assert.rejects(() => fixture.service.getStoreCatalog(), off);
 			await assert.rejects(() => fixture.service.installStorePlugin({ sourceUrl: "https://github.com/MrJoelao/learnharness-plugins", pluginId: "sample-plugin" }), off);
-			assert.equal(tarballFetched, false);
+			await assert.rejects(() => fixture.service.getStorePluginReadme({ sourceUrl: "https://github.com/MrJoelao/learnharness-plugins", pluginId: "sample-plugin" }), off);
+			assert.equal(fetchCalls, 0);
 			assert.equal(fs.existsSync(path.join(fixture.pluginsDir, "sample-plugin")), false);
 		} finally {
 			fixture.cleanup();
@@ -673,7 +671,7 @@ fs.writeFileSync("dist/env.json", JSON.stringify(process.env));`;
 		const pluginsDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-store-npm-"));
 		const tar = sourceTarball();
 		const store = createPluginStoreService({
-			getHost: async () => ({ list: () => [], conflicts: () => [], refresh: async () => {} }),
+			getHost: async () => ({ list: () => [], communityEnabled: () => true, conflicts: () => [], refresh: async () => {} }),
 			getRepositories: () => [{ id: "default", url: "https://github.com/MrJoelao/learnharness-plugins", enabled: true }],
 			pluginsDirectory: pluginsDir,
 			appVersion: "0.7.1",

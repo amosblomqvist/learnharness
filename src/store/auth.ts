@@ -35,7 +35,7 @@ export interface CustomSttAuth { baseUrl: string; key: string }
  * HTTP adapter may report that no changes were saved without disclosing
  * file contents, locations or filesystem errors. */
 export class AuthStorageError extends Error {
-	constructor(readonly code?: string) { super("Authorization storage unavailable"); }
+	constructor(readonly code?: string, message = "Authorization storage unavailable") { super(message); }
 }
 
 /** ENOENT can also mean a dangling symlink in the file or its ancestors.
@@ -64,17 +64,17 @@ function authFileIsAbsent(): boolean {
 /** The strict read behind every write: only an absent file is {}. An
  * unreadable, corrupt or non-object file throws, so a hand-edit typo is
  * never rewritten as a one-key file (issue #523). */
-function readStoredMap(): Record<string, unknown> {
+function readStoredMap(unavailable?: string): Record<string, unknown> {
 	let text: string;
 	try {
 		text = fs.readFileSync(AUTH_FILE, "utf8");
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT" && authFileIsAbsent()) return {};
-		throw new AuthStorageError();
+		throw new AuthStorageError(undefined, unavailable);
 	}
 	let raw: unknown;
-	try { raw = JSON.parse(text); } catch { throw new AuthStorageError(); }
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new AuthStorageError();
+	try { raw = JSON.parse(text); } catch { throw new AuthStorageError(undefined, unavailable); }
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new AuthStorageError(undefined, unavailable);
 	return raw as Record<string, unknown>;
 }
 
@@ -196,7 +196,7 @@ export function syncAuthKey(providerId: string): string {
 }
 
 export function readSyncAuth(providerId: string): SyncAuthRecord | undefined {
-	const map = readStoredMap();
+	const map = readStoredMap("Sync authorization storage unavailable");
 	const key = syncAuthKey(providerId);
 	if (!Object.hasOwn(map, key) || map[key] === undefined) return undefined;
 	let candidate: unknown = map[key];

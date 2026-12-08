@@ -22,7 +22,7 @@ export interface WorkspaceRowProps {
  * Workspace row renderer.
  * Shares exact height, alignment, typography, hover, keyboard focus,
  * and context-menu interaction with SessionRow.
- * Distinct leading BoxIcon, right-aligned timeAgo and subtle unavailable indicator.
+ * Distinct leading BoxIcon, right-aligned timeAgo (hidden when compact) and subtle unavailable indicator.
  */
 export function WorkspaceRow({
 	workspace,
@@ -90,9 +90,11 @@ export function WorkspaceRow({
 							)}
 							aria-label="Workspace"
 						/>
-						<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
-							{timeAgo(workspace.updatedAt)}
-						</span>
+						{!compact && (
+							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
+								{timeAgo(workspace.updatedAt)}
+							</span>
+						)}
 					</div>
 				</div>
 			</span>
@@ -176,9 +178,11 @@ export function RenameWorkspaceRow({
 					/>
 					<div className="flex items-center gap-1.5 shrink-0 ml-auto pl-1.5">
 						<BoxIcon className="size-3 shrink-0 text-muted-foreground/60" aria-label="Workspace" />
-						<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
-							{timeAgo(workspace.updatedAt)}
-						</span>
+						{!compact && (
+							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
+								{timeAgo(workspace.updatedAt)}
+							</span>
+						)}
 					</div>
 				</div>
 			</span>

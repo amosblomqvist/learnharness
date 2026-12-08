@@ -722,7 +722,7 @@ async function swapDist(sourceDistDir: string, pluginsDir: string, pluginId: str
 export interface PluginStoreHost {
 	list(): PluginInfo[];
 	/** The global community opt-in. Store browsing and installs require it. */
-	communityEnabled?(): boolean;
+	communityEnabled(): boolean;
 	conflicts(): { id: string; error: string }[];
 	refresh(): Promise<void>;
 	uninstallFromStore?(id: string, revision: string, signal: AbortSignal): Promise<void>;
@@ -841,7 +841,7 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 	}
 
 	function requireCommunityEnabled(host: PluginStoreHost): void {
-		if (host.communityEnabled?.() === false) throw new PluginStoreError(409, "Turn on community plugins before browsing.");
+		if (!host.communityEnabled()) throw new PluginStoreError(409, "Turn on community plugins before browsing.");
 	}
 
 	async function getStoreCatalog(options: { refresh?: boolean } = {}): Promise<StoreCatalogResult> {
@@ -905,6 +905,7 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 	}
 
 	async function getStorePluginReadme(input: { sourceUrl: string; pluginId: string }): Promise<{ readme: string | null }> {
+		requireCommunityEnabled(await getHost());
 		if (!PLUGIN_ID_PATTERN.test(input.pluginId)) {
 			throw new PluginStoreError(400, "Invalid plugin id");
 		}
@@ -951,6 +952,8 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 		input: { sourceUrl: string; pluginId: string },
 		options: { signal?: AbortSignal } = {},
 	): Promise<StoreInstallResult> {
+		const host = await getHost();
+		requireCommunityEnabled(host);
 		if (!PLUGIN_ID_PATTERN.test(input.pluginId)) {
 			throw new PluginStoreError(400, "Invalid plugin id");
 		}
@@ -971,8 +974,6 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 			throw new PluginStoreError(400, `Plugin '${input.pluginId}' is not installable (no tarball source)`);
 		}
 
-		const host = await getHost();
-		requireCommunityEnabled(host);
 		const existing = host.list().find((p) => p.id === input.pluginId);
 		if (existing?.origin === "core") {
 			throw new PluginStoreError(409, `Plugin '${input.pluginId}' is a core plugin and cannot be overwritten by the store`);
