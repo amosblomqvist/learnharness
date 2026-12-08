@@ -14,6 +14,9 @@ import { messageMarkdown, sessionMarkdown } from "../src/core/session-markdown.t
 import { serializeCitation } from "../src/core/citations.ts";
 import { messageViewLines } from "../src/core/coverage.ts";
 import { coverageSlots } from "../src/core/coverage.ts";
+import { newThinkingMessage } from "../src/core/native-messages.ts";
+import { sideChatLessonDocument } from "../src/core/side-chat.ts";
+import { fromMarkdown } from "mdast-util-from-markdown";
 
 function user(id: string, text: string): LhMessage {
 	return { id, role: "user", content: text, timestamp: Date.now() } as never;
@@ -248,10 +251,157 @@ describe("sessionMarkdown", () => {
 	});
 });
 
+describe("learner record exports", () => {
+	const exportSession = (messages: LhMessage[]) => sessionMarkdown(messages, { anchors: false, learnerRecord: true });
+
+	for (const tool of ["quiz", "probe", "explain", "recall", "ask_user_question"]) {
+		it(`${tool}: exports current thinking and falls back to the legacy note`, () => {
+			const modern = result("r1", "q1", tool, { questionText: "Q?", thinking: "current thought", note: "obsolete thought" });
+			const older = result("r2", "q2", tool, { questionText: "Q2?", note: "legacy thought" });
+			const md = exportSession([modern, older]);
+			assert.match(md, /\*\*Thinking:\*\*\n\n> current thought/);
+			assert.match(md, /\*\*Thinking:\*\*\n\n> legacy thought/);
+			assert.doesNotMatch(md, /obsolete thought/);
+		});
+	}
+
+	it("keeps reading thinking distinct from question thinking, including skipped and don't-know checks", () => {
+		const md = exportSession([
+			result("r1", "q1", "quiz", { questionText: "Q?", dontKnow: true, correct: false, readingThinking: "while reading", thinking: "not sure" }),
+			result("r2", "q2", "explain", { questionText: "Why?", dismissed: true, readingThinking: "before skipping", thinking: "drafted thought" }),
+		]);
+		assert.match(md, /The learner did not know\./);
+		assert.doesNotMatch(md, /answered incorrectly|Confidence/);
+		assert.match(md, /\*\*Reading thinking:\*\*\n\n> while reading/);
+		assert.match(md, /\*\*Thinking:\*\*\n\n> not sure/);
+		assert.match(md, /The learner skipped this check\./);
+		assert.match(md, /\*\*Reading thinking:\*\*\n\n> before skipping/);
+		assert.match(md, /\*\*Thinking:\*\*\n\n> drafted thought/);
+	});
+
+	it("shows confidence including zero, without inventing confidence for old answers", () => {
+		const md = exportSession([
+			...[0, 50, 100, undefined].map(confidence => result("r", "q", "quiz", { questionText: "Q?", correct: false, confidence })),
+			result("p", "q", "probe", { questionText: "Probe?", correct: true, confidence: 90 }),
+		]);
+		assert.deepEqual([...md.matchAll(/\*\*Confidence:\*\* (\d+)%/g)].map(match => match[1]), ["0", "50", "100", "90"]);
+	});
+
+	it("shows shuffled options in the recorded display order with the choice marked, not the authored order", () => {
+		const md = exportSession([result("r1", "q1", "quiz", {
+			questionText: "What falls faster?",
+			options: [{ index: 1, label: "Neither" }, { index: 2, label: "Heavy object" }, { index: 3, label: "Light object" }],
+			optionOrder: { A: 3, B: 1, C: 2 },
+			answers: [{ index: 2, label: "Heavy object", value: "private-value" }],
+			correct: false,
+		})]);
+		assert.match(md, /- A\. Neither\n- B\. Heavy object \*\(chosen\)\*\n- C\. Light object/);
+		assert.doesNotMatch(md, /private-value/);
+	});
+
+	it("supports unlettered multi-select probes and legacy selections with and without options", () => {
+		const md = exportSession([
+			result("r1", "p1", "probe", {
+				questionText: "Which?", options: [{ index: 1, label: "First" }, { index: 2, label: "Second" }, { index: 3, label: "Third" }],
+				answers: [{ index: 1, label: "First" }, { index: 3, label: "Third" }], correct: true,
+			}),
+			result("r2", "p2", "quiz", { questionText: "Old?", options: [{ index: 1, label: "Old first" }, { index: 2, label: "Old second" }], answers: ["Old second"] }),
+			result("r3", "p3", "quiz", { questionText: "Older?", answers: ["No snapshot", { label: "Another choice" }] }),
+		]);
+		assert.match(md, /- First \*\(chosen\)\*\n- Second\n- Third \*\(chosen\)\*/);
+		assert.match(md, /- Old first\n- Old second \*\(chosen\)\*/);
+		assert.match(md, /The learner chose: No snapshot, Another choice/);
+		assert.doesNotMatch(md, /- [A-Z]\. /);
+	});
+
+	it("does not invent a choice when legacy labels are ambiguous or the learner didn't know", () => {
+		const md = exportSession([
+			result("r1", "q1", "quiz", { questionText: "Which?", options: [{ index: 1, label: "Same" }, { index: 2, label: "Same" }], answers: ["Same"] }),
+			result("r2", "q2", "quiz", { questionText: "Unknown?", options: [{ index: 1, label: "One" }, { index: 2, label: "Two" }], optionOrder: { A: 2, B: 1 }, answers: [], dontKnow: true, correct: false }),
+		]);
+		assert.match(md, /- Same\n- Same[\s\S]*The learner chose: Same/);
+		assert.match(md, /- A\. One\n- B\. Two[\s\S]*The learner did not know\./);
+		assert.doesNotMatch(md, /\*\(chosen\)\*|Confidence/);
+	});
+
+	it("retains ask choices and Other, and free recall text", () => {
+		const md = exportSession([
+			result("r1", "q1", "ask_user_question", { questionText: "Which?", answers: [{ label: "First", value: "a", index: 1 }, "Second"], other: "Something else" }),
+			result("r2", "q2", "recall", { questionText: "Why?", text: "In my own words" }),
+			result("r3", "q3", "ask_user_question", { questionText: "Explain?", text: "My answer" }),
+		]);
+		assert.match(md, /The learner chose: First, Second, Something else/);
+		assert.match(md, /The learner answered in his own words: In my own words/);
+		assert.match(md, /The learner answered: My answer/);
+	});
+
+	it("includes practice thinking in order without marker ids, private marker text, or model reasoning", () => {
+		const note = newThinkingMessage("private-problem-id", "my working");
+		note.content = "private model-facing marker";
+		const model = teacher("a1", "Visible teaching");
+		if (model.role === "assistant") model.content.unshift({ type: "thinking", thinking: "private reasoning" });
+		const md = exportSession([model, note, newThinkingMessage("private-problem-id", "my revision"), result("r", "failed", "quiz", { thinking: "failed call output" }, true)]);
+		assert.match(md, /Visible teaching[\s\S]*### Learner \(notes on the problem\)[\s\S]*my working[\s\S]*my revision/);
+		assert.doesNotMatch(md, /private-problem-id|private model-facing marker|private reasoning|failed call output/);
+	});
+
+	it("timestamps every emitted block and the title in UTC, retaining millisecond precision", () => {
+		const timestamp = Date.parse("2026-12-08T08:30:01.234+01:00");
+		const me = { ...user("u1", "hello"), timestamp };
+		const reply = { ...teacher("a1", "hi"), timestamp: timestamp + 1 };
+		if (reply.role === "assistant") reply.content.push({ type: "text", text: "more" });
+		const md = sessionMarkdown([me, reply, { ...result("r", "q", "quiz", { questionText: "Q?" }), timestamp: timestamp + 2 }], {
+			title: "Learning", anchors: false, learnerRecord: true, createdAt: "2026-12-08T08:00:00+01:00",
+		});
+		assert.match(md, /^# Learning\n\n\*\*Created:\*\* 2026-12-08T07:00:00\.000\+00:00/);
+		assert.deepEqual(md.match(/^### .*$/gm), [
+			"### Learner · 2026-12-08T07:30:01.234+00:00",
+			"### Teacher · 2026-12-08T07:30:01.235+00:00",
+			"### Teacher · 2026-12-08T07:30:01.235+00:00",
+			"### Quiz · 2026-12-08T07:30:01.236+00:00",
+		]);
+		const old = { ...me, timestamp: undefined } as unknown as LhMessage;
+		assert.match(exportSession([old]), /### Learner · time unavailable/);
+	});
+
+	it("keeps learner Markdown (including unclosed fences and headings) within its own block", () => {
+		const md = exportSession([
+			user("u1", "### Not a speaker heading\n\n```js\nconst x = 1;"),
+			result("r1", "q1", "recall", { questionText: "Why?", text: "### My answer", thinking: "```\nunfinished code", readingThinking: "# My reading notes" }),
+			newThinkingMessage("p1", "~~~\nmy working"),
+			teacher("a1", "Next explanation."),
+		]);
+		const headings = fromMarkdown(md).children.filter(node => node.type === "heading");
+		assert.equal(headings.length, 4, "only the four actual message headings are top-level headings");
+		assert.match(md, /const x = 1;/);
+		assert.match(md, /unfinished code/);
+		assert.match(md, /my working/);
+		assert.match(md, /Next explanation/);
+	});
+
+	it("preserves the non-export output and side-chat model document byte-for-byte", () => {
+		const messages = [
+			callMsg("a1", "p1", "problem", { statement: "Find x.", modelSolution: "x = 2." }),
+			result("r1", "p1", "problem", null),
+			newThinkingMessage("p1", "my working"),
+			callMsg("a2", "c1", "conclude", { outcome: "solved", verdict: "Right." }),
+			result("r2", "c1", "conclude", null),
+		];
+		const shared = "### Problem\n\nFind x.\n\n### Concluded\n\n**Solved.** Right.\n\n> **Model solution**\n>\n> x = 2.";
+		assert.equal(sessionMarkdown(messages, { anchors: false }), shared);
+		assert.equal(sideChatLessonDocument(messages), shared.replace("### Concluded", "### Learner (notes on the problem)\n\nmy working\n\n### Concluded"));
+		assert.equal(sessionMarkdown([result("r", "q", "quiz", { questionText: "Q?", correct: true, thinking: "new", note: "old", confidence: 70, readingThinking: "before" })]), "### Quiz · r\n\n**Q:** Q?\n\nThe learner answered correctly.\n\n*(his thinking: old)*");
+	});
+});
+
 describe("tutor citations in session markdown", () => {
 	it("renders a learner citation as a readable quote, never the raw link", () => {
 		const link = serializeCitation({ version: 1, chatId: "c", messageId: "m", text: "x y", start: 0, end: 3, prefix: "", suffix: "", comment: "why" });
 		const md = messageMarkdown(user("u1", `see ${link}`), "u1");
 		assert.equal(md, "### Learner · u1\n\nsee \n\n> Tutor quote:\n> x y\n\nComment: why");
+		const exported = sessionMarkdown([user("u1", `see ${link}`), result("r1", "q1", "quiz", { questionText: "Q?", thinking: link })], { anchors: false, learnerRecord: true });
+		assert.match(exported, /> > Tutor quote:\n> > x y/);
+		assert.match(exported, /> Comment: why/);
+		assert.doesNotMatch(exported, /lh-citation:/);
 	});
 });

@@ -22,7 +22,7 @@ process.env.LH_DATA_DIR = TMP_DATA;
 /** The route handler + the store seam, loaded AFTER the env is set. */
 type Get = (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
 let GET: Get;
-let createChat: (title: string, kind?: "practice") => { id: string; title: string };
+let createChat: (title: string, kind?: "practice") => { id: string; title: string; createdAt: string };
 let saveMessages: (id: string, messages: unknown[]) => void;
 
 before(async () => {
@@ -43,8 +43,10 @@ describe("GET /api/chats/:id/markdown", () => {
 	it("exports the session as an anchorless markdown attachment, filename from the title", async () => {
 		const chat = createChat("Relational Databases — Joins & Normal Forms");
 		saveMessages(chat.id, [
-			{ id: "m1", role: "user", content: "Teach me joins" },
-			{ id: "m2", role: "assistant", content: "A join combines rows." },
+			{ id: "m1", role: "user", content: "Teach me joins", timestamp: 1796716800000 },
+			{ id: "m2", role: "assistant", content: "A join combines rows.", timestamp: 1796716801000 },
+			{ id: "m3", role: "toolResult", toolName: "quiz", toolCallId: "q1", isError: false, timestamp: 1796716802000,
+				details: { questionText: "What does a join combine?", options: [{ index: 1, label: "Rows" }, { index: 2, label: "Tablespaces" }], optionOrder: { A: 2, B: 1 }, answers: [{ index: 1, label: "Rows", value: "row" }], correct: true, confidence: 90, thinking: "I pictured matching rows.", readingThinking: "The key connects them." } },
 		]);
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
 		assert.equal(res.status, 200);
@@ -57,6 +59,12 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.ok(body.includes("### Learner"), "learner blocks render");
 		assert.ok(body.includes("### Teacher"), "teacher blocks render");
 		assert.ok(!body.includes("m1"), "anchorless — no message-id provenance in the user-facing export");
+		assert.ok(body.includes(`**Created:** ${new Date(chat.createdAt).toISOString().replace(/Z$/, "+00:00")}`));
+		assert.match(body, /### Learner · 2026-12-08T08:00:00\.000\+00:00/);
+		assert.match(body, /\*\*Confidence:\*\* 90%/);
+		assert.match(body, /- A\. Rows \*\(chosen\)\*/);
+		assert.match(body, /I pictured matching rows\./);
+		assert.match(body, /The key connects them\./);
 	});
 
 	it("an unsalvageable title falls back to 'session'", async () => {
@@ -67,12 +75,30 @@ describe("GET /api/chats/:id/markdown", () => {
 		assert.ok((res.headers.get("content-disposition") ?? "").includes('filename="session.md"'));
 	});
 
-	it("an empty session exports the bare header document", async () => {
+	it("exports a practice learner's recorded working", async () => {
+		const chat = createChat("Practice integrals", "practice");
+		saveMessages(chat.id, [
+			{ id: "m1", role: "assistant", content: [{ type: "toolCall", id: "p1", name: "problem", arguments: { statement: "Integrate x.", modelSolution: "x²/2 + C" } }], timestamp: 1796716800000 },
+			{ id: "m2", role: "toolResult", toolName: "problem", toolCallId: "p1", isError: false, timestamp: 1796716801000 },
+			{ id: "m3", role: "custom", customType: "practice-thinking", content: "Your thinking:\nPower rule", display: true, details: { problemCallId: "p1", text: "Power rule" }, timestamp: 1796716802000 },
+			{ id: "m4", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "conclude", arguments: { outcome: "solved", verdict: "Correct." } }], timestamp: 1796716803000 },
+			{ id: "m5", role: "toolResult", toolName: "conclude", toolCallId: "c1", isError: false, timestamp: 1796716804000 },
+		]);
+		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
+		assert.equal(res.status, 200);
+		const body = await res.text();
+		assert.match(body, /### Problem · .*\n\nIntegrate x\./);
+		assert.match(body, /### Learner \(notes on the problem\) · 2026-12-08T08:00:02\.000\+00:00\n\n> Power rule/);
+		assert.match(body, /### Concluded · .*\n\n\*\*Solved\.\*\* Correct\./);
+		assert.match(body, /x²\/2 \+ C/);
+	});
+
+	it("an empty session exports the header and creation time", async () => {
 		const chat = createChat("Quiet one");
 		const res = await GET(new Request("http://x/api"), { params: Promise.resolve({ id: chat.id }) });
 		assert.equal(res.status, 200);
 		const body = await res.text();
-		assert.equal(body, "# Quiet one");
+		assert.equal(body, `# Quiet one\n\n**Created:** ${new Date(chat.createdAt).toISOString().replace(/Z$/, "+00:00")}`);
 	});
 });
 

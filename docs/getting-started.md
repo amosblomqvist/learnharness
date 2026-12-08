@@ -27,6 +27,8 @@ Choose **Practice** for problems rather than a lesson. Start from selected graph
 
 Sessions are saved locally, including earlier messages when context is compacted. The [keyboard guide](keyboard.md) covers submission, focus, question controls, and cancellation.
 
+To save a readable transcript, right-click a teaching or practice session in the sidebar and choose **Export as Markdown**. The export includes recorded learner answers, thinking (including reading notes and practice working), selected quiz options, self-reported confidence when available, and the session and message times in UTC. It does not include model reasoning, image attachments, or separate side-question conversations. Older sessions may not have all these fields. Review the transcript for private information before sharing it.
+
 ## Dictation
 
 Choose an engine under **Settings → Providers → Dictation**. Existing Deepgram setups continue to work without changing settings; otherwise choose an engine explicitly, even if you already have API keys for other services.
