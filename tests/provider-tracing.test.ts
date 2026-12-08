@@ -44,6 +44,7 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 			"node_modules/@puppeteer/browsers/lib/browser-data/**/*.js",
 			"node_modules/pdfjs-dist/legacy/**/*",
 			"node_modules/pdfjs-dist/standard_fonts/**/*",
+			"node_modules/pdfjs-dist/wasm/**/*",
 			"node_modules/@napi-rs/canvas-*/**/*",
 			"src/agent/prompts/side-chat/*.md",
 			"src/agent/image-processing/*.mjs",

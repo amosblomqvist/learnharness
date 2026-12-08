@@ -379,6 +379,15 @@ export interface PluginFrontendModule {
 
 /** No loosely coercing malformed manifests or executing incompatible packages. */
 export function parsePluginManifest(value: unknown, folder: string, appVersion: string): PluginManifest {
+	return parsePluginManifestFields(value, folder, { appVersion });
+}
+
+/** Structural validation for catalog discovery, independent of app compatibility. */
+export function parsePluginManifestStructure(value: unknown, folder: string): PluginManifest {
+	return parsePluginManifestFields(value, folder, null);
+}
+
+function parsePluginManifestFields(value: unknown, folder: string, compatibility: { appVersion: string } | null): PluginManifest {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("manifest.json must be an object");
 	const m = value as Record<string, unknown>;
 	if (!PLUGIN_ID_PATTERN.test(folder) || m.id !== folder) throw new Error("Plugin id must match its lowercase-hyphen folder name");
@@ -391,10 +400,13 @@ export function parsePluginManifest(value: unknown, folder: string, appVersion: 
 		return s.split(".").map(Number);
 	};
 	version(m.version);
-	const required = version(m.minAppVersion), actual = version(appVersion);
-	for (let i = 0; i < 3; i++) {
-		if (actual[i]! > required[i]!) break;
-		if (actual[i]! < required[i]!) throw new Error(`Requires LearnHarness ${m.minAppVersion} or newer`);
+	const required = version(m.minAppVersion);
+	if (compatibility) {
+		const actual = version(compatibility.appVersion);
+		for (let i = 0; i < 3; i++) {
+			if (actual[i]! > required[i]!) break;
+			if (actual[i]! < required[i]!) throw new Error(`Requires LearnHarness ${m.minAppVersion} or newer`);
+		}
 	}
 	for (const key of ["description", "author"] as const) {
 		if (m[key] !== undefined && typeof m[key] !== "string") throw new Error(`Manifest ${key} must be a string`);

@@ -70,6 +70,7 @@ function withPayload(test: (fixture: {
 		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "00-base.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "90-style.md"));
+		for (const file of ["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"]) write(path.join(STANDALONE, "node_modules", "pdfjs-dist", "wasm", file));
 		for (const file of ["worker.cjs", "split.cjs"]) write(path.join(STANDALONE, "src/server/local-stt", file));
 		for (const file of [
 			"package.json", "addon.js", "addon-static-import.js", "sherpa-onnx.js", "audio-tagg.js", "keyword-spotter.js",
@@ -284,12 +285,17 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
-	it("still refuses missing runtime prompt assets, including the side brevity fragment", () => {
-		for (const asset of [PROMPT, path.join("src", "agent", "prompts", "side-chat", "90-style.md")]) withPayload(({ root, run }) => {
+	it("refuses missing runtime prompt and PDF.js WASM assets", () => {
+		for (const asset of [
+			PROMPT,
+			path.join("src", "agent", "prompts", "side-chat", "90-style.md"),
+			...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"].map((file) => path.join("node_modules", "pdfjs-dist", "wasm", file)),
+		]) withPayload(({ root, run }) => {
 			fs.rmSync(path.join(root, STANDALONE, asset));
 			const result = run();
 			assert.equal(result.status, 1);
-			assert.match(String(result.stderr), /prompt asset missing/);
+			assert.match(String(result.stderr), /runtime asset missing/);
+			assert.ok(String(result.stderr).includes(asset));
 		});
 	});
 });
