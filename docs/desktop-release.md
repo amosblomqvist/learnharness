@@ -64,7 +64,7 @@ npx electron-builder --linux --x64 --publish never # Linux
 
 ## CI and release modes
 
-[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux. Its `macos-15` job does not compile the release icon. CI is also callable, so Prepare release can run it on the release commit before main moves.
+[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux. Its `macos-15` job does not compile the release icon. CI is also callable, so Prepare release can run it on the release commit before main moves. The ratchet in CI runs on main pushes and on the release commit compares with dev (the release run, with the merged ref's SHA), because each change was already ratcheted on dev.
 
 A release starts from one of three entry points:
 
