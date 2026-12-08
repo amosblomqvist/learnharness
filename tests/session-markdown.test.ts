@@ -384,6 +384,26 @@ describe("learner record exports", () => {
 		assert.equal(fromMarkdown(md).children.filter(node => node.type === "heading").length, 1);
 	});
 
+	for (const tool of ["quiz", "ask_user_question"]) {
+		it(`${tool}: contains a leading code fence in the exported question`, () => {
+			const md = exportSession([
+				result("r1", "q1", tool, {
+					questionText: "```python\nprint(2 + 2)\n```\n\nWhat is printed?",
+					options: [{ index: 1, label: "4" }, { index: 2, label: "22" }],
+					answers: [{ index: 1, label: "4" }],
+				}),
+				user("u1", "Next lesson, please."),
+			]);
+			const { children } = fromMarkdown(md);
+			assert.equal(children.filter(node => node.type === "heading").length, 2, "the next turn keeps its own heading");
+			const question = children.find(node => node.type === "blockquote");
+			const code = question?.children.find(node => node.type === "code");
+			assert.equal(code?.lang, "python");
+			assert.equal(code?.value, "print(2 + 2)");
+			assert.equal(children.find(node => node.type === "list")?.children.length, 2, "both choices render outside the question");
+		});
+	}
+
 	it("includes practice thinking in order without marker ids, private marker text, or model reasoning", () => {
 		const note = newThinkingMessage("private-problem-id", "my working");
 		note.content = "private model-facing marker";
