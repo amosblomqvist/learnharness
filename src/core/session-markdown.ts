@@ -197,18 +197,18 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 					: result.toolName === "recall"
 						? "Recall"
 						: "Recall check"; // explain — the teach free-recall name
-		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
-		const body: BodyLine[] = [`**Q:** ${question}`];
 		const isChoice = result.toolName === "quiz" || result.toolName === "probe";
 		const input = ctx?.answeredInputs?.get(result);
 		const kind = isChoice ? "quiz" : "explain";
 		// The answered card's projection may recover the public Why/reference
-		// answer and old display labels from the preceding call. Never derive
+		// answer, question and old display labels from the preceding call. Never derive
 		// a key from that call or reveal a skipped/unanswered question.
 		const hasAnswer = out && typeof out.questionText === "string" && (Array.isArray(out.answers) || typeof out.correct === "boolean"
 			|| out.dontKnow === true || typeof out.text === "string" || typeof out.explanation === "string" || typeof out.committed === "string");
 		const presented = learnerRecord && hasAnswer && !out.dismissed && (out.kind === undefined || out.kind === kind)
 			? answerForPresentation({ ...out, kind, options: savedOptions(out) }, input) : undefined;
+		const question = presented?.questionText ?? out?.questionText;
+		const body: BodyLine[] = [`**Q:** ${typeof question === "string" && question ? question : "(no question text)"}`];
 		if (learnerRecord && isChoice) body.push(...optionBody(out, "quiz", input, presented));
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
 		else if (out?.dontKnow === true) body.push("The learner did not know.");

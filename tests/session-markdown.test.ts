@@ -501,6 +501,25 @@ describe("learner record exports", () => {
 		assert.ok(md.includes(`**Explanation:**\n\n> ${a}`));
 	});
 
+	it("recovers the historical question's matrix text along with the card's answer labels and explanation", () => {
+		const a = String.raw`$\begin{pmatrix}a&b\\c&d\end{pmatrix}$`;
+		const b = String.raw`$\begin{pmatrix}p&q\\r&s\end{pmatrix}$`;
+		const brokenA = a.replace(String.raw`\\c`, String.raw`\c`);
+		const brokenB = b.replace(String.raw`\\r`, String.raw`\r`);
+		const args = { question: a, options: [{ label: a, value: "a" }, { label: b, value: "b" }], correctAnswer: "a", explanation: a };
+		const call = callMsg("a1", "q1", "quiz", args);
+		const answer = newAnswerResult("q1", "quiz", { kind: "quiz", questionText: brokenA, options: [{ index: 1, label: brokenB }, { index: 2, label: brokenA }],
+			answers: [{ index: 1, label: brokenB, value: "b" }], correct: false, correctIndices: [2], dontKnow: false, explanation: brokenA, confidence: 70, answeredAt: "2026-01-01" });
+		assert.ok(exportSession([call, answer]).includes(`**Q:** ${a}\n\n`));
+		assert.ok(exportSession([call, answer]).includes(`- A. *(chosen)* ${b}\n- B. *(correct)* ${a}`));
+		assert.ok(exportSession([call, answer]).includes(`**Explanation:**\n\n> ${a}`));
+		assert.ok(exportSession([answer]).includes(`**Q:** ${brokenA}\n\n`));
+		assert.ok(exportSession([callMsg("bad", "q1", "quiz", { question: a }), answer]).includes(`**Q:** ${brokenA}\n\n`));
+		assert.ok(exportSession([call, newAnswerResult("q1", "quiz", dismissedAnswer("quiz", brokenA))]).includes(`**Q:** ${brokenA}\n\n`));
+		assert.equal(sessionMarkdown([call, answer], { anchors: false }), `### Quiz\n\n**Q:** ${brokenA}\n\nThe learner answered incorrectly.`);
+		assert.ok(sideChatLessonDocument([call, answer]).includes(`**Q:** ${brokenA}\n\n`));
+	});
+
 	it("keeps learner Markdown (including unclosed fences and headings) within its own block", () => {
 		const md = exportSession([
 			user("u1", "### Not a speaker heading\n\n```js\nconst x = 1;"),
