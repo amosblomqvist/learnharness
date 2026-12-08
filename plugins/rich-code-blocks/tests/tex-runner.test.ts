@@ -16,11 +16,11 @@ class FakeWorker implements WorkerLike {
     this.onmessage?.call(this as unknown as Worker, new MessageEvent("message", { data: { id: this.messages.at(-1)!.id, ...value } }));
   }
 }
-function fixture(timeout = 1_000) {
+function fixture(timeout = 1_000, loadTimeout = timeout) {
   const workers: FakeWorker[] = [];
   const runner = new TexRunner(new URL("http://local/assets/tex-worker.js"), new URL("http://local/assets/tex/"), () => {
     const worker = new FakeWorker(); workers.push(worker); return worker;
-  }, timeout);
+  }, timeout, loadTimeout);
   return { runner, workers, render: (source = "TeX", signal = new AbortController().signal) => runner.render(source, signal) };
 }
 
@@ -51,7 +51,7 @@ test("active cancellation terminates; queued cancellation removes only its waite
 
 test("deadline forcibly terminates an unresponsive worker; errors/output bounds replace the engine", async () => {
   const host = fixture(15);
-  await assert.rejects(host.render(), /exceeded/); assert.equal(host.workers[0]!.terminated, 1);
+  await assert.rejects(host.render(), /did not load within/); assert.equal(host.workers[0]!.terminated, 1);
   const failed = assert.rejects(host.render(), /bad TeX/); host.workers[1]!.reply({ error: "bad TeX" }); await failed;
   assert.equal(host.workers[1]!.terminated, 1);
   const huge = assert.rejects(host.render(), /2 MiB/); host.workers[2]!.reply({ svg: "x".repeat(SVG_LIMIT + 1) }); await huge;
@@ -82,4 +82,18 @@ test("waiting queue is bounded at 16 and source/aborted inputs don't create work
   assert.equal(host.workers.length, 0);
   const accepted = Array.from({ length: TEX_QUEUE_LIMIT + 1 }, () => assert.rejects(host.render(), { name: "AbortError" }));
   await assert.rejects(host.render(), /queue is full/); host.runner.dispose(); await Promise.all(accepted);
+});
+
+test("engine loading has its own deadline; the compile deadline starts when the worker reports compiling", async () => {
+  const slow = fixture(15, 200);
+  const loading = slow.render();
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(slow.workers[0]!.terminated, 0, "a slow engine download does not spend the compile budget");
+  slow.workers[0]!.reply({ phase: "compiling" }); slow.workers[0]!.reply({ svg: "loaded" });
+  assert.equal(await loading, "loaded"); assert.equal(slow.workers.length, 1);
+  const stuck = assert.rejects(slow.render(), /rendering exceeded/);
+  slow.workers[0]!.reply({ phase: "compiling" }); await stuck;
+  assert.equal(slow.workers[0]!.terminated, 1);
+  await assert.rejects(fixture(1_000, 15).render(), /did not load within/);
+  slow.runner.dispose();
 });
