@@ -30,13 +30,27 @@ after(() => {
 	fs.rmSync(TMP_DATA, { recursive: true, force: true });
 });
 
-function post(): Promise<Response> {
+function post(title = "teach me the chain rule"): Promise<Response> {
 	return POST(new Request("http://test/api/chats", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ title: "teach me the chain rule" }),
+		body: JSON.stringify({ title }),
 	}));
 }
+
+it("POST /api/chats returns and persists the generated title or its existing fallback", async () => {
+	const cases = [
+		{ prompt: `a${"😀".repeat(40)}`, expected: `a${"😀".repeat(35)}…` },
+		{ prompt: `a${"\u0301".repeat(82)}`, expected: "Untitled session" },
+	];
+	for (const { prompt, expected } of cases) {
+		const res = await post(prompt);
+		assert.equal(res.status, 200);
+		const { id, title } = (await res.json()) as { id: string; title: string };
+		assert.equal(title, expected);
+		assert.equal(chatStore.getChat(id)?.title, expected);
+	}
+});
 
 describe("POST /api/chats — the birth stamp", () => {
 	it("stamps the newborn verbatim from the strong slot (model + thinking level)", async () => {
