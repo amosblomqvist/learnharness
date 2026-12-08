@@ -1,9 +1,9 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Pencil, Quote } from "lucide-react";
+import { ArrowUpRight, FileText, Pencil, Quote } from "lucide-react";
 import { MenuShell } from "./menu-shell";
-import { citationLabel, type TutorCitation } from "@/src/core";
+import { citationLabel, isSourceCitation, type TutorCitation } from "@/src/core";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 
@@ -29,12 +29,19 @@ export interface CitationChipProps {
 
 /** A sent quote, opened from its transcript chip. */
 export function CitationQuoteCard({ citation, onOpenSource }: { citation: TutorCitation; onOpenSource: () => void }) {
+	const isExternalSource = isSourceCitation(citation);
 	return (
 		<div className="flex flex-col gap-2">
+			{isExternalSource ? (
+				<div className="flex items-center gap-1 font-ui text-xs text-muted-foreground">
+					<FileText aria-hidden="true" className="size-3 shrink-0 text-[var(--lh-accent)]" />
+					<span className="truncate">{citation.sourceLabel}</span>
+				</div>
+			) : null}
 			<blockquote className="max-h-64 overflow-y-auto whitespace-pre-wrap border-l-2 border-muted-foreground/30 pl-2 text-sm">{citation.text}</blockquote>
 			{citation.comment ? <p className="whitespace-pre-wrap text-sm">{citation.comment}</p> : null}
 			<button type="button" className="inline-flex items-center gap-1 self-start text-xs font-medium text-muted-foreground hover:text-foreground" onClick={onOpenSource}>
-				<ArrowUpRight aria-hidden="true" className="size-3.5" />Go to source
+				<ArrowUpRight aria-hidden="true" className="size-3.5" />{isExternalSource ? "Open source" : "Go to source"}
 			</button>
 		</div>
 	);
@@ -44,6 +51,7 @@ export function CitationChip({ citation, variant, contentEditable, source }: Cit
 	const actions = useContext(CitationActionsContext);
 	const controller = useOptionalInteractionLayers();
 	const label = citationLabel(citation);
+	const isExternalSource = isSourceCitation(citation);
 	const [cardOpen, setCardOpen] = useState(false);
 	const labelRef = useRef<HTMLButtonElement>(null);
 	const cardRef = useRef<HTMLDivElement>(null);
@@ -62,20 +70,25 @@ export function CitationChip({ citation, variant, contentEditable, source }: Cit
 	return (
 		<span
 			data-testid="citation-chip"
+			data-citation-kind={isExternalSource ? "source" : "tutor"}
 			contentEditable={contentEditable}
 			className="inline-flex max-w-[16em] items-center gap-1 rounded border bg-muted/50 px-1.5 py-0.5 align-middle text-sm"
 		>
 			<button
 				ref={labelRef}
 				type="button"
-				aria-label={variant === "composer" ? `View cited tutor text: ${label}` : `Quoted tutor text: ${label}`}
+				aria-label={
+					isExternalSource
+						? (variant === "composer" ? `View cited source text: ${label}` : `Quoted source text: ${label}`)
+						: (variant === "composer" ? `View cited tutor text: ${label}` : `Quoted tutor text: ${label}`)
+				}
 				aria-expanded={variant === "transcript" ? cardOpen : undefined}
-				title={citation.text}
+				title={isExternalSource ? `${citation.sourceLabel}: ${citation.text}` : citation.text}
 				className="inline-flex min-w-0 items-center gap-1 text-left"
 				onPointerDown={(event) => event.preventDefault()}
 				onClick={(event) => { if (variant === "composer") openSource(event.currentTarget); else setCardOpen((open) => !open); }}
 			>
-				<Quote aria-hidden="true" className="size-3.5 shrink-0" />
+				{isExternalSource ? <FileText aria-hidden="true" className="size-3.5 shrink-0 text-[var(--lh-accent)]" /> : <Quote aria-hidden="true" className="size-3.5 shrink-0" />}
 				<span className="min-w-0 truncate">{label}</span>
 			</button>
 			{variant === "composer" ? (

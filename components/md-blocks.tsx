@@ -42,7 +42,7 @@ import { MermaidError } from "@/components/mermaid-error";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { chartSize, useChartFont, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
-import { BUILTIN_MERMAID_LANGUAGE, PluginCodeBlock } from "@/components/plugin-renderers";
+import { BUILTIN_MERMAID_LANGUAGE, PluginCodeBlock, PluginMarkdownLink } from "@/components/plugin-renderers";
 
 /** Local rendering profile for host-mounted, display-only Markdown. Ordinary
  * transcript rendering (including SSR/static Streamdown) stays interactive. */
@@ -458,7 +458,27 @@ export function MarkdownStrong(props: ComponentProps<"strong"> & ExtraProps) {
 	);
 }
 
+function extractLinkText(children: ReactNode): string {
+	if (typeof children === "string" || typeof children === "number") return String(children);
+	if (Array.isArray(children)) return children.map(extractLinkText).join("");
+	if (isValidElement(children)) return extractLinkText((children.props as { children?: ReactNode }).children);
+	return "";
+}
+
+export function MarkdownLink(props: ComponentProps<"a"> & ExtraProps) {
+	const displayOnly = useContext(MarkdownDisplayOnlyContext);
+	const { children, href, node, ...rest } = props;
+	const fallback = (
+		<a href={href} {...rest}>
+			{children}
+		</a>
+	);
+	if (displayOnly || !href) return fallback;
+	return <PluginMarkdownLink href={href} text={extractLinkText(children)} fallback={fallback} />;
+}
+
 export const mdComponents = {
+	a: MarkdownLink,
 	code: MarkdownCode,
 	table: MarkdownTable,
 	span: MathDisplay,
