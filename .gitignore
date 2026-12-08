@@ -11,6 +11,9 @@ data/
 !.env.*.example
 .memory/
 SCOPE.md
+# The local tracker's scope files are committed (docs/agents/issue-tracker.md);
+# the rule above also matches them on case-insensitive filesystems.
+!/.scratch/**/scope.md
 # raw real-data import sources (user directive 2026-09-13: never commit)
 real-data-extraction/
 dist/
