@@ -236,6 +236,22 @@ describe("md-blocks — tables", () => {
 		assert.equal(tableNodeToMarkdown(parseTable(source)), source);
 	});
 
+	it("round-trips HTML-only KaTeX source in headers and formatted cells (#1131)", () => {
+		const source = [
+			"| $x^2$ | Meaning |",
+			"| --- | --- |",
+			String.raw`| **$\frac{1}{2}$** and $x\|y$ | $$\text{\$5}$$, a\|b |`,
+		].join("\n");
+		const copied = tableNodeToMarkdown(parseTable(source));
+		assert.equal(copied, source);
+		const { document } = parseHTML(render(copied));
+		assert.equal(document.querySelectorAll("tbody td").length, 2);
+		assert.deepEqual([...document.querySelectorAll("table .katex[data-tex]")].map(formula => formula.getAttribute("data-tex")), [
+			"x^2", String.raw`\frac{1}{2}`, String.raw`x\|y`, String.raw`\text{\$5}`,
+		]);
+		assert.equal(document.querySelector("td strong .katex")?.getAttribute("data-tex"), String.raw`\frac{1}{2}`);
+	});
+
 	it("keeps link destinations, nested formatting, deletion and breaks while escaping cell pipes", () => {
 		const node = cellTable([
 			element("a", [element("strong", [text("Guide")])], { href: "https://example.invalid/guide" }),
@@ -300,6 +316,9 @@ describe("md-blocks — tables", () => {
 	it("copies footnote references, images and inline HTML, and drops empty marks instead of leaving stray delimiters", () => {
 		const footnote = tableNodeToMarkdown(parseTable("| A |\n| --- |\n| note[^n1] <kbd>K</kbd> |\n\n[^n1]: The note."));
 		assert.equal(footnote, "| A |\n| --- |\n| note[^n1] K |", "a footnote reference keeps its label; HTML without a Markdown form keeps its text");
+		assert.equal(tableNodeToMarkdown(cellTable([
+			element("a", [text("1")], { href: "#user-content-fn-%", dataFootnoteRef: true }),
+		])), "| Value |\n| --- |\n| 1 |", "a malformed reference retains its label without aborting copy");
 		assert.equal(
 			tableNodeToMarkdown(cellTable([element("img", [], { src: "https://example.invalid/a b.png", alt: "a *chart*", title: "T" })])),
 			"| Value |\n| --- |\n| ![a \\*chart\\*](<https://example.invalid/a b.png> \"T\") |",
@@ -321,6 +340,16 @@ describe("md-blocks — tables", () => {
 		], { className: ["katex"] });
 		const node = cellTable([katex, text(" "), element("span", [katex], { className: ["katex-display"] })]);
 		assert.equal(tableNodeToMarkdown(node), "| Value |\n| --- |\n| $x\\|y$ $x\\|y$ |");
+	});
+
+	it("keeps visual text once for formulas without usable source", () => {
+		const visual = element("span", [text("2")], { className: ["katex-html"] });
+		const mathml = element("span", [text("2")], { className: ["katex-mathml"] });
+		const node = cellTable([
+			element("span", [mathml, visual], { className: ["katex"] }), text(" "),
+			element("span", [visual], { className: ["katex"], dataTex: "" }),
+		]);
+		assert.equal(tableNodeToMarkdown(node), "| Value |\n| --- |\n| 2 2 |");
 	});
 
 	it("preserves alignment from header properties and header or body styles", () => {
