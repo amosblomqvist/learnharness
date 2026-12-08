@@ -242,6 +242,7 @@ function mockKeys() {
 			writes.push({ path, body: JSON.parse(String(init.body)) });
 			return Response.json({ ok: true });
 		}
+		if (path === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
 		if (path.startsWith("/api/custom-provider")) return Response.json({ baseUrl: "http://fixture.invalid/v1", authMode: "keyless", keySource: "none", keyPresent: false, models: [{ id: "fixture-model" }], overrides: {}, manualModels: [] }, { headers: { etag: '"fixture"' } });
 		return Response.json({ keys: [], providers: [
 			{ id: "alpha", envVar: "ALPHA_API_KEY", label: "Alpha" }, { id: "beta", envVar: "BETA_API_KEY", label: "Beta" },
@@ -350,6 +351,7 @@ test("ordinary credential mutations keep drafts and signal only acknowledged sav
 	const unsubscribe = onSettingsSaved(section => { if (section === "keys") signals++; });
 	globalThis.fetch = async (input, init) => {
 		const path = String(input);
+		if (path === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
 		if (path === "/api/keys") {
 			reads++;
 			return Response.json({ keys: [{ id: "DEEPGRAM_API_KEY", info: null, present, masked: present ? "…test (40 chars)" : null, source: present ? "file" : "none", shadowedByEnv: false }], providers: [{ id: "alpha", envVar: "ALPHA_API_KEY", label: "Alpha" }] });

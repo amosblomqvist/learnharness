@@ -117,7 +117,9 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	useEffect(() => {
 		const bridge = window.lh?.chatgpt;
 		if (!bridge) return;
-		const off = bridge.onChange(() => notifySettingsSaved("keys"));
+		const off = bridge.onChange((notifyCatalogReaders) => {
+			if (notifyCatalogReaders !== false) notifySettingsSaved("keys");
+		});
 		notifySettingsSaved("keys"); // cover changes missed before this root-lifetime subscription
 		return off;
 	}, []);
