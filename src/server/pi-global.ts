@@ -78,7 +78,12 @@ export function findPiCli(): string | null {
 	for (const candidate of candidates) {
 		if (!candidate) continue;
 		try {
-			found = fs.realpathSync(candidate);
+			// Resolve a link only to find a JS entry (an npm install's
+			// bin/pi → cli.js), which piCommand runs on this runtime. Any
+			// other binary runs by the name it was found as: a multi-call
+			// wrapper behind a `pi` link dispatches on that name.
+			const real = fs.realpathSync(candidate);
+			found = /\.[cm]?js$/.test(real) ? real : path.resolve(candidate);
 			break;
 		} catch {
 			/* not here */
