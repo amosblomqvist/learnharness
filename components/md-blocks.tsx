@@ -404,6 +404,24 @@ export function cellSegmentsForCopy(cell: Element): CopySegment[] {
 	return segments;
 }
 
+/** A formula's TeX, with the pipes that would split the cell escaped.
+ *
+ *  A pipe inside a table cell has to be escaped ("\|") or the cell splits
+ *  in two. But only a pipe that is NOT escaped already: the TeX of a
+ *  formula that lives in a table cell already carries the source's own
+ *  "\|" — the Markdown that produced the cell had to escape it too, and the
+ *  math plugin hands the TeX over untouched. Escaping that a second time
+ *  writes "\\|", and then BOTH sides break: Markdown reads "\\" as ONE
+ *  backslash and the "|" behind it as a bare pipe (the cell splits), and
+ *  KaTeX reads "\\" as a line break (the formula fails to render).
+ *
+ *  A pipe with an EVEN number of backslashes before it is a bare pipe and
+ *  does split the cell, so it gets one more backslash — odd is what
+ *  Markdown reads as an escaped pipe. */
+function escapeFormulaPipes(tex: string): string {
+	return tex.replace(/(\\*)(\|)/g, (match, slashes: string) => (slashes.length % 2 === 1 ? match : `${slashes}\\|`));
+}
+
 /** The table's Markdown for the copy corner.
  *
  *  GFM, the same shape streamdown's own serializer writes — EXCEPT that a
@@ -421,7 +439,7 @@ export function tableMarkdownForCopy(table: Element): string {
 	const cell = (segments: CopySegment[]) => segments.map((segment) => segment.kind === "formula"
 		// A pipe inside a formula would split the cell — escape it, as the
 		// plain escaper does for the rest of the cell.
-		? inlineMathText(segment.tex.replace(/\|/g, "\\|"))
+		? inlineMathText(escapeFormulaPipes(segment.tex))
 		: escapeMarkdownTableCell(segment.text)).join("");
 	const line = (cells: CopySegment[][]) => `| ${cells.map(cell).join(" | ")} |`;
 	const lines = [line(headers), `| ${headers.map(() => "---").join(" | ")} |`];

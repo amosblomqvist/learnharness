@@ -241,6 +241,34 @@ describe("md-blocks — tables", () => {
 		assert.ok(tableMarkdownForCopy(table).includes("| 2 |"), "a source-less formula is copied as it renders");
 	});
 
+	it("keeps the rendered glyphs when a formula's source is blank (issue #1131)", () => {
+		// An empty data-tex is NO source: writing it out would leave a bare
+		// "$$" in the cell — a display-math delimiter, not a formula — and the
+		// old reader skipped a blank source the same way.
+		const { document } = parseHTML("<table><thead><tr><th>x</th></tr></thead><tbody><tr><td><span class=\"katex\" data-tex=\"\">2</span></td></tr></tbody></table>");
+		const table = document.querySelector("table")!;
+		const copied = tableMarkdownForCopy(table);
+		assert.ok(copied.includes("| 2 |"), `a blank source keeps the glyphs: ${copied}`);
+		assert.ok(!copied.includes("$$"), "a blank source writes no empty formula");
+	});
+
+	it("keeps a formula's escaped pipe in its own cell (issue #1131)", () => {
+		// The source's own "\|" is what kept the cell together in the first
+		// place, and the TeX carries it. Escaping it AGAIN would write "\\|",
+		// which Markdown reads as a bare pipe: the cell splits in two and the
+		// formula is gone.
+		const md = "| a | b |\n| --- | --- |\n| $x\\|y$ | plain |";
+		const { document } = parseHTML(render(md));
+		const table = document.querySelector('table[data-streamdown="table"]')!;
+		const copied = tableMarkdownForCopy(table);
+		assert.ok(copied.includes("| $x\\|y$ | plain |"), `the copied cell keeps its escaped pipe: ${copied}`);
+		// Round trip: pasting it back gives the same cell AND the same formula.
+		const { document: pasted } = parseHTML(render(copied));
+		assert.equal(pasted.querySelectorAll("tbody td").length, 2, "the cell did not split");
+		const sources = [...pasted.querySelectorAll("td .katex[data-tex]")].map((formula) => formula.getAttribute("data-tex"));
+		assert.deepEqual(sources, ["x\\|y"]);
+	});
+
 	it("copies a table without formulas exactly as the library's own serializer does", () => {
 		const { document } = parseHTML(render("| A | B |\n| --- | --- |\n| `x` | a|b |\n| 1 | 2 |"));
 		const table = document.querySelector('table[data-streamdown="table"]')!;

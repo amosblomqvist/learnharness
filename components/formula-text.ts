@@ -17,7 +17,12 @@ const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
 
 /** The formula's TeX source, or null when there is none to restore. */
 export function formulaTex(formula: Element): string | null {
-	return formula.getAttribute("data-tex") ?? formula.querySelector(LEGACY_TEX)?.textContent ?? null;
+	const source = formula.getAttribute("data-tex") ?? formula.querySelector(LEGACY_TEX)?.textContent ?? null;
+	// An EMPTY source is no source: a formula whose source is blank has
+	// nothing to restore, and writing it out would leave a bare "$$" behind
+	// (a display-math delimiter, not a formula). The old reader treated a
+	// blank source the same way — it skipped the formula entirely.
+	return source === "" ? null : source;
 }
 
 /** The formula as Markdown math: "$tex$" inline, "$$tex$$" for display.
