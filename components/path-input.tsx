@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { FilePathChip } from "./file-path-chip";
+import { textDirection } from "./text-direction";
 import { CitationChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
@@ -101,9 +102,19 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		function snapshot(): PathEditSnapshot {
 			return { value: current, selection: { ...saved } };
 		}
+		// One direction for the whole draft, by word vote, explicit either way:
+		// an English answer typed inside a Persian question's list stays LTR.
+		// Empty inherits its surroundings. Both the repaint and the native
+		// typing path call it; setting dir leaves the text and caret alone.
+		function syncDirection() {
+			const dir = textDirection(current);
+			if (dir) root.dir = dir;
+			else root.removeAttribute("dir");
+		}
 		function paint(selection: TextSelection, restore: boolean) {
 			currentChips = renderPathInput(root, current);
 			setChips(currentChips);
+			syncDirection();
 			saved = clampPathSelection(current, selection);
 			if (restore) restorePathSelection(root, saved);
 		}
@@ -125,6 +136,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				saved = next.selection;
 				const empty = current.length === 0 ? "true" : "false";
 				if (root.dataset.empty !== empty) root.dataset.empty = empty;
+				syncDirection();
 			} else {
 				paint(next.selection, document.activeElement === root);
 			}
