@@ -323,8 +323,10 @@ const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
 	plugin: BotIcon,
 };
 
-/** Abort states per blob id: pending (fired) / failed (backend absent). */
+/** Abort states per running blob instance: pending (in-flight) / failed (retryable). */
 type AbortState = "pending" | "failed";
+
+const abortKey = (b: ActivityBlob) => `${b.process}:${b.id}:${b.startedAt}`;
 
 export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 	const ctx = useContext(ActivityContext);
@@ -338,14 +340,28 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 	const abortRef = useRef({ blobs, refresh, setAbortStates });
 	abortRef.current = { blobs, refresh, setAbortStates };
 
+	useEffect(() => {
+		const live = new Set(blobs.map(abortKey));
+		setAbortStates((prev) => {
+			const entries = Object.entries(prev);
+			if (entries.every(([k]) => live.has(k))) return prev;
+			const next: Record<string, AbortState> = {};
+			for (const [k, state] of entries) {
+				if (live.has(k)) next[k] = state;
+			}
+			return next;
+		});
+	}, [blobs]);
+
 	const totalCost = useMemo(() => {
 		const priced = blobs.map((b) => b.cost).filter((c): c is number => c !== null);
 		return priced.length === 0 ? null : priced.reduce((a, c) => a + c, 0);
 	}, [blobs]);
 
 	const abort = useCallback(async (blob: ActivityBlob) => {
+		const key = abortKey(blob);
 		const { setAbortStates: set } = abortRef.current;
-		set((s) => ({ ...s, [blob.id]: "pending" }));
+		set((s) => ({ ...s, [key]: "pending" }));
 		try {
 			const res = await fetch("/api/activity/abort", {
 				method: "POST",
@@ -363,7 +379,8 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 				if (res.status === 404 || res.status === 409) {
 					abortRef.current.refresh();
 					set((s) => {
-						const { [blob.id]: _drop, ...rest } = s;
+						if (!(key in s)) return s;
+						const { [key]: _drop, ...rest } = s;
 						return rest;
 					});
 					return;
@@ -372,7 +389,8 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 			}
 			abortRef.current.refresh();
 		} catch {
-			set((s) => ({ ...s, [blob.id]: "failed" }));
+			if (!abortRef.current.blobs.some((b) => abortKey(b) === key)) return;
+			set((s) => ({ ...s, [key]: "failed" }));
 		}
 	}, []);
 
@@ -401,7 +419,7 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 							now={now}
 							detailOpen={openBlob === blob.id}
 							onToggleDetail={() => setOpenBlob((id) => (id === blob.id ? null : blob.id))}
-							abortState={abortStates[blob.id]}
+							abortState={abortStates[abortKey(blob)]}
 							onAbort={() => void abort(blob)}
 						/>
 					))}
@@ -474,13 +492,14 @@ function ActivityBlobRow({
 					</span>
 				</button>
 				{/* The explicit END always on the blob's face (SCOPE) — the popover
-				    is for DETAIL, not the control. A failed abort locks the button and
-				    says why; a succeeded one just makes the blob vanish on refresh. */}
+				    is for DETAIL, not the control. Pending aborts lock the button to
+				    prevent duplicate clicks; a failed abort reports why and stays
+				    enabled for retry; a succeeded one vanishes on refresh. */}
 				<button
 					type="button"
 					data-testid="activity-abort"
 					onClick={onAbort}
-					disabled={abortState !== undefined}
+					disabled={abortState === "pending"}
 					title={abortState === "failed" ? "Abort failed — try again" : "End this background process"}
 					aria-label={`End ${label} in ${blob.title}`}
 					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
