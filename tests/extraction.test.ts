@@ -44,7 +44,12 @@ import type {
 import type { GraphStore } from "../src/core/ports.ts";
 import {
 	abortExtraction,
+	clearExtractionError,
 	createExtractionPipeline,
+	extractionError,
+	ExtractionStageUnavailableError,
+	formatExtractionError,
+	isChatExtractionRunning,
 	NotesImportError,
 	extractionStatuses,
 	transcriptView,
@@ -870,7 +875,7 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			createdAt: "2026-08-01T00:00:00.000Z",
 			provenance: [],
 		});
-		const usageSeen: (number | undefined)[] = [];
+		const usageSeen: ({ inputTokens?: number; cacheWriteTokens?: number } | undefined)[] = [];
 		const verdict: AuditVerdicts = {
 			links: [{ id: FINDINGS.propositions[0]!.id, linkTo: existingId }],
 		};
@@ -887,19 +892,20 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			chatStore,
 			graphStore: ledgers,
 			// During the auditor's generate, the registry must already carry
-			// the extractor's fully accumulated live usage (2 steps × 10/5).
+			// the extractor's fully accumulated live usage.
 			extractor: recordUsage("extractor", submitModel("submit_findings", FINDINGS)),
 			auditor: recordUsage("auditor", submitModel("submit_review", verdict, () =>
-				usageSeen.push(extractionStatuses().find((r) => r.chatId === chatId)?.usage.extractor?.steps.at(-1)?.inputTokens),
+				usageSeen.push(extractionStatuses().find((r) => r.chatId === chatId)?.usage.extractor?.steps.at(-1)),
 			)),
 		});
 		await pipeline.runExtraction(chatId);
 
-		// Live: mid-audit the extractor's usage was fully accumulated (faux
-		// estimates tokens from the prompt/response text — deterministic,
-		// positive, with native first-conversation cache writes in 1.4).
+		// Pi's faux provider can attribute all prompt tokens to cache writes.
+		// Exercise real accounting without requiring a specific faux split.
 		assert.equal(usageSeen.length, 1);
-		assert.ok(typeof usageSeen[0] === "number" && usageSeen[0]! > 0, "the extractor's step billed input tokens");
+		assert.ok(usageSeen[0], "extractor usage is already available mid-audit");
+		assert.equal(usageSeen[0].inputTokens, nativeUsage.extractor[0]!.input);
+		assert.equal(usageSeen[0].cacheWriteTokens, nativeUsage.extractor[0]!.cacheWrite);
 
 		// Persisted: the run appended ONE usage entry to the chat's
 		// extractions log — per-stage model + steps, with merge stats.
@@ -911,7 +917,9 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		assert.equal(run.stages.extractor.model, "faux:faux-1");
 		assert.equal(run.stages.extractor.steps.length, 1); // the submit call — the run STOPS after a clean submit
 		const step = run.stages.extractor.steps[0]!;
-		assert.ok(step.inputTokens! > 0 && step.outputTokens! > 0, "estimated usage captured");
+		assert.equal(step.inputTokens, nativeUsage.extractor[0]!.input);
+		assert.equal(step.outputTokens, nativeUsage.extractor[0]!.output);
+		assert.ok(step.outputTokens! > 0, "estimated output captured");
 		assert.equal(step.cacheReadTokens, 0);
 		assert.equal(nativeUsage.extractor.length, 1);
 		assert.ok(nativeUsage.extractor[0]!.cacheWrite > 0, "fresh native conversation writes its cached prefix");
@@ -1085,8 +1093,8 @@ describe("message anchors (session propositions carry their passage's id)", () =
 		const ledgers = memoryLedgers();
 		// The degraded shape: propositions without anchors, chains present —
 		// only the REQUIRED field is missing, and the schema refuses it on
-		// every turn until the budget is gone (the required-field doctrine,
-		// 2026-09-28, now covering the anchor too).
+		// every scripted attempt. The finite fixture then ends with a provider
+		// error; no invalid submission is ever accepted.
 		const bare = () =>
 			fauxEngine(
 				Array.from({ length: 4 }, () =>
@@ -1146,7 +1154,7 @@ describe("message anchors (session propositions carry their passage's id)", () =
 			getChunkTokens: () => 4096,
 			extractor,
 			// One review per batch job (the retry lives in the extractor's
-			// own turn budget, not the auditor's).
+			// own run, not the auditor's).
 			auditor: fauxEngine([passThroughAuditStep(), passThroughAuditStep()]),
 		});
 		assert.deepEqual(await pipeline.runExtraction(chatId), { nodes: 2, chains: 0 });
@@ -1663,8 +1671,8 @@ describe("the notes front door (importNotes — format-agnostic)", () => {
 		// The degraded-retry shape from the OpenRouter log: propositions
 		// only, edges omitted. Required schema → validation fails on every
 		// turn → the run rejects instead of merging a pile of structureless
-		// nodes. Four queued attempts exhaust the extractor's turn budget.
-		// Four queued attempts — one per turn of the extractor's budget.
+		// nodes. After four rejected attempts the finite fixture produces a
+		// provider error; the production extractor has no default turn cap.
 		const noEdges = () =>
 			fauxEngine(
 				Array.from({ length: 4 }, () => (context) => {
@@ -2181,6 +2189,30 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		assert.doesNotMatch(digest, /DERIVATIONS ALREADY RECORDED/, "no same-source chains → no chain block");
 	});
 
+	it("the production extractor and auditor both pass their former default turn caps", async () => {
+		const ledgers = memoryLedgers(); let extractionCalls = 0, auditCalls = 0;
+		const findings = { propositions: [{ id: "p1", name: "Evaporation", statement: "Liquid changes into vapor.", aliases: [] }], chains: [] };
+		const extractor = fauxEngine([
+			...Array.from({ length: 6 }, (_, index) => () => {
+				extractionCalls++;
+				return fauxAssistantMessage([fauxToolCall("submit_findings", { propositions: [{ id: "p1", name: "Incomplete" }], chains: [] }, { id: `reject_${index}` })], { stopReason: "toolUse" });
+			}),
+			() => { extractionCalls++; return fauxAssistantMessage([fauxToolCall("submit_findings", findings, { id: "accepted" })], { stopReason: "toolUse" }); },
+		]);
+		const auditor = fauxEngine([
+			...Array.from({ length: 17 }, (_, index) => () => {
+				auditCalls++;
+				return fauxAssistantMessage([fauxToolCall("find_candidates", { propositions: [{ id: "p1" }] }, { id: `lookup_${index}` })], { stopReason: "toolUse" });
+			}),
+			() => { auditCalls++; return fauxAssistantMessage([fauxToolCall("submit_review", { links: [] }, { id: "review" })], { stopReason: "toolUse" }); },
+		]);
+		const pipeline = createExtractionPipeline({ chatStore, graphStore: ledgers, extractor, auditor });
+		const stats = await pipeline.importNotes({ filePath: "synthetic-uncapped.txt", text: "Liquid changes into vapor." });
+		assert.equal(extractionCalls, 7); assert.equal(auditCalls, 18);
+		assert.equal(stats.nodes, 1);
+		assert.equal(getGraph(ledgers).nodes[0]!.statement, "Liquid changes into vapor.");
+	});
+
 	it("the real auditor receives the proposed ids, batched candidate tool and practical-equivalence prompt", async () => {
 		const ledgers = memoryLedgers();
 		ledgers.appendNode({
@@ -2518,6 +2550,25 @@ describe("notes import completion and retry reliability", () => {
 		await assert.rejects(createExtractionPipeline({ chatStore, graphStore: ledgers, extractor: submitModel("submit_findings", NOTES_FINDINGS), auditor: submitModel("submit_review", NOTES_VERDICT), providerKeyMissing: () => providerKeyMissing("openai", ["cheap"]) }).importNotes(input), ProviderKeyMissingError);
 	});
 
+	it("readiness refusals do not persist a phantom source record", async () => {
+		const unconfigured = memoryLedgers();
+		await assert.rejects(createExtractionPipeline({ chatStore, graphStore: unconfigured }).importNotes(input), ModelsNotConfiguredError);
+		assert.deepEqual(unconfigured.readSources(), []);
+
+		const keyless = memoryLedgers();
+		await assert.rejects(
+			createExtractionPipeline({
+				chatStore,
+				graphStore: keyless,
+				extractor: submitModel("submit_findings", NOTES_FINDINGS),
+				auditor: submitModel("submit_review", NOTES_VERDICT),
+				providerKeyMissing: () => providerKeyMissing("openai", ["cheap"]),
+			}).importNotes(input),
+			ProviderKeyMissingError,
+		);
+		assert.deepEqual(keyless.readSources(), []);
+	});
+
 	it("isolates an ordinary failed chunk, reports partial, and keeps earlier/later merges and usage", async () => {
 		const ledgers = memoryLedgers();
 		let calls = 0;
@@ -2675,5 +2726,249 @@ describe("notes import completion and retry reliability", () => {
 		assert.equal(ledgers.readSources().length, 1);
 		assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
 		assert.equal(ledgers.readNodes().length, 2);
+	});
+});
+
+// ─── #934: readiness order, error lifecycle, startExtraction ──
+
+describe("prepareStages, stageProvider readiness order, and sanitized errors (#934)", () => {
+	it("claims and advertises the run during catalog preparation; concurrent deletion prevents work", async () => {
+		const { chatId } = fixtureChat();
+		const ledgers = memoryLedgers();
+		const order: string[] = [];
+		let releasePrepare!: () => void;
+		const prepareGate = new Promise<void>((r) => { releasePrepare = r; });
+
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			graphStore: ledgers,
+			prepareStages: async () => {
+				order.push("prepare");
+				await prepareGate;
+			},
+			stageProvider: (role) => {
+				order.push(`provider:${role}`);
+				return "openai";
+			},
+			engineFor: () => {
+				order.push("engineFor");
+				return submitModel("submit_findings", { propositions: [], chains: [] });
+			},
+		});
+
+		const pending = pipeline.startExtraction(chatId);
+		assert.equal(isChatExtractionRunning(chatId), true, "in-flight during prepareStages");
+		assert.equal(extractionStatuses().find((run) => run.chatId === chatId)?.phase, "queued");
+		assert.deepEqual(await pipeline.startExtraction(chatId), { status: "already_running" }, "single-flight blocks during prepareStages");
+		// Delete chat while prepareStages is awaiting
+		chatStore.deleteChat(chatId);
+		releasePrepare();
+		const res = await pending;
+		assert.deepEqual(res, { status: "not_found" });
+		assert.deepEqual(order, ["prepare"], "readiness gates never ran for a deleted chat");
+		assert.equal(isChatExtractionRunning(chatId), false, "inFlight released after not_found");
+		assert.equal(extractionError(chatId), null, "not_found must not write lastError");
+	});
+
+	it("abort during catalog preparation prevents any stage admission or usage, then releases the claim", async () => {
+		const { chatId } = fixtureChat();
+		const ledgers = memoryLedgers();
+		let release!: () => void;
+		const preparation = new Promise<void>((resolve) => { release = resolve; });
+		const pipeline = createExtractionPipeline({
+			chatStore, graphStore: ledgers, prepareStages: () => preparation,
+			engineFor: () => { throw new Error("cancelled run must not resolve engines"); },
+		});
+		const pending = pipeline.startExtraction(chatId);
+		try {
+			assert.equal(abortExtraction(chatId), true);
+		} finally {
+			release();
+		}
+		assert.deepEqual(await pending, { status: "cancelled" });
+		assert.equal(isChatExtractionRunning(chatId), false);
+		assert.equal(extractionStatuses().some((run) => run.chatId === chatId), false);
+		assert.equal(extractionError(chatId), null);
+		assert.equal(ledgers.readCoverage().length, 0);
+		assert.equal(chatStore.getChat(chatId)?.extractions?.length ?? 0, 0);
+	});
+
+	it("checks config -> providerKeyMissing -> engineFor strictly, and sanitizes ExtractionStageUnavailableError secrets", async () => {
+		const { chatId } = fixtureChat();
+		const ledgers = memoryLedgers();
+
+		// 1. Missing key surfaces ProviderKeyMissingError BEFORE engineFor is even called
+		let engineForCalled = false;
+		const keyless = createExtractionPipeline({
+			chatStore,
+			graphStore: ledgers,
+			stageProvider: () => "openai",
+			providerKeyMissing: (provider, tier) => providerKeyMissing(provider, [tier]),
+			engineFor: () => {
+				engineForCalled = true;
+				throw new Error("should not be reached");
+			},
+		});
+		await assert.rejects(keyless.startExtraction(chatId), (err: unknown) => {
+			assert.ok(err instanceof ProviderKeyMissingError);
+			assert.equal(err.envelope.provider, "openai");
+			return true;
+		});
+		assert.equal(engineForCalled, false, "providerKeyMissing runs BEFORE engine/catalog resolution");
+		assert.equal(extractionError(chatId), null, "key refusal stays quiet (no lastError)");
+
+		// 2. Engine resolution throwing raw secret -> sanitized ExtractionStageUnavailableError + lastError
+		const broken = createExtractionPipeline({
+			chatStore,
+			graphStore: ledgers,
+			stageProvider: () => "openai",
+			providerKeyMissing: () => null,
+			engineFor: () => {
+				throw new Error("Catalog lookup failed with sk-live-SUPERSECRET999 and Bearer tok_secret_xyz");
+			},
+		});
+		await assert.rejects(broken.startExtraction(chatId), (err: unknown) => {
+			assert.ok(err instanceof ExtractionStageUnavailableError);
+			assert.ok(!err.message.includes("sk-live-SUPERSECRET999"), "no API key leak");
+			assert.ok(!err.message.includes("Bearer tok_secret_xyz"), "no bearer leak");
+			return true;
+		});
+		const savedErr = extractionError(chatId);
+		assert.ok(savedErr && !savedErr.includes("sk-live") && !savedErr.includes("Bearer"), "lastError is sanitized");
+		clearExtractionError(chatId);
+
+		// 3. Direct override still takes precedence over stageProvider
+		const withOverride = createExtractionPipeline({
+			chatStore,
+			graphStore: ledgers,
+			extractor: submitModel("submit_findings", { propositions: [], chains: [] }),
+			auditor: submitModel("submit_review", { links: [] }),
+			stageProvider: () => undefined,
+		});
+		const started = await withOverride.startExtraction(chatId);
+		assert.equal(started.status, "started");
+		if (started.status === "started") await started.done;
+	});
+});
+
+describe("formatExtractionError, lastError lifecycle, and 200-entry LRU (#934)", () => {
+	it("classifies errors without returning raw error messages, secrets, or stack traces", () => {
+		const secretErr = new Error("Upstream exploded: Authorization: Bearer eyJhbGciOi.secret key=sk-proj-abc123456789\n  at foo (bar.ts:1:1)");
+		const formatted = formatExtractionError(secretErr);
+		assert.ok(!formatted.includes("Bearer"));
+		assert.ok(!formatted.includes("sk-proj"));
+		assert.ok(!formatted.includes("bar.ts"));
+		assert.equal(formatted, "Extraction failed. Check the server logs for details.");
+
+		const curated = "ChatGPT plan usage limit reached. Manage usage at https://chatgpt.com/settings/usage. No API-key fallback was used.";
+		assert.equal(formatExtractionError(new Error(curated)), "Extraction was rate-limited by the provider. Try again later.");
+
+		const poisonedCurated = "Leaked sk-proj-abc123456789 No API-key fallback was used.";
+		assert.equal(formatExtractionError(new Error(poisonedCurated)), "Extraction failed. Check the server logs for details.");
+
+		const tooLongCurated = `${"x".repeat(230)} No API-key fallback was used.`;
+		assert.equal(formatExtractionError(new Error(tooLongCurated)), "Extraction failed. Check the server logs for details.");
+
+		assert.equal(
+			formatExtractionError(new ModelsNotConfiguredError(["cheap"])),
+			"No model configured — set up your models first",
+		);
+		assert.equal(
+			formatExtractionError(new ProviderKeyMissingError("openai", ["cheap"])),
+			providerKeyMissing("openai", ["cheap"]).error,
+		);
+	});
+
+	it("records full failure, partial multi-batch failure, clears on success/nothing_uncovered, leaves null on AbortError, and enforces 200 LRU cap", async () => {
+		// Partial multi-batch failure
+		const { chatId } = chunkyChat();
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		const partialPipe = createExtractionPipeline({
+			chatStore,
+			graphStore: ledgers,
+			getChunkTokens: () => 4096,
+			engineFor: (role) => {
+				if (role === "auditor") return submitModel("submit_review", { links: [] });
+				return fauxEngine([
+					() => {
+						calls++;
+						if (calls === 1) {
+							return fauxAssistantMessage(
+								[fauxToolCall("submit_findings", { propositions: [{ id: "p1", name: "B1", statement: "B1.", aliases: [], messageId: "a1" }], chains: [] })],
+								{ stopReason: "toolUse" },
+							);
+						}
+						throw new Error("429 rate limit exceeded Bearer secret_tok");
+					},
+				]);
+			},
+		});
+		const stats = await partialPipe.runExtraction(chatId);
+		assert.equal(stats.nodes, 1);
+		const partialErr = extractionError(chatId);
+		assert.ok(partialErr, "partial batch failure sets lastError");
+		assert.match(partialErr, /^Partial extraction: 1 of 2 batches failed\./);
+		assert.ok(!partialErr.includes("secret_tok"), "no secret in partial error");
+
+		// Clean recovery run for remaining batch clears lastError
+		const recoverPipe = createExtractionPipeline({
+			chatStore,
+			graphStore: ledgers,
+			getChunkTokens: () => 4096,
+			extractor: submitModel("submit_findings", { propositions: [{ id: "p2", name: "B2", statement: "B2.", aliases: [], messageId: "a4" }], chains: [] }),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+		await recoverPipe.runExtraction(chatId);
+		assert.equal(extractionError(chatId), null, "successful run clears lastError");
+
+		// Multi-batch startExtraction registers chatId#1 immediately and AbortError leaves lastError null
+		const { chatId: abortChatId } = chunkyChat();
+		const abortLedgers = memoryLedgers();
+		let releaseGate!: () => void;
+		const gate = new Promise<void>((r) => { releaseGate = r; });
+		const abortPipe = createExtractionPipeline({
+			chatStore,
+			graphStore: abortLedgers,
+			getChunkTokens: () => 4096,
+			extractor: gatedSubmitModel("submit_findings", { propositions: [], chains: [] }, gate),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+		const started = await abortPipe.startExtraction(abortChatId);
+		assert.equal(started.status, "started");
+		assert.equal(isChatExtractionRunning(abortChatId), true);
+		const g = globalThis as { __lhExtractionRuns?: { running: Map<string, { chatId: string }> } };
+		assert.ok(g.__lhExtractionRuns?.running.has(`${abortChatId}#1`), "multi-batch registers chatId#1 job key");
+		assert.equal(abortExtraction(abortChatId), true, "abort reaches registered controller");
+		releaseGate();
+		if (started.status === "started") await started.done;
+		assert.equal(isChatExtractionRunning(abortChatId), false);
+		assert.equal(extractionError(abortChatId), null, "AbortError never sets lastError");
+
+		// 200-entry LRU eviction check via failing runs on synthetic chats
+		const lruLedgers = memoryLedgers();
+		const failPipe = createExtractionPipeline({
+			chatStore,
+			graphStore: lruLedgers,
+			stageProvider: () => "openai",
+			providerKeyMissing: () => null,
+			engineFor: () => { throw new Error("catalog error"); },
+		});
+		const firstChat = fixtureChat().chatId;
+		await assert.rejects(failPipe.startExtraction(firstChat), ExtractionStageUnavailableError);
+		assert.ok(extractionError(firstChat) !== null);
+		// Fill 200 more entries in the error map to push firstChat past cap=200
+		const errMap = (globalThis as { __lhExtractionErrors?: Map<string, string> }).__lhExtractionErrors!;
+		for (let i = 0; i < 200; i++) {
+			errMap.set(`lru_dummy_${i}`, "err");
+		}
+		// Trigger one real setExtractionError to enforce cap eviction
+		const lastChat = fixtureChat().chatId;
+		await assert.rejects(failPipe.startExtraction(lastChat), ExtractionStageUnavailableError);
+		assert.equal(extractionError(firstChat), null, "oldest entry evicted past 200 LRU cap");
+		assert.ok(extractionError(lastChat) !== null, "newest entry retained");
+		assert.ok(errMap.size <= 200, `error map capped at 200 (got ${errMap.size})`);
+		for (let i = 0; i < 200; i++) clearExtractionError(`lru_dummy_${i}`);
+		clearExtractionError(lastChat);
 	});
 });
