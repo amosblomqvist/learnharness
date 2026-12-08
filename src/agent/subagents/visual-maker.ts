@@ -204,14 +204,11 @@ const UNLOOKED_FINISH_MESSAGE =
 
 export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerOptions = {}): Promise<VisualResult> {
 	const headless = opts.headless ?? getHeadless();
+	// No Chrome gate: renderSvg rasterizes natively via resvg (no browser
+	// fallback), so visual jobs run browser-free.
 	const brief = input.brief.trim() || "(no brief)";
 	const pdf = input.pdf;
 	const maxIterations = opts.maxIterations;
-
-	const reason = headless.unavailableReason();
-	if (reason) {
-		return { svg: "", notes: `FAILED: ${reason}` };
-	}
 
 	const tools = createVisualTools({ pdf: Boolean(pdf) });
 	const toolDeclarations = Object.values(tools);
