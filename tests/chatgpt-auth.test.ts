@@ -164,6 +164,37 @@ test("durable file save failure never activates a pending login", async () => {
 	} finally { f.service.close(); }
 });
 
+test("a 403 from the sign-in code exchange is reported as a refused network, not an expired session (#1200)", async () => {
+	const refused = "OpenAI refused the sign-in from this network. If your browser uses a proxy or VPN, LearnHarness needs the same proxy.";
+	const expired = "The ChatGPT session expired. Reconnect in Providers.";
+	for (const [reply, message] of [
+		[() => Response.json({ error: { code: "unsupported_country_region_territory", message: "Country, region, or territory not supported" } }, { status: 403 }), refused],
+		[() => new Response("<html>Access denied</html>", { status: 403 }), refused],
+		[() => Response.json({ error: "invalid_client" }, { status: 401 }), expired],
+		[() => Response.json({ error: "invalid_grant" }, { status: 400 }), expired],
+	] as const) {
+		const f = fixture({ token: async () => reply() });
+		try {
+			await f.service.login(); await f.callback(); await f.changed.promise;
+			const status = await f.service.status();
+			assert.equal(status.error, message);
+			assert.equal(status.accounts.length, 0);
+		} finally { f.service.close(); }
+	}
+	for (const responseStatus of [401, 403]) {
+		let refuse = false;
+		const f = await loggedIn({ token: async (form, url) => {
+			if (form.get("grant_type") === "refresh_token") return refuse ? new Response("denied", { status: responseStatus }) : Response.json({ access_token: "scratch-new-access", refresh_token: "scratch-rotated", token_type: "Bearer", expires_in: 1 });
+			return Response.json({ access_token: "scratch-old-access", refresh_token: "scratch-old-refresh", id_token: await signed(form.get("client_id")!, url.searchParams.get("nonce")!), token_type: "Bearer", expires_in: 1, scope: SCOPES.join(" ") });
+		} });
+		try {
+			const catalog = await f.service.models();
+			refuse = true;
+			await assert.rejects(f.rawLease(false, { expectedAccountId: catalog.accountId, expectedAuthorityRevision: catalog.authorityRevision, selectedModelId: "gpt-5" }), { code: "expired" });
+		} finally { f.service.close(); }
+	}
+});
+
 test("rotated-token persistence failure invalidates existing leases and never reloads the stale saved token", async () => {
 	let failWrite = false, reads = 0, refreshes = 0;
 	const pushes: any[] = [];
