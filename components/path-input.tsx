@@ -72,6 +72,10 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		const document = root.ownerDocument;
 		let current = normalizePathInputValue(initial.current.value, initial.current.singleLine);
 		let saved: TextSelection = { anchor: current.length, focus: current.length };
+		// A controlled append (dictation) while unfocused should not take
+		// focus, but the next keyboard/programmatic focus belongs at its end.
+		// A pointer click can still choose any caret position normally.
+		let appendCaretOnFocus = false;
 		let beforeEdit: PathEditSnapshot | null = null;
 		let compositionStart: PathEditSnapshot | null = null;
 		let pendingExternal: string | null = null;
@@ -87,6 +91,13 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			const selection = readPathSelection(root);
 			if (selection) saved = selection;
 		}
+		function focusAfterAppend() {
+			if (!appendCaretOnFocus) return;
+			appendCaretOnFocus = false;
+			saved = { anchor: current.length, focus: current.length };
+			restorePathSelection(root, saved);
+		}
+		function pointerFocus() { appendCaretOnFocus = false; }
 		function snapshot(): PathEditSnapshot {
 			return { value: current, selection: { ...saved } };
 		}
@@ -102,6 +113,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			const rawValue = next.value;
 			next = normalizePathEdit(next, callbacks.current.singleLine);
 			const changed = next.value !== current;
+			appendCaretOnFocus = false;
 			if (changed && record) history.push(before);
 			current = next.value;
 			const nativeChips = native && current === rawValue ? readNativePathInputChips(root, current, currentChips) : null;
@@ -305,17 +317,25 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				if (next === current) return;
 				remember();
 				const previous = snapshot();
-				// Dictation appends are undoable; a controlled reset starts fresh history.
-				if (next && next.startsWith(current)) history.push(previous);
+				// joinDictation trims trailing whitespace and inserts a space before the tail.
+				// Only updates with that shape get the deferred caret; an arbitrary
+				// prefix update keeps its existing selection and undo behavior.
+				const trimmed = current.trimEnd();
+				const dictationAppend = !!next && (!current || (next.startsWith(`${trimmed} `) && next.length > trimmed.length + 1));
+				if (dictationAppend || (next && next.startsWith(current))) history.push(previous);
 				else history.reset();
+				const focused = document.activeElement === root;
+				appendCaretOnFocus = dictationAppend && !focused;
 				const selection = saved.anchor === current.length && saved.focus === current.length
 					? { anchor: next.length, focus: next.length } : clampPathSelection(next, saved);
 				current = next;
-				paint(selection, document.activeElement === root);
+				paint(selection, focused);
 			},
 		};
 		paint(saved, false);
 		if (initial.current.autoFocus) { root.focus(); restorePathSelection(root, saved); }
+		root.addEventListener("focus", focusAfterAppend);
+		root.addEventListener("pointerdown", pointerFocus);
 		root.addEventListener(INSERT_FILE_PATHS_EVENT, insertEvent);
 		root.addEventListener(INSERT_CITATION_EVENT, insertCitationEvent);
 		root.addEventListener(UPDATE_CITATION_EVENT, updateCitationEvent);
@@ -332,6 +352,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			mounted = false;
 			composing.current = false;
 			controllerRef.current = null;
+			root.removeEventListener("focus", focusAfterAppend);
+			root.removeEventListener("pointerdown", pointerFocus);
 			root.removeEventListener(INSERT_FILE_PATHS_EVENT, insertEvent);
 			root.removeEventListener(INSERT_CITATION_EVENT, insertCitationEvent);
 			root.removeEventListener(UPDATE_CITATION_EVENT, updateCitationEvent);
