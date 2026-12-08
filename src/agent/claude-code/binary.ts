@@ -16,9 +16,15 @@ type SearchSpec = {
 	knownDirs: string[];
 };
 
+function windowsInstallRoot(root: string | undefined, fallback: string): string {
+	// Unlike explicit PATH entries, install roots must not depend on the server cwd or drive.
+	return root && path.win32.isAbsolute(root) && path.win32.parse(root).root.length > 1 ? root : fallback;
+}
+
 function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): SearchSpec {
 	const paths = path.win32;
-	const localAppData = env.LOCALAPPDATA ?? paths.join(homeDir, "AppData", "Local");
+	const localAppData = windowsInstallRoot(env.LOCALAPPDATA, paths.join(homeDir, "AppData", "Local"));
+	const scoop = windowsInstallRoot(env.SCOOP, paths.join(homeDir, "scoop"));
 	const appData = env.APPDATA ?? paths.join(homeDir, "AppData", "Roaming");
 	const npmPrefix = env.npm_config_prefix ?? paths.join(appData, "npm");
 
@@ -31,7 +37,7 @@ function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): Search
 			paths.join(homeDir, ".local", "bin"),
 			paths.join(homeDir, ".claude", "local"),
 			paths.join(localAppData, "Microsoft", "WinGet", "Links"),
-			env.SCOOP ? paths.join(env.SCOOP, "shims") : paths.join(homeDir, "scoop", "shims"),
+			paths.join(scoop, "shims"),
 			npmPrefix,
 			// `npm install -g @anthropic-ai/claude-code` puts only claude.cmd /
 			// claude.ps1 shims in the prefix; the native claude.exe they launch
@@ -117,10 +123,6 @@ function getClaudeLookup(): BinaryLookup {
 
 export function getClaudeBinaryCandidates(): IterableIterator<string> {
 	return iterateClaudeBinaries(getClaudeLookup());
-}
-
-export function getClaudeBinaries(): string[] {
-	return [...getClaudeBinaryCandidates()];
 }
 
 export function getClaudeBinary(): string | null {

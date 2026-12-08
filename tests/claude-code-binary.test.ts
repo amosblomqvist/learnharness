@@ -130,6 +130,22 @@ test("Windows discovers default WinGet Links and Scoop shims off PATH", () => {
 	assert.equal(resolveWith([scoop], {}, "win32", homeDir), scoop);
 });
 
+test("Windows install roots fall back to home when unset, empty or not fully qualified", () => {
+	const homeDir = "C:\\Users\\u";
+	const expected = [
+		`${homeDir}\\AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe`,
+		`${homeDir}\\scoop\\shims\\claude.exe`,
+	];
+	for (const root of [undefined, "", "relative", "D:relative", "\\root-relative"]) {
+		const checked: string[] = [];
+		assert.deepEqual(resolveClaudeBinaries({
+			env: { LOCALAPPDATA: root, SCOOP: root }, platform: "win32", homeDir, cwd: "D:\\server",
+			isExecutable: (candidate) => { checked.push(candidate); return expected.includes(candidate); },
+		}), expected);
+		assert.deepEqual(checked.filter((candidate) => candidate.includes("WinGet") || candidate.endsWith("\\shims\\claude.exe")), expected);
+	}
+});
+
 test("single-binary lookup stops checking directories at the first hit", () => {
 	const checked: string[] = [];
 	const binary = "/local/bin/claude";
