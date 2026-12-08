@@ -84,7 +84,7 @@ function runtime(): Runtime {
 			};
 		},
 		subscribeEvents: subscribe,
-		onChange: () => emit("plugins-changed", {}),
+		onChange: communityEnabled => emit("plugins-changed", { communityEnabled }),
 		onNotification: (notification) => emit("plugin-message", notification),
 		onCommunityEnabled: () => void revocations?.refreshRevocations(),
 	});

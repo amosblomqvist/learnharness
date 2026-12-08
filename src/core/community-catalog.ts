@@ -2,6 +2,8 @@ export const COMMUNITY_FEED_URL = "https://learnharness.ai/community-plugins.jso
 export const COMMUNITY_SECURITY_URL = "https://github.com/amosblomqvist/learnharness/security/advisories/new";
 export const COMMUNITY_CREDIT_URL = "https://github.com/tn-lorenz/awesome-learnharness";
 export const COMMUNITY_FEED_LIMIT = 256 * 1024;
+export const COMMUNITY_README_LIMIT = 256 * 1024;
+export const COMMUNITY_README_MARKDOWN_LIMIT = 128 * 1024;
 export const COMMUNITY_ZIP_LIMIT = 16 * 1024 * 1024;
 export const REPOSITORY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
 export const SHA256_PATTERN = /^[a-f0-9]{64}$/;
@@ -30,7 +32,8 @@ export interface CommunityRevocation {
 	reason: string;
 }
 export interface CommunityFeed { schemaVersion: 1; plugins: CommunityListing[]; revoked: CommunityRevocation[] }
-export type CommunityOffer = { listing: CommunityListing; release: CommunityRelease | null; action: "Install" | "Update" | null };
+export type CommunityOffer = { listing: CommunityListing; release: CommunityRelease | null; action: "Install" | "Update" | null; uninstallable: boolean };
+export type CommunityReadme = { repository: string; commit: string; path: string; markdown: string } | { repository: string; commit: string; path: null; markdown: null };
 
 const versionPattern = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;
 const text = (value: unknown, limit: number): value is string => typeof value === "string" && !!value.trim() && value.length <= limit;
@@ -73,6 +76,16 @@ export function parseCommunityRevocations(data: unknown): CommunityRevocation[] 
 /** The reason a catalog install of `id` from `repository` at `version` is revoked, if it is. */
 export function communityRevocation(revoked: readonly CommunityRevocation[], id: string, repository: string, version: string): string | undefined {
 	return revoked.find(entry => entry.id === id && entry.repository === repository && (!entry.versions || entry.versions.includes(version)))?.reason;
+}
+export function parseCommunityReadme(data: unknown): CommunityReadme {
+	const { repository, commit, path, markdown } = record(data);
+	if (!like(repository, REPOSITORY_PATTERN) || !like(commit, /^[a-f0-9]{40}$/)) throw new Error("Invalid README source");
+	if (path === null && markdown === null) return { repository, commit, path, markdown };
+	if (typeof path !== "string" || path.length > 1024 || /\\/.test(path) || [...path].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) || path.split("/").some(segment => !segment || segment === "." || segment === "..") || typeof markdown !== "string" || new TextEncoder().encode(markdown).length > COMMUNITY_README_MARKDOWN_LIMIT) throw new Error("Invalid README snapshot");
+	return { repository, commit, path, markdown };
+}
+export function communityReadmeAsset(id: string, sha256: string) {
+	return new URL(`community-plugins/${id}/${sha256}.json`, COMMUNITY_FEED_URL).href;
 }
 export function compareCommunityVersions(a: string, b: string): number {
 	const left = a.split(".").map(Number), right = b.split(".").map(Number);

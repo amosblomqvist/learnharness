@@ -8,9 +8,9 @@ import { resolvePolicy } from "./file-access.ts";
 
 /**
  * The ls tool — sources v1 (2026-09-19): a Node port of pi's
- * dist/core/tools/ls.js, home-anchored (fs-shared.ts). Schemas and the
- * output format are pi-verbatim; the only semantic deltas: the default
- * directory is the learner's home, and the path description says so.
+ * dist/core/tools/ls.js, home-anchored with file-access policy (fs-shared.ts).
+ * The optional entry limit must be a positive integer, as in the other
+ * read-only file tools.
  * Read-only by construction — readdir/stat only, no mutation APIs.
  */
 
@@ -21,7 +21,7 @@ const lsInput = Type.Object({
 		Type.String({ description: "Directory to list. Default: home when unrestricted, the allowed folder paths when restricted. Explicit relative paths are home-relative." }),
 	),
 	limit: Type.Optional(
-		Type.Integer({ description: "Maximum number of entries to return (default: 500)" }),
+		Type.Integer({ minimum: 1, description: "Maximum number of entries to return (default: 500)" }),
 	),
 });
 

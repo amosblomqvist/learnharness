@@ -8,11 +8,11 @@
  * The server (src/server/keys.ts) is the only intended writer: it applies
  * shape validation before setAuthVar and env precedence on top of
  * authVars(). Ordinary reads never throw (absent/corrupt file = {} =
- * "no keys yet"); custom-only pair reads/writes below are deliberately
- * strict so an unreadable private record is never overwritten as {}.
- * Ordinary writes preserve unknown string vars verbatim
- * (forward-compat: future entries — e.g. a plans-login token — ride along
- * untouched until a catalog entry adopts them).
+ * "no keys yet"); every write reads strictly (only an absent file is {})
+ * so an unreadable or corrupt record is never overwritten as {}.
+ * All writes preserve unrelated JSON values, including entries not yet
+ * understood by this version. Only the ordinary read projection filters
+ * out non-string values.
  */
 
 import fs from "node:fs";
@@ -23,14 +23,64 @@ import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
+/** Storage failures happen before the atomic replacement commits. The
+ * HTTP adapter may report that no changes were saved without disclosing
+ * file contents, locations or filesystem errors. */
+export class AuthStorageError extends Error {
+	constructor(readonly code?: string) { super("Authorization storage unavailable"); }
+}
+
+/** ENOENT can also mean a dangling symlink in the file or its ancestors.
+ * Confirm that the nearest existing parent is a usable directory, as for
+ * the strict settings reader. */
+function authFileIsAbsent(): boolean {
+	let candidate = AUTH_FILE;
+	for (;;) {
+		try { fs.lstatSync(/* turbopackIgnore: true */ candidate); }
+		catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+			const parent = path.dirname(candidate);
+			if (parent === candidate) return false;
+			candidate = parent;
+			continue;
+		}
+		if (candidate === AUTH_FILE) return false;
+		try {
+			if (!fs.statSync(/* turbopackIgnore: true */ candidate).isDirectory()) return false;
+			fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.R_OK | fs.constants.X_OK);
+			return true;
+		} catch { return false; }
+	}
+}
+
+/** The strict read behind every write: only an absent file is {}. An
+ * unreadable, corrupt or non-object file throws, so a hand-edit typo is
+ * never rewritten as a one-key file (issue #523). */
+function readStoredMap(): Record<string, unknown> {
+	let text: string;
+	try {
+		text = fs.readFileSync(AUTH_FILE, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT" && authFileIsAbsent()) return {};
+		throw new AuthStorageError();
+	}
+	let raw: unknown;
+	try { raw = JSON.parse(text); } catch { throw new AuthStorageError(); }
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new AuthStorageError();
+	return raw as Record<string, unknown>;
+}
+
+/** The ordinary string projection: non-string values drop. */
+function stringVars(raw: Record<string, unknown>): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(raw).filter(([, v]) => typeof v === "string") as [string, string][],
+	);
+}
+
 /** The flat string→string map, or {} for absent/corrupt/non-object. */
 function readMap(): Record<string, string> {
 	try {
-		const raw = JSON.parse(fs.readFileSync(AUTH_FILE, "utf-8"));
-		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-		return Object.fromEntries(
-			Object.entries(raw).filter(([, v]) => typeof v === "string") as [string, string][],
-		);
+		return stringVars(readStoredMap());
 	} catch {
 		return {}; // absent or corrupt — the documented state is "no keys yet"
 	}
@@ -41,8 +91,12 @@ function readMap(): Record<string, string> {
  *  atomic-write.ts sets the mode on the temp file before the rename, so
  *  the mode never exists relaxed on the final path. */
 function writeMap(map: Record<string, unknown>): void {
-	fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
-	writeFileAtomicSync(AUTH_FILE, `${JSON.stringify(map, null, "\t")}\n`, { mode: 0o600 });
+	try {
+		fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
+		writeFileAtomicSync(AUTH_FILE, `${JSON.stringify(map, null, "\t")}\n`, { mode: 0o600 });
+	} catch (error) {
+		throw new AuthStorageError((error as NodeJS.ErrnoException).code);
+	}
 }
 
 export const authStore: AuthStore = {
@@ -51,30 +105,22 @@ export const authStore: AuthStore = {
 	},
 	setAuthVar(name, value) {
 		assertOrdinaryVar(name);
-		const map = readMap();
-		map[name] = value;
+		const map = readStoredMap();
+		Object.defineProperty(map, name, { value, enumerable: true, configurable: true, writable: true });
 		writeMap(map);
 	},
 	deleteAuthVar(name) {
 		assertOrdinaryVar(name);
-		const map = readMap();
-		if (!(name in map)) return; // absent = silent success, idempotent
+		const map = readStoredMap();
+		if (!Object.hasOwn(map, name)) return; // absent = silent success, idempotent
 		delete map[name];
 		writeMap(map);
 	},
 };
 
-/** Custom writes must never turn an unreadable/corrupt private file into {}.
- * Other providers retain their existing adapter semantics. Unknown JSON values
- * survive custom-only updates, not just the ordinary string projection. */
+/** Custom reads/writes additionally validate the reserved credential pair. */
 function readCustomMap(): Record<string, unknown> {
-	let text: string;
-	try { text = fs.readFileSync(AUTH_FILE, "utf8"); }
-	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw new Error("Custom authorization storage unavailable"); }
-	let raw: unknown;
-	try { raw = JSON.parse(text); } catch { throw new Error("Custom authorization storage unavailable"); }
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Custom authorization storage unavailable");
-	const map = raw as Record<string, unknown>;
+	const map = readStoredMap();
 	if (Object.hasOwn(map, CUSTOM_AUTH_BINDING) && !parseCustomAuthBinding(map[CUSTOM_AUTH_BINDING])) throw new Error("Invalid custom authorization record");
 	if (Object.hasOwn(map, CUSTOM_PROVIDER.envVar) && typeof map[CUSTOM_PROVIDER.envVar] !== "string") throw new Error("Invalid custom credential record");
 	return map;

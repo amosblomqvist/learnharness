@@ -23,6 +23,8 @@ export type * from "./plugin-submissions.ts";
 
 export const PLUGIN_API_VERSION = 1 as const;
 export const PLUGIN_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Catalog publication staging is never a plugin or plugin-data root. */
+export const COMMUNITY_STAGE_PREFIX = ".catalog-stage-";
 /** Release activation/mount resources; the host accepts synchronous or async cleanup. */
 export type PluginCleanup = () => void | Promise<void>;
 export interface PluginManifest {

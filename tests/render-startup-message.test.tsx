@@ -7,6 +7,7 @@ import { parseHTML } from "linkedom";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { StartupMessage, StartupMessageBody, type StartupMessageOffer } from "../components/startup-message.tsx";
+import { PassiveMarkdown } from "../components/passive-markdown.tsx";
 import { installModalDom } from "./modal-dom.ts";
 
 const message = { id: "new-message", title: "An update", publishedAt: "2026-11-13T01:01:00Z", bodyMarkdown: "Some **formatted** text." };
@@ -151,6 +152,15 @@ it("renders basic Markdown without executable HTML, remote embeds or unsafe link
 	assert.equal(document.querySelectorAll("a").length, 1);
 	assert.equal(document.querySelector("a")?.getAttribute("rel"), "noopener noreferrer");
 	assert.equal(document.querySelector("a")?.getAttribute("href"), "https://learnharness.ai/");
+	assert.equal(document.querySelector("img,iframe,script,svg,button"), null);
+	assert.equal(document.querySelector("pre code")?.textContent?.trim(), "a-->b");
+});
+
+it("renders pinned README links but never loads external images or active content", () => {
+	const baseHref = `https://github.com/example/plugin/blob/${"a".repeat(40)}/docs/README.md`;
+	const html = renderToStaticMarkup(<PassiveMarkdown baseHref={baseHref} markdown={`# README\n\n[Guide](../guide.md) [Section](#section) [External](https://example.org/) [Unsafe](javascript:alert%281%29) [Protocol-relative](//example.org/) [Credentials](https://a:b@example.org/)\n\n![Remote](https://example.org/image.png)\n\n<img src="https://example.org/html.png">\n\n\`\`\`mermaid\na-->b\n\`\`\``} />);
+	const { document } = parseHTML(`<html><body>${html}</body></html>`);
+	assert.deepEqual([...document.querySelectorAll("a")].map(a => a.getAttribute("href")), [new URL("../guide.md", baseHref).href, `${baseHref}#section`, "https://example.org/"]);
 	assert.equal(document.querySelector("img,iframe,script,svg,button"), null);
 	assert.equal(document.querySelector("pre code")?.textContent?.trim(), "a-->b");
 });

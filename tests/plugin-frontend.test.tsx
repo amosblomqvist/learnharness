@@ -585,6 +585,44 @@ describe("plugin management transport and window ownership", () => {
 		f.manager.dispose();
 	});
 
+	for (const mutation of ["disable", "refresh"]) it(`Off from another window fences all community registrations during pending ${mutation}`, async () => {
+		const stale = deferred<Response>(), pending = deferred<Response>();
+		let allowed = true, delayList = false;
+		const contexts: PluginFrontendContext[] = [], events: ServerEvent[] = [];
+		const packages = () => [info("first"), info("other"), info("core", { origin: "core" })].map(row => allowed || row.origin === "core" ? row : { ...row, enabled: false, status: "disabled" as const });
+		const a = fixture({ activate() {} }, { fetch: async (url, init) => {
+			if (init?.method === "PUT" && url === "/api/plugins") {
+				allowed = JSON.parse(String(init.body)).enabled;
+				b.manager.appEvent({ type: "plugins-changed", communityEnabled: allowed });
+				return Response.json({ communityEnabled: allowed });
+			}
+			return Response.json({ plugins: packages(), directory: "/fixture", communityEnabled: allowed });
+		} });
+		const b = fixture({ activate(ctx) {
+			contexts.push(ctx); ctx.registerView({ id: "proof", name: "Proof", mount() {} });
+			ctx.onAppEvent(event => { events.push(event); });
+		} }, { fetch: async (_url, init) => {
+			if (init?.method === "PUT" || init?.method === "POST") return pending.promise;
+			if (delayList) { delayList = false; return stale.promise; }
+			return Response.json({ plugins: packages(), directory: "/fixture", communityEnabled: allowed });
+		} });
+		await a.manager.reload(); await b.manager.reload(); await tick();
+		delayList = true; const oldRead = b.manager.reload();
+		const running = mutation === "disable" ? b.manager.setEnabled("first", false) : b.manager.refresh();
+		await a.manager.setCommunityEnabled(false);
+		assert.equal(b.manager.getSnapshot().communityEnabled, false);
+		assert.equal(b.manager.getSnapshot().plugins.find(p => p.info.id === "other")?.views.length, 0);
+		assert.equal(b.manager.getSnapshot().plugins.find(p => p.info.id === "core")?.views.length, 1);
+		assert.equal(contexts.find(ctx => ctx.manifest.id === "other")?.signal.aborted, true);
+		assert.equal(events.length, 1, "only Core receives the Off notification");
+		stale.resolve(Response.json({ plugins: [info("first"), info("other"), info("core", { origin: "core" })], communityEnabled: true }));
+		await oldRead; assert.equal(b.manager.getSnapshot().communityEnabled, false);
+		pending.resolve(Response.json({ communityEnabled: true })); await running; await tick();
+		assert.equal(b.manager.getSnapshot().communityEnabled, false);
+		assert.equal(b.imports.length, 3, "stale truth or mutation completion cannot restart fenced plugins");
+		a.manager.dispose(); b.manager.dispose();
+	});
+
 	it("failed management requests stay visible after the truth reload", async () => {
 		const f = fixture({ activate() {} }, { fetch: async (_url, init) => init?.method === "PUT"
 			? Response.json({ error: "cannot write plugin state" }, { status: 500 })

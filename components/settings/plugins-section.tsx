@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, ExternalLink, FolderOpen, RefreshCw, Settings, Shield } from "lucide-react";
+import { ChevronRight, ExternalLink, FolderOpen, RefreshCw, Shield } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { Button } from "@/components/ui/button";
-import { SettingsRow, SettingsSection, Toggle } from "./controls";
-
+import { SettingsRow, SettingsSection } from "./controls";
+import { PluginEnableControls } from "./plugin-enable-controls";
 import { CatalogOperationStatus, CommunityPluginBrowser } from "./community-plugin-browser";
 import { communitySource } from "@/src/core";
 
@@ -22,7 +22,7 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? "No Core plugins available." : "No community plugins installed."}</p>
 			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
 	return <SettingsSection title={core ? "Core plugins" : "Community plugins"} testid={core ? "section-core-plugins" : "section-plugins"}>
-		{snapshot.error && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
+		{snapshot.error && snapshot.error !== snapshot.communityModeError && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
 		{core ? installed : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border/60 [&>*:not(:last-child)]:pb-4">
 			<div>
 				<div className={allowed ? undefined : "rounded-lg border border-border bg-muted/25 p-4"}>
@@ -38,9 +38,10 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 						<p>Exiting restricted mode resumes any plugins you previously enabled.</p>
 					</div>}
 				</div>
+				{snapshot.communityModeError && <div role="alert" className="mt-2 space-y-2 text-xs text-destructive"><p>{snapshot.communityModeError}</p><Button variant="outline" size="sm" disabled={!manager || snapshot.communityChanging} onClick={() => void manager?.setCommunityEnabled(false)}>Retry saving Restricted mode</Button></div>}
 				{(!allowed || snapshot.communityChanging) && snapshot.catalogOperation?.phase !== "success" && <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 			</div>
-			{allowed && !snapshot.communityChanging && <BrowseControl />}
+			{allowed && !snapshot.communityChanging && <BrowseControl onOpenSettings={onOpenSettings} />}
 			<div className="space-y-3" data-testid="plugin-authoring-help">
 				<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Build a plugin</h3>
 				<PluginSettingsAction label="Authoring skill" hint="Download the authoring skill for your coding agent.">
@@ -98,21 +99,21 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 
 // Off removes this subtree, including the open intent, even when the change
 // originated in another window. Operation status lives in the window manager.
-function BrowseControl() {
+function BrowseControl({ onOpenSettings }: { onOpenSettings?: (pluginId: string) => void }) {
 	const { manager, snapshot } = usePlugins();
 	const [open, setOpen] = useState(false);
 	return <div className="space-y-3">
 		<PluginSettingsAction label="Community catalog" hint="Find and install plugins made by the community.">
 			<Button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Browse</Button>
 		</PluginSettingsAction>
-		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} />
+		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} onUninstall={plugin => void manager?.uninstallFromCatalog(plugin.info)} onOpenSettings={id => { setOpen(false); onOpenSettings?.(id); }} />
 			: <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 	</div>;
 }
 
 function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings: () => void }) {
-	const { manager, snapshot } = usePlugins();
 	const { info } = plugin;
+	const { manager, snapshot } = usePlugins();
 	const name = info.manifest?.name ?? info.id;
 	const community = info.origin === "community";
 	const status = plugin.busy ? "Saving…" : info.revoked ? "Revoked" : plugin.phase === "loading" ? "Loading…" : undefined;
@@ -120,10 +121,8 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 		{community && info.repository && <Button asChild variant="ghost" size="icon-sm">
 			<a href={communitySource(info.repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source for ${name}: ${info.repository}`} title={info.repository}><ExternalLink aria-hidden="true" /></a>
 		</Button>}
-		{info.enabled && <button type="button" aria-label={`Settings for ${name}`} title={`Settings for ${name}`}
-			className="flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-			onClick={onSettings}><Settings className="size-3.5" aria-hidden="true" /></button>}
-		<Toggle label={`Enable ${name}`} checked={info.enabled} disabled={!manager || plugin.busy || snapshot.refreshing || (community && snapshot.communityChanging) || (info.restartRequired && !info.enabled) || (!info.manifest && !info.enabled) || (!!info.revoked && !info.enabled)} onChange={enabled => void manager?.setEnabled(info.id, enabled)} />
+		{community && info.repository && <Button variant="outline" size="sm" aria-label={`Uninstall ${name}`} title={info.enabled ? "Disable the plugin before uninstalling" : "Uninstall the build and keep its saved data"} disabled={!manager || !snapshot.catalogUninstallableIds?.includes(info.id) || snapshot.catalogOperation?.phase === "pending" || plugin.busy} onClick={() => void manager?.uninstallFromCatalog(info)}>Uninstall</Button>}
+		<PluginEnableControls plugin={plugin} onSettings={onSettings} />
 	</div>;
 	const description = info.manifest?.description;
 	return <div className="border-t border-border/60 pt-3" data-testid={`plugin-${info.id}`}>
