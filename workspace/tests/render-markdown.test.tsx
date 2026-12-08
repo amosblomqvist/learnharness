@@ -232,7 +232,7 @@ describe("render — mermaid", () => {
 		assert.match(html, /Parse error on line 1/);
 		assert.match(html, /Show diagram source/);
 		assert.match(html, /not a diagram/);
-		assert.match(html, />Retry</);
+		assert.match(html, /type="button"[^>]*>Retry</);
 	});
 });
 

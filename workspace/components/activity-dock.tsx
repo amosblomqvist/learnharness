@@ -530,10 +530,16 @@ function ActivityBlobRow({
 							</a>
 						)}
 					</div>
-					<div className="mt-2 text-muted-foreground/80">
-					{abortState === "failed" && "Abort failed — try again"}
-					{abortState === "pending" && "Stopping…"}
-				</div>
+					<div className="mt-2">
+						{abortState === "failed" && (
+							<p role="alert" data-testid="activity-abort-failed" className="text-error">
+								Abort failed — try again
+							</p>
+						)}
+						{abortState === "pending" && (
+							<p className="text-muted-foreground/80">Stopping…</p>
+						)}
+					</div>
 				</div>
 			)}
 		</div>

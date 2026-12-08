@@ -20,13 +20,14 @@
  * download paints the same grid on a canvas, only on click.
  */
 
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, useState } from "react";
 import { DownloadIcon, MaximizeIcon } from "lucide-react";
 import { useIsCodeFenceIncomplete } from "streamdown";
 import { CopyCorner, MarkdownDisplayOnlyContext } from "@/components/md-blocks";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { Button } from "@/components/ui/button";
 
 export const PIXEL_MAX_SIDE = 32;
 export const PIXEL_MAX_COLORS = 16;
@@ -169,7 +170,17 @@ function downloadPng(art: PixelArt): void {
 	}, "image/png");
 }
 
-function PixelError({ source, error, displayOnly }: { source: string; error: string; displayOnly: boolean }) {
+function PixelError({
+	source,
+	error,
+	displayOnly,
+	onRetry,
+}: {
+	source: string;
+	error: string;
+	displayOnly: boolean;
+	onRetry?: () => void;
+}) {
 	return (
 		<div className="my-4 rounded-xl border border-destructive/40 bg-destructive/5 p-4" data-testid="md-pixel-error">
 			<p className="text-sm font-medium text-destructive">Pixel art failed to render</p>
@@ -181,6 +192,11 @@ function PixelError({ source, error, displayOnly }: { source: string; error: str
 					<summary className="cursor-pointer text-xs text-muted-foreground">Show pixel source</summary>
 					<pre className="mt-2 overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs text-foreground">{source}</pre>
 				</details>
+			)}
+			{!displayOnly && onRetry && (
+				<Button type="button" className="mt-3" onClick={onRetry} size="sm" variant="outline">
+					Retry
+				</Button>
 			)}
 		</div>
 	);
@@ -194,7 +210,8 @@ export function PixelArtInline({ source }: { source: string }) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const incomplete = useIsCodeFenceIncomplete();
 	const overlay = useSessionMermaid();
-	const parsed = useMemo(() => (incomplete ? null : parsePixelArt(source)), [source, incomplete]);
+	const [attempt, setAttempt] = useState(0);
+	const parsed = useMemo(() => (incomplete ? null : parsePixelArt(source)), [source, incomplete, attempt]);
 
 	if (parsed === null) {
 		return (
@@ -203,7 +220,16 @@ export function PixelArtInline({ source }: { source: string }) {
 			</div>
 		);
 	}
-	if (!parsed.ok) return <PixelError source={source} error={parsed.error} displayOnly={displayOnly} />;
+	if (!parsed.ok) {
+		return (
+			<PixelError
+				source={source}
+				error={parsed.error}
+				displayOnly={displayOnly}
+				onRetry={displayOnly ? undefined : () => setAttempt((n) => n + 1)}
+			/>
+		);
+	}
 	const { art } = parsed;
 	const legend = art.palette.filter((c) => c.label);
 	return (

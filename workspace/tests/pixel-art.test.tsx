@@ -121,6 +121,7 @@ describe("pixel art — markdown render", () => {
 		assert.match(html, /Pixel art failed to render/);
 		assert.match(html, /`z` is not in the palette/);
 		assert.match(html, /Show pixel source/);
+		assert.match(html, /type="button"[^>]*>Retry</);
 	});
 });
 

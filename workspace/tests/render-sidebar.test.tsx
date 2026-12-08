@@ -14,7 +14,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SessionRow, timeAgo } from "../components/sidebar.tsx";
+import { SessionKindFilterBar, SessionRow, timeAgo } from "../components/sidebar.tsx";
 import type { ChatListItem } from "../src/core/index.ts";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
@@ -175,5 +175,17 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 	it("a practice row with a posed problem says the problem is waiting", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
+	});
+});
+
+describe("SessionKindFilterBar", () => {
+	it("marks only the active chip as pressed", () => {
+		const html = renderToStaticMarkup(<SessionKindFilterBar value="practice" onChange={() => {}} />);
+		assert.match(html, /data-testid="kind-filter-practice"[^>]*aria-pressed="true"/);
+		assert.match(html, /data-testid="kind-filter-teach"[^>]*aria-pressed="false"/);
+		assert.match(html, /data-testid="kind-filter-all"[^>]*aria-pressed="false"/);
+		assert.match(html, />Teaching</);
+		assert.match(html, />Practice</);
+		assert.match(html, />All</);
 	});
 });

@@ -679,7 +679,16 @@ export function CustomEndpointSetup({ onSaved }: { onSaved: () => void | Promise
 		catch { setError(true); }
 	}
 	useEffect(() => { void reload(); }, []);
-	if (!status || error) return <div className="text-xs">{error ? "Unable to load custom configuration." : "Loading custom configuration…"}{error && <button onClick={() => void reload()}>Retry</button>}</div>;
+	if (!status || error) return (
+		<div className="text-xs" {...(error ? { role: "alert" as const } : {})} data-testid="custom-endpoint-load-status">
+			{error ? "Unable to load custom configuration." : "Loading custom configuration…"}
+			{error && (
+				<button type="button" className="ml-2 underline underline-offset-2" onClick={() => void reload()}>
+					Retry
+				</button>
+			)}
+		</div>
+	);
 	return <CustomEndpointEditor key={status.revision} setup revision0={status.revision} authMode0={status.authMode} keySource0={status.keySource} keyReuseRequired0={status.keyReuseRequired} baseUrl0={status.baseUrl} keyPresent={status.keyPresent} models={status.models} overrides={status.overrides} manualModels0={status.manualModels} onSaved={onSaved} onPinsSaved={reload} onReload={reload} onCancel={reload} />;
 }
 

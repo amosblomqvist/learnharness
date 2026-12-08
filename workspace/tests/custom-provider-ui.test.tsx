@@ -50,3 +50,16 @@ test("model controls use approved effort labels, right-align Save limits, and gr
 	const children = Array.from(element("custom-endpoint-editor").children); assert.ok(children.indexOf(help) > children.indexOf(element("custom-pins")));
 	assert.match(help.textContent ?? "", /do not resize backend context/); assert.match(help.textContent ?? "", /Off may not disable/);
 });
+test("custom endpoint load failure shows a spaced Retry control", async () => {
+	globalThis.fetch = async () => { throw new Error("offline"); };
+	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+	await act(async () => root!.render(<InteractionLayersProvider><CustomEndpointSetup onSaved={() => assert.fail("unexpected save")} /></InteractionLayersProvider>));
+	const status = element("custom-endpoint-load-status");
+	assert.equal(status.getAttribute("role"), "alert");
+	assert.match(status.textContent ?? "", /Unable to load custom configuration\./);
+	const retry = status.querySelector("button");
+	assert.ok(retry);
+	assert.equal(retry.getAttribute("type"), "button");
+	assert.ok(retry.className.includes("ml-2") && retry.className.includes("underline"));
+	assert.equal(retry.textContent, "Retry");
+});

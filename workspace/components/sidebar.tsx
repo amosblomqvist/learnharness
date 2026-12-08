@@ -428,6 +428,37 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
+/** Pure Teaching / Practice / All chips — pressed state is exposed for a11y. */
+export function SessionKindFilterBar({
+	value,
+	onChange,
+}: {
+	value: SessionKindFilter;
+	onChange: (next: SessionKindFilter) => void;
+}) {
+	return (
+		<div className="mx-3 flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
+			{(["teach", "practice", "all"] as const).map((f) => (
+				<button
+					key={f}
+					type="button"
+					data-testid={`kind-filter-${f}`}
+					aria-pressed={value === f}
+					onClick={() => onChange(f)}
+					className={cn(
+						"flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
+						value === f
+							? "bg-accent text-foreground"
+							: "text-muted-foreground hover:text-foreground",
+					)}
+				>
+					{f === "teach" ? "Teaching" : f === "all" ? "All" : "Practice"}
+				</button>
+			))}
+		</div>
+	);
+}
+
 function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
@@ -988,24 +1019,7 @@ function SessionsSidebar() {
 				    hatch on the right, mirroring the create-buttons above.
 				    Persisted client-side. */}
 				<div data-testid="session-kind-filter-band" className="pb-2">
-				<div className="mx-3 flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
-					{(["teach", "practice", "all"] as const).map((f) => (
-						<button
-							key={f}
-							type="button"
-							data-testid={`kind-filter-${f}`}
-							onClick={() => setFilter(f)}
-							className={cn(
-								"flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
-								kindFilter === f
-									? "bg-accent text-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{f === "teach" ? "Teaching" : f === "all" ? "All" : "Practice"}
-						</button>
-					))}
-				</div>
+					<SessionKindFilterBar value={kindFilter} onChange={setFilter} />
 				</div>
 
 				{folderFailure && (
