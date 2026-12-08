@@ -41,7 +41,15 @@ test("a delayed GET cannot rewind newer streamed text; selected quote retains it
 		await act(async () => root.render(<ServerEventsProvider connect={() => source}><Harness /></ServerEventsProvider>));
 		await act(async () => side.open({ anchor: { kind: "composer" }, passage: { text: "Quoted actual prose.", sourceMessageId: "lesson", selector: { start: 0, end: 20, prefix: "", suffix: "" } } }));
 		assert.equal(side.state!.segmentId, "work");
-		await act(async () => { assert.equal(await side.ask("Clarify"), true); });
+		const randomUUID = Object.getOwnPropertyDescriptor(globalThis.crypto, "randomUUID");
+		Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true });
+		try {
+			await act(async () => { assert.equal(await side.ask("Clarify"), true); });
+		} finally {
+			if (randomUUID) Object.defineProperty(globalThis.crypto, "randomUUID", randomUUID);
+			else Reflect.deleteProperty(globalThis.crypto, "randomUUID");
+		}
+		assert.match(String(requestBody!.requestId), /^ask_[0-9a-f]{32}$/);
 		const citation = collectCitations((requestBody!.quoteCitations as string[])[0]!)[0]!.citation;
 		assert.equal(citation.messageId, "lesson"); assert.equal(citation.start, 0); assert.equal(citation.end, 20);
 		await act(async () => { frame({ type: "thread", thread }); frame({ type: "text", text: "Older partial" }); });
