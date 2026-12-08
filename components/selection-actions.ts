@@ -19,32 +19,38 @@ const MAX_PLUGIN_SVG_ICON_LENGTH = 16_384;
 
 const FORBIDDEN_SVG_PATTERNS = [
 	/<script\b/i,
+	/<a\b/i,
 	/\bon\w+\s*=/i,
 	/javascript\s*:/i,
 	/data\s*:/i,
+	/&(?:colon|tab|newline)\b;?/i,
 	/<foreignObject\b/i,
 	/<iframe\b/i,
 	/<object\b/i,
 	/<embed\b/i,
 ];
 
-function decodeNumericEntities(value: string): string {
-	return value.replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, (_, hex?: string, dec?: string) => {
-		const code = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? "", 10);
-		return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
-	});
+function decodeSvgEntities(value: string): string {
+	return value
+		.replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, (_, hex?: string, dec?: string) => {
+			const code = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? "", 10);
+			return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+		})
+		.replace(/&colon;?/gi, ":")
+		.replace(/&tab;?/gi, "\t")
+		.replace(/&newline;?/gi, "\n");
 }
 
 /** Validate plugin-supplied inline SVG markup before registration or rendering.
- * Requires a single root `<svg>...</svg>` element and rejects scripts, inline event
- * handlers, active URL schemes (`javascript:`, `data:`), and embedded active content. */
+ * Requires a single root `<svg>...</svg>` element and rejects scripts, links, inline event
+ * handlers, active URL schemes (`javascript:`, `data:`), dangerous named entities, and embedded active content. */
 export function isValidPluginSvgIcon(value: unknown): value is string {
 	if (typeof value !== "string") return false;
 	const trimmed = value.trim();
 	if (!trimmed || trimmed.length > MAX_PLUGIN_SVG_ICON_LENGTH) return false;
 	if (!/^<svg\b/i.test(trimmed) || !/<\/svg\s*>\s*$/i.test(trimmed)) return false;
 	if ((trimmed.match(/<\/svg\s*>/gi) ?? []).length !== 1) return false;
-	const decoded = decodeNumericEntities(trimmed);
+	const decoded = decodeSvgEntities(trimmed);
 	const normalized = decoded.replace(/[\u0000-\u001f]+/g, "");
 	for (const pattern of FORBIDDEN_SVG_PATTERNS) {
 		if (pattern.test(trimmed) || pattern.test(decoded) || pattern.test(normalized)) return false;

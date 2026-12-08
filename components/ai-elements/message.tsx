@@ -452,7 +452,7 @@ export const MessageResponse = memo(
     );
     const streamdownKey =
       renderMode === "static"
-        ? `${repairKey}:${decorationScope ?? "none"}:${decoratorRevision}`
+        ? `${repairKey}:${decorationScope ?? "none"}:${manager ? "m" : "s"}:${decoratorRevision}`
         : `${repairKey}:streaming`;
     // Legacy backslash delimiters are converted in a single linear scan;
     // native dollar math passes through to Streamdown unchanged. Incomplete

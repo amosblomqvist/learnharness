@@ -213,6 +213,8 @@ export function attachInlineDecoratorEvents({
 	root.addEventListener("keydown", onKeyDown);
 
 	return () => {
+		clearHover();
+		clearFocus();
 		unsubscribeLayers?.();
 		doc.removeEventListener("pointerdown", onDocPointerDown, true);
 		doc.removeEventListener("pointerup", onDocPointerEnd, true);
@@ -224,8 +226,6 @@ export function attachInlineDecoratorEvents({
 		root.removeEventListener("focusout", onFocusOut);
 		root.removeEventListener("click", onClick);
 		root.removeEventListener("keydown", onKeyDown);
-		hoveredSpan = null;
-		focusedSpan = null;
 	};
 }
 

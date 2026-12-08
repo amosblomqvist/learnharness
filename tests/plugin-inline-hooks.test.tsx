@@ -440,6 +440,16 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 				span.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
 				assert.equal(enters.length, 2);
 				assert.equal(activates.length, 3);
+
+				// 6. Detaching while hovered/focused must fire onLeave so tooltips never leak on navigation
+				scopeEl.removeAttribute("inert");
+				span.dispatchEvent(over);
+				clock += 400;
+				span.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+				assert.equal(enters.length, 4);
+				const leavesBeforeDetach = leaves.length;
+				detach();
+				assert.equal(leaves.length, leavesBeforeDetach + 2, "cleanup must emit onLeave for active hover and focus");
 			} finally {
 				detach();
 				await manager.dispose();
