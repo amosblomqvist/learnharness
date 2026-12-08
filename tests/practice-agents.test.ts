@@ -411,10 +411,11 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		const teacher = composeInstructions("teacher");
 		assert.match(teacher, /never fuse two distinct topics into one turn, even under tight pacing or terse notes/);
 		assert.match(teacher, /shrink step scope rather than skipping orientation/);
-		assert.match(teacher, /Before naming a new term, place what kind of thing it is/);
+		assert.match(teacher, /Before naming a new term, weave in what kind of thing it is/);
 		assert.match(teacher, /what it actually is or does/);
 		assert.match(teacher, /where it sits in the current picture/);
 		assert.match(teacher, /broad category vs\. the specific thing, whole vs\. part, inside vs\. outside/);
+		assert.match(teacher, /inline in the prose, once, never repeated in a per-step glossary block/);
 		assert.doesNotMatch(teacher, /\b(?:at most|max(?:imum)?|no more than|limit(?:ed)? to)\s+\d+\s+(?:new\s+)?terms?\b|\b\d+\s+(?:new\s+)?terms?\s+per\s+(?:step|turn)\b/i);
 	});
 
