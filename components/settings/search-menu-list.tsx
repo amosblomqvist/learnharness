@@ -8,7 +8,7 @@ import { fuzzyScore } from "@/src/core";
  * The caller owns the shared MenuShell and dismissal behavior. */
 export function SearchMenuList<T>({
 	items, itemKey, searchTerms, compare, prioritize, isSelected, onPick, renderItem,
-	searchTestid, listTestid, optionTestid, placeholder, ariaLabel, loading, empty,
+	searchTestid, listTestid, optionTestid, placeholder, ariaLabel, loading, empty, emptyAction,
 	disabled = false,
 }: {
 	items: readonly T[] | undefined;
@@ -29,6 +29,8 @@ export function SearchMenuList<T>({
 	ariaLabel?: string;
 	loading?: string;
 	empty: string;
+	/** Optional control under the no-match line (e.g. a catalog refresh). */
+	emptyAction?: ReactNode;
 	disabled?: boolean;
 }) {
 	const [query, setQuery] = useState("");
@@ -83,7 +85,7 @@ export function SearchMenuList<T>({
 			className="lh-input mb-1.5 w-full rounded-lg border bg-background px-2 py-1.5 text-foreground outline-none focus:ring-1 focus:ring-ring"
 		/>
 		{!items && loading && <div className="px-2 py-3 text-center text-muted-foreground">{loading}</div>}
-		{items && results.length === 0 && <div className="px-2 py-3 text-center text-muted-foreground">{empty}</div>}
+		{items && results.length === 0 && <div className="px-2 py-3 text-center text-muted-foreground">{empty}{emptyAction}</div>}
 		<ul ref={listRef} data-testid={listTestid} className="flex max-h-72 flex-col overflow-y-auto px-1">
 			{results.map((item, i) => <li key={itemKey(item)}>
 				<button
