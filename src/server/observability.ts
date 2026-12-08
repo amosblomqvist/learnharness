@@ -23,12 +23,24 @@ import { extractionStatuses, type ExtractionPhase } from "../agent/subagents/ext
 import { chatStore } from "../store/chats.ts";
 import { graphRevision } from "./graph.ts";
 import { catalogContextLimits } from "./model-catalog.ts";
-import { listJobs } from "./jobs.ts";
+import { recoverStaleJobs } from "./jobs.ts";
 import { jobCost } from "./pricing.ts";
 import { pluginWorkerActivities, type PluginWorkerActivity } from "./plugin-worker-activity.ts";
+import { stores } from "./stores.ts";
 import type { JobRecord } from "../core/contracts.ts";
 
-export { abortExtraction, extractionStatuses, type ExtractionPhase, type RunningExtraction } from "../agent/subagents/extraction.ts";
+export {
+	abortExtraction,
+	clearExtractionError,
+	extractionError,
+	ExtractionStageUnavailableError,
+	extractionStatuses,
+	formatExtractionError,
+	isChatExtractionRunning,
+	type ExtractionPhase,
+	type RunningExtraction,
+	type StartChatExtractionResult,
+} from "../agent/subagents/extraction.ts";
 export { chatStore } from "../store/chats.ts";
 
 /** A running sub-agent job, joined with its chat's title for the dock.
@@ -84,8 +96,9 @@ export function activityFeed(): {
 	const chats = chatStore.listChats();
 	const limits = catalogContextLimits();
 	const jobs: ActivityJob[] = [];
+	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
 	for (const chat of chats) {
-		for (const job of listJobs(chat.id)) {
+		for (const job of stores.jobStore.listJobs(chat.id)) {
 			if (job.status === "running") {
 				jobs.push({
 					...job,

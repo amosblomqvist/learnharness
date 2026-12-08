@@ -142,6 +142,31 @@ export function restorePathSelection(root: HTMLElement, selection: TextSelection
 	browserSelection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
 }
 
+/** Keep the native caret when the editable DOM already represents the model. */
+export function readNativePathInputChips(root: HTMLElement, value: string, previous: ChipHost[]): ChipHost[] | null {
+	// Trailing newlines need the projected caret BR, and the browser can also
+	// emit its own placeholder BR when it empties the field.
+	if (value.endsWith("\n") || root.firstChild?.nodeType !== 3 || root.lastChild?.nodeType !== 3) return null;
+	const tokens = parseComposerTokens(value).filter((part) => part.kind !== "text");
+	if (tokens.length !== previous.length) return null;
+	const chips: ChipHost[] = [];
+	let offset = 0;
+	for (const child of root.childNodes) {
+		if (child.nodeType === 3) {
+			offset += (child as Text).length;
+			continue;
+		}
+		const chip = previous[chips.length];
+		const token = tokens[chips.length];
+		if (child !== chip?.host || !token || token.start !== offset || token.text !== chip.token.text
+			|| chip.host.getAttribute(PATH_SOURCE_ATTRIBUTE) !== token.text) return null;
+		chips.push(token.start === chip.token.start ? chip : { host: chip.host, token });
+		offset = token.end;
+	}
+	if (offset !== value.length || chips.length !== tokens.length) return null;
+	return chips.every((chip, index) => chip === previous[index]) ? previous : chips;
+}
+
 /** Returns portal hosts. React owns only their visual contents, never the editable tree. */
 export function renderPathInput(root: HTMLElement, value: string): ChipHost[] {
 	const document = root.ownerDocument;
