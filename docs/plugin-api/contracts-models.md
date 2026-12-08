@@ -226,7 +226,7 @@ cacheWrite: number;
 
 ### ModelCatalogEntry contextWindow
 
-Null for native CLI aliases whose effective limits are session-specific.
+Display limit, including verified native connection limits. Null when unknown.
 
 ```ts
 contextWindow: number | null;
