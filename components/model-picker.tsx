@@ -40,6 +40,8 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * changing the new-session default. Unpicked reads "—" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
+const NO_LEVELS: never[] = [];
+
 export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
 	const { catalog, refresh } = useModelCatalog();
 	const [models, setModels] = useState<ModelsSettings | undefined>();
@@ -107,7 +109,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const entry = catalog?.models.find(
 		(m) => m.id === effectiveId && m.provider === effectiveProvider,
 	);
-	const levels = entry?.supportedLevels ?? [];
+	const levels = entry?.supportedLevels ?? NO_LEVELS;
 	// Legacy display (chunk 2 item 4, owner): a record with a model but no
 	// stored level shows the RESOLVED level — the ordering's first supported
 	// — because that is exactly what the engine build would run. Display-
@@ -277,7 +279,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				action="open-model-picker"
 				side="top"
 			>
-				<button type="button" data-testid="stats-model" onClick={() => openMenu("model")} aria-expanded={open === "model"} className={cn("flex h-full items-center gap-1 rounded-full px-2 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "model" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
+				<button type="button" data-testid="stats-model" onClick={() => openMenu("model")} aria-expanded={open === "model"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "model" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
 					<span className="truncate max-w-[140px]">{effectiveId ? prettyModel(effectiveId) : "—"}</span>
 					<span aria-hidden className="text-xs text-muted-foreground/80">▾</span>
 				</button>
@@ -291,7 +293,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				action="cycle-thinking"
 				side="top"
 			>
-				<button type="button" data-testid="stats-thinking" onClick={() => { if (entry === undefined) return; openMenu("thinking"); }} aria-expanded={open === "thinking"} className={cn("flex h-full items-center gap-1 rounded-full px-2 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "thinking" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
+				<button type="button" data-testid="stats-thinking" onClick={() => { if (entry === undefined) return; openMenu("thinking"); }} aria-expanded={open === "thinking"} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center gap-1 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", open === "thinking" ? "bg-accent text-foreground shadow-xs" : "text-card-foreground hover:bg-muted/50 hover:text-foreground")}>
 					<span>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</span>
 					<span aria-hidden className="text-xs text-muted-foreground/80">▾</span>
 				</button>

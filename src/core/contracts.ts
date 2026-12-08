@@ -18,4 +18,3 @@ export * from "./contracts/probe.ts";
 export * from "./contracts/models.ts";
 export * from "./contracts/study.ts";
 export * from "./contracts/sync.ts";
-export * from "./contracts/visual-explanation.ts";

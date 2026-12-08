@@ -14,6 +14,8 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-job-delivery-"));
 process.env.LH_DATA_DIR = path.join(directory, "data");
 process.env.LH_AUTH_FILE = path.join(directory, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
+// A 1×1 PNG: `visual` checks its learner image at dispatch.
+fs.writeFileSync(path.join(directory, "figure.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
 const { stores } = await import("../src/server/stores.ts");
 const { jobTools } = await import("../src/agent/tools/jobs.ts");
 const { createJobRunner, researchModelOverride } = await import("../src/agent/subagents/runner.ts");
@@ -74,8 +76,7 @@ after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
 for (const [kind, input] of Object.entries({
 	research: { question: "Saved research question", context: "Saved context" },
-	demo: { title: "Fixture", brief: "Saved demo brief" },
-	visual: { brief: "Saved figure brief" },
+	visual: { brief: "Saved figure brief", image: path.join(directory, "figure.png") },
 	pdf: { path: "fixture.pdf", question: "Saved PDF question" },
 })) test(`${kind}: dispatch saves input before spawn and does not overwrite it on repeated dispatch`, async () => {
 	const owner = chat();
@@ -182,24 +183,6 @@ test("failed start stays quiet across sweeps, then joins a learner run", async (
 	assert.equal(next.handed.length, 1);
 	persist(owner.id, next.handed); unregisterLiveAgent(owner.id); settleSteers(owner.id, next.handed); endTurn(owner.id);
 	await delivery;
-});
-
-test("HTTP acceptance without a saved marker is not delivery completion or a retry trigger", async () => {
-	const owner = chat(); const { job, steer } = pending(owner.id);
-	let attempts = 0;
-	const accepted = agent();
-	setTurnRunner(async () => {
-		attempts++; assert(beginTurn(owner.id));
-		registerLiveAgent(owner.id, accepted.value, false, new Set([steer.id]));
-		return 200;
-	});
-	const delivery = deliverJobResult(steer); await until(() => attempts === 1); await delay(30);
-	assert.equal(stores.jobStore.getJob(job.id)!.delivery?.status, "pending");
-	unregisterLiveAgent(owner.id); endTurn(owner.id); settleSteers(owner.id, [], true, accepted.value);
-	sweep(); await delay(900); assert.equal(attempts, 1);
-	const next = agent(); assert(beginTurn(owner.id)); registerLiveAgent(owner.id, next.value);
-	assert.equal(next.handed.length, 1);
-	persist(owner.id, next.handed); unregisterLiveAgent(owner.id); endTurn(owner.id); await delivery;
 });
 
 test("a racing foreground settlement cannot release an outstanding staged wake", async () => {

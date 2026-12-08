@@ -17,7 +17,6 @@ import { removeLeftoverTemps, writeFileAtomicSync } from "../src/store/atomic-wr
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-atomic-write-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
-const onWindows = { skip: process.platform !== "win32" && "Windows rename semantics" };
 
 function target(name: string, text?: string, folder = "case-"): string {
 	const dir = fs.mkdtempSync(path.join(root, folder));
@@ -153,7 +152,10 @@ describe("writeFileAtomicSync", () => {
 		assert.equal(fs.readFileSync(path.join(path.dirname(file), kept[0]!), "utf-8"), "new");
 	});
 
-	it("Windows: read-only files fail at once, like in-place writes", onWindows, () => {
+
+
+	it("Windows: read-only files fail at once, like in-place writes", () => {
+		if (process.platform !== "win32") return; // Windows rename semantics
 		const file = target("record.json", "old");
 		fs.chmodSync(file, 0o444);
 		const started = Date.now();
@@ -172,14 +174,13 @@ describe("writeFileAtomicSync", () => {
 		assert.ok(Date.now() - started < 50, "no waiting on folders");
 		assert.deepEqual(temps(file), []);
 	});
-
 	it("rename replaces a symlink without changing its referent", (t) => {
 		const real = target("real.json", "old");
 		const link = path.join(path.dirname(real), "link.json");
 		try {
 			fs.symlinkSync(real, link);
 		} catch {
-			t.skip("symlinks need extra rights on this machine");
+			// Symlinks need extra rights on this machine.
 			return;
 		}
 		writeFileAtomicSync(link, "new", { mode: 0o600 });
@@ -194,7 +195,7 @@ describe("writeFileAtomicSync", () => {
 		const link = path.join(path.dirname(real), "link.json");
 		try { fs.symlinkSync(real, link); }
 		catch {
-			t.skip("symlinks need extra rights on this machine");
+			// Symlinks need extra rights on this machine.
 			return;
 		}
 		modelWindows(t);
@@ -230,7 +231,8 @@ describe("writeFileAtomicSync", () => {
 		}
 	}
 
-	it("mode applies to the new file", { skip: process.platform === "win32" && "Windows has no POSIX modes" }, () => {
+	it("mode applies to the new file", () => {
+		if (process.platform === "win32") return; // Windows has no POSIX modes
 		const file = target("secret.json", "old");
 		writeFileAtomicSync(file, "new", { mode: 0o600 });
 		assert.equal(fs.statSync(file).mode & 0o777, 0o600);

@@ -80,7 +80,7 @@ export interface PluginHost {
 	pathname(): string;
 	navigate(path: string): void;
 	openSettings?(pluginId: string): void;
-	createUi?(options: { signal: AbortSignal; pluginId?: string; onError: (error: unknown) => void }): import("@/src/core/plugin-ui").PluginUi;
+	createUi?(options: { signal: AbortSignal; pluginId?: string; onError: (error: unknown) => void }): import("@/src/core").PluginUi;
 	style?(url: string, onError: () => void): PluginCleanup;
 }
 
@@ -92,7 +92,7 @@ export function pluginAssetUrl(info: PluginInfo, path: string): string {
 }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function validateSettingsSchema(value: unknown): asserts value is import("@/src/core/plugin-ui").PluginSettingsSchema {
+function validateSettingsSchema(value: unknown): asserts value is import("@/src/core").PluginSettingsSchema {
 	const invalid = (detail: string): never => { throw new Error(`Plugin settings mount must be a function or a valid row schema: ${detail}`); };
 	if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray((value as { rows?: unknown }).rows)) invalid("rows must be an array");
 	const keys = new Set<string>();
@@ -386,7 +386,7 @@ export class PluginFrontendManager {
 			};
 			if (typeof settings === "function") return dispose;
 			return {
-				update: (next: Partial<import("@/src/core/plugin-ui").PluginSettingsSchema>) => {
+				update: (next: Partial<import("@/src/core").PluginSettingsSchema>) => {
 					if (!registered || !this.current(life) || life.settings !== owned) return;
 					const schema = { ...owned, ...next };
 					validateSettingsSchema(schema);
@@ -396,7 +396,7 @@ export class PluginFrontendManager {
 			};
 		}) as PluginFrontendContext["registerSettings"];
 		const thisManager = this;
-		let ui: import("@/src/core/plugin-ui").PluginUi | undefined;
+		let ui: import("@/src/core").PluginUi | undefined;
 		const context: PluginFrontendContext = {
 			manifest, signal: life.controller.signal,
 			cleanup: cleanup => { this.addCleanup(life, cleanup); },

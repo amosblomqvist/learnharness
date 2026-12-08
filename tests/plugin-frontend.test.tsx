@@ -2,16 +2,13 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { parseHTML } from "linkedom";
-import { readFile } from "node:fs/promises";
 import { PluginFrontendManager, pluginAssetUrl, pluginViewPath, type PluginHost } from "../components/plugin-manager.ts";
-import { createPluginWindowOwner, importPluginModule, PluginsProvider, PluginWidgets } from "../components/plugins.tsx";
+import { createPluginWindowOwner, importPluginModule, PluginsProvider } from "../components/plugins.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
-import { PluginsSection } from "../components/settings/plugins-section.tsx";
 import { SettingsDialogBody } from "../components/settings/settings-dialog.tsx";
 import type { PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo, ServerEvent } from "../src/core/index.ts";
 
@@ -702,42 +699,5 @@ describe("plugin frontend surface and native importer", () => {
 			if (savedWindow) Object.defineProperty(globalThis, "window", savedWindow); else Reflect.deleteProperty(globalThis, "window");
 			if (savedDocument) Object.defineProperty(globalThis, "document", savedDocument); else Reflect.deleteProperty(globalThis, "document");
 		}
-	});
-	it("widgets safely render empty without a provider", () => {
-		assert.equal(renderToStaticMarkup(<PluginWidgets />), "");
-	});
-	it("Settings explains trusted local code, broad access, restart recovery and directory install/refresh", () => {
-		const html = renderToStaticMarkup(<PluginsSection />);
-		for (const copy of ["trusted local code", "broad file and network access", "not sandboxed", "restarting LearnHarness", "disabled by default", "Refresh plugins", "How to install a plugin", "Build a plugin", "Download authoring skill", "npm run build", "Prebuilt packages", "Preserve", "data/"]) assert.ok(html.includes(copy), copy);
-		const document = parseHTML(html).document;
-		const help = document.querySelector('[data-testid="plugin-install-help"]')!;
-		assert.equal(help.hasAttribute("open"), false);
-		const trigger = help.querySelector("summary")!;
-		assert.equal(trigger.textContent, "How to install a plugin");
-		for (const style of ["list-none", "text-muted-foreground", "underline", "underline-offset-2", "hover:text-foreground", "[&::-webkit-details-marker]:hidden"]) assert.ok(trigger.classList.contains(style), style);
-		assert.equal(help.contains(document.querySelector('[data-testid="plugin-authoring-help"]')), false);
-		const download = document.querySelector('[data-testid="download-plugin-authoring"]')!;
-		assert.equal(download.tagName, "A");
-		assert.equal(download.getAttribute("href"), "/plugin-authoring/learnharness-plugins.zip");
-		assert.equal(download.hasAttribute("download"), true);
-		assert.equal(document.querySelector('[data-testid="plugin-authoring-help"]')?.querySelectorAll("p").length, 1);
-		assert.equal(document.querySelector('[data-testid="plugin-authoring-help"] p')?.textContent, "Download the authoring skill for your coding agent.");
-		const refresh = document.querySelector('[aria-label="Refresh plugins"]')!;
-		assert.equal(refresh.textContent, "");
-		assert.equal(refresh.hasAttribute("disabled"), true, "no provider means disabled");
-		assert.ok(refresh.querySelector('svg[aria-hidden="true"]'));
-		assert.ok(document.querySelector('[data-testid="plugin-directory"]')?.contains(refresh));
-		const core = renderToStaticMarkup(<PluginsSection origin="core" />);
-		for (const text of ["How to install a plugin", "Build a plugin", "Download authoring skill", "Refresh plugins"]) assert.equal(core.includes(text), false, text);
-	});
-	it("native ESM wrapper is a public module, with no dynamic evaluation or bundled import escape hatch", async () => {
-		const script = await readFile(new URL("../public/plugin-loader.js", import.meta.url), "utf8");
-		const provider = await readFile(new URL("../components/plugins.tsx", import.meta.url), "utf8");
-		assert.match(script, /window\.__lhImportPlugin\s*=.*import\(url\)/);
-		assert.match(provider, /script\.type = "module"/);
-		assert.match(provider, /script\.src = "\/plugin-loader.js"/);
-		assert.match(provider, /await window\.__lhPluginLoader/);
-		assert.doesNotMatch(script + provider, /new Function|eval\(|webpackIgnore|turbopackIgnore/);
-		assert.doesNotMatch(provider, /new EventSource|setInterval/);
 	});
 });

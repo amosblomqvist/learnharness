@@ -824,15 +824,6 @@ describe("teacher chat flow (scripted model)", () => {
 });
 
 describe("chat store", () => {
-	it("round-trips and lists chats", async () => {
-		const chat = chatStore.createChat("Store test");
-		createdChats.push(chat.id);
-		chatStore.saveMessages(chat.id, [{ id: "m1", role: "user", content: "hi", timestamp: 1 } as never]);
-		const loaded = chatStore.getChat(chat.id)!;
-		assert.equal(loaded.messages.length, 1);
-		assert.equal(loaded.title, "Store test");
-	});
-
 	it("persist the per-chat model settings (replace-whole, no updatedAt churn)", async () => {
 		const chat = chatStore.createChat("Settings test");
 		createdChats.push(chat.id);

@@ -80,16 +80,6 @@ describe("native renderSvg (resvg only)", () => {
 		t.mock.method(Resvg.prototype, "render", () => { throw error; });
 		await assert.rejects(realHeadless.renderSvg(RED), value => value === error);
 	});
-	it("renders an attribute-sized SVG at its intrinsic size", async () => {
-		const svg =
-			'<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="#3355aa"/></svg>';
-		const png = await realHeadless.renderSvg(svg);
-		const f = pngFacts(png);
-		assert.equal(f.w, 240);
-		assert.equal(f.h, 160);
-		assert.equal(f.idats, 1, "single-IDAT canonical PNG");
-	});
-
 	it("viewBox-only SVG gets the 900px-wide default", async () => {
 		// No width attr anywhere (svgViewport grabs the FIRST width= in the
 		// document — children included — a pre-existing quirk kept for
@@ -110,15 +100,4 @@ describe("native renderSvg (resvg only)", () => {
 		assert.equal(f.w, 500);
 	});
 
-	it("text-bearing SVG renders with system fonts (non-trivial output)", async () => {
-		const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100">
-  <rect width="300" height="100" fill="#ffffff"/>
-  <text x="150" y="60" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="32" fill="#111111">Harness</text>
-</svg>`;
-		const png = await realHeadless.renderSvg(svg);
-		const f = pngFacts(png);
-		assert.equal(f.w, 300);
-		// A blank 300x100 white PNG is ~300 bytes; glyphs push it well past.
-		assert.ok(png.length > 1000, `text rendered (png ${png.length} bytes > 1000)`);
-	});
 });

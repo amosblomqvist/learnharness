@@ -176,7 +176,7 @@ describe("release gate — packaging-config drift guard", () => {
 			const pkg = label === "package name" ? { ...realPkg, name: "other" } : realPkg;
 			const verdict = verifyConfigAssumptions(config, pkg);
 			assert.ok(!verdict.ok);
-			assert.match(verdict.errors.join("\n"), /expected names no longer hold|would not land in the draft|no longer "learnharness"|productName is /);
+			assert.match(verdict.errors.join("\n"), /expected names no longer hold|would not land in the draft|no longer "learnharness-forked"|productName is /);
 		});
 	}
 });
@@ -314,8 +314,9 @@ describe("release gate — workflow wiring", () => {
 
 	it("can see drafts after ALL packaging jobs, only on real tag pushes", () => {
 		assert.ok(verify);
-		assert.equal(verify.needs, "package");
-		assert.equal(verify.if, "github.event_name == 'push'");
+		assert.deepEqual(verify.needs, ["gate", "package"]);
+		// Real releases only (tag push or workflow_call), decided once by the gate job.
+		assert.equal(verify.if, "needs.gate.outputs.release == 'true'");
 		// GitHub's release-list API hides drafts from read-only tokens.
 		assert.deepEqual(verify.permissions, { contents: "write" });
 		assert.equal(verify.env?.GH_TOKEN, undefined);
@@ -343,11 +344,18 @@ describe("release gate — workflow wiring", () => {
 
 	it("checks out the tagged revision and runs select + verify", () => {
 		const checkout = verify.steps.find((step: any) => step.uses?.startsWith("actions/checkout"));
-		assert.deepEqual(checkout.with, { ref: "${{ github.sha }}", "persist-credentials": false });
+		assert.deepEqual(checkout.with, { ref: "${{ needs.gate.outputs.sha }}", "persist-credentials": false });
 		const select = verify.steps.find((step: any) => step.run?.includes("verify-release.ts select"));
 		const final = verify.steps.find((step: any) => step.run?.includes("verify-release.ts verify"));
 		assert.ok(select && final);
-		assert.match(final.run, /--tag "\$GITHUB_REF_NAME"/);
+		for (const step of [select, final]) {
+			assert.match(step.run, /--tag "\$TAG"/);
+			assert.equal(step.env?.TAG, "${{ needs.gate.outputs.tag }}");
+		}
+		// In a called run github.ref/sha are the caller's; nothing may read them directly.
+		for (const step of verify.steps) {
+			assert.doesNotMatch(JSON.stringify(step), /GITHUB_REF_NAME|github\.sha|github\.ref\b/, String(step.name ?? step.uses));
+		}
 		// The gate's own job: nothing here may create, edit, publish, or delete.
 		for (const step of verify.steps) {
 			assert.equal(step.run?.includes("create") ?? false, false, String(step.name));

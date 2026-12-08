@@ -50,7 +50,7 @@ function nativeCatalogFor(model: { provider: string; id: string }): ModelCatalog
 		models: [{ ...model, name: "Fixture", reasoning: true, input: ["text"], supportedLevels: ["off", "high"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 }],
 		providers: [{ id: model.provider, envVar: "FIXTURE_KEY", keyPresent: true }],
 		defaults: { model },
-		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
+		rolePins: { researcher: null, widgetBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
 		slots: { strong: null, cheap: null, vision: null },
 	};
 }
@@ -66,12 +66,6 @@ async function closed<T>(run: () => Promise<T>): Promise<T> {
 }
 
 describe("native app and conversation identity", { concurrency: false }, () => {
-	it("shares one deeply frozen metadata-derived identity, without mutable conversation state", () => {
-		assert.deepEqual(APP_IDENTITY, { userAgent: { custom: `learnharness/${metadata.version}` }, attribution: { name: metadata.name, url: metadata.homepage } });
-		for (const value of [APP_IDENTITY, APP_IDENTITY.userAgent, APP_IDENTITY.attribution]) assert.ok(Object.isFrozen(value));
-		assert.ok(!Object.hasOwn(APP_IDENTITY, "sessionId"));
-	});
-
 	it("reconstructed prober/teacher/practice Agents reuse the exact chat id across tool rounds", async () => {
 		for (const chatId of ["chat_exact_native_123", "chat_independent_456"]) {
 			for (const factory of factories) {

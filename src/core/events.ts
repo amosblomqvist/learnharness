@@ -40,6 +40,9 @@ export interface ServerEvents {
 	/** A side conversation changed. Notify-then-fetch: open views refetch
 	 *  GET /api/chats/:id/side-chats. Closing never deletes it. */
 	"side-chats-changed": { chatId: string };
+	/** An inline widget's record changed (building, ready, failed).
+	 *  Notify-then-fetch: GET /api/chats/:chatId/widgets/:widgetId. */
+	"widget-changed": { chatId: string; widgetId: string };
 	/** Plugin availability/lifecycle changed; refetch installed packages. */
 	"plugins-changed": Record<string, never>;
 	/** Host workspaces changed (create, rename, delete, recover). */
@@ -70,6 +73,7 @@ export const SERVER_EVENT_TYPES = [
 	"record-changed",
 	"compaction-changed",
 	"side-chats-changed",
+	"widget-changed",
 	"plugins-changed",
 	"workspaces-changed",
 	"sync-changed",

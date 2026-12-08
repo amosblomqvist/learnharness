@@ -9,7 +9,7 @@
  * StudyTimeOverlay owns the fetches. It mounts as the LAST child of its
  * root (the drag-area DOM-order law, same as ChainTableOverlay).
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { XIcon } from "lucide-react";
 import { TopBar } from "@/components/top-bar";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,33 @@ export type StudyTimeState = "loading" | "ready" | "error";
 
 function minutesLabel(n: number): string {
 	return n === 1 ? "1 minute" : `${n} minutes`;
+}
+
+function groupPerChat(
+	perChat: readonly { chatId: string; ms: number }[],
+	titles: ReadonlyMap<string, string>,
+): { key: string; label: string; ms: number }[] {
+	const rows: { key: string; label: string; ms: number }[] = [];
+	let deletedMs = 0;
+	let deletedCount = 0;
+	for (const c of perChat) {
+		const title = titles.get(c.chatId);
+		if (title !== undefined) {
+			rows.push({ key: `chat:${c.chatId}`, label: title, ms: c.ms });
+		} else {
+			deletedMs += c.ms;
+			deletedCount++;
+		}
+	}
+	if (deletedCount > 0) {
+		rows.push({
+			key: "deleted",
+			label: deletedCount === 1 ? "deleted chat" : "deleted chats",
+			ms: deletedMs,
+		});
+		rows.sort((a, b) => b.ms - a.ms);
+	}
+	return rows;
 }
 
 const dayLabel = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -122,7 +149,7 @@ export function StudyTimeBody({
 			</p>
 		);
 	} else {
-		const perChat = summary.range.perChat;
+		const perChat = groupPerChat(summary.range.perChat, titles);
 		const maxChat = Math.max(0, ...perChat.map((c) => c.ms));
 		const hours = summary.range.hours;
 		const maxHour = Math.max(0, ...hours);
@@ -151,7 +178,7 @@ export function StudyTimeBody({
 							aria-pressed={range === r.key}
 							onClick={() => onRange(r.key)}
 							className={cn(
-								"flex h-full items-center justify-center rounded-full px-2.5 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill flex [--bw:0px] [--pill:1.375rem] items-center justify-center text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								range === r.key
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30",
@@ -169,12 +196,12 @@ export function StudyTimeBody({
 					) : (
 						<div data-testid="study-per-chat" className="flex flex-col gap-1.5">
 							{perChat.map((c) => (
-								<div key={c.chatId} className="flex items-center gap-3 text-xs">
-									<span className="w-48 shrink-0 truncate" title={titles.get(c.chatId) ?? "deleted chat"}>
-										{titles.get(c.chatId) ?? "deleted chat"}
+								<div key={c.key} className="flex items-center gap-3 text-xs">
+									<span className="w-48 shrink-0 truncate" title={c.label}>
+										{c.label}
 									</span>
 									<div className="h-3 min-w-0 flex-1 rounded-sm bg-muted">
-										<div className="h-full rounded-sm bg-primary" style={{ width: `${(c.ms / maxChat) * 100}%` }} />
+										<div className="h-full rounded-sm bg-primary" style={{ width: `${maxChat > 0 ? (c.ms / maxChat) * 100 : 0}%` }} />
 									</div>
 									<span className="w-16 shrink-0 text-right tabular-nums text-muted-foreground">{formatStudyDuration(c.ms)}</span>
 								</div>
@@ -238,12 +265,12 @@ export function StudyTimeOverlay({ open, onClose }: { open: boolean; onClose: ()
 	const [titles, setTitles] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [state, setState] = useState<StudyTimeState>("loading");
 
-	const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-	const fetchSummary = async (key: StudyRangeKey): Promise<StudySummary> => {
-		const res = await fetch(`/api/study?tz=${encodeURIComponent(tz())}&range=${key}`, { cache: "no-store" });
+	const fetchSummary = useCallback(async (key: StudyRangeKey): Promise<StudySummary> => {
+		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		const res = await fetch(`/api/study?tz=${encodeURIComponent(tz)}&range=${key}`, { cache: "no-store" });
 		if (!res.ok) throw new Error(`study ${res.status}`);
 		return (await res.json()) as StudySummary;
-	};
+	}, []);
 
 	useEffect(() => {
 		if (!open) return;
@@ -271,7 +298,7 @@ export function StudyTimeOverlay({ open, onClose }: { open: boolean; onClose: ()
 		return () => {
 			cancelled = true;
 		};
-	}, [open]);
+	}, [open, fetchSummary]);
 
 	useEffect(() => {
 		if (!open) return;

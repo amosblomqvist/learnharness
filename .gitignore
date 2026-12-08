@@ -30,3 +30,7 @@ xai-credentials.json*
 # dev-fresh launcher scratch (fresh-user sim): disposable per launch
 .fresh-data/
 .orch/
+
+# Claude Code: agent worktrees and personal overrides
+.claude/worktrees/
+.claude/settings.local.json

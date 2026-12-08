@@ -33,7 +33,7 @@ import { getHeadless, type HeadlessApi } from "./headless.ts";
  * loop renders it anyway, shows the image, and asks the model to look before
  * finishing. Nothing is delivered without having been looked at.
  *
- * Failure semantics mirror the demo-builder: { svg: "", notes: "FAILED: …" }.
+ * Failure semantics mirror the widget-builder: { svg: "", notes: "FAILED: …" }.
  *
  * IMAGE MODE (issue #363): with a learner image the maker annotates it
  * instead. The model sees the picture and places it with a placeholder

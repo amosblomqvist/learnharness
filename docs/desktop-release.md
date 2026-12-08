@@ -18,13 +18,13 @@ The custom app bar remains on all platforms. macOS has left traffic lights/syste
 
 ## Forked identity and data folder
 
-This fork packages with `appId` `com.learnharness.LearnHarnessForked` and `productName` `LearnHarness-forked`, storing `userData` in `<appData>/LearnHarness-forked` (`~/.config/LearnHarness-forked` on Linux, `~/Library/Application Support/LearnHarness-forked` on macOS, `%APPDATA%\LearnHarness-forked` on Windows). Development (`desktop:dev`) uses `LearnHarness-forked-dev`.
+This fork packages with `appId` `com.learnharness.LearnHarnessForked`, `productName` `LearnHarness-forked` and package `name` `learnharness-forked` (Linux binary, `.deb` package name, updater cache `learnharness-forked-updater`), storing `userData` in `<appData>/LearnHarness-forked` (`~/.config/LearnHarness-forked` on Linux, `~/Library/Application Support/LearnHarness-forked` on macOS, `%APPDATA%\LearnHarness-forked` on Windows). Development (`desktop:dev`) uses `LearnHarness-forked-dev`.
 
 Because `appId` changed from `com.learnharness.LearnHarness`, existing installs under the old identity will not auto-update into this build; users must install it fresh (on Windows and Linux it installs side by side with the original app).
 
 On launch, right after the app is ready and before it reads or writes any data, the app checks whether the forked `userData` folder has user data (`data/`, `auth.json`, `*-credentials.json`, `oauth-providers.json`; matched case-insensitively). If it has none and `<appData>/LearnHarness` (or `LearnHarness-dev` in dev) does, an "Import data from LearnHarness" dialog offers Copy / Start empty / Quit. Close the original app first.
 
-- **Copy** copies only those entries (chats, settings, sign-ins) through a staging folder with crash recovery. The original folder is never modified, and existing entries in the forked folder are never overwritten. If the copy fails, an "Import failed" dialog offers Retry / Start empty / Quit.
+- **Copy** copies only those entries (chats, settings, sign-ins) through a staging folder with crash recovery. `data/sync/state.json` is left out, so the fork gets its own sync device ID and its own Google Drive folder (`LearnHarness-forked`) instead of the original's `LearnHarness`. The original folder is never modified, and existing entries in the forked folder are never overwritten. If the copy fails, an "Import failed" dialog offers Retry / Start empty / Quit.
 - **Start empty** creates an empty `data/` folder so the import is not offered again.
 - **Quit** closes the app without changes; the dialog reappears at the next launch.
 - The dialog is not shown when the forked folder already has user data or the original has none.
@@ -64,12 +64,15 @@ npx electron-builder --linux --x64 --publish never # Linux
 
 ## CI and release modes
 
-[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux. Its `macos-15` job does not compile the release icon.
+[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, and Linux. Its `macos-15` job does not compile the release icon. CI is also callable, so Prepare release can run it on the release commit before main moves.
 
-[Desktop release](../.github/workflows/release.yml) has two modes:
+A release starts from one of three entry points:
 
+- **Prepare release (normal path):** a manual workflow, [`prepare-release.yml`](../.github/workflows/prepare-release.yml). Pick a bump (`patch`, `minor`, or `major`) and a ref (default `dev`). The [runbook](#release-runbook) below lists each step.
+- **Tag push (alternate path):** a `v<package.json version>` tag pushed to origin. The gate job fails unless the tag equals the package.json version, the commit is on origin/main, and a CI run of a push to main passed on that exact SHA. The gate does not rerun typecheck, tests, or lint. The CI run on that SHA covers them. Every push to main starts that CI run, including the `RELEASE_TOKEN` push from Prepare release. Push the tag only after the run is green. A tag pushed earlier fails the gate; pushing the same tag again does nothing, so once CI on that commit is green, re-run the failed Desktop release run with **Re-run all jobs**.
 - **Manual dispatch:** unsigned rehearsal installers retained as workflow artifacts for seven days. No signing secrets, release creation, or publication. macOS notarization is skipped; these are not production installers.
-- **Matching `v<package.json version>` tag:** gates, one shared draft-preparation job, three OS packaging/upload jobs, then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS is signed and notarized only when the Apple secrets are configured; otherwise the job warns and builds unsigned. **The workflow never publishes the draft.**
+
+[Desktop release](../.github/workflows/release.yml) is reusable through `workflow_call`, and Prepare release calls it for packaging. The tag push and Prepare release paths run the same packaging: one shared draft-preparation job, three OS packaging/upload jobs, then read-only draft verification. Published or ambiguous existing releases fail preparation. Runs for the same tag serialize rather than cancelling uploads. macOS is signed and notarized only when the Apple secrets are configured; otherwise the job warns and builds unsigned. **The workflow never publishes the draft.**
 
 ### Draft verification
 
@@ -102,17 +105,124 @@ This fork has no Apple Developer account, so its published macOS builds are **un
 | `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password |
 | `APPLE_TEAM_ID` | Apple developer team ID |
 
-The workflow maps the certificate to `CSC_LINK`/`CSC_KEY_PASSWORD`; signing credentials reach packaging only, not the Next build. The built-in `GITHUB_TOKEN` supplies scoped `GH_TOKEN`; no separate release token is needed. Never commit keys, certificates, passwords, or environment-secret files.
+The workflow maps the certificate to `CSC_LINK`/`CSC_KEY_PASSWORD`; signing credentials reach packaging only, not the Next build. The built-in `GITHUB_TOKEN` supplies scoped `GH_TOKEN` for packaging and draft uploads; no signing-related release token is needed. Prepare release separately needs `RELEASE_TOKEN` for its branch pushes (see [Requirements and risks](#requirements-and-risks)). Never commit keys, certificates, passwords, or environment-secret files.
+
+## First release with the pipeline (one time)
+
+Main does not have `prepare-release.yml` yet, and GitHub offers manual dispatch only for workflows on the default branch. So v0.8.2 is released once by hand through the tag-push path:
+
+1. Open a pull request from dev to main that contains this pipeline, and merge it. The push to main starts CI there.
+2. Update main, then set the version and push the release commit:
+   ```sh
+   git switch main && git pull
+   npm version 0.8.2 --no-git-tag-version
+   git add package.json package-lock.json
+   git commit -m "release: v0.8.2"
+   git push origin main
+   ```
+   Always run `git switch main && git pull`. If main's package.json is already 0.8.2, skip only the version edit, commit and push (the last four commands): there is nothing to bump, and the next steps use main's current commit.
+3. Wait until the CI run for the commit you are about to tag on main is green.
+4. Tag that exact main commit, the one whose CI succeeded, and push the tag (`git tag -a v0.8.2 -m "Release v0.8.2" <sha>` if HEAD has moved since). Desktop release starts, and its gate checks the tag, main ancestry and the green CI run:
+   ```sh
+   git tag -a v0.8.2 -m "Release v0.8.2"
+   git push origin v0.8.2
+   ```
+5. Inspect the draft and publish it (runbook steps 3 to 5 below).
+6. Merge main into dev, so dev carries 0.8.2.
+
+After that, always start Prepare release with **Use workflow from: main**. The run uses `ci.yml` and `release.yml` as they are on main, which is the previous release. A change to CI or packaging on dev therefore takes effect one release later.
 
 ## Release runbook
 
-1. Agree scope/version and complete relevant gates and human functional acceptance. Use manual dispatch if rehearsal installers are useful; unsigned rehearsal does not prove macOS signing.
-2. Update package/lockfile versions, check the intended source on main, and push the authorized matching tag. Without signing secrets the macOS packages are unsigned.
-3. Wait for **all OS jobs and Verify draft release**. Inspect the single draft's tag, notes, 11 assets, and feeds. Diagnose failures before retrying. Re-upload replaces same-named assets; stale extras still fail. Deleting assets/releases is a mutation, not verification.
+Before you start, agree the scope and version and finish the human functional acceptance on the ref. Use manual dispatch if rehearsal installers are useful; unsigned rehearsal does not prove macOS signing.
+
+1. Start Prepare release from the Actions tab (**Use workflow from: main**) with a bump and a ref. The run then:
+   - merges the ref into main in the runner's working tree. It stops if the ref is not a valid branch name, has nothing main lacks, or conflicts with main. On a conflict, merge main into the ref, resolve it there, and run again.
+   - computes the version from origin only: the highest stable `vX.Y.Z` tag from `git ls-remote --tags origin`, plus the bump. Releases with that tag, draft or published, count as taken.
+   - commits the merge, then a `release: vX.Y.Z` commit that sets the version in package.json and package-lock.json. No install and no lifecycle scripts run. The commit is force-pushed to `release/vX.Y.Z` with `RELEASE_TOKEN`. Main is not touched yet.
+   - runs CI on the release commit.
+   - fast-forwards main to the release commit with `RELEASE_TOKEN`, then pushes the annotated tag `vX.Y.Z` with `GITHUB_TOKEN`. The main push is never forced. It fails if main moved during the run.
+   - syncs main into dev with `RELEASE_TOKEN`: a fast-forward when possible, otherwise a merge commit. If the merge conflicts, it pushes the branch `sync/vX.Y.Z-main-into-dev` at the release commit with `RELEASE_TOKEN` and opens a pull request from that branch into dev with `GITHUB_TOKEN`, or warns and links the one already open. The head is never main itself: resolving conflicts on the web would then write dev into main. Resolve the conflicts on the sync branch, merge, and delete the branch afterwards. Opening the pull request with `GITHUB_TOKEN` starts no CI; CI runs on the pull request once the conflict resolution is pushed to the sync branch.
+   - packages on macOS, Windows, and Linux, creates one draft with generated release notes, and verifies the draft.
+   - deletes `release/vX.Y.Z` once packaging and draft verification have succeeded. The deletion depends only on packaging: a failed dev sync does not keep the branch, and a failed packaging run does.
+2. The version planner stops the run before any commit if:
+   - package.json and package-lock.json versions disagree.
+   - origin has no stable `vX.Y.Z` tag.
+   - the release of the previous (highest) tag is still a draft or does not exist. Use **Re-run failed jobs** on its run, or publish it. To abandon it, see [Failure after the tag exists](#failure-after-the-tag-exists).
+   - the next tag, or a release for it, already exists on origin.
+   - package.json is already at or above the next version. The pipeline does the bump, so a manual version bump on dev is refused. Remove it from the ref and run again. The one exception is a retry of an abandoned release: when main's package.json (read before the merge) already equals the next version, package.json may equal it too. The run then skips the bump and still makes the `release: vX.Y.Z` commit.
+3. Wait for the run to finish, then inspect the single draft's tag, notes, 11 assets, and feeds. Rewrite the generated notes as needed. Diagnose failures before retrying. Re-upload replaces same-named assets; stale extras still fail. Deleting assets/releases is a mutation, not verification.
 4. If editing draft metadata, include canonical **`tag_name: "v<version>"` in every metadata PATCH**, even for title/body changes; omission has reset tags before. Re-read tag, draft status, and assets afterward. A tag correction does not authorize deleting/recreating a release.
-5. The owner checks the packaged build as needed and explicitly publishes the complete draft. Confirm public installers/feeds and website links; use a prior installed version for real update-path checks.
+5. The owner checks the packaged build as needed and explicitly publishes the complete draft. Publishing is still manual. Confirm public installers/feeds and website links; use a prior installed version for real update-path checks.
 
 Shell, native-module, packaging/updater, or Electron changes warrant focused platform checks: install/open, window controls/dragging/zoom, setup/resume, PDF/SVG, and demo helper. Fixture gates do not prove account functionality or lesson quality. Do not repeat accepted feature testing without a concrete risk.
+
+### Failure handling
+
+- **CI fails on the release commit:** main and tags are untouched, and `release/vX.Y.Z` stays for diagnosis. Fix the ref (dev), then run Prepare release again. The next run rebuilds the release branch from the ref.
+- **Anything fails after the tag exists** (packaging, draft verification, cleanup): see [Failure after the tag exists](#failure-after-the-tag-exists).
+- **Demo smoke flake:** the packaged demo runtime smoke step has flaked on CI runners with `browser-service handshake timed out`. It retries once automatically with a warning annotation. A second failure fails the job.
+
+#### Failure after the tag exists
+
+Once promote has run, main holds the release commit and the tag `vX.Y.Z` exists. Pick the rerun by what failed:
+
+- **An upload failed** (a packaging job failed or was cancelled before or during upload): use **Re-run failed jobs** on that run.
+- **Draft verification failed but packaging succeeded** (for example `latest.yml` is missing from the draft): re-run the affected packaging job on its own (open the run, re-run that specific Package job), or repair the draft by hand, then re-run the verification job. **Re-run failed jobs** would only repeat the verification against the same draft.
+
+A rerun reuses an existing draft and leaves its notes alone, and promote skips a tag that already points at the release commit. Every packaging attempt first checks that the remote tag still points at the built commit, and fails before uploading if it does not (a stale run after the tag was recreated elsewhere). Do not start a new Prepare release instead: the planner refuses it while the previous tag's release is a draft or missing.
+
+If the release needs a code fix, abandon it and release the same version again:
+
+1. Fix the problem on dev (merge the fix there as usual).
+2. Delete the draft release `vX.Y.Z` on the Releases page. Only a draft: never delete a published release.
+3. Delete the remote tag:
+   ```sh
+   git push origin :refs/tags/vX.Y.Z
+   ```
+   Anyone with the old tag locally removes it with `git tag -d vX.Y.Z`.
+4. Run Prepare release with the same bump. The highest tag is the previous release again, so the planner picks `vX.Y.Z` once more. Main still carries the abandoned release commit at that version, so the planner accepts package.json at `vX.Y.Z`, and the run commits `release: vX.Y.Z` without a bump on top of the merge with the fix. If dev brings no new changes, the run stops with "nothing to release".
+
+### Requirements and risks
+
+**Setup.** Prepare release needs one repository secret, `RELEASE_TOKEN`. The first step of the run fails with an error naming the secret when it is missing. To create it:
+
+1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Set **Resource owner** to `MrJoelao` and **Repository access** to **Only select repositories → MrJoelao/learnharness**.
+3. Under **Repository permissions**, set **Contents: Read and write** and **Workflows: Read and write**. Leave everything else at No access; Metadata: Read-only is added automatically.
+4. Pick an expiration and generate the token.
+5. In the repository, open **Settings → Secrets and variables → Actions → New repository secret**, name it `RELEASE_TOKEN`, and paste the token. When the token expires, generate a new one and update the secret.
+
+The repository setting **Allow GitHub Actions to create and approve pull requests** (Settings → Actions → General) is on. The main-to-dev pull request fallback needs it.
+
+**Which token does what.** The run keeps the two tokens apart:
+
+| Action | Token | Why |
+| --- | --- | --- |
+| Push `release/vX.Y.Z`, main, dev, `sync/vX.Y.Z-main-into-dev` | `RELEASE_TOKEN` | `GITHUB_TOKEN` cannot push commits that change `.github/workflows/`, and main and dev can differ there. |
+| Push the tag `vX.Y.Z` | `GITHUB_TOKEN` | Pushes with `GITHUB_TOKEN` trigger no workflows, so the tag push does not start a second Desktop release run. |
+| Checkouts, GitHub API, pull requests | `GITHUB_TOKEN` | No reason to widen them. |
+
+The branch pushes send `RELEASE_TOKEN` as a one-off header through environment variables. It is never on the command line or written to `.git/config`, and the checkout keeps its default credentials.
+
+GitHub accepts the tag push with `GITHUB_TOKEN` even though the tagged commit changes workflow files, as long as that commit is already on the remote. Promote pushes main first, so this holds. A probe on this fork confirmed it ([run 48007081225](https://github.com/MrJoelao/learnharness/actions/runs/48007081225)): an annotated tag pushed with `git push` and `GITHUB_TOKEN` (`contents: write`) on an already-pushed commit that adds a workflow file was accepted, and so was creating the tag through the REST API.
+
+**Side effects and risks.**
+
+- The `RELEASE_TOKEN` pushes to main and dev start the normal CI workflow on those branches, like any push. That run is what the tag-push path checks. The push to `release/vX.Y.Z` starts nothing: CI runs on pushes to main and dev only, and Desktop release only on `v*` tags. Those CI runs use their branch's concurrency group (`ci-refs/heads/main`, `ci-refs/heads/dev`), separate from the `ci-call-<sha>` group of the CI that Prepare release calls, so neither cancels the other.
+- Branch pushes are attributed to the token's owner, not to `github-actions[bot]`; the commits are still authored by `github-actions[bot]`. If main or dev get branch protection, the token's owner must be allowed to push.
+- If the dev sync fails (for example dev moved during the run), packaging is not affected and the release branch is still deleted. Sync dev by hand.
+
+### Local clone hygiene
+
+This fork's tags must come only from origin. `upstream` and `mastery` publish `vX.Y.Z` tags with the same names, so a plain `git fetch` from either can pull in tags that clash with the fork's. Set `--no-tags` for each:
+
+```sh
+git config remote.upstream.tagOpt --no-tags
+git config remote.mastery.tagOpt --no-tags
+```
+
+The pipeline reads only origin's tags (`git ls-remote --tags origin`), so a local clone's extra tags cannot change the version it picks.
 
 ## Updates and website notification
 

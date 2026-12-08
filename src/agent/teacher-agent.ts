@@ -5,7 +5,8 @@ import { providerEventObserver } from "./provider-events.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { effectivePromptSegments, sessionReferencesSegment } from "./prompt-segments.ts";
+import { effectivePromptSegments, readPersonalInstructions, sessionReferencesSegment, sourceFragmentTexts } from "./prompt-segments.ts";
+import { DEFAULT_STYLE_ID, resolveBuiltinStyle } from "./teaching-styles.ts";
 import { sourceDocumentsSegment } from "./source-documents.ts";
 import type { SessionReference } from "../core/contracts/chat.ts";
 import {
@@ -29,6 +30,7 @@ import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
+import type { AnyAgentTool } from "./tool-execute.ts";
 
 /**
  * The two teaching-side agents: the PROBER and
@@ -60,8 +62,8 @@ export type AgentKind = "prober" | "teacher" | "practice";
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
-	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", "visual_explanation", sendToUserTool.name,
+	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "demo" /* retired; old transcripts still render it */, "probe_done", "read", "ls", "find", "grep",
+	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -70,8 +72,10 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 // the static-file seam; the local fragment discovery helpers are retired.
 
 /** Exported for tests: assert what composes into the model's prompt.
- *  Composition order: shared base → shared/ fragments (both agents, the
- *  sources-v1 seam for cross-agent doctrine) → the agent's own fragments.
+ *  Prober: shared base → prober/ fragments → shared/ fragments. Practice:
+ *  practice/ fragments → its shared allowlist. Teacher: the teaching style
+ *  body (`opts.styleBody`, default the Socratic built-in) → teacher/
+ *  session mechanics (source only, never overridden) → shared/ fragments.
  *
  *  P2 reconciliation (2026-09-19): composition is DELEGATED to the store
  *  module's effectivePromptSegments — one canonical segment-discovery
@@ -85,10 +89,23 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
  *  tests/prompt-overrides.test.ts). Overrides are a static-file read
  *  through config paths, not request state — the store import carries no
  *  chat/job machinery. */
-export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>): string {
+export function composeInstructions(
+	kind: AgentKind,
+	switches?: Record<string, boolean>,
+	opts?: { styleBody?: string },
+): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
-	return segments
-		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
+	const effective = (list: typeof segments) => list.map((s) => (s.enabled ? s.overrideText! : s.sourceText));
+	// Teacher: the teaching style (which carries the base when it asks for
+	// it) → the fixed teacher/ session mechanics (source only) → shared/.
+	const texts = kind === "teacher"
+		? [
+			opts?.styleBody ?? resolveBuiltinStyle(DEFAULT_STYLE_ID, switches ?? {})!.body,
+			...sourceFragmentTexts("teacher"),
+			...effective(segments.filter((s) => s.path.startsWith("shared/"))),
+		]
+		: effective(segments);
+	return texts
 		.map((t) => t.trim())
 		.filter(Boolean)
 		.join("\n\n---\n\n");
@@ -128,12 +145,12 @@ export interface AgentBuildOptions {
 	validateContext?: (messages: readonly AgentMessage[]) => void;
 	/** Tests may pass a bare tool registry to drive deterministic flows.
 	 *  An explicit registry is NEVER toggle-filtered — the caller owns it. */
-	tools?: Record<string, AgentTool<any>>;
+	tools?: Record<string, AnyAgentTool>;
 	/** Server-owned per-turn resolver. Additive only; explicit tools test overrides
 	 * bypass contributions entirely. No conversation identity means no factory call. */
 	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[]) => {
 		instructions: readonly string[];
-		tools: readonly AgentTool<any>[];
+		tools: readonly AnyAgentTool[];
 		questionTypes?: readonly NativePluginQuestionContribution[];
 		problemTypes?: readonly NativePluginProblemContribution[];
 	};
@@ -149,6 +166,9 @@ export interface AgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
+	/** Teacher only: the resolved teaching-style body. Absent → the default
+	 *  (Socratic) built-in style. Ignored by prober and practice. */
+	teachingStyleBody?: string;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -214,8 +234,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
-	const composedPrompt = opts.promptSwitches
-		? composeInstructions(kind, opts.promptSwitches)
+	const styleBody = kind === "teacher" ? opts.teachingStyleBody : undefined;
+	const composedPrompt = opts.promptSwitches || styleBody !== undefined
+		? composeInstructions(kind, opts.promptSwitches, { styleBody })
 		: composedInstructions[kind]!;
 	const basePrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const references = sessionReferencesSegment(opts.references ?? []);
@@ -225,7 +246,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [
 		...tools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
-			? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
+			? { ...tool, execute: createReadTool(engine.model).execute as AnyAgentTool["execute"] }
 			: tool),
 		...(sendToUserApplies(kind, engine.model, opts.tools !== undefined)
 			? [withArgumentHeal(sendToUserTool)]
@@ -239,9 +260,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
-		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt;
+	// Personal instructions always compose LAST, read fresh per construction.
+	const personal = readPersonalInstructions();
+	const systemPrompt = [builtinPrompt, ...(contributions?.instructions ?? []), ...(personal ? [personal] : [])]
+		.join("\n\n---\n\n");
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
@@ -349,7 +371,7 @@ export function createProberAgent(ctx: ProberToolContext, opts: AgentBuildOption
  * The TEACHER (agent B): enters at planning (the probe is already
  * concluded — its assessment is in the transcript), owns plan_init and the
  * full toolset (teach questions with validated nodeId, the map, research,
- * demos).
+ * visual).
  */
 export function createTeacherAgent(
 	// Optional so tests can construct a bare mock-driven agent (no storage
@@ -369,10 +391,10 @@ export function createTeacherAgent(
  *  invalidInputResult isError result the model retries on, pi 1.0
  *  convention) but NO per-session nodeId check (no record to read),
  *  plus ask. */
-export function bareQuestionTools(): Record<string, AgentTool<any>> {
+export function bareQuestionTools(): Record<string, AnyAgentTool> {
 	// A typed const (not an inline literal): the specific AgentTool typing
 	// gives execute its precise Static input; heterogeneous records take
-	// AgentTool<any>, whose loose Static would smudge it to unknown.
+	// AnyAgentTool, whose loose Static would smudge it to unknown.
 	const quiz: AgentTool<typeof quizInputObject> = {
 		name: "quiz",
 		label: "quiz",

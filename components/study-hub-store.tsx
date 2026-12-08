@@ -292,7 +292,7 @@ export function StudyHubStoreCard({
 				return (
 					<span
 						data-testid={`store-badge-installed-${item.key}`}
-						className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-600 dark:text-emerald-400"
+						className="inline-flex items-center gap-1 rounded-md border border-success/30 bg-success/10 px-1.5 py-0.5 text-[10.5px] font-medium text-success"
 					>
 						<CheckCircle2Icon className="size-3" />
 						<span>Installed</span>

@@ -316,7 +316,7 @@ function CriterionSection({
 				{count > 0 && (
 					<span
 						data-testid="graph-filter-count"
-						className="rounded-full bg-accent px-1.5 text-[10px] tabular-nums text-foreground"
+						className="lh-pill flex [--bw:0px] [--pill:1rem] items-center bg-accent text-[10px] tabular-nums text-foreground"
 					>
 						{count}
 					</span>

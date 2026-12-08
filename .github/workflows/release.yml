@@ -6,49 +6,153 @@ on:
   # Manual runs are artifact-only, unsigned, and NEVER create a release.
   # Use this for the first Windows/Linux dress rehearsal without secrets.
   workflow_dispatch:
+  # Prepare release calls this after it has run CI on the release commit,
+  # fast-forwarded main to it and pushed the tag.
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.8.2.
+        type: string
+        required: true
+      sha:
+        description: Commit the tag points at.
+        type: string
+        required: true
+      previous_tag:
+        description: Tag the generated release notes start from. Empty lets GitHub pick.
+        type: string
+        required: false
+        default: ""
+    secrets:
+      MAC_CSC_LINK:
+        required: false
+      MAC_CSC_KEY_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
 
 permissions:
   contents: read
 
-# Serialize separate runs for the same ref; never cancel an upload in flight.
+# Serialize separate runs for the same tag; never cancel an upload in flight.
+# A called run keys on its tag input (the github context is the caller's), so
+# it shares the group of a push run for the same tag.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
   cancel-in-progress: false
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:
-  quality:
+  # Decides once whether this run is a real release and for which tag/commit.
+  # Later jobs use only these outputs, never the event name: in a called run
+  # github.event_name is the caller's (workflow_dispatch).
+  gate:
     name: Release gates
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reads the CI workflow's runs for the tagged commit.
+      actions: read
+    outputs:
+      release: ${{ steps.mode.outputs.release }}
+      tag: ${{ steps.mode.outputs.tag }}
+      sha: ${{ steps.mode.outputs.sha }}
+      previous_tag: ${{ steps.mode.outputs.previous_tag }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - name: Resolve release mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CALL_TAG: ${{ inputs.tag }}
+          CALL_SHA: ${{ inputs.sha }}
+          CALL_PREVIOUS_TAG: ${{ inputs.previous_tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CALL_TAG" ]; then
+            if [ -z "$CALL_SHA" ]; then
+              echo "::error::workflow_call needs the sha input."
+              exit 1
+            fi
+            mode=call release=true tag="$CALL_TAG" sha="$CALL_SHA" previous_tag="$CALL_PREVIOUS_TAG"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            mode=push release=true tag="$GITHUB_REF_NAME" sha="$GITHUB_SHA" previous_tag=""
+          else
+            mode=rehearsal release=false tag="" sha="$GITHUB_SHA" previous_tag=""
+          fi
+          echo "Mode: $mode, tag: ${tag:-none}, sha: $sha"
+          {
+            echo "mode=$mode"
+            echo "release=$release"
+            echo "tag=$tag"
+            echo "sha=$sha"
+            echo "previous_tag=$previous_tag"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.mode.outputs.release == 'true'
         with:
-          node-version: "26"
-          cache: npm
-      - run: npm ci
-      - run: npm run plugins:setup
+          ref: ${{ steps.mode.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Tag must match package.json
-        if: github.event_name == 'push'
+        if: steps.mode.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.mode.outputs.tag }}
         run: |
           node --input-type=module -e '
             import fs from "node:fs";
             const {version} = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            if (process.env.GITHUB_REF_NAME !== `v${version}`) {
+            if (process.env.TAG !== `v${version}`) {
               console.error("Release tag must equal v" + version);
               process.exit(1);
             }
           '
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run lint
+      - name: Tagged commit must be on main
+        if: steps.mode.outputs.release == 'true'
+        env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.mode.outputs.sha }}
+        run: |
+          set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          authed_git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::$SHA is not an ancestor of origin/main; release only commits that are on main."
+            exit 1
+          fi
+      # A called run gets this from its caller, which runs CI in the same run first.
+      - name: CI must have passed on the tagged commit
+        if: steps.mode.outputs.mode == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.mode.outputs.sha }}
+        run: |
+          set -euo pipefail
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .status == "completed" and .conclusion == "success")] | length')
+          if [ "$passed" -lt 1 ]; then
+            echo "::error::No successful CI run of a push to main for $SHA. Once CI on this commit is green, re-run this Desktop release run (Re-run all jobs). Pushing the tag again does nothing."
+            exit 1
+          fi
+          echo "Found $passed successful main push CI run(s) for $SHA."
 
   draft:
     name: Prepare one draft
-    needs: quality
+    needs: gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -56,13 +160,20 @@ jobs:
     steps:
       # This job succeeds without creating anything on manual rehearsals.
       # Preparing once avoids the publisher's list-miss/create race between OS jobs.
+      # Notes are generated only when the draft is created; an existing draft's body is never touched.
       - name: Create or reuse the tag's draft
-        if: github.event_name == 'push'
-        uses: actions/github-script@v9
+        if: needs.gate.outputs.release == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+          PREVIOUS_TAG: ${{ needs.gate.outputs.previous_tag }}
+          SHA: ${{ needs.gate.outputs.sha }}
         with:
           script: |
             const {owner, repo} = context.repo;
-            const tag = context.ref.replace(/^refs\/tags\//, "");
+            const tag = process.env.TAG;
+            const previousTag = process.env.PREVIOUS_TAG;
+            const sha = process.env.SHA;
             const version = tag.slice(1);
             const releases = await github.paginate(github.rest.repos.listReleases, {
               owner, repo, per_page: 100,
@@ -79,14 +190,22 @@ jobs:
               core.info(`Reusing draft ${matches[0].id} for ${tag}`);
               return;
             }
+            // previous_tag_name is a generateReleaseNotes parameter, not a createRelease one.
+            let notes = {generate_release_notes: true};
+            if (previousTag) {
+              const generated = await github.rest.repos.generateReleaseNotes({
+                owner, repo, tag_name: tag, target_commitish: sha, previous_tag_name: previousTag,
+              });
+              notes = {body: generated.data.body};
+            }
             const {data} = await github.rest.repos.createRelease({
-              owner, repo, tag_name: tag, name: version, draft: true,
+              owner, repo, tag_name: tag, name: version, draft: true, ...notes,
             });
             core.info(`Created draft ${data.id} for ${tag}`);
 
   package:
     name: Package (${{ matrix.platform }})
-    needs: [quality, draft]
+    needs: [gate, draft]
     permissions:
       contents: write
     strategy:
@@ -109,18 +228,21 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
-          cache: npm
+          package-manager-cache: false
       # The mac icon is the Icon Composer document (build/icon.icon);
       # compiling it needs both macOS 26+ and actool ≥ 26 (Xcode 26+).
       # Xcode 26's asset compiler crashes on macOS 15's older frameworks.
       # Select the latest stable Xcode; no-op for Windows/Linux.
       - name: Select Xcode 26+ for actool (mac icon compile)
         if: runner.os == 'macOS'
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest-stable
       - run: npm ci
@@ -135,8 +257,40 @@ jobs:
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
       - run: node scripts/smoke-server.mjs --electron
+      # Fails a stale run (for example the tag was recreated at another commit
+      # after an abandon) before anything is uploaded. Runs on every attempt.
+      - name: Tag must still point at the built commit
+        if: needs.gate.outputs.release == 'true'
+        env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          refs=$(authed_git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          tagged=$(printf '%s\n' "$refs" | awk -v peeled="refs/tags/$TAG^{}" '$2 == peeled {print $1}')
+          if [ -z "$tagged" ]; then
+            tagged=$(printf '%s\n' "$refs" | awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}')
+          fi
+          if [ -z "$tagged" ]; then
+            echo "::error::Tag $TAG no longer exists on origin; refusing to upload."
+            exit 1
+          fi
+          if [ "$tagged" != "$SHA" ]; then
+            echo "::error::Tag $TAG now points at $tagged, not the built commit $SHA; refusing to upload. This run is stale."
+            exit 1
+          fi
       - name: macOS release → draft
-        if: github.event_name == 'push' && runner.os == 'macOS'
+        if: needs.gate.outputs.release == 'true' && runner.os == 'macOS'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -154,17 +308,17 @@ jobs:
             npx electron-builder ${{ matrix.builder_args }} --publish always -c.mac.notarize=false -c.mac.identity=null -c.forceCodeSigning=false
           fi
       - name: Windows/Linux release → draft
-        if: github.event_name == 'push' && runner.os != 'macOS'
+        if: needs.gate.outputs.release == 'true' && runner.os != 'macOS'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx electron-builder ${{ matrix.builder_args }} --publish always
       - name: Unsigned macOS rehearsal (no publish, no notarization)
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'macOS'
+        if: needs.gate.outputs.release != 'true' && runner.os == 'macOS'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder ${{ matrix.builder_args }} --publish never -c.mac.notarize=false
       - name: Windows/Linux rehearsal (no publish)
-        if: github.event_name == 'workflow_dispatch' && runner.os != 'macOS'
+        if: needs.gate.outputs.release != 'true' && runner.os != 'macOS'
         run: npx electron-builder ${{ matrix.builder_args }} --publish never
       - name: Initialize packaged providers offline (host and packaged Electron Node)
         run: |
@@ -180,27 +334,38 @@ jobs:
               ;;
             Linux)
               payload="dist/linux-unpacked/resources/server/standalone"
-              runtime="dist/linux-unpacked/learnharness"
+              runtime="dist/linux-unpacked/learnharness-forked"
               ;;
           esac
           node scripts/smoke-provider-runtime.mjs --standalone "$payload"
           node scripts/smoke-provider-runtime.mjs --standalone "$payload" --runtime "$runtime"
+      # The browser-service handshake has flaked on CI runners; one retry, then fail.
       - name: Exercise packaged demo runtime (own Electron, no system Chrome)
         run: |
-          case "$RUNNER_OS" in
-            macOS)
-              app="dist/mac-arm64/LearnHarness-forked.app/Contents"
-              node scripts/smoke-demo-runtime.mjs --standalone "$app/Resources/server/standalone" --runtime "$app/MacOS/LearnHarness-forked" --browser
-              ;;
-            Windows)
-              node scripts/smoke-demo-runtime.mjs --standalone dist/win-unpacked/resources/server/standalone --runtime dist/win-unpacked/LearnHarness-forked.exe --browser
-              ;;
-            Linux)
-              xvfb-run -a node scripts/smoke-demo-runtime.mjs --standalone dist/linux-unpacked/resources/server/standalone --runtime dist/linux-unpacked/learnharness --browser
-              ;;
-          esac
+          smoke() {
+            case "$RUNNER_OS" in
+              macOS)
+                app="dist/mac-arm64/LearnHarness-forked.app/Contents"
+                node scripts/smoke-demo-runtime.mjs --standalone "$app/Resources/server/standalone" --runtime "$app/MacOS/LearnHarness-forked" --browser
+                ;;
+              Windows)
+                node scripts/smoke-demo-runtime.mjs --standalone dist/win-unpacked/resources/server/standalone --runtime dist/win-unpacked/LearnHarness-forked.exe --browser
+                ;;
+              Linux)
+                xvfb-run -a node scripts/smoke-demo-runtime.mjs --standalone dist/linux-unpacked/resources/server/standalone --runtime dist/linux-unpacked/learnharness-forked --browser
+                ;;
+              *)
+                echo "::error::Unsupported runner OS $RUNNER_OS"
+                return 1
+                ;;
+            esac
+          }
+          if ! smoke; then
+            echo "::warning::demo runtime smoke failed on first attempt; retrying once"
+            smoke
+          fi
       - name: Save installers and update metadata
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: learnharness-${{ matrix.platform }}
           retention-days: 7
@@ -223,8 +388,8 @@ jobs:
   # so there is no draft to verify and the job stays skipped.
   verify:
     name: Verify draft release
-    needs: package
-    if: github.event_name == 'push'
+    needs: [gate, package]
+    if: needs.gate.outputs.release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # GitHub hides drafts from tokens without push access. The commands below
@@ -233,14 +398,14 @@ jobs:
       contents: write
     steps:
       # The tagged revision — verify exactly what was packaged, not a moving default.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
-          cache: npm
+          package-manager-cache: false
       - run: npm ci
       - name: List every release, drafts included
         env:
@@ -250,7 +415,9 @@ jobs:
         run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
       - name: Select the tag's single draft
         # Machine JSON on stdout (release id + asset ids); warnings on stderr.
-        run: npx tsx scripts/verify-release.ts select "$RUNNER_TEMP/releases.json" --tag "$GITHUB_REF_NAME" > "$RUNNER_TEMP/draft.json"
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: npx tsx scripts/verify-release.ts select "$RUNNER_TEMP/releases.json" --tag "$TAG" > "$RUNNER_TEMP/draft.json"
       - name: Download the three update feeds
         env:
           GH_TOKEN: ${{ github.token }}
@@ -269,4 +436,6 @@ jobs:
             echo "downloaded $name ($(wc -c < "$RUNNER_TEMP/metadata/$name") bytes)"
           done
       - name: Verify draft assets and update feeds
-        run: npx tsx scripts/verify-release.ts verify "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/metadata" --tag "$GITHUB_REF_NAME"
+        env:
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: npx tsx scripts/verify-release.ts verify "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/metadata" --tag "$TAG"

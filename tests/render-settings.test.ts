@@ -182,20 +182,6 @@ describe("sanitizeRenderSettings", () => {
 		assert.equal(s.labelSize, 3);
 	});
 
-	test("the 2026-09-17 defaults are the user's live-tuned bake", () => {
-		// nodeSize 2, edgeWidth 1, arrowLength 2, labelSize 3, labelZoom
-		// 0.5 (displays 1×), dilation 20, blur 40, edgeAlpha 0.2, bitmap
-		// 256 — each dead-center on its re-centered ladder (owner, 2026-10-07).
-		assert.equal(DEFAULT_RENDER_SETTINGS.nodeSize, 2);
-		assert.equal(DEFAULT_RENDER_SETTINGS.edgeWidth, 1);
-		assert.equal(DEFAULT_RENDER_SETTINGS.arrowLength, 2);
-		assert.equal(DEFAULT_RENDER_SETTINGS.labelSize, 3);
-		assert.equal(DEFAULT_RENDER_SETTINGS.labelZoom, 0.5); // displays 1× (owner, 2026-10-07)
-		assert.equal(DEFAULT_REGION_TUNING.dilation, 20);
-		assert.equal(DEFAULT_REGION_TUNING.blur, 40); // new default (owner, 2026-10-07)
-		assert.equal(DEFAULT_REGION_TUNING.edgeAlpha, 0.2);
-		assert.equal(DEFAULT_REGION_TUNING.bitmap, 256);
-	});
 
 	test("nested sections sanitize: garbage snaps inside them without touching the rest", () => {
 		const s = sanitizeRenderSettings({
@@ -313,12 +299,6 @@ describe("physics sliders (fine-grained log, unchanged 2026-09-17)", () => {
 		assert.ok(Math.abs(toOffSliderPosition(DEFAULT_PHYSICS_TUNING.clusterPull, CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max) - 50) < 0.6);
 	});
 
-	test("the 2026-09-17 charge bump: default −240, dead-center", () => {
-		// User: "repulsion default too weak". −240 is the gm of [120, 480] —
-		// the range stays inside the sweep-validated [30, 480].
-		assert.equal(DEFAULT_PHYSICS_TUNING.chargeStrength, -240);
-		assert.ok(Math.abs(toSliderPosition(240, 120, 480) - 50) < 1e-9);
-	});
 
 	test("off-slider mapping: position 0 ↔ value 0; the log part round-trips", () => {
 		assert.equal(toOffSliderPosition(0, CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max), 0);

@@ -51,6 +51,8 @@ import {
 } from "lucide-react";
 
 /** Stably identify a mode by its canonical (pluginId, modeId) pair to prevent collisions. */
+const NO_ITEMS: never[] = [];
+
 export function getModeKey(pluginId: string, modeId: string): string {
 	return `${pluginId}:${modeId}`;
 }
@@ -379,7 +381,7 @@ function StudyHubModeCard({
 					aria-label={`Launch ${mode.name}`}
 					data-testid={`launch-mode-${modeKey}`}
 					className={cn(
-						"text-[11px] font-medium py-1 px-1.5 -mr-1.5 rounded-md transition-colors flex items-center gap-1.5 border-0 bg-transparent shadow-none hover:shadow-none focus:outline-none shrink-0 ml-auto select-none",
+						"text-[11px] font-medium py-1 px-1.5 -mr-1.5 rounded-md transition-colors flex items-center gap-1.5 border-0 bg-transparent shadow-none hover:shadow-none outline-none focus-visible:ring-1 focus-visible:ring-ring shrink-0 ml-auto select-none",
 						isLaunching
 							? "text-muted-foreground cursor-wait"
 							: isUnavailable
@@ -614,14 +616,14 @@ export function StudyHubCatalog({
 		setReadmeContent(fallbackLines.join("\n"));
 	};
 
-	const activeModes = propModes ?? snapshot?.modes ?? [];
+	const activeModes = propModes ?? snapshot?.modes ?? NO_ITEMS;
 	const activeModesRef = useRef(activeModes);
 	activeModesRef.current = activeModes;
 	const isLoading = propIsLoading ?? snapshot?.loading ?? false;
 	const errorMessage = retryError ?? propError ?? snapshot?.error;
 
-	const activeModeRenderers = propModeRenderers ?? snapshot?.modeRenderers ?? [];
-	const activePlugins = propPlugins ?? snapshot?.plugins ?? [];
+	const activeModeRenderers = propModeRenderers ?? snapshot?.modeRenderers ?? NO_ITEMS;
+	const activePlugins = propPlugins ?? snapshot?.plugins ?? NO_ITEMS;
 
 	const storeModes = useMemo(
 		() => flattenStoreModes(storeCatalog?.plugins ?? []),
@@ -781,6 +783,8 @@ export function StudyHubCatalog({
 		}, 750);
 	};
 
+	const cleanupMouseDragRef = useRef<(() => void) | null>(null);
+
 	const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
 		if ((e.target as HTMLElement | null)?.closest?.("button, input, textarea, a, [data-testid^='study-hub-mode-card-']")) {
@@ -791,6 +795,62 @@ export function StudyHubCatalog({
 			dragStartYRef.current = e.clientY;
 			isDraggingRef.current = true;
 			wasPullingRef.current = false;
+			cleanupMouseDragRef.current?.();
+			const onMove = (ev: MouseEvent) => {
+				if (!isDraggingRef.current || dragStartYRef.current === null) return;
+				const currentScrollTop = scrollContainerRef.current?.scrollTop ?? 0;
+				if (!scrollContainerRef.current || currentScrollTop > 0) {
+					if (pullDistanceRef.current > 0) {
+						pullDistanceRef.current = 0;
+						setPullDistance(0);
+						setIsPulling(false);
+					}
+					return;
+				}
+				const diff = ev.clientY - dragStartYRef.current;
+				if (diff > PULL_DEADZONE) {
+					setIsPulling(true);
+					if (diff > PULL_DEADZONE + 12) wasPullingRef.current = true;
+					const effectiveDiff = diff - PULL_DEADZONE;
+					const distance = Math.min(MAX_PULL_DISTANCE, effectiveDiff * 0.32);
+					pullDistanceRef.current = distance;
+					setPullDistance(distance);
+				} else {
+					pullDistanceRef.current = 0;
+					setPullDistance(0);
+					setIsPulling(false);
+				}
+			};
+			const onUp = () => {
+				cleanupMouseDragRef.current?.();
+				if (!isDraggingRef.current) return;
+				isDraggingRef.current = false;
+				setIsPulling(false);
+				dragStartYRef.current = null;
+				const shouldRetry = pullDistanceRef.current >= PULL_THRESHOLD && !isRetrying && !isLoading;
+				pullDistanceRef.current = 0;
+				setPullDistance(0);
+				if (shouldRetry) {
+					triggerPullRefresh();
+				}
+				setTimeout(() => {
+					wasPullingRef.current = false;
+				}, 100);
+			};
+			const onDragStart = (ev: DragEvent) => {
+				if (isDraggingRef.current) {
+					ev.preventDefault();
+				}
+			};
+			window.addEventListener("mousemove", onMove);
+			window.addEventListener("mouseup", onUp);
+			window.addEventListener("dragstart", onDragStart);
+			cleanupMouseDragRef.current = () => {
+				window.removeEventListener("mousemove", onMove);
+				window.removeEventListener("mouseup", onUp);
+				window.removeEventListener("dragstart", onDragStart);
+				cleanupMouseDragRef.current = null;
+			};
 		}
 	};
 
@@ -891,66 +951,13 @@ export function StudyHubCatalog({
 	};
 
 	useEffect(() => {
-		const handleWindowMouseMove = (e: MouseEvent) => {
-			if (!isDraggingRef.current || dragStartYRef.current === null) return;
-			const scrollTop = scrollContainerRef.current?.scrollTop ?? 0;
-			if (!scrollContainerRef.current || scrollTop > 0) {
-				if (pullDistanceRef.current > 0) {
-					pullDistanceRef.current = 0;
-					setPullDistance(0);
-					setIsPulling(false);
-				}
-				return;
-			}
-			const diff = e.clientY - dragStartYRef.current;
-			if (diff > PULL_DEADZONE) {
-				setIsPulling(true);
-				if (diff > PULL_DEADZONE + 12) wasPullingRef.current = true;
-				const effectiveDiff = diff - PULL_DEADZONE;
-				const distance = Math.min(MAX_PULL_DISTANCE, effectiveDiff * 0.32);
-				pullDistanceRef.current = distance;
-				setPullDistance(distance);
-			} else {
-				pullDistanceRef.current = 0;
-				setPullDistance(0);
-				setIsPulling(false);
-			}
-		};
-
-		const handleWindowMouseUp = () => {
-			if (!isDraggingRef.current) return;
-			isDraggingRef.current = false;
-			setIsPulling(false);
-			dragStartYRef.current = null;
-			const shouldRetry = pullDistanceRef.current >= PULL_THRESHOLD && !isRetrying && !isLoading;
-			pullDistanceRef.current = 0;
-			setPullDistance(0);
-			if (shouldRetry) {
-				triggerPullRefresh();
-			}
-			setTimeout(() => {
-				wasPullingRef.current = false;
-			}, 100);
-		};
-
-		const handleDragStart = (e: DragEvent) => {
-			if (isDraggingRef.current) {
-				e.preventDefault();
-			}
-		};
-
-		window.addEventListener("mousemove", handleWindowMouseMove);
-		window.addEventListener("mouseup", handleWindowMouseUp);
-		window.addEventListener("dragstart", handleDragStart);
 		return () => {
-			window.removeEventListener("mousemove", handleWindowMouseMove);
-			window.removeEventListener("mouseup", handleWindowMouseUp);
-			window.removeEventListener("dragstart", handleDragStart);
+			cleanupMouseDragRef.current?.();
 			if (wheelTimeoutRef.current) {
 				clearTimeout(wheelTimeoutRef.current);
 			}
 		};
-	}, [isRetrying, isLoading]);
+	}, []);
 
 	const handleLaunch = async (mode: PluginModeMetadata, options?: { allowStoreMode?: boolean }) => {
 		const modeKey = getModeKey(mode.pluginId, mode.id);
@@ -1039,6 +1046,8 @@ export function StudyHubCatalog({
 		}
 	};
 
+	const handleLaunchRef = useRef(handleLaunch);
+	handleLaunchRef.current = handleLaunch;
 	useEffect(() => {
 		const errorEntries = Object.keys(activationErrors);
 		if (errorEntries.length > 0) {
@@ -1086,7 +1095,7 @@ export function StudyHubCatalog({
 					return next;
 				});
 				if (entry.launchAfter) {
-					void handleLaunch(entry.launchAfter, { allowStoreMode: true });
+					void handleLaunchRef.current(entry.launchAfter, { allowStoreMode: true });
 				}
 				continue;
 			}
@@ -1307,7 +1316,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-local"
 							onClick={() => setSourceTab("local")}
 							className={cn(
-								"h-full rounded-full px-3 text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "local"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
@@ -1322,7 +1331,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-store"
 							onClick={() => setSourceTab("store")}
 							className={cn(
-								"h-full rounded-full px-3 text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-[color,background-color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "store"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
@@ -1795,21 +1804,22 @@ export function StudyHubCatalog({
 												setIsDiffOpen(false);
 											}}
 											aria-expanded={isTopicOpen}
+											data-icon="both"
 											className={cn(
-												"flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-ui text-xs transition-colors shadow-2xs backdrop-blur-xs select-none",
+												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs select-none",
 												selectedCategory !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
 													: "border border-dashed border-border/80 bg-card/60 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
 											)}
 										>
-											<SlidersHorizontalIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+											<SlidersHorizontalIcon aria-hidden="true" className="text-muted-foreground" />
 											<span>Topic</span>
 											{selectedCategory === "all" ? (
 												<span className="text-xs opacity-60">({categories.length})</span>
 											) : (
 												<span className="font-semibold text-foreground truncate max-w-[120px]">{selectedCategory}</span>
 											)}
-											<ChevronDownIcon className={cn("size-3 opacity-60 transition-transform duration-150", isTopicOpen && "rotate-180")} />
+											<ChevronDownIcon className={cn("opacity-60 transition-transform duration-150", isTopicOpen && "rotate-180")} />
 										</button>
 
 										{selectedCategory !== "all" && (
@@ -1899,19 +1909,20 @@ export function StudyHubCatalog({
 												setIsTopicOpen(false);
 											}}
 											aria-expanded={isDiffOpen}
+											data-icon="both"
 											className={cn(
-												"flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-ui text-xs transition-colors shadow-2xs backdrop-blur-xs select-none",
+												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs select-none",
 												selectedDifficulty !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
 													: "border border-dashed border-border/80 bg-card/60 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
 											)}
 										>
-											<GaugeIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+											<GaugeIcon aria-hidden="true" className="text-muted-foreground" />
 											<span>Difficulty</span>
 											{selectedDifficulty !== "all" && (
 												<span className="font-semibold text-foreground capitalize truncate max-w-[100px]">{selectedDifficulty}</span>
 											)}
-											<ChevronDownIcon className={cn("size-3 opacity-60 transition-transform duration-150", isDiffOpen && "rotate-180")} />
+											<ChevronDownIcon className={cn("opacity-60 transition-transform duration-150", isDiffOpen && "rotate-180")} />
 										</button>
 
 										{selectedDifficulty !== "all" && (
@@ -2080,7 +2091,7 @@ export function StudyHubCatalog({
 							<XIcon className="size-4" />
 						</button>
 
-						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto">
+						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto overscroll-contain">
 							<ReadmeModeBanner imageUrl={imageUrl} mode={selectedReadmeMode} />
 
 							<div className="p-6 sm:p-7 space-y-5 pb-8">
@@ -2166,8 +2177,9 @@ export function StudyHubCatalog({
 								}}
 								disabled={isLaunchDisabled}
 								data-testid="study-hub-readme-launch-button"
+								data-icon="end"
 								className={cn(
-									"pointer-events-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-xs sm:text-sm font-medium shadow-xl border border-foreground/10",
+									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-md border border-foreground/10",
 									"bg-foreground text-background hover:bg-foreground/90 active:scale-[0.98]",
 									/* NON MODIFICARE QUESTA ANIMAZIONE: transition-all è necessaria qui per la fluidità e sincronia della pillola fluttuante ad auto-scomparsa (traslazione, opacità, background, pointer-events). Restringere le transizioni ha già rotto l'animazione più volte in passato. */
 									"transition-all duration-300 ease-out delay-[50ms] hover:delay-0 active:delay-0 active:duration-75 cursor-pointer select-none",
@@ -2178,7 +2190,7 @@ export function StudyHubCatalog({
 								)}
 							>
 								<span>Launch Mode</span>
-								<ArrowRightIcon className="size-3.5 sm:size-4" />
+								<ArrowRightIcon />
 							</button>
 						</div>
 					</HostDialog>
@@ -2312,7 +2324,7 @@ export function StudyHubCatalog({
 							<XIcon className="size-4" />
 						</button>
 
-						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto">
+						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto overscroll-contain">
 							<ReadmeModeBanner imageUrl={imageUrl} mode={mode} />
 
 							<div className="p-6 sm:p-7 space-y-5 pb-8">
@@ -2366,8 +2378,9 @@ export function StudyHubCatalog({
 								onClick={pillOnClick}
 								disabled={pillDisabled}
 								data-testid="study-hub-store-readme-action-button"
+								data-icon="end"
 								className={cn(
-									"pointer-events-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-xs sm:text-sm font-medium shadow-xl border border-foreground/10",
+									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-md border border-foreground/10",
 									"bg-foreground text-background hover:bg-foreground/90 active:scale-[0.98]",
 									"transition-all duration-300 ease-out delay-[50ms] hover:delay-0 active:delay-0 active:duration-75 cursor-pointer select-none",
 									"disabled:opacity-50 disabled:pointer-events-none",
@@ -2377,7 +2390,7 @@ export function StudyHubCatalog({
 								)}
 							>
 								<span>{pillLabel}</span>
-								<ArrowRightIcon className="size-3.5 sm:size-4" />
+								<ArrowRightIcon />
 							</button>
 						</div>
 					</HostDialog>

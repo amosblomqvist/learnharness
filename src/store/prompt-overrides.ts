@@ -18,8 +18,10 @@
  *
  * OVERRIDES: override files mirror the source layout under
  * config.PROMPTS_OVERRIDE_DIR — "system-prompt.md" at the root,
- * "shared/<file>", "teacher/<file>" / "prober/<file>" (POSIX-relative
- * paths, the same keys as the settings record's agent.prompts switches).
+ * "shared/<file>" and "prober/<file>" (POSIX-relative paths, the same
+ * keys as the settings record's agent.prompts switches). Legacy
+ * "teacher/<file>" keys are read only by the one-time migration
+ * (migrateTeacherOverridesToStyle).
  * File presence is NOT the override: the switch is (owner decision) — the
  * user keeps their file and flips back to the source default to compare.
  *
@@ -31,6 +33,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PROMPTS_OVERRIDE_DIR } from "../../config.ts";
+import { personalInstructionsPath } from "../agent/prompt-segments.ts";
 import { isValidSegmentPath } from "../core/prompt-segments.ts";
 import type { PromptOverrideStore } from "../core/ports.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
@@ -87,3 +90,23 @@ export const promptOverrides: PromptOverrideStore = {
 		removeLeftoverTemps(overrideFileFor(segmentPath));
 	},
 };
+
+export function readPersonalInstructionsFile(): string {
+	try {
+		return fs.readFileSync(personalInstructionsPath(), "utf-8");
+	} catch {
+		return "";
+	}
+}
+
+export function writePersonalInstructionsFile(text: string): string {
+	const target = personalInstructionsPath();
+	if (text.trim() === "") {
+		fs.rmSync(target, { force: true });
+		removeLeftoverTemps(target);
+		return "";
+	}
+	fs.mkdirSync(PROMPTS_OVERRIDE_DIR, { recursive: true });
+	writeFileAtomicSync(target, text, { allowInPlaceFallback: true });
+	return text;
+}

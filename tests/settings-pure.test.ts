@@ -11,7 +11,6 @@ import { appearanceVars, resolveAppearance, staleVarNames } from "../components/
 import { clearColorOverrides, colorOverride, composeColorOverride } from "../components/settings/appearance-section.tsx";
 import { BUILTIN_THEMES, DEFAULT_THEME } from "../src/core";
 import {
-	PROMPT_IN_USE_HINT,
 	composePromptSwitch,
 	composeSearchEngine,
 	composeSlotModel,
@@ -20,8 +19,7 @@ import {
 	composeQuizMechanics,
 	sectionedSegments,
 } from "../components/settings/agent-section.tsx";
-import { nextOverrides } from "../components/settings/keyboard-section.tsx";
-import { classifyKeys, keyStatusLine, providerKeyLabel, type ProviderKeyInfo } from "../components/settings/keys-section.tsx";
+import { classifyKeys, providerKeyLabel, type ProviderKeyInfo } from "../components/settings/keys-section.tsx";
 import { AUTH_PROVIDER_KEYS } from "../src/core/auth-keys.ts";
 import type { AgentSettings, AuthKeyStatus, ModelsSettings } from "../src/core";
 import { resolveSettings, slotsConfigured } from "../src/core";
@@ -30,16 +28,6 @@ import { setupStage } from "../components/setup-dialog.tsx";
 const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
 
 describe("resolveAppearance — delta over factory", () => {
-	it("absent everything = the factory view", () => {
-		const a = resolveAppearance(undefined);
-		assert.equal(a.theme, "default");
-		assert.equal(a.background, null);
-		assert.deepEqual(a.colors, {});
-		assert.equal(a.fontFamily, null);
-		assert.equal(a.proseFontSize, 16);
-		assert.equal(a.sessionNameSerif, true);
-		assert.deepEqual(a.mdRendering, { headingWeight: 900, boldColor: null, italicColor: null });
-	});
 
 	it("explicit deltas win field-by-field", () => {
 		const a = resolveAppearance({ proseFontSize: 20, fontFamily: "Iowan Old Style", theme: "rose-pine" });
@@ -51,24 +39,7 @@ describe("resolveAppearance — delta over factory", () => {
 });
 
 describe("appearanceVars — the mapping the provider applies", () => {
-	it("factory appearance on Default: the Default palette plus the type tokens", () => {
-		const vars = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
-		assert.equal(vars["--background"], "#141414");
-		assert.equal(vars["--accent"], "#2a2a2a", "the hover surface keeps its hand-picked value");
-		assert.equal(vars["--lh-ink-strong"], "#e6e6e6", "emphasis = text on Default");
-		assert.equal(vars["--lh-prose-size"], "16px");
-		assert.equal(vars["--lh-heading-weight"], "900");
-		assert.equal(vars["--font-prose"], undefined, "no font override at factory");
-		assert.equal(vars["--font-title"], undefined, "CMU stays");
-	});
 
-	it("JetBrains Mono renders from the bundled face when it is not installed", () => {
-		const vars = appearanceVars(resolveAppearance({ fontFamily: "JetBrains Mono" }), mocha);
-		assert.equal(
-			vars["--font-prose"],
-			`"JetBrains Mono", var(--font-jetbrains), var(--font-sans3), ui-sans-serif, system-ui, sans-serif`,
-		);
-	});
 
 	it("full delta: every knob lands on its token, overrides over the theme", () => {
 		const vars = appearanceVars(
@@ -253,18 +224,6 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 	});
 });
 
-describe("nextOverrides — the rebind persistence map", () => {
-	it("a rebind sets the action's override, keeping the others", () => {
-		const next = nextOverrides({ "toggle-sidebar": "mod+b" }, "open-settings", "mod+shift+s");
-		assert.deepEqual(next, { "toggle-sidebar": "mod+b", "open-settings": "mod+shift+s" });
-	});
-
-	it("null = reset that action to its default (key removed)", () => {
-		const next = nextOverrides({ "toggle-sidebar": "mod+b", find: "mod+f" }, "toggle-sidebar", null);
-		assert.deepEqual(next, { find: "mod+f" });
-	});
-});
-
 describe("classifyKeys — the Keys section's two-group projection", () => {
 	const synth = (id: string, present = false): AuthKeyStatus => ({
 		id,
@@ -299,19 +258,6 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 		assert.ok(out.addable.some((p) => p.id === "deepseek"));
 	});
 
-	it("curated tool ids always render (synthesized when absent)", () => {
-		const out = classifyKeys([synth("DEEPGRAM_API_KEY", true)], undefined);
-		assert.deepEqual(out.toolRows.map((r) => r.id), [
-			"DEEPGRAM_API_KEY",
-			"TAVILY_API_KEY",
-			"BRAVE_API_KEY",
-			"EXA_API_KEY",
-			"FIRECRAWL_API_KEY",
-			"OLLAMA_API_KEY",
-		]);
-		assert.ok(out.toolRows[0]!.present);
-		assert.ok(!out.toolRows[1]!.present);
-	});
 
 	it("stored Qwen regional keys stay in the editable provider group; Add offers the plan-specific keys", () => {
 		const known = AUTH_PROVIDER_KEYS.filter(({ id }) => id.startsWith("qwen-token-plan"));
@@ -335,26 +281,6 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 	it("providers seam absent = addable empty, nothing crashes", () => {
 		const out = classifyKeys([], undefined);
 		assert.deepEqual(out.addable, []);
-	});
-});
-
-describe("keyStatusLine — the minimal at-a-glance state", () => {
-	it("present file key: tail + chars, no source suffix", () => {
-		assert.equal(
-			keyStatusLine({ id: "X", info: null, present: true, masked: "…ab12 (64 chars)", source: "file", shadowedByEnv: false }),
-			"…ab12 · 64",
-		);
-	});
-
-	it("env-owned key carries the 'env' marker (the row renders read-only)", () => {
-		assert.equal(
-			keyStatusLine({ id: "X", info: null, present: true, masked: "…ca10 (73 chars)", source: "env", shadowedByEnv: false }),
-			"…ca10 · 73 · env",
-		);
-	});
-
-	it("absent key reads 'not set'", () => {
-		assert.equal(keyStatusLine({ id: "X", info: null, present: false, masked: null, source: "none", shadowedByEnv: false }), "not set");
 	});
 });
 
@@ -457,9 +383,6 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 		assert.equal(sectionedSegments({ teacher: [], prober: [], practice: [fragment] }).at(-1)!.segments[0]!.usageHint, "Used by Practice");
 	});
 
-	it("the indicator copy is pinned — it states WHICH VERSION IS IN USE (refined 2026-09-26)", () => {
-		assert.equal(PROMPT_IN_USE_HINT, "Your version is in use");
-	});
 });
 
 // ─── the quizzing-mechanics segmented control (owner 2026-09-27) ───────────

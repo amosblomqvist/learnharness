@@ -3,8 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, it } from "node:test";
-import React, { act } from "react";
-import { createRoot } from "react-dom/client";
 
 import {
 	applyOrganizationAction,
@@ -24,14 +22,11 @@ import { createPluginWorkspaceStateStore } from "../src/store/plugin-workspace-s
 import { createPluginHost } from "../src/server/plugin-host.ts";
 import { createWorkspaceService } from "../src/server/workspaces.ts";
 import { createDirectoryService } from "../src/server/directory.ts";
-import { createVisualExplanationTool } from "../src/agent/tools/visual-explanation.ts";
-import { chatStore } from "../src/store/chats.ts";
-import { VisualExplanationCard, registerVisualArtifact } from "../components/artifacts/visual-explanation-card.tsx";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-phase7-acceptance-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-it("end-to-end acceptance: executes complete 23-step acceptance scenario from spec 08", async () => {
+it("end-to-end acceptance: executes complete 19-step acceptance scenario from spec 08", async () => {
 	const dir = path.join(root, "acceptance-flow");
 	const pluginsDir = path.join(dir, "plugins");
 	const workspacesDir = path.join(dir, "workspaces");
@@ -243,89 +238,5 @@ it("end-to-end acceptance: executes complete 23-step acceptance scenario from sp
 	assert.equal(resolveWorkspaceAvailability(ws1, enabledSnapshot), "available", "Step 19: WS 1 available");
 	assert.equal(resolveWorkspaceAvailability(ws2, enabledSnapshot), "available", "Step 19: WS 2 available");
 
-	// ─── Step 20: In a teaching chat, generate a visual explanation
-	const createdChat = chatStore.createChat("Acceptance Visual Explanation Chat");
-	const chatId = createdChat.id;
-
-	const visualTool = createVisualExplanationTool({ chatId, chatStore });
-	const createResult = await visualTool.execute("call-create-1", {
-		action: "create",
-		title: "Algorithm Flow",
-		summary: "Visual explanation of binary search",
-		renderer: "svg",
-		presentation: "auto",
-		source: JSON.stringify({
-			schema: "learnharness.visual.svg.v1",
-			viewBox: { x: 0, y: 0, width: 300, height: 150 },
-			steps: [
-				{
-					id: "s1",
-					label: "Initial Step",
-					elements: [{ type: "rect", x: 10, y: 10, width: 100, height: 50, fill: "blue" }],
-				},
-			],
-		}),
-	});
-
-	assert.equal(createResult.isError, undefined, "Step 20: Visual artifact created without error");
-	const createDetails = createResult.details as any;
-	assert.equal(createDetails.ok, true, "Step 20: Result details ok");
-	const artifactId = createDetails.artifact.id;
-	assert.ok(artifactId, "Step 20: Host-generated artifact ID exists");
-
-	// ─── Step 21: Expand artifact to panel through the real component UI
-	const fullChat = chatStore.getChat(chatId)!;
-	const createdArtifact = fullChat.visualArtifacts?.[artifactId];
-	assert.ok(createdArtifact, "Step 21: Artifact persisted in chat record");
-	const dom = (await import("linkedom")).parseHTML("<!doctype html><html><body><div id='root'></div></body></html>");
-	const savedGlobals = Object.fromEntries(["window", "document", "HTMLElement", "HTMLButtonElement", "HTMLIFrameElement", "IS_REACT_ACT_ENVIRONMENT"].map(key => [key, (globalThis as any)[key]]));
-	Object.assign(globalThis, { window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement, HTMLIFrameElement: dom.window.HTMLIFrameElement, IS_REACT_ACT_ENVIRONMENT: true, React });
-	const uiRoot = createRoot(dom.document.querySelector("#root") as unknown as HTMLElement);
-	await act(async () => uiRoot.render(React.createElement(VisualExplanationCard, {
-		chatId,
-		part: { type: "tool-visual_explanation", state: "output-available", toolCallId: "call-create-1", output: { ok: true, action: "create", artifact: createdArtifact } } as any,
-	})));
-	assert.ok(dom.document.querySelector('[data-testid="visual-explanation-card"]'), "Step 21: Real artifact card is mounted");
-	await act(async () => (dom.document.querySelector('[data-testid="visual-expand-button"]') as HTMLButtonElement).click());
-	assert.ok(dom.document.querySelector('[data-testid="visual-explanation-panel"]'), "Step 21: Expand action opens the real panel");
-	assert.ok(dom.document.querySelector('[data-testid="visual-inline-expanded-placeholder"]'), "Step 21: Inline view changes to expanded placeholder");
-
-	// ─── Step 22: Execute follow-up update
-	const updateResult = await visualTool.execute("call-update-1", {
-		action: "update",
-		id: artifactId,
-		title: "Algorithm Flow (Updated)",
-		source: JSON.stringify({
-			schema: "learnharness.visual.svg.v1",
-			viewBox: { width: 300, height: 150 },
-			steps: [
-				{
-					id: "s1",
-					label: "Updated Step",
-					elements: [{ type: "rect", x: 10, y: 10, width: 100, height: 50, fill: "green" }],
-				},
-			],
-		}),
-	});
-
-	// ─── Step 23: Verify the same artifact is updated in place
-	assert.equal(updateResult.isError, undefined, "Step 23: Update succeeded without error");
-	assert.equal((updateResult.details as any).ok, true, "Step 23: Update details ok");
-	const updatedChat = chatStore.getChat(chatId)!;
-	const artifactKeys = Object.keys(updatedChat.visualArtifacts || {});
-	assert.equal(artifactKeys.length, 1, "Step 23: Exactly one artifact remains (no duplicate created)");
-	assert.equal(artifactKeys[0], artifactId, "Step 23: ID is preserved");
-	assert.equal(updatedChat.visualArtifacts?.[artifactId]?.title, "Algorithm Flow (Updated)", "Step 23: In-place update verified");
-	await act(async () => registerVisualArtifact(updatedChat.visualArtifacts![artifactId]!, chatId));
-	assert.equal(dom.document.querySelector('[data-testid="visual-explanation-panel"] h3')?.textContent, "Algorithm Flow (Updated)", "Step 23: Mounted panel receives follow-up content");
-	assert.equal(dom.document.querySelector('[data-testid="visual-explanation-card"]')?.getAttribute("data-artifact-id"), artifactId, "Step 23: Mounted UI preserves artifact identity");
-	await act(async () => uiRoot.unmount());
-	for (const [key, value] of Object.entries(savedGlobals)) {
-		if (value === undefined) delete (globalThis as any)[key];
-		else (globalThis as any)[key] = value;
-	}
-
-	// Clean up chat
-	chatStore.deleteChat(chatId);
 	await host.dispose();
 });

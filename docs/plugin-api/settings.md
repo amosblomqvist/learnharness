@@ -17,7 +17,7 @@ Supporting declaration used by a public type. This is not an additional runtime 
 ```ts
 declare const BACKGROUND_MODEL_ROLES: readonly [
     "researcher",
-    "demoBuilder",
+    "widgetBuilder",
     "visualMaker",
     "extractor",
     "auditor",

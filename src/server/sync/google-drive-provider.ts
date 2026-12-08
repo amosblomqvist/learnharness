@@ -13,6 +13,7 @@ import { auth as googleAuth, drive as googleDrive } from "@googleapis/drive";
 import PQueue from "p-queue";
 import pRetry, { AbortError } from "p-retry";
 import { z } from "zod";
+import appIdentity from "../../../electron/app-identity.json";
 import type {
 	RemoteFileMeta,
 	RemoteSyncManifest,
@@ -33,7 +34,8 @@ function envKeysIgnored(): boolean {
 
 const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder";
-const ROOT_FOLDER_NAME = "LearnHarness";
+// Named after the fork's data folder so it never syncs into the original app's Drive folder.
+const ROOT_FOLDER_NAME = appIdentity.dataFolder;
 const MANIFEST_FILE_NAME = ".learnharness-sync-manifest.json";
 const DEFAULT_OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
 const DRIVE_QUEUE_CONCURRENCY = 3;

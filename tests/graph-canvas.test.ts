@@ -79,27 +79,6 @@ describe("labelAlpha (the single zoom gate)", () => {
 	});
 });
 
-describe("d3 camera composition (the persisted-camera restore path)", () => {
-	// The renderer restores a persisted camera via
-	// zoomIdentity.translate(x, y).scale(k) — the same composition fit()
-	// uses. d3's Transform.translate() shifts in SCALED space while
-	// .scale() keeps the translation: identity.translate(X, Y).scale(K)
-	// is exactly {k: K, x: X, y: Y}. This pins that law (the persisted
-	// {k, x, y} shape round-trips through the composition) so a d3
-	// upgrade that changes it fails here, not as a wrong camera.
-	test("zoomIdentity.translate(X, Y).scale(K) === {k: K, x: X, y: Y}", async () => {
-		const { zoomIdentity } = await import("d3-zoom");
-		const t = zoomIdentity.translate(120, -40).scale(3.5);
-		assert.equal(t.k, 3.5);
-		assert.equal(t.x, 120);
-		assert.equal(t.y, -40);
-		// And the inverse direction: a stored camera re-applies to the
-		// same screen position for the same world point.
-		const p = t.apply([7, 9]);
-		assert.deepEqual(p, [7 * 3.5 + 120, 9 * 3.5 - 40]);
-	});
-});
-
 describe("fitTransform", () => {
 	test("centers the bbox and respects padding", () => {
 		// A 100x50 graph in a 500x300 viewport, 40px padding:

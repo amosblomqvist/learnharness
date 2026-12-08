@@ -33,8 +33,23 @@ export {
 	writeSettings as writeSettingsRecord,
 	settingsStore,
 } from "../store/settings.ts";
-export { promptOverrides } from "../store/prompt-overrides.ts";
+export {
+	promptOverrides,
+	readPersonalInstructionsFile,
+	writePersonalInstructionsFile,
+} from "../store/prompt-overrides.ts";
 export { themeStore } from "../store/themes.ts";
+export { teachingStyleStore } from "../store/teaching-styles.ts";
+export {
+	deleteBuiltinStyle,
+	getBuiltinStyleDetail,
+	listEffectiveBuiltinStyles,
+	rememberLastTeachingStyle,
+	teachingStyleBodyForRecord,
+	teachingStyleRefFor,
+	updateBuiltinStyle,
+} from "./teaching-styles.ts";
+export { isBuiltinStyleId, listBuiltinStyles, readBuiltinStyleSource } from "../agent/teaching-styles.ts";
 export { readThemeBoot, type ThemeBoot } from "./theme-boot.ts";
 export { isValidSegmentPath } from "../core/prompt-segments.ts";
 // The canonical segment discovery/resolution lives in the agent layer
@@ -51,6 +66,7 @@ export * from "./search.ts";
 export { authStore } from "../store/auth.ts";
 export * from "./settings-body.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
+export { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
 export { recordStudy, studyHistory } from "./study.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";

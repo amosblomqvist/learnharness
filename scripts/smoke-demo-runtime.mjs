@@ -156,6 +156,7 @@ async function browserProbe(puppeteer) {
 	helper.stderr.on("data", (chunk) => { errors = (errors + chunk).slice(-16_000); });
 	let browser;
 	let failed = false;
+	let cleanupFailure = null;
 	try {
 		const port = await new Promise((resolve, reject) => {
 			const timer = setTimeout(() => reject(new Error("browser-service handshake timed out")), 15_000);
@@ -241,10 +242,11 @@ async function browserProbe(puppeteer) {
 				assert.deepEqual({ code, signal }, { code: 0, signal: null }, "browser-service shutdown failed");
 			}
 		} catch (error) {
-			if (!failed) throw error;
-			console.error(`[smoke-demo-runtime] cleanup also failed: ${formatProbeError(error)}`);
+			if (!failed) cleanupFailure = { error };
+			else console.error(`[smoke-demo-runtime] cleanup also failed: ${formatProbeError(error)}`);
 		}
 	}
+	if (cleanupFailure) throw cleanupFailure.error;
 }
 
 async function main() {

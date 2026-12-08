@@ -125,12 +125,14 @@ export function DeleteNodeBody({
 					data-testid="node-delete-confirm"
 					onClick={onRun}
 					disabled={busy}
+					aria-busy={busy}
 					// Destructive red (owner, polish round) — the
 					// app's established destructive pair (chat's
 					// refusal banner): border + text, fill on hover.
-					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
+					className="inline-grid place-items-center rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
 				>
-					{busy ? "Deleting…" : "Delete"}
+					<span className="col-start-1 row-start-1 invisible" aria-hidden="true">Deleting…</span>
+					<span className="col-start-1 row-start-1">{busy ? "Deleting…" : "Delete"}</span>
 				</button>
 			</div>
 		</div>

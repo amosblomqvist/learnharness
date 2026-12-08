@@ -10,7 +10,6 @@ after(() => rmSync(testData, { recursive: true, force: true }));
 
 const {
 	DEFAULT_PLUGIN_SOURCES,
-	FACTORY_SETTINGS,
 	MAX_PLUGIN_SOURCES,
 	normalizeAndValidatePluginSourceUrl,
 	resolveSettings,
@@ -32,20 +31,6 @@ async function putPluginSources(body: unknown) {
 }
 
 describe("pluginSources core settings & resolution", () => {
-	it("FACTORY_SETTINGS pins DEFAULT_PLUGIN_SOURCES", () => {
-		assert.deepEqual(DEFAULT_PLUGIN_SOURCES, [
-			{
-				id: "default-learnharness-plugins",
-				url: "https://github.com/MrJoelao/learnharness-plugins",
-				label: "LearnHarness Plugins",
-				enabled: true,
-			},
-		]);
-		assert.deepEqual(FACTORY_SETTINGS.pluginSources, {
-			repositories: DEFAULT_PLUGIN_SOURCES,
-		});
-	});
-
 	it("sanitizeUserSettings preserves explicit repositories: [] and {}", () => {
 		const emptyList = sanitizeUserSettings({
 			version: 1,

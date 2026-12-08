@@ -49,7 +49,7 @@ function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 
 /** ENOENT from a dangling settings/ancestor symlink is NOT first boot.
  * Find the nearest existing entry and verify its directory is usable. */
-function settingsAreAbsent(): boolean {
+export function settingsAreAbsent(): boolean {
 	let candidate = SETTINGS_FILE;
 	for (;;) {
 		try { fs.lstatSync(/* turbopackIgnore: true */ candidate); }

@@ -419,7 +419,11 @@ try {
 	process.exitCode = 1;
 } finally {
 	shuttingDown = true;
-	for (const browser of browsers.reverse()) { try { await browser.close(); } catch {} }
+	for (const browser of browsers.reverse()) {
+		try { await browser.close(); } catch {
+			// Best effort: a browser that already crashed or closed needs no cleanup.
+		}
+	}
 	for (const child of children.reverse()) await stop(child);
 	fs.rmSync(home, { recursive: true, force: true });
 }

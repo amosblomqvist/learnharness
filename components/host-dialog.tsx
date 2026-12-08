@@ -7,7 +7,6 @@ import {
 import { createPortal } from "react-dom";
 import { FocusScope } from "@radix-ui/react-focus-scope";
 import { hideOthers } from "aria-hidden";
-import { RemoveScroll } from "react-remove-scroll";
 import { useBackdropDismiss } from "./backdrop-dismiss";
 import {
 	InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, useInteractionLayers,
@@ -16,6 +15,7 @@ import {
 
 /** Shared declarative paint ranks, never per-dialog foreground constants. */
 export const INTERACTION_LAYER_Z_BASE = 100;
+let activeScrollLocks = 0;
 type FrameProps = HTMLAttributes<HTMLElement> & { ref?: Ref<HTMLElement> };
 export interface HostDialogProps {
 	open: boolean;
@@ -99,6 +99,55 @@ function OpenHostDialog({
 	}, [layer.active]);
 
 	useLayoutEffect(() => {
+		const root = boundaryRef.current;
+		if (!layer.active || !root) return;
+		activeScrollLocks += 1;
+		document.body.setAttribute("data-scroll-locked", String(activeScrollLocks));
+		let lastTouchY = 0;
+		const canScrollInside = (target: EventTarget | null, deltaY: number): boolean => {
+			let node = target instanceof Element ? target : null;
+			while (node && node !== root) {
+				if (node instanceof HTMLElement && node.scrollHeight > node.clientHeight + 1) {
+					const overflowY = getComputedStyle(node).overflowY;
+					if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+						if (deltaY < 0 && node.scrollTop > 0) return true;
+						if (deltaY > 0 && node.scrollTop + node.clientHeight < node.scrollHeight - 1) return true;
+					}
+				}
+				node = node.parentElement;
+			}
+			return false;
+		};
+		const onWheel = (event: WheelEvent) => {
+			if (event.ctrlKey) return;
+			if (!canScrollInside(event.target, event.deltaY)) event.preventDefault();
+		};
+		const onTouchStart = (event: TouchEvent) => {
+			const touch = event.touches[0];
+			if (event.touches.length === 1 && touch) lastTouchY = touch.clientY;
+		};
+		const onTouchMove = (event: TouchEvent) => {
+			const touch = event.touches[0];
+			if (event.touches.length !== 1 || !touch) return;
+			const y = touch.clientY;
+			const deltaY = lastTouchY - y;
+			lastTouchY = y;
+			if (!canScrollInside(event.target, deltaY)) event.preventDefault();
+		};
+		root.addEventListener("wheel", onWheel, { passive: false });
+		root.addEventListener("touchstart", onTouchStart, { passive: true });
+		root.addEventListener("touchmove", onTouchMove, { passive: false });
+		return () => {
+			activeScrollLocks = Math.max(0, activeScrollLocks - 1);
+			if (activeScrollLocks === 0) document.body.removeAttribute("data-scroll-locked");
+			else document.body.setAttribute("data-scroll-locked", String(activeScrollLocks));
+			root.removeEventListener("wheel", onWheel);
+			root.removeEventListener("touchstart", onTouchStart);
+			root.removeEventListener("touchmove", onTouchMove);
+		};
+	}, [layer.active]);
+
+	useLayoutEffect(() => {
 		if (!layer.active || focusedRef.current) return;
 		focusedRef.current = true;
 		// Existing explicit autofocus remains an approved explicit focus choice.
@@ -141,26 +190,24 @@ function OpenHostDialog({
 	}
 	return createPortal(
 		<InteractionLayerOwner.Provider value={layer.id}>
-			<RemoveScroll enabled={layer.active} forwardProps>
-				<FocusScope asChild loop={false} trapped={layer.active}
-					onMountAutoFocus={event => { event.preventDefault(); }}
-					onUnmountAutoFocus={event => { event.preventDefault(); }}>
-					<div ref={boundaryRef} role="dialog" tabIndex={-1}
-						aria-modal={layer.active || undefined}
-						aria-label={labels["aria-label"] ?? frame.props["aria-label"]}
-						aria-labelledby={labels["aria-labelledby"] ?? frame.props["aria-labelledby"]}
-						aria-describedby={labels["aria-describedby"] ?? frame.props["aria-describedby"]}
-						aria-hidden={!layer.active || undefined} inert={!layer.active}
-						data-interaction-layer={layer.id}
-						style={{ position: "fixed", inset: 0, zIndex: INTERACTION_LAYER_Z_BASE + layer.order }}>
-						{/* Local stacking contexts keep caller backdrop/frame z-index
-						    classes from covering their owned popup host. Isolation does
-						    not transform, clip or establish a fixed-position container. */}
-						<div style={{ isolation: "isolate" }}><div {...composedBackdrop}>{visual}</div></div>
-						<div ref={popupRef} data-interaction-popup-host={layer.id} style={{ isolation: "isolate" }} />
-					</div>
-				</FocusScope>
-			</RemoveScroll>
+			<FocusScope asChild loop={false} trapped={layer.active}
+				onMountAutoFocus={event => { event.preventDefault(); }}
+				onUnmountAutoFocus={event => { event.preventDefault(); }}>
+				<div ref={boundaryRef} role="dialog" tabIndex={-1}
+					aria-modal={layer.active || undefined}
+					aria-label={labels["aria-label"] ?? frame.props["aria-label"]}
+					aria-labelledby={labels["aria-labelledby"] ?? frame.props["aria-labelledby"]}
+					aria-describedby={labels["aria-describedby"] ?? frame.props["aria-describedby"]}
+					aria-hidden={!layer.active || undefined} inert={!layer.active}
+					data-interaction-layer={layer.id}
+					style={{ position: "fixed", inset: 0, zIndex: INTERACTION_LAYER_Z_BASE + layer.order, overscrollBehavior: "contain" }}>
+					{/* Local stacking contexts keep caller backdrop/frame z-index
+					    classes from covering their owned popup host. Isolation does
+					    not transform, clip or establish a fixed-position container. */}
+					<div style={{ isolation: "isolate" }}><div {...composedBackdrop}>{visual}</div></div>
+					<div ref={popupRef} data-interaction-popup-host={layer.id} style={{ isolation: "isolate" }} />
+				</div>
+			</FocusScope>
 		</InteractionLayerOwner.Provider>,
 		portalTarget,
 	);

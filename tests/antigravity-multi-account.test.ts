@@ -23,7 +23,7 @@ export interface AntigravityStoredAccount {
 	access?: string;
 	refresh?: string;
 	expires?: number;
-	availableModelIds?: string[];
+	antigravityCatalog?: ReturnType<typeof catalogOf>;
 	projectId?: string;
 	addedAt?: number;
 	enabled?: boolean;
@@ -50,9 +50,14 @@ interface MultiAccountController {
 	close(): void;
 }
 
+/** Stored catalog entries for the given picker IDs. */
+function catalogOf(...ids: string[]) {
+	return ids.map((id) => ({ id, name: id, input: ["text", "image"], contextWindow: 1000, maxTokens: 100, modelId: id.replace(/^antigravity-/, "") }));
+}
+
 const antigravityCredential = (
 	access = "antigravity-access-1",
-	availableModelIds = ["antigravity-gemini-3.8-flash"],
+	antigravityCatalog = catalogOf("antigravity-gemini-3.8-flash"),
 	email = "user1@example.com",
 	expires = Date.now() + 3600000,
 ): OAuthCredential & { email?: string; label?: string } => ({
@@ -60,7 +65,7 @@ const antigravityCredential = (
 	access,
 	refresh: `refresh-${access}`,
 	expires,
-	availableModelIds,
+	antigravityCatalog,
 	email,
 	label: email,
 });
@@ -84,7 +89,7 @@ async function removeSingleAccount(controller: MultiAccountController, providerI
 async function fixture(options: {
 	login?: (id: string, interaction: ProviderAuthInteraction) => Promise<OAuthCredential>;
 	refresh?: (id: string, value: OAuthCredential, signal: AbortSignal) => Promise<OAuthCredential>;
-	catalog?: (value: OAuthCredential) => Promise<string[]>;
+	catalog?: (value: OAuthCredential) => Promise<unknown>;
 	stores?: Record<string, unknown>;
 } = {}) {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-antigravity-multi-"));
@@ -95,7 +100,7 @@ async function fixture(options: {
 			: id === "xai"
 				? xaiProvider()
 				: githubCopilotProvider();
-		if (id === "google-antigravity" && options.catalog) native.fetchAvailableModelIds = options.catalog;
+		if (id === "google-antigravity") native.fetchCatalog = options.catalog ?? (async (value: any) => { if (!value.antigravityCatalog) throw new Error("offline"); return value.antigravityCatalog; });
 		return {
 			...native,
 			auth: {
@@ -167,7 +172,7 @@ test("legacy single-account Antigravity credential file is migrated compatibly o
 			access: "legacy-access-token",
 			refresh: "legacy-refresh-token",
 			expires: Date.now() + 3600000,
-			availableModelIds: ["antigravity-gemini-3.8-flash"],
+			antigravityCatalog: catalogOf("antigravity-gemini-3.8-flash"),
 			email: "legacy-user@gmail.com",
 			label: "legacy-user@gmail.com",
 		},
@@ -229,7 +234,7 @@ test("saving multiple accounts preserves credentials, accounts array, and active
 		access: "token-user-a",
 		refresh: "refresh-user-a",
 		expires: Date.now() + 3600000,
-		availableModelIds: ["antigravity-gemini-3.8-flash"],
+		antigravityCatalog: catalogOf("antigravity-gemini-3.8-flash"),
 		addedAt: 1000,
 		enabled: true,
 		connected: true,
@@ -241,7 +246,7 @@ test("saving multiple accounts preserves credentials, accounts array, and active
 		access: "token-user-b",
 		refresh: "refresh-user-b",
 		expires: Date.now() + 3600000,
-		availableModelIds: ["antigravity-claude-sonnet-5-5", "antigravity-gemini-3.8-flash"],
+		antigravityCatalog: catalogOf("antigravity-claude-sonnet-5-5", "antigravity-gemini-3.8-flash"),
 		addedAt: 2000,
 		enabled: true,
 		connected: true,
@@ -255,7 +260,7 @@ test("saving multiple accounts preserves credentials, accounts array, and active
 			access: accountA.access,
 			refresh: accountA.refresh,
 			expires: accountA.expires,
-			availableModelIds: accountA.availableModelIds,
+			antigravityCatalog: accountA.antigravityCatalog,
 			email: accountA.email,
 			label: accountA.label,
 		},
@@ -316,7 +321,7 @@ test("adding another account via OAuth preserves existing accounts without overw
 		access: "token-first",
 		refresh: "refresh-first",
 		expires: Date.now() + 3600000,
-		availableModelIds: ["antigravity-gemini-3.8-flash"],
+		antigravityCatalog: catalogOf("antigravity-gemini-3.8-flash"),
 		addedAt: 1000,
 		enabled: true,
 		connected: true,
@@ -326,7 +331,7 @@ test("adding another account via OAuth preserves existing accounts without overw
 		access: "token-second",
 		refresh: "refresh-second",
 		expires: Date.now() + 3600000,
-		availableModelIds: ["antigravity-claude-sonnet-5-5"],
+		antigravityCatalog: catalogOf("antigravity-claude-sonnet-5-5"),
 		email: "second@example.com",
 		label: "Second User",
 	};
@@ -350,7 +355,7 @@ test("adding another account via OAuth preserves existing accounts without overw
 				access: initialAccount.access,
 				refresh: initialAccount.refresh,
 				expires: initialAccount.expires,
-				availableModelIds: initialAccount.availableModelIds,
+				antigravityCatalog: initialAccount.antigravityCatalog,
 				email: initialAccount.email,
 				label: initialAccount.label,
 			},
@@ -406,7 +411,7 @@ test("explicitly selecting one active account switches credentials and isolates 
 		access: "token-gemini-user",
 		refresh: "refresh-gemini",
 		expires: Date.now() + 3600000,
-		availableModelIds: ["antigravity-gemini-3.8-flash"],
+		antigravityCatalog: catalogOf("antigravity-gemini-3.8-flash"),
 		addedAt: 1000,
 		enabled: true,
 		connected: true,
@@ -418,7 +423,7 @@ test("explicitly selecting one active account switches credentials and isolates 
 		access: "token-claude-user",
 		refresh: "refresh-claude",
 		expires: Date.now() + 3600000,
-		availableModelIds: ["antigravity-claude-sonnet-5-5", "antigravity-gemini-3.8-flash"],
+		antigravityCatalog: catalogOf("antigravity-claude-sonnet-5-5", "antigravity-gemini-3.8-flash"),
 		addedAt: 2000,
 		enabled: true,
 		connected: true,
@@ -435,7 +440,7 @@ test("explicitly selecting one active account switches credentials and isolates 
 			access: accountA.access,
 			refresh: accountA.refresh,
 			expires: accountA.expires,
-			availableModelIds: accountA.availableModelIds,
+			antigravityCatalog: accountA.antigravityCatalog,
 			email: accountA.email,
 			label: accountA.label,
 		},
@@ -520,7 +525,7 @@ test("selective disconnect removes only the targeted account and leaves remainin
 		access: "token-keep",
 		refresh: "refresh-keep",
 		expires: Date.now() + 3600000,
-		availableModelIds: ["antigravity-gemini-3.8-flash"],
+		antigravityCatalog: catalogOf("antigravity-gemini-3.8-flash"),
 		addedAt: 1000,
 		enabled: true,
 		connected: true,
@@ -532,7 +537,7 @@ test("selective disconnect removes only the targeted account and leaves remainin
 		access: "token-remove",
 		refresh: "refresh-remove",
 		expires: Date.now() + 3600000,
-		availableModelIds: ["antigravity-gemini-3.8-flash"],
+		antigravityCatalog: catalogOf("antigravity-gemini-3.8-flash"),
 		addedAt: 2000,
 		enabled: true,
 		connected: true,
@@ -549,7 +554,7 @@ test("selective disconnect removes only the targeted account and leaves remainin
 			access: accountA.access,
 			refresh: accountA.refresh,
 			expires: accountA.expires,
-			availableModelIds: accountA.availableModelIds,
+			antigravityCatalog: accountA.antigravityCatalog,
 			email: accountA.email,
 			label: accountA.label,
 		},
@@ -631,7 +636,7 @@ test("full provider disconnect clears all accounts, credentials, and resets acti
 			access: "token-any",
 			refresh: "refresh-any",
 			expires: Date.now() + 3600000,
-			availableModelIds: ["antigravity-gemini-3.8-flash"],
+			antigravityCatalog: catalogOf("antigravity-gemini-3.8-flash"),
 		},
 		accounts: [
 			{ id: "acc-1", email: "user1@example.com", access: "token-any", refresh: "refresh-any", expires: Date.now() + 3600000, connected: true },
@@ -671,3 +676,4 @@ test("full provider disconnect clears all accounts, credentials, and resets acti
 		await fs.rm(directory, { recursive: true, force: true });
 	}
 });
+

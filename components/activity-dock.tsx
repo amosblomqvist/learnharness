@@ -12,7 +12,7 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
  * THE BACKGROUND-AGENTS SECTION (owner, sidebar round — the successor of
  * the retired bottom-right floating dock): the bottom strip of the LEFT
  * SIDEBAR, one blob per running BACKGROUND process — session sub-agents
- * (research/demo/visual) and global extraction runs. Teaching turns are
+ * (research/visual/pdf) and global extraction runs. Teaching turns are
  * deliberately NOT here: the section exists to give background processes
  * the observability the learner can't otherwise see; an in-flight teaching
  * turn is fully visible where it happens (user decision, 2026-09).
@@ -388,7 +388,7 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 				)}
 			</div>
 			{blobs.length > 0 && (
-				<div className="flex max-h-[40dvh] flex-col gap-1 overflow-y-auto">
+				<div className="flex max-h-[40dvh] flex-col gap-1 overflow-y-auto overscroll-contain">
 					{blobs.map((blob) => (
 						<ActivityBlobRow
 							key={blob.id}
@@ -428,9 +428,7 @@ function ActivityBlobRow({
 			? `Extraction — ${blob.phase ?? "running"}`
 			: blob.jobKind === "research"
 				? "Researcher"
-				: blob.jobKind === "demo"
-					? "Demo builder"
-					: blob.jobKind === "visual"
+				: blob.jobKind === "visual"
 						? "Figure maker"
 						: blob.jobKind === "pdf"
 							? "PDF reader"

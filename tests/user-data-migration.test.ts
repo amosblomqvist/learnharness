@@ -101,6 +101,18 @@ test("user data import: Copy succeeds", () => {
 	assert.equal(h.logs[0], "user-data migration: migrated (auth.json, chatgpt-credentials.json, data, oauth-providers.json)");
 });
 
+test("migration leaves out the original app's sync state but keeps the rest of data/sync", () => {
+	const legacy = tmp(), target = tmp();
+	seedLegacy(legacy);
+	write(path.join(legacy, "data", "sync", "state.json"), "{\"deviceId\":\"original\"}");
+	write(path.join(legacy, "data", "sync", "trusted-plugins.json"), "[]");
+	const before = snapshot(legacy);
+	assert.equal(migrateUserData({ legacyDir: legacy, targetDir: target }).status, "migrated");
+	assert.equal(fs.existsSync(path.join(target, "data", "sync", "state.json")), false);
+	assert.equal(fs.readFileSync(path.join(target, "data", "sync", "trusted-plugins.json"), "utf8"), "[]");
+	assert.deepEqual(snapshot(legacy), before);
+});
+
 test("user data import: Start empty persists by creating target data directory", () => {
 	const legacy = tmp(), target = path.join(tmp(), "target");
 	seedLegacy(legacy);
@@ -226,14 +238,16 @@ test("target dir is created when missing", () => {
 	assert.equal(fs.existsSync(path.join(target, "auth.json")), true);
 });
 
-test("credential files keep mode 0600", { skip: process.platform === "win32" }, () => {
+test("credential files keep mode 0600", () => {
+	if (process.platform === "win32") return; // POSIX modes
 	const legacy = tmp(), target = tmp();
 	seedLegacy(legacy);
 	migrateUserData({ legacyDir: legacy, targetDir: target });
 	for (const f of ["chatgpt-credentials.json", "auth.json"]) assert.equal(fs.statSync(path.join(target, f)).mode & 0o777, 0o600, f);
 });
 
-test("symlinks inside data/ are preserved as symlinks, not dereferenced", { skip: process.platform === "win32" }, () => {
+test("symlinks inside data/ are preserved as symlinks, not dereferenced", () => {
+	if (process.platform === "win32") return; // symlinks
 	const legacy = tmp(), target = tmp(), outside = tmp();
 	seedLegacy(legacy);
 	write(path.join(outside, "secret.txt"), "outside");
@@ -252,7 +266,8 @@ test("legacy without allowlisted entries / missing -> skipped-no-legacy-data", (
 	assert.deepEqual(fs.readdirSync(target), []);
 });
 
-test("copy failure (unreadable file in data/) -> failed, no partial entries, no staging", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+test("copy failure (unreadable file in data/) -> failed, no partial entries, no staging", () => {
+	if (process.platform === "win32" || process.getuid?.() === 0) return; // POSIX modes; root bypasses them
 	const legacy = tmp(), target = tmp();
 	seedLegacy(legacy);
 	write(path.join(legacy, "data", "locked.bin"), "x", 0o000);
@@ -397,7 +412,8 @@ test("staged names keep legacy casing", () => {
 	assert.equal(fs.existsSync(path.join(target, "Auth.json")), true);
 });
 
-test("read-only dir in staging is cleaned after forced rename failure", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+test("read-only dir in staging is cleaned after forced rename failure", () => {
+	if (process.platform === "win32" || process.getuid?.() === 0) return; // POSIX modes; root bypasses them
 	const legacy = tmp(), target = tmp();
 	seedLegacy(legacy);
 	write(path.join(legacy, "data", "ro", "f.txt"));

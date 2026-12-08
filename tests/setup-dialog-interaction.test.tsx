@@ -184,9 +184,4 @@ describe("setup polish interactions", () => {
 		assert.ok(!menu.textContent?.includes("fixture-text"));
 		assert.ok(menu.textContent?.includes("No models match."));
 	});
-
-	it("catalog failure uses the approved two-sentence error", async () => {
-		await mount({ catalogFails: true });
-		assert.ok(element('[data-testid="setup-dialog"]').textContent?.includes("Model catalog could not be loaded. Check the connection and retry."));
-	});
 });

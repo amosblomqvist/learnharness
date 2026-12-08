@@ -7,6 +7,10 @@ const PROVIDERS = ["github-copilot", "xai", "google-antigravity"];
 const failure = (code) => Object.assign(new Error(code), { code });
 const nonempty = (value) => typeof value === "string" && value.length > 0 && !/[\x00-\x20\x7f]/.test(value);
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function validAntigravityModel(model) {
+	return !!model && nonempty(model.id) && typeof model.name === "string" && Array.isArray(model.input) && Number.isFinite(model.contextWindow) && Number.isFinite(model.maxTokens)
+		&& (model.routes ? Object.values(model.routes).every(nonempty) : nonempty(model.modelId));
+}
 function validateAntigravityAccount(account) {
 	if (!account || typeof account !== "object") throw failure("storage");
 	if (!nonempty(account.id)) throw failure("storage");
@@ -17,7 +21,7 @@ function validateAntigravityAccount(account) {
 		access: account.access,
 		refresh: account.refresh,
 		expires: account.expires ?? 0,
-		availableModelIds: account.availableModelIds,
+		antigravityCatalog: account.antigravityCatalog,
 		email: account.email,
 		label: account.label,
 		projectId: account.projectId,
@@ -32,7 +36,7 @@ function validateCredential(providerId, credential) {
 		if (credential.availableModelIds !== undefined && (!Array.isArray(credential.availableModelIds) || !credential.availableModelIds.every(nonempty))) throw failure("storage");
 	}
 	if (providerId === "google-antigravity") {
-		if (credential.availableModelIds !== undefined && (!Array.isArray(credential.availableModelIds) || !credential.availableModelIds.every(nonempty))) throw failure("storage");
+		if (credential.antigravityCatalog !== undefined && (!Array.isArray(credential.antigravityCatalog) || !credential.antigravityCatalog.every(validAntigravityModel))) throw failure("storage");
 		if (credential.email !== undefined && typeof credential.email !== "string") throw failure("storage");
 		if (credential.label !== undefined && typeof credential.label !== "string") throw failure("storage");
 		if (credential.projectId !== undefined && typeof credential.projectId !== "string") throw failure("storage");

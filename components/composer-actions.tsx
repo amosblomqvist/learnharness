@@ -32,17 +32,18 @@ export function NodePickerControl({ count, onOpen, onClear, disabled, triggerRef
 			<button
 				type="button"
 				data-testid="practice-props-chip"
+				data-icon="start"
 				ref={triggerRef}
 				disabled={disabled}
 				onClick={onOpen}
 				className={
-					"flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 font-ui text-xs transition-colors " +
+					"lh-pill flex cursor-pointer items-center gap-1.5 border font-ui text-xs transition-colors " +
 					(count > 0
 						? "border-border bg-card text-foreground hover:bg-accent"
 						: "border-dashed border-border/80 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground")
 				}
 			>
-				<DumbbellIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+				<DumbbellIcon aria-hidden="true" className="text-muted-foreground" />
 				{count > 0 ? `${count} ${count === 1 ? "node" : "nodes"} selected` : "Pick nodes"}
 			</button>
 			{count > 0 && (
@@ -51,7 +52,7 @@ export function NodePickerControl({ count, onOpen, onClear, disabled, triggerRef
 					data-testid="practice-props-clear"
 					disabled={disabled}
 					onClick={onClear}
-					className="cursor-pointer rounded-full px-2 py-1 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					className="lh-pill cursor-pointer [--bw:0px] [--pill:1.5rem] font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 				>
 					Clear
 				</button>

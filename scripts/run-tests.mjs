@@ -59,7 +59,8 @@ if (fileArgs.length === 0) {
 	forwardArgs.push(...fileArgs);
 }
 
-const tsxBin = path.join(ROOT, "node_modules", ".bin", "tsx");
+// Run the CLI through node: `.bin/tsx` is a POSIX shim that fails with ENOENT on Windows.
+const tsxCli = path.join(ROOT, "node_modules", "tsx", "dist", "cli.mjs");
 
 let cleanedUp = !ownTemp;
 function cleanup() {
@@ -86,7 +87,7 @@ process.on("exit", () => {
 	cleanup();
 });
 
-const child = spawn(tsxBin, ["--test", ...forwardArgs], {
+const child = spawn(process.execPath, [tsxCli, "--test", ...forwardArgs], {
 	cwd: ROOT,
 	stdio: "inherit",
 	env: process.env,

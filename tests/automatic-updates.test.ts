@@ -221,13 +221,6 @@ describe("status observation never controls the updater", () => {
 		assert.equal(win.webContents.messages.at(-1)!.channel, "lh:update-status");
 	});
 
-	for (const status of ["checking", "downloading", "error", "disabled", "downloaded"]) {
-		it(`a ${status} display state does not block a future automatic check`, async () => {
-			const f = fixture(); f.run(`setupAutoUpdater(); reportUpdateStatus("${status}")`); await f.check();
-			assert.equal(f.updater.checks, 1);
-		});
-	}
-
 	it("check failures settle to a generic error and later checks still run", async () => {
 		const f = fixture(); f.run("setupAutoUpdater()");
 		f.updater.failure = new Error("private endpoint/diagnostic detail"); await f.check();

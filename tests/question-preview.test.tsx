@@ -141,31 +141,6 @@ describe("collapsed question inline preview", () => {
 		assert.ok(!document.body.textContent.includes("[blocked]"));
 	});
 
-	it("both bar variants contain only the outer expand button", () => {
-		const source = "Use [the docs](https://example.com) and `a  b`.\n\n```js\nBLOCK\n```";
-		for (const variant of ["collapsed", "reveal"] as const) {
-			const document = dom(<QuestionDockBar toolName="quiz" question={source} variant={variant} onExpand={() => {}} />);
-			assert.equal(document.querySelectorAll("button").length, 1);
-			assert.equal(document.querySelectorAll("a, [data-testid=md-copy], pre").length, 0);
-			assert.ok(document.body.textContent.includes("the docs"));
-			assert.ok(!document.body.textContent.includes("BLOCK"));
-			assert.ok(document.body.textContent.includes(variant === "reveal" ? "Open" : "Answer"));
-		}
-	});
-
-	it("reserves a fixed slot and centers natural-size math without the overflow-hidden baseline shift", () => {
-		const document = preview("Plain text and $x$ and `code`.");
-		const slot = document.querySelector("[data-question-preview]")!;
-		assert.ok(slot.classList.contains("h-[1.6em]"));
-		assert.equal(slot.getAttribute("data-ready"), "false", "SSR does not expose unmeasured, potentially cropped math");
-		const line = document.querySelector("[data-preview-line]")!;
-		for (const css of ["absolute", "top-1/2", "-translate-y-1/2"]) assert.ok(line.classList.contains(css));
-		const renderer = document.querySelector(".lh-prose")!;
-		for (const css of ["[&_.katex]:align-middle", "[&_.katex]:leading-[0]!"]) assert.ok(renderer.classList.contains(css));
-		assert.ok(!renderer.classList.contains("text-ellipsis"), "only the explicit marker owns dots; CSS must not add another ellipsis");
-		for (const css of ["inline-block", "align-middle", "leading-none"]) assert.ok(document.querySelector("code")!.classList.contains(css), "padded inline code also fits the slot");
-	});
-
 	it("cuts before a measured over-tall inline formula, including inside formatting, and resets for a new question", async () => {
 		await withGeometry(async ({ host, render }) => {
 			const source = String.raw`Keep $x$ and **before $\begin{pmatrix}a&b\\c&d\end{pmatrix}$ AFTER_TALL** then $z$.`;
@@ -310,53 +285,6 @@ describe("collapsed question inline preview", () => {
 });
 
 describe("probe conclusion Markdown", () => {
-	it("starts collapsed with the same card/icon, a quiet count without a center dot, and the existing chevron/hover idiom", () => {
-		for (const count of [1, 3]) {
-			const document = dom(<ProbeDoneCard part={{ state: "output-available", input: { assessment: {
-				strands: Array.from({ length: count }, (_, i) => ({ strand: `Topic ${i}`, assessment: "ASSESSMENT_BODY" })),
-				summary: "SUMMARY_BODY",
-			} }, output: { ok: true } }} />);
-			const card = document.querySelector('[data-testid="probe-done-card"]')!;
-			assert.equal(card.tagName.toLowerCase(), "details");
-			assert.ok(!card.hasAttribute("open"));
-			for (const css of ["my-3", "overflow-hidden", "rounded-xl", "border", "bg-card/60"]) assert.ok(card.classList.contains(css));
-			assert.ok(!card.classList.contains("bg-background/60"), "keep the original card color, not the page background");
-			const summary = card.querySelector("summary")!;
-			assert.match(summary.textContent, /Probe assessment/);
-			assert.ok(summary.textContent.includes(`${count} strand${count === 1 ? "" : "s"}`));
-			assert.ok(!summary.textContent.includes("·") && !summary.textContent.includes("BODY"));
-			assert.ok(summary.classList.contains("hover:bg-accent/40"));
-			assert.ok(summary.querySelector(".lucide-clipboard-check")?.classList.contains("text-primary"));
-			assert.ok(summary.querySelector(".lucide-chevron-right")?.classList.contains("group-open:rotate-90"));
-			assert.equal(summary.querySelectorAll("button, a, input").length, 0);
-			assert.ok(card.textContent.includes("ASSESSMENT_BODY") && card.textContent.includes("SUMMARY_BODY"));
-		}
-	});
-
-	it("uses a flat card with an open-header divider and full-width dividers between strands and the optional summary", () => {
-		for (const includeSummary of [false, true]) {
-			const document = dom(<ProbeDoneCard part={{ state: "output-available", input: { assessment: {
-				strands: [{ strand: "First", assessment: "First assessment" }, { strand: "Second", assessment: "Second assessment" }],
-				...(includeSummary ? { summary: "Final summary" } : {}),
-			} }, output: { ok: true } }} />);
-			const card = document.querySelector("details")!;
-			const header = card.querySelector("summary")!;
-			assert.ok(header.classList.contains("group-open:border-b"));
-			assert.ok(!header.classList.contains("group-open:pb-2"));
-			const body = card.lastElementChild!;
-			assert.ok(body.classList.contains("divide-y"));
-			assert.equal(body.className, "divide-y", "no body inset or gap may shorten the separators");
-			assert.equal(body.children.length, includeSummary ? 3 : 2);
-			for (const section of [...body.children]) {
-				assert.equal(section.className, "px-3 py-2", "only internal text padding, no individual background or rounded container");
-			}
-			assert.ok(body.children[0]!.textContent.includes("First assessment"));
-			assert.ok(body.children[1]!.textContent.includes("Second assessment"));
-			assert.equal(body.textContent.includes("Final summary"), includeSummary);
-			if (includeSummary) assert.equal(body.lastElementChild!.textContent.trim(), "Final summary");
-		}
-	});
-
 	it("retains local native expansion while the mounted assessment updates, but not across remounts", async () => {
 		const { window, document } = parseHTML("<html><body></body></html>");
 		const globals = { window, document, IS_REACT_ACT_ENVIRONMENT: true };

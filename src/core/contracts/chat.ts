@@ -11,7 +11,6 @@ import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
 
-import type { VisualArtifact } from "./visual-explanation.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -31,10 +30,15 @@ export interface ChatRecord {
 	messages: LhMessage[];
 	/** Session-local processed pictures; artifact records carry references only. */
 	imageSnapshots?: Record<string, ImageSnapshot>;
-	/** Visual explanation artifacts produced by the teaching agent (Phase 6). */
-	visualArtifacts?: Record<string, VisualArtifact>;
+	/** Inline widgets built from ```widget-spec fences in assistant messages. */
+	widgets?: Record<WidgetId, WidgetRecord>;
+	/** Legacy data from a removed tool; preserved on disk, never read. */
+	visualArtifacts?: unknown;
 	/** The session's kind; an absent field reads as teach. */
 	kind?: ChatKind;
+	/** The teaching style this Teach session was created with. Absent reads as
+	 * the Socratic built-in. Never set on practice sessions. */
+	teachingStyle?: TeachingStyleRef;
 	/** Learner-authored Markdown notes, kept outside model history. */
 	notes?: string;
 	/** Sources that ground answers in this session. */
@@ -61,6 +65,28 @@ export interface ChatRecord {
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
 	version?: number;
+}
+
+/** sha256 identity of one widget fence (core/widgets.ts widgetId). */
+export type WidgetId = string & { readonly __brand: "WidgetId" };
+
+/** One inline widget's build state. Times are ISO strings. `retries` counts
+ * the learner's Retry builds (absent = 0). */
+export type WidgetRecord = { id: WidgetId; specText: string; retries?: number } & (
+	| { status: "building"; attempt: number; startedAt: string }
+	| { status: "ready"; html: string; builtAt: string; repairs: number }
+	| { status: "failed"; error: string; kind: "invalid_spec" | "build" | "runtime"; failedAt: string }
+);
+
+/** A session's recorded teaching style. Built-in styles carry id and name
+ * only and resolve live from source each turn. User styles carry a body
+ * snapshot taken at creation, so later edits or deletes never reach the
+ * session. Read per turn, so a future switch only rewrites this field. */
+export interface TeachingStyleRef {
+	id: string;
+	name: string;
+	/** Present only for user-style snapshots. */
+	body?: string;
 }
 
 export interface SessionReference {

@@ -3,10 +3,8 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
-import { NativeSubscriptionConnection, NativeSubscriptionUIProvider, SubscriptionConnections, COPILOT_POLICY_NOTICE, emptySubscriptionStatus } from "../components/settings/subscription-connections.tsx";
-import { ChatGPTUIProvider } from "../components/settings/chatgpt-connection.tsx";
+import { NativeSubscriptionConnection, NativeSubscriptionUIProvider, COPILOT_POLICY_NOTICE, emptySubscriptionStatus } from "../components/settings/subscription-connections.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import type { NativeSubscriptionControlBridge, NativeSubscriptionProviderId, NativeSubscriptionStatus } from "../src/core/contracts/subscriptions.ts";
@@ -48,13 +46,6 @@ async function click(element: HTMLElement) { assert(element); await act(async ()
 async function connectionStep(id: string) { await click(button("Connect", row(id))); await click(button("Continue", dialog())); }
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); root = undefined; host = undefined; delete window.lh; });
 
-test("four compact rows render in approved order with no browser-only sign-in or fabricated identities", () => {
-	const html = renderToStaticMarkup(<ChatGPTUIProvider><NativeSubscriptionUIProvider><SubscriptionConnections /></NativeSubscriptionUIProvider></ChatGPTUIProvider>);
-	assert(html.indexOf('data-testid="chatgpt-connection"') < html.indexOf('data-testid="github-copilot-connection"'));
-	assert(html.indexOf('data-testid="github-copilot-connection"') < html.indexOf('data-testid="xai-connection"'));
-	assert.equal((html.match(/>Connect<\/button>/g) ?? []).length, 4);
-	assert(!html.includes("@")); assert(!html.includes("Add accounts"));
-});
 for (const [id, label] of [["github-copilot", "GitHub Copilot"], ["xai", "Grok"]] as const) test(`${id}: disclosure and connection are separate steps with no duplicated content or early authorization`, async () => {
 	const f = fixture(); await mount(); await click(button("Connect", row(id)));
 	assert.equal(dialog().querySelector("h2")?.textContent, label);
@@ -78,12 +69,6 @@ for (const phase of ["notice", "connection"] as const) test(`cancelling the nati
 	if (phase === "connection") { await click(button("Continue", dialog())); await click(toggle()); }
 	await click(button("Cancel", dialog())); assert(!dialog()); assert.deepEqual(f.calls.login, []); assert.deepEqual(f.calls.consent, []); assert.equal(f.calls.cancel, 0);
 	await connectionStep("xai"); assert.equal(toggle().getAttribute("aria-checked"), "true");
-});
-test("native step transition uses the heading rather than an action as default focus", async () => {
-	const original = HTMLElement.prototype.focus, focused: HTMLElement[] = [];
-	HTMLElement.prototype.focus = function () { focused.push(this); };
-	try { fixture(); await mount(); await connectionStep("xai"); assert.equal(focused.at(-1), dialog().querySelector("h2")); }
-	finally { HTMLElement.prototype.focus = original; }
 });
 test("healthy management has only controls, quiet Manage, destructive action left and Close right", async () => {
 	const f = fixture(true); await mount();

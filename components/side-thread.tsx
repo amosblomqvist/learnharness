@@ -126,7 +126,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				</Button>
 				<Button type="button" size="icon-xs" variant="ghost" aria-label="Close side conversation" title="Close" onClick={onClose}><X aria-hidden="true" /></Button>
 			</div>
-			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose">
+			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain font-prose">
 				{state.messages.map((message) => (
 					<div key={message.id} data-testid={message.role === "user" ? "side-learner-message" : "side-helper-message"} className={message.role === "user" ? "ml-auto flex w-fit max-w-[70%] flex-col gap-1.5 rounded-xl bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]" : "flex flex-col gap-1.5 text-sm"}>
 						{message.quotes?.map((quote, index) => <Passage key={index} text={quote} citation={collectCitations(message.quoteCitations?.[index] ?? "")[0]?.citation} />)}
@@ -256,27 +256,67 @@ export function SideThreadPopover({ state, chatId, composer, ...handlers }: { st
 	useEffect(() => {
 		if (placed && isInteractionScopeEligible(boxRef.current, controller)) boxRef.current?.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true });
 	}, [placed, controller]);
-	const track = (event: React.PointerEvent<HTMLElement>, onMove: (event: PointerEvent) => void) => {
+	const track = (event: React.PointerEvent<HTMLElement>, onMove: (event: PointerEvent) => void, onEnd?: () => void) => {
 		const handle = event.currentTarget; handle.setPointerCapture(event.pointerId);
-		const end = () => { handle.removeEventListener("pointermove", onMove); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end); };
+		const end = () => {
+			handle.removeEventListener("pointermove", onMove);
+			handle.removeEventListener("pointerup", end);
+			handle.removeEventListener("pointercancel", end);
+			onEnd?.();
+		};
 		handle.addEventListener("pointermove", onMove); handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
 	};
 	const currentFrame = (): SideThreadFrame => { const rect = boxRef.current!.getBoundingClientRect(); return frameRef.current ?? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }; };
 	const startDrag = (event: React.PointerEvent<HTMLElement>) => {
-		if (event.button !== 0 || (event.target as Element).closest("button") || !boxRef.current) return;
-		event.preventDefault(); const start = currentFrame();
-		const dx = event.clientX - start.x; const dy = event.clientY - start.y; setFrame(start);
-		track(event, (move) => setFrame(fitResizableSideThreadFrame({ ...start, x: move.clientX - dx, y: move.clientY - dy }, sideThreadViewport())));
+		const box = boxRef.current;
+		if (event.button !== 0 || (event.target as Element).closest("button") || !box) return;
+		event.preventDefault();
+		const start = currentFrame();
+		const viewport = sideThreadViewport();
+		const dx = event.clientX - start.x; const dy = event.clientY - start.y;
+		let latest = start;
+		if (!frameRef.current) setFrame(start);
+		box.style.willChange = "transform";
+		track(
+			event,
+			(move) => {
+				latest = fitResizableSideThreadFrame({ ...start, x: move.clientX - dx, y: move.clientY - dy }, viewport);
+				box.style.transform = `translate3d(${latest.x - start.x}px, ${latest.y - start.y}px, 0)`;
+			},
+			() => {
+				box.style.transform = "";
+				box.style.willChange = "";
+				setFrame(latest);
+			},
+		);
 	};
 	const startResize = (event: React.PointerEvent<HTMLElement>, edge: SideThreadResizeEdge) => {
-		if (event.button !== 0 || !boxRef.current) return;
-		event.preventDefault(); const start = currentFrame(); const origin = { x: event.clientX, y: event.clientY }; setFrame(start);
-		track(event, (move) => setFrame(resizeSideThread(start, edge, { x: move.clientX - origin.x, y: move.clientY - origin.y }, sideThreadViewport())));
+		const box = boxRef.current;
+		if (event.button !== 0 || !box) return;
+		event.preventDefault();
+		const start = currentFrame();
+		const viewport = sideThreadViewport();
+		const origin = { x: event.clientX, y: event.clientY };
+		let latest = start;
+		if (!frameRef.current) setFrame(start);
+		track(
+			event,
+			(move) => {
+				latest = resizeSideThread(start, edge, { x: move.clientX - origin.x, y: move.clientY - origin.y }, viewport);
+				box.style.left = `${latest.x}px`;
+				box.style.top = `${latest.y}px`;
+				box.style.width = `${latest.width}px`;
+				box.style.height = `${latest.height}px`;
+			},
+			() => {
+				setFrame(latest);
+			},
+		);
 	};
 	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
 		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
 	return <div ref={boxRef} role="dialog" aria-label="Side question" data-testid="side-thread-popover"
-		style={{ position: "fixed", zIndex: 60, ...style }} className="lh-no-drag flex flex-col overflow-hidden rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]">
+		style={{ position: "fixed", zIndex: 60, ...style }} className="lh-no-drag flex flex-col overflow-clip rounded-xl border bg-background p-3 text-sm shadow-md">
 		<SideThreadBody key={state.threadId} state={state} chatId={chatId} {...handlers} onDragStart={startDrag} />
 		{RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-side-resize={edge}
 			data-testid={edge === "s" ? "side-thread-resize" : `side-thread-resize-${edge}`} className={`absolute touch-none ${className}`}

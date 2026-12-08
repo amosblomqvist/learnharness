@@ -65,14 +65,16 @@ import {
 	type LhMessage,
 	type ModelSlotName,
 	chatHasStarted,
+	numberWidgetFences,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
+import { ChatWidgetsContext, WidgetSourceContext } from "@/components/widgets/inline-widget";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArchiveIcon, ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
-import type { SessionReference, SourceDocumentRef } from "@/src/core";
+import type { SessionReference, SourceDocumentRef, WidgetRecord } from "@/src/core";
 import { SourcesChip } from "@/components/sources-panel";
 import { NotesChip, NotesPanel } from "@/components/notes-panel";
 import { NotesController, NotesProvider } from "@/components/notes-state";
@@ -296,10 +298,13 @@ export function Chat({
 	initialNotes = "",
 	initialReferences = [],
 	sourceDocuments,
+	initialWidgets,
 }: {
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
+	/** The record's inline widgets: old chats render them without a fetch. */
+	initialWidgets?: Record<string, WidgetRecord>;
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
@@ -402,6 +407,7 @@ export function Chat({
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
+	const [chatWidgets] = useState(() => ({ chatId, records: new Map(Object.entries(initialWidgets ?? {})) }));
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 
@@ -546,6 +552,16 @@ export function Chat({
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
 		return () => window.removeEventListener("lh:kbd-abort-turn", onAbort);
 	}, [controller]);
+	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
+	 * thinking while reading the teaching prose, mounted while a check waits
+	 * behind its reveal, riding the check answer (or its dismissal) as the
+	 * separate `readingThinking` field. Reset per pending question. */
+	const [readingThinkingSeed, setReadingThinkingSeed] = useState({ questionId: null as string | null, value: "", revision: 0 });
+	const readingThinkingRef = useRef("");
+	const clearReadingThinking = useCallback(() => {
+		readingThinkingRef.current = "";
+		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
+	}, []);
 	const confirmAbort = useCallback(
 		(mode: AbortMode) => {
 			const pluginQuestion = pluginAbortTarget.current;
@@ -589,7 +605,7 @@ export function Chat({
 				if (busyRef.current) abortInFlightTurn();
 			}
 		},
-		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk],
+		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk, clearReadingThinking],
 	);
 	// Mount continuation: if the stored transcript ends with a fulfilled tool
 	// (a job result landed while no client was open), resume the lesson — the
@@ -688,13 +704,6 @@ export function Chat({
 	// question's phase.
 	const requiresReveal = pendingPlugin ? pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check" : pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
 
-	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
-	 * thinking while reading the teaching prose, mounted while a check waits
-	 * behind its reveal, riding the check answer (or its dismissal) as the
-	 * separate `readingThinking` field. Reset per pending question. */
-	const [readingThinkingSeed, setReadingThinkingSeed] = useState({ questionId: null as string | null, value: "", revision: 0 });
-	const readingThinkingRef = useRef("");
-
 	const { expandByDefault } = useAppearance().appearance;
 	useEffect(() => {
 		const unsubscribes = DISCLOSURE_KINDS.map((kind) => {
@@ -713,10 +722,6 @@ export function Chat({
 	}, [controller, expandByDefault]);
 	const applyReadingThinking = useCallback((v: string) => {
 		readingThinkingRef.current = v;
-	}, []);
-	const clearReadingThinking = useCallback(() => {
-		readingThinkingRef.current = "";
-		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
 	}, []);
 	const pendingQuestionId = pendingPlugin ? pluginQuestionOccurrenceKey(pendingPlugin.occurrence) : pending?.key ?? null;
 	useLayoutEffect(() => {
@@ -881,6 +886,8 @@ export function Chat({
 			return send({ type: "text", text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, attempt.refused);
 		});
 	};
+	const prepareTextRef = useRef(prepareText);
+	prepareTextRef.current = prepareText;
 
 	const deliverOpeningPrompt = (prompt: string, captureNative = false) => {
 		let submitted = prompt;
@@ -1058,25 +1065,28 @@ export function Chat({
 		return workingRef.current;
 	});
 	const sideNavigation = useRef(0);
+	const { finishFor, active: recordingActive, destinationId: recordingDestination } = recording;
+	const { state: sideState, open: openSide, close: closeSide } = sideThread;
+	const sideThreadId = sideState?.threadId;
 	const closeSideThread = useCallback(() => {
-		const id = sideThread.state?.threadId;
+		const id = sideThreadId;
 		if (!id) return;
 		const navigation = ++sideNavigation.current;
-		void recording.finishFor(`side:${id}`).then(() => {
-			if (navigation === sideNavigation.current) sideThread.close(id);
+		void finishFor(`side:${id}`).then(() => {
+			if (navigation === sideNavigation.current) closeSide(id);
 		});
-	}, [recording.finishFor, sideThread.state?.threadId, sideThread.close]);
+	}, [finishFor, sideThreadId, closeSide]);
 	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
 		const navigation = ++sideNavigation.current;
-		const current = sideThread.state;
+		const current = sideState;
 		const source = args.sourceMessageId ?? args.passage?.sourceMessageId ?? (args.questionCallId ? nativeMessages.find((message) => message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
-		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
-			void recording.finishFor(`side:${current.threadId}`).then(() => {
-				if (navigation === sideNavigation.current) sideThread.open(args);
+		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recordingActive && recordingDestination === `side:${current.threadId}`) {
+			void finishFor(`side:${current.threadId}`).then(() => {
+				if (navigation === sideNavigation.current) openSide(args);
 			});
-		} else sideThread.open(args);
-	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state]);
+		} else openSide(args);
+	}, [nativeMessages, recordingActive, recordingDestination, finishFor, openSide, sideState]);
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
 		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
 	const sideDictationFor = (id: string) => {
@@ -1191,7 +1201,7 @@ export function Chat({
 		);
 	const sendNext = useCallback(() => {
 		if (!nextReady || submissionRunner.occupied) return;
-		if (pendingTextInput) { void prepareText(); return; }
+		if (pendingTextInput) { void prepareTextRef.current(); return; }
 		void send({ type: "next" });
 	}, [nextReady, send, submissionRunner, pendingTextInput]);
 
@@ -1670,6 +1680,7 @@ export function Chat({
 				openSetup: () => setSetupOpen(true),
 			}}
 		>
+		<ChatWidgetsContext.Provider value={chatWidgets}>
 		<SessionMermaidContext.Provider
 			value={{
 				openMermaid: setMermaidFocus,
@@ -1779,9 +1790,10 @@ export function Chat({
 								blurAfterPointerClick(e);
 								setPlanOpen(!planOpen);
 							}}
-							className={"lh-no-drag flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " + (planOpen ? "border-primary/60 bg-accent text-foreground shadow-xs" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")}
+							data-icon="start"
+							className={"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " + (planOpen ? "border-primary/60 bg-accent text-foreground shadow-xs" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")}
 						>
-							<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
+							<WaypointsIcon className="text-primary" aria-hidden />
 							Plan
 						</button>
 </Hint>
@@ -1994,7 +2006,11 @@ export function Chat({
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														return (
 															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse>{part.text}</MessageResponse>
+																{part.widgetSource ? (
+																	<WidgetSourceContext.Provider value={{ ...part.widgetSource, text: part.text ?? "" }}>
+																		<MessageResponse>{numberWidgetFences(part.text ?? "")}</MessageResponse>
+																	</WidgetSourceContext.Provider>
+																) : <MessageResponse>{part.text}</MessageResponse>}
 															</div>
 														);
 													}
@@ -2308,6 +2324,7 @@ export function Chat({
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>
+		</ChatWidgetsContext.Provider>
 		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
 		    persistent CTA, the refused-send interception, and the job cards'
 		    deep-link. Save keeps the draft in the composer — it never sends

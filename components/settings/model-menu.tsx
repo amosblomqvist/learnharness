@@ -212,7 +212,7 @@ export function ProviderMenuList({
 			{results.length === 0 && (
 				<div className="px-2 py-3 text-center text-muted-foreground">No providers match.</div>
 			)}
-			<ul ref={listRef} data-testid="provider-list" className="flex max-h-72 flex-col overflow-y-auto px-1">
+			<ul ref={listRef} data-testid="provider-list" className="flex max-h-72 flex-col overflow-y-auto overscroll-contain px-1">
 				{results.map((p, i) => (
 					<li key={p.id}>
 						<button
@@ -340,7 +340,7 @@ export function FontMenuList({
 				className="lh-input mb-1.5 w-full rounded-lg border bg-background px-2 py-1.5 text-foreground outline-none focus:ring-1 focus:ring-ring"
 			/>
 			{!families && <div className="px-2 py-3 text-center text-muted-foreground">Loading fonts…</div>}
-			<ul ref={listRef} data-testid="font-list" className="flex max-h-72 flex-col overflow-y-auto px-1">
+			<ul ref={listRef} data-testid="font-list" className="flex max-h-72 flex-col overflow-y-auto overscroll-contain px-1">
 				{families &&
 					results.map((family, i) => {
 						const isDefault = family === null;

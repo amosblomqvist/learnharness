@@ -88,6 +88,8 @@ const nextConfig: NextConfig = {
 			// Side questions (2026-11-02): the side model's base prompt is read
 			// from disk per ask — a directory no agent-composition read names.
 			"src/agent/prompts/side-chat/*.md",
+			// Teaching styles: style.md + fragments per built-in style directory.
+			"src/agent/prompts/styles/**/*.md",
 			"src/agent/image-processing/*.mjs",
 			"src/agent/image-processing/LICENSE",
 			"node_modules/@silvia-odwyer/photon-node/**/*",

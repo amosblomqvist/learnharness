@@ -42,7 +42,7 @@ import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
 
-// Re-exported for the contract pin (tests/keyboard-toggle-sidebar.test.ts):
+// Re-exported so the dispatcher's event spelling stays checkable:
 // the dispatcher composes event names through the ONE helper — a second
 // spelling here is how the ⌘B bug happened.
 export { kbdEventForAction };
@@ -185,7 +185,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 				className: "fixed inset-0 z-50 flex items-center justify-center bg-black/50",
 			}}
 			frame={<div
-				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-xl border bg-card p-5 shadow-2xl"
+				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto overscroll-contain rounded-xl border bg-card p-5 shadow-lg"
 				onClick={(e) => e.stopPropagation()}
 			/>}
 		>

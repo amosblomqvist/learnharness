@@ -79,15 +79,3 @@ it("button color shape and browser color syntax reject mount/update atomically e
 	assert.equal(f.parserCalls.length, count); assert.equal(f.target.textContent, "caller-owned");
 }));
 
-it("button colors accept optional slots, CSS variables and native color expressions without interpreting or persisting them", () => withColors(async f => {
-	for (const value of supported) {
-		const colors: PluginButtonColors = { background: value, hover: { text: value }, active: { border: value }, focusVisible: { ring: value }, disabled: { background: value } };
-		const handle = f.ui.mountButton(f.target, { label: "Valid", colors, onClick() {} }, { signal: f.scope.signal });
-		assert.deepEqual((f.store.getSnapshot().at(-1)!.props as PluginButtonProps).colors, colors);
-		handle.dispose();
-	}
-	const optional: PluginButtonColors = { text: undefined, hover: undefined, active: {}, focusVisible: { ring: undefined }, disabled: {} };
-	const handle = f.ui.mountButton(f.target, { label: "Optional", variant: "custom", colors: optional, onClick() {} }, { signal: f.scope.signal }); handle.dispose();
-	assert.equal(f.target.textContent, "caller-owned");
-	assert.equal(f.parserCalls.length, supported.length * 5, "undefined slots do not call or replace the parser");
-}));

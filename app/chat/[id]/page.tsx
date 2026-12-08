@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
-import { isChatArchived, slotsConfigured } from "@/src/core";
-import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, stores, turnFailure } from "@/src/server";
+import { isChatArchived, slotsConfigured, tryEnterAdmittedWrite } from "@/src/core";
+import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, stores, turnFailure, widgets } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +20,15 @@ export default async function ChatPage({
 	// server's 503 stays the truth; this only decides whether the pill rides.
 	const record = readSettingsRecord();
 	const isArchived = isChatArchived(stores.chatOrganizationStore.read(), id);
+	// Opening a chat restarts widget builds orphaned by a server restart.
+	const release = isArchived ? null : tryEnterAdmittedWrite();
+	if (release) {
+		try {
+			widgets.recover(id);
+		} finally {
+			release();
+		}
+	}
 	return (
 		<Chat
 			key={chat.id}
@@ -34,6 +43,7 @@ export default async function ChatPage({
 				// derived app-side (core/view.ts projectView; GET serves the same
 				// native messages).
 				initialMessages={chat.messages}
+			initialWidgets={chat.widgets}
 			initialError={turnFailure(chat.id)}
 			initialConfigured={slotsConfigured(record?.models)}
 			initialPrompt={prompt}

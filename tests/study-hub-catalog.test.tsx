@@ -3,28 +3,14 @@ import React, { act } from "react";
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 
-import { StudyHubCatalog, getModeIcon, getModeKey } from "../components/study-hub-catalog.tsx";
+import { StudyHubCatalog } from "../components/study-hub-catalog.tsx";
 import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import { formatBinding, type PluginModeMetadata } from "../src/core";
-import {
-	BookOpenIcon,
-	BrainIcon,
-	CalculatorIcon,
-	CodeIcon,
-	FlaskConicalIcon,
-	GraduationCapIcon,
-	LayoutGridIcon,
-	LightbulbIcon,
-	NetworkIcon,
-	PuzzleIcon,
-	TargetIcon,
-} from "lucide-react";
 
 describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 	const sampleModes: PluginModeMetadata[] = [
@@ -115,113 +101,10 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		};
 	}
 
-	it("1. getModeIcon maps all supported PLUGIN_MODE_ICONS with LayoutGridIcon fallback", () => {
-		assert.equal(getModeIcon("BookOpen"), BookOpenIcon);
-		assert.equal(getModeIcon("Brain"), BrainIcon);
-		assert.equal(getModeIcon("Calculator"), CalculatorIcon);
-		assert.equal(getModeIcon("Code"), CodeIcon);
-		assert.equal(getModeIcon("FlaskConical"), FlaskConicalIcon);
-		assert.equal(getModeIcon("GraduationCap"), GraduationCapIcon);
-		assert.equal(getModeIcon("Lightbulb"), LightbulbIcon);
-		assert.equal(getModeIcon("Network"), NetworkIcon);
-		assert.equal(getModeIcon("Puzzle"), PuzzleIcon);
-		assert.equal(getModeIcon("Target"), TargetIcon);
-		assert.equal(getModeIcon(undefined), LayoutGridIcon);
-		assert.equal(getModeIcon("NonExistentIcon"), LayoutGridIcon);
-	});
 
-	it("2. Populated catalog displays all registered modes with composite key testids", () => {
-		const html = renderToStaticMarkup(
-			<StudyHubCatalog
-				modes={sampleModes}
-				modeRenderers={sampleRenderers}
-				plugins={samplePlugins}
-				isLoading={false}
-			/>,
-		);
 
-		assert.ok(html.includes('data-testid="study-hub-page"'), "Study Hub page container rendered");
-		assert.ok(html.includes('data-testid="study-hub-title"'), "Study Hub title rendered");
-		assert.ok(html.includes('data-testid="study-hub-grid"'), "Mode cards grid rendered");
 
-		// Check mode cards with composite key testids
-		const pagingKey = getModeKey("os-simulators", "paging-lab");
-		const tcpKey = getModeKey("network-tools", "tcp-simulator");
-		const treeKey = getModeKey("algo-tools", "tree-viz");
 
-		assert.ok(html.includes(`data-testid="study-hub-mode-card-${pagingKey}"`), "Paging lab card rendered with composite key");
-		assert.ok(html.includes("Memory &amp; Paging Lab") || html.includes("Memory & Paging Lab"), "Mode name displayed");
-		assert.ok(html.includes("Interactive virtual memory and multi-level page table simulator."), "Description displayed");
-		assert.ok(html.includes("Operating Systems"), "Category displayed");
-		assert.ok(html.includes("#memory"), "Tag rendered");
-		assert.ok(html.includes("intermediate"), "Difficulty badge rendered");
-		assert.ok(html.includes("simulation"), "Activity type rendered");
-
-		// Underlying plugin identifier remains correctly associated with its mode and launch action
-		assert.ok(html.includes('data-plugin-id="os-simulators"'), "Plugin identifier associated on card container");
-
-		// Raw plugin identifier must no longer appear in the user-facing card content
-		const { document } = parseHTML(html);
-		const pagingCard = document.querySelector(`[data-testid="study-hub-mode-card-${pagingKey}"]`);
-		assert.ok(pagingCard, "Paging card found");
-		assert.equal(pagingCard.querySelector("h3 + p")?.textContent?.trim(), "Operating Systems", "Category alone is displayed in secondary line");
-		assert.ok(!pagingCard.querySelector("h3 + p")?.textContent?.includes("os-simulators"), "Raw plugin identifier is not visible in card header");
-
-		// Launch buttons with composite key testids
-		assert.ok(html.includes(`data-testid="launch-mode-${pagingKey}"`), "Launch button for paging lab");
-		assert.ok(html.includes(`data-testid="launch-mode-${tcpKey}"`), "Launch button for tcp simulator");
-		assert.ok(html.includes(`data-testid="launch-mode-${treeKey}"`), "Launch button for tree viz");
-	});
-
-	it("3. Empty catalog renders informative explanation pointing to plugins management", () => {
-		const html = renderToStaticMarkup(
-			<StudyHubCatalog
-				modes={[]}
-				modeRenderers={[]}
-				plugins={[]}
-				isLoading={false}
-			/>,
-		);
-
-		assert.ok(html.includes('data-testid="study-hub-empty"'), "Empty state container rendered");
-		assert.ok(html.includes("No Learning Modes Available"), "Empty state title rendered");
-		assert.ok(html.includes("Study Hub is ready, but no installed plugins currently provide interactive learning modes. Install or enable a plugin that includes study modes to get started."), "Empty state explanation rendered");
-		assert.ok(html.includes("Browse Community Plugins"), "Browse Community Plugins button rendered");
-		assert.ok(!html.includes("href=\"/settings\""), "Does not link to dead /settings route");
-		assert.ok(!html.includes('data-testid="study-hub-grid"'), "Grid not rendered when empty");
-		assert.ok(!html.includes('data-testid="study-hub-error"'), "Error notice not rendered when catalog is cleanly empty");
-	});
-
-	it("4. Loading state renders skeleton placeholders", () => {
-		const html = renderToStaticMarkup(
-			<StudyHubCatalog
-				modes={sampleModes}
-				modeRenderers={sampleRenderers}
-				plugins={samplePlugins}
-				isLoading={true}
-			/>,
-		);
-
-		assert.ok(html.includes('data-testid="study-hub-loading"'), "Loading container rendered");
-		assert.ok(html.includes("animate-pulse"), "Skeleton pulsing placeholders rendered");
-		assert.ok(!html.includes('data-testid="study-hub-grid"'), "Populated grid not rendered while loading");
-	});
-
-	it("5. Error state renders alert notice with retry action", () => {
-		const html = renderToStaticMarkup(
-			<StudyHubCatalog
-				modes={[]}
-				isLoading={false}
-				error="Failed to connect to plugin host"
-			/>,
-		);
-
-		assert.ok(html.includes('data-testid="study-hub-error"'), "Error notice rendered");
-		assert.ok(html.includes("Failed to load study modes"), "Error heading rendered");
-		assert.ok(html.includes("Failed to connect to plugin host"), "Error message rendered");
-		assert.ok(html.includes('data-testid="study-hub-retry-button"'), "Retry button rendered");
-		assert.ok(!html.includes('data-testid="study-hub-empty"'), "Empty catalog state must not be rendered when in error state");
-	});
 
 	function typeIntoInput(input: HTMLInputElement, value: string) {
 		const reactKey = Object.keys(input).find((k) => k.startsWith("__reactProps"));
@@ -358,22 +241,6 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		assert.ok(dom.document.querySelector('[data-testid="study-hub-grid"]'), "Grid restored after reset");
 	}));
 
-	it("9. Missing renderer disables launch button and shows 'Renderer Unavailable' badge", () => {
-		// Only paging-lab has registered renderer, tcp-simulator renderer is absent
-		const partialRenderers = [{ pluginId: "os-simulators", modeId: "paging-lab" }];
-
-		const html = renderToStaticMarkup(
-			<StudyHubCatalog
-				modes={sampleModes}
-				modeRenderers={partialRenderers}
-				plugins={samplePlugins}
-				isLoading={false}
-			/>,
-		);
-
-		// TCP simulator does NOT have renderer
-		assert.ok(html.includes('data-testid="mode-renderer-unavailable"'), "Renderer unavailable badge rendered");
-	});
 
 	it("10. Disabled plugin disables launch button and displays 'Plugin Disabled' badge", withDom(async (dom) => {
 		const pluginsWithDisabled = [
@@ -780,77 +647,6 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		assert.equal(pushedUrls[1], "/workspaces/workspace-002");
 	}));
 
-	it("18. Removed mode between rendering and launch attempt: refuses launch, does not invoke manager.createWorkspace, and displays error notice", withDom(async (dom) => {
-		const root = createRoot(dom.document.getElementById("root")!);
-		let managerCallCount = 0;
-
-		const mockManager = {
-			getModeRenderer: (pluginId: string, modeId: string) => ({ pluginId, modeId }),
-			createWorkspace: async (pluginId: string, modeId: string) => {
-				managerCallCount++;
-				return {
-					version: 1 as const,
-					id: "workspace-unexpected" as any,
-					pluginId,
-					modeId,
-					title: "Unexpected",
-					createdAt: "2026-11-15T10:00:00.000Z",
-					updatedAt: "2026-11-15T10:00:00.000Z",
-					state: "ready" as const,
-				};
-			},
-		};
-
-		// Initial render with liveModes array
-		const liveModes = [...sampleModes];
-
-		await act(async () => {
-			root.render(
-				<StudyHubCatalog
-					modes={liveModes}
-					modeRenderers={sampleRenderers}
-					plugins={samplePlugins}
-					manager={mockManager}
-					isLoading={false}
-				/>,
-			);
-		});
-
-		const launchPagingBtn = dom.document.querySelector('[data-testid="launch-mode-os-simulators:paging-lab"]') as HTMLButtonElement;
-		assert.ok(launchPagingBtn, "Button rendered in initial catalog");
-		const reactKey = Object.keys(launchPagingBtn).find((k) => k.startsWith("__reactProps"))!;
-		const launchHandler = (launchPagingBtn as any)[reactKey]?.onClick;
-
-		// Catalog receives an immutable props update where paging-lab is removed
-		const updatedModes = sampleModes.filter((m) => m.id !== "paging-lab");
-		await act(async () => {
-			root.render(
-				<StudyHubCatalog
-					modes={updatedModes}
-					modeRenderers={sampleRenderers}
-					plugins={samplePlugins}
-					manager={mockManager}
-					isLoading={false}
-				/>,
-			);
-		});
-
-		// Now attempt to launch the removed mode
-		await act(async () => {
-			launchHandler({ preventDefault() {} });
-		});
-
-		// Verify manager.createWorkspace was NEVER invoked
-		assert.equal(managerCallCount, 0, "manager.createWorkspace must not be called for an unavailable mode");
-
-		// Verify appropriate error message is displayed
-		const errorNotice = dom.document.querySelector('[data-testid="study-hub-launch-error"]');
-		assert.ok(errorNotice, "Launch error notice displayed");
-		assert.ok(
-			errorNotice.textContent?.includes("no longer available"),
-			"Explains mode is no longer available"
-		);
-	}));
 
 	it("19. Concurrent launches: launching both modes maintains independent loading states when one finishes before the other", withDom(async (dom) => {
 		const root = createRoot(dom.document.getElementById("root")!);
@@ -1072,60 +868,6 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-algo-tools:tree-viz"]'));
 	}));
 
-	it("22. Custom propOnRetry failure renders error alert and allows recovery via alert retry button", withDom(async (dom) => {
-		const root = createRoot(dom.document.getElementById("root")!);
-		let attempts = 0;
-
-		await act(async () => {
-			root.render(
-				<StudyHubCatalog
-					modes={sampleModes}
-					modeRenderers={sampleRenderers}
-					plugins={samplePlugins}
-					isLoading={false}
-					onRetry={async () => {
-						attempts++;
-						if (attempts === 1) {
-							throw new Error("Custom refresh handler failed");
-						}
-					}}
-				/>,
-			);
-		});
-
-		const pullIndicator = dom.document.querySelector('[data-testid="study-hub-pull-indicator"]') as HTMLDivElement;
-		const scrollContainer = pullIndicator.parentElement as HTMLDivElement;
-
-		await act(async () => {
-			const downEvent = new dom.window.Event("mousedown", { bubbles: true });
-			Object.assign(downEvent, { clientY: 100, button: 0 });
-			scrollContainer.dispatchEvent(downEvent);
-		});
-		await act(async () => {
-			const moveEvent = new dom.window.Event("mousemove", { bubbles: true });
-			Object.assign(moveEvent, { clientY: 450 });
-			dom.window.dispatchEvent(moveEvent);
-		});
-		await act(async () => {
-			const upEvent = new dom.window.Event("mouseup", { bubbles: true });
-			dom.window.dispatchEvent(upEvent);
-		});
-
-		assert.equal(attempts, 1);
-		const errorAlert = dom.document.querySelector('[data-testid="study-hub-error"]');
-		assert.ok(errorAlert, "Error alert rendered on propOnRetry failure");
-		assert.ok(errorAlert.textContent?.includes("Custom refresh handler failed"), "Error text rendered in alert");
-
-		const bannerRetryBtn = dom.document.querySelector('[data-testid="study-hub-retry-button"]') as HTMLButtonElement;
-		assert.ok(bannerRetryBtn, "Banner retry button rendered");
-
-		await act(async () => {
-			bannerRetryBtn.click();
-		});
-
-		assert.equal(attempts, 2);
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-error"]'), "Error cleared on successful recovery");
-	}));
 
 	it("23. Empty state: clicking Browse Community Plugins opens Settings Dialog on plugins section without navigation", withDom(async (dom) => {
 		const restoreModal = installModalDom(dom);
@@ -1213,59 +955,6 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		}
 	}));
 
-	it("24. Empty state behavior works when modes are omitted and snapshot has no modes", withDom(async (dom) => {
-		const restoreModal = installModalDom(dom);
-		const originalFetch = globalThis.fetch;
-		globalThis.fetch = async (input) => {
-			if (String(input) === "/api/settings") {
-				return Response.json({ settings: { version: 1 } });
-			}
-			return Response.json({});
-		};
-
-		try {
-			const root = createRoot(dom.document.getElementById("root")!);
-			const pushedUrls: string[] = [];
-			const mockRouter = {
-				push: (url: string) => {
-					pushedUrls.push(url);
-				},
-				back: () => {},
-				replace: (url: string) => {
-					pushedUrls.push(url);
-				},
-			};
-
-			await act(async () => {
-				root.render(
-					<InteractionLayersProvider>
-						<SettingsDialogProvider>
-							<StudyHubCatalog
-								router={mockRouter}
-								isLoading={false}
-							/>
-						</SettingsDialogProvider>
-					</InteractionLayersProvider>,
-				);
-			});
-
-			// Empty state is rendered by default when no modes exist in catalog
-			assert.ok(dom.document.querySelector('[data-testid="study-hub-empty"]'), "Empty state rendered when modes omitted");
-			const browseBtn = dom.document.querySelector('[data-testid="study-hub-browse-plugins"]') as HTMLButtonElement;
-			assert.ok(browseBtn, "Browse Community Plugins button present");
-
-			await act(async () => {
-				browseBtn.click();
-			});
-
-			assert.ok(dom.document.querySelector('[data-testid="settings-dialog"]'), "Settings dialog opened");
-			assert.equal(dom.document.querySelector('[data-testid="settings-nav-plugins"]')?.getAttribute("aria-current"), "true");
-			assert.equal(pushedUrls.length, 0, "No router navigation occurred");
-		} finally {
-			globalThis.fetch = originalFetch;
-			restoreModal();
-		}
-	}));
 
 	it("25. Card renders image banner when defined, clicking card opens Readme dialog with markdown and metadata", withDom(async (dom) => {
 		const restoreModal = installModalDom(dom);

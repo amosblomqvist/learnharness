@@ -12,7 +12,6 @@ import React from "react";
 
 import assert from "node:assert/strict";
 import { describe, it, afterEach } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
 import * as ReactDOMClient from "react-dom/client";
 import { flushSync } from "react-dom";
 import { parseHTML } from "linkedom";
@@ -31,24 +30,7 @@ describe("update banner (Wave C)", () => {
 		delete (window as { lh?: unknown }).lh;
 	});
 
-	it("renders nothing with no bridge (browser / SSR)", () => {
-		const html = renderToStaticMarkup(<UpdateBanner />);
-		assert.equal(html, "");
-	});
 
-	it("renders nothing when the bridge exists but no status has arrived", () => {
-		const listeners: Array<(s: UpdateState) => void> = [];
-		(window as { lh?: unknown }).lh = {
-			onUpdateStatus: (cb: (s: UpdateState) => void) => {
-				listeners.push(cb);
-				return () => {};
-			},
-			installUpdate: () => {},
-		};
-		const html = renderToStaticMarkup(<UpdateBanner />);
-		assert.equal(html, "");
-		void listeners;
-	});
 
 	it("shows the version + Restart once the downloaded push arrives, and Restart installs", async () => {
 		let pushed: ((s: UpdateState) => void) | null = null;

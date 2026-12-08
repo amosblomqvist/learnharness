@@ -50,7 +50,7 @@ export const CURRENT_SETTINGS_VERSION = 1;
  *  the strong slot (one controller, the model picker). Tests pin the set. */
 export const BACKGROUND_MODEL_ROLES = [
 	"researcher",
-	"demoBuilder",
+	"widgetBuilder",
 	"visualMaker",
 	"extractor",
 	"auditor",
@@ -75,7 +75,7 @@ export interface RoleModelOverride {
 
 /** The capability tiers a user can pin models into (owner-settled mapping):
  *  strong = prober + teacher (also the per-session default-teacher
- *  starting point); cheap = researcher, demo-builder, extractor, auditor,
+ *  starting point); cheap = researcher, widget-builder, extractor, auditor,
 ; vision = visual-maker + pdf-reader. Resolution per role:
  *  ROLE OVERRIDE → slot → factory pin. */
 export const MODEL_SLOTS = ["strong", "cheap", "vision"] as const;
@@ -329,7 +329,7 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	prober: "strong",
 	teacher: "strong",
 	researcher: "cheap",
-	demoBuilder: "cheap",
+	widgetBuilder: "cheap",
 	extractor: "cheap",
 	auditor: "cheap",
 	visualMaker: "vision",
@@ -354,6 +354,15 @@ export type DictationProvider = "deepgram" | "codex" | "antigravity";
 export interface DictationSettings {
 	language?: DictationLanguage;
 	provider?: DictationProvider;
+}
+
+/** Teaching preferences. Written by the server when a Teach session is
+ *  created; read by the client as the next session's preselection. */
+export interface TeachingSettings {
+	/** Style id of the most recently created Teach session. */
+	lastStyleId?: string;
+	/** Built-in style ids hidden/deleted by the user. */
+	hiddenBuiltinStyles?: string[];
 }
 
 /** Agent settings — everything about the non-conversation machinery. */
@@ -701,6 +710,7 @@ export interface UserSettings {
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
 	agent?: AgentSettings;
+	teaching?: TeachingSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
 	/** The custom OpenAI-compatible endpoint (non-secret config only). */
@@ -959,7 +969,9 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	}
 	if (raw.models !== null && typeof raw.models === "object" && !Array.isArray(raw.models)) {
 		const models: Partial<Record<BackgroundModelRole, RoleModelOverride>> = {};
-		for (const [role, override] of Object.entries(raw.models as Record<string, unknown>)) {
+		// `demoBuilder` was renamed: a saved pin moves over unless the new key exists.
+		const { demoBuilder, ...stored } = raw.models as Record<string, unknown>;
+		for (const [role, override] of Object.entries({ widgetBuilder: demoBuilder, ...stored })) {
 			if ((BACKGROUND_MODEL_ROLES as readonly string[]).includes(role)) {
 				const cleaned = sanitizeRoleOverride(override);
 				if (cleaned) models[role as BackgroundModelRole] = cleaned;
@@ -968,7 +980,11 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		if (Object.keys(models).length) out.models = models;
 	}
 	const tools = sanitizeBooleanMap(raw.tools);
-	if (tools) out.tools = tools;
+	if (tools) {
+		// `demo` was retired; a saved toggle would fail the strict write side.
+		delete tools.demo;
+		out.tools = tools;
+	}
 	const prompts = sanitizeBooleanMap(raw.prompts);
 	if (prompts) out.prompts = prompts;
 	// Search preference: lenient read side (an unknown engine id drops;
@@ -1187,6 +1203,20 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
 			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
 			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+	}
+	if (r.teaching !== undefined) {
+		const raw = r.teaching;
+		const obj = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			? (raw as Record<string, unknown>) : null;
+		const lastStyleId = obj?.lastStyleId;
+		const hiddenRaw = obj?.hiddenBuiltinStyles;
+		const hiddenBuiltinStyles = Array.isArray(hiddenRaw)
+			? [...new Set(hiddenRaw.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim()))]
+			: undefined;
+		out.teaching = {
+			...(typeof lastStyleId === "string" && lastStyleId.trim() ? { lastStyleId } : {}),
+			...(hiddenBuiltinStyles && hiddenBuiltinStyles.length > 0 ? { hiddenBuiltinStyles } : {}),
+		};
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

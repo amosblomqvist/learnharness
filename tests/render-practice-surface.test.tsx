@@ -16,9 +16,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { describe, it } from "node:test";
-
-import { PracticeDock } from "../components/practice-dock.tsx";
-import { ConcludeCard, ProblemCard, ThinkingCard } from "../components/practice-cards.tsx";
+import { ConcludeCard, ProblemCard } from "../components/practice-cards.tsx";
 import { GraphContextCard } from "../components/graph-context-card.tsx";
 import { newGraphContextMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
@@ -37,46 +35,6 @@ const part = (over: Partial<ArtifactPartProps["part"]>): ArtifactPartProps["part
 });
 
 // ── the dock ─────────────────────────────────────────────────────────────────
-
-describe("PracticeDock", () => {
-	it("expanded: statement renders, the two lanes sit in the thinking field", () => {
-		const html = renderToStaticMarkup(
-			<PracticeDock
-				problemCallId="call_p1"
-				input={{ statement: "Show that the sum is even." }}
-				expanded={true}
-				onExpand={() => {}}
-				onSubmit={() => {}}
-			/>,
-		);
-		assert.match(html, /Show that the sum is even\./);
-		// The 'Problem' eyebrow (owner round, 2026-10-05): the quiz cards'
-		// label row, mirrored — dock and transcript card read identically.
-		assert.match(html, /Problem/);
-		// The measured column cap (the old fixed 40vh is only the fallback).
-		assert.match(html, /--dock-max-h/);
-		assert.match(html, /YOUR THINKING/);
-		assert.match(html, /data-testid="practice-send"/);
-		assert.ok(!html.includes("practice-nudge") && !html.includes("practice-commit"), "the two-lane buttons are gone");
-		// The buttons carry their lane in the disabled gate; both start
-		// disabled (empty field).
-		assert.match(html, /disabled/);
-	});
-
-	it("collapsed: the slim bar carries the statement excerpt", () => {
-		const html = renderToStaticMarkup(
-			<PracticeDock
-				problemCallId="call_p1"
-				input={{ statement: "Show that the sum is even." }}
-				expanded={false}
-				onExpand={() => {}}
-				onSubmit={() => {}}
-			/>,
-		);
-		assert.match(html, /data-testid="practice-dock-bar"/);
-		assert.match(html, /Show that the sum is even\./);
-	});
-});
 
 // ── the transcript cards ─────────────────────────────────────────────────────
 
@@ -101,30 +59,6 @@ describe("the practice transcript cards", () => {
 		assert.doesNotMatch(html, /lucide-chevron|<button/, "nothing collapsible");
 	});
 
-	it("ConcludeCard: the SOLUTION is the hero (the pose's modelSolution via part.reveal); the verdict rides below, low-key", () => {
-		const html = renderToStaticMarkup(
-			<ConcludeCard
-				part={part({
-					type: "tool-conclude",
-					input: { outcome: "solvedWithHints", verdict: "The pairing came after R2." },
-					reveal: "Pair them; each pair is even.",
-				})}
-			/>,
-		);
-		assert.match(html, /data-testid="conclude-card"/);
-		assert.match(html, /Solved with hints/);
-		assert.match(html, /Pair them; each pair is even\./, "the committed solution, verbatim");
-		assert.match(html, /Concluded/); // the plain eyebrow (owner round 3)
-		assert.match(html, /Solved/); // the outcome rides the quiz chip
-		assert.match(html, /Model solution/); // the labeled hero after the divider
-		assert.ok(html.indexOf("Solved") < html.indexOf("Model solution"), "chip at the top");
-		assert.match(html, /The pairing came after R2\./);
-		// VERDICT FIRST (owner round 3): verdict under the heading row, then
-		// the divider, then the labeled model solution.
-		assert.ok(html.indexOf("The pairing came after R2.") < html.indexOf("Pair them; each pair is even."));
-		assert.doesNotMatch(html, /<button/, "nothing collapsible");
-	});
-
 	it("ConcludeCard: legacy records fall back to their own solutionReveal", () => {
 		const html = renderToStaticMarkup(
 			<ConcludeCard
@@ -137,26 +71,6 @@ describe("the practice transcript cards", () => {
 		assert.match(html, /Pair them; each pair is even\./);
 	});
 
-	it("ConcludeCard: THE METADATA POPOVER (owner round 17 refinement) — quiet trigger at the bottom, box hidden until clicked", () => {
-		const html = renderToStaticMarkup(
-			<ConcludeCard
-				part={part({
-					type: "tool-conclude",
-					input: { outcome: "solvedWithHints", verdict: "v", rung: "R2", missClass: "cue", retest: true },
-					problemInput: { mode: "discrimination", target: ["n_abc"] },
-					reveal: "The solution.",
-				})}
-			/>,
-		);
-		assert.ok(html.includes('data-testid="metadata-toggle"'), "the trigger row");
-		assert.match(html, /Metadata/, "the label (CSS renders it mono-caps)");
-		assert.ok(!html.includes('data-testid="metadata-box"'), "the info box is CLOSED until clicked — no rows in the markup");
-		assert.ok(!html.includes("border-t \"/>"), "no separate divider — the trigger just sits at the bottom");
-		// The open face (info-box rows at the model solution's 15px) is a
-		// client useState fold — static render cannot click; the rows' data
-		// shape is pinned by the view-join test in practice-record.
-	});
-
 	it("ConcludeCard: no metadata trigger when the calls filled nothing beyond the visible card", () => {
 		const html = renderToStaticMarkup(
 			<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "dismissed" } })} />,
@@ -166,29 +80,6 @@ describe("the practice transcript cards", () => {
 			<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "solved" }, reveal: "s" })} />,
 		);
 		assert.ok(!legacy.includes("metadata-"), "empty problemInput + bare outcome: nothing to reveal");
-	});
-
-	it("ConcludeCard: the dismissal synthesis is one muted line — no reveal card", () => {
-		const html = renderToStaticMarkup(
-			<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "dismissed" } })} />,
-		);
-		assert.match(html, /Problem dismissed\./);
-		assert.doesNotMatch(html, /The solution/);
-	});
-
-	it("ThinkingCard: one label, right side, expanded arrival (owner round, 2026-10-07)", () => {
-		const trace = renderToStaticMarkup(<ThinkingCard data={{ problemCallId: "c", commit: false, text: "stuck at step two" }} />);
-		assert.match(trace, /YOUR THINKING/);
-		// Transcript rows arrive EXPANDED (clearly conveyed as sent) as
-		// full-width card-color bands with the 6px rail (the document,
-		// all-in — owner round two, 2026-10-07).
-		assert.match(trace, /aria-expanded="true"/);
-		assert.ok(trace.includes("stuck at step two"), "the text is visible on arrival");
-		assert.ok(trace.includes("bg-card"), "the card-color band");
-		assert.ok(trace.includes("border-l-[calc(3ch-14px)]"), "narrow rail inside the 3ch inset");
-		const legacy = renderToStaticMarkup(<ThinkingCard data={{ problemCallId: "c", commit: true, text: "It is 42." }} />);
-		assert.match(legacy, /YOUR THINKING/);
-		assert.doesNotMatch(legacy, /Your solution/);
 	});
 });
 

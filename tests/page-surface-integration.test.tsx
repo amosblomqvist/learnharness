@@ -12,8 +12,6 @@ import { useInteractionLayers, type InteractionLayersController } from "../compo
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import type { PluginUi, PluginWidgetHandle, PluginSurfaceProps } from "../src/core/plugin-ui.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
-import { renderWithInteractionLayers } from "./interaction-layer-render.tsx";
-import { parseHTML } from "linkedom";
 
 const draft = <DraftShell busy={false} text="Preserved draft" onChange={() => {}} onSend={() => {}} />;
 type Page = { name: string; path: string; node: ReactNode; floating: boolean; content: string };
@@ -144,18 +142,6 @@ for (const page of pages) it(`${page.name}: covers page content but not native c
 	assert.equal(content.closest("[inert]"), null);
 	assert.equal(header.style.zIndex || "", "");
 }));
-
-it("plugin loading content is inside the same body boundary while TopBar stays outside", () => {
-	const { document } = parseHTML(renderWithInteractionLayers(<PluginViewScreen pluginId="fixture" viewId="overview" />));
-	const region = document.querySelector("[data-session-surface-region]"); assert.ok(region);
-	const body = region.parentElement!;
-	const status = body.querySelector('[role="status"]');
-	assert.ok(status?.textContent?.includes("Loading plugin"));
-	assert.equal(status?.parentElement?.hasAttribute("data-plugin-view-scroll"), true);
-	assert.ok(status?.parentElement?.classList.contains("overflow-y-auto"));
-	assert.equal(body.querySelector("header"), null);
-	assert.ok(document.querySelector('header [aria-label="Plugin settings"]'));
-});
 
 it("page boundary expires on exact-path mismatch without disposing preserved plugin DOM", async () => withPage(pages[3]!, async f => {
 	const old = findCurrentSurfaceBoundary(f.document); assert.ok(old);

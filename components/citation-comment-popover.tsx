@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { serializeCitation, withCitationComment } from "@/src/core";
 import { MenuShell } from "./menu-shell";
 import { useInteractionLayers, type CloseOutcome } from "./interaction-layers";
@@ -28,7 +28,7 @@ export function CitationCommentPopover({ target, transcript, composer, onClose, 
 	const draftRef = useRef<string | null>(null);
 	const { citation } = target;
 
-	const sourceRange = () => (transcript ? resolveCitationRange(transcript, citation.messageId, citation) : null);
+	const sourceRange = useCallback(() => (transcript ? resolveCitationRange(transcript, citation.messageId, citation) : null), [transcript, citation]);
 	const chipHost = () => target.host?.isConnected ? target.host
 		: Array.from(composer()?.querySelectorAll<HTMLElement>(`[${PATH_SOURCE_ATTRIBUTE}]`) ?? []).find((host) => host.getAttribute(PATH_SOURCE_ATTRIBUTE) === target.link) ?? null;
 	anchorRef.current = chipHost() ?? composer();
@@ -71,7 +71,7 @@ export function CitationCommentPopover({ target, transcript, composer, onClose, 
 	useEffect(() => {
 		const range = sourceRange();
 		return range ? highlightRange("lh-citation-comment", range) : undefined;
-	}, [transcript, target]);
+	}, [sourceRange]);
 
 	useEffect(() => {
 		const inside = (node: EventTarget | null) => node instanceof Node && !!rootRef.current?.contains(node);

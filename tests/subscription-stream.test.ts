@@ -16,10 +16,13 @@ const marker = process.env.LH_DESKTOP_SERVER, secret = process.env.LH_DESKTOP_AP
 const xaiKey = process.env.XAI_API_KEY, copilotKey = process.env.COPILOT_GITHUB_TOKEN;
 let revision = 1, denied = false, sends = 0;
 const context = normalizeContext({ messages: [{ role: "user", content: "Offline fixture", timestamp: 0 }] });
+// Antigravity has no bundled list: its models only ever come from the desktop process's snapshot.
+const antigravityModel: Model<Api> = { ...piModels().getModels("google")[0]!, id: "antigravity-fixture", name: "Fixture", api: "google-generative-ai", provider: "google-antigravity", baseUrl: "https://daily-cloudcode-pa.googleapis.com", ...{ antigravityModelId: "fixture" } };
+const catalogModels = (providerId: string): readonly Model<Api>[] => providerId === "google-antigravity" ? [antigravityModel] : piModels().getModels(providerId);
 function snapshot(background = true): NativeSubscriptionSnapshot {
 	return {
 		statuses: NATIVE_SUBSCRIPTIONS.map((p) => ({ providerId: p.providerId, available: true, connected: true, pending: false, allowBackgroundUse: background, connectionId: `fixture-${p.providerId}`, epoch: 1, authorityRevision: 1, revision })),
-		models: Object.fromEntries(NATIVE_SUBSCRIPTIONS.map((p) => [p.providerId, piModels().getModels(p.providerId)])),
+		models: Object.fromEntries(NATIVE_SUBSCRIPTIONS.map((p) => [p.providerId, [...catalogModels(p.providerId)]])),
 	};
 }
 const emit = (value: unknown) => (process.emit as (event: string, value: unknown) => boolean)("message", value);
@@ -54,7 +57,7 @@ for (const p of NATIVE_SUBSCRIPTIONS) test(`${p.providerId}: every SDK transport
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 	const apis = new Set<string>();
-	for (const native of piModels().getModels(p.providerId)) {
+	for (const native of catalogModels(p.providerId)) {
 		if (apis.has(native.api)) continue; apis.add(native.api);
 		const engine = piEngineForSpec({ provider: p.logicalId, id: native.id }, false);
 		let requests = 0, payloadObserved = false;
@@ -86,7 +89,7 @@ test("failed OAuth lease never dispatches despite valid-looking ambient keys; fo
 	let requests = 0; denied = true;
 	try {
 		for (const p of NATIVE_SUBSCRIPTIONS) {
-			const model = piModels().getModels(p.providerId)[0]!, engine = piEngineForSpec({ provider: p.logicalId, id: model.id }, false);
+			const model = catalogModels(p.providerId)[0]!, engine = piEngineForSpec({ provider: p.logicalId, id: model.id }, false);
 			const fetch = async () => { requests++; throw new Error("must not dispatch"); };
 			assert.equal((await engine.streamFn(engine.model, context, { fetch }).result()).stopReason, "error");
 			assert.equal((await engine.streamFn(engine.model, context, { fetch, headers: { AUTHORIZATION: null } }).result()).stopReason, "error");
@@ -127,7 +130,7 @@ test("framework IPC alone cannot request subscription credentials or retain a us
 	process.env.LH_DESKTOP_SERVER = "1";
 });
 test("a model discovered only by the desktop process still dispatches through the server's native provider", async () => {
-	const base = piModels().getModels("google-antigravity")[0]!;
+	const base = antigravityModel;
 	const dynamic = { ...base, id: "dynamic-account-model", name: "dynamic-account-model" };
 	const full = snapshot();
 	revision++;

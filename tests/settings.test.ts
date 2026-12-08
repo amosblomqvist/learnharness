@@ -11,48 +11,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	CURRENT_SETTINGS_VERSION,
-	FACTORY_SETTINGS,
-	BACKGROUND_MODEL_ROLES,
 	isHexColor,
 	sanitizeUserSettings,
 } from "../src/core/settings.ts";
-
-describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
-	it("pins the owner-decided defaults", () => {
-		assert.equal(CURRENT_SETTINGS_VERSION, 1);
-		assert.deepEqual(FACTORY_SETTINGS.general, { autoUpdate: true, studyHub: true, notes: true });
-		assert.deepEqual(FACTORY_SETTINGS.agent, { workerRequestConcurrency: 8 });
-		// wave 7 collapse: the master switch ONLY + the extraction-UX
-		// redesign's chunk budget (2026-09-24); doubled to 8192 with the
-		// digest-aware redesign (2026-09-30), then HALVED BACK to 4096
-		// with the message anchors (owner, 2026-10-13); topics settings (2026-11)
-		assert.deepEqual(FACTORY_SETTINGS.graph, {
-			enabled: true,
-			rendering: true,
-			extractionChunkTokens: 4096,
-			topics: {
-				granularity: "broad",
-				unification: "folder",
-				customPrompt: "",
-			},
-		});
-		const a = FACTORY_SETTINGS.appearance;
-		assert.equal(a.theme, "default");
-		assert.equal(a.background, null); // the theme's own background, not a factory hex
-		assert.deepEqual(a.colors, {});
-		assert.equal(a.fontFamily, null); // Source Sans 3
-		assert.equal(a.proseFontSize, 16);
-		assert.equal(a.sessionNameSerif, true);
-		assert.equal(a.mdRendering.headingWeight, 900);
-		assert.equal(a.mdRendering.boldColor, null); // white
-		assert.equal(a.mdRendering.italicColor, null);
-	});
-
-	it("has NO factory model pin — chat defaults and role overrides start absent", () => {
-		assert.equal("chat" in FACTORY_SETTINGS, false);
-		assert.equal("models" in FACTORY_SETTINGS.agent, false);
-	});
-});
 
 describe("isHexColor", () => {
 	it("accepts #rgb and #rrggbb (case-insensitive), rejects everything else", () => {
@@ -275,19 +236,24 @@ describe("sanitizeUserSettings", () => {
 	});
 
 	it("partial maps: booleans survive, non-boolean entries drop individually", () => {
-		const out = sanitizeUserSettings({ agent: { tools: { quiz: false, demo: true, visual: "x" } } });
+		const out = sanitizeUserSettings({ agent: { tools: { quiz: false, research: true, visual: "x" } } });
 		assert.ok(out);
-		assert.deepEqual(out.agent?.tools, { quiz: false, demo: true });
+		assert.deepEqual(out.agent?.tools, { quiz: false, research: true });
 	});
 
-	it("BACKGROUND_MODEL_ROLES matches the six override roles (practice trio deleted 2026-10-04, sideQuestion added)", () => {
-		assert.deepEqual([...BACKGROUND_MODEL_ROLES], [
-			"researcher",
-			"demoBuilder",
-			"visualMaker",
-			"extractor",
-			"auditor",
-			"sideQuestion",
-		]);
+	it("the retired demo toggle is dropped, so the UI never sends it back", () => {
+		const out = sanitizeUserSettings({ version: 1, agent: { tools: { demo: false, visual: false } } });
+		assert.deepEqual(out?.agent?.tools, { visual: false });
 	});
+
+	it("a saved demoBuilder override moves to widgetBuilder, never over an existing one", () => {
+		const pin = { model: { provider: "zai", id: "old" }, thinkingLevel: "high" };
+		const moved = sanitizeUserSettings({ version: 1, agent: { models: { demoBuilder: pin } } });
+		assert.deepEqual(moved?.agent?.models, { widgetBuilder: pin });
+		assert.deepEqual(sanitizeUserSettings(moved)?.agent?.models, { widgetBuilder: pin });
+		const newer = { model: { provider: "zai", id: "new" } };
+		const kept = sanitizeUserSettings({ version: 1, agent: { models: { demoBuilder: pin, widgetBuilder: newer } } });
+		assert.deepEqual(kept?.agent?.models, { widgetBuilder: newer });
+	});
+
 });

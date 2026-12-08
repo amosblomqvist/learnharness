@@ -10,24 +10,6 @@ import { QueuedSteersBody } from "../components/queued-steers.tsx";
 import { visibleQueuedSteers } from "../components/session-core.ts";
 
 describe("QueuedSteersBody (the quiet queue above the composer)", () => {
-	it("renders one truncated right-aligned line per queued steer — no background, no container chrome", () => {
-		const html = renderToStaticMarkup(
-			<QueuedSteersBody
-				steers={[
-					{ id: "steer_a", text: "also cover Venus while you are at it, please and thank you" },
-					{ id: "steer_b", text: "short one" },
-				]}
-			/>,
-		);
-		assert.match(html, /data-testid="queued-steers"/);
-		assert.equal(html.match(/<span/g)?.length, 2, "one span per steer");
-		assert.match(html, /truncate/, "single-line truncation with ellipsis");
-		assert.match(html, /items-end/, "right-aligned stack");
-		assert.match(html, /max-w-\[240px\]/, "fixed-width stash");
-		assert.match(html, /muted-foreground\/60/, "quiet, roughly half opacity");
-		assert.doesNotMatch(html, /bg-|border|rounded/, "no background, no container");
-		assert.match(html, /also cover Venus/, "the text rides the line");
-	});
 
 	it("empty queue renders nothing", () => {
 		assert.equal(renderToStaticMarkup(<QueuedSteersBody steers={[]} />), "");

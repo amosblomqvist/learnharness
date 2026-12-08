@@ -91,6 +91,7 @@ LearnHarness uses CSS variables that dynamically adapt to the active theme (Dark
    - Gaps: `gap-2` (8px), `gap-3` (12px), `gap-4` (16px), `gap-6` (24px).
    - Padding: `p-3` (12px), `p-4` (16px), `p-6` (24px).
    - Never use strange one-off pixel values like `mt-[13px]` or `p-[19px]`.
+   - Exception: pill paddings are optical and fractional. Every fully rounded text element must follow [Pill buttons](pill-buttons.md).
 2. **Alignment & Visual Lines**:
    - Align labels to the left edge of containers.
    - Align numbers, counts, and status timestamps to the right in data tables.

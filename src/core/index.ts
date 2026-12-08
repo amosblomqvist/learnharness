@@ -17,6 +17,8 @@
 
 export * from "./contracts.ts";
 export * from "./notes.ts";
+export * from "./widgets.ts";
+export * from "./widget-fences.ts";
 export { embedLearnerImage } from "./learner-image-svg.ts";
 export * from "./ports.ts";
 export * from "./chains.ts";
@@ -47,6 +49,7 @@ export * from "./plan-tree.ts";
 export * from "./phases.ts";
 export * from "./pending.ts";
 export * from "./prompt-segments.ts";
+export * from "./teaching-styles.ts";
 export * from "./math-delims.ts";
 // Wave B (owner-approved 2026-09-26): the native record (LhMessage), the
 // and the input-events contract — all
@@ -119,7 +122,5 @@ export * from "./plugin-submissions.ts";
 export type * from "./plugin-ui.ts";
 export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
-export * from "./visual-explanation-validator.ts";
-export * from "./visual-primitives.ts";
 export * from "./sync.ts";
 export * from "./restore-gate.ts";

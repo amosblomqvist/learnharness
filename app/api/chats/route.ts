@@ -1,7 +1,7 @@
 import { chainsForSelection, formatChainLine, tryEnterAdmittedWrite } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES } from "@/lib/notes-import-limits";
-import { assertNotRestoring, compactionInFlight, createChat, FormBodyLimitError, isTurnRunning, listChats, readBoundedForm, readSettingsRecord, stageSessionDocuments, startDocumentExtraction, stores, titleFromPrompt, type StagedDocument } from "@/src/server";
+import { assertNotRestoring, compactionInFlight, createChat, FormBodyLimitError, isTurnRunning, listChats, readBoundedForm, readSettingsRecord, rememberLastTeachingStyle, stageSessionDocuments, startDocumentExtraction, stores, teachingStyleRefFor, titleFromPrompt, type StagedDocument } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
 	const release = tryEnterAdmittedWrite();
 	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
 	try {
-	let body: { title?: unknown; kind?: unknown; graphContext?: unknown; folderId?: unknown };
+	let body: { title?: unknown; kind?: unknown; graphContext?: unknown; folderId?: unknown; styleId?: unknown };
 	let files: File[] = [];
 	if ((req.headers.get("content-type") ?? "").includes("multipart/form-data")) {
 		let form: FormData;
@@ -74,13 +74,29 @@ export async function POST(req: Request) {
 	// record — the practice agent + its tools from turn 1, no extraction.
 	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
 	if (files.length && kind === "practice") return Response.json({ error: "Documents can only be attached to teaching sessions." }, { status: 400 });
+	if (body.styleId !== undefined && body.styleId !== null && typeof body.styleId !== "string") {
+		return Response.json({ error: "Invalid teaching style." }, { status: 400 });
+	}
+	// Practice sessions never carry a style: the field is ignored there.
+	let teachingStyle: ReturnType<typeof teachingStyleRefFor> = null;
+	if (kind !== "practice" && typeof body.styleId === "string") {
+		teachingStyle = teachingStyleRefFor(body.styleId);
+		if (!teachingStyle) return Response.json({ error: "Unknown teaching style." }, { status: 400 });
+	}
 	let documents: StagedDocument[] = [];
 	if (files.length) {
 		const staged = await stageSessionDocuments(files);
 		if (!staged.ok) return Response.json({ error: staged.error }, { status: 400 });
 		documents = staged.documents;
 	}
-	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, documents.map(({ text: _text, notice: _notice, ...ref }) => ref));
+	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, documents.map(({ text: _text, notice: _notice, ...ref }) => ref), teachingStyle ?? undefined);
+	if (teachingStyle) {
+		try {
+			rememberLastTeachingStyle(teachingStyle.id);
+		} catch (error) {
+			console.error(`[chat ${chat.id}] remembering the last teaching style failed:`, error);
+		}
+	}
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,
 	// the new-session default. From here the strong slot never reaches

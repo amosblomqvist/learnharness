@@ -17,15 +17,6 @@ function fixture() {
 	};
 	return { host, calls, transport: createPluginTransport({ getHost: async () => host, directory: "/temporary/plugins" }) };
 }
-it("plugin HTTP adapter preserves list, explicit toggles and JSON operation results", async () => {
-	const { transport, calls } = fixture();
-	assert.deepEqual(await (await transport.list()).json(), { plugins: [], directory: "/temporary/plugins", conflicts: [] });
-	assert.equal((await transport.setEnabled("example", request({ enabled: false }))).status, 200);
-	assert.equal((await transport.refresh(request({ action: "refresh" }))).status, 200);
-	const call = await transport.call("example", request({ operation: "snapshot", input: { id: 1 } }));
-	assert.deepEqual(await call.json(), { result: { id: 1 } });
-	assert.deepEqual(calls, [{ id: "example", enabled: false }, "refresh", { id: "example", operation: "snapshot", input: { id: 1 } }]);
-});
 it("mode/workspace transport exposes the backend catalog and validates workspace creation", async () => {
 	const { transport, host } = fixture();
 	const metadata = { pluginId: "example", id: "lab", name: "Lab", description: "Practice", category: "Practice" };

@@ -27,7 +27,8 @@
 const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog } = require("electron");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
-const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
+const { attachChatGPTChild, chatGPTControl } = require("./chatgpt-ipc.cjs");
+const { createTrustedIpc } = require("./ipc-trust.cjs");
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
@@ -48,7 +49,7 @@ const PRODUCT_NAME = "LearnHarness";
 
 // Keep the visible app name independent from the fork's userData folder.
 // Packaged Electron would otherwise derive app.name from package.json
-// "name" (now lowercase "learnharness").
+// "name" (lowercase "learnharness-forked").
 app.setName(PRODUCT_NAME);
 const identity = require("./app-identity.json");
 const devSuffix = process.env.LH_DEV_URL ? "-dev" : "";
@@ -86,9 +87,11 @@ function serverEntry() {
 // the helper prints "BROWSER_SERVICE_CDP <port>" on stdout once the CDP
 // endpoint listens. Lifetime: parent IPC disconnect/death = quit.
 // MUST run before the single-instance lock — a helper is a second
-// instance of this very binary, and before the LH_DEV_URL redirect — the
-// helper owns no user data at all.
+// instance of this very binary. It owns no user data, but its Chromium
+// profile still needs a folder: a dedicated one inside the fork's, never
+// the original app's default <appData>/LearnHarness.
 if (process.argv.includes("--browser-service")) {
+	app.setPath("userData", path.join(app.getPath("appData"), identity.dataFolder, "browser-service"));
 	const { waitForBrowserService } = require("./browser-service-readiness.cjs");
 	// Own the helper's entire startup lifetime, including the readiness wait.
 	const lifetime = new AbortController();
@@ -109,7 +112,10 @@ if (process.argv.includes("--browser-service")) {
 			await app.whenReady();
 			// A hidden window keeps the app lifecycle ordinary on every
 			// platform (no window-all-closed handler is installed here).
-			const win = new BrowserWindow({ show: false });
+			const win = new BrowserWindow({
+				show: false,
+				webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+			});
 			await win.loadURL("about:blank");
 			// Window load is not a DevTools HTTP readiness barrier. Confirm the
 			// endpoint before both production and smoke clients see the handshake.
@@ -342,6 +348,11 @@ function openExternalLink(target) {
 	log(`external link blocked (scheme ${scheme.slice(0, 40)})`);
 }
 
+// opens main-process-generated URLs only (OAuth / subscription); never pass renderer input
+function openExternalFromMain(target) {
+	return shell.openExternal(target);
+}
+
 /** Security posture (all defaults asserted explicitly; the guards are the
  *  checklist's own recommendations for localhost-app shells):
  *  - deny-by-default permission handler allowing only our loopback origin
@@ -380,7 +391,7 @@ function createWindow(url) {
 			contextIsolation: true,
 			sandbox: true,
 			nodeIntegration: false,
-			...(process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions"] } : {}),
+			additionalArguments: process.env.LH_DEV_URL ? ["--lh-web-subscriptions"] : [],
 			preload: path.join(__dirname, "preload.cjs"),
 		},
 		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
@@ -418,7 +429,8 @@ function createWindow(url) {
 	const fromOwnOrigin = (origin, permission) =>
 		origin === allowedOrigin() && allowedPermissions.has(permission);
 	session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
-		const requestOrigin = details.requestingUrl ? new URL(details.requestingUrl).origin : null;
+		let requestOrigin = null;
+		try { requestOrigin = details.requestingUrl ? new URL(details.requestingUrl).origin : null; } catch { /* malformed: denied below */ }
 		callback(fromOwnOrigin(requestOrigin, permission));
 	});
 	session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => {
@@ -426,7 +438,9 @@ function createWindow(url) {
 	});
 
 	win.webContents.on("will-navigate", (event, target) => {
-		if (new URL(target).origin !== allowedOrigin()) {
+		let origin = null;
+		try { origin = new URL(target).origin; } catch { /* unparseable: blocked below */ }
+		if (origin !== allowedOrigin()) {
 			event.preventDefault();
 			openExternalLink(target);
 		}
@@ -763,7 +777,7 @@ async function main() {
 		});
 		chatgpt = createChatGPT({
 			store: fileStore(path.join(app.getPath("userData"), "chatgpt-credentials.json")),
-			openExternal: (target) => shell.openExternal(target),
+			openExternal: openExternalFromMain,
 			onChange: (value) => {
 				chatgptChild?.send(value);
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:chatgpt:changed");
@@ -772,7 +786,7 @@ async function main() {
 		subscriptions = createSubscriptions({
 			directory: app.getPath("userData"),
 			loadSDK: () => loadSubscriptionSDK(path.dirname(serverEntry())),
-			openExternal: (target) => shell.openExternal(target),
+			openExternal: openExternalFromMain,
 			onChange: (snapshot) => {
 				subscriptionChild?.send(snapshot);
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
@@ -807,16 +821,19 @@ async function main() {
 		}
 	}
 
+	// Every renderer channel is registered through trustedIpc: the sender must
+	// be an app window's main frame at the app origin (docs/electron-security.md).
+	const appOrigin = new URL(url).origin;
+	const trustedIpc = createTrustedIpc({ ipcMain, BrowserWindow, trustedAppWindows, origin: appOrigin, log });
+
 	// Renderer controls contain no token/URL/code operation. The separate server
 	// child is the only recipient of credential leases over inherited IPC.
-	ipcMain.handle("lh:chatgpt:control", async (event, command) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return { error: "Untrusted desktop request." };
+	trustedIpc.handle("lh:chatgpt:control", async (_event, command) => {
 		if (!chatgpt || !serverProcess?.connected) return { available: false, pending: false, activeId: null, accounts: [], error: "ChatGPT sign-in requires the desktop app's private server connection. Browser-only and externally launched development servers keep API-key connections." };
 		return chatGPTControl(command, chatgpt);
-	});
+	}, { onUntrusted: () => ({ error: "Untrusted desktop request." }) });
 
-	ipcMain.handle("lh:subscriptions:control", async (event, command) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+	trustedIpc.handle("lh:subscriptions:control", async (_event, command) => {
 		if (!subscriptions || !serverProcess?.connected) {
 			if (command?.op === "status") return [];
 			throw new Error("Subscription sign-in requires the desktop app's private server connection.");
@@ -826,13 +843,14 @@ async function main() {
 
 	// The dev shell has no browser tabs. Only a one-use action on its own
 	// Next server may be resolved here; never accept an arbitrary external URL.
-	ipcMain.handle("lh:subscriptions:web-browser", async (event, action) => {
-		if (!devUrl || !trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted development request.");
-		await openWebSubscriptionBrowser(action, new URL(url).origin, { openExternal: (target) => shell.openExternal(target) });
+	trustedIpc.handle("lh:subscriptions:web-browser", async (_event, action) => {
+		if (!devUrl) throw new Error("Untrusted development request.");
+		// eslint-disable-next-line lh/electron-open-external -- dev-only; the action is regex-validated and the URL comes from the Next server's 303
+		await openWebSubscriptionBrowser(action, appOrigin, { openExternal: openExternalFromMain });
 	});
 
-	ipcMain.handle("lh:attachment:pick", (event, mode) => pickAttachmentPath(event, mode, {
-		BrowserWindow, dialog, trustedAppWindows, origin: new URL(url).origin,
+	trustedIpc.handle("lh:attachment:pick", (event, mode) => pickAttachmentPath(event, mode, {
+		BrowserWindow, dialog, trustedAppWindows, origin: appOrigin,
 	}));
 
 	installMenu();
@@ -842,23 +860,9 @@ async function main() {
 	// interval fire after it below. setupAutoUpdater's contract: failures
 	// are log lines — this can never block boot.
 	setupAutoUpdater();
-	// Same sender rule as lh:update:get/check. ipcMain.on has no reply channel,
-	// so an untrusted request is dropped and logged.
-	ipcMain.on("lh:update-install", (event) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) {
-			log("auto-update: ignored install request from an untrusted sender");
-			return;
-		}
-		installUpdateNow();
-	});
-	ipcMain.handle("lh:update:get", (event) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
-		return updateState;
-	});
-	ipcMain.handle("lh:update:check", (event) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
-		checkForUpdates({ manual: true });
-	});
+	trustedIpc.on("lh:update-install", () => installUpdateNow());
+	trustedIpc.handle("lh:update:get", () => updateState);
+	trustedIpc.handle("lh:update:check", () => { checkForUpdates({ manual: true }); });
 
 	// Sidebar-at-narrow-window (owner, 2026-09-17): the renderer auto-closes
 	// the sidebar below SIDEBAR_AUTOCLOSE (928px); opening it again at that
@@ -867,8 +871,8 @@ async function main() {
 	// window grows right. No-op when already wide.
 	// The renderer's first paint can race did-finish-load — it asks for
 	// the current factor itself (mirrors "lh:zoom" pushes).
-	ipcMain.handle("lh:zoom:get", (event) => BrowserWindow.fromWebContents(event.sender)?.webContents.getZoomFactor() ?? 1);
-	ipcMain.on("lh:expand-window", (event) => {
+	trustedIpc.handle("lh:zoom:get", (event) => BrowserWindow.fromWebContents(event.sender)?.webContents.getZoomFactor() ?? 1);
+	trustedIpc.on("lh:expand-window", (event) => {
 		const win = BrowserWindow.fromWebContents(event.sender);
 		if (!win) return;
 		const { x, y, width, height } = win.getBounds();
@@ -877,8 +881,7 @@ async function main() {
 	});
 	// The renderer reports every appearance write (and the record on load):
 	// the chrome follows without a restart.
-	ipcMain.on("lh:appearance", (event, next) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return;
+	trustedIpc.on("lh:appearance", (_event, next) => {
 		appearance = normalizeAppearance(next);
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
 		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);

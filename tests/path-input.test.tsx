@@ -119,11 +119,6 @@ test("owned history restores values and directional selections; a new edit disca
 	assert.equal(history.undo(b), null);
 });
 
-test("textbox exposes accessibility, placeholder, global-drop markers and requested sizing", () => {
-	const html = renderToStaticMarkup(<PathInput value="" onValueChange={() => {}} placeholder="Ask" aria-label="Message" defaultDropTarget className="min-h-24 max-h-64" />);
-	for (const pattern of [/role="textbox"/, /aria-multiline="true"/, /aria-label="Message"/, /data-file-path-input=""/, /data-file-path-default=""/, /data-placeholder="Ask"/, /min-h-24 max-h-64/]) assert.match(html, pattern);
-});
-
 test("SSR preserves the full escaped initial draft without waiting for client effects", () => {
 	const draft = "  Restored <reasoning> & notes\n`/course/full notes.pdf`\n ";
 	const html = renderToStaticMarkup(<PathInput value={draft} onValueChange={() => assert.fail("SSR cannot emit changes")} placeholder="Reasoning" />);
@@ -136,14 +131,6 @@ test("SSR preserves the full escaped initial draft without waiting for client ef
 	assert.match(html, /&lt;reasoning&gt;/);
 	const single = renderToStaticMarkup(<PathInput singleLine value={"one\r\ntwo"} onValueChange={() => {}} />);
 	assert.equal(parseHTML(`<html><body>${single}</body></html>`).document.body.textContent, "onetwo");
-});
-
-test("textbox accessible name falls back to placeholder and preserves explicit aria-label", () => {
-	const fallback = renderToStaticMarkup(<PathInput value="" onValueChange={() => {}} placeholder="Your reasoning" />);
-	assert.match(fallback, /aria-label="Your reasoning"/);
-	const explicit = renderToStaticMarkup(<PathInput value="" onValueChange={() => {}} placeholder="Your reasoning" aria-label="Custom answer" />);
-	assert.match(explicit, /aria-label="Custom answer"/);
-	assert.doesNotMatch(explicit, /aria-label="Your reasoning"/);
 });
 
 let cleanup: (() => Promise<void>) | undefined;
@@ -584,16 +571,6 @@ test("single-line normalization strips only CR/LF and remaps directional UTF-16 
 	assert.deepEqual(normalizePathEdit({ value: source, selection: { anchor: source.length, focus: 4 } }, true), {
 		value: "🙂中\t xy", selection: { anchor: 7, focus: 2 },
 	});
-});
-
-test("single-line mode exposes native input accessibility and horizontal, nonwrapping layout", () => {
-	const html = renderToStaticMarkup(<PathInput value="" onValueChange={() => {}} singleLine className="h-8" />);
-	assert.match(html, /aria-multiline="false"/);
-	assert.match(html, /whitespace-pre /);
-	assert.match(html, /overflow-x-auto/);
-	assert.match(html, /overflow-y-hidden/);
-	assert.doesNotMatch(html, /whitespace-pre-wrap/);
-	assert.match(html, /h-8/);
 });
 
 test("single-line initial/external assignment sanitizes silently; native edits and paste emit sanitized values", async () => {

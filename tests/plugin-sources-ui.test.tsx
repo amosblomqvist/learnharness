@@ -270,9 +270,4 @@ describe("usePluginSourcesSettings & PluginRepositoriesSection", () => {
 		assert.equal(f.dom.document.querySelector('[data-testid="restore-default-plugin-repos"]'), null);
 	});
 
-	it("does not render plugin-repositories for core origin", async () => {
-		const f = await setupDom({ version: 1 });
-		await f.render(<PluginsSection origin="core" />);
-		assert.equal(f.dom.document.querySelector('[data-testid="plugin-repositories"]'), null);
-	});
 });

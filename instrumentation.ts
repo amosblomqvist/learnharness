@@ -14,6 +14,9 @@ export async function register() {
 		}
 		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
 		initializeModelCatalog();
+		const { migrateTeacherOverridesToStyle } = await import("./src/server/teaching-styles.ts");
+		try { migrateTeacherOverridesToStyle(); }
+		catch (error) { console.error("[styles] Teacher override migration failed:", error); }
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }

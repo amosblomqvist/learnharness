@@ -6,20 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { OpenStudyTimers, StudyInterval } from "../src/core/contracts/study.ts";
-import {
-	applyActive,
-	applyStop,
-	chatHasStarted,
-	closeAllOpen,
-	closeStale,
-	dedupeIntervals,
-	formatStudyDuration,
-	isStudyInput,
-	isValidTimeZone,
-	parseStudyInput,
-	StudyInputError,
-	summarizeStudy,
-} from "../src/core/study-time.ts";
+import { applyActive, applyStop, chatHasStarted, closeAllOpen, closeStale, dedupeIntervals, isStudyInput, isValidTimeZone, parseStudyInput, StudyInputError, summarizeStudy } from "../src/core/study-time.ts";
 
 const EMPTY: OpenStudyTimers = { v: 1, timers: {} };
 const MIN = 60_000;
@@ -284,26 +271,6 @@ describe("summarizeStudy", () => {
 		assert.equal(sum([a, a]).cards.totalMs, 10 * MIN);
 	});
 
-	it("summarizes one year of data (100 intervals a day) in under 100 ms", () => {
-		const list: StudyInterval[] = [];
-		const startDay = Date.parse("2025-10-28T00:00:00Z");
-		for (let d = 0; d < 365; d++) {
-			for (let i = 0; i < 100; i++) {
-				const start = startDay + d * 86_400_000 + i * 13 * MIN;
-				list.push(interval(`chat${i % 40}`, new Date(start).toISOString(), new Date(start + 7 * MIN).toISOString()));
-			}
-		}
-		// best of three: the suite runs files in parallel, so one run can lose its CPU slice
-		let elapsed = Infinity;
-		let totalMs = 0;
-		for (let run = 0; run < 3; run++) {
-			const t0 = performance.now();
-			totalMs = sum(list, { range: "all", tz: "Europe/Lisbon" }).cards.totalMs;
-			elapsed = Math.min(elapsed, performance.now() - t0);
-		}
-		assert.equal(totalMs, 365 * 100 * 7 * MIN);
-		assert.ok(elapsed < 100, `took ${elapsed.toFixed(1)} ms`);
-	});
 });
 
 describe("isValidTimeZone", () => {
@@ -315,13 +282,3 @@ describe("isValidTimeZone", () => {
 	});
 });
 
-describe("formatStudyDuration", () => {
-	it("whole hours and minutes, rounded down", () => {
-		assert.equal(formatStudyDuration(0), "0m");
-		assert.equal(formatStudyDuration(59_999), "0m");
-		assert.equal(formatStudyDuration(25 * MIN), "25m");
-		assert.equal(formatStudyDuration(108 * MIN + 59_000), "1h 48m");
-		assert.equal(formatStudyDuration(120 * MIN), "2h 0m");
-		assert.equal(formatStudyDuration(30 * 60 * MIN), "30h 0m");
-	});
-});

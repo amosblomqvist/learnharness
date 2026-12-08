@@ -21,6 +21,7 @@ export const SYNCED_DATA_DIRS: ReadonlySet<string> = new Set([
 	"workspaces",
 	"study",
 	"prompts",
+	"styles",
 	"themes",
 	"plugins",
 	"plugin-data",

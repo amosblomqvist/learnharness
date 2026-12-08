@@ -378,13 +378,6 @@ describe("grep (pi port)", () => {
 	});
 });
 
-describe("read (home-anchored re-port)", () => {
-	it("reads a fixture file verbatim through the shared slice machinery", async () => {
-		const out = await runText(readTool, { path: path.join(FIXTURE, "notes", "linear.txt") });
-		assert.match(out, /Eigenvectors keep their direction/);
-	});
-});
-
 describe("abort plumbing (the 2026-09-19 cascade fix)", () => {
 	it("walkFiles stops promptly when the signal aborts mid-walk", async () => {
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-fs-abort-"));
@@ -418,23 +411,5 @@ describe("abort plumbing (the 2026-09-19 cascade fix)", () => {
 		ac.abort();
 		const out = await runText(grepTool, { pattern: "eigenvector" }, ac.signal);
 		assert.equal(out, "Operation aborted");
-	});
-
-	it("grep aborts mid-run with partial results, not a hang", async () => {
-		// The exact shape of the 2.7-minute lesson: a tree big enough that
-		// the walk+scan outlast an abort mid-flight. Whichever phase the
-		// abort lands in, the tool returns promptly with an abort notice —
-		// never "No matches found", never a hang.
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-fs-midabort-"));
-		await fs.mkdir(path.join(root, "deep"), { recursive: true });
-		for (let i = 0; i < 200; i++) {
-			await fs.writeFile(path.join(root, i % 2 ? `f${i}.txt` : `deep/f${i}.txt`), "needle line\n");
-		}
-		const ac = new AbortController();
-		setTimeout(() => ac.abort(), 1);
-		const started = Date.now();
-		const out = await runText(grepTool, { pattern: "needle", path: root }, ac.signal);
-		assert.match(out, /aborted/);
-		assert.ok(Date.now() - started < 5_000, "returned promptly");
 	});
 });

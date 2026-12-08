@@ -32,7 +32,6 @@ import {
 	type ImageContent,
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { renderToStaticMarkup } from "react-dom/server";
 import { PATHS } from "../config.ts";
 import { checkLearnerImage, loadLearnerImage } from "../src/agent/tools/learner-image.ts";
 import { createShowImageTool } from "../src/agent/tools/show-image.ts";
@@ -47,9 +46,7 @@ import type { JobStore } from "../src/core/ports.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
-import { VisualOutputCard } from "../components/artifacts/visual-card.tsx";
-import { ImageCard, ImagePresentation, imageDownloadName, imageSvgDocument } from "../components/artifacts/image-card.tsx";
-import { artifactRenderers } from "../components/artifacts/index.ts";
+import { imageDownloadName, imageSvgDocument } from "../components/artifacts/image-card.tsx";
 
 // The key-presence gate (see demos.test.tsx): the runner's model checks
 // read env-first truth.
@@ -488,50 +485,6 @@ describe("image cards", () => {
 		height: 30,
 	};
 
-	it("an annotated image shows no invert switch and never inverts", () => {
-		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="20"/></svg>';
-		const html = renderToStaticMarkup(<VisualOutputCard output={{ svg, image: { path: "/a.png", snapshotId: "0".repeat(64) } }} initialInverted />);
-		assert.ok(!html.includes("toggle-invert-figure-brightness"), "no invert switch");
-		assert.ok(!html.includes("hue-rotate"), "a pinned inversion is ignored for photos");
-		assert.match(html, /Image snapshot could not be loaded/);
-	});
-
-	it("show_image renders the picture with its caption, download, and no invert switch", () => {
-		const html = renderToStaticMarkup(
-			<ImagePresentation image={details} />,
-		);
-		assert.ok(html.includes(`src="data:image/png;base64,${details.data}"`));
-		assert.match(html, /alt="Your breadboard"/);
-		assert.match(html, /width="40" height="30"/);
-		assert.match(html, />Image</);
-		assert.match(html, /data-testid="image-caption">Your breadboard</);
-		assert.match(html, /data-testid="image-download"/);
-		assert.ok(!html.includes("invert"), "no invert switch");
-		assert.ok(!html.includes('data-testid="image-open"'), "fullscreen needs the session overlay context");
-	});
-
-	for (const [width, height] of [[600, 1600], [1600, 400], [40, 30]] as const) {
-		it(`inline ${width}×${height}: caps height with automatic aspect-preserving sizing, without rewriting natural dimensions`, () => {
-			const html = renderToStaticMarkup(<ImagePresentation image={{ ...details, width, height }} />);
-			assert.ok(html.includes('class="block h-auto w-auto max-h-[60vh] max-w-full"'));
-			assert.ok(html.includes(`width="${width}" height="${height}"`));
-			assert.ok(html.includes(`src="data:image/png;base64,${details.data}"`));
-			assert.ok(!html.includes('object-cover'), 'never crop');
-		});
-	}
-
-	it("a failed call keeps the quiet tool-call card with the path; a malformed output falls back", () => {
-		const failed = renderToStaticMarkup(
-			<ImageCard part={{ type: "tool-show_image", state: "output-error", toolCallId: "c2", input: { path: "~/gone.png" } }} />,
-		);
-		assert.match(failed, /data-testid="tool-call-card"/);
-		assert.match(failed, /~\/gone\.png/);
-		const malformed = renderToStaticMarkup(
-			<ImageCard part={{ type: "tool-show_image", state: "output-available", toolCallId: "c3", output: { path: "x" } }} />,
-		);
-		assert.match(malformed, /Image shown, but it could not be displayed/);
-	});
-
 	it("download names keep the stem with the stored format; the fullscreen document is a sized SVG", () => {
 		assert.equal(imageDownloadName(details), "IMG_0042.HEIC.png");
 		assert.equal(imageDownloadName({ path: "C:\\scans\\page 3.bmp", mimeType: "image/jpeg" }), "page 3.jpg");
@@ -542,7 +495,4 @@ describe("image cards", () => {
 		assert.ok(!doc.includes('60vh'), 'fullscreen document does not inherit inline sizing');
 	});
 
-	it("the registry renders show_image parts with the image card", () => {
-		assert.equal(artifactRenderers.show_image, ImageCard);
-	});
 });

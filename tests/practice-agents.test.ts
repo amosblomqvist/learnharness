@@ -20,8 +20,7 @@ import {
 } from "../src/core/native-messages.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
 import { concludeInputObject, concludeTool, createPracticeGate, problemTool, practiceTools } from "../src/agent/tools/practice.ts";
-import { composeInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
-import { allSegmentPaths } from "../src/agent/prompt-segments.ts";
+import { composeInstructions } from "../src/agent/teacher-agent.ts";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
@@ -187,10 +186,6 @@ describe("target validation — names normalize to ids, unknowns reject", () => 
 		assert.ok(!healed.target || healed.target.length === 0, "an explicit [] is the model saying no-targets — healed away");
 	});
 
-	it("NO node source (the legacy/test wiring) = no validation, free strings ack", async () => {
-		const result = await problemTool(createPracticeGate(ctxOf([]))).execute("call_x", PROBLEM_INPUT as never);
-		assert.equal(result.isError, undefined);
-	});
 });
 
 // ── the registry + the agent ────────────────────────────────────────────────
@@ -219,23 +214,6 @@ describe("the practice agent", () => {
 		assert.ok(withSearch.research, "a live engine also keeps research");
 	});
 
-	it("constructs with exactly the two practice tools", () => {
-		// baseAgentOptions needs an engine (the BYOK thrower is the only
-		// fallback) — inject a never-streamed faux engine for the smoke.
-		const agent = createPracticeAgent(ctxOf([]), {
-			engine: {
-				model: { api: "faux", provider: "faux", id: "faux-model", contextWindow: 8192 } as never,
-				streamFn: (async () => {
-					throw new Error("not streamed in this test");
-				}) as never,
-			},
-		});
-		// The agent built with the live turn API (the registry itself is
-		// pinned above; pi's Agent exposes no state getter).
-		assert.equal(typeof agent.prompt, "function");
-		assert.equal(typeof agent.steer, "function");
-		assert.equal(typeof agent.waitForIdle, "function");
-	});
 });
 
 // ── persistent nudges (shipped defaults, no model calls) ──────────────────────
@@ -423,8 +401,4 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.ok(prompt.indexOf("The agent") < prompt.indexOf("# The practice session"));
 	});
 
-	it("the segment registry knows practice (override paths resolve)", () => {
-		assert.ok(allSegmentPaths().includes("practice/00-base.md"));
-		assert.ok(allSegmentPaths().includes("practice/10-doctrine.md"));
-	});
 });

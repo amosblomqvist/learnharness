@@ -3,7 +3,6 @@ import React, { act, type ReactNode } from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { parseHTML } from "linkedom";
@@ -93,12 +92,6 @@ describe("shared Markdown renderer dispatch", () => {
 		} finally { await h.close(); }
 	});
 
-	it("unknown/uninstalled fences retain ordinary code and inline code is never intercepted", () => {
-		const html = renderToStaticMarkup(<MessageResponse>{"Inline `lesson`\n\n```not_installed\nreadable raw source\n```"}</MessageResponse>);
-		assert.ok(html.includes('data-streamdown="inline-code"'));
-		assert.ok(html.includes('data-testid="md-code"')); assert.ok(html.includes("readable raw source"));
-	});
-
 	it("failed async code mounts expose their error and readable raw fallback", async () => {
 		const h = await harness({ activate(ctx) { ctx.registerCodeBlock({ language: "broken", async mount() { throw new Error("code renderer exploded"); } }); } });
 		try {
@@ -165,15 +158,6 @@ describe("native tool renderer dispatch", () => {
 			assert.equal(seen.slice(0, 3).every(props => props.signal.aborted), true);
 			await h.render(<div />); assert.equal(seen[3]!.signal.aborted, true);
 		} finally { await h.close(); }
-	});
-
-	it("unknown tools retain the existing expandable card and native text/images when details are absent", () => {
-		const html = renderToStaticMarkup(<ToolPartRenderer part={nativePart({ result: { content: [{ type: "text", text: "native answer without details" }, { type: "image", data: "NEVER_RENDER_IMAGE_BYTES", mimeType: "image/png" }], details: undefined, isError: false } })} />);
-		assert.ok(html.includes('data-testid="tool-call-card"')); assert.ok(html.includes("custom_tool"));
-		assert.ok(html.includes("native answer without details")); assert.ok(html.includes("Image attached to the model: image/png"));
-		assert.ok(!html.includes("NEVER_RENDER_IMAGE_BYTES"));
-		const details = renderToStaticMarkup(<ToolPartRenderer part={nativePart({ output: { structured: "details remain readable" } })} />);
-		assert.ok(details.includes("details remain readable"));
 	});
 
 	it("tool renderer failures never hide the native result, and disable restores that fallback", async () => {

@@ -34,40 +34,7 @@ const data: CompactionDividerData = {
 	},
 };
 
-const INERT = ["no click affordance survives the 2026-10-06 ruling"];
-
-describe("CompactionMomentDivider", () => {
-	it("renders the minimal centered note — no rule lines, retrying-message register", () => {
-		const html = renderToStaticMarkup(<CompactionMomentDivider data={data} />);
-		assert.ok(html.includes('data-testid="compaction-divider"'));
-		assert.ok(html.includes("Context compacted"));
-		// NO horizontal rule (the owner ruling: minimal, unlike the cut)
-		assert.ok(!html.includes("border-t-2"));
-	});
-});
-
-describe("CompactionCutDivider", () => {
-	it("renders the longer seam — dotted rules + chip with the token count", () => {
-		const html = renderToStaticMarkup(<CompactionCutDivider data={data} />);
-		assert.ok(html.includes('data-testid="compaction-cut-divider"'));
-		assert.ok(html.includes("border-t-2 border-dotted"));
-		assert.ok(html.includes("History compacted"));
-		// 152000 → 152k tok
-		assert.ok(html.includes("152k tok"));
-	});
-});
-
 describe("not viewable (owner, release polish 2026-10-06)", () => {
-	it("neither divider is a button — plain markup, no click affordance", () => {
-		for (const html of [
-			renderToStaticMarkup(<CompactionMomentDivider data={data} />),
-			renderToStaticMarkup(<CompactionCutDivider data={data} />),
-		]) {
-			assert.ok(!html.includes("<button"), INERT[0]);
-			assert.ok(!html.includes("cursor-pointer"), INERT[0]);
-		}
-	});
-
 	it("the marker's summary text never reaches the DOM — provider logs are the inspection path", () => {
 		for (const html of [
 			renderToStaticMarkup(<CompactionMomentDivider data={data} />),

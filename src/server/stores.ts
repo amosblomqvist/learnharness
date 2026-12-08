@@ -16,6 +16,7 @@ import { createPluginWorkspaceStateStore } from "../store/plugin-workspace-state
 import { jobStore } from "../store/jobs.ts";
 import { settingsStore } from "../store/settings.ts";
 import { themeStore } from "../store/themes.ts";
+import { teachingStyleStore } from "../store/teaching-styles.ts";
 import { studyStore } from "../store/study.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { syncCustomProvider } from "./custom-provider.ts";
@@ -33,6 +34,7 @@ export const stores = {
 	jobStore,
 	settingsStore,
 	themeStore,
+	teachingStyleStore,
 	studyStore,
 };
 

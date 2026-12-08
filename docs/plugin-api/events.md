@@ -64,6 +64,10 @@ export interface ServerEvents {
     "side-chats-changed": {
         chatId: string;
     };
+    "widget-changed": {
+        chatId: string;
+        widgetId: string;
+    };
     "plugins-changed": Record<string, never>;
     "workspaces-changed": Record<string, never>;
     "sync-changed": Record<string, never>;
@@ -97,6 +101,9 @@ export interface ServerEvents {
 - ["compaction-changed".running](#serverevents-compaction-changedrunning)
 - ["side-chats-changed"](#serverevents-side-chats-changed)
 - ["side-chats-changed".chatId](#serverevents-side-chats-changedchatid)
+- ["widget-changed"](#serverevents-widget-changed)
+- ["widget-changed".chatId](#serverevents-widget-changedchatid)
+- ["widget-changed".widgetId](#serverevents-widget-changedwidgetid)
 - ["plugins-changed"](#serverevents-plugins-changed)
 - ["workspaces-changed"](#serverevents-workspaces-changed)
 - ["sync-changed"](#serverevents-sync-changed)
@@ -263,6 +270,30 @@ GET /api/chats/:id/side-chats. Closing never deletes it.
 
 ```ts
 chatId: string;
+```
+
+### ServerEvents "widget-changed"
+
+An inline widget's record changed (building, ready, failed).
+Notify-then-fetch: GET /api/chats/:chatId/widgets/:widgetId.
+
+```ts
+"widget-changed": {
+    chatId: string;
+    widgetId: string;
+};
+```
+
+### ServerEvents "widget-changed".chatId
+
+```ts
+chatId: string;
+```
+
+### ServerEvents "widget-changed".widgetId
+
+```ts
+widgetId: string;
 ```
 
 ### ServerEvents "plugins-changed"

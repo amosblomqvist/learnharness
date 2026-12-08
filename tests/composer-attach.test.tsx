@@ -10,9 +10,9 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
-import { renderToStaticMarkup } from "react-dom/server";
 import { Composer } from "../components/composer.tsx";
-import { attachmentPopupPlacement, pathsForFiles } from "../components/attach-files-button.tsx";
+import { AttachFilesButton, attachmentPopupPlacement, pathsForFiles, type SourceDocumentsConfig } from "../components/attach-files-button.tsx";
+import { IMPORT_ACCEPT } from "../lib/notes-import-limits.ts";
 import { restorePathSelection } from "../components/path-input-dom.ts";
 import { quoteFilePath } from "../src/core/file-paths.ts";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
@@ -20,7 +20,7 @@ import { InteractionLayersProvider, useInteractionLayers, type InteractionLayers
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => { await cleanup?.(); cleanup = undefined; });
 
-async function fixture({ desktop = true } = {}) {
+async function fixture({ desktop = true, sourceDocuments }: { desktop?: boolean; sourceDocuments?: SourceDocumentsConfig } = {}) {
 	const { window: win, document: doc } = parseHTML("<html><body><div id='root'></div></body></html>");
 	let active: Element = doc.body;
 	Object.defineProperty(doc, "activeElement", { get: () => active });
@@ -60,7 +60,12 @@ async function fixture({ desktop = true } = {}) {
 	let controller!: InteractionLayersController;
 	function Harness() {
 		controller = useInteractionLayers();
-		return <div data-testid="clipping-dock" data-attachment-composer="" style={{ overflow: "hidden" }}><Composer busy={false} value={value} onChange={(next) => { value = next; draw(); }} onSend={() => { sends++; }} onStop={() => {}} canSend /></div>;
+		return (
+			<div data-testid="clipping-dock" data-attachment-composer="" style={{ overflow: "hidden" }}>
+				<Composer busy={false} value={value} onChange={(next) => { value = next; draw(); }} onSend={() => { sends++; }} onStop={() => {}} canSend />
+				{sourceDocuments && <div data-testid="docs-harness"><AttachFilesButton editorRef={{ current: null }} sourceDocuments={sourceDocuments} /></div>}
+			</div>
+		);
 	}
 	function draw() { root.render(<InteractionLayersProvider><Harness /></InteractionLayersProvider>); }
 	await act(async () => { draw(); });
@@ -114,13 +119,6 @@ async function fixture({ desktop = true } = {}) {
 }
 
 describe("attachment popup placement", () => {
-	it("centers content-sized choices over the paperclip and leaves 4px above the entire short/multiline composer", () => {
-		for (const top of [540, 420]) {
-			const placed = attachmentPopupPlacement({ left: 680, right: 720 }, { top }, 58, { width: 1000, height: 800 });
-			assert.equal(placed.left + 58 / 2, 700);
-			assert.equal(800 - placed.bottom, top - 4);
-		}
-	});
 	it("contains choices and wider error notices at both viewport edges", () => {
 		for (const width of [58, 256]) {
 			for (const left of [0, 980]) {
@@ -172,16 +170,6 @@ describe("composer attach button", () => {
 			return path;
 		});
 		assert.deepEqual(result, { paths: ["/notes/a.pdf"], skipped: 2 });
-	});
-
-	it("server render is the browser case: a disabled-looking paperclip between the input and Send", () => {
-		const html = renderToStaticMarkup(<Composer busy={false} value="" onChange={() => {}} onSend={() => {}} onStop={() => {}} canSend={false} />);
-		assert.match(html, /aria-label="Attach files"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*aria-label="Attach files"/);
-		const editor = html.indexOf("data-file-path-input");
-		const attach = html.indexOf('data-testid="attach-files"');
-		const send = html.indexOf('aria-label="Send"');
-		assert.ok(editor >= 0 && editor < attach && attach < send, "the paperclip follows the input and precedes Send");
-		assert.ok(html.includes('type="file"') && !html.includes("accept="), "any file type");
 	});
 
 	it("desktop: the button offers Files/Folder, and Files keeps multi-file any-type chips at the caret", async () => {
@@ -294,5 +282,56 @@ describe("composer attach button", () => {
 		assert.equal(f.pickerClicks, 0);
 		await f.pick([f.file("a.pdf", "/a.pdf")]);
 		assert.equal(f.value, "readthis");
+	});
+
+	it("desktop with sourceDocuments: offers Lesson documents, Reference files, Reference folder and deduplicates by name", async () => {
+		let docs: File[] = [new File(["first"], "notes.md")];
+		const config: SourceDocumentsConfig = {
+			get documents() { return docs; },
+			onFiles: (next) => { docs = next; },
+		};
+		const f = await fixture({ desktop: true, sourceDocuments: config });
+		const harness = f.doc.querySelector<HTMLElement>('[data-testid="docs-harness"]')!;
+		const btn = harness.querySelector<HTMLButtonElement>('[data-testid="attach-files"]')!;
+		const docsInput = harness.querySelector<HTMLInputElement>('[data-testid="attach-documents-input"]')!;
+		assert.equal(docsInput.getAttribute("accept"), IMPORT_ACCEPT);
+		let docsClicks = 0;
+		docsInput.click = () => { docsClicks++; };
+		assert.equal(btn.getAttribute("aria-disabled"), "false");
+		await act(async () => { btn.click(); });
+		assert.deepEqual(Array.from(f.doc.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent), ["Lesson documents", "Reference files", "Reference folder"]);
+		await f.choice("Lesson documents");
+		assert.equal(docsClicks, 1);
+		Object.defineProperty(docsInput, "files", {
+			configurable: true,
+			value: [new File(["duplicate"], "notes.md"), new File(["new"], "slides.pdf")],
+		});
+		await act(async () => { docsInput.dispatchEvent(new window.Event("change", { bubbles: true })); });
+		assert.deepEqual(docs.map((d) => d.name), ["notes.md", "slides.pdf"]);
+	});
+
+	it("browser with sourceDocuments: button stays enabled, Lesson documents works, and local reference options are disabled", async () => {
+		let docs: File[] = [];
+		const config: SourceDocumentsConfig = {
+			get documents() { return docs; },
+			onFiles: (next) => { docs = next; },
+		};
+		const f = await fixture({ desktop: false, sourceDocuments: config });
+		const harness = f.doc.querySelector<HTMLElement>('[data-testid="docs-harness"]')!;
+		const btn = harness.querySelector<HTMLButtonElement>('[data-testid="attach-files"]')!;
+		const docsInput = harness.querySelector<HTMLInputElement>('[data-testid="attach-documents-input"]')!;
+		assert.equal(btn.getAttribute("aria-disabled"), "false");
+		await act(async () => { btn.click(); });
+		const items = Array.from(f.doc.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+		assert.equal(items.length, 3);
+		assert.equal(items[0]!.disabled, false);
+		assert.equal(items[1]!.disabled, true);
+		assert.equal(items[2]!.disabled, true);
+		assert.equal(f.doc.activeElement, items[0]);
+		await f.key("ArrowDown");
+		assert.equal(f.doc.activeElement, items[0], "ArrowDown skips disabled desktop-only items");
+		Object.defineProperty(docsInput, "files", { configurable: true, value: [new File(["hello"], "guide.rst")] });
+		await act(async () => { docsInput.dispatchEvent(new window.Event("change", { bubbles: true })); });
+		assert.deepEqual(docs.map((d) => d.name), ["guide.rst"]);
 	});
 });

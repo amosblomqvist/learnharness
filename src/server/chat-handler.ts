@@ -16,6 +16,8 @@ import { chatGPTStreamError } from "../agent/chatgpt-stream.ts";
 import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
+import { runWidgetBuilder } from "../agent/subagents/widget-builder.ts";
+import { createWidgetService, type WidgetService } from "./widgets.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
 import {
@@ -60,7 +62,9 @@ import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.t
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
+import { readPersonalInstructions } from "../agent/prompt-segments.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
+import { teachingStyleBodyForRecord } from "./teaching-styles.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
@@ -79,7 +83,22 @@ import {
 	type TurnInput,
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
-import type {CallUsage} from "../core/contracts.ts";
+import type { CallUsage, ChatRecord } from "../core/contracts.ts";
+
+/** Full system prompt string used for token-budget / compaction estimates. */
+export function systemPromptFor(
+	record: Pick<ChatRecord, "kind" | "teachingStyle">,
+	switches: Record<string, boolean>,
+): string {
+	const kind = record.kind === "practice" ? "practice" : "teacher";
+	const builtinPrompt = composeInstructions(
+		kind,
+		switches,
+		kind === "practice" ? undefined : { styleBody: teachingStyleBodyForRecord(record, switches) },
+	);
+	const personal = readPersonalInstructions();
+	return personal ? `${builtinPrompt}\n\n---\n\n${personal}` : builtinPrompt;
+}
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -176,6 +195,18 @@ function resolveEngine(role: ModelRole): PiEngine | undefined {
 function retentionForSlot(slot: ModelSlotName) {
 	return () => stores.settingsStore.readSettings()?.models?.[slot]?.cacheRetention;
 }
+
+/** The inline-widget builder service — a globalThis singleton so every
+ *  route entry shares its in-flight builds (turn-liveness precedent). */
+export const widgets: WidgetService = ((globalThis as typeof globalThis & { __lhWidgets?: WidgetService }).__lhWidgets ??= createWidgetService({
+	chatStore: stores.chatStore,
+	build: async (chatId, input, abortSignal) => {
+		const engine = resolveEngine("widgetBuilder");
+		if (!engine) return { ok: false, error: "No model is configured for the widget builder (Settings → Models)." };
+		if (!providerKeyPresent(engine.model.provider)) return { ok: false, error: `The ${engine.model.provider} API key for the widget builder is missing.` };
+		return runWidgetBuilder(input, { engine, chatId, abortSignal });
+	},
+}));
 
 setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 // The learner-filesystem policy (file-access wave): every tool registry is
@@ -372,7 +403,7 @@ export async function handleChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
+	const systemPromptTokens = Math.ceil(systemPromptFor(record, effective.agent.prompts).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -738,6 +769,9 @@ export async function handleChatInput(
 		// point as the tool delta — the agent layer composes the system
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
+		// Only the teacher is styled (read per turn from the record); the
+		// prober and practitioner ignore this field.
+		...(record.kind !== "practice" && teaching ? { teachingStyleBody: teachingStyleBodyForRecord(record, effective.agent.prompts) } : {}),
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
@@ -801,6 +835,10 @@ export async function handleChatInput(
 					},
 					agentOpts,
 				);
+
+	// Inline widgets (plan D3/D6): teacher and practice turns only — the
+	// prober has no widgets, so its fences stay plain code.
+	if (teaching || record.kind === "practice") constructed.subscribe((event) => widgets.observe(chatId, event));
 
 	// A test-injected agent gets no usage collector (tests assert the
 	// transcript, not the money channel); when it's ours, usage flows through
@@ -956,7 +994,7 @@ export async function handleChatInput(
 								fresh.compaction?.thresholdTokens,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length / 4),
+							systemPromptTokens: Math.ceil(systemPromptFor(freshRecord, fresh.agent.prompts).length / 4),
 						};
 					}, chatId);
 			},

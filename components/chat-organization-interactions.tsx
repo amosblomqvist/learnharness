@@ -685,7 +685,7 @@ export function OrganizationFeedbackToast({
 				{feedback.type === "error" ? (
 					<AlertCircleIcon className="size-3.5 shrink-0 text-destructive" />
 				) : (
-					<CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-500" />
+					<CheckCircle2Icon className="size-3.5 shrink-0 text-success" />
 				)}
 				<span className="truncate">{feedback.message}</span>
 			</div>

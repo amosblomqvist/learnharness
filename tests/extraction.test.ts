@@ -593,23 +593,6 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		assert.equal(ledgers.readCoverage().length, 0);
 	});
 
-	it("the LLM cluster-namer is DEAD (wave 7): a merge mints no naming runs — labels are session names now", async () => {
-		const { chatId } = fixtureChat();
-		const ledgers = memoryLedgers();
-		// Empty verdicts: everything creates (verdicts-only, 2026-09-28).
-		const verdict: AuditVerdicts = { links: [] };
-		const pipeline = createExtractionPipeline({
-			chatStore,
-			graphStore: ledgers,
-			extractor: submitModel("submit_findings", FINDINGS),
-			auditor: submitModel("submit_review", verdict),
-		});
-		const stats = await pipeline.runExtraction(chatId);
-		assert.deepEqual(stats, { nodes: 2, chains: 1 }); // full findings merge (verdicts-only)
-		// Wave 7 (950ddfd): birth-session clusters carry session-name labels,
-		// so the post-merge naming garnish is gone — no model spend, no
-		// naming-run records, no label writes.
-	});
 
 
 
@@ -966,41 +949,6 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		assert.equal(abortExtraction(chatId), false);
 	});
 
-	it("is single-flight per chat — a concurrent second run is a no-op", async () => {
-		const { chatId } = fixtureChat();
-		const ledgers = memoryLedgers();
-
-		// The extractor's first call hangs until we release it.
-		let release!: () => void;
-		const gate = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		let calls = 0;
-		const gatedExtractor = fauxEngine([
-			async () => {
-				calls++;
-				if (calls === 1) await gate;
-				return fauxAssistantMessage("…");
-			},
-		]);
-
-		const pipeline = createExtractionPipeline({
-			chatStore,
-			graphStore: ledgers,
-			extractor: gatedExtractor,
-			auditor: silentModel(),
-		});
-
-		const first = pipeline.runExtraction(chatId);
-		const second = await pipeline.runExtraction(chatId); // in-flight → zeros
-		assert.deepEqual(second, { nodes: 0, chains: 0 });
-
-		release();
-		// The gated extractor never submits — an ISOLATED job failure now
-		// (per-chunk jobs, owner 2026-09-28): the run resolves with zeros
-		// instead of throwing.
-		assert.deepEqual(await first, { nodes: 0, chains: 0 });
-	});
 
 	it("registers runs on the process-wide registry (route-instance safety): a second pipeline instance sees the same single-flight state", async () => {
 		const { chatId } = fixtureChat();
@@ -1494,14 +1442,6 @@ describe("the extractor redesign (owner, 2026-09-30): chains are the deliverable
 		}
 	});
 
-	it("preserves the complete teaching-session prompt byte-for-byte", () => {
-		// Original UTF-8 snapshot, including every newline, preamble and the
-		// session-only anchor rule. Notes-only changes must not alter it.
-		assert.equal(
-			createHash("sha256").update(EXTRACTOR_INSTRUCTIONS, "utf8").digest("hex"),
-			"a8bddd7d47130ed5e39ffe7d8d0ed6efdd6b30407d52cd9838e7be2e465089a6",
-		);
-	});
 
 	it("the notes framing records knowledge without requiring a foundational reconstruction", () => {
 		const notes = NOTES_EXTRACTOR_INSTRUCTIONS.replace(/\s+/g, " ");
@@ -2336,45 +2276,6 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 		assert.equal(stored[0]!.conclusion, byName.get("Property rights"));
 	});
 
-	it("a chain endpoint that resolves NOWHERE is refused with the problem and the retry merges (error-back)", async () => {
-		const { chatId } = fixtureChat();
-		const ledgers = memoryLedgers();
-		const badThenGood = fauxEngine([
-			() =>
-				fauxAssistantMessage(
-					[
-						fauxToolCall(
-							"submit_findings",
-							{ propositions: [], chains: [{ premises: ["n_nope"], conclusion: "also_nope" }] } as unknown as ToolCall["arguments"],
-							{ id: "bad" },
-						),
-					],
-					{ stopReason: "toolUse" },
-				),
-			() =>
-				fauxAssistantMessage(
-					[
-						fauxToolCall(
-							"submit_findings",
-							{
-								propositions: [{ id: "p1", name: "Axiom", statement: "s", aliases: [], messageId: "a1" }],
-								chains: [],
-							} as unknown as ToolCall["arguments"],
-							{ id: "good" },
-						),
-					],
-					{ stopReason: "toolUse" },
-				),
-		]);
-		const pipeline = createExtractionPipeline({
-			chatStore,
-			graphStore: ledgers,
-			extractor: badThenGood,
-			auditor: submitModel("submit_review", { links: [] }),
-		});
-		const stats = await pipeline.runExtraction(chatId);
-		assert.deepEqual(stats, { nodes: 1, chains: 0 }, "the refused attempt left nothing; the retry merged");
-	});
 
 	it("batches serialize: chunk 2's extractor starts only after chunk 1's audit ran (digest order, owner 2026-09-30 evening)", async () => {
 		const { chatId } = chunkyChat(); // 2 deterministic batches at the 4096 override

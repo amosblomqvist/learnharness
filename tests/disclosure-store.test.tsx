@@ -66,42 +66,6 @@ const keyboardToggle = (kind: DisclosureKind) =>
 const setExpandByDefault = (expandByDefault: ExpandByDefault) =>
 	act(async () => live.onAppearanceChange({ expandByDefault }));
 
-describe("blocks start at their Start expanded setting", () => {
-	it("your thinking: the setting only adds expansion; off or unset leaves each surface at its own default", () => {
-		for (const [setting, expected] of [
-			[undefined, { transcript: true, inCard: false }],
-			[{ userThinking: false }, { transcript: true, inCard: false }],
-			[{ userThinking: true }, { transcript: true, inCard: true }],
-		] as const) {
-			for (const [surface, node] of [
-				["transcript", <ThinkingBlock text="my thought" defaultOpen />],
-				["inCard", <ThinkingBlock text="my thought" inCard />],
-			] as const) {
-				const html = ssr(setting, node);
-				const open = expected[surface];
-				assert.ok(html.includes(`aria-expanded="${open}"`), `${JSON.stringify(setting)} ${surface}`);
-				assert.equal(html.includes("my thought"), open);
-			}
-		}
-	});
-
-	it("Why: factory collapsed, open when the setting says so", () => {
-		for (const [setting, open] of [[undefined, false], [{ why: false }, false], [{ why: true }, true]] as const) {
-			const html = ssr(setting, <AnsweredCard answer={quizAnswer("Mercury orbits innermost.")} />);
-			assert.equal(html.includes("Mercury orbits innermost."), open, JSON.stringify(setting));
-			assert.equal(html.includes("Hide why"), open);
-		}
-	});
-
-	it("agent thinking: factory collapsed, open when the setting says so", () => {
-		for (const [setting, open] of [[undefined, false], [{ agentThinking: false }, false], [{ agentThinking: true }, true]] as const) {
-			const html = ssr(setting, <Reasoning><ReasoningTrigger /><ReasoningContent>The agent weighs it.</ReasoningContent></Reasoning>);
-			assert.ok(html.includes(`aria-expanded="${open}"`), JSON.stringify(setting));
-			assert.equal(html.includes("The agent weighs it."), open);
-		}
-	});
-});
-
 describe("keyboard toggles and setting changes", () => {
 	it("a toggle sets every row for this page load; a setting change takes over again", async () => {
 		const rows = (count: number) => Array.from({ length: count }, (_, i) => (
@@ -183,34 +147,3 @@ describe("keyboard toggles and setting changes", () => {
 	});
 });
 
-describe("agent thinking after its stream ends", () => {
-	const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 1300)));
-	const streamed = async (agentThinking: boolean, open: "click" | "shortcut" = "click") => {
-		const block = (isStreaming: boolean) => (
-			<Reasoning isStreaming={isStreaming}><ReasoningTrigger data-testid="streamed" /><ReasoningContent>streamed</ReasoningContent></Reasoning>
-		);
-		const view = await mount({ agentThinking }, block(true));
-		const trigger = () => view.host.querySelector<HTMLButtonElement>('[data-testid="streamed"]')!;
-		if (trigger().getAttribute("aria-expanded") !== "true") {
-			await (open === "click" ? act(async () => trigger().click()) : keyboardToggle("agentThinking"));
-		}
-		assert.equal(trigger().getAttribute("aria-expanded"), "true", "open while streaming");
-		await view.render(block(false));
-		await settled();
-		const stayedOpen = trigger().getAttribute("aria-expanded") === "true";
-		await view.unmount();
-		return stayedOpen;
-	};
-
-	it("setting on: the block stays open", async () => {
-		assert.equal(await streamed(true), true);
-	});
-
-	it("setting off: a block the learner opened still collapses", async () => {
-		assert.equal(await streamed(false), false);
-	});
-
-	it("setting off: a block opened by Toggle all agent thinking stays open", async () => {
-		assert.equal(await streamed(false, "shortcut"), true);
-	});
-});

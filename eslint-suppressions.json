@@ -1,0 +1,47 @@
+{
+  "components/chat.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 5
+    }
+  },
+  "components/lh-mark.tsx": {
+    "lh/theme-tokens": {
+      "count": 1
+    }
+  },
+  "components/plugin-problem-dock.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/plugin-problem-submitted.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/plugin-question-dock.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/plugin-question-slots.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/session.ts": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "components/settings/subscription-connections.tsx": {
+    "react-hooks/exhaustive-deps": {
+      "count": 1
+    }
+  },
+  "examples/plugins/study-mode-template/dist/main.js": {
+    "lh/pill-class": {
+      "count": 1
+    }
+  }
+}

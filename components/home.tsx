@@ -18,10 +18,11 @@ import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
-import { SourceDocumentsPicker } from "@/components/session-documents";
+import { ChosenDocumentsList } from "@/components/session-documents";
 import { cn } from "@/lib/utils";
 import { SessionStarter } from "@/components/start-session";
 import type { TurnUsage } from "@/src/core";
+import { STYLE_GONE_MESSAGE, TeachingStylePicker, useTeachingStyles } from "@/components/teaching-style-picker";
 import { StudyTimeOverlay } from "@/components/study-time-overlay";
 
 /**
@@ -75,6 +76,7 @@ export function Home({
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
+	const [styleGone, setStyleGone] = useState(false);
 	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
 	 * the keyboard from the stop. Falling edge only; this surface's only
 	 * dictation target IS this textarea, so no case-split is needed. */
@@ -105,6 +107,8 @@ export function Home({
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
 	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	const teachingStyles = useTeachingStyles(mode === "teach");
+	const styleId = teachingStyles.styleId;
 	const [documents, setDocuments] = useState<File[]>([]);
 	const documentsRef = useRef<File[]>([]);
 	const applyDocuments = (next: File[]) => { documentsRef.current = next; setDocuments(next); };
@@ -153,6 +157,7 @@ export function Home({
 		startingRef.current = true;
 		setBusy(true);
 		setStartError(false);
+		setStyleGone(false);
 		try {
 			// The map context (owner, 2026-10-04): picks in EITHER mode ride
 			// the CREATION as graphContext — the server writes a
@@ -161,13 +166,17 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
-				...(mode === "practice" ? { kind: "practice" } : {}),
+				...(mode === "practice" ? { kind: "practice" } : styleId ? { styleId } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong), mode === "teach" ? documentsRef.current : []);
 			router.push(target);
 		} catch {
 			startingRef.current = false;
 			setBusy(false);
+			if (mode === "teach" && styleId && !(await teachingStyles.reload()).some((style) => style.id === styleId)) {
+				setStyleGone(true);
+				return;
+			}
 			setStartError(true);
 		}
 	};
@@ -227,13 +236,13 @@ export function Home({
 					    teaching mode with nothing picked renders nothing. */}
 					<ComposerActions
 						picker={
-							<div className="flex items-center gap-2">
+							<div className="flex flex-wrap items-center gap-2">
 								{(practiceProps.length > 0 || mode === "practice") && (
 									<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
 								)}
-								{mode === "teach" && <SourceDocumentsPicker documents={documents} onFiles={applyDocuments} />}
-								<button type="button" data-testid="study-time-button" onClick={() => setStudyTimeOpen(true)} className="flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:bg-accent">
-									<Clock3Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />Study time
+								{mode === "teach" && <ChosenDocumentsList documents={documents} onRemove={(file) => applyDocuments(documents.filter((f) => f !== file))} />}
+								<button type="button" data-testid="study-time-button" data-icon="start" onClick={() => setStudyTimeOpen(true)} className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent">
+									<Clock3Icon aria-hidden="true" className="text-muted-foreground" />Study time
 								</button>
 							</div>
 						}
@@ -253,6 +262,8 @@ export function Home({
 						)}
 					/>
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+					{styleGone && <p role="alert" data-testid="teaching-style-gone" className="mb-2 text-sm text-destructive">{STYLE_GONE_MESSAGE}</p>}
+					{mode === "teach" && <TeachingStylePicker styles={teachingStyles.styles} hiddenBuiltins={teachingStyles.hiddenBuiltins} loaded={teachingStyles.loaded} selectedId={styleId} onSelect={teachingStyles.select} reload={teachingStyles.reload} />}
 					<form
 						data-attachment-composer=""
 						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
@@ -290,7 +301,10 @@ export function Home({
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
-					<AttachFilesButton editorRef={topicInputRef} />
+					<AttachFilesButton
+						editorRef={topicInputRef}
+						sourceDocuments={mode === "teach" ? { documents, onFiles: applyDocuments } : undefined}
+					/>
 					{/* No tooltip on the start square — the ↵ glyph is the
 					    affordance (owner, subtlety round 2026-09-25). */}
 					<button
@@ -313,8 +327,8 @@ export function Home({
 							<div className="flex h-7 items-center rounded-full border border-border/80 bg-card/85 p-0.5 shadow-xs backdrop-blur" role="radiogroup" aria-label="Session type" data-testid="home-mode-switch">
 								{(["teach", "practice"] as const).map((m) => {
 									const selected = mode === m;
-									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("flex h-full items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "bg-accent text-foreground font-semibold shadow-xs" : "text-muted-foreground hover:text-foreground hover:bg-muted/30")}>
-										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}<span>{m === "teach" ? "Teach" : "Practice"}</span>
+									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,box-shadow,scale] duration-150 ease-out active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "bg-accent text-foreground font-semibold shadow-xs" : "text-muted-foreground hover:text-foreground hover:bg-muted/30")}>
+										{m === "practice" ? <DumbbellIcon aria-hidden="true" /> : null}<span>{m === "teach" ? "Teach" : "Practice"}</span>
 									</button>;
 								})}
 							</div>

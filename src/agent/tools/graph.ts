@@ -1,10 +1,11 @@
 import { Type } from "typebox";
 import { randomUUID } from "node:crypto";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+
 import { serverExecute } from "../tool-execute.ts";
 import { getGraph, graphSessionIndex, graphSessionPropositions } from "../../core/graph.ts";
 import type { ChatStore, GraphStore } from "../../core/ports.ts";
 import { createPropositionCandidateSearch, propositionCandidateBatch, type CandidateBatch, type CandidateProposition, type CandidateRequest } from "../../core/proposition-candidates.ts";
+import type { AnyAgentTool } from "../tool-execute.ts";
 
 /**
  * THE PROBER'S GRAPH TOOLS (wave 7, owner-locked 2026-09-23): context
@@ -40,7 +41,7 @@ const listPropositionsInput = Type.Object({
 	}),
 });
 
-export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentTool<any>> {
+export function proberGraphTools(ctx: GraphToolContext): Record<string, AnyAgentTool> {
 	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };
 	return {
 		list_sessions: {
@@ -117,7 +118,7 @@ interface CandidateLookup {
  * none of this suppresses previously returned records. */
 export function prepareAuditorReview(ctx: GraphToolContext, propositions: readonly CandidateProposition[] = []): {
 	initialCandidates: AuditorCandidateBatch;
-	tools: Record<string, AgentTool<any>>;
+	tools: Record<string, AnyAgentTool>;
 } {
 	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };
 	const findInput = Type.Object({
@@ -158,7 +159,7 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 		};
 	}
 	const initialCandidates = lookup([...new Set(propositions.map((proposition) => proposition.id))].map((id) => ({ id })));
-	const tools: Record<string, AgentTool<any>> = {
+	const tools: Record<string, AnyAgentTool> = {
 		find_candidates: {
 			name: "find_candidates",
 			label: "find_candidates",

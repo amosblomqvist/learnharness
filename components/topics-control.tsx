@@ -177,7 +177,7 @@ export function TopicsControl({
 							data-testid="btn-auto-assign-topics"
 							disabled={refreshing}
 							onClick={() => void runAutoAssign()}
-							className="flex h-6.5 items-center gap-1.5 rounded-md border border-border/70 bg-background/60 px-2 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,transform] duration-150 hover:bg-muted/40 hover:border-border active:scale-[0.98] disabled:opacity-40 cursor-pointer"
+							className="flex h-6.5 items-center gap-1.5 rounded-md border border-border/70 bg-background/60 px-2 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] duration-150 hover:bg-muted/40 hover:border-border active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
 							title="Re-run AI topic assignment on graph nodes"
 						>
 							<RefreshCwIcon className={cn("size-3 text-muted-foreground", refreshing && "animate-spin text-foreground")} />
@@ -306,7 +306,7 @@ export function TopicsControl({
 							type="button"
 							disabled={!newTopicLabel.trim()}
 							onClick={handleCreate}
-							className="flex h-7 items-center gap-1 rounded-md border border-border/70 bg-background/80 px-2.5 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,transform] hover:bg-muted/40 hover:border-border active:scale-[0.98] disabled:opacity-40 cursor-pointer"
+							className="flex h-7 items-center gap-1 rounded-md border border-border/70 bg-background/80 px-2.5 font-ui text-xs font-medium text-foreground transition-[background-color,border-color,scale] hover:bg-muted/40 hover:border-border active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40 cursor-pointer"
 						>
 							<PlusIcon className="size-3" />
 							Add

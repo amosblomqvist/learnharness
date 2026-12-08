@@ -12,6 +12,7 @@
 import type { LhMessage } from "./native-messages.ts";
 import type { PluginAgentRecord } from "./plugin-agents.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
+import type { TeachingStyleFile } from "./teaching-styles.ts";
 import type {
 	ChatRecord,
 	ImageSnapshot,
@@ -31,7 +32,6 @@ import type {
 	SideChatThread,
 	TurnUsage,
 	NotesSource,
-	VisualArtifact,
 } from "./contracts.ts";
 import type { UserSettings } from "./settings.ts";
 import type { Theme, ThemeFile } from "./themes.ts";
@@ -59,7 +59,7 @@ export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice", sourceDocuments?: import("./contracts.ts").SourceDocumentRef[]): ChatRecord;
+	createChat(title: string, kind?: "practice", sourceDocuments?: import("./contracts.ts").SourceDocumentRef[], teachingStyle?: import("./contracts.ts").TeachingStyleRef): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */
@@ -69,12 +69,14 @@ export interface ChatStore {
 	saveMessages(id: string, messages: LhMessage[]): void;
 	/** Save a processed picture once, without changing conversation activity/order. */
 	saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot): void;
+	/** One inline widget, or null when the chat or widget is unknown. */
+	getWidget(chatId: string, id: import("./contracts.ts").WidgetId): import("./contracts.ts").WidgetRecord | null;
+	/** Upsert by widget id; false when the chat is unknown. Silent, and not
+	 *  conversation activity. */
+	putWidget(chatId: string, widget: import("./contracts.ts").WidgetRecord): boolean;
+	listWidgets(chatId: string): import("./contracts.ts").WidgetRecord[];
 	/** Persist the session plan tree (plan tools call this in execute). */
 	saveTree(id: string, tree: PlanTree): void;
-	/** Persist or update a visual explanation artifact on the session. */
-	saveVisualArtifact(id: string, artifact: VisualArtifact): void;
-	/** Retrieve a visual explanation artifact by id from the session. */
-	getVisualArtifact(id: string, artifactId: string): VisualArtifact | null;
 	/** Append one usage entry to the record's turn log (the money channel,
 	 * 2026-09): idempotent per turn id — each request carries its own, so
 	 * a turn persisted twice appends once while continuation turns (which
@@ -337,5 +339,39 @@ export interface AuthStore {
 	setAuthVar(name: string, value: string): void;
 	/** Remove one VAR if present (absent = no-op, still a silent success). */
 	deleteAuthVar(name: string): void;
+}
+
+// ─── TeachingStyleStore — user-created teaching styles (<id>.md) ───────────
+
+export interface UserTeachingStyle extends TeachingStyleFile {
+	id: string;
+}
+
+export interface UserStyleListResult {
+	styles: UserTeachingStyle[];
+	invalidFiles: Array<{ file: string; error: string }>;
+}
+
+/**
+ * User-created teaching styles as `<id>.md` files under config.PATHS.styles.
+ * Unreadable or unparsable files are skipped and reported on list, never thrown.
+ */
+export interface TeachingStyleStore {
+	/** Every valid user style on disk, sorted by name, plus any invalid files skipped. */
+	listStyles(): UserStyleListResult;
+	/** One user style, or null when absent, invalid id, or unparsable. */
+	getStyle(id: string): UserTeachingStyle | null;
+	/** Create a new user style with a server-generated `user-...` id (or an explicit valid id). */
+	createStyle(file: TeachingStyleFile, id?: string): UserTeachingStyle;
+	/** Replace an existing user style; returns null when missing or invalid id. */
+	updateStyle(id: string, file: TeachingStyleFile): UserTeachingStyle | null;
+	/** Remove `<id>.md`, if present. Returns true if removed, false if absent/invalid. */
+	deleteStyle(id: string): boolean;
+	/** Read an override file for a built-in style, or null when absent/invalid. */
+	getBuiltinOverride(id: string): TeachingStyleFile | null;
+	/** Save an override file for a built-in style. */
+	saveBuiltinOverride(id: string, file: TeachingStyleFile): TeachingStyleFile;
+	/** Remove a built-in style override file if present. Returns true if removed. */
+	deleteBuiltinOverride(id: string): boolean;
 }
 

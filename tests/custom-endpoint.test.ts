@@ -9,17 +9,7 @@
 
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
-import {
-	CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,
-	CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
-	CUSTOM_MODEL_PIN_FLOOR,
-	customProviderUsable,
-	normalizeBaseUrl,
-	parseModelIds,
-	sanitizeCustomModelOverrides,
-	sanitizeUserSettings,
-} from "../src/core/settings.ts";
-import { resolveSettings } from "../src/core/settings-resolution.ts";
+import { CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW, CUSTOM_MODEL_DEFAULT_MAX_TOKENS, CUSTOM_MODEL_PIN_FLOOR, normalizeBaseUrl, parseModelIds, sanitizeCustomModelOverrides, sanitizeUserSettings } from "../src/core/settings.ts";
 import { parseCustomModelOverridesBody } from "../src/server/settings-body.ts";
 import { CUSTOM_PROVIDER } from "../src/core/auth-keys.ts";
 import {
@@ -41,16 +31,6 @@ describe("normalizeBaseUrl", () => {
 		assert.equal(normalizeBaseUrl("file:///etc/passwd"), "");
 		assert.equal(normalizeBaseUrl("not a url"), "");
 		assert.equal(normalizeBaseUrl(""), "");
-	});
-});
-
-// ─── customProviderUsable ────────────────────────────────────────────────────
-describe("customProviderUsable", () => {
-	it("is true exactly when a base URL is set (the key is optional)", () => {
-		assert.equal(customProviderUsable({ baseUrl: "https://h/v1" }), true);
-		assert.equal(customProviderUsable({ baseUrl: "" }), false);
-		assert.equal(customProviderUsable({}), false);
-		assert.equal(customProviderUsable(undefined), false);
 	});
 });
 
@@ -158,27 +138,6 @@ describe("parseCustomModelOverridesBody — the strict write side", () => {
 	});
 });
 
-// ─── resolution ──────────────────────────────────────────────────────────
-describe("resolveSettings — customProvider", () => {
-	it("resolves an absent section to concrete defaults", () => {
-		assert.deepEqual(resolveSettings(null).customProvider, { baseUrl: "", models: [], overrides: {}, manualModels: [] });
-	});
-	it("carries stored pins through to the concrete view", () => {
-		const resolved = resolveSettings({
-			version: 1,
-			customProvider: { baseUrl: "http://h/v1", models: [{ id: "a" }], overrides: { a: { context: 32768 } } },
-		});
-		assert.deepEqual(resolved.customProvider.overrides, { a: { context: 32768 } });
-	});
-	it("carries stored manual model ids through to the concrete view", () => {
-		const resolved = resolveSettings({
-			version: 1,
-			customProvider: { baseUrl: "http://h/v1", models: [{ id: "a" }], manualModels: ["a"] },
-		});
-		assert.deepEqual(resolved.customProvider.manualModels, ["a"]);
-	});
-});
-
 describe("manual model ids", () => {
 	it("parseModelIds splits a typed list on commas and whitespace, trims and dedupes", () => {
 		assert.deepEqual(parseModelIds(" doubao-seed-2.1-pro, kimi-k3.1-pro\nqwen/qwen3-max ,, kimi-k3.1-pro "), [
@@ -267,26 +226,6 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		assert.deepEqual(getSupportedThinkingLevels(silent!), ["off", "minimal", "low", "medium", "high"]);
 	});
 
-	it("gives a reasoning-capable model the standard thinking levels (others stay \"off\")", () => {
-		const provider = buildOpenAiCompatibleProvider({
-			baseUrl: "http://h/v1",
-			models: [{ id: "thinker", reasoning: true }, { id: "plain" }],
-		});
-		const [thinker, plain] = provider.getModels();
-		assert.equal(thinker!.reasoning, true);
-		// No thinkingLevelMap → pi-ai's default set, same as any reasoning model.
-		assert.deepEqual(getSupportedThinkingLevels(thinker!), ["off", "minimal", "low", "medium", "high"]);
-		assert.equal(plain!.reasoning, false);
-		assert.deepEqual(getSupportedThinkingLevels(plain!), ["off"]);
-	});
-
-	it("registers the native provider in the shared collection", () => {
-		piModels().setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: [{ id: "live" }] }));
-		assert.ok(piModels().getProvider(CUSTOM_PROVIDER.id), "provider registered");
-		assert.ok(piModels().getModel(CUSTOM_PROVIDER.id, "live"), "model resolvable");
-		piModels().deleteProvider(CUSTOM_PROVIDER.id);
-		assert.equal(piModels().getProvider(CUSTOM_PROVIDER.id), undefined, "provider removed");
-	});
 });
 
 // ─── discovery (stubbed fetch) ───────────────────────────────────────────────

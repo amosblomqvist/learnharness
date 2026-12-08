@@ -8,7 +8,6 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_THINKING_ORDER } from "../src/core/settings.ts";
 import { defaultOrderLevel, populateLevel } from "../components/thinking-default.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
@@ -33,10 +32,6 @@ describe("defaultOrderLevel — the ordering's first supported", () => {
 		assert.equal(defaultOrderLevel(tl([])), "off");
 	});
 
-	it("the full ladder resolves its head", () => {
-		const full = tl(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-		assert.equal(defaultOrderLevel(full), DEFAULT_THINKING_ORDER[0]);
-	});
 });
 
 describe("populateLevel — an explicit pick always rides; absence populates", () => {

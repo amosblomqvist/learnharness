@@ -864,7 +864,7 @@ export function ArchivePage({
 										data-testid={`kind-filter-${k}`}
 										onClick={() => setKindFilter(k)}
 										className={cn(
-											"h-full rounded-full px-2.5 text-xs font-medium transition-colors cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+											"lh-pill [--bw:0px] [--pill:1.375rem] text-xs font-medium transition-colors cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 											kindFilter === k
 												? "bg-accent text-foreground font-semibold shadow-xs"
 												: "text-muted-foreground hover:text-foreground hover:bg-muted/30",
