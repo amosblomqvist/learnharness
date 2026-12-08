@@ -339,6 +339,7 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 		return (
 			<blockquote
 				{...rest}
+				dir="auto"
 				className="my-4 border-l-4 border-muted-foreground/30 pl-4 text-muted-foreground italic"
 				data-streamdown="blockquote"
 			>
@@ -439,6 +440,91 @@ export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 	);
 }
 
+// ─── Reading direction (per-block dir="auto") ─────────────────────────────────
+
+/** Persian/Arabic/Hebrew prose rendered under the page's LTR base direction
+ *  jumbles mixed-direction runs: trailing punctuation jumps to the wrong end
+ *  and Latin chips split sentences (owner report: a Persian lesson). The fix
+ *  mirrors DeepTutor's rehype-dir-auto: every prose block takes its direction
+ *  from its own text. Overriding displaces Streamdown's styled components, so
+ *  each override below repeats its verbatim factory classes (read off the
+ *  installed streamdown bundle) plus dir — LTR text renders exactly as before.
+ *  Code and math stay LTR by construction (MarkdownCode fences, KaTeX CSS). */
+
+/** Streamdown's paragraph with direction: the lone-image / lone-fence
+ *  Fragment special-case is verbatim (a solitary image or code fence must not
+ *  gain a paragraph box); everything else is the factory's bare paragraph
+ *  plus dir="auto" (the factory sets no classes and no data hook on `p`). */
+export function MarkdownParagraph(props: ComponentProps<"p"> & ExtraProps) {
+	const { children, node, ...rest } = props;
+	const list = Array.isArray(children) ? children : [children];
+	const only = list.filter((c) => c !== null && c !== undefined && c !== "");
+	if (only.length === 1 && isValidElement(only[0])) {
+		const inner = only[0].props as { node?: { tagName?: string } } & Record<string, unknown>;
+		if (inner.node?.tagName === "img") return <>{children}</>;
+		if (inner.node?.tagName === "code" && "data-block" in inner) return <>{children}</>;
+	}
+	return (
+		<p dir="auto" {...rest}>
+			{children}
+		</p>
+	);
+}
+
+/** List items keep the factory look (verbatim classes) and read per-item. */
+export function MarkdownListItem(props: ComponentProps<"li"> & ExtraProps) {
+	const { children, className, node, ...rest } = props;
+	return (
+		<li dir="auto" className={cn("py-1 [&>p]:inline", className)} data-streamdown="list-item" {...rest}>
+			{children}
+		</li>
+	);
+}
+
+/** Table cells keep the factory look and read per-cell. Headers use
+ *  text-start: identical to the factory's text-left under LTR, correct
+ *  under RTL (a caller className still wins via tailwind-merge). */
+export function MarkdownTableCell(props: ComponentProps<"td"> & ExtraProps) {
+	const { children, className, node, ...rest } = props;
+	return (
+		<td dir="auto" className={cn("px-4 py-2 text-sm", className)} data-streamdown="table-cell" {...rest}>
+			{children}
+		</td>
+	);
+}
+
+export function MarkdownTableHeaderCell(props: ComponentProps<"th"> & ExtraProps) {
+	const { children, className, node, ...rest } = props;
+	return (
+		<th dir="auto" className={cn("whitespace-nowrap px-4 py-2 text-start font-semibold text-sm", className)} data-streamdown="table-header-cell" {...rest}>
+			{children}
+		</th>
+	);
+}
+
+/** Headings keep the factory look (verbatim per-level classes) and read
+ *  per-heading. */
+function makeMarkdownHeading(tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6", hook: string, style: string) {
+	function MarkdownHeading(props: ComponentProps<"h1"> & ExtraProps) {
+		const { children, className, node, ...rest } = props;
+		const Tag = tag as "h1";
+		return (
+			<Tag dir="auto" className={cn(style, className)} data-streamdown={hook} {...rest}>
+				{children}
+			</Tag>
+		);
+	}
+	MarkdownHeading.displayName = `Markdown${tag.toUpperCase()}`;
+	return MarkdownHeading;
+}
+
+const MarkdownH1 = makeMarkdownHeading("h1", "heading-1", "mt-6 mb-2 font-semibold text-3xl");
+const MarkdownH2 = makeMarkdownHeading("h2", "heading-2", "mt-6 mb-2 font-semibold text-2xl");
+const MarkdownH3 = makeMarkdownHeading("h3", "heading-3", "mt-6 mb-2 font-semibold text-xl");
+const MarkdownH4 = makeMarkdownHeading("h4", "heading-4", "mt-6 mb-2 font-semibold text-lg");
+const MarkdownH5 = makeMarkdownHeading("h5", "heading-5", "mt-6 mb-2 font-semibold text-base");
+const MarkdownH6 = makeMarkdownHeading("h6", "heading-6", "mt-6 mb-2 font-semibold text-sm");
+
 // ─── The stable override set (module identity: Streamdown is memoized) ────────
 
 /** Bold as the REAL element (appearance fix, 2026-09-23): streamdown's
@@ -464,4 +550,14 @@ export const mdComponents = {
 	span: MathDisplay,
 	strong: MarkdownStrong,
 	blockquote: MarkdownBlockquote,
+	p: MarkdownParagraph,
+	li: MarkdownListItem,
+	td: MarkdownTableCell,
+	th: MarkdownTableHeaderCell,
+	h1: MarkdownH1,
+	h2: MarkdownH2,
+	h3: MarkdownH3,
+	h4: MarkdownH4,
+	h5: MarkdownH5,
+	h6: MarkdownH6,
 };
