@@ -134,8 +134,10 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 }
 
 function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onUninstall, onOpenSettings }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onUninstall: (plugin: FrontendPlugin) => void; onOpenSettings: (id: string) => void }) {
-	const { listing, release, action, uninstallable } = offer;
+	const { listing, release, action, uninstallable, turnsOff } = offer;
 	const { snapshot } = usePlugins();
+	// Updating an enabled plugin turns it off, so it is confirmed inline first.
+	const [confirming, setConfirming] = useState<string | null>(null);
 	const source = communitySource(listing.repository);
 	const busy = operation?.phase === "pending";
 	return <>
@@ -147,7 +149,15 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onU
 			</div>
 			<p className="break-words font-prose text-base text-muted-foreground">{listing.description}</p>
 			<div className="flex flex-wrap items-center gap-3">
-				{action && actionCurrent && <Button type="button" aria-label={`${action} ${listing.name}`} disabled={busy || plugin?.busy} onClick={() => onInstall(offer)}>{busy && operation.id === listing.id ? `${action === "Update" ? "Updating" : "Installing"}…` : action}</Button>}
+				{action && actionCurrent && (confirming === listing.id && release && !busy
+					? <div data-testid={`confirm-update-${listing.id}`} className="space-y-2">
+						<p className="font-prose text-sm">This turns off {listing.name}, installs v{release.version}, then needs a restart and Enable.</p>
+						<div className="flex gap-2">
+							<Button type="button" disabled={plugin?.busy} onClick={() => { setConfirming(null); onInstall(offer); }}>Turn off and update</Button>
+							<Button type="button" variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
+						</div>
+					</div>
+					: <Button type="button" aria-label={`${action} ${listing.name}`} disabled={busy || plugin?.busy} onClick={() => turnsOff ? setConfirming(listing.id) : onInstall(offer)}>{busy && operation.id === listing.id ? `${action === "Update" ? "Updating" : "Installing"}…` : action}</Button>)}
 				{plugin?.info.repository === listing.repository && <Button type="button" variant="outline" aria-label={`Uninstall ${listing.name}`}
 					title={plugin.info.enabled ? "Disable the plugin before uninstalling" : !uninstallable ? "This build cannot be uninstalled from the catalog" : "Uninstall the build and keep its saved data"}
 					disabled={!actionCurrent || !uninstallable || !snapshot.catalogUninstallableIds?.includes(listing.id) || busy || plugin.busy || plugin.info.enabled || plugin.info.status !== "disabled"}

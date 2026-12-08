@@ -25,7 +25,8 @@ export interface CommunityListing {
 	releases: CommunityRelease[];
 }
 export interface CommunityFeed { schemaVersion: 1; plugins: CommunityListing[] }
-export type CommunityOffer = { listing: CommunityListing; release: CommunityRelease | null; action: "Install" | "Update" | null; uninstallable: boolean };
+/** turnsOff: the installed copy is enabled, so Update turns it off first. */
+export type CommunityOffer = { listing: CommunityListing; release: CommunityRelease | null; action: "Install" | "Update" | null; uninstallable: boolean; turnsOff?: boolean };
 export type CommunityReadme = { repository: string; commit: string; path: string; markdown: string } | { repository: string; commit: string; path: null; markdown: null };
 
 const versionPattern = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;

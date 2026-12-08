@@ -585,10 +585,15 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		const pkg = packages.get(listing.id), state = readState(stateFile), previous = state.catalog[listing.id];
 		const retained = retainedCatalogRoot(listing.id, state);
 		if (!exists(root) || (retained && previous?.repository === listing.repository)) return pkg && (!pkg.blocked || pkg.info.manifest) ? null : "Install";
-		if (!pkg?.info.manifest || pkg.info.enabled || pkg.activation || pkg.restart || pkg.blocked) return null;
-		if (previous?.repository !== listing.repository || previous.revision !== pkg.info.revision || state.enabled[listing.id] === true || compareCommunityVersions(release.version, pkg.info.manifest.version) <= 0 || pkg.retiring) return null;
+		// An enabled install is eligible too: installFromCatalog turns it off first.
+		if (!pkg?.info.manifest || pkg.restart || pkg.blocked || pkg.retiring) return null;
+		if (previous?.repository !== listing.repository || previous.revision !== pkg.info.revision || compareCommunityVersions(release.version, pkg.info.manifest.version) <= 0) return null;
 		try { pluginRoot(root); } catch { return null; }
 		return catalogTreeDigest(path.join(root, "dist")) === previous.tree ? "Update" : null;
+	}
+	function catalogUpdateTurnsOff(id: string): boolean {
+		const pkg = packages.get(id);
+		return !!pkg && (pkg.info.enabled || !!pkg.activation || readState(stateFile).enabled[id] === true);
 	}
 	function catalogUninstallable(id: string, repository: string, state = readState(stateFile)): boolean {
 		if (!communityEnabled || !state.communityEnabled || coreIds.has(id) || !PLUGIN_ID_PATTERN.test(id) || Object.hasOwn(deps.installationErrors ?? {}, id)) return false;
@@ -750,6 +755,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		communityEnabled: () => communityEnabled,
 		communityModeError: () => communityModeError,
 		catalogAction,
+		catalogUpdateTurnsOff,
 		catalogUninstallable,
 		catalogUninstallableIds(): string[] {
 			try {
@@ -757,13 +763,22 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				return [...packages.values()].filter(pkg => pkg.info.repository && canUninstall(pkg, state) && catalogUninstallable(pkg.info.id, pkg.info.repository, state)).map(pkg => pkg.info.id);
 			} catch { return []; } // State failure must never hide the live Off fence.
 		},
-		installFromCatalog(listing: CommunityListing, release: CommunityRelease, action: "Install" | "Update", files: ReadonlyMap<string, Buffer>, signal: AbortSignal): Promise<boolean> {
+		/** turnOff confirms that an Update may first turn off an enabled copy.
+		 * It is turned off through setEnabled, so its cleanup runs outside the
+		 * management queue and finishes before the new build is published. */
+		async installFromCatalog(listing: CommunityListing, release: CommunityRelease, action: "Install" | "Update", files: ReadonlyMap<string, Buffer>, signal: AbortSignal, turnOff = false): Promise<boolean> {
+			const turnedOff = action === "Update" && turnOff && catalogUpdateTurnsOff(listing.id);
+			if (turnedOff) await this.setEnabled(listing.id, false);
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal();
 				if (signal.aborted || catalogAction(listing, release) !== action) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
 				const state = readState(stateFile), root = path.join(directory, listing.id), update = action === "Update";
 				const mode = update ? "update" : exists(root) ? "reinstall" : "new";
 				if (!state.communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
+				// Turned back on since the confirmed turn-off: confirm again.
+				if (update && catalogUpdateTurnsOff(listing.id)) throw new PluginHostError(409, "This plugin is on. Refresh Browse and confirm turning it off to update.");
+				const stopped = turnedOff ? packages.get(listing.id) : undefined;
+				const stopError = stopped?.info.status === "error" ? stopped.info.error : undefined;
 				// catalogAction above rechecks the on-disk build under the host queue.
 				// Clear any orphaned prior enable bit BEFORE the new code can appear on disk.
 				if (state.enabled[listing.id] !== false) { state.enabled[listing.id] = false; writeState(stateFile, state); }
@@ -774,9 +789,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 						state.catalog[listing.id] = { repository: listing.repository, revision: candidate.info.revision, tree };
 						writeState(stateFile, state);
 					});
-				} catch (error) { throw new PluginHostError(500, `Could not publish the plugin build: ${errorText(error)}`); }
+				} catch (error) {
+					throw new PluginHostError(500, `Could not publish the plugin build${turnedOff ? " (the plugin was turned off)" : ""}: ${errorText(error)}`);
+				}
 				candidate!.info.repository = listing.repository;
 				if (update || retiredCatalogIds.has(listing.id)) requireCatalogRestart(candidate!, `Restart required before enabling this ${update ? "updated" : "reinstalled"} version`);
+				// Keep the turned-off build's cleanup failures visible on the new one.
+				if (stopError) candidate!.info.error = [candidate!.info.error, stopError].filter(Boolean).join("; ");
 				packages.set(listing.id, candidate!);
 				change(); // Deliberately no discovery or activation here.
 				return candidate!.info.restartRequired === true;
