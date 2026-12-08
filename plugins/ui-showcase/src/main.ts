@@ -6,7 +6,7 @@ import { openSurfaceDemo } from "./surfaces.ts";
 export const REQUIRED_UI_METHODS = [
   "mountModelPicker", "mountThinkingPicker", "mountKnowledgePicker", "mountComposer",
   "mountDictation", "mountStandardComposer", "mountButton", "mountBadge", "mountSettingsRows",
-  "mountMarkdown", "mountTree", "mountWorkerResult", "openMenu", "openDialog", "openSurface",
+  "mountMarkdown", "mountTree", "mountWorkerResult", "openMenu", "openDialog", "openSurface", "openSidePanel", "insertCitation", "openSideQuestion",
 ] as const satisfies readonly (keyof PluginUi)[];
 
 export function activate(ctx: PluginFrontendContext): () => void {

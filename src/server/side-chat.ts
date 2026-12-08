@@ -10,7 +10,7 @@ import {
 	newSideQuestion, newSideThread, sideSegmentId, sideChatLessonDocument,
 	sideChatModelTurns, sideThreadAwaitsAnswer, type SideAskInput,
 } from "../core/side-chat.ts";
-import { collectCitations } from "../core/citations.ts";
+import { collectCitations, isSourceCitation } from "../core/citations.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { resolveSideQuestionSpec } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../core/settings.ts";
@@ -22,6 +22,7 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
+import { getPluginAgentContributions } from "./plugins.ts";
 
 export type SideStreamEvent =
 	| { type: "thread"; thread: SideChatThread }
@@ -32,7 +33,7 @@ type SideEngine = PiEngine & { sideUsageAdmitted?: () => boolean };
 export interface SideChatDeps {
 	chatStore: ChatStore;
 	engineFor: (record: ChatRecord) => Promise<SideEngine | Response>;
-	instructions: () => string;
+	instructions: (chatId?: string) => string | Promise<string>;
 	beforeAsk?: (chatId: string) => Promise<void>;
 }
 interface SideRun {
@@ -144,8 +145,12 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			for (const [index, link] of input.quoteCitations.entries()) {
 				const citations = collectCitations(link);
 				const citation = citations[0]?.citation;
-				const source = citation && record.messages.find((message) => message.id === citation.messageId && message.role === "assistant");
-				if (citations.length !== 1 || citations[0]!.source !== link || !citation || citation.chatId !== chatId || citation.text.trim() !== input.quotes[index] || !source || sideSegmentId(record.messages, source.id) !== target.anchor.messageId) {
+				if (citations.length !== 1 || citations[0]!.source !== link || !citation || citation.chatId !== chatId || citation.text.trim() !== input.quotes[index]) {
+					return Response.json({ error: "The quoted source is not in this teaching segment" }, { status: 400 });
+				}
+				if (isSourceCitation(citation)) continue;
+				const source = record.messages.find((message) => message.id === citation.messageId && message.role === "assistant");
+				if (!source || sideSegmentId(record.messages, source.id) !== target.anchor.messageId) {
 					return Response.json({ error: "The quoted source is not in this teaching segment" }, { status: 400 });
 				}
 			}
@@ -175,7 +180,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const lesson = sideChatLessonDocument(record.messages);
 		const turns = sideChatModelTurns(modelThread, lesson);
 		if (input.working?.trim()) turns[turns.length - 1]!.text += `\n\nLearner's current working (not submitted):\n${input.working.trim()}`;
-		const instructions = deps.instructions();
+		const instructions = await deps.instructions(chatId);
 		const estimatedTokens = Math.ceil((instructions.length + turns.reduce((sum, turn) => sum + turn.text.length, 0)) / 4);
 		if (engine.model.contextWindow > 0 && estimatedTokens > Math.max(1, engine.model.contextWindow - Math.min(COMPACTION_RESERVE_TOKENS, engine.model.maxTokens))) {
 			return Response.json({ error: "This side conversation and lesson exceed the selected model's context window. Select a model with a larger context window." }, { status: 400 });
@@ -279,5 +284,10 @@ async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Res
 interface SideChatGlobal { __lhSideChatService?: SideChatService }
 export const sideChats: SideChatService = ((globalThis as typeof globalThis & SideChatGlobal).__lhSideChatService ??= createSideChatService({
 	chatStore: stores.chatStore, engineFor: productionEngineFor, beforeAsk: awaitCompaction,
-	instructions: () => composeSideChatInstructions(effectiveSettings().agent.prompts),
+	instructions: async (chatId) => {
+		const base = composeSideChatInstructions(effectiveSettings().agent.prompts);
+		if (!chatId) return base;
+		const contributions = (await getPluginAgentContributions())({ chatId, agent: "side" }, []);
+		return contributions.instructions.length ? `${base}\n\n${contributions.instructions.join("\n\n")}` : base;
+	},
 }));

@@ -1,6 +1,6 @@
 import type {
-	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
-	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
+	PluginAction, PluginCleanup, PluginComposerCompleter, PluginFileOpener, PluginFrontendContext, PluginFrontendModule, PluginInfo,
+	PluginMarkdownLinkRenderer, PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
 	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
 } from "@/src/core";
 
@@ -14,6 +14,16 @@ export interface PluginRendererRegistration<T> {
 }
 export type CodeBlockRegistration = PluginRendererRegistration<PluginCodeBlockRenderer>;
 export type ToolRendererRegistration = PluginRendererRegistration<PluginToolRenderer>;
+export type MarkdownLinkRegistration = PluginRendererRegistration<PluginMarkdownLinkRenderer>;
+export interface FileOpenerRegistration {
+	readonly pluginId: string;
+	readonly extension: string;
+	readonly opener: PluginFileOpener;
+}
+export interface ComposerCompleterRegistration {
+	readonly pluginId: string;
+	readonly completer: PluginComposerCompleter;
+}
 export type QuestionRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginQuestionRenderer>;
 export type ProblemRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginProblemRenderer>;
 export interface FrontendPlugin {
@@ -33,6 +43,9 @@ export interface PluginSnapshot {
 	plugins: FrontendPlugin[];
 	readonly codeBlocks: readonly CodeBlockRegistration[];
 	readonly toolRenderers: readonly ToolRendererRegistration[];
+	readonly markdownLinks?: readonly MarkdownLinkRegistration[];
+	readonly fileOpeners?: readonly FileOpenerRegistration[];
+	readonly composerCompleters?: readonly ComposerCompleterRegistration[];
 	readonly questionRenderers?: readonly QuestionRendererRegistration[];
 	readonly problemRenderers?: readonly ProblemRendererRegistration[];
 	directory: string;
@@ -62,6 +75,9 @@ interface Lifecycle {
 	actionBusy: Set<string>;
 	codeBlocks: Map<string, CodeBlockRegistration>;
 	toolRenderers: Map<string, ToolRendererRegistration>;
+	markdownLinks: Map<string, MarkdownLinkRegistration>;
+	fileOpeners: Map<string, FileOpenerRegistration>;
+	composerCompleters: Map<string, ComposerCompleterRegistration>;
 	questionRenderers: Map<string, QuestionRendererRegistration>;
 	problemRenderers: Map<string, ProblemRendererRegistration>;
 	submissionInterceptors: Map<string, SubmissionInterceptorRegistration>;
@@ -138,7 +154,7 @@ export class PluginFrontendManager {
 	private disposed = false;
 	private started = false;
 	private shortcutPages = new Map<string, { read: () => PluginPageActionContext | undefined }>();
-	private snapshot: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: true, refreshing: false };
+	private snapshot: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], markdownLinks: [], fileOpeners: [], composerCompleters: [], directory: "", conflicts: [], loading: true, refreshing: false };
 	constructor(private host: PluginHost) {}
 	getSnapshot = () => this.snapshot;
 	subscribe = (listener: () => void) => {
@@ -150,6 +166,9 @@ export class PluginFrontendManager {
 		this.snapshot = { ...this.snapshot, ...patch,
 			codeBlocks: Object.freeze([...this.lives.values()].flatMap(life => [...life.codeBlocks.values()])),
 			toolRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.toolRenderers.values()])),
+			markdownLinks: Object.freeze([...this.lives.values()].flatMap(life => [...life.markdownLinks.values()])),
+			fileOpeners: Object.freeze([...this.lives.values()].flatMap(life => [...life.fileOpeners.values()])),
+			composerCompleters: Object.freeze([...this.lives.values()].flatMap(life => [...life.composerCompleters.values()])),
 			questionRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.questionRenderers.values()])),
 			problemRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.problemRenderers.values()])),
 			plugins: this.infos.map(info => {
@@ -209,7 +228,7 @@ export class PluginFrontendManager {
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
 		life.views.clear(); life.actions.clear(); life.placements.clear(); life.actionBusy.clear(); life.settings = undefined;
-		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
+		life.codeBlocks.clear(); life.toolRenderers.clear(); life.markdownLinks.clear(); life.fileOpeners.clear(); life.composerCompleters.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
 		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
 		const cleanups = [...life.cleanups].reverse();
 		life.cleanups.clear();
@@ -272,7 +291,7 @@ export class PluginFrontendManager {
 			const life: Lifecycle = {
 				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 				activation: Promise.resolve(), tasks: new Set(),
-				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
+				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), markdownLinks: new Map(), fileOpeners: new Map(), composerCompleters: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
 				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 			};
 			this.cleanupErrors.delete(info.id);
@@ -428,6 +447,99 @@ export class PluginFrontendManager {
 			},
 			registerCodeBlock: renderer => registerRenderer(life.codeBlocks, renderer, "language"),
 			registerToolRenderer: renderer => registerRenderer(life.toolRenderers, renderer, "toolName"),
+			registerMarkdownLink: renderer => {
+				if (!this.current(life)) return () => {};
+				const prefix = renderer?.hrefPrefix;
+				if (typeof prefix !== "string" || !prefix.trim()) rejectRenderer("Plugin markdown link hrefPrefix must be a nonempty string");
+				if (typeof renderer.mount !== "function") rejectRenderer("Plugin markdown link mount must be a function");
+				if (renderer.preprocess !== undefined && typeof renderer.preprocess !== "function") rejectRenderer("Plugin markdown link preprocess must be a function");
+				if (this.getMarkdownLink(prefix)) rejectRenderer(`Duplicate plugin markdown link hrefPrefix: ${prefix}`);
+				const ownedRenderer: PluginMarkdownLinkRenderer = Object.freeze({
+					hrefPrefix: prefix,
+					mount: renderer.mount.bind(renderer),
+					...(renderer.preprocess ? { preprocess: renderer.preprocess.bind(renderer) } : {}),
+				});
+				const registration: MarkdownLinkRegistration = Object.freeze({ pluginId: life.id, renderer: ownedRenderer });
+				const mounts = new Set<() => void>();
+				this.rendererMounts.set(registration, mounts);
+				life.markdownLinks.set(prefix, registration); this.publish();
+				let registered = true;
+				return () => {
+					if (!registered) return;
+					registered = false;
+					if (life.markdownLinks.get(prefix) === registration) life.markdownLinks.delete(prefix);
+					for (const off of [...mounts]) off();
+					this.publish();
+				};
+			},
+			registerFileOpener: opener => {
+				if (!this.current(life)) return () => {};
+				if (!opener || !Array.isArray(opener.extensions) || !opener.extensions.length) rejectRenderer("Plugin file opener requires at least one extension");
+				if (typeof opener.label !== "string" || !opener.label.trim()) rejectRenderer("Plugin file opener requires a nonempty label");
+				if (typeof opener.open !== "function") rejectRenderer("Plugin file opener open must be a function");
+				const normalized = opener.extensions.map(ext => typeof ext === "string" ? ext.trim().toLowerCase() : "");
+				if (normalized.some(ext => !/^\.[a-z0-9][a-z0-9._-]{0,15}$/.test(ext)) || new Set(normalized).size !== normalized.length) {
+					rejectRenderer("Plugin file opener extensions must be unique dot-prefixed tokens (e.g. .pdf)");
+				}
+				for (const ext of normalized) {
+					if (this.getFileOpener(ext)) rejectRenderer(`Duplicate plugin file opener extension: ${ext}`);
+				}
+				const ownedOpener: PluginFileOpener = Object.freeze({
+					extensions: Object.freeze([...normalized]),
+					label: opener.label.trim(),
+					open: opener.open.bind(opener),
+				});
+				const added: FileOpenerRegistration[] = [];
+				for (const ext of normalized) {
+					const reg: FileOpenerRegistration = Object.freeze({ pluginId: life.id, extension: ext, opener: ownedOpener });
+					life.fileOpeners.set(ext, reg);
+					added.push(reg);
+				}
+				this.publish();
+				let registered = true;
+				return () => {
+					if (!registered) return;
+					registered = false;
+					for (const reg of added) {
+						if (life.fileOpeners.get(reg.extension) === reg) life.fileOpeners.delete(reg.extension);
+					}
+					this.publish();
+				};
+			},
+			registerComposerCompleter: completer => {
+				if (!this.current(life)) return () => {};
+				if (!completer || typeof completer.id !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(completer.id)) {
+					rejectRenderer("Invalid composer completer id");
+				}
+				if (typeof completer.trigger !== "string" || completer.trigger.length !== 1 || /\s/.test(completer.trigger)) {
+					rejectRenderer("Composer completer trigger must be a single non-whitespace character");
+				}
+				if (typeof completer.label !== "string" || !completer.label.trim()) {
+					rejectRenderer("Composer completer requires a non-empty label");
+				}
+				if (typeof completer.items !== "function") {
+					rejectRenderer("Composer completer requires an items function");
+				}
+				if (life.composerCompleters.has(completer.id)) {
+					rejectRenderer(`Duplicate composer completer: ${completer.id}`);
+				}
+				const owned: PluginComposerCompleter = Object.freeze({
+					id: completer.id,
+					trigger: completer.trigger,
+					label: completer.label.trim(),
+					items: completer.items.bind(completer),
+				});
+				const reg: ComposerCompleterRegistration = Object.freeze({ pluginId: life.id, completer: owned });
+				life.composerCompleters.set(owned.id, reg);
+				this.publish();
+				let registered = true;
+				return () => {
+					if (!registered) return;
+					registered = false;
+					if (life.composerCompleters.get(owned.id) === reg) life.composerCompleters.delete(owned.id);
+					this.publish();
+				};
+			},
 			registerQuestionRenderer: renderer => {
 				if (!this.current(life)) return () => {};
 				if (!renderer || typeof renderer.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(renderer.id)) rejectRenderer("Invalid question renderer id");
@@ -686,31 +798,46 @@ export class PluginFrontendManager {
 			if (this.current(life) && registration) return registration;
 		}
 	}
+	getMarkdownLink(hrefPrefix: string): MarkdownLinkRegistration | undefined {
+		for (const life of this.lives.values()) {
+			const registration = life.markdownLinks.get(hrefPrefix);
+			if (this.current(life) && registration) return registration;
+		}
+	}
+	getFileOpener(extension: string): FileOpenerRegistration | undefined {
+		const ext = extension.toLowerCase();
+		for (const life of this.lives.values()) {
+			const registration = life.fileOpeners.get(ext);
+			if (this.current(life) && registration) return registration;
+		}
+	}
 	/** Bind a renderer mount to the registration as well as its activation.
 	 * Unregistering aborts these mounts immediately, not just after React renders. */
-	mountRenderer(registration: CodeBlockRegistration | ToolRendererRegistration, mount: PluginMount, container: HTMLElement, onError: (error: string) => void): () => void {
+	mountRenderer(registration: CodeBlockRegistration | ToolRendererRegistration | MarkdownLinkRegistration, mount: PluginMount, container: HTMLElement, onError: (error: string) => void, inline = false): () => void {
 		const isRegistered = () => "language" in registration.renderer
 			? this.getCodeBlock(registration.renderer.language) === registration
-			: this.getToolRenderer(registration.renderer.toolName) === registration;
+			: "toolName" in registration.renderer
+				? this.getToolRenderer(registration.renderer.toolName) === registration
+				: this.getMarkdownLink(registration.renderer.hrefPrefix) === registration;
 		if (!isRegistered()) return () => {};
 		const mounts = this.rendererMounts.get(registration)!;
 		const off = this.mount(registration.pluginId, (child, signal) => {
 			if (isRegistered()) return mount(child, signal);
-		}, container, onError);
+		}, container, onError, inline);
 		const release = () => { mounts.delete(release); off(); };
 		mounts.add(release);
 		return release;
 	}
 	/** Each mount gets a private child. A late cleanup can never erase a new
 	 * view's DOM, including when navigating away and immediately back. */
-	mount(id: string, mount: PluginMount, container: HTMLElement, onError: (error: string) => void): () => void {
+	mount(id: string, mount: PluginMount, container: HTMLElement, onError: (error: string) => void, inline = false): () => void {
 		const life = this.lives.get(id);
 		if (!life || !this.current(life)) return () => {};
 		let alive = true;
 		const controller = new AbortController();
 		let returned: PluginCleanup | undefined;
-		const child = container.ownerDocument.createElement("div");
-		child.className = "min-h-0 min-w-0 flex-1";
+		const child = container.ownerDocument.createElement(inline ? "span" : "div");
+		child.className = inline ? "inline-flex align-baseline" : "min-h-0 min-w-0 flex-1";
 		container.appendChild(child);
 		const off = this.addCleanup(life, () => {
 			alive = false; controller.abort(); child.remove();

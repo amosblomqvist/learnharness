@@ -13,6 +13,11 @@
 - [PluginCleanup](#plugincleanup)
 - [PluginCodeBlockProps](#plugincodeblockprops)
 - [PluginCodeBlockRenderer](#plugincodeblockrenderer)
+- [PluginComposerCompleter](#plugincomposercompleter)
+- [PluginComposerCompletionItem](#plugincomposercompletionitem)
+- [PluginComposerCompletionQuery](#plugincomposercompletionquery)
+- [PluginFileOpenContext](#pluginfileopencontext)
+- [PluginFileOpener](#pluginfileopener)
 - [PluginFrontendContext](#pluginfrontendcontext)
 - [PluginFrontendModule](#pluginfrontendmodule)
 - [PluginGraphFileData](#plugingraphfiledata)
@@ -23,6 +28,9 @@
 - [PluginInstructions](#plugininstructions)
 - [PluginLearningData](#pluginlearningdata)
 - [PluginManifest](#pluginmanifest)
+- [PluginMarkdownLinkPreprocessContext](#pluginmarkdownlinkpreprocesscontext)
+- [PluginMarkdownLinkProps](#pluginmarkdownlinkprops)
+- [PluginMarkdownLinkRenderer](#pluginmarkdownlinkrenderer)
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
 - [PluginSettingsRegistration](#pluginsettingsregistration)
@@ -238,7 +246,7 @@ views?: string[];
 Public SDK type, exported as `PluginAgentKind`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export type PluginAgentKind = "prober" | "teacher" | "practice";
+export type PluginAgentKind = "prober" | "teacher" | "practice" | "side";
 ```
 
 ## PluginBackendContext
@@ -652,6 +660,337 @@ mount(container: HTMLElement, block: PluginCodeBlockProps): void | PluginCleanup
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 
+## PluginComposerCompleter
+
+Public SDK type, exported as `PluginComposerCompleter`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginComposerCompleter {
+    id: string;
+    trigger: string;
+    label: string;
+    items(query: PluginComposerCompletionQuery): readonly PluginComposerCompletionItem[] | Promise<readonly PluginComposerCompletionItem[]>;
+}
+```
+
+**Related types:** [PluginComposerCompletionItem](plugins.md#plugincomposercompletionitem), [PluginComposerCompletionQuery](plugins.md#plugincomposercompletionquery).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugincomposercompleter-id)
+- [trigger](#plugincomposercompleter-trigger)
+- [label](#plugincomposercompleter-label)
+- [items](#plugincomposercompleter-items)
+
+### PluginComposerCompleter id
+
+Stable plugin-local identifier for this completer.
+
+```ts
+id: string;
+```
+
+### PluginComposerCompleter trigger
+
+Single non-whitespace character that opens the menu (e.g. "@").
+
+```ts
+trigger: string;
+```
+
+### PluginComposerCompleter label
+
+Accessible label for the completion listbox (e.g. "PDF mentions").
+
+```ts
+label: string;
+```
+
+### PluginComposerCompleter items
+
+Return matching items for the active query, or an empty array to hide.
+
+```ts
+items(query: PluginComposerCompletionQuery): readonly PluginComposerCompletionItem[] | Promise<readonly PluginComposerCompletionItem[]>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `query` | `PluginComposerCompletionQuery` |
+
+**Returns:** `readonly PluginComposerCompletionItem[] \| Promise<readonly PluginComposerCompletionItem[]>`.
+
+## PluginComposerCompletionItem
+
+Public SDK type, exported as `PluginComposerCompletionItem`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginComposerCompletionItem {
+    id: string;
+    label: string;
+    detail?: string;
+    title?: string;
+    icon?: string;
+    insert: {
+        kind: "filePath";
+        path: string;
+    } | {
+        kind: "text";
+        text: string;
+    };
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugincomposercompletionitem-id)
+- [label](#plugincomposercompletionitem-label)
+- [detail](#plugincomposercompletionitem-detail)
+- [title](#plugincomposercompletionitem-title)
+- [icon](#plugincomposercompletionitem-icon)
+- [insert](#plugincomposercompletionitem-insert)
+- [insert.kind](#plugincomposercompletionitem-insertkind) — 2 signatures/variants
+- [insert.path](#plugincomposercompletionitem-insertpath)
+- [insert.text](#plugincomposercompletionitem-inserttext)
+
+### PluginComposerCompletionItem id
+
+Stable unique identifier within the returned list.
+
+```ts
+id: string;
+```
+
+### PluginComposerCompletionItem label
+
+Primary display label shown on the left (e.g., document title or filename).
+
+```ts
+label: string;
+```
+
+### PluginComposerCompletionItem detail
+
+Optional secondary metadata shown on the right (e.g., author/year or filename).
+
+```ts
+detail?: string;
+```
+
+### PluginComposerCompletionItem title
+
+Optional tooltip describing the full target (e.g., local path).
+
+```ts
+title?: string;
+```
+
+### PluginComposerCompletionItem icon
+
+Optional trusted decorative SVG markup rendered before the label.
+
+```ts
+icon?: string;
+```
+
+### PluginComposerCompletionItem insert
+
+Replacement payload inserted in place of `<trigger><query>`:
+- `filePath`: inserts a native file-path token/chip in composers supporting file paths.
+- `text`: inserts literal text at the trigger range.
+
+```ts
+insert: {
+    kind: "filePath";
+    path: string;
+} | {
+    kind: "text";
+    text: string;
+};
+```
+
+### PluginComposerCompletionItem insert.kind
+
+```ts
+kind: "filePath";
+```
+
+```ts
+kind: "text";
+```
+
+### PluginComposerCompletionItem insert.path
+
+```ts
+path: string;
+```
+
+### PluginComposerCompletionItem insert.text
+
+```ts
+text: string;
+```
+
+## PluginComposerCompletionQuery
+
+Public SDK type, exported as `PluginComposerCompletionQuery`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginComposerCompletionQuery {
+    trigger: string;
+    query: string;
+    sessionId?: string;
+    signal: AbortSignal;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [trigger](#plugincomposercompletionquery-trigger)
+- [query](#plugincomposercompletionquery-query)
+- [sessionId](#plugincomposercompletionquery-sessionid)
+- [signal](#plugincomposercompletionquery-signal)
+
+### PluginComposerCompletionQuery trigger
+
+Single-character trigger that opened the completion menu (e.g. "@").
+
+```ts
+trigger: string;
+```
+
+### PluginComposerCompletionQuery query
+
+Substring typed after the trigger up to the caret.
+
+```ts
+query: string;
+```
+
+### PluginComposerCompletionQuery sessionId
+
+Active session ID when typing inside a chat or side-question composer.
+
+```ts
+sessionId?: string;
+```
+
+### PluginComposerCompletionQuery signal
+
+Aborted when the query changes, the menu closes, or the plugin disables.
+
+```ts
+signal: AbortSignal;
+```
+
+## PluginFileOpenContext
+
+Public SDK type, exported as `PluginFileOpenContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginFileOpenContext {
+    path: string;
+    sessionId?: string;
+    surfaceTarget?: import("./plugin-ui.ts").PluginSurfaceTarget;
+    sourceRef?: string;
+    quote?: string;
+}
+```
+
+**Related types:** [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [path](#pluginfileopencontext-path)
+- [sessionId](#pluginfileopencontext-sessionid)
+- [surfaceTarget](#pluginfileopencontext-surfacetarget)
+- [sourceRef](#pluginfileopencontext-sourceref)
+- [quote](#pluginfileopencontext-quote)
+
+### PluginFileOpenContext path
+
+```ts
+path: string;
+```
+
+### PluginFileOpenContext sessionId
+
+```ts
+sessionId?: string;
+```
+
+### PluginFileOpenContext surfaceTarget
+
+```ts
+surfaceTarget?: import("./plugin-ui.ts").PluginSurfaceTarget;
+```
+
+### PluginFileOpenContext sourceRef
+
+Optional opaque source locator (e.g., page or section token from a citation).
+
+```ts
+sourceRef?: string;
+```
+
+### PluginFileOpenContext quote
+
+Optional quoted excerpt to highlight/locate after opening.
+
+```ts
+quote?: string;
+```
+
+## PluginFileOpener
+
+Public SDK type, exported as `PluginFileOpener`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginFileOpener {
+    extensions: readonly string[];
+    label: string;
+    open(context: PluginFileOpenContext): void | Promise<void>;
+}
+```
+
+**Related types:** [PluginFileOpenContext](plugins.md#pluginfileopencontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [extensions](#pluginfileopener-extensions)
+- [label](#pluginfileopener-label)
+- [open](#pluginfileopener-open)
+
+### PluginFileOpener extensions
+
+Lowercase dot-prefixed extensions claimed exclusively (e.g. [".pdf"]).
+
+```ts
+extensions: readonly string[];
+```
+
+### PluginFileOpener label
+
+Accessible label/tooltip describing the open action (e.g. "Open in PDF viewer").
+
+```ts
+label: string;
+```
+
+### PluginFileOpener open
+
+Invoked when the learner clicks a matching file-path chip in a session.
+
+```ts
+open(context: PluginFileOpenContext): void | Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginFileOpenContext` |
+
+**Returns:** `void \| Promise<void>`.
+
 ## PluginFrontendContext
 
 Public SDK type, exported as `PluginFrontendContext`. Import with `import type`; the SDK has no runtime exports.
@@ -676,6 +1015,9 @@ export interface PluginFrontendContext {
     readonly ui: import("./plugin-ui.ts").PluginUi;
     registerCodeBlock(renderer: PluginCodeBlockRenderer): () => void;
     registerToolRenderer(renderer: PluginToolRenderer): () => void;
+    registerMarkdownLink(renderer: PluginMarkdownLinkRenderer): () => void;
+    registerFileOpener(opener: PluginFileOpener): () => void;
+    registerComposerCompleter(completer: PluginComposerCompleter): () => void;
     registerQuestionRenderer(renderer: PluginQuestionRenderer): () => void;
     registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
     call<T = unknown>(operation: string, input?: unknown): Promise<T>;
@@ -701,7 +1043,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginComposerCompleter](plugins.md#plugincomposercompleter), [PluginFileOpener](plugins.md#pluginfileopener), [PluginManifest](plugins.md#pluginmanifest), [PluginMarkdownLinkRenderer](plugins.md#pluginmarkdownlinkrenderer), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -718,6 +1060,9 @@ export interface PluginFrontendContext {
 - [ui](#pluginfrontendcontext-ui)
 - [registerCodeBlock](#pluginfrontendcontext-registercodeblock)
 - [registerToolRenderer](#pluginfrontendcontext-registertoolrenderer)
+- [registerMarkdownLink](#pluginfrontendcontext-registermarkdownlink)
+- [registerFileOpener](#pluginfrontendcontext-registerfileopener)
+- [registerComposerCompleter](#pluginfrontendcontext-registercomposercompleter)
 - [registerQuestionRenderer](#pluginfrontendcontext-registerquestionrenderer)
 - [registerProblemRenderer](#pluginfrontendcontext-registerproblemrenderer)
 - [call](#pluginfrontendcontext-call)
@@ -922,6 +1267,51 @@ registerToolRenderer(renderer: PluginToolRenderer): () => void;
 | Parameter | Type |
 | --- | --- |
 | `renderer` | `PluginToolRenderer` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext registerMarkdownLink
+
+Register an inline Markdown link renderer (and optional preprocessor) for an
+exclusive href prefix (e.g. "#pdf-cite?"). Returns unregister, aborting active mounts.
+
+```ts
+registerMarkdownLink(renderer: PluginMarkdownLinkRenderer): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `renderer` | `PluginMarkdownLinkRenderer` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext registerFileOpener
+
+Register a click handler for session file-path chips matching the given extensions
+(e.g. [".pdf"]). Duplicate extensions throw; returns unregister.
+
+```ts
+registerFileOpener(opener: PluginFileOpener): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `opener` | `PluginFileOpener` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext registerComposerCompleter
+
+Register an inline trigger-based completion provider (e.g. "@" mentions) for
+native session composers and side-question inputs. Returns unregister.
+
+```ts
+registerComposerCompleter(completer: PluginComposerCompleter): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `completer` | `PluginComposerCompleter` |
 
 **Returns:** `() => void`.
 
@@ -1687,6 +2077,141 @@ backend?: string;
 ```ts
 styles?: string;
 ```
+
+## PluginMarkdownLinkPreprocessContext
+
+Public SDK type, exported as `PluginMarkdownLinkPreprocessContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginMarkdownLinkPreprocessContext {
+    sessionId?: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [sessionId](#pluginmarkdownlinkpreprocesscontext-sessionid)
+
+### PluginMarkdownLinkPreprocessContext sessionId
+
+```ts
+sessionId?: string;
+```
+
+## PluginMarkdownLinkProps
+
+Public SDK type, exported as `PluginMarkdownLinkProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginMarkdownLinkProps {
+    href: string;
+    text: string;
+    sessionId?: string;
+    surfaceTarget?: import("./plugin-ui.ts").PluginSurfaceTarget;
+    signal: AbortSignal;
+}
+```
+
+**Related types:** [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [href](#pluginmarkdownlinkprops-href)
+- [text](#pluginmarkdownlinkprops-text)
+- [sessionId](#pluginmarkdownlinkprops-sessionid)
+- [surfaceTarget](#pluginmarkdownlinkprops-surfacetarget)
+- [signal](#pluginmarkdownlinkprops-signal)
+
+### PluginMarkdownLinkProps href
+
+```ts
+href: string;
+```
+
+### PluginMarkdownLinkProps text
+
+```ts
+text: string;
+```
+
+### PluginMarkdownLinkProps sessionId
+
+```ts
+sessionId?: string;
+```
+
+### PluginMarkdownLinkProps surfaceTarget
+
+```ts
+surfaceTarget?: import("./plugin-ui.ts").PluginSurfaceTarget;
+```
+
+### PluginMarkdownLinkProps signal
+
+Aborted on replacement, unmount or plugin disable.
+
+```ts
+signal: AbortSignal;
+```
+
+## PluginMarkdownLinkRenderer
+
+Public SDK type, exported as `PluginMarkdownLinkRenderer`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginMarkdownLinkRenderer {
+    hrefPrefix: string;
+    preprocess?: (markdown: string, context?: PluginMarkdownLinkPreprocessContext) => string;
+    mount(container: HTMLElement, link: PluginMarkdownLinkProps): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [PluginCleanup](plugins.md#plugincleanup), [PluginMarkdownLinkPreprocessContext](plugins.md#pluginmarkdownlinkpreprocesscontext), [PluginMarkdownLinkProps](plugins.md#pluginmarkdownlinkprops).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [hrefPrefix](#pluginmarkdownlinkrenderer-hrefprefix)
+- [preprocess](#pluginmarkdownlinkrenderer-preprocess)
+- [mount](#pluginmarkdownlinkrenderer-mount)
+
+### PluginMarkdownLinkRenderer hrefPrefix
+
+Exclusive href prefix claimed by this renderer (e.g. "#pdf-cite?").
+
+```ts
+hrefPrefix: string;
+```
+
+### PluginMarkdownLinkRenderer preprocess
+
+Optional pure transform applied to markdown before host parsing (e.g.
+canonicalizing shorthand or unescaped inline links). Must be synchronous.
+
+```ts
+preprocess?: (markdown: string, context?: PluginMarkdownLinkPreprocessContext) => string;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `markdown` | `string` |
+| `context?` | `PluginMarkdownLinkPreprocessContext` |
+
+**Returns:** `string`.
+
+### PluginMarkdownLinkRenderer mount
+
+Mount interactive inline link UI into `container`; return sync/async cleanup.
+
+```ts
+mount(container: HTMLElement, link: PluginMarkdownLinkProps): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `link` | `PluginMarkdownLinkProps` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 
 ## PluginNotification
 

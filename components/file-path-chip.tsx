@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { filePathLabel, isDirectoryReference, parseComposerTokens } from "@/src/core";
 import { CitationChip } from "./citation-chip";
+import { usePluginFileOpener } from "./plugin-renderers";
 
 function fileIcon(label: string) {
 	const extension = label.split(".").at(-1)?.toLowerCase();
@@ -32,10 +33,26 @@ export interface FilePathChipProps {
 	className?: string;
 }
 
-/** Pure presentation: no links, open actions, HTML injection or path probing. */
+/** Pure presentation unless an active session plugin claims this file extension. */
 export function FilePathChip({ path, contentEditable, className }: FilePathChipProps) {
 	const label = filePathLabel(path);
-	const Icon = isDirectoryReference(path) ? Folder : fileIcon(label);
+	const isDir = isDirectoryReference(path);
+	const Icon = isDir ? Folder : fileIcon(label);
+	const opener = usePluginFileOpener(path);
+	if (!isDir && contentEditable === undefined && opener) {
+		return (
+			<button
+				type="button"
+				aria-label={`${opener.registration.opener.label}: ${path}`}
+				title={`${opener.registration.opener.label} — ${path}`}
+				onClick={() => opener.open()}
+				className={`inline-flex max-w-full cursor-pointer items-center gap-1 rounded border bg-muted/50 px-1.5 py-0.5 align-middle text-sm transition-colors hover:border-[color-mix(in_oklab,var(--lh-accent)_60%,transparent)] hover:bg-[color-mix(in_oklab,var(--lh-accent)_10%,transparent)]${className ? ` ${className}` : ""}`}
+			>
+				<Icon aria-hidden="true" className="size-3.5 shrink-0 text-[var(--lh-accent)]" />
+				<span className="min-w-0 truncate">{label}</span>
+			</button>
+		);
+	}
 	return (
 		<span
 			role="img"
