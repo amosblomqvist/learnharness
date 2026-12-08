@@ -150,7 +150,12 @@ and supplies detached font CSS to the capture library. It does not fetch importe
 stylesheets as text or insert rules into live page stylesheets. HTML/failed font
 responses fail background preparation rather than silently dropping fonts; font
 fetches honor surface cancellation. This prevents relative-import 404 pages from
-injecting their error-page styles into the session.
+injecting their error-page styles into the session. Before SVG image decoding,
+the embedded font sources are warmed on a best-effort basis to reduce cold-font
+layout differences. The raster keeps the dimensions used to serialize the SVG.
+Theme recoloring uses a temporary plugin-owned root with the host's internal
+`data-session-surface` CSS scope so inline math and code retain their session layout.
+This is a local stylesheet dependency, not a new plugin API or a native DOM lookup.
 Background failures are shown on the surface; export/host preparation failures preserve
 work. Async work honors cancellation and cannot reopen a disposed surface. Host-managed
 image processing/limits and text-only-model refusals remain authoritative.

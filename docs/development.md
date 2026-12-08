@@ -58,6 +58,8 @@ Nonsecret settings are deltas in `<data root>/settings.json`; absent values reso
 
 Ordinary Next development can read `.env.local`. Real environment keys take precedence over saved keys. Saved auth is restrictive-permission plaintext, not an encrypted vault. Packaged Electron sets separate data/auth locations under `userData`; it does not use the repo development profile.
 
+Ordinary key inventory reads treat an unreadable or malformed `auth.json` as having no saved keys. Saving or deleting a key refuses such a file without changing it or the live reflected keys; repair the file and retry. Only a missing file can initialize empty. Updates to valid JSON objects preserve unrelated entries, including unknown values and the custom endpoint credential binding.
+
 Provider-specific setup and limitations: [Claude Code](claude-code.md), [custom endpoints](custom-providers.md), [context/cost accounting](compaction-accounting.md).
 
 ### Subscription connections in web/dev

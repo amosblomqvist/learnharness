@@ -28,5 +28,9 @@
 .drawing-pad-reference-option { display: flex; align-items: flex-start; gap: 12px; border: 1px solid var(--border); border-radius: 8px; margin-top: 8px; padding: 8px 12px; font-size: 13px; }
 .drawing-pad-reference-mark { flex: 0 0 16px; width: 16px; height: 16px; margin-top: 2px; border: 1px solid var(--muted-foreground); border-radius: 50%; box-sizing: border-box; }
 .drawing-pad-reference-mark[data-multiple="true"] { border-radius: 2px; }
+/* The snapshot keeps each box's measured width but lays the text out again at zoom 1, where
+   a line can come out a fraction of a pixel wider than on a scaled display. A label body
+   shrink-wrapped to its text then wraps its last word below the box; filling the row leaves room. */
+.drawing-pad-reference-option-body { flex-grow: 1; }
 .drawing-pad-reference-description { font-size: 11px; color: var(--muted-foreground); }
 .drawing-pad-reference-extra { border-style: dashed; color: var(--muted-foreground); }
