@@ -7,9 +7,11 @@ import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { ActivityProvider, useActivity } from "../components/activity-dock.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import {
 	CoverageMenuBlock,
 	CoverageMenuBody,
+	CoverageRing,
 	CoverageRingDetail,
 	CoverageRingGlyph,
 	fetchGraphRead,
@@ -170,6 +172,53 @@ describe("CoverageRingGlyph — the donut", () => {
 		const html = renderToStaticMarkup(<CoverageRingGlyph fill={0.3} running />);
 		assert.ok(html.includes("animate-pulse"), "the implementer's visual call: pulse, not a spinner");
 	});
+});
+
+describe("CoverageRing — a recorded extraction error shows on the ring (#1167)", () => {
+	const refusal = "No OpenAI key is set — add one in Settings → Providers";
+	const cases: [string, string | null, string][] = [
+		["lastError set: the arc takes the destructive color", refusal, "stroke-destructive"],
+		["no lastError: the ordinary arc", null, "stroke-foreground/70"],
+	];
+	for (const [name, lastError, arcClass] of cases) {
+		it(name, async () => {
+			const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+			const globals = {
+				window: dom.window,
+				document: dom.document,
+				HTMLElement: dom.window.HTMLElement,
+				Element: dom.window.Element,
+				Node: dom.window.Node,
+				SVGElement: dom.window.SVGElement,
+				IS_REACT_ACT_ENVIRONMENT: true,
+				fetch: async (input: unknown) => {
+					const url = String(input);
+					if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
+					if (url === "/api/settings") return Response.json({ settings: null });
+					if (url === "/api/chats/chat_ring") return Response.json({ coverage: coverage({ uncoveredTokens: 5_000, lastError }) });
+					throw new Error(`Unexpected fetch: ${url}`);
+				},
+			};
+			const saved = new Map(Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+			for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });
+			const { createRoot } = await import("react-dom/client");
+			const root = createRoot(dom.document.getElementById("root")!);
+			const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
+			try {
+				await act(async () => root.render(<ServerEventsProvider connect={connect}><ActivityProvider><InteractionLayersProvider><CoverageRing chatId="chat_ring" /></InteractionLayersProvider></ActivityProvider></ServerEventsProvider>));
+				const ring = dom.document.querySelector('[data-testid="coverage-ring"]');
+				assert.ok(ring, "the ring renders once settings and coverage are read");
+				const arcs = [...ring.querySelectorAll("circle")].map((c) => c.getAttribute("class"));
+				assert.deepEqual(arcs, ["stroke-border", arcClass], "the track stays; only the fill arc changes");
+			} finally {
+				await act(async () => root.unmount());
+				for (const [k, desc] of saved) {
+					if (desc) Object.defineProperty(globalThis, k, desc);
+					else delete (globalThis as Record<string, unknown>)[k];
+				}
+			}
+		});
+	}
 });
 
 describe("CoverageRingDetail — the popover's exact numbers", () => {
