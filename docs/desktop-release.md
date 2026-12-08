@@ -28,7 +28,7 @@ Build **on each target OS**. Next traces native binaries for its build machine; 
    This environment-prefix syntax is for a POSIX shell; CI uses Bash on every OS.
 3. `npm run build`
 4. `node scripts/smoke-provider-runtime.mjs` — check the **fresh trace before curation**, including native provider initialization and fixture payloads, not real sign-in/generation.
-5. `node scripts/build-server.mjs` — copy static assets, validate prompt assets and PDF.js WASM image resources, refuse known data/credential leaks and external-module links that do not resolve to top-level packages in the standalone payload, and remove only standalone-root old installers/development Electron.
+5. `node scripts/build-server.mjs` — copy and curate static/plugin assets, refuse known data/credential leaks and whole-repository traces, verify runtime assets (all prompt fragments, PDF.js resources, native renderers and dictation, image workers, and dynamic provider files), and reject external-module links that do not resolve to top-level packages in the standalone payload. Remove only the designated standalone-root build-only files.
 6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, providers, gzip backpressure, and isolated standalone HTTP boot under Electron's Node.
 7. Package with Electron Builder using the appropriate local/release policy below.
 
