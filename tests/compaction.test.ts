@@ -3,8 +3,10 @@ import { describe, it } from "node:test";
 import {
 	activeCompactionOf,
 	calculateContextTokens,
+	buildProbeHandoffSteer,
 	dismissedAnswer,
 	endsInDismissal,
+	endsInQuestionRecovery,
 	estimateContextTokens,
 	estimateMessageTokens,
 	buildCompactionPrompt,
@@ -528,10 +530,13 @@ describe("tutor citations leaving the record", () => {
 describe("continuation and dismissal state across compaction and plan-block markers", () => {
 	const marker = (firstKeptMessageId = "a1") =>
 		newCompactionMarker("SUMMARY", { firstKeptMessageId, tokensBefore: 200_000, at: "t" }) as unknown as LhMessage;
+	const learnerAnswer = (callId: string) => newAnswerResult(callId, "quiz", {
+		kind: "quiz", questionText: "Q?", dontKnow: true, answers: [], answeredAt: "fixture",
+	});
 
 	it("preserves needsContinuation when compaction lands between a posed quiz and the learner's answer", () => {
 		const posed = assistantWithCall("a1", "call_q1");
-		const answered = resultFor("call_q1", "option a");
+		const answered = learnerAnswer("call_q1");
 		assert.equal(needsContinuation([posed, marker(), answered]), true);
 	});
 
@@ -555,13 +560,13 @@ describe("continuation and dismissal state across compaction and plan-block mark
 			timestamp: 2,
 		} as never;
 		const planBlock = newPlanBlockMessage("call_plan", { nodes: [] }) as unknown as LhMessage;
-		const quizResult = resultFor("call_quiz", "option a");
+		const quizResult = learnerAnswer("call_quiz");
 		assert.equal(needsContinuation([mixed, planResult, planBlock, marker("a_mix"), quizResult]), true);
 	});
 
 	it("preserves needsContinuation when compaction appends at the tail after an answered quiz", () => {
 		const posed = assistantWithCall("a1", "call_q2");
-		const answered = resultFor("call_q2", "option b");
+		const answered = learnerAnswer("call_q2");
 		assert.equal(needsContinuation([posed, answered, marker()]), true);
 	});
 
@@ -571,7 +576,7 @@ describe("continuation and dismissal state across compaction and plan-block mark
 		assert.equal(endsInDismissal([posed, dismissed, marker()]), true);
 		assert.equal(needsContinuation([posed, dismissed, marker()]), false);
 
-		const probeAssistant: LhMessage = {
+		const probeAssistant: Extract<LhMessage, { role: "assistant" }> = {
 			id: "a_probe",
 			role: "assistant",
 			content: [{ type: "toolCall", id: "call_probe", name: "probe_done", arguments: {} }],
@@ -590,5 +595,27 @@ describe("continuation and dismissal state across compaction and plan-block mark
 		} as never;
 		assert.equal(probeHandoffOwed([probeAssistant, probeResult, marker("a_probe")]), true);
 		assert.equal(needsContinuation([probeAssistant, probeResult, marker("a_probe")]), false);
+		assert.equal(probeHandoffOwed([probeAssistant, marker("a_probe"), probeResult]), true);
+
+		const delivered = [probeAssistant, probeResult, buildProbeHandoffSteer("fixture-chat"), marker("a_probe")];
+		assert.equal(probeHandoffOwed(delivered), false, "a delivered handoff is not a neutral marker");
+		assert.equal(needsContinuation(delivered), false);
+
+		const mixed = { ...probeAssistant, content: [
+			...probeAssistant.content,
+			{ type: "toolCall" as const, id: "sibling_quiz", name: "quiz", arguments: { question: "Q?" } },
+		] };
+		const answered = [mixed, probeResult, marker("a_probe"), learnerAnswer("sibling_quiz")];
+		assert.equal(probeHandoffOwed(answered), false, "the later learner answer owns the reaction");
+		assert.equal(needsContinuation(answered), true);
+	});
+
+	it("keeps a question-recovery pause when compaction appends after its error result", () => {
+		const posed = assistantWithCall("a1", "malformed_quiz");
+		const replacement = { ...resultFor("malformed_quiz", "The learner requested a replacement."),
+			isError: true, details: { questionRecovery: true } };
+		const record = [posed, replacement, marker()];
+		assert.equal(endsInQuestionRecovery(record), true);
+		assert.equal(needsContinuation(record), false);
 	});
 });
