@@ -311,7 +311,7 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
+	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
 
 	const controller = useOptionalInteractionLayers();
@@ -342,7 +342,14 @@ export function Chat({
 		if (!attempt) return false;
 		setPreparationError(undefined);
 		try {
-			const input = await attempt.finalize(async () => { await finishDictation(); return capture(); });
+			try { await attempt.finalize(finishDictation); }
+			catch {
+				// Dictation owns its error UI. Release the reservation without
+				// capturing, preparing or clearing any draft on failed speech.
+				attempt.cancel(); attempt.refused();
+				return false;
+			}
+			const input = await attempt.finalize(capture);
 			const prepared = await attempt.prepare(input, submissionLive.current.nativeMessages);
 			if (!prepared) return false;
 			attempt.check();
@@ -1018,7 +1025,7 @@ export function Chat({
 		const navigation = ++sideNavigation.current;
 		void recording.finishFor(`side:${id}`).then(() => {
 			if (navigation === sideNavigation.current) sideThread.close(id);
-		});
+		}, () => {}); // Keep the companion and its dictation error visible.
 	}, [recording.finishFor, sideThread.state?.threadId, sideThread.close]);
 	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
 		const navigation = ++sideNavigation.current;
@@ -1028,7 +1035,7 @@ export function Chat({
 		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
 			void recording.finishFor(`side:${current.threadId}`).then(() => {
 				if (navigation === sideNavigation.current) sideThread.open(args);
-			});
+			}, () => {});
 		} else sideThread.open(args);
 	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state]);
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
@@ -1907,8 +1914,8 @@ export function Chat({
 									<MessageContent className="w-full">
 											{m.parts.map((part, pi) => {
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
-												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
-												const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
+												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId} />;
+												const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
 												// The step boundary where teaching begins (round 8): when
 												// the teach flip happens in a LATER step, its PhaseDivider
 												// replaces this boundary's plain hairline.
@@ -1942,13 +1949,13 @@ export function Chat({
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														return (
 															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse>{part.text}</MessageResponse>
+																<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
 															</div>
 														);
 													}
 													case "reasoning":
 														return (
-															<Reasoning key={pi} isStreaming={status === "streaming" && isLastPart} className="mb-2">
+															<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
 																<ReasoningTrigger />
 																<ReasoningContent>{part.text ?? ""}</ReasoningContent>
 															</Reasoning>
@@ -2063,6 +2070,7 @@ export function Chat({
 				    height morph (typing, a question growing the band, the
 				    fold) and NEVER overlaps the composer. */}
 				<DockOverlay
+					statsPortalHostRef={sessionFindScopeRef}
 					viewReader={inputViewReader}
 					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 					pending={pending}
@@ -2405,7 +2413,7 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 
 /** Host-only composition/test seam; never part of the plugin SDK. */
 export function DockOverlay({
-	viewReader, viewTargets, unavailableOccurrence,
+	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
 	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
@@ -2439,6 +2447,8 @@ export function DockOverlay({
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
+	/** The local session body, outside the transcript's clipping container. */
+	statsPortalHostRef?: React.RefObject<HTMLElement | null>;
 	pending: ReturnType<typeof pendingQuestionOf>;
 	onPrepareBuiltin: PrepareBuiltinSubmission;
 	onBuiltinPendingInput: (question: QuestionData) => boolean;
@@ -2836,7 +2846,7 @@ export function DockOverlay({
 			e.preventDefault();
 			void finishDictation().then(() => {
 				expandAndRevealRef.current();
-			});
+			}, () => {});
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
@@ -2950,7 +2960,7 @@ export function DockOverlay({
 									? () => {
 											void finishDictation().then(() => {
 												expandAndRevealRef.current();
-											});
+											}, () => {});
 										}
 									: undefined
 							}
@@ -2971,7 +2981,7 @@ export function DockOverlay({
 							) : unreadablePlugin ? (
 								<div className="px-4 py-3">
 									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
-									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss); }}>Dismiss question</Button></>}
+									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss, () => {}); }}>Dismiss question</Button></>}
 								</div>
 							) : pending ? (
 								<QuestionDock
@@ -3026,6 +3036,7 @@ export function DockOverlay({
 					    flush to the screen bottom — static height, outside the
 					    morphing shell so it never joins a height animation. */}
 					<StatsBar
+						portalHostRef={statsPortalHostRef}
 						turns={turns}
 						contextTokens={contextTokens}
 						cliContextWindow={cliContextWindow}

@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { ModelCatalogRefreshResponse, ModelCatalogResponse } from "@/src/core";
+import type { ModelCatalogHttpRefreshResponse, ModelCatalogHttpResponse } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
+
+export const MODEL_CATALOG_LOAD_ERROR = "Model catalog could not be loaded. Check the connection and retry.";
 
 // Shared stale-while-revalidate catalog. Metadata refreshes retain the last
 // good snapshot; connection changes clear selectable models immediately.
-let catalogCache: ModelCatalogResponse | undefined;
+let catalogCache: ModelCatalogHttpResponse | undefined;
 let catalogError = false;
 let catalogInflight: Promise<void> | undefined;
 let catalogGeneration = 0;
@@ -21,7 +23,7 @@ function fetchCatalog(revalidate = false): void {
 	catalogError = false;
 	publishCatalog();
 	catalogInflight = fetch("/api/models")
-		.then((r) => { if (!r.ok) throw new Error(`catalog request failed: ${r.status}`); return r.json() as Promise<ModelCatalogResponse>; })
+		.then((r) => { if (!r.ok) throw new Error(`catalog request failed: ${r.status}`); return r.json() as Promise<ModelCatalogHttpResponse>; })
 		.then((c) => {
 			if (generation === catalogGeneration) { catalogCache = c; catalogError = false; publishCatalog(); }
 		})
@@ -36,7 +38,7 @@ export async function refreshRemoteModelCatalog() {
 	const generation = catalogGeneration;
 	const response = await fetch("/api/models", { method: "POST" });
 	if (!response.ok) throw new Error("Model catalog refresh failed");
-	const { outcome, catalog } = await response.json() as ModelCatalogRefreshResponse;
+	const { outcome, catalog } = await response.json() as ModelCatalogHttpRefreshResponse;
 	if (generation === catalogGeneration) {
 		catalogGeneration++;
 		catalogInflight = undefined;
@@ -51,7 +53,7 @@ export async function refreshRemoteModelCatalog() {
 	return outcome;
 }
 
-export function useModelCatalog(): { catalog: ModelCatalogResponse | undefined; failed: boolean; refresh: () => void } {
+export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refresh: () => void } {
 	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: catalogError }));
 	useEffect(() => {
 		const first = catalogReaders.size === 0;

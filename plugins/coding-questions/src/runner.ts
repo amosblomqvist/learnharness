@@ -64,6 +64,7 @@ async function observeProcess(
     child = spawn(tests.program, tests.args, {
       cwd,
       shell: false,
+      windowsHide: true,
       // A separate POSIX process group lets us kill descendants even when the
       // driver exits first and its descendants still hold our output pipes.
       detached: process.platform !== "win32",

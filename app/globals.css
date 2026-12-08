@@ -30,6 +30,22 @@
 	outline: none;
 }
 
+/* Dropdown option feedback matches the session-list row: an immediate
+   accent fill on hover or keyboard focus, never a color fade. MenuShell
+   marks option panels, while the two bespoke file menus use menuitem roles.
+   Search fields, general popover content and disabled options are excluded. */
+:is([data-lh-menu-options] button, [role="menu"] [role="menuitem"]) {
+	transition: none;
+}
+:is([data-lh-menu-options] button, [role="menu"] [role="menuitem"]):not(:disabled):not([aria-disabled="true"]):focus-visible {
+	background-color: var(--accent);
+}
+@media (hover: hover) {
+	:is([data-lh-menu-options] button, [role="menu"] [role="menuitem"]):not(:disabled):not([aria-disabled="true"]):hover {
+		background-color: var(--accent);
+	}
+}
+
 /* Palette (owner's hexes): main #141414, raised #1C1C1C, edges #434343.
    Mono chrome = JetBrains Mono; prose = Source Sans 3; titles = CMU Serif.
    Dark is the default variant (:root) and the `.dark` class on <html>.
@@ -204,6 +220,26 @@ body {
    invalid at computed-value time and max-width falls back to none. */
 .lh-transcript-column {
 	max-width: calc(var(--lh-transcript-max) + 1rem);
+}
+
+/* Keep the portaled stats panel centered above its trigger where it fits.
+   A browser without anchor positioning gets a viewport-centered panel
+   above the bottom stats row instead. The top inset and stretch cap let
+   even a tall panel scroll within the available space. */
+.lh-stats-detail {
+	--lh-stats-detail-width: min(18rem, calc(100vw - 1rem));
+	position: fixed;
+	top: 0.5rem;
+	bottom: 3rem;
+	bottom: anchor(top, 3rem);
+	left: calc((100vw - var(--lh-stats-detail-width)) / 2);
+	left: clamp(0.5rem, calc(anchor(center, 50vw) - var(--lh-stats-detail-width) / 2), calc(100vw - var(--lh-stats-detail-width) - 0.5rem));
+	width: var(--lh-stats-detail-width);
+	height: max-content;
+	margin-top: auto;
+	max-height: calc(100vh - 4rem);
+	max-height: stretch;
+	overflow-y: auto;
 }
 
 /* Session-name weight (owner, fix wave round 3): with the serif toggle
