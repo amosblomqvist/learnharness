@@ -379,7 +379,7 @@ describe("workflow action versions", () => {
 			const source = readFileSync(new URL(`../.github/workflows/${filename}`, import.meta.url), "utf8");
 			const refs = [...source.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)].map(match => match[1]!);
 			for (const ref of refs) {
-				if (ref.startsWith("./")) continue;
+				if (ref.startsWith("./") || ref.startsWith("$/")) continue;
 				assert.match(ref, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${filename}: ${ref}`);
 			}
 		}
@@ -706,7 +706,7 @@ describe("prepare release workflow", () => {
 
 	it("runs CI on the release commit against the old main", () => {
 		const ci = workflow.jobs.ci;
-		assert.equal(ci?.uses, "./.github/workflows/ci.yml");
+		assert.equal(ci?.uses, "$/.github/workflows/ci.yml");
 		assert.deepEqual(ci?.with, { ref: "${{ needs.prepare.outputs.sha }}", base: "${{ needs.prepare.outputs.base }}" });
 		assert.deepEqual(ci?.permissions, { contents: "read" });
 	});
@@ -960,7 +960,7 @@ esac`,
 
 	it("packages through the release workflow with the tag, sha and previous tag", () => {
 		const pkg = workflow.jobs.package;
-		assert.equal(pkg?.uses, "./.github/workflows/release.yml");
+		assert.equal(pkg?.uses, "$/.github/workflows/release.yml");
 		assert.deepEqual(pkg?.with, {
 			tag: "${{ needs.prepare.outputs.tag }}",
 			sha: "${{ needs.prepare.outputs.sha }}",

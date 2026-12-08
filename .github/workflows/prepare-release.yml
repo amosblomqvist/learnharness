@@ -189,7 +189,7 @@ jobs:
     needs: prepare
     permissions:
       contents: read
-    uses: ./.github/workflows/ci.yml
+    uses: $/.github/workflows/ci.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
       base: ${{ needs.prepare.outputs.base }}
@@ -400,7 +400,7 @@ jobs:
       contents: write
       # The called workflow's gate job requests actions: read.
       actions: read
-    uses: ./.github/workflows/release.yml
+    uses: $/.github/workflows/release.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
       sha: ${{ needs.prepare.outputs.sha }}
