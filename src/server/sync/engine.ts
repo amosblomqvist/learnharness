@@ -705,10 +705,19 @@ export class SyncEngine {
 		}
 
 		try {
-			const { rootId } = await provider.ensureRoot();
+			const state = this.loadState();
+			const { rootId } = await provider.ensureRoot({
+				...(state.remoteRootId ? { rootId: state.remoteRootId } : {}),
+				...(state.manifestFileId ? { manifestFileId: state.manifestFileId } : {}),
+			});
+			if (state.remoteRootId && state.remoteRootId !== rootId) {
+				// A different remote root: its manifest id, revision and file base describe another folder.
+				delete state.manifestFileId;
+				delete state.lastKnownRemoteRevision;
+				state.files = {};
+			}
 			const { manifest: remoteManifest, manifestFileId } = await provider.readManifest();
 			this.remoteRevisionCache = remoteManifest?.revision;
-			const state = this.loadState();
 
 			if (direction === "auto" && remoteManifest !== null) {
 				const isInitialConflict =
@@ -901,10 +910,8 @@ export class SyncEngine {
 			files: nextFiles,
 		};
 
-		const newManifestFileId = await provider.writeManifest(
-			nextManifest,
-			manifestFileId ?? state.manifestFileId,
-		);
+		// Only the id read from the current root: a remembered id may point into another folder.
+		const newManifestFileId = await provider.writeManifest(nextManifest, manifestFileId);
 
 		const nextStateFiles: LocalSyncState["files"] = {};
 		for (const [relPath, entry] of Object.entries(nextFiles)) {
