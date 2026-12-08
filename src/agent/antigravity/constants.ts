@@ -1,3 +1,5 @@
+import packageMetadata from "../../../package.json" with { type: "json" };
+
 export {
 	ANTIGRAVITY_PROVIDER,
 	ANTIGRAVITY_PROFILE_DIRNAME,
@@ -6,7 +8,10 @@ export {
 } from "../../core/contracts/antigravity.ts";
 
 export const ANTIGRAVITY_API = "antigravity-acp";
-export const ANTIGRAVITY_ACP_CLIENT_INFO = { name: "zed", version: "1.30.2" } as const;
+export const ANTIGRAVITY_ACP_CLIENT_INFO = Object.freeze({
+	name: "learnharness",
+	version: packageMetadata.version,
+});
 
 export const ANTIGRAVITY_VERSION_TIMEOUT_MS = 5_000;
 export const ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS = 15_000;

@@ -6,6 +6,9 @@ import { test } from "node:test";
 import { Type } from "typebox";
 import { type AssistantMessageEvent, type AssistantMessageEventStream, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import type { AcpPermissionRequestParams } from "../src/agent/antigravity/acp-client.ts";
+import { ANTIGRAVITY_ACP_CLIENT_INFO } from "../src/agent/antigravity/constants.ts";
+import { configurationForReuse } from "../src/agent/antigravity/reuse-context.ts";
 import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
 import { antigravityTokenFilePath, ensureAntigravityProfile } from "../src/agent/antigravity/profile.ts";
 import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
@@ -230,7 +233,8 @@ test("createAntigravityStream translates thinking/text chunks, usage, cliContext
 			initParams: { clientInfo: { name: string; version: string }; clientCapabilities: { fs: { readTextFile: boolean; writeTextFile: boolean }; terminal: boolean } };
 			sessionNewParams: { _meta: { antigravity: { disabledTools: string[]; systemPrompt?: { append: string } } } };
 		};
-		assert.deepEqual(recordedSession.initParams.clientInfo, { name: "zed", version: "1.30.2" });
+		assert.deepEqual(recordedSession.initParams.clientInfo, { ...ANTIGRAVITY_ACP_CLIENT_INFO });
+		assert.equal(recordedSession.initParams.clientInfo.name, "learnharness");
 		assert.deepEqual(recordedSession.initParams.clientCapabilities, {
 			fs: { readTextFile: false, writeTextFile: false },
 			terminal: false,
@@ -514,7 +518,34 @@ test("isDeclaredLearnHarnessMcpPermission recognizes CLI names without trusting 
 	}
 });
 
-for (const permissionFormat of ["metadata", "cli-name"]) {
+test("agy 1.5.26 wrapper requires matching declared targets and the active session", () => {
+	const declared = new Set(["quiz", "explain"]);
+	const rawInput = { ServerName: "learnharness", ToolName: "quiz", Arguments: {} };
+	const toolCall = { name: "call_mcp_tool", rawInput };
+	const _meta = { is_mcp_tool_call: true, mcp: { server: "learnharness", tool: "quiz" } };
+	const allows = (call: AcpPermissionRequestParams["toolCall"], sessionId?: string) =>
+		isDeclaredLearnHarnessMcpPermission({ sessionId, toolCall: call }, declared, "active");
+
+	assert.equal(allows(toolCall, "active"), true);
+	assert.equal(allows({ ...toolCall, rawInput: JSON.stringify(rawInput), args: rawInput, _meta }, "active"), true);
+	assert.equal(allows({ name: "call_mcp_tool", args: rawInput }, "active"), true);
+	assert.equal(allows(toolCall, "other"), false);
+	assert.equal(allows(toolCall), false);
+	for (const request of [
+		{ ...toolCall, rawInput: { ...rawInput, ServerName: "other" } },
+		{ ...toolCall, rawInput: { ...rawInput, ToolName: "other" } },
+		{ ...toolCall, rawInput: { ToolName: "quiz" } },
+		{ ...toolCall, args: { ...rawInput, ToolName: "explain" } },
+		{ ...toolCall, args: "not a JSON object" },
+		{ ...toolCall, _meta: { ..._meta, mcp: { ..._meta.mcp, tool: "explain" } } },
+		{ ...toolCall, _meta: { ..._meta, mcp: { ..._meta.mcp, server: "other" } } },
+		{ ...toolCall, _meta: { ..._meta, is_mcp_tool_call: false } },
+	]) {
+		assert.equal(allows(request, "active"), false);
+	}
+});
+
+for (const permissionFormat of ["metadata", "cli-name", "cli-wrapper"]) {
 test(`createAntigravityStream approves declared MCP permissions (${permissionFormat}), returns results and declines other servers`, async () => {
 	const root = makeTempRoot();
 	const authFile = path.join(root, "auth.json");
@@ -715,7 +746,31 @@ test("createAntigravityStream works with kind='cli' (agy 1.5.10), antigravity-oa
 		const recordedArgv = JSON.parse(
 			fs.readFileSync(path.join(profileDir, "antigravity-acp", "last-argv.json"), "utf8"),
 		) as { argv: string[] };
-		assert.deepEqual(recordedArgv.argv, ["acp", "--process-per-session", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"]);
+		assert.deepEqual(recordedArgv.argv, [
+			"acp",
+			"--process-per-session",
+			"--disable-telemetry",
+			"--gemini-dir",
+			profileDir,
+			"--app-data-dir",
+			"antigravity-acp",
+		]);
+		const baseCtx = normalizeContext({
+			systemPrompt: "Be helpful.",
+			messages: [{ role: "user", content: "Hello CLI", timestamp: 1 }],
+			tools: [],
+		});
+		const cliRuntime: ResolvedAntigravityRuntime = {
+			source: "cli",
+			kind: "cli",
+			executablePath: process.execPath,
+			args: [FAKE_ACP, "acp"],
+			version: "1.5.10",
+		};
+		assert.notDeepEqual(
+			configurationForReuse(testModel(), baseCtx, "high", cliRuntime, profileDir, true),
+			configurationForReuse(testModel(), baseCtx, "high", cliRuntime, profileDir, false),
+		);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -840,7 +895,7 @@ test("createAntigravityStream nudges once in-session on thinking-only stopReason
 	}
 });
 
-test("thinking-only output fails after one nudge", async () => {
+test("thinking-only output fails after one nudge, or immediately during question recovery", async () => {
 	const root = makeTempRoot();
 	const authFile = path.join(root, "auth.json");
 
@@ -848,7 +903,11 @@ test("thinking-only output fails after one nudge", async () => {
 		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
 		fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ token: "tok" }), { mode: 0o600 });
 
-		for (const streamMode of ["thinking-only-always", "thinking-whitespace-only"] as const) {
+		for (const [streamMode, questionRecovery, requestCount] of [
+			["thinking-only-always", false, 2],
+			["thinking-whitespace-only", false, 2],
+			["thinking-only-always", true, 1],
+		] as const) {
 			const historyPath = path.join(profileDir, "antigravity-acp", "prompt-history.jsonl");
 			fs.rmSync(historyPath, { force: true });
 
@@ -872,7 +931,7 @@ test("thinking-only output fails after one nudge", async () => {
 						messages: [{ role: "user", content: "Start", timestamp: 1 }],
 						tools: [],
 					}),
-					{ reasoning: "high", sessionId: `chat-agy-${streamMode}` },
+					{ reasoning: "high", sessionId: `chat-agy-${streamMode}`, metadata: { lhQuestionRecovery: questionRecovery } },
 				),
 			);
 			const end = events.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
@@ -884,7 +943,7 @@ test("thinking-only output fails after one nudge", async () => {
 			assert.equal(end.error.usage.totalTokens, 100);
 
 			const historyLines = fs.readFileSync(historyPath, "utf8").trim().split("\n");
-			assert.equal(historyLines.length, 2, `unexpected prompt count for ${streamMode}`);
+			assert.equal(historyLines.length, requestCount, `unexpected prompt count for ${streamMode} with recovery=${questionRecovery}`);
 		}
 	} finally {
 		await shutdownAntigravityProcesses();

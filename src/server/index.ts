@@ -69,6 +69,7 @@ export { claudeCodeInstallationResponse } from "./claude-code.ts";
 export {
 	antigravityStatusResponse,
 	antigravityInstallResponse,
+	antigravityUpdateResponse,
 	antigravityAuthResponse,
 	antigravityModelsResponse,
 	antigravitySettingsChanged,

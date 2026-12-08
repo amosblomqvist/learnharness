@@ -12,6 +12,8 @@ const logoutMode = process.env.FAKE_ACP_LOGOUT_MODE ?? "ok";
 const streamMode = process.env.FAKE_ACP_STREAM_MODE ?? "text";
 const preloadMode = process.env.FAKE_ACP_PRELOAD_MODE ?? "ack";
 const resumeMode = process.env.FAKE_ACP_RESUME;
+const forkEnabled = process.env.FAKE_ACP_FORK === "1";
+const forkMode = process.env.FAKE_ACP_FORK_MODE ?? "ok";
 const recordEvents = process.env.FAKE_ACP_RECORD_EVENTS === "1";
 const ignoreEof = process.env.FAKE_ACP_IGNORE_EOF === "1";
 const trapSigterm = process.env.FAKE_ACP_TRAP_SIGTERM === "1";
@@ -326,7 +328,10 @@ rl.on("line", (line) => {
 				protocolVersion: 1,
 				agentCapabilities: {
 					loadSession: true,
-					sessionCapabilities: resumeMode === "unsupported" ? {} : { resume: {} },
+					sessionCapabilities:
+						resumeMode === "unsupported"
+							? {}
+							: { resume: {}, ...(forkEnabled ? { fork: {} } : {}) },
 					auth: { logout: {} },
 				},
 				authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
@@ -364,7 +369,7 @@ rl.on("line", (line) => {
 				});
 				return;
 			}
-			if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+			if (process.platform !== "win32" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
 				writeOut({
 					jsonrpc: "2.0",
 					id: msg.id,
@@ -423,7 +428,9 @@ rl.on("line", (line) => {
 				mode === "cli-1510"
 					? `https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test-client&redirect_uri=${encodeURIComponent(`http://localhost:${port}/auth/callback`)}&scope=openid&state=${encodeURIComponent(expectedState)}`
 					: `https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=test-client&redirect_uri=${encodeURIComponent(`http://127.0.0.1:${port}/`)}&scope=openid&state=${encodeURIComponent(expectedState)}`;
-			if (mode === "cli-1510") {
+			const windows = process.platform === "win32";
+			const cli = mode === "cli-1510";
+			if (cli && !windows) {
 				// Simulate Go exec.Command("xdg-open", authUrl) where child stderr is discarded.
 				spawnSync("xdg-open", [authUrl], {
 					stdio: "ignore",
@@ -431,13 +438,15 @@ rl.on("line", (line) => {
 				});
 				return;
 			}
-			if ((authMode === "browser-only" || authMode === "browser-and-stderr") && process.env.BROWSER) {
-				spawnSync(process.env.BROWSER, [authUrl], {
-					stdio: ["ignore", "ignore", "inherit"],
+			const browser = process.env.BROWSER;
+			if (browser && (cli || authMode === "browser-only" || authMode === "browser-and-stderr")) {
+				spawnSync(windows ? `"${browser}"` : browser, [windows ? `"${authUrl}"` : authUrl], {
+					stdio: cli ? "ignore" : ["ignore", "ignore", "inherit"],
 					env: process.env,
+					shell: windows,
 				});
 			}
-			if (authMode === "stderr-only" || authMode === "browser-and-stderr") {
+			if (!cli && (authMode === "stderr-only" || authMode === "browser-and-stderr")) {
 				process.stderr.write(`Open the following link to authenticate the ACP server: ${authUrl}\n`);
 			}
 		});
@@ -459,6 +468,81 @@ rl.on("line", (line) => {
 			fs.rmSync(path.join(appDir, "antigravity-oauth-token"), { force: true });
 		}
 		writeOut({ jsonrpc: "2.0", id: msg.id, result: {} });
+		return;
+	}
+
+	if (msg.method === "session/fork") {
+		const sourceSessionId = msg.params?.sessionId;
+		const persistent = resumeMode === "1" || resumeMode === "reject";
+		const newSessionId = persistent ? randomUUID() : `sess-fork-${sessions.size + 1}`;
+		const cwd = msg.params?.cwd ?? process.cwd();
+		if (resumeMode || forkEnabled) {
+			appendArtifactLine("session-history.jsonl", { method: "session/fork", sessionId: newSessionId, sourceSessionId, cwd });
+		}
+		const directory = persistent ? path.join(effectiveAppDataDir(), "fake-persistent-sessions") : null;
+		const sourceMarker =
+			persistent && typeof sourceSessionId === "string" && /^[\da-f-]+$/.test(sourceSessionId)
+				? path.join(directory, sourceSessionId)
+				: null;
+		const rejectedByMode =
+			forkMode === "reject" ||
+			(typeof sourceSessionId === "string" && forkMode === `reject-id:${sourceSessionId}`);
+		const missingSource = persistent ? !sourceMarker || !fs.existsSync(sourceMarker) : !sessions.has(sourceSessionId);
+		if (rejectedByMode || missingSource) {
+			writeOut({
+				jsonrpc: "2.0",
+				id: msg.id,
+				error: { code: -32004, message: `Unknown or rejected fork session: ${sourceSessionId}` },
+			});
+			return;
+		}
+		if (persistent) {
+			fs.mkdirSync(directory, { recursive: true });
+			fs.writeFileSync(path.join(directory, newSessionId), "");
+		}
+		const sourceSession = sessions.get(sourceSessionId);
+		const models = sourceSession?.models ?? getFixtureModels();
+		const configuredServers = [];
+		if (hasAcpSubcommand && cliGeminiDir) {
+			const configFile = path.join(cliGeminiDir, "config", "mcp_config.json");
+			if (fs.existsSync(configFile)) {
+				const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
+				for (const [name, server] of Object.entries(config.mcpServers ?? {})) {
+					configuredServers.push({
+						type: "http",
+						name,
+						url: server.serverUrl,
+						headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value })),
+					});
+				}
+			}
+		}
+		const forkedSession = {
+			sessionId: newSessionId,
+			cwd,
+			mcpServers: [...configuredServers, ...(Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [])],
+			_meta: msg.params?._meta ?? null,
+			models,
+			currentModel: sourceSession?.currentModel ?? models[0]?.value ?? "",
+			currentThought: sourceSession?.currentThought ?? models[0]?.thoughtValues?.[0] ?? "",
+			modelConfigAttempts: new Map(),
+		};
+		sessions.set(newSessionId, forkedSession);
+		recordArtifact("last-session-fork.json", {
+			initParams: recordedInitParams,
+			params: msg.params ?? null,
+			newSessionId,
+		});
+		writeOut({
+			jsonrpc: "2.0",
+			id: msg.id,
+			result: {
+				sessionId: newSessionId,
+				...(process.env.FAKE_ACP_OMIT_SESSION_CONFIG === "1"
+					? {}
+					: { configOptions: buildConfigOptions(models, forkedSession.currentModel, forkedSession.currentThought) }),
+			},
+		});
 		return;
 	}
 
@@ -1045,6 +1129,111 @@ rl.on("line", (line) => {
 				return;
 			}
 
+			if (streamMode === "inline-context-mcp") {
+				const server = session.mcpServers[0];
+				if (!server) {
+					writeOut({
+						jsonrpc: "2.0",
+						id: msg.id,
+						error: { code: -32030, message: "No MCP server registered" },
+					});
+					return;
+				}
+				const authHeader = server.headers?.find((h) => h.name.toLowerCase() === "authorization")?.value;
+				const searchPerm = await sendClientRequest("session/request_permission", {
+					sessionId,
+					toolCall: {
+						toolCallId: "inline-search-perm",
+						name: "call_mcp_tool",
+						rawInput: { ServerName: server.name, ToolName: "lh_search_session_context" },
+						_meta: { is_mcp_tool_call: true, mcp: { server: server.name, tool: "lh_search_session_context" } },
+					},
+					options: [
+						{ optionId: "allow_once", name: "Allow", kind: "allow_once" },
+						{ optionId: "reject_once", name: "Reject", kind: "reject_once" },
+					],
+				});
+				if (searchPerm?.result?.outcome?.optionId !== "allow_once") {
+					writeOut({
+						jsonrpc: "2.0",
+						id: msg.id,
+						error: { code: -32031, message: "Inline context search permission denied" },
+					});
+					return;
+				}
+				const initRes = await callMcpJsonRpc(server.url, authHeader, null, {
+					jsonrpc: "2.0",
+					id: 1,
+					method: "initialize",
+					params: {
+						protocolVersion: "2024-11-05",
+						capabilities: {},
+						clientInfo: { name: "fake-acp-inline", version: "1.0.0" },
+					},
+				});
+				await callMcpJsonRpc(server.url, authHeader, initRes.sessionId, {
+					jsonrpc: "2.0",
+					method: "notifications/initialized",
+					params: {},
+				});
+				const query = process.env.FAKE_ACP_SEARCH_QUERY ?? "SENTINEL";
+				const searchRes = await callMcpJsonRpc(server.url, authHeader, initRes.sessionId, {
+					jsonrpc: "2.0",
+					id: 2,
+					method: "tools/call",
+					params: { name: "lh_search_session_context", arguments: { query } },
+				});
+				const searchJson = JSON.parse(searchRes.body?.result?.content?.[0]?.text ?? "{}");
+				const firstMatch = searchJson.matches?.[0];
+				let outText = "NO_MATCH";
+				if (firstMatch) {
+					const readPerm = await sendClientRequest("session/request_permission", {
+						sessionId,
+						toolCall: {
+							toolCallId: "inline-read-perm",
+							name: "call_mcp_tool",
+							rawInput: { ServerName: server.name, ToolName: "lh_read_session_context" },
+							_meta: { is_mcp_tool_call: true, mcp: { server: server.name, tool: "lh_read_session_context" } },
+						},
+						options: [
+							{ optionId: "allow_once", name: "Allow", kind: "allow_once" },
+							{ optionId: "reject_once", name: "Reject", kind: "reject_once" },
+						],
+					});
+					if (readPerm?.result?.outcome?.optionId !== "allow_once") {
+						writeOut({
+							jsonrpc: "2.0",
+							id: msg.id,
+							error: { code: -32031, message: "Inline context read permission denied" },
+						});
+						return;
+					}
+					const readRes = await callMcpJsonRpc(server.url, authHeader, initRes.sessionId, {
+						jsonrpc: "2.0",
+						id: 3,
+						method: "tools/call",
+						params: {
+							name: "lh_read_session_context",
+							arguments: { id: firstMatch.id, offsetBytes: firstMatch.offsetBytes, maxBytes: 256 },
+						},
+					});
+					outText = `Retrieved:${readRes.body?.result?.content?.[0]?.text ?? ""}`;
+				}
+				emitSessionUpdate(sessionId, {
+					sessionUpdate: "agent_message_chunk",
+					content: { type: "text", text: outText },
+				});
+				writeOut({
+					jsonrpc: "2.0",
+					id: msg.id,
+					result: {
+						stopReason: "end_turn",
+						usage: { inputTokens: 120, outputTokens: 25, totalTokens: 145 },
+					},
+				});
+				return;
+			}
+
 			if (
 				(streamMode === "mcp-tool" ||
 					streamMode === "thinking-only-then-mcp-tool" ||
@@ -1135,6 +1324,12 @@ rl.on("line", (line) => {
                             activePrompts.set(sessionId, { msgId: msg.id });
                             return;
                         }
+					}
+					if (process.env.FAKE_ACP_FINAL_CONTEXT_USED) {
+						emitSessionUpdate(sessionId, {
+							sessionUpdate: "usage_update",
+							used: Number(process.env.FAKE_ACP_FINAL_CONTEXT_USED),
+						});
 					}
 					emitSessionUpdate(sessionId, {
 						sessionUpdate: "agent_message_chunk",
@@ -1276,6 +1471,8 @@ rl.on("line", (line) => {
 					? JSON.parse(process.env.FAKE_ACP_TOOL_ARGS_JSON)
 					: { query: "status" };
 				if (process.env.FAKE_ACP_REQUIRE_MCP_PERMISSION === "1") {
+					const mcpServerName = process.env.FAKE_ACP_MCP_SERVER_NAME ?? "learnharness";
+					const format = process.env.FAKE_ACP_PERMISSION_FORMAT;
 					const permResponse = await sendClientRequest("session/request_permission", {
 						sessionId,
 						toolCall: {
@@ -1283,12 +1480,15 @@ rl.on("line", (line) => {
 							title: `learnharness_${toolName}`,
 							kind: "other",
 							status: "pending",
-							...(process.env.FAKE_ACP_PERMISSION_FORMAT === "cli-name" ? {
-								name: `mcp_${process.env.FAKE_ACP_MCP_SERVER_NAME ?? "learnharness"}_${toolName}`,
+							...(format === "cli-wrapper" ? {
+								name: "call_mcp_tool",
+								rawInput: { ServerName: mcpServerName, ToolName: toolName, Arguments: toolArgs },
+							} : format === "cli-name" ? {
+								name: `mcp_${mcpServerName}_${toolName}`,
 							} : { _meta: {
 								is_mcp_tool_call: true,
 								mcp: {
-									server: process.env.FAKE_ACP_MCP_SERVER_NAME ?? "learnharness",
+									server: mcpServerName,
 									tool: toolName,
 								},
 							} }),

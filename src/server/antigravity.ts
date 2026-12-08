@@ -8,25 +8,114 @@ import {
 import { shutdownAntigravityProcesses } from "../agent/antigravity/live-processes.ts";
 import { piModels } from "../agent/models.ts";
 import type { AntigravitySettings, AntigravityStatus } from "../core/contracts/antigravity.ts";
-import { ANTIGRAVITY_AUTH_KEY, antigravityBinaryPath, antigravityEnabled, antigravitySignedIn } from "./antigravity-config.ts";
+import {
+	ANTIGRAVITY_AUTH_KEY,
+	antigravityBinaryPath,
+	antigravityDisableTelemetry,
+	antigravityEnabled,
+	antigravitySignedIn,
+	invalidateAntigravityKeyringCache,
+} from "./antigravity-config.ts";
 import { createAntigravityModelsManager } from "./antigravity-provider.ts";
+import { reconcileBackgroundFollowUps } from "./jobs.ts";
 import { initAuthEnv } from "./keys.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
+import { createAntigravityUpdateManager } from "../agent/antigravity/updates.ts";
+import { readAntigravityModelsCache, sameAntigravityRuntime } from "../agent/antigravity/models-discovery.ts";
+import { settingsStore } from "../store/settings.ts";
+import { AntigravityUpdateInProgressError } from "../agent/antigravity/process-gate.ts";
 
 export { shutdownAntigravityProcesses };
 
 const INSTALLER_KEY = Symbol.for("lh.antigravityInstaller");
 const MODELS_KEY = Symbol.for("lh.antigravityModels");
+const UPDATES_KEY = Symbol.for("lh.antigravityUpdates");
+const MAINTENANCE_KEY = Symbol.for("lh.antigravityMaintenance");
+const PENDING_REFRESH_KEY = Symbol.for("lh.antigravityPendingCatalogRefreshes");
 const MAX_AUTH_BODY_BYTES = 16_384;
+
+function pendingRefreshCount(): number {
+	return (globalThis as Record<symbol, number | undefined>)[PENDING_REFRESH_KEY] ?? 0;
+}
+
+function setPendingRefreshCount(delta: number): void {
+	const g = globalThis as Record<symbol, number | undefined>;
+	g[PENDING_REFRESH_KEY] = Math.max(0, (g[PENDING_REFRESH_KEY] ?? 0) + delta);
+}
+
+function scheduleCatalogRefresh(after: Promise<void>, logLabel: string): void {
+	setPendingRefreshCount(1);
+	void after
+		.then(refreshAntigravityCatalogIfNeeded)
+		.catch((error: unknown) => {
+			console.error(logLabel, error);
+		})
+		.finally(() => {
+			setPendingRefreshCount(-1);
+		});
+}
+
+function modelsStatusWithPending(
+	models: AntigravityModelsManager,
+	enabled: boolean,
+	signedIn: boolean,
+) {
+	const base = models.getStatus();
+	return enabled && signedIn && pendingRefreshCount() > 0 && !base.discovering
+		? { ...base, discovering: true }
+		: base;
+}
 
 export type AntigravityInstallerManager = ReturnType<typeof createAntigravityInstallerManager>;
 export type AntigravityAuthManager = ReturnType<typeof createAntigravityAuthManager>;
 export type AntigravityModelsManager = ReturnType<typeof createAntigravityModelsManager>;
+export type AntigravityUpdateManager = ReturnType<typeof createAntigravityUpdateManager>;
+
+export function antigravityUpdates(): AntigravityUpdateManager {
+	const g = globalThis as Record<symbol, AntigravityUpdateManager | undefined>;
+	return g[UPDATES_KEY] ??= createAntigravityUpdateManager({
+		currentRuntime: () => resolveAntigravityRuntimeSync({ binaryPath: antigravityBinaryPath() }),
+		enabled: antigravityEnabled,
+		hasOverride: () => Boolean(antigravityBinaryPath() || process.env.LH_ANTIGRAVITY_BIN?.trim()),
+		autoUpdate: () => settingsStore.readSettings()?.antigravity?.autoUpdate !== false,
+		onSuccess: async () => { await refreshAntigravityCatalogIfNeeded(); },
+	});
+}
+
+async function refreshAntigravityCatalogIfNeeded(): Promise<void> {
+	if (!antigravityEnabled() || !antigravitySignedIn()) return;
+	const binaryPath = antigravityBinaryPath();
+	const { runtime } = await resolveAntigravityRuntime({ binaryPath });
+	if (!runtime || !antigravityEnabled() || binaryPath !== antigravityBinaryPath() ||
+		antigravityAuth().isSigningOut() || !antigravitySignedIn()) return;
+	const cache = readAntigravityModelsCache();
+	if (cache?.models.length && sameAntigravityRuntime(cache.runtime, runtime)) return;
+	await antigravityModels().refresh(runtime);
+}
+
+/** Startup and idle retries only; status GETs never install or update software. */
+export function initializeAntigravityMaintenance(): void {
+	if (process.env.NODE_ENV === "test" || process.env.NEXT_PHASE === "phase-production-build") return;
+	const g = globalThis as Record<symbol, NodeJS.Timeout | undefined>;
+	if (g[MAINTENANCE_KEY]) return;
+	const tick = () => {
+		if (antigravityEnabled() && !antigravityInstaller().isBusy()) {
+			initAuthEnv();
+			antigravityUpdates().startUpdate({ automatic: true });
+		}
+	};
+	g[MAINTENANCE_KEY] = setInterval(tick, 60_000);
+	g[MAINTENANCE_KEY].unref();
+	tick();
+	scheduleCatalogRefresh(antigravityUpdates().waitForIdle(), "[antigravity] Could not initialize models:");
+}
 
 export function antigravityInstaller(): AntigravityInstallerManager {
 	const g = globalThis as Record<symbol, AntigravityInstallerManager | undefined>;
 	if (!g[INSTALLER_KEY]) {
-		g[INSTALLER_KEY] = createAntigravityInstallerManager();
+		g[INSTALLER_KEY] = createAntigravityInstallerManager({
+			disableTelemetry: antigravityDisableTelemetry,
+		});
 	}
 	return g[INSTALLER_KEY];
 }
@@ -36,6 +125,7 @@ export function antigravityModels(): AntigravityModelsManager {
 	if (!g[MODELS_KEY]) {
 		g[MODELS_KEY] = createAntigravityModelsManager({
 			currentRuntime: () => resolveAntigravityRuntimeSync({ binaryPath: antigravityBinaryPath() }),
+			disableTelemetry: antigravityDisableTelemetry,
 		});
 	}
 	return g[MODELS_KEY];
@@ -47,7 +137,10 @@ export function antigravityAuth(): AntigravityAuthManager {
 		const models = antigravityModels();
 		g[ANTIGRAVITY_AUTH_KEY] = createAntigravityAuthManager({
 			isSignedIn: antigravitySignedIn,
+			disableTelemetry: antigravityDisableTelemetry,
+			onAuthStateChanged: invalidateAntigravityKeyringCache,
 			onSignedIn: async (runtime) => {
+				invalidateAntigravityKeyringCache();
 				if (antigravityEnabled() && !g[ANTIGRAVITY_AUTH_KEY]?.isSigningOut()) await models.refresh(runtime);
 			},
 		});
@@ -59,9 +152,22 @@ export async function antigravitySettingsChanged(
 	previous: AntigravitySettings | undefined,
 	current: AntigravitySettings | undefined,
 ): Promise<void> {
+	if (current?.enabled === true) initializeAntigravityMaintenance();
+	if (current?.enabled === true && previous?.enabled !== true && process.env.NODE_ENV !== "test") {
+		if (!antigravityInstaller().isBusy()) {
+			initAuthEnv();
+			antigravityUpdates().startUpdate({ automatic: true });
+		}
+		scheduleCatalogRefresh(antigravityUpdates().waitForIdle(), "[antigravity] Could not load models after activation:");
+	}
+	if ((previous?.allowBackgroundUse === true) !== (current?.allowBackgroundUse === true) ||
+		(previous?.enabled === true) !== (current?.enabled === true)) {
+		reconcileBackgroundFollowUps();
+	}
 	if (previous?.enabled !== true ||
 		(current?.enabled === true && previous.binaryPath === current.binaryPath)) return;
 
+	antigravityInstaller().abortInstall();
 	const models = antigravityModels();
 	const cancelled = models.cancelRefresh();
 	models.clearError();
@@ -129,12 +235,41 @@ export async function antigravityStatus(
 	models: AntigravityModelsManager = antigravityModels(),
 ): Promise<AntigravityStatus> {
 	initAuthEnv();
+	invalidateAntigravityKeyringCache();
+	const enabled = antigravityEnabled();
+	const authState = auth.getState();
 	const base = await installer.getStatus({
-		enabled: antigravityEnabled(),
+		enabled,
 		binaryPath: antigravityBinaryPath() ?? null,
-		auth: auth.getState(),
+		auth: authState,
 	});
-	return { ...base, models: models.getStatus() };
+	return {
+		...base,
+		models: modelsStatusWithPending(models, enabled, authState.signedIn),
+		updates: antigravityUpdates().getStatus(),
+	};
+}
+
+export async function antigravityUpdateResponse(
+	request: Request,
+	deps: {
+		enabled?: () => boolean;
+		updates?: AntigravityUpdateManager;
+		inspect?: () => Promise<AntigravityStatus>;
+		installing?: () => boolean;
+	} = {},
+): Promise<Response> {
+	if (request.method !== "POST") return Response.json({ error: "Unsupported method." }, { status: 405, headers: HEADERS });
+	if (!isAuthorized(request)) return Response.json({ error: "Antigravity updates require a same-origin LearnHarness request." }, { status: 403, headers: HEADERS });
+	if (!(deps.enabled ?? antigravityEnabled)()) return Response.json({ error: "Antigravity is disabled." }, { status: 403, headers: HEADERS });
+	if ((deps.installing ?? (() => antigravityInstaller().isBusy()))()) return Response.json({ error: "Installation is currently in progress." }, { status: 409, headers: HEADERS });
+	initAuthEnv();
+	const result = (deps.updates ?? antigravityUpdates()).startUpdate({ automatic: false });
+	if (!result.started && result.reason === "unavailable") return Response.json({ error: "LearnHarness could not access the Antigravity CLI update state." }, { status: 503, headers: HEADERS });
+	if (!result.started) return Response.json({ error: result.reason === "busy"
+		? "Antigravity is in use. Try updating after the current session finishes."
+		: "Update this installation through its package manager, or use the official CLI installation." }, { status: 409, headers: HEADERS });
+	return Response.json(await (deps.inspect ?? antigravityStatus)(), { status: 202, headers: HEADERS });
 }
 
 export async function antigravityStatusResponse(
@@ -188,18 +323,36 @@ export async function antigravityInstallResponse(
 	const getBinaryPath = deps.binaryPath ?? antigravityBinaryPath;
 
 	if (request.method === "POST") {
-		installer.startInstall();
+		if (!installer.isBusy() && antigravityUpdates().getStatus().busy) {
+			return Response.json({ error: "Antigravity CLI update is in progress." }, { status: 409, headers: HEADERS });
+		}
+		const install = installer.startInstall(getBinaryPath());
+		if (!install.started && !installer.isBusy()) return Response.json({ error: "Clear the explicit binary path before installing the official CLI." }, { status: 409, headers: HEADERS });
+		if (install.started && !deps.installer) {
+			scheduleCatalogRefresh(installer.waitForIdle(), "[antigravity] Could not load models after installation:");
+		}
+		const authState = auth.getState();
 		const status = await installer.getStatus({
 			enabled: true,
 			binaryPath: getBinaryPath() ?? null,
-			auth: auth.getState(),
+			auth: authState,
 		});
-		return Response.json({ ...status, models: models.getStatus() }, { status: 202, headers: HEADERS });
+		return Response.json(
+			{
+				...status,
+				models: modelsStatusWithPending(models, true, authState.signedIn),
+				updates: antigravityUpdates().getStatus(),
+			},
+			{ status: 202, headers: HEADERS },
+		);
 	}
 
 	const removed = installer.remove();
 	if (removed.conflict) {
 		return Response.json({ error: "Installation is currently in progress." }, { status: 409, headers: HEADERS });
+	}
+	if (antigravityUpdates().getStatus().busy) {
+		return Response.json({ error: "Antigravity CLI update is in progress." }, { status: 409, headers: HEADERS });
 	}
 	piModels();
 	const status = await installer.getStatus({
@@ -207,7 +360,7 @@ export async function antigravityInstallResponse(
 		binaryPath: getBinaryPath() ?? null,
 		auth: auth.getState(),
 	});
-	return Response.json({ ...status, models: models.getStatus(), removed: removed.removed }, { headers: HEADERS });
+	return Response.json({ ...status, models: models.getStatus(), updates: antigravityUpdates().getStatus(), removed: removed.removed }, { headers: HEADERS });
 }
 
 export async function antigravityAuthResponse(
@@ -248,11 +401,12 @@ export async function antigravityAuthResponse(
 			binaryPath: getBinaryPath() ?? null,
 			auth: authState,
 		});
-		return Response.json({ ...status, models: models.getStatus() }, { status: httpStatus, headers: HEADERS });
+		return Response.json({ ...status, models: models.getStatus(), updates: antigravityUpdates().getStatus() }, { status: httpStatus, headers: HEADERS });
 	};
 
 	const performLogout = async () => {
 		try {
+			if (antigravityUpdates().getStatus().busy) throw new AntigravityUpdateInProgressError();
 			const binaryPath = getBinaryPath();
 			const cancelled = models.cancelRefresh();
 			const authState = await auth.logout(async () => {
@@ -262,7 +416,7 @@ export async function antigravityAuthResponse(
 			return respondWithStatus(authState, 200);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : "Could not sign out of Antigravity.";
-			return Response.json({ error: msg }, { status: 502, headers: HEADERS });
+			return Response.json({ error: msg }, { status: err instanceof AntigravityUpdateInProgressError ? 409 : 502, headers: HEADERS });
 		} finally {
 			models.clearError();
 			piModels();
@@ -286,6 +440,7 @@ export async function antigravityAuthResponse(
 	const attemptId = typeof body.attemptId === "string" && body.attemptId.trim() ? body.attemptId.trim() : undefined;
 
 	if (action === "start") {
+		if (installer.isBusy() || antigravityUpdates().getStatus().busy) return Response.json({ error: "Antigravity CLI installation or update is in progress." }, { status: 409, headers: HEADERS });
 		const binaryPath = getBinaryPath();
 		const resolution = await resolveRuntime(binaryPath);
 		if (!enabled() || binaryPath !== getBinaryPath() || auth.isSigningOut()) {
@@ -370,6 +525,7 @@ export async function antigravityModelsResponse(
 	const getBinaryPath = deps.binaryPath ?? antigravityBinaryPath;
 	const resolveRuntime = deps.resolveRuntime ?? ((bin?: string) => resolveAntigravityRuntime({ binaryPath: bin }));
 
+	if (installer.isBusy() || antigravityUpdates().getStatus().busy) return Response.json({ error: "Antigravity CLI installation or update is in progress." }, { status: 409, headers: HEADERS });
 	if (auth.isSigningOut() || !auth.getState().signedIn) {
 		return Response.json(
 			{ error: "Sign in with Google before refreshing Antigravity models." },
@@ -399,10 +555,10 @@ export async function antigravityModelsResponse(
 	const modelsStatus = models.getStatus();
 	if (!result.ok) {
 		return Response.json(
-			{ ...status, models: modelsStatus, error: result.error },
+			{ ...status, models: modelsStatus, updates: antigravityUpdates().getStatus(), error: result.error },
 			{ status: result.cancelled ? 409 : 502, headers: HEADERS },
 		);
 	}
 
-	return Response.json({ ...status, models: modelsStatus }, { status: 200, headers: HEADERS });
+	return Response.json({ ...status, models: modelsStatus, updates: antigravityUpdates().getStatus() }, { status: 200, headers: HEADERS });
 }

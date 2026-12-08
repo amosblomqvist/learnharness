@@ -4,12 +4,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { AUTH_FILE, PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
+import { writeFileAtomicSync } from "../../fs/atomic-write.ts";
 import {
 	ANTIGRAVITY_AUTH_URL_MARKER,
 	ANTIGRAVITY_ENV_STRIP_KEYS,
 	ANTIGRAVITY_PROFILE_DIRNAME,
 	LINUX_CA_BUNDLE_PATHS,
 } from "./constants.ts";
+import { deleteEnvKeys } from "./process-gate.ts";
 
 function defaultFileExists(filePath: string): boolean {
 	try {
@@ -28,11 +30,8 @@ function defaultDirExists(dirPath: string): boolean {
 }
 
 function writeFileAtomic(filePath: string, content: string, mode = 0o600): void {
-	const dir = path.dirname(filePath);
-	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-	fs.writeFileSync(tmp, content, { encoding: "utf8", mode });
-	fs.renameSync(tmp, filePath);
+	fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+	writeFileAtomicSync(filePath, content, { mode });
 }
 
 /** Resolves the isolated Antigravity Profile (`GEMINI_HOME`) beside `LH_AUTH_FILE`
@@ -272,9 +271,7 @@ export function buildAntigravityEnvironment({
 	fileExists = defaultFileExists,
 }: BuildAntigravityEnvOptions): NodeJS.ProcessEnv {
 	const env = externalCliEnv(baseEnv as NodeJS.ProcessEnv);
-	for (const key of ANTIGRAVITY_ENV_STRIP_KEYS) {
-		delete env[key];
-	}
+	deleteEnvKeys(env, ANTIGRAVITY_ENV_STRIP_KEYS, platform);
 	env.GEMINI_HOME = geminiHome;
 	env.TMPDIR = tempDir;
 	env.AGY_ACP_FORCE_FILE_STORAGE = "1";
@@ -346,7 +343,7 @@ export function createBrowserWrapper(options: {
 		scriptPath = path.join(dir, "open-url.cmd");
 		fs.writeFileSync(
 			scriptPath,
-			`@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${nodePath}" "${helperPath}" %*\r\n`,
+			`@echo off\r\nsetlocal DisableDelayedExpansion\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${nodePath}" "${helperPath}" "%~1"\r\n`,
 			{ encoding: "utf8" },
 		);
 	} else {
@@ -358,6 +355,25 @@ export function createBrowserWrapper(options: {
 		const xdgOpenPath = path.join(dir, "xdg-open");
 		fs.writeFileSync(xdgOpenPath, wrapperScript, { encoding: "utf8", mode: 0o700 });
 		fs.chmodSync(xdgOpenPath, 0o700);
+
+		if (platform === "darwin") {
+			const openShimPath = path.join(dir, "open");
+			const openShim = [
+				"#!/bin/sh",
+				'for arg in "$@"; do',
+				'  case "$arg" in',
+				"    https://accounts.google.com/*|https://learnharness.invalid/*)",
+				"      export ELECTRON_RUN_AS_NODE=1",
+				`      exec ${shellQuotePosix(nodePath)} ${shellQuotePosix(helperPath)} "$arg"`,
+				"      ;;",
+				"  esac",
+				"done",
+				'exec /usr/bin/open "$@"',
+				"",
+			].join("\n");
+			fs.writeFileSync(openShimPath, openShim, { encoding: "utf8", mode: 0o700 });
+			fs.chmodSync(openShimPath, 0o700);
+		}
 	}
 
 	return {
@@ -365,7 +381,7 @@ export function createBrowserWrapper(options: {
 		scriptPath,
 		capturedUrlPath,
 		cleanup: () => {
-			fs.rmSync(dir, { recursive: true, force: true });
+			fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
 		},
 	};
 }
@@ -390,16 +406,17 @@ export async function verifyBrowserWrapper(
 		fs.accessSync(scriptPath, fs.constants.X_OK);
 	}
 
-	const probeUrl = "https://learnharness.invalid/browser-preflight";
+	const probeUrl = "https://learnharness.invalid/browser-preflight?response_type=code&client_id=preflight&state=ok";
 	const expectedLine = `${ANTIGRAVITY_AUTH_URL_MARKER}${JSON.stringify(probeUrl)}`;
 
 	await new Promise<void>((resolve, reject) => {
-		const child = spawn(platform === "win32" ? `"${scriptPath}"` : scriptPath, [probeUrl], {
+		const windows = platform === "win32";
+		const child = spawn(windows ? `"${scriptPath}"` : scriptPath, [windows ? `"${probeUrl}"` : probeUrl], {
 			cwd: path.dirname(scriptPath),
 			env: { ...(options.env ?? process.env), ELECTRON_RUN_AS_NODE: "1" },
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
-			shell: platform === "win32",
+			shell: windows,
 		});
 		let stderr = "";
 		let settled = false;

@@ -11,8 +11,15 @@ export interface LiveAntigravityProcess {
 /** Idle ceiling for ACP processes parked without conversation continuation. */
 export const LIVE_PROCESS_IDLE_TIMEOUT_MS = ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS;
 
+// agy retries held MCP calls after three minutes. Cancel before that retry
+// so the learner's subsequent answer can replay into a fresh ACP session.
+export const ANTIGRAVITY_PARKED_TOOL_MAX_WAIT_MS = 150_000;
+export const ANTIGRAVITY_MAX_PARKED_PROCESSES = 6;
+
 /** Test seam (mirrors src/agent/claude-code/live-processes.ts). */
 export const antigravityIdleTimeoutMs = { current: LIVE_PROCESS_IDLE_TIMEOUT_MS };
+export const antigravityParkedToolMaxWaitMs = { current: ANTIGRAVITY_PARKED_TOOL_MAX_WAIT_MS };
+export const antigravityMaxParkedProcesses = { current: ANTIGRAVITY_MAX_PARKED_PROCESSES };
 
 const ACTIVE_KEY = Symbol.for("lh.antigravityActiveProcesses");
 const PARKED_KEY = Symbol.for("lh.antigravityParkedProcesses");
@@ -102,14 +109,25 @@ export function unregisterActiveAntigravityProcess(proc: LiveAntigravityProcess)
 	syncShutdownHooks();
 }
 
-export function parkAntigravityProcess(proc: LiveAntigravityProcess, keepAlive = false): void {
+export function parkAntigravityProcess(
+	proc: LiveAntigravityProcess,
+	timeoutMs: number | null = antigravityIdleTimeoutMs.current,
+): void {
 	unparkAntigravityProcess(proc);
-	const timer = keepAlive ? null : setTimeout(() => {
+	const parked = parkedRegistry();
+	const max = Math.max(1, antigravityMaxParkedProcesses.current);
+	while (parked.size >= max) {
+		const oldest = parked.keys().next().value;
+		if (!oldest) break;
+		unparkAntigravityProcess(oldest);
+		void oldest.kill();
+	}
+	const timer = timeoutMs === null ? null : setTimeout(() => {
 		unparkAntigravityProcess(proc);
 		void proc.kill();
-	}, antigravityIdleTimeoutMs.current);
+	}, timeoutMs);
 	timer?.unref();
-	parkedRegistry().set(proc, timer);
+	parked.set(proc, timer);
 	syncShutdownHooks();
 }
 

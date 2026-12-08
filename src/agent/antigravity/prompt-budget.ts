@@ -24,10 +24,7 @@ export function antigravityPromptBytes(blocks: readonly AcpPromptBlock[]): numbe
 }
 
 export function assertAntigravityPromptFits(blocks: readonly AcpPromptBlock[]): void {
-	assertAntigravityPromptByteCountFits(antigravityPromptBytes(blocks));
-}
-
-export function assertAntigravityPromptByteCountFits(bytes: number): void {
+	const bytes = antigravityPromptBytes(blocks);
 	if (bytes > ANTIGRAVITY_MAX_PROMPT_BYTES) {
 		throw new Error(`Antigravity context is too large to transfer safely (${bytes} UTF-8 bytes; safe limit ${ANTIGRAVITY_MAX_PROMPT_BYTES}). The request was not sent. Retry after context compaction, reduce the new input, or switch models.`);
 	}

@@ -9,8 +9,10 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { sanitizeUserSettings } from "../src/core/settings.ts";
 import {
 	parseAgentSettingsBody,
+	parseAntigravitySettingsBody,
 	parseModelsSettingsBody,
 	parseAppearanceSettingsBody,
 	parseGeneralSettingsBody,
@@ -341,5 +343,34 @@ describe("parseModelsSettingsBody (model slots wave, 2026-09-20)", () => {
 		assert.equal(parseModelsSettingsBody({ cheap: { model: { provider: "x" } } }).ok, false);
 		assert.equal(parseModelsSettingsBody({ vision: { thinkingLevel: 7 } }).ok, false);
 		assert.equal(parseModelsSettingsBody("nope").ok, false);
+	});
+});
+
+describe("parseAntigravitySettingsBody & sanitizeUserSettings (allowBackgroundUse)", () => {
+	it("parses boolean allowBackgroundUse and rejects non-booleans", () => {
+		const enabled = parseAntigravitySettingsBody({ enabled: true, allowBackgroundUse: true });
+		assert.ok(enabled.ok);
+		assert.deepEqual(enabled.settings, { enabled: true, allowBackgroundUse: true });
+
+		const disabled = parseAntigravitySettingsBody({ enabled: true, allowBackgroundUse: false });
+		assert.ok(disabled.ok);
+		assert.deepEqual(disabled.settings, { enabled: true, allowBackgroundUse: false });
+
+		for (const bad of ["true", 1, 0, null, {}, []]) {
+			const rejected = parseAntigravitySettingsBody({ enabled: true, allowBackgroundUse: bad });
+			assert.equal(rejected.ok, false);
+			if (!rejected.ok) assert.match(rejected.error, /allowBackgroundUse must be a boolean/);
+		}
+	});
+
+	it("sanitizes antigravity.allowBackgroundUse strictly as boolean, defaulting to absent (off)", () => {
+		const missing = sanitizeUserSettings({ version: 1, antigravity: { enabled: true } });
+		assert.equal(missing?.antigravity?.allowBackgroundUse, undefined);
+
+		const invalid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, allowBackgroundUse: "yes" } });
+		assert.equal(invalid?.antigravity?.allowBackgroundUse, undefined);
+
+		const valid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, allowBackgroundUse: true } });
+		assert.equal(valid?.antigravity?.allowBackgroundUse, true);
 	});
 });

@@ -4,8 +4,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import {
+	ANTIGRAVITY_ACP_CLIENT_INFO,
+} from "../src/agent/antigravity/constants.ts";
+import {
 	AcpRpcError,
-	clientInfoForRuntime,
 	formatAntigravityError,
 	spawnAcpClient,
 } from "../src/agent/antigravity/acp-client.ts";
@@ -17,14 +19,6 @@ const fakeAcpCommand = { executablePath: process.execPath, args: [FAKE_ACP] };
 function makeTempRoot(prefix = "lh-agy-acp-"): string {
 	return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
-
-test("clientInfoForRuntime always uses the current stable Zed identity", () => {
-	assert.deepEqual(clientInfoForRuntime({ version: null }), { name: "zed", version: "1.30.2" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.4.5" }), { name: "zed", version: "1.30.2" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.5.0" }), { name: "zed", version: "1.30.2" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.5.1" }), { name: "zed", version: "1.30.2" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.6.0" }), { name: "zed", version: "1.30.2" });
-});
 
 test("formatAntigravityError adds Linux IPv6 remediation hint on AF_INET6 / enforce_kernel_ipv6_support", () => {
 	const msg = formatAntigravityError(
@@ -62,7 +56,7 @@ test("spawnAcpClient handles initialize, session/new metadata/disabledTools, con
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { ...fakeAcpCommand, version: "1.5.0" },
+		runtime: fakeAcpCommand,
 		onPermissionRequest: (params) => {
 			seenPermissions.push(params);
 		},
@@ -99,7 +93,8 @@ test("spawnAcpClient handles initialize, session/new metadata/disabledTools, con
 				};
 			};
 		};
-		assert.deepEqual(recordedSessionNew.initParams.clientInfo, { name: "zed", version: "1.30.2" });
+		assert.deepEqual(recordedSessionNew.initParams.clientInfo, { ...ANTIGRAVITY_ACP_CLIENT_INFO });
+		assert.equal(recordedSessionNew.initParams.clientInfo.name, "learnharness");
 		assert.deepEqual(recordedSessionNew.initParams.clientCapabilities, {
 			fs: { readTextFile: false, writeTextFile: false },
 			terminal: false,
@@ -148,7 +143,7 @@ test("spawnAcpClient selects allow_once only when approvePermission returns true
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { ...fakeAcpCommand, version: "1.4.5" },
+		runtime: fakeAcpCommand,
 		approvePermission: () => true,
 	});
 
@@ -161,6 +156,63 @@ test("spawnAcpClient selects allow_once only when approvePermission returns true
 		) as { result?: { outcome?: { outcome?: string; optionId?: string } } };
 		assert.equal(recordedPerm.result?.outcome?.outcome, "selected");
 		assert.equal(recordedPerm.result?.outcome?.optionId, "allow_once");
+	} finally {
+		await client.close();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("spawnAcpClient declines session/request_permission when only allow_always is offered", async () => {
+	const root = makeTempRoot();
+	const geminiHome = path.join(root, "profile");
+	const tempDir = path.join(root, "tmp");
+	const cwd = path.join(root, "cwd");
+	const fakeScript = path.join(root, "perm-always-acp.mjs");
+	fs.mkdirSync(geminiHome, { recursive: true });
+	fs.mkdirSync(tempDir, { recursive: true });
+	fs.mkdirSync(cwd, { recursive: true });
+	fs.writeFileSync(
+		fakeScript,
+		`import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+let permResp = null;
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s1", configOptions: [] } });
+  if (msg.method === "session/prompt") {
+    return send({
+      jsonrpc: "2.0",
+      id: 9001,
+      method: "session/request_permission",
+      params: {
+        sessionId: "s1",
+        options: [{ optionId: "allow_always", kind: "allow_always", name: "Always" }],
+      },
+    });
+  }
+  if (msg.id === 9001) {
+    permResp = msg;
+    return send({ jsonrpc: "2.0", id: 3, result: { stopReason: "end_turn", outcome: permResp.result?.outcome } });
+  }
+});
+`,
+	);
+
+	const env = buildAntigravityEnvironment({ baseEnv: process.env, geminiHome, tempDir, harnessPath: "/tmp/lh" });
+	const client = spawnAcpClient({
+		cwd,
+		env,
+		runtime: { executablePath: process.execPath, args: [fakeScript], kind: "acp-server" },
+		approvePermission: () => true,
+	});
+	try {
+		await client.initialize(5_000);
+		const sess = await client.sessionNew({ cwd, mcpServers: [] }, 5_000);
+		const res = await client.prompt(sess.sessionId, [{ type: "text", text: "Hi" }], 5_000) as { outcome?: { outcome?: string } };
+		assert.equal(res.outcome?.outcome, "cancelled");
 	} finally {
 		await client.close();
 		fs.rmSync(root, { recursive: true, force: true });
@@ -189,7 +241,7 @@ test("spawnAcpClient surfaces AcpRpcError with IPv6 context on Linux stderr fail
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { ...fakeAcpCommand, version: "1.5.2" },
+		runtime: fakeAcpCommand,
 		platform: "linux",
 	});
 
@@ -229,7 +281,7 @@ test("spawnAcpClient enforces disabledTools=['run_workflow','search_web'] on ses
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { ...fakeAcpCommand, version: "1.5.2" },
+		runtime: fakeAcpCommand,
 	});
 
 	try {
@@ -288,7 +340,7 @@ test("client.close closes stdin cleanly first and escalates directly to SIGKILL 
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { ...fakeAcpCommand, version: "1.5.2" },
+		runtime: fakeAcpCommand,
 	});
 
 	try {
@@ -332,7 +384,7 @@ test("spawnAcpClient enables CLI session workers, passes profile flags, and refr
 		cwd,
 		env,
 		profileDir: geminiHome,
-		runtime: { ...fakeAcpCommand, kind: "cli", args: [FAKE_ACP, "acp"], version: "1.5.10" },
+		runtime: { ...fakeAcpCommand, kind: "cli", args: [FAKE_ACP, "acp"] },
 	});
 
 	try {
@@ -346,7 +398,59 @@ test("spawnAcpClient enables CLI session workers, passes profile flags, and refr
 		const recorded = JSON.parse(
 			fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-argv.json"), "utf8"),
 		) as { argv: string[] };
-		assert.deepEqual(recorded.argv, ["acp", "--process-per-session", "--gemini-dir", geminiHome, "--app-data-dir", "antigravity-acp"]);
+		assert.deepEqual(recorded.argv, [
+			"acp",
+			"--process-per-session",
+			"--disable-telemetry",
+			"--gemini-dir",
+			geminiHome,
+			"--app-data-dir",
+			"antigravity-acp",
+		]);
+	} finally {
+		await client.close();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("spawnAcpClient omits --disable-telemetry for CLI runtimes when disableTelemetry is false", async () => {
+	const root = makeTempRoot();
+	const geminiHome = path.join(root, "profile");
+	const tempDir = path.join(root, "tmp");
+	const cwd = path.join(root, "cwd");
+	fs.mkdirSync(geminiHome, { recursive: true });
+	fs.mkdirSync(tempDir, { recursive: true });
+	fs.mkdirSync(cwd, { recursive: true });
+
+	const env = buildAntigravityEnvironment({
+		baseEnv: {
+			...process.env,
+			FAKE_ACP_MODE: "cli-1510",
+			FAKE_ACP_RECORD_EVENTS: "1",
+		},
+		geminiHome,
+		tempDir,
+	});
+	const client = spawnAcpClient({
+		cwd,
+		env,
+		profileDir: geminiHome,
+		disableTelemetry: false,
+		runtime: { ...fakeAcpCommand, kind: "cli", args: [FAKE_ACP, "acp"] },
+	});
+	try {
+		await client.initialize(5_000);
+		const recorded = JSON.parse(
+			fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-argv.json"), "utf8"),
+		) as { argv: string[] };
+		assert.deepEqual(recorded.argv, [
+			"acp",
+			"--process-per-session",
+			"--gemini-dir",
+			geminiHome,
+			"--app-data-dir",
+			"antigravity-acp",
+		]);
 	} finally {
 		await client.close();
 		fs.rmSync(root, { recursive: true, force: true });
@@ -378,7 +482,7 @@ test("spawnAcpClient reports isStdoutDrained() === false on premature stdout des
 		const client = spawnAcpClient({
 			cwd,
 			env,
-			runtime: { ...fakeAcpCommand, version: "1.5.2" },
+			runtime: fakeAcpCommand,
 		});
 
 		try {
@@ -434,7 +538,7 @@ test("spawnAcpClient.close settles promptly as undrained if stdout is destroyed 
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { ...fakeAcpCommand, version: "1.5.2" },
+		runtime: fakeAcpCommand,
 	});
 
 	try {
@@ -456,6 +560,57 @@ test("spawnAcpClient.close settles promptly as undrained if stdout is destroyed 
 		assert.equal(client.isStdoutDrained(), false);
 	} finally {
 		await client.close({ stdoutDrainMs: 50 }).catch(() => {});
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("spawnAcpClient.sessionFork sends session/fork with metadata and returns a new sessionId", async () => {
+	const root = makeTempRoot("lh-agy-acp-fork-");
+	const geminiHome = path.join(root, "profile");
+	const tempDir = path.join(root, "tmp");
+	const cwd = path.join(root, "cwd");
+	fs.mkdirSync(geminiHome, { recursive: true });
+	fs.mkdirSync(tempDir, { recursive: true });
+	fs.mkdirSync(cwd, { recursive: true });
+
+	const env = buildAntigravityEnvironment({
+		baseEnv: {
+			...process.env,
+			FAKE_ACP_MODE: "cli-1510",
+			FAKE_ACP_FORK: "1",
+			FAKE_ACP_RECORD_EVENTS: "1",
+		},
+		geminiHome,
+		tempDir,
+	});
+
+	const client = spawnAcpClient({
+		cwd,
+		env,
+		profileDir: geminiHome,
+		runtime: { ...fakeAcpCommand, kind: "cli", args: [FAKE_ACP, "acp"] },
+	});
+
+	try {
+		const init = await client.initialize(5_000);
+		assert.ok((init.agentCapabilities?.sessionCapabilities as Record<string, unknown> | undefined)?.fork);
+		const created = await client.sessionNew({ cwd, mcpServers: [], systemPromptAppend: "Initial sys" }, 5_000);
+		const forked = await client.sessionFork(
+			{ sessionId: created.sessionId, cwd, mcpServers: [], systemPromptAppend: "Updated sys" },
+			5_000,
+		);
+		assert.ok(forked.sessionId);
+		assert.notEqual(forked.sessionId, created.sessionId);
+
+		const recorded = JSON.parse(
+			fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-fork.json"), "utf8"),
+		) as { params?: { sessionId?: string; cwd?: string; _meta?: { antigravity?: { systemPrompt?: { append?: string } } } }; newSessionId?: string };
+		assert.equal(recorded.params?.sessionId, created.sessionId);
+		assert.equal(recorded.params?.cwd, cwd);
+		assert.equal(recorded.params?._meta?.antigravity?.systemPrompt?.append, "Updated sys");
+		assert.equal(recorded.newSessionId, forked.sessionId);
+	} finally {
+		await client.close();
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });

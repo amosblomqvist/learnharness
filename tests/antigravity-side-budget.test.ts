@@ -34,7 +34,8 @@ const { sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { buildThinkingConfigFromRawValues, writeAntigravityModelsCache } = await import("../src/agent/antigravity/models-discovery.ts");
 const { resolveAntigravityRuntimeSync } = await import("../src/agent/antigravity/installation.ts");
 const { antigravityTokenFilePath, ensureAntigravityProfile } = await import("../src/agent/antigravity/profile.ts");
-const { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityPromptBytes, assertAntigravityPromptByteCountFits } = await import("../src/agent/antigravity/prompt-budget.ts");
+const { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityPromptBytes, assertAntigravityPromptFits } = await import("../src/agent/antigravity/prompt-budget.ts");
+const { planAntigravityPromptContext } = await import("../src/agent/antigravity/context-overflow.ts");
 const { planAntigravityPromptTransfer } = await import("../src/agent/antigravity/prompt-transfer.ts");
 const { ANTIGRAVITY_API } = await import("../src/agent/antigravity/constants.ts");
 const { toAntigravityPromptBlocks } = await import("../src/agent/antigravity/transcript.ts");
@@ -115,7 +116,7 @@ for (const [description, byteOverflow, tokenOverflow, lateByteFailure] of [
 		let measured = false;
 		faux.appendResponses([() => {
 			providerCalls++;
-			if (lateByteFailure) assertAntigravityPromptByteCountFits(ANTIGRAVITY_MAX_PROMPT_BYTES + 1);
+			if (lateByteFailure) assertAntigravityPromptFits([{ type: "text", text: "x".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES + 1) }]);
 			return fauxAssistantMessage("Synthetic continuation.");
 		}]);
 		const response = await handleChatRequest(new Request("http://offline.test/api/chat", {
@@ -150,6 +151,10 @@ for (const [description, byteOverflow, tokenOverflow, lateByteFailure] of [
 					assert.ok(bytesWithout(isLearnerAnswer) <= ANTIGRAVITY_MAX_PROMPT_BYTES);
 					assert.equal(byteCount > ANTIGRAVITY_MAX_PROMPT_BYTES, byteOverflow);
 					if (byteOverflow) {
+						const contextPlan = planAntigravityPromptContext(projected, projected);
+						assert.equal(contextPlan.overflowed, true);
+						assert.equal(contextPlan.inlineTools.length, 2);
+						assert.ok(antigravityPromptBytes(contextPlan.prompt) <= ANTIGRAVITY_MAX_PROMPT_BYTES);
 						const { preload, prompt } = planAntigravityPromptTransfer(blocks);
 						assert.ok(preload.length > 1);
 						for (const request of [...preload, prompt]) {

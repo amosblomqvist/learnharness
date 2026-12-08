@@ -1,9 +1,9 @@
 import type { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { writeFileAtomicSync } from "../../fs/atomic-write.ts";
 import {
 	AcpRpcError,
 	spawnAcpClient,
@@ -11,6 +11,7 @@ import {
 	type AcpConfigOption,
 	type AcpConfigOptionChoice,
 	type AcpConfigOptionGroup,
+	type CreateAcpClientOptions,
 } from "./acp-client.ts";
 import type { AntigravityRuntimeSource } from "../../core/contracts/antigravity.ts";
 import {
@@ -19,11 +20,19 @@ import {
 	ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS,
 } from "./constants.ts";
 import type { AntigravityRuntimeKind, ResolvedAntigravityRuntime } from "./installation.ts";
+import { acquireAntigravityProcessLease } from "./process-gate.ts";
 import {
 	antigravityModelsCachePath,
 	buildAntigravityEnvironment,
 	ensureAntigravityProfile,
 } from "./profile.ts";
+
+const UNSUPPORTED_MODEL_ID_PATTERN = /^gemini-pro-orchestrator(?:$|-)/i;
+
+/** Orchestrator models run multi-phase planning/delegation flows and are hidden from LearnHarness. */
+export function isUnsupportedAntigravityModelId(modelId: string): boolean {
+	return UNSUPPORTED_MODEL_ID_PATTERN.test(modelId.trim());
+}
 
 export const ALL_THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"off",
@@ -338,7 +347,6 @@ const VALID_RUNTIME_SOURCES = new Set<AntigravityRuntimeSource>([
 	"custom",
 	"managed",
 	"cli",
-	"t3-external",
 ]);
 const VALID_RUNTIME_KINDS = new Set<AntigravityRuntimeKind>(["acp-server", "cli"]);
 
@@ -492,9 +500,7 @@ export function writeAntigravityModelsCache(
 	};
 	const cachePath = antigravityModelsCachePath(options);
 	fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-	const tmp = `${cachePath}.tmp.${process.pid}.${randomUUID()}`;
-	fs.writeFileSync(tmp, `${JSON.stringify(cache, null, "\t")}\n`, { encoding: "utf8", mode: 0o644 });
-	fs.renameSync(tmp, cachePath);
+	writeFileAtomicSync(cachePath, `${JSON.stringify(cache, null, "\t")}\n`, { mode: 0o644 });
 	return cache;
 }
 
@@ -507,12 +513,26 @@ export interface DiscoverAntigravityModelsOptions {
 	spawnProcess?: typeof spawn;
 	modelProbeTimeoutMs?: number;
 	stdoutDrainMs?: number;
+	disableTelemetry?: boolean;
 	signal?: AbortSignal;
 }
 
 export async function discoverAntigravityModels(
 	runtime: ResolvedAntigravityRuntime,
 	options: DiscoverAntigravityModelsOptions = {},
+): Promise<AntigravityModelsCache> {
+	options.signal?.throwIfAborted();
+	const lease = acquireAntigravityProcessLease(runtime.executablePath);
+	try {
+		return await readAntigravityModelsFromAcp(runtime, options);
+	} finally {
+		lease.release();
+	}
+}
+
+async function readAntigravityModelsFromAcp(
+	runtime: ResolvedAntigravityRuntime,
+	options: DiscoverAntigravityModelsOptions,
 ): Promise<AntigravityModelsCache> {
 	const { signal } = options;
 	signal?.throwIfAborted();
@@ -537,6 +557,8 @@ export async function discoverAntigravityModels(
 	});
 
 	const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-models-"));
+	// Windows can still hold the ACP worker's directory briefly after exit.
+	const removeRunDir = () => fs.promises.rm(runDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
 	const cwd = path.join(runDir, "cwd");
 	const tempDir = path.join(runDir, "tmp");
 	fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
@@ -589,11 +611,12 @@ export async function discoverAntigravityModels(
 		initialSessionInferredIndices.clear();
 	};
 
-	const client = spawnAcpClient({
+	const clientOptions: CreateAcpClientOptions = {
 		cwd,
 		env,
 		runtime,
 		profileDir,
+		disableTelemetry: options.disableTelemetry,
 		platform,
 		spawnProcess: options.spawnProcess,
 		onRpcSettled: (method) => {
@@ -656,7 +679,14 @@ export async function discoverAntigravityModels(
 				}
 			}
 		},
-	});
+	};
+	let client: ReturnType<typeof spawnAcpClient>;
+	try {
+		client = spawnAcpClient(clientOptions);
+	} catch (error) {
+		await removeRunDir();
+		throw error;
+	}
 
 	const probeModelConfig = async (sessionId: string, configId: string, value: string) => {
 		inModelProbe = true;
@@ -743,8 +773,11 @@ export async function discoverAntigravityModels(
 			: (latestConfigOptions ?? []);
 
 		const modelOption = findModelConfigOption(initialConfigOptions);
-		if (!modelOption || modelOption.choices.length === 0) {
-			throw new Error("Antigravity ACP did not advertise any available models.");
+		const supportedChoices = (modelOption?.choices ?? []).filter(
+			(choice) => !isUnsupportedAntigravityModelId(choice.value),
+		);
+		if (!modelOption || supportedChoices.length === 0) {
+			throw new Error("Antigravity ACP did not advertise any supported models.");
 		}
 
 		initialModelId = modelOption.currentValue;
@@ -755,7 +788,7 @@ export async function discoverAntigravityModels(
 
 		const backfillCandidates: Array<{ index: number; choice: AcpConfigOptionChoice }> = [];
 
-		for (const choice of modelOption.choices) {
+		for (const choice of supportedChoices) {
 			signal?.throwIfAborted();
 			if (client.isClosed()) {
 				discovered.push(buildDiscoveredModel(choice, fallbackThoughtValues));
@@ -851,7 +884,6 @@ export async function discoverAntigravityModels(
 	} finally {
 		signal?.removeEventListener("abort", abort);
 		await client.close({ stdoutDrainMs: options.stdoutDrainMs }).catch(() => {});
-		// Windows can still hold the ACP worker's directory briefly after exit.
-		await fs.promises.rm(runDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+		await removeRunDir();
 	}
 }

@@ -19,8 +19,12 @@ import {
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
 import {
+	ANTIGRAVITY_MAX_PARKED_PROCESSES,
+	ANTIGRAVITY_PARKED_TOOL_MAX_WAIT_MS,
 	LIVE_PROCESS_IDLE_TIMEOUT_MS,
 	antigravityIdleTimeoutMs,
+	antigravityMaxParkedProcesses,
+	antigravityParkedToolMaxWaitMs,
 	getActiveAntigravityProcessCount,
 	getParkedAntigravityProcessCount,
 } from "../src/agent/antigravity/live-processes.ts";
@@ -29,6 +33,7 @@ import { antigravityTokenFilePath, ensureAntigravityProfile } from "../src/agent
 import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
 import { createAntigravityStream, type AntigravityStreamDeps } from "../src/agent/antigravity/stream.ts";
 import { streamSideAnswer } from "../src/agent/side-chat.ts";
+import { createWorkerRequestScope } from "../src/agent/worker-request-admission.ts";
 import { measuredContextTokens } from "../src/core/context-usage.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { shutdownAntigravityProcesses } from "../src/server/index.ts";
@@ -193,6 +198,7 @@ test("learner-question pause survives an independent side question and reuses AC
 		LH_AUTH_FILE: authFile,
 		FAKE_ACP_STREAM_MODE: "two-mcp-tools",
 		FAKE_ACP_CLI_WINDOW: "768000",
+		FAKE_ACP_FINAL_CONTEXT_USED: "160",
 		FAKE_ACP_RECORD_EVENTS: "1",
 	};
 
@@ -297,7 +303,9 @@ test("learner-question pause survives an independent side question and reuses AC
 		),
 	);
 	assert.equal(getFinalText(turn3Events), "Tools returned: 2x | score 1/1");
-	assert.equal((turn3Events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }> & { message: LhMessage }).message.cliContextWindow, 768000);
+	const final = (turn3Events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }> & { message: LhMessage }).message;
+	assert.equal(final.cliContextWindow, 768000);
+	assert.equal(measuredContextTokens([{ ...final, id: "final" }]), 160);
 	assert.equal(spawns.length, 1);
 
 	await waitForExit(spawns[0]!.child);
@@ -535,12 +543,15 @@ test("mismatch invalidation kills parked process and cold-starts replay preservi
 	}
 });
 
-test("10-minute idle timeout kills orphaned parked process and subsequent tool result cold-starts with replay", async (t) => {
+for (const kind of ["acp-server", "cli"] as const) {
+test(`${kind} parked deadline retires the worker and a late tool result cold-starts with replay`, async (t) => {
 	assert.equal(LIVE_PROCESS_IDLE_TIMEOUT_MS, 10 * 60_000);
-	const prevTimeout = antigravityIdleTimeoutMs.current;
-	antigravityIdleTimeoutMs.current = 45;
+	assert.equal(ANTIGRAVITY_PARKED_TOOL_MAX_WAIT_MS, 150_000);
+	const timeout = kind === "cli" ? antigravityParkedToolMaxWaitMs : antigravityIdleTimeoutMs;
+	const prevTimeout = timeout.current;
+	timeout.current = 45;
 	t.after(() => {
-		antigravityIdleTimeoutMs.current = prevTimeout;
+		timeout.current = prevTimeout;
 	});
 
 	const root = makeTempRoot(t);
@@ -549,7 +560,7 @@ test("10-minute idle timeout kills orphaned parked process and subsequent tool r
 	const streamFn = createAntigravityStream({
 		isEnabled: () => true,
 		isSignedIn: () => true,
-		resolveRuntime: () => fakeRuntime(),
+		resolveRuntime: () => kind === "cli" ? { ...fakeRuntime(), kind, args: [FAKE_ACP, "acp"] } : fakeRuntime(),
 		ensureProfile: () => profileDir,
 		spawnProcess: spySpawner(spawns, t),
 		env: {
@@ -563,10 +574,9 @@ test("10-minute idle timeout kills orphaned parked process and subsequent tool r
 	});
 
 	const user1: Message = { role: "user", content: "Pause and wait", timestamp: 1 };
+	const options = { sessionId: "idle-test", metadata: { lhConversation: kind === "cli" } };
 	const events1 = await collectEvents(
-		streamFn(testModel(), normalizeContext({ systemPrompt: "Sys", messages: [user1], tools: [ASK_USER_QUESTION_TOOL] }), {
-			sessionId: "idle-test",
-		}),
+		streamFn(testModel(), normalizeContext({ systemPrompt: "Sys", messages: [user1], tools: [ASK_USER_QUESTION_TOOL] }), options),
 	);
 	const call1 = getToolCalls(events1)[0]!;
 	assert.equal(getParkedAntigravityProcessCount(), 1);
@@ -591,11 +601,77 @@ test("10-minute idle timeout kills orphaned parked process and subsequent tool r
 		streamFn(
 			testModel(),
 			normalizeContext({ systemPrompt: "Sys", messages: [user1, assistantMsg, tr1], tools: [ASK_USER_QUESTION_TOOL] }),
-			{ sessionId: "idle-test" },
+			options,
 		),
 	);
 	assert.equal(spawns.length, 2);
 	assert.match(getFinalText(events2), /^Replayed \d+ blocks$/);
+});
+}
+
+test("parked pool retires the oldest worker when another learner wait would exceed the cap", async (t) => {
+	assert.equal(ANTIGRAVITY_MAX_PARKED_PROCESSES, 6);
+	const previous = antigravityMaxParkedProcesses.current;
+	antigravityMaxParkedProcesses.current = 2;
+	t.after(() => { antigravityMaxParkedProcesses.current = previous; });
+	const { profileDir } = makeSignedInProfile(makeTempRoot(t));
+	const spawns: SpawnRecord[] = [];
+	const stream = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntime: () => fakeRuntime(),
+		ensureProfile: () => profileDir,
+		spawnProcess: spySpawner(spawns, t),
+		env: { ...process.env, FAKE_ACP_STREAM_MODE: "mcp-tool", FAKE_ACP_TOOL_NAME: "ask_user_question" },
+	});
+	const context = normalizeContext({
+		messages: [{ role: "user", content: "Pause", timestamp: 1 }],
+		tools: [ASK_USER_QUESTION_TOOL],
+	});
+	for (const sessionId of ["oldest", "middle", "newest"]) {
+		getToolCalls(await collectEvents(stream(testModel(), context, { sessionId })));
+	}
+	await waitForExit(spawns[0]!.child);
+	await waitForDirRemoved(spawns[0]!.runDir);
+	assert.equal(getParkedAntigravityProcessCount(), 2);
+	assert.ok(spawns.slice(1).every(({ child }) => child.exitCode === null && child.signalCode === null));
+});
+
+test("worker releases its request slice while a held tool waits for same-worker continuation", async (t) => {
+	const { profileDir } = makeSignedInProfile(makeTempRoot(t));
+	const spawns: SpawnRecord[] = [];
+	const stream = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntime: () => fakeRuntime(),
+		ensureProfile: () => profileDir,
+		spawnProcess: spySpawner(spawns, t),
+		env: { ...process.env, FAKE_ACP_STREAM_MODE: "mcp-tool", FAKE_ACP_TOOL_NAME: "ask_user_question" },
+	});
+	const worker = createWorkerRequestScope(stream);
+	t.after(() => worker.close());
+	const user: Message = { role: "user", content: "Pause", timestamp: 1 };
+	const tools = [ASK_USER_QUESTION_TOOL];
+	const options = { sessionId: "worker-continuation" };
+	const first = await collectEvents(worker.streamFn(testModel(), normalizeContext({ messages: [user], tools }), options));
+	const done = first.at(-1);
+	assert.ok(done?.type === "done");
+	const call = getToolCalls(first)[0]!;
+	assert.equal(getParkedAntigravityProcessCount(), 1);
+	const answer: ToolResultMessage = {
+		role: "toolResult",
+		toolCallId: call.id,
+		toolName: call.name,
+		content: [{ type: "text", text: "Learner result" }],
+		isError: false,
+		timestamp: 2,
+	};
+	const second = await collectEvents(worker.streamFn(testModel(), normalizeContext({ messages: [user, done.message, answer], tools }), options));
+	assert.equal(getFinalText(second), "Tool returned: Learner result");
+	assert.equal(spawns.length, 1);
+	const final = second.at(-1);
+	assert.ok(final?.type === "done");
+	assert.equal(final.message.usage.totalTokens, 0, "prompt-wide usage cannot measure a continuation without a fresh update");
 });
 
 test("continued conversations deliver a late learner answer to the same parked process", async (t) => {
@@ -1198,4 +1274,104 @@ test("learner wait suspends the silence deadline and a stalled warm continuation
 	await waitForDirRemoved(spawns[0]!.runDir);
 	assert.equal(getParkedAntigravityProcessCount(), 0);
 	assert.equal(getActiveAntigravityProcessCount(), 0);
+});
+
+test("errored parked ACP process unregisters immediately and next turn after model switch cold-replays cleanly", { timeout: 15_000 }, async (t) => {
+	const root = makeTempRoot(t);
+	const { authFile, profileDir } = makeSignedInProfile(root);
+	const fakeScript = path.join(root, "park-error-acp.mjs");
+	fs.writeFileSync(
+		fakeScript,
+		`import readline from "node:readline";
+import fs from "node:fs";
+import path from "node:path";
+const rl = readline.createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let turnCount = 0;
+rl.on("line", async (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-park-err", configOptions: [] } });
+  if (msg.method === "session/set_config_option") return send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } });
+  if (msg.method === "session/prompt") {
+    const hasResult = JSON.stringify(msg.params?.prompt ?? []).includes("My answer");
+    if (!hasResult) {
+      const cfg = JSON.parse(fs.readFileSync(path.join(process.cwd(), "..", "gemini", "config", "mcp_config.json"), "utf8"));
+      const srv = Object.values(cfg.mcpServers)[0];
+      const initRes = await fetch(srv.serverUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json", "accept": "application/json, text/event-stream", ...srv.headers },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "f", version: "1" } } }),
+      });
+      const sid = initRes.headers.get("mcp-session-id");
+      fetch(srv.serverUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json", "accept": "application/json, text/event-stream", ...srv.headers, ...(sid ? { "mcp-session-id": sid } : {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ask_user_question", arguments: { question: "Q?" } } }),
+      }).catch(() => {});
+      setTimeout(() => send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "backend quota dropped while parked" } }), 120);
+      return;
+    }
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-park-err", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Recovered via cold replay" } } } }) + "\\n");
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+	);
+
+	let spawnCount = 0;
+	const stream = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntime: () => ({
+			source: "cli",
+			kind: "cli",
+			executablePath: process.execPath,
+			args: [fakeScript],
+			version: "1.5.26",
+		}),
+		ensureProfile: () => profileDir,
+		spawnProcess: ((_cmd: string, _args: readonly string[], opts?: unknown) => {
+			spawnCount++;
+			return spawn(process.execPath, [fakeScript], (opts ?? {}) as Parameters<typeof spawn>[2]);
+		}) as typeof spawn,
+		env: { ...process.env, LH_AUTH_FILE: authFile },
+	});
+	const user: Message = { role: "user", content: "Ask me", timestamp: 1 };
+	const tools = [ASK_USER_QUESTION_TOOL];
+	const first = await collectEvents(stream(testModel(), normalizeContext({ messages: [user], tools }), { sessionId: "park-err-switch" }));
+	const done = first.at(-1);
+	assert.equal(done?.type, "done");
+	if (done?.type !== "done") return;
+	const call = getToolCalls(first)[0]!;
+
+	// Wait for parked session/prompt error -> dead worker must be removed from both parked and active registries.
+	await sleep(300);
+	assert.equal(getParkedAntigravityProcessCount(), 0);
+	assert.equal(getActiveAntigravityProcessCount(), 0);
+
+	// Switch model and continue -> must spawn cleanly and complete without hijacking error.
+	const altModel = toPiAntigravityModel({
+		id: "gemini-flash",
+		name: "Gemini Flash",
+		reasoning: false,
+		supportedThinkingLevels: ["off"],
+		thinkingLevelMap: { off: null, minimal: null, low: null, medium: null, high: null, xhigh: null, max: null },
+		input: ["text"],
+		contextWindow: null,
+		maxTokens: null,
+	});
+	const result: ToolResultMessage = {
+		role: "toolResult",
+		toolCallId: call.id,
+		toolName: call.name,
+		content: [{ type: "text", text: "My answer" }],
+		isError: false,
+		timestamp: 2,
+	};
+	const second = await collectEvents(stream(altModel, normalizeContext({ messages: [user, done.message, result], tools }), { sessionId: "park-err-switch" }));
+	assert.equal(second.at(-1)?.type, "done");
+	assert.equal(getFinalText(second), "Recovered via cold replay");
+	assert.equal(spawnCount, 2);
 });

@@ -10,13 +10,42 @@ import {
 	ANTIGRAVITY_SESSION_NEW_TIMEOUT_MS,
 	ANTIGRAVITY_SET_CONFIG_TIMEOUT_MS,
 } from "./constants.ts";
+import type { AntigravityRuntimeKind, ResolvedAntigravityRuntime } from "./installation.ts";
 import {
-	antigravityRuntimeArgs,
-
-	type AntigravityRuntimeKind,
-	type ResolvedAntigravityRuntime,
-} from "./installation.ts";
+	ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE,
+	type AntigravityProcessLease,
+	setEnvKey,
+	spawnAntigravityProcess,
+} from "./process-gate.ts";
 import { touchAntigravityKeyringUnavailable } from "./profile.ts";
+
+/** Enables HTTP MCP session workers, CLI telemetry opt-out, and the isolated CLI profile. */
+export function antigravityRuntimeArgs(
+	runtime: Pick<ResolvedAntigravityRuntime, "kind" | "args">,
+	profileDir?: string,
+	options: { disableTelemetry?: boolean } = {},
+): string[] {
+	const args = [...runtime.args];
+	if (runtime.kind !== "cli") return args;
+	if (!args.includes("--process-per-session")) {
+		args.push("--process-per-session");
+	}
+	if (
+		options.disableTelemetry !== false &&
+		!args.includes("--disable-telemetry") &&
+		!args.includes("--disable_telemetry")
+	) {
+		args.push("--disable-telemetry");
+	}
+	if (!profileDir) return args;
+	if (!args.some((arg) => arg === "--gemini-dir" || arg.startsWith("--gemini-dir="))) {
+		args.push("--gemini-dir", profileDir);
+	}
+	if (!args.some((arg) => arg === "--app-data-dir" || arg.startsWith("--app-data-dir="))) {
+		args.push("--app-data-dir", "antigravity-acp");
+	}
+	return args;
+}
 
 /** Terminates an ACP child cleanly via `stdin` EOF first, escalating directly
  *  to `SIGKILL` on timeout so `agy_acp_server` never emits noisy absl `SIGTERM`
@@ -65,11 +94,6 @@ export async function terminateAcpProcess(
 		}, graceMs);
 		killTimer.unref();
 	});
-}
-
-export interface AcpClientInfo {
-	name: string;
-	version: string;
 }
 
 export interface AcpMcpHeader {
@@ -135,6 +159,10 @@ export interface AcpSessionLoadParams extends AcpSessionNewParams {
 }
 
 export interface AcpSessionResumeParams extends AcpSessionNewParams {
+	sessionId: string;
+}
+
+export interface AcpSessionForkParams extends AcpSessionNewParams {
 	sessionId: string;
 }
 
@@ -219,6 +247,8 @@ export interface AcpPermissionRequestParams {
 		name?: string;
 		title?: string;
 		kind?: string;
+		rawInput?: unknown;
+		args?: unknown;
 		_meta?: {
 			is_mcp_tool_call?: unknown;
 			mcp?: { server?: unknown; tool?: unknown };
@@ -270,10 +300,6 @@ export function formatAntigravityError(
 	return message;
 }
 
-export function clientInfoForRuntime(_runtime: Pick<ResolvedAntigravityRuntime, "version">): AcpClientInfo {
-	return ANTIGRAVITY_ACP_CLIENT_INFO;
-}
-
 type PendingRpc = {
 	method: string;
 	resolve: (result: unknown) => void;
@@ -284,12 +310,14 @@ type PendingRpc = {
 export interface CreateAcpClientOptions {
 	cwd: string;
 	env: NodeJS.ProcessEnv;
-	runtime: Pick<ResolvedAntigravityRuntime, "executablePath" | "args" | "version"> & {
+	runtime: Pick<ResolvedAntigravityRuntime, "executablePath" | "args"> & {
 		kind?: AntigravityRuntimeKind;
 	};
 	profileDir?: string;
+	disableTelemetry?: boolean;
 	platform?: NodeJS.Platform;
 	spawnProcess?: typeof spawn;
+	lease?: AntigravityProcessLease;
 	onSessionUpdate?: (sessionId: string | undefined, update: AcpSessionUpdate) => void;
 	onRpcSettled?: (method: string, ok: boolean) => void;
 	onPermissionRequest?: (params: AcpPermissionRequestParams) => void;
@@ -310,6 +338,7 @@ export interface AcpClient {
 	sessionNew(params: AcpSessionNewParams, timeoutMs?: number): Promise<AcpSessionNewResult>;
 	sessionLoad(params: AcpSessionLoadParams, timeoutMs?: number): Promise<AcpSessionNewResult>;
 	sessionResume(params: AcpSessionResumeParams, timeoutMs?: number): Promise<AcpSessionNewResult>;
+	sessionFork(params: AcpSessionForkParams, timeoutMs?: number): Promise<AcpSessionNewResult>;
 	setConfigOption(
 		sessionId: string,
 		configId: string,
@@ -347,7 +376,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
-	const spawnProcess = options.spawnProcess ?? spawn;
 	const platform = options.platform ?? process.platform;
 	const profileDir = options.profileDir ?? options.env.GEMINI_HOME;
 	const runtimeKind: AntigravityRuntimeKind = options.runtime.kind ?? "acp-server";
@@ -360,13 +388,48 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 			// Best-effort refresh; do not block synthetic tests.
 		}
 	}
-	const args = antigravityRuntimeArgs({ kind: runtimeKind, args: options.runtime.args }, profileDir);
-	const child = spawnProcess(options.runtime.executablePath, args, {
-		cwd: options.cwd,
-		env: options.env,
-		stdio: ["pipe", "pipe", "pipe"],
-		windowsHide: true,
-	});
+	const args = antigravityRuntimeArgs(
+		{ kind: runtimeKind, args: options.runtime.args },
+		profileDir,
+		{ disableTelemetry: options.disableTelemetry },
+	);
+	const spawnChild = (): ChildProcess => {
+		const spawnFn = options.spawnProcess ?? spawn;
+		if (!options.lease) {
+			return spawnAntigravityProcess(
+				options.runtime.executablePath,
+				args,
+				{
+					cwd: options.cwd,
+					env: options.env,
+					stdio: ["pipe", "pipe", "pipe"],
+					windowsHide: true,
+				},
+				options.spawnProcess,
+			);
+		}
+		const childEnv: Record<string, string | undefined> = { ...options.env };
+		setEnvKey(childEnv, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true", platform);
+		const spawned = spawnFn(options.runtime.executablePath, args, {
+			cwd: options.cwd,
+			env: childEnv as NodeJS.ProcessEnv,
+			stdio: ["pipe", "pipe", "pipe"],
+			windowsHide: true,
+		});
+		try {
+			options.lease.track(spawned, false);
+			return spawned;
+		} catch (error) {
+			spawned.on("error", () => {});
+			try {
+				spawned.kill("SIGKILL");
+			} catch {
+				// ignore
+			}
+			throw error;
+		}
+	};
+	const child = spawnChild();
 
 	let nextId = 1;
 	let closed = false;
@@ -559,8 +622,7 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 				approved = false;
 			}
 			const allowOption = approved
-				? (permissionParams.options?.find((o) => o?.kind === "allow_once" && typeof o.optionId === "string" && o.optionId.trim()) ??
-					permissionParams.options?.find((o) => o?.kind === "allow_always" && typeof o.optionId === "string" && o.optionId.trim()))
+				? permissionParams.options?.find((o) => o?.kind === "allow_once" && typeof o.optionId === "string" && o.optionId.trim())
 				: undefined;
 			sendRaw({
 				jsonrpc: "2.0",
@@ -675,7 +737,7 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 				"initialize",
 				{
 					protocolVersion: 1,
-					clientInfo: clientInfoForRuntime(options.runtime),
+					clientInfo: ANTIGRAVITY_ACP_CLIENT_INFO,
 					clientCapabilities: {
 						fs: { readTextFile: false, writeTextFile: false },
 						terminal: false,
@@ -711,6 +773,17 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 		sessionResume: (params, timeoutMs = ANTIGRAVITY_SESSION_NEW_TIMEOUT_MS) =>
 			request<AcpSessionNewResult>(
 				"session/resume",
+				{
+					sessionId: params.sessionId,
+					cwd: params.cwd,
+					mcpServers: params.mcpServers ?? [],
+					_meta: buildAntigravitySessionMeta(params),
+				},
+				timeoutMs,
+			),
+		sessionFork: (params, timeoutMs = ANTIGRAVITY_SESSION_NEW_TIMEOUT_MS) =>
+			request<AcpSessionNewResult>(
+				"session/fork",
 				{
 					sessionId: params.sessionId,
 					cwd: params.cwd,

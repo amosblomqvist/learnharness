@@ -6,6 +6,7 @@ import {
 } from "../agent/antigravity/installation.ts";
 import {
 	discoverAntigravityModels,
+	isUnsupportedAntigravityModelId,
 	isVerifiedManagedUsageUpdateRuntime,
 	readAntigravityModelsCache,
 	readAntigravityNativeContextLimits,
@@ -17,11 +18,14 @@ import { configureAntigravitySource } from "../agent/models.ts";
 import { createAntigravityProvider } from "../agent/antigravity/provider.ts";
 import { createAntigravityStream } from "../agent/antigravity/stream.ts";
 import type { AntigravityModelsStatus } from "../core/contracts/antigravity.ts";
-import { antigravityBinaryPath, antigravityEnabled, antigravityProviderSignedIn } from "./antigravity-config.ts";
-
-let providerStream = createAntigravityStream();
-export const antigravityContextPromptBytes: typeof providerStream.promptBytes = (model, context, options) =>
-	providerStream.promptBytes(model, context, options);
+import {
+	antigravityAckContextPreloading,
+	antigravityBackgroundAllowed,
+	antigravityBinaryPath,
+	antigravityDisableTelemetry,
+	antigravityEnabled,
+	antigravityProviderSignedIn,
+} from "./antigravity-config.ts";
 
 /** Display-only native limits; execution continues to use the provider model unchanged. */
 export function antigravityNativeContextLimits(): Map<string, number> {
@@ -31,9 +35,12 @@ export function antigravityNativeContextLimits(): Map<string, number> {
 
 export interface AntigravityAvailabilityDeps {
 	enabled?: () => boolean;
+	allowBackgroundUse?: () => boolean;
 	isSignedIn?: () => boolean;
 	readCache?: () => AntigravityModelsCache | null;
 	binaryPath?: () => string | undefined;
+	disableTelemetry?: () => boolean;
+	ackContextPreloading?: () => boolean;
 	resolveRuntimeSync?: (binaryPath?: string) => ResolvedAntigravityRuntime | null;
 }
 
@@ -48,7 +55,8 @@ export function antigravityAvailable(deps: AntigravityAvailabilityDeps = {}): bo
 	if (!signedIn()) return false;
 
 	const cache = (deps.readCache ?? readAntigravityModelsCache)();
-	if (!cache?.models.length) return false;
+	const supported = cache?.models.filter((m) => !isUnsupportedAntigravityModelId(m.id)) ?? [];
+	if (!cache || supported.length === 0) return false;
 
 	const binaryPath = (deps.binaryPath ?? antigravityBinaryPath)();
 	const resolveSync =
@@ -63,16 +71,21 @@ export function installAntigravityProviderSource(deps: AntigravityAvailabilityDe
 	const isSignedIn = deps.isSignedIn ?? antigravityProviderSignedIn;
 	const readCache = deps.readCache ?? (() => readAntigravityModelsCache());
 	const getBinaryPath = deps.binaryPath ?? antigravityBinaryPath;
+	const getDisableTelemetry = deps.disableTelemetry ?? antigravityDisableTelemetry;
+	const getAckContextPreloading = deps.ackContextPreloading ?? antigravityAckContextPreloading;
+	const getAllowBackgroundUse = deps.allowBackgroundUse ?? antigravityBackgroundAllowed;
 	const resolveSync =
 		deps.resolveRuntimeSync ?? ((bin?: string) => resolveAntigravityRuntimeSync({ binaryPath: bin }));
 
 	const streamSimple = createAntigravityStream({
 		isEnabled: enabled,
+		allowBackgroundUse: getAllowBackgroundUse,
 		binaryPath: getBinaryPath,
+		disableTelemetry: getDisableTelemetry,
+		ackContextPreloading: getAckContextPreloading,
 		isSignedIn,
 		resolveRuntime: resolveSync,
 	});
-	providerStream = streamSimple;
 
 	let fingerprint: string | undefined;
 
@@ -80,16 +93,17 @@ export function installAntigravityProviderSource(deps: AntigravityAvailabilityDe
 		const isEnabled = enabled();
 		const signedIn = isEnabled && isSignedIn();
 		const cache = signedIn ? readCache() : null;
+		const filteredCacheModels = cache?.models.filter((m) => !isUnsupportedAntigravityModelId(m.id)) ?? [];
 		const binaryPath = getBinaryPath() ?? null;
 		const runtime =
-			isEnabled && signedIn && cache && cache.models.length > 0 ? resolveSync(binaryPath ?? undefined) : null;
+			isEnabled && signedIn && filteredCacheModels.length > 0 ? resolveSync(binaryPath ?? undefined) : null;
 		const ready = sameAntigravityRuntime(cache?.runtime, runtime);
 		const allowInferredContextWindow = isVerifiedManagedUsageUpdateRuntime(runtime);
 		const effectiveModels =
 			ready && cache
 				? allowInferredContextWindow
-					? cache.models
-					: cache.models.map((m) =>
+					? filteredCacheModels
+					: filteredCacheModels.map((m) =>
 							m.contextWindowSource === "usage_update" ? { ...m, contextWindow: null } : m,
 						)
 				: [];
@@ -129,6 +143,7 @@ export interface AntigravityModelsManagerDeps {
 	discover?: (runtime: ResolvedAntigravityRuntime, options?: DiscoverAntigravityModelsOptions) => Promise<AntigravityModelsCache>;
 	readCache?: () => AntigravityModelsCache | null;
 	currentRuntime?: () => ResolvedAntigravityRuntime | null;
+	disableTelemetry?: () => boolean;
 	onUpdated?: () => void;
 }
 
@@ -152,8 +167,10 @@ export function createAntigravityModelsManager(deps: AntigravityModelsManagerDep
 	function getStatus(runtime = deps.currentRuntime?.()): AntigravityModelsStatus {
 		const cache = readCache();
 		const matchingCache = runtime === undefined || sameAntigravityRuntime(cache?.runtime, runtime) ? cache : null;
+		const supportedCount =
+			matchingCache?.models.filter((m) => !isUnsupportedAntigravityModelId(m.id)).length ?? 0;
 		return {
-			count: matchingCache?.models.length ?? 0,
+			count: supportedCount,
 			updatedAt: matchingCache?.updatedAt ?? null,
 			discovering: Boolean(inFlight && !inFlight.controller.signal.aborted &&
 				(runtime === undefined || sameAntigravityRuntime(inFlight.runtime, runtime))),
@@ -187,7 +204,11 @@ export function createAntigravityModelsManager(deps: AntigravityModelsManagerDep
 			try {
 				await cancelled;
 				signal.throwIfAborted();
-				const cache = await discover(runtime, { ...options, signal });
+				const cache = await discover(runtime, {
+					disableTelemetry: deps.disableTelemetry ? deps.disableTelemetry() : true,
+					...options,
+					signal,
+				});
 				signal.throwIfAborted();
 				inFlight = null;
 				onUpdated();

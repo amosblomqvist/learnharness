@@ -1,12 +1,11 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import type { spawn } from "node:child_process";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as readline from "node:readline";
 import type { AntigravityAuthPhase, AntigravityAuthState } from "../../core/contracts/antigravity.ts";
-import { clientInfoForRuntime, terminateAcpProcess } from "./acp-client.ts";
+import { AcpRpcError, AcpTimeoutError, spawnAcpClient, terminateAcpProcess, type AcpClient } from "./acp-client.ts";
 import {
 	ANTIGRAVITY_AUTH_URL_MARKER,
 	ANTIGRAVITY_AUTH_URL_WAIT_MS,
@@ -15,8 +14,13 @@ import {
 	ANTIGRAVITY_OAUTH_TIMEOUT_MS,
 	ANTIGRAVITY_STDERR_AUTH_PROMPT,
 } from "./constants.ts";
-import { antigravityRuntimeArgs, type ResolvedAntigravityRuntime } from "./installation.ts";
+import type { ResolvedAntigravityRuntime } from "./installation.ts";
 import { shutdownAntigravityProcesses } from "./live-processes.ts";
+import {
+	AntigravityUpdateInProgressError,
+	acquireAntigravityProcessLease,
+	type AntigravityProcessLease,
+} from "./process-gate.ts";
 import {
 	buildAntigravityEnvironment,
 	createBrowserWrapper,
@@ -25,7 +29,6 @@ import {
 	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
 	resolveAntigravityProfileDir,
-	touchAntigravityKeyringUnavailable,
 	verifyBrowserWrapper,
 	type BrowserWrapper,
 } from "./profile.ts";
@@ -260,12 +263,14 @@ export interface AntigravityAuthManagerDeps {
 	spawnProcess?: typeof spawn;
 	ensureProfile?: () => string;
 	isSignedIn?: () => boolean;
+	disableTelemetry?: () => boolean;
 	clearModelsCache?: () => boolean;
 	clearTokenFile?: () => boolean;
 	createBrowserWrapper?: () => BrowserWrapper;
 	verifyBrowserWrapper?: (scriptPath: string) => Promise<void>;
 	forwardCallback?: (forwardUrl: string) => Promise<{ statusCode: number }>;
 	onSignedIn?: (runtime: ResolvedAntigravityRuntime) => Promise<void> | void;
+	onAuthStateChanged?: () => void;
 	authUrlWaitMs?: number;
 	oauthTimeoutMs?: number;
 	logoutTimeoutMs?: number;
@@ -281,7 +286,8 @@ interface ActiveAttempt {
 	redirectUri: string | null;
 	error: string | null;
 	cancelled: boolean;
-	child: ChildProcess | null;
+	authSettled: boolean;
+	client: AcpClient | null;
 	runDir: string | null;
 	browserWrapper: BrowserWrapper | null;
 	completionPromise: Promise<void>;
@@ -299,7 +305,6 @@ export class AntigravityAuthError extends Error {
 
 export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = {}) {
 	const platform = deps.platform ?? process.platform;
-	const spawnProcess = deps.spawnProcess ?? spawn;
 	const ensureProfile =
 		deps.ensureProfile ??
 		(() =>
@@ -376,10 +381,10 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 	}
 
 	async function cleanupAttemptResources(attempt: ActiveAttempt, forceTerm = false): Promise<void> {
-		if (attempt.child) {
-			const child = attempt.child;
-			attempt.child = null;
-			await terminateAcpProcess(child, { forceTerm });
+		if (attempt.client) {
+			const client = attempt.client;
+			attempt.client = null;
+			await client.close({ forceTerm, stdoutDrainMs: 0 }).catch(() => {});
 		}
 		if (attempt.browserWrapper) {
 			const wrapper = attempt.browserWrapper;
@@ -394,7 +399,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			const runDir = attempt.runDir;
 			attempt.runDir = null;
 			try {
-				fs.rmSync(runDir, { recursive: true, force: true });
+				fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
 			} catch {
 				// ignore
 			}
@@ -419,7 +424,8 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			redirectUri: null,
 			error: null,
 			cancelled: false,
-			child: null,
+			authSettled: false,
+			client: null,
 			runDir: null,
 			browserWrapper: null,
 			completionPromise: Promise.resolve(),
@@ -431,11 +437,9 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		syncSnapshotFromAttempt(attempt);
 
 		attempt.completionPromise = (async () => {
-			let rl: readline.Interface | null = null;
-			let stderrRl: readline.Interface | null = null;
 			let oauthTimer: ReturnType<typeof setTimeout> | null = null;
-			let initTimer: ReturnType<typeof setTimeout> | null = null;
 			let urlPollTimer: ReturnType<typeof setInterval> | null = null;
+			let lease: AntigravityProcessLease | undefined;
 
 			const finishAttempt = async (
 				nextPhase: AntigravityAuthPhase,
@@ -443,10 +447,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				forceTerm = false,
 			) => {
 				if (oauthTimer) clearTimeout(oauthTimer);
-				if (initTimer) clearTimeout(initTimer);
 				if (urlPollTimer) clearInterval(urlPollTimer);
-				rl?.close();
-				stderrRl?.close();
 				if (attempt.cancelled) {
 					attempt.phase = "cancelled";
 					attempt.authUrl = null;
@@ -465,6 +466,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			};
 
 			try {
+				lease = acquireAntigravityProcessLease(runtime.executablePath);
 				const profileDir = ensureProfile();
 				await shutdownAntigravityProcesses();
 				if (attempt.cancelled) {
@@ -472,9 +474,6 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 					return;
 				}
 				forgetAllAntigravityCheckpoints(profileDir);
-				if (runtime.kind === "cli") {
-					touchAntigravityKeyringUnavailable(profileDir, platform);
-				}
 				const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-auth-"));
 				const cwd = path.join(runDir, "cwd");
 				const tempDir = path.join(runDir, "tmp");
@@ -509,213 +508,144 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 					env.DISPLAY = ":0";
 				}
 
-				const child = spawnProcess(runtime.executablePath, antigravityRuntimeArgs(runtime, profileDir), {
+				let oauthTimedOut = false;
+				let oauthTimeoutReject: ((err: Error) => void) | null = null;
+
+				const acceptCandidateUrl = (rawUrl: string) => {
+					if (attempt.cancelled || attempt.authSettled) return;
+					const validated = parseAndValidateAntigravityOAuthUrl(rawUrl);
+					if (!validated) {
+						if (!attempt.authUrl) {
+							oauthTimeoutReject?.(new Error("Antigravity emitted an invalid OAuth authorization URL."));
+						}
+						return;
+					}
+					if (!attempt.authUrl) {
+						if (urlPollTimer) {
+							clearInterval(urlPollTimer);
+							urlPollTimer = null;
+						}
+						attempt.authUrl = validated.authUrl;
+						attempt.callbackPort = validated.port;
+						attempt.expectedState = validated.state;
+						attempt.redirectUri = validated.redirectUri;
+						if (attempt.phase === "starting") {
+							attempt.phase = "waiting";
+						}
+						syncSnapshotFromAttempt(attempt);
+						attempt.resolveUrlReady();
+					}
+				};
+
+				const client = spawnAcpClient({
+					runtime,
 					cwd,
 					env,
-					stdio: ["pipe", "pipe", "pipe"],
-					windowsHide: true,
+					profileDir,
+					disableTelemetry: deps.disableTelemetry ? deps.disableTelemetry() : true,
+					platform,
+					spawnProcess: deps.spawnProcess,
+					lease,
+					onStderrLine: (line) => {
+						if (attempt.cancelled || attempt.authSettled) return;
+						const extracted = extractAntigravityOAuthUrlFromLine(line);
+						if (extracted) acceptCandidateUrl(extracted.rawUrl);
+					},
 				});
-				attempt.child = child;
+				attempt.client = client;
 
-				let initDone = false;
-				let authSettled = false;
-				let stderrTail = "";
-
-				await new Promise<void>((resolveRun) => {
-					const failRun = (msg: string, forceTerm = true) => {
-						if (authSettled) return;
-						authSettled = true;
-						void finishAttempt("failed", msg, forceTerm).then(resolveRun);
-					};
-
-					const succeedRun = () => {
-						if (authSettled) return;
-						authSettled = true;
-						if (oauthTimer) clearTimeout(oauthTimer);
-						if (initTimer) clearTimeout(initTimer);
-						if (urlPollTimer) clearInterval(urlPollTimer);
-						if (!deps.onSignedIn) {
-							void finishAttempt("succeeded", null, false).then(resolveRun);
-							return;
-						}
-						void (async () => {
-							if (!attempt.cancelled) {
-								attempt.phase = "verifying";
-								attempt.authUrl = null;
-								syncSnapshotFromAttempt(attempt);
-							}
-							rl?.close();
-							stderrRl?.close();
-							await cleanupAttemptResources(attempt, false);
-							if (!attempt.cancelled) {
-								try {
-									await deps.onSignedIn!(runtime);
-								} catch {
-									// Sign-in succeeded even if initial model discovery fails.
-								}
-							}
-							await finishAttempt("succeeded", null, false);
-							resolveRun();
-						})();
-					};
-
-					oauthTimer = setTimeout(() => {
-						failRun("Google sign-in timed out before completing.", true);
-					}, oauthTimeoutMs);
-					oauthTimer.unref();
-
-					initTimer = setTimeout(() => {
-						if (!initDone) {
-							failRun("Antigravity runtime did not respond to initialize.", true);
-						}
-					}, initTimeoutMs);
-					initTimer.unref();
-
-					const acceptCandidateUrl = (rawUrl: string) => {
-						if (attempt.cancelled || authSettled) return;
-						const validated = parseAndValidateAntigravityOAuthUrl(rawUrl);
-						if (!validated) {
-							if (!attempt.authUrl) {
-								failRun("Antigravity emitted an invalid OAuth authorization URL.", true);
-							}
-							return;
-						}
-						if (!attempt.authUrl) {
+				if (wrapper.capturedUrlPath) {
+					const capturedUrlPath = wrapper.capturedUrlPath;
+					urlPollTimer = setInterval(() => {
+						if (attempt.cancelled || attempt.authSettled || attempt.authUrl) {
 							if (urlPollTimer) {
 								clearInterval(urlPollTimer);
 								urlPollTimer = null;
 							}
-							attempt.authUrl = validated.authUrl;
-							attempt.callbackPort = validated.port;
-							attempt.expectedState = validated.state;
-							attempt.redirectUri = validated.redirectUri;
-							if (attempt.phase === "starting") {
-								attempt.phase = "waiting";
-							}
-							syncSnapshotFromAttempt(attempt);
-							attempt.resolveUrlReady();
-						}
-					};
-
-					const handleCandidateLine = (line: string) => {
-						if (attempt.cancelled || authSettled) return;
-						const extracted = extractAntigravityOAuthUrlFromLine(line);
-						if (!extracted) return;
-						acceptCandidateUrl(extracted.rawUrl);
-					};
-
-					if (wrapper.capturedUrlPath) {
-						const capturedUrlPath = wrapper.capturedUrlPath;
-						urlPollTimer = setInterval(() => {
-							if (attempt.cancelled || authSettled || attempt.authUrl) {
-								if (urlPollTimer) {
-									clearInterval(urlPollTimer);
-									urlPollTimer = null;
-								}
-								return;
-							}
-							try {
-								const raw = fs.readFileSync(capturedUrlPath, "utf8").trim();
-								if (raw) {
-									const firstLine = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
-									if (firstLine) acceptCandidateUrl(firstLine);
-								}
-							} catch {
-								// file not written yet
-							}
-						}, 40);
-						urlPollTimer.unref();
-					}
-
-					if (child.stderr) {
-						stderrRl = readline.createInterface({ input: child.stderr });
-						stderrRl.on("line", (line) => {
-							if (stderrTail.length < 4096) {
-								stderrTail += `${line}\n`;
-							}
-							handleCandidateLine(line);
-						});
-					}
-
-					if (child.stdout) {
-						rl = readline.createInterface({ input: child.stdout });
-						rl.on("line", (line) => {
-							const trimmed = line.trim();
-							if (!trimmed) return;
-							let msg: {
-								id?: unknown;
-								error?: { message?: unknown };
-								result?: unknown;
-							};
-							try {
-								msg = JSON.parse(trimmed) as typeof msg;
-							} catch {
-								return;
-							}
-							if (msg.id === 1 && !initDone) {
-								initDone = true;
-								if (initTimer) clearTimeout(initTimer);
-								if (msg.error) {
-									const reason =
-										typeof msg.error.message === "string" ? msg.error.message : "initialize failed";
-									failRun(`Antigravity initialize failed: ${reason}`, false);
-									return;
-								}
-								const authReq = JSON.stringify({
-									jsonrpc: "2.0",
-									id: 2,
-									method: "authenticate",
-									params: { methodId: "oauth-personal" },
-								});
-								child.stdin?.write(`${authReq}\n`, (err) => {
-									if (err) failRun(`Failed sending authenticate request: ${err.message}`, true);
-								});
-								return;
-							}
-							if (msg.id === 2) {
-								if (msg.error) {
-									const reason =
-										typeof msg.error.message === "string" ? msg.error.message : "authentication failed";
-									failRun(`Google sign-in failed: ${reason}`, false);
-									return;
-								}
-								succeedRun();
-							}
-						});
-					}
-
-					child.on("error", (err) => {
-						failRun(`Failed to start Antigravity runtime: ${err.message}`, true);
-					});
-
-					child.on("close", (code) => {
-						if (authSettled) return;
-						if (attempt.cancelled) {
-							authSettled = true;
-							void finishAttempt("cancelled", null, false).then(resolveRun);
 							return;
 						}
-						const detail = stderrTail.trim() ? `: ${stderrTail.trim().slice(0, 240)}` : "";
-						failRun(`Antigravity exited before sign-in finished (code ${code ?? "null"})${detail}`, false);
-					});
+						try {
+							const raw = fs.readFileSync(capturedUrlPath, "utf8").trim();
+							if (raw) {
+								const firstLine = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
+								if (firstLine) acceptCandidateUrl(firstLine);
+							}
+						} catch {
+							// file not written yet
+						}
+					}, 40);
+					urlPollTimer.unref();
+				}
 
-					const initReq = JSON.stringify({
-						jsonrpc: "2.0",
-						id: 1,
-						method: "initialize",
-						params: {
-							protocolVersion: 1,
-							clientInfo: clientInfoForRuntime(runtime),
-							clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-						},
-					});
-					child.stdin?.write(`${initReq}\n`, (err) => {
-						if (err) failRun(`Failed sending initialize request: ${err.message}`, true);
-					});
+				const timeoutPromise = new Promise<never>((_resolve, reject) => {
+					oauthTimeoutReject = reject;
+					oauthTimer = setTimeout(() => {
+						oauthTimedOut = true;
+						reject(new Error("Google sign-in timed out before completing."));
+					}, oauthTimeoutMs);
+					oauthTimer.unref();
 				});
+
+				await Promise.race([
+					(async () => {
+						try {
+							await client.initialize(initTimeoutMs);
+						} catch (err) {
+							if (err instanceof AcpTimeoutError) {
+								throw new Error("Antigravity runtime did not respond to initialize.");
+							}
+							if (err instanceof AcpRpcError) {
+								throw new Error(`Antigravity initialize failed: ${err.message}`);
+							}
+							throw err;
+						}
+						try {
+							await client.authenticate("oauth-personal", oauthTimeoutMs);
+						} catch (err) {
+							if (err instanceof AcpTimeoutError) {
+								throw new Error("Google sign-in timed out before completing.");
+							}
+							if (err instanceof AcpRpcError) {
+								throw new Error(`Google sign-in failed: ${err.message}`);
+							}
+							throw err;
+						}
+					})(),
+					timeoutPromise,
+				]);
+
+				attempt.authSettled = true;
+				if (oauthTimer) clearTimeout(oauthTimer);
+				if (urlPollTimer) clearInterval(urlPollTimer);
+				if (attempt.cancelled) {
+					await finishAttempt("cancelled", null, false);
+					return;
+				}
+				deps.onAuthStateChanged?.();
+				if (deps.onSignedIn) {
+					attempt.phase = "verifying";
+					attempt.authUrl = null;
+					syncSnapshotFromAttempt(attempt);
+					await cleanupAttemptResources(attempt, false);
+					if (!attempt.cancelled) {
+						try {
+							await deps.onSignedIn(runtime);
+						} catch {
+							// Sign-in succeeded even if initial model discovery fails.
+						}
+					}
+				}
+				await finishAttempt(attempt.cancelled ? "cancelled" : "succeeded", null, oauthTimedOut);
 			} catch (err) {
+				attempt.authSettled = true;
+				if (attempt.cancelled) {
+					await finishAttempt("cancelled", null, false);
+					return;
+				}
 				const msg = err instanceof Error ? err.message : "Could not start Antigravity sign-in.";
 				await finishAttempt("failed", msg, true);
+			} finally {
+				lease?.release();
 			}
 		})();
 
@@ -729,7 +659,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 
 	async function submitCallback(callbackUrl: string, attemptId?: string): Promise<AntigravityAuthState> {
 		const current = active;
-		if (!current || (current.phase !== "waiting" && current.phase !== "verifying")) {
+		if (!current || current.phase !== "waiting" || current.authSettled) {
 			throw new AntigravityAuthError("No active Google sign-in attempt is waiting for a callback.", 409);
 		}
 		if (attemptId && attemptId !== current.attemptId) {
@@ -754,7 +684,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		try {
 			await forwardCallback(validated.forwardUrl);
 		} catch (err) {
-			if (active === current && !current.cancelled) {
+			if (active === current && !current.cancelled && !current.authSettled) {
 				current.phase = "waiting";
 				syncSnapshotFromAttempt(current);
 			}
@@ -790,8 +720,8 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		current.error = null;
 		syncSnapshotFromAttempt(current);
 		current.resolveUrlReady();
-		if (current.child) {
-			await terminateAcpProcess(current.child, { forceTerm: true });
+		if (current.client) {
+			await current.client.close({ forceTerm: true, stdoutDrainMs: 0 }).catch(() => {});
 		}
 		await current.completionPromise;
 		return getState();
@@ -808,24 +738,28 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 	async function performLogout(
 		runtimeOrResolver: ResolvedAntigravityRuntime | null | (() => Promise<ResolvedAntigravityRuntime | null>),
 	): Promise<AntigravityAuthState> {
+		let lease: AntigravityProcessLease | undefined;
+		let blockedByMaintenance = false;
+		let logoutSucceeded = false;
 		try {
 			if (active) await cancelAuth();
 			await shutdownAntigravityProcesses();
 			const runtime = typeof runtimeOrResolver === "function" ? await runtimeOrResolver() : runtimeOrResolver;
+			if (runtime) lease = acquireAntigravityProcessLease(runtime.executablePath);
 			const profileDir = runtime || deps.ensureProfile
 				? ensureProfile()
 				: resolveAntigravityProfileDir({ authFile: deps.authFile, env: deps.env });
 			forgetAllAntigravityCheckpoints(profileDir);
-			if (runtime) {
-				if (runtime.kind === "cli") {
-					touchAntigravityKeyringUnavailable(profileDir, platform);
-				}
+			if (!runtime) {
+				logoutSucceeded = true;
+			} else {
 				const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-logout-"));
 				const cwd = path.join(runDir, "cwd");
 				const tempDir = path.join(runDir, "tmp");
 				fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
 				fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 });
 
+				let client: AcpClient | null = null;
 				try {
 					const env = buildAntigravityEnvironment({
 						baseEnv: deps.env ?? process.env,
@@ -834,104 +768,54 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						harnessPath: runtime.harnessPath,
 						platform,
 					});
-
-					await new Promise<void>((resolve, reject) => {
-						const child = spawnProcess(runtime.executablePath, antigravityRuntimeArgs(runtime, profileDir), {
-							cwd,
-							env,
-							stdio: ["pipe", "pipe", "pipe"],
-							windowsHide: true,
-						});
-						const rl = child.stdout ? readline.createInterface({ input: child.stdout }) : null;
-						let settled = false;
-						let initDone = false;
-
-						const finish = (err?: Error) => {
-							if (settled) return;
-							settled = true;
-							clearTimeout(timer);
-							rl?.close();
-							void terminateAcpProcess(child, { forceTerm: false }).then(() => {
-								if (err) reject(err);
-								else resolve();
-							});
-						};
-
-						const timer = setTimeout(() => {
-							finish(new Error("Antigravity logout timed out."));
-						}, logoutTimeoutMs);
-						timer.unref();
-
-						rl?.on("line", (line) => {
-							const trimmed = line.trim();
-							if (!trimmed) return;
-							let msg: { id?: unknown; error?: { message?: unknown } };
-							try {
-								msg = JSON.parse(trimmed) as typeof msg;
-							} catch {
-								return;
-							}
-							if (msg.id === 1 && !initDone) {
-								initDone = true;
-								if (msg.error) {
-									finish(new Error(typeof msg.error.message === "string" ? msg.error.message : "initialize failed"));
-									return;
-								}
-								const logoutReq = JSON.stringify({
-									jsonrpc: "2.0",
-									id: 2,
-									method: "logout",
-									params: {},
-								});
-								child.stdin?.write(`${logoutReq}\n`, (err) => {
-									if (err) finish(new Error(`Failed sending logout request: ${err.message}`));
-								});
-								return;
-							}
-							if (msg.id === 2) {
-								if (msg.error) {
-									finish(new Error(typeof msg.error.message === "string" ? msg.error.message : "logout failed"));
-									return;
-								}
-								finish();
-							}
-						});
-
-						child.on("error", (err) => {
-							finish(new Error(`Failed to spawn Antigravity runtime for logout: ${err.message}`));
-						});
-
-						child.on("close", (code) => {
-							if (!settled) {
-								finish(new Error(`Antigravity exited during logout (code ${code ?? "null"}).`));
-							}
-						});
-
-						const initReq = JSON.stringify({
-							jsonrpc: "2.0",
-							id: 1,
-							method: "initialize",
-							params: {
-								protocolVersion: 1,
-								clientInfo: clientInfoForRuntime(runtime),
-								clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-							},
-						});
-						child.stdin?.write(`${initReq}\n`, (err) => {
-							if (err) finish(new Error(`Failed writing initialize request: ${err.message}`));
-						});
+					client = spawnAcpClient({
+						runtime,
+						cwd,
+						env,
+						profileDir,
+						disableTelemetry: deps.disableTelemetry ? deps.disableTelemetry() : true,
+						platform,
+						spawnProcess: deps.spawnProcess,
+						lease,
 					});
+					try {
+						await client.initialize(logoutTimeoutMs);
+						await client.logout(logoutTimeoutMs);
+					} catch (err) {
+						if (err instanceof AcpTimeoutError) {
+							throw new Error("Antigravity logout timed out.");
+						}
+						throw err;
+					}
+					logoutSucceeded = true;
 				} finally {
-					fs.rmSync(runDir, { recursive: true, force: true });
+					await client?.close({ forceTerm: false, stdoutDrainMs: 0 }).catch(() => {});
+					try {
+						fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+					} catch {
+						// Best-effort scratch cleanup (e.g. brief Windows handle release lag).
+					}
 				}
 			}
+		} catch (error) {
+			blockedByMaintenance = error instanceof AntigravityUpdateInProgressError;
+			throw error;
 		} finally {
-			clearTokenFile();
-			clearModelsCache();
-			phase = "idle";
-			lastAttemptId = null;
-			lastAuthUrl = null;
-			lastError = null;
+			try {
+				if (!blockedByMaintenance) {
+					clearTokenFile();
+					deps.onAuthStateChanged?.();
+					if (logoutSucceeded || !checkSignedIn()) {
+						clearModelsCache();
+						phase = "idle";
+						lastAttemptId = null;
+						lastAuthUrl = null;
+						lastError = null;
+					}
+				}
+			} finally {
+				lease?.release();
+			}
 		}
 		return getState();
 	}

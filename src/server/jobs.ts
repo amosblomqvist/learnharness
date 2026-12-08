@@ -73,6 +73,8 @@ import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
+import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
+import { antigravityBackgroundAllowed } from "./antigravity-config.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
@@ -271,6 +273,7 @@ function queueSteer(chatId: string, steer: SteerMessage, first = false): QueuedS
 export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean {
 	if (agent && state().automaticDeferred.has(agent)) return false;
 	const provider = agent?.state?.model?.provider ?? resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
+	if (provider === ANTIGRAVITY_PROVIDER) return antigravityBackgroundAllowed();
 	return connectionBackgroundAllowed(provider);
 }
 
@@ -650,13 +653,15 @@ async function pump(chatId: string): Promise<void> {
 	}
 }
 
-// Connection changes are the only wake for consent-deferred automatic work.
-// No retry timer, inference, or API-key fallback is started while consent is off.
-state().stopConnectionWatch?.();
-state().stopConnectionWatch = onSubscriptionChange(() => {
+function hasBackgroundConsentGate(provider: string | undefined): boolean {
+	return isSubscriptionProvider(provider) || provider === ANTIGRAVITY_PROVIDER;
+}
+
+/** Reconcile deferred and live steering queues when background-use consent changes. */
+export function reconcileBackgroundFollowUps(): void {
 	const s = state();
 	for (const [chatId, agent] of s.liveAgents) {
-		if (!isSubscriptionProvider(agent.state?.model?.provider) || automaticFollowUpAllowed(chatId, agent)) continue;
+		if (!hasBackgroundConsentGate(agent.state?.model?.provider) || automaticFollowUpAllowed(chatId, agent)) continue;
 		const consumed = new Set(agent.state.messages.map((m) => (m as { id?: string }).id));
 		const pending = (s.queues.get(chatId) ?? []).filter((entry) => entry.handedTo === agent && !consumed.has(entry.steer.id));
 		if (pending.length === 0) continue;
@@ -668,7 +673,12 @@ state().stopConnectionWatch = onSubscriptionChange(() => {
 	for (const chatId of s.queues.keys()) {
 		if (automaticFollowUpAllowed(chatId, s.liveAgents.get(chatId))) void pump(chatId);
 	}
-});
+}
+
+// Connection changes are the only wake for consent-deferred automatic work.
+// No retry timer, inference, or API-key fallback is started while consent is off.
+state().stopConnectionWatch?.();
+state().stopConnectionWatch = onSubscriptionChange(reconcileBackgroundFollowUps);
 
 function deferOrReject(chatId: string, entry: QueuedSteer, error: Error): void {
 	entry.waking = false;

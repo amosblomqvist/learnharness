@@ -3,7 +3,8 @@ import React from "react";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import * as fs from "node:fs";
+import fsBuiltin, * as fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, test } from "node:test";
@@ -47,7 +48,6 @@ const {
 	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
 } = await import("../src/agent/antigravity/profile.ts");
-
 const { piModels } = await import("../src/agent/models.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
 const {
@@ -207,10 +207,10 @@ test("model catalog surfaces Antigravity only when all 4 readiness gates hold, n
 	);
 	writeAntigravityModelsCache(cache.models, { runtime: fakeRuntime({ executablePath: noSpawnBin }) });
 
-	// Point installAntigravityProviderSource at current test root with stubbed runtime resolution
+	// Use the synthetic profile and runtime without consulting the host Windows keyring.
 	installAntigravityProviderSource({
-		resolveRuntimeSync: () => (runtimeAvailable ? fakeRuntime({ executablePath: noSpawnBin }) : null),
 		isSignedIn: () => isAntigravityProfileSignedIn({ profileDir }),
+		resolveRuntimeSync: () => (runtimeAvailable ? fakeRuntime({ executablePath: noSpawnBin }) : null),
 	});
 
 	// 1) Disabled -> hidden
@@ -479,7 +479,15 @@ test("discoverAntigravityModels works with kind='cli' (agy 1.5.10) using --gemin
 	const recordedArgv = JSON.parse(
 		fs.readFileSync(path.join(profileDir, "antigravity-acp", "last-argv.json"), "utf8"),
 	) as { argv: string[] };
-	assert.deepEqual(recordedArgv.argv, ["acp", "--process-per-session", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"]);
+	assert.deepEqual(recordedArgv.argv, [
+		"acp",
+		"--process-per-session",
+		"--disable-telemetry",
+		"--gemini-dir",
+		profileDir,
+		"--app-data-dir",
+		"antigravity-acp",
+	]);
 });
 
 test("discoverAntigravityModels on kind='acp-server' captures usage_update.size per model, resolves initial model via session/new or backfill, and keeps unknown limits null", async () => {
@@ -902,7 +910,7 @@ test("discoverAntigravityModels keeps failed backfill candidate null without cor
 	assert.equal(cacheTimeoutBackfill.models.find((m) => m.id === "mid-small")?.contextWindow, 131072);
 });
 
-test("discoverAntigravityModels (AGY-001B P2) disables usage_update inference for unverified custom, external, or unpinned acp-server runtimes", async () => {
+test("discoverAntigravityModels (AGY-001B P2) disables usage_update inference for unverified explicit or unpinned acp-server runtimes", async () => {
 	const profileDir = ensureAntigravityProfile({ authFile: testAuthFile });
 	fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ token: "tok" }), { mode: 0o600 });
 
@@ -919,8 +927,8 @@ test("discoverAntigravityModels (AGY-001B P2) disables usage_update inference fo
 			runtime: fakeRuntime({ source: "custom", kind: "acp-server", version: ANTIGRAVITY_MANAGED_VERSION }),
 		},
 		{
-			label: "t3-external acp-server",
-			runtime: fakeRuntime({ source: "t3-external", kind: "acp-server", version: ANTIGRAVITY_MANAGED_VERSION }),
+			label: "environment override acp-server",
+			runtime: fakeRuntime({ source: "env", kind: "acp-server", version: ANTIGRAVITY_MANAGED_VERSION }),
 		},
 		{
 			label: "unpinned managed acp-server",
@@ -997,7 +1005,7 @@ test("discoverAntigravityModels (AGY-001B P3) drains trailing shutdown usage_upd
 	assert.equal(diskCache.models.find((m) => m.id === "model-explicit")?.contextWindow, 500000);
 });
 
-test("installAntigravityProviderSource only registers model metadata from the selected runtime", async () => {
+test("installAntigravityProviderSource only registers model metadata from the selected runtime", async (t) => {
 	const profileDir = ensureAntigravityProfile({ authFile: testAuthFile });
 	fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ token: "tok" }), { mode: 0o600 });
 
@@ -1020,6 +1028,15 @@ test("installAntigravityProviderSource only registers model metadata from the se
 	const customBin = path.join(testRoot, "custom_agy_acp_server");
 	fs.writeFileSync(customBin, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 
+	// Exercise the catalog's actual resolver without selecting an installed host CLI.
+	const originalAccess = fs.accessSync;
+	const access = t.mock.method(fsBuiltin, "accessSync", (...args: Parameters<typeof fs.accessSync>) => {
+		if (typeof args[0] === "string" && /^(?:agy|antigravity)(?:\.exe)?$/i.test(path.basename(args[0]))) {
+			throw Object.assign(new Error("Host CLI is outside this fixture"), { code: "ENOENT" });
+		}
+		return originalAccess(...args);
+	});
+	syncBuiltinESMExports();
 	const prevEnvBin = process.env.LH_ANTIGRAVITY_BIN;
 	delete process.env.LH_ANTIGRAVITY_BIN;
 	try {
@@ -1089,6 +1106,8 @@ test("installAntigravityProviderSource only registers model metadata from the se
 		assert.equal(restoredLimits.get(`${ANTIGRAVITY_PROVIDER}:model-inferred`), 1048576);
 		assert.equal(restoredLimits.get(`${ANTIGRAVITY_PROVIDER}:model-explicit`), 500000);
 	} finally {
+		access.mock.restore();
+		syncBuiltinESMExports();
 		if (prevEnvBin !== undefined) process.env.LH_ANTIGRAVITY_BIN = prevEnvBin;
 		writeSettings({ version: 1 });
 		fs.rmSync(managedRoot, { recursive: true, force: true });
@@ -1298,4 +1317,48 @@ test("discoverAntigravityModels (AGY-001B P3) clears session-inferred windows wh
 	assert.equal(returnedCache.models.find((m) => m.id === "model-explicit")?.contextWindowSource, "explicit");
 	assert.equal(diskCache.models.find((m) => m.id === "model-explicit")?.contextWindow, 500000);
 	assert.equal(diskCache.models.find((m) => m.id === "model-explicit")?.contextWindowSource, "explicit");
+});
+
+test("unsupported gemini-pro-orchestrator* models are hidden during discovery and when reading cached models.json", async () => {
+	const profileDir = ensureAntigravityProfile({ authFile: testAuthFile });
+	fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ token: "tok" }), { mode: 0o600 });
+	const modelsJson = JSON.stringify([
+		{ value: "gemini-4-neon", name: "Gemini 4 Neon", thoughtValues: ["low", "high"] },
+		{ value: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+		{ value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+		{ value: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)" },
+	]);
+	const cache = await discoverAntigravityModels(fakeRuntime(), {
+		authFile: testAuthFile,
+		dataDir: testData,
+		env: { ...process.env, FAKE_ACP_MODELS_JSON: modelsJson },
+	});
+	assert.deepEqual(cache.models.map((m) => m.id), ["gemini-4-neon"]);
+
+	// Even if an older models.json on disk still contains an Orchestrator entry, provider filters it out.
+	writeAntigravityModelsCache(
+		[
+			...cache.models,
+			{
+				id: "gemini-pro-orchestrator-neon",
+				name: "Orchestrator (Neon)",
+				reasoning: false,
+				supportedThinkingLevels: ["off"],
+				thinkingLevelMap: { off: null, minimal: null, low: null, medium: null, high: null, xhigh: null, max: null },
+				input: ["text"],
+				contextWindow: null,
+				maxTokens: null,
+			},
+		],
+		{ runtime: fakeRuntime(), dataDir: testData },
+	);
+	installAntigravityProviderSource({
+		enabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntimeSync: () => fakeRuntime(),
+	});
+	assert.deepEqual(
+		piModels().getModels(ANTIGRAVITY_PROVIDER).map((m) => m.id),
+		["gemini-4-neon"],
+	);
 });

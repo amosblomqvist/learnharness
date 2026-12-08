@@ -60,7 +60,7 @@ for (const headers of [
 		let started = 0;
 		const installer = createAntigravityInstallerManager({
 			resolveRuntime: async () => ({ runtime: null, managedInstalled: false, updateRequiredVersion: null, error: null }),
-			installManaged: async () => {
+			installOfficial: async () => {
 				started++;
 			},
 		});
@@ -117,9 +117,10 @@ for (const headers of [
 	});
 }
 
-test("POST /install starts background install (202), DELETE while busy returns 409, and DELETE after completion removes managed install (200)", async () => {
+test("POST /install installs the official CLI and DELETE removes only the legacy runtime", async () => {
 	let finishInstall!: () => void;
 	let installed = false;
+	let managedInstalled = true;
 	let removedCalls = 0;
 
 	const installer = createAntigravityInstallerManager({
@@ -127,25 +128,24 @@ test("POST /install starts background install (202), DELETE while busy returns 4
 			installed
 				? {
 						runtime: {
-							source: "managed",
-							kind: "acp-server",
-							executablePath: "/data/agy_acp_server.par",
-							harnessPath: "/data/localharness_external",
-							args: ["--uid="],
-							version: "1.4.5",
+							source: "cli",
+							kind: "cli",
+							executablePath: "/home/user/.local/bin/agy",
+							args: ["acp"],
+							version: "1.5.20",
 						},
-						managedInstalled: true,
+						managedInstalled,
 						updateRequiredVersion: null,
 						error: null,
 					}
 				: {
 						runtime: null,
-						managedInstalled: false,
+						managedInstalled,
 						updateRequiredVersion: null,
 						error: null,
 					},
-		installManaged: async (onProgress) => {
-			onProgress({ phase: "downloading", downloadedBytes: 100, totalBytes: 200 });
+		installOfficial: async (onProgress) => {
+			onProgress({ phase: "downloading" });
 			await new Promise<void>((resolve) => {
 				finishInstall = () => {
 					installed = true;
@@ -155,8 +155,8 @@ test("POST /install starts background install (202), DELETE while busy returns 4
 		},
 		removeManaged: () => {
 			removedCalls++;
-			const wasInstalled = installed;
-			installed = false;
+			const wasInstalled = managedInstalled;
+			managedInstalled = false;
 			return { removed: wasInstalled };
 		},
 	});
@@ -181,6 +181,10 @@ test("POST /install starts background install (202), DELETE while busy returns 4
 
 	finishInstall();
 	await installer.waitForIdle();
+	const ready = await installer.getStatus({ enabled: true });
+	assert.equal(ready.source, "cli");
+	assert.equal(ready.install.phase, "installed");
+	assert.equal(ready.managedInstalled, true);
 
 	const deleteRes = await rawInstallRespond(installReq("DELETE"), {
 		enabled: () => true,
@@ -191,5 +195,48 @@ test("POST /install starts background install (202), DELETE while busy returns 4
 	const deleteBody = (await deleteRes.json()) as AntigravityStatus & { removed: boolean };
 	assert.equal(deleteBody.removed, true);
 	assert.equal(deleteBody.managedInstalled, false);
+	assert.equal(deleteBody.source, "cli");
 	assert.equal(removedCalls, 1);
+});
+
+test("POST /install during an active installation stays idempotent 202 and DELETE returns installation conflict 409", async () => {
+	let releaseInstall!: () => void;
+	const installer = createAntigravityInstallerManager({
+		resolveRuntime: async () => ({
+			runtime: null,
+			managedInstalled: false,
+			updateRequiredVersion: null,
+			error: null,
+		}),
+		installOfficial: async (onProgress) => {
+			onProgress({ phase: "downloading" });
+			await new Promise<void>((resolve) => {
+				releaseInstall = resolve;
+			});
+		},
+	});
+	const first = await rawInstallRespond(installReq("POST"), {
+		enabled: () => true,
+		binaryPath: () => undefined,
+		installer,
+	});
+	assert.equal(first.status, 202);
+
+	const duplicate = await rawInstallRespond(installReq("POST"), {
+		enabled: () => true,
+		binaryPath: () => undefined,
+		installer,
+	});
+	assert.equal(duplicate.status, 202);
+
+	const delConflict = await rawInstallRespond(installReq("DELETE"), {
+		enabled: () => true,
+		binaryPath: () => undefined,
+		installer,
+	});
+	assert.equal(delConflict.status, 409);
+	assert.match((await delConflict.json() as { error: string }).error, /Installation is currently in progress/);
+
+	releaseInstall();
+	await installer.waitForIdle();
 });

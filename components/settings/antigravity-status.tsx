@@ -13,13 +13,11 @@ import { Toggle } from "./controls";
 export function antigravitySourceLabel(source: AntigravityRuntimeSource): string {
 	switch (source) {
 		case "managed":
-			return "Managed";
+			return "Legacy runtime";
 		case "cli":
 			return "System CLI";
 		case "custom":
 			return "Custom path";
-		case "t3-external":
-			return "T3 Code (read-only)";
 		case "env":
 			return "Env override";
 	}
@@ -27,23 +25,8 @@ export function antigravitySourceLabel(source: AntigravityRuntimeSource): string
 
 export function antigravityInstallPhaseLabel(install: AntigravityInstallProgress): string {
 	switch (install.phase) {
-		case "downloading": {
-			if (
-				typeof install.downloadedBytes === "number" &&
-				typeof install.totalBytes === "number" &&
-				install.totalBytes > 0
-			) {
-				const pct = Math.min(100, Math.round((install.downloadedBytes / install.totalBytes) * 100));
-				const mbDone = (install.downloadedBytes / (1024 * 1024)).toFixed(1);
-				const mbTotal = (install.totalBytes / (1024 * 1024)).toFixed(1);
-				return `Downloading… ${mbDone} MB / ${mbTotal} MB (${pct}%)`;
-			}
-			return "Downloading…";
-		}
-		case "verifying":
-			return "Verifying checksum and files…";
-		case "extracting":
-			return "Extracting runtime…";
+		case "downloading":
+			return "Installing CLI…";
 		case "validating":
 			return "Validating ACP runtime…";
 		case "installed":
@@ -57,10 +40,14 @@ export function antigravityInstallPhaseLabel(install: AntigravityInstallProgress
 
 export function antigravityStatusLabel(status: AntigravityStatus | null): string {
 	if (!status) return "Status could not be checked";
-	if (status.busy) return antigravityInstallPhaseLabel(status.install) || "Installing…";
+	if (status.busy) return "Installing CLI…";
+	if (status.updates?.busy) return "Checking for CLI updates…";
 	switch (status.state) {
-		case "ready":
-			return status.version ? `Ready · v${status.version}` : "Ready";
+		case "ready": {
+			const ready = status.auth.signedIn && !status.models?.discovering && (status.models?.count ?? 0) > 0;
+			const label = ready ? "Ready" : "CLI installed";
+			return status.version ? `${label} · v${status.version}` : label;
+		}
 		case "update-required":
 			return status.version
 				? `Version ${status.version} · update required (v${status.minimumCliVersion}+)`
@@ -78,10 +65,7 @@ function isValidAntigravityStatus(value: unknown): value is AntigravityStatus {
 	const v = value as Record<string, unknown>;
 	if (typeof v.enabled !== "boolean") return false;
 	if (!["not-installed", "ready", "update-required", "error"].includes(String(v.state))) return false;
-	if (
-		v.source !== null &&
-		!["env", "custom", "managed", "cli", "t3-external"].includes(String(v.source))
-	) {
+	if (v.source !== null && !["env", "custom", "managed", "cli"].includes(String(v.source))) {
 		return false;
 	}
 	if (v.version !== null && typeof v.version !== "string") return false;
@@ -89,7 +73,7 @@ function isValidAntigravityStatus(value: unknown): value is AntigravityStatus {
 	if (!v.install || typeof v.install !== "object") return false;
 	const install = v.install as Record<string, unknown>;
 	if (
-		!["idle", "downloading", "verifying", "extracting", "validating", "installed", "error"].includes(
+		!["idle", "downloading", "validating", "installed", "error"].includes(
 			String(install.phase),
 		)
 	) {
@@ -110,6 +94,10 @@ function isValidAntigravityStatus(value: unknown): value is AntigravityStatus {
 
 export function AntigravityInstallationStatus() {
 	const [enabled, setEnabled] = useState(false);
+	const [autoUpdate, setAutoUpdate] = useState(true);
+	const [disableTelemetry, setDisableTelemetry] = useState(true);
+	const [ackContextPreloading, setAckContextPreloading] = useState(false);
+	const [allowBackgroundUse, setAllowBackgroundUse] = useState(false);
 	const [binaryPath, setBinaryPath] = useState("");
 	const [draftPath, setDraftPath] = useState("");
 	const [loaded, setLoaded] = useState(false);
@@ -129,13 +117,22 @@ export function AntigravityInstallationStatus() {
 	const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const openedAttemptRef = useRef<string | null>(null);
-	const prevSignedInRef = useRef<boolean | null>(null);
+	const previousStatus = useRef<AntigravityStatus | null>(null);
+	const binaryPathRef = useRef("");
+	const pollFailuresRef = useRef(0);
+	const statusRef = useRef<AntigravityStatus | null>(null);
 
 	const applyStatus = useCallback((nextStatus: AntigravityStatus) => {
+		pollFailuresRef.current = 0;
+		statusRef.current = nextStatus;
 		setStatus(nextStatus);
-		const prevSignedIn = prevSignedInRef.current;
-		prevSignedInRef.current = nextStatus.auth.signedIn;
-		if (prevSignedIn !== null && prevSignedIn !== nextStatus.auth.signedIn) {
+		const previous = previousStatus.current;
+		previousStatus.current = nextStatus;
+		if (
+			previous &&
+			(previous.auth.signedIn !== nextStatus.auth.signedIn ||
+				previous.models?.updatedAt !== nextStatus.models?.updatedAt)
+		) {
 			notifySettingsSaved("antigravity");
 		}
 	}, []);
@@ -172,9 +169,15 @@ export function AntigravityInstallationStatus() {
 			if (!controller.signal.aborted) {
 				const nextEnabled = body.settings?.antigravity?.enabled === true;
 				const nextBinaryPath = body.settings?.antigravity?.binaryPath ?? "";
+				const prevBinaryPath = binaryPathRef.current;
+				binaryPathRef.current = nextBinaryPath;
 				setEnabled(nextEnabled);
+				setAutoUpdate(body.settings?.antigravity?.autoUpdate !== false);
+				setDisableTelemetry(body.settings?.antigravity?.disableTelemetry !== false);
+				setAckContextPreloading(body.settings?.antigravity?.ackContextPreloading === true);
+				setAllowBackgroundUse(body.settings?.antigravity?.allowBackgroundUse === true);
 				setBinaryPath(nextBinaryPath);
-				setDraftPath(nextBinaryPath);
+				setDraftPath((prev) => (markUnloaded || prev === prevBinaryPath ? nextBinaryPath : prev));
 				setLoaded(true);
 				setError(null);
 			}
@@ -218,7 +221,22 @@ export function AntigravityInstallationStatus() {
 					setError(null);
 				}
 			} catch {
-				if (!controller.signal.aborted) setStatus(null);
+				if (controller.signal.aborted) return;
+				if (!silent || statusRef.current === null) {
+					statusRef.current = null;
+					setStatus(null);
+					return;
+				}
+				const failures = pollFailuresRef.current + 1;
+				pollFailuresRef.current = failures;
+				if (failures >= 3) {
+					setError("Could not refresh Antigravity status.");
+					return;
+				}
+				clearPoll();
+				pollTimer.current = setTimeout(() => {
+					void refresh(true);
+				}, 600 * failures);
 			} finally {
 				if (!controller.signal.aborted && !silent) setChecking(false);
 			}
@@ -232,9 +250,11 @@ export function AntigravityInstallationStatus() {
 		} else {
 			clearPoll();
 			request.current?.abort();
+			pollFailuresRef.current = 0;
+			statusRef.current = null;
 			setStatus(null);
 			setChecking(false);
-			prevSignedInRef.current = null;
+			previousStatus.current = null;
 		}
 		return () => {
 			clearPoll();
@@ -258,24 +278,40 @@ export function AntigravityInstallationStatus() {
 	}, [status?.auth.phase, status?.auth.attemptId, status?.auth.authUrl, authInFlight, openAuthBrowser]);
 
 	useEffect(() => {
+		if (pollFailuresRef.current > 0) return;
 		clearPoll();
-		if (!enabled || (!status?.busy && !authInFlight)) return;
+		if (
+			!enabled ||
+			(!status?.busy && !status?.updates?.busy && !authInFlight && !status?.models?.discovering)
+		) return;
 		pollTimer.current = setTimeout(() => {
 			void refresh(true);
 		}, 300);
 		return clearPoll;
 	}, [enabled, status, authInFlight, refresh, clearPoll]);
 
-	const saveSettings = async (nextEnabled: boolean, nextBinaryPath: string): Promise<boolean> => {
+	const saveSettings = async (
+		nextEnabled: boolean,
+		nextBinaryPath: string,
+		nextAutoUpdate = autoUpdate,
+		nextDisableTelemetry = disableTelemetry,
+		nextAllowBackgroundUse = allowBackgroundUse,
+		nextAckContextPreloading = ackContextPreloading,
+	): Promise<boolean> => {
 		const controller = new AbortController();
 		settingsWrite.current = controller;
 		settingsRead.current?.abort();
 		setSaving(true);
 		setError(null);
 		const trimmedPath = nextBinaryPath.trim();
-		const payload = trimmedPath
-			? { enabled: nextEnabled, binaryPath: trimmedPath }
-			: { enabled: nextEnabled };
+		const payload = {
+			enabled: nextEnabled,
+			autoUpdate: nextAutoUpdate,
+			disableTelemetry: nextDisableTelemetry,
+			ackContextPreloading: nextAckContextPreloading,
+			allowBackgroundUse: nextAllowBackgroundUse,
+			...(trimmedPath ? { binaryPath: trimmedPath } : {}),
+		};
 		try {
 			const response = await fetch("/api/settings/antigravity", {
 				method: "PUT",
@@ -290,7 +326,12 @@ export function AntigravityInstallationStatus() {
 			}
 			if (!controller.signal.aborted) {
 				const savedPath = body.settings.antigravity.binaryPath ?? "";
+				binaryPathRef.current = savedPath;
 				setEnabled(body.settings.antigravity.enabled);
+				setAutoUpdate(body.settings.antigravity.autoUpdate !== false);
+				setDisableTelemetry(body.settings.antigravity.disableTelemetry !== false);
+				setAckContextPreloading(body.settings.antigravity.ackContextPreloading === true);
+				setAllowBackgroundUse(body.settings.antigravity.allowBackgroundUse === true);
 				setBinaryPath(savedPath);
 				setDraftPath(savedPath);
 				notifySettingsSaved("antigravity");
@@ -304,47 +345,26 @@ export function AntigravityInstallationStatus() {
 		}
 	};
 
-	const startInstall = async () => {
-		if (!enabled || mutating || status?.busy) return;
+	const changeCli = async (path: "install" | "update", method: "POST" | "DELETE", fallbackError: string) => {
+		if (!enabled || cliActionsDisabled) return;
+		clearPoll();
+		request.current?.abort();
 		setMutating(true);
 		setError(null);
 		try {
-			const response = await fetch("/api/antigravity/install", {
-				method: "POST",
+			const response = await fetch(`/api/antigravity/${path}`, {
+				method,
 				headers: { "x-learnharness-antigravity": "1" },
 			});
 			if (!response.ok) {
 				const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-				throw new Error(errBody.error ?? "Install failed.");
+				throw new Error(errBody.error ?? fallbackError);
 			}
 			const value: unknown = await response.json();
 			if (isValidAntigravityStatus(value)) applyStatus(value);
 			else await refresh();
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Could not start Antigravity installation.");
-		} finally {
-			setMutating(false);
-		}
-	};
-
-	const removeManaged = async () => {
-		if (!enabled || mutating || status?.busy || status?.source !== "managed") return;
-		setMutating(true);
-		setError(null);
-		try {
-			const response = await fetch("/api/antigravity/install", {
-				method: "DELETE",
-				headers: { "x-learnharness-antigravity": "1" },
-			});
-			if (!response.ok) {
-				const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-				throw new Error(errBody.error ?? "Remove failed.");
-			}
-			const value: unknown = await response.json();
-			if (isValidAntigravityStatus(value)) applyStatus(value);
-			else await refresh();
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Could not remove managed Antigravity runtime.");
+			setError(err instanceof Error ? err.message : fallbackError);
 		} finally {
 			setMutating(false);
 		}
@@ -352,6 +372,8 @@ export function AntigravityInstallationStatus() {
 
 	const sendAuthAction = async (payload: Record<string, unknown>, fallbackError: string) => {
 		if (!enabled || authMutating) return;
+		clearPoll();
+		request.current?.abort();
 		setAuthMutating(true);
 		setError(null);
 		try {
@@ -385,6 +407,8 @@ export function AntigravityInstallationStatus() {
 
 	const refreshModels = async () => {
 		if (!enabled || modelsRefreshing || authMutating) return;
+		clearPoll();
+		request.current?.abort();
 		setModelsRefreshing(true);
 		setError(null);
 		try {
@@ -407,7 +431,6 @@ export function AntigravityInstallationStatus() {
 			} else {
 				await refresh();
 			}
-			notifySettingsSaved("antigravity");
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not refresh Antigravity models.");
 		} finally {
@@ -426,21 +449,70 @@ export function AntigravityInstallationStatus() {
 		}
 	};
 
-	const busy = checking || mutating || status?.busy === true;
+	const busy = checking || mutating || status?.busy === true || status?.updates?.busy === true;
+	const cliActionsDisabled =
+		busy || saving || authInFlight || authMutating || modelsRefreshing || status?.models?.discovering === true;
+	const needsInstall =
+		status !== null &&
+		!status.updates?.eligible &&
+		!binaryPath &&
+		(status.source === null || status.source === "managed");
+	const canInstall = needsInstall && status?.canInstallOfficialCli === true;
+	const showUpdateSettings = canInstall || status?.updates?.eligible;
 	const showInstallProgress =
 		status !== null &&
-		["downloading", "verifying", "extracting", "validating"].includes(status.install.phase);
-	const downloadPercent =
-		status?.install.phase === "downloading" &&
-		typeof status.install.downloadedBytes === "number" &&
-		typeof status.install.totalBytes === "number" &&
-		status.install.totalBytes > 0
-			? Math.min(100, Math.round((status.install.downloadedBytes / status.install.totalBytes) * 100))
-			: null;
-	const isExternalFallback = status?.source === "t3-external" || status?.source === "cli";
-	const showAuthControls =
-		status !== null &&
-		(status.state === "ready" || status.auth.signedIn || authInFlight);
+		["downloading", "validating"].includes(status.install.phase);
+	const showSignIn =
+		status !== null && !status.auth.signedIn && ((status.state === "ready" && !canInstall) || authInFlight);
+	const showStatusRetry = !status || status.state === "error" || (needsInstall && !canInstall);
+	const showUpdateAction = status?.state === "update-required" || Boolean(status?.updates?.error);
+	const showMissingModelsRetry =
+		status?.auth.signedIn && status.state === "ready" && ((status.models?.count ?? 0) === 0 || Boolean(status.models?.error));
+
+	const checkAgainButton = (
+		<Button
+			type="button"
+			size="xs"
+			variant="outline"
+			className="cursor-pointer disabled:cursor-not-allowed"
+			disabled={busy}
+			onClick={() => void refresh()}
+			data-testid="antigravity-check-again"
+		>
+			Check again
+		</Button>
+	);
+	const updateButton = status?.updates?.eligible && (
+		<Button
+			type="button"
+			size="xs"
+			variant="outline"
+			className="cursor-pointer disabled:cursor-not-allowed"
+			disabled={cliActionsDisabled}
+			onClick={() => void changeCli("update", "POST", "Could not start the Antigravity CLI update.")}
+			data-testid="antigravity-update"
+		>
+			Update now
+		</Button>
+	);
+	const refreshModelsButton = status?.auth.signedIn && (
+		<Button
+			type="button"
+			size="xs"
+			variant="outline"
+			className="cursor-pointer disabled:cursor-not-allowed"
+			disabled={
+				authMutating || modelsRefreshing || status.models?.discovering ||
+				busy || status.state !== "ready"
+			}
+			onClick={() => void refreshModels()}
+			data-testid="antigravity-refresh-models"
+		>
+			{modelsRefreshing || status.models?.discovering
+				? "Refreshing models…"
+				: "Refresh models"}
+		</Button>
+	);
 
 	return (
 		<div className="space-y-2" data-testid="antigravity-installation">
@@ -460,238 +532,173 @@ export function AntigravityInstallationStatus() {
 			)}
 			{enabled && (
 				<>
-					<div className="flex flex-wrap items-center gap-2">
-						<span role="status" className="text-xs text-muted-foreground">
-							{checking && !status?.busy ? "Checking…" : antigravityStatusLabel(status)}
+					<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+						<span role="status">
+							{checking && !status?.busy && !status?.updates?.busy ? "Checking…" : antigravityStatusLabel(status)}
 						</span>
-						{status?.source && (
-							<span
-								data-testid="antigravity-source-badge"
-								className="rounded-sm border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] text-muted-foreground"
-							>
-								{antigravitySourceLabel(status.source)}
-							</span>
+						{status?.auth.signedIn && (
+							<>
+								<span data-testid="antigravity-auth-status">Signed in with Google</span>
+								<span data-testid="antigravity-models-summary" aria-live="polite">
+									{status.models?.discovering || modelsRefreshing
+										? "Loading Antigravity models…"
+										: status.models && status.models.count > 0
+											? `${status.models.count} ${status.models.count === 1 ? "model" : "models"} available`
+											: "No models available"}
+								</span>
+							</>
 						)}
-						<Button
-							type="button"
-							size="xs"
-							variant="outline"
-							className="cursor-pointer disabled:cursor-not-allowed"
-							disabled={busy}
-							onClick={() => void refresh()}
-							data-testid="antigravity-check-again"
-						>
-							Check again
-						</Button>
-						{status !== null && status.source === null && !status.busy && (
+						{showStatusRetry && checkAgainButton}
+						{showUpdateAction && updateButton}
+						{showMissingModelsRetry && refreshModelsButton}
+						{canInstall && !status?.busy && (
 							<Button
 								type="button"
 								size="xs"
-								variant="outline"
+								variant="default"
 								className="cursor-pointer disabled:cursor-not-allowed"
-								disabled={busy || saving}
-								onClick={() => void startInstall()}
+								disabled={cliActionsDisabled}
+								onClick={() => void changeCli("install", "POST", "Could not start Antigravity CLI installation.")}
 								data-testid="antigravity-install"
 							>
-								Install runtime
-							</Button>
-						)}
-						{isExternalFallback && !status.managedInstalled && !status.busy && (
-							<Button
-								type="button"
-								size="xs"
-								variant="outline"
-								className="cursor-pointer disabled:cursor-not-allowed"
-								disabled={busy || saving}
-								onClick={() => void startInstall()}
-								data-testid="antigravity-install-managed"
-							>
-								Install managed copy
-							</Button>
-						)}
-						{status !== null && status.source !== null && (
-							<Button
-								type="button"
-								size="xs"
-								variant="ghost"
-								className="cursor-pointer text-muted-foreground hover:text-error disabled:cursor-not-allowed"
-								disabled={busy || saving || status.source !== "managed"}
-								title={
-									status.source === "managed"
-										? "Remove LearnHarness-managed runtime"
-										: "Only LearnHarness-managed installs can be removed"
-								}
-								onClick={() => void removeManaged()}
-								data-testid="antigravity-remove"
-							>
-								Remove
+								Install CLI
 							</Button>
 						)}
 					</div>
+					{needsInstall && !status?.busy && (
+						<p className="text-xs text-muted-foreground">
+							{canInstall
+								? "Install Google’s official Antigravity CLI on the machine running LearnHarness."
+								: "Install the Antigravity CLI on the machine running LearnHarness, or set its binary path under Advanced."}
+						</p>
+					)}
 
-					{showAuthControls && status && (
-						<div className="space-y-2 rounded-sm border border-border/60 bg-muted/20 p-2.5" data-testid="antigravity-auth-panel">
-							{status.auth.signedIn ? (
-								<div className="space-y-1.5">
-									<div className="flex flex-wrap items-center gap-2">
-										<span data-testid="antigravity-auth-status" className="text-xs text-foreground">
-											Signed in with Google
-										</span>
-										<Button
-											type="button"
-											size="xs"
-											variant="outline"
-											className="cursor-pointer disabled:cursor-not-allowed"
-											disabled={authMutating || modelsRefreshing || busy}
-											onClick={() => void refreshModels()}
-											data-testid="antigravity-refresh-models"
-										>
-											{modelsRefreshing || status.models?.discovering
-												? "Refreshing models…"
-												: "Refresh models"}
-										</Button>
-										<Button
-											type="button"
-											size="xs"
-											variant="ghost"
-											className="cursor-pointer text-muted-foreground hover:text-error disabled:cursor-not-allowed"
-											disabled={authMutating || modelsRefreshing || busy}
-											onClick={() => void sendAuthAction({ action: "logout" }, "Could not sign out of Antigravity.")}
-											data-testid="antigravity-sign-out"
-										>
-											Sign out
-										</Button>
-									</div>
-									{status.models && (
-										<p data-testid="antigravity-models-summary" className="text-xs text-muted-foreground">
-											{status.models.count > 0
-												? `${status.models.count} ${status.models.count === 1 ? "model" : "models"} available`
-												: "No models discovered yet"}
-										</p>
-									)}
-									{status.models?.error && (
-										<p role="alert" data-testid="antigravity-models-error" className="text-xs text-error">
-											{status.models.error}
-										</p>
-									)}
-								</div>
-							) : authInFlight ? (
-								<div className="space-y-2">
-									<div className="flex flex-wrap items-center gap-2">
-										<span data-testid="antigravity-auth-status" className="text-xs text-muted-foreground">
-											{status.auth.phase === "starting"
-												? "Starting Google sign-in…"
-												: status.auth.phase === "verifying"
-													? "Completing sign-in…"
-													: "Waiting for Google sign-in…"}
-										</span>
-										{status.auth.phase === "waiting" && status.auth.authUrl && (
-											<>
-												<a
-													href={status.auth.authUrl}
-													target="_blank"
-													rel="noreferrer"
-													data-testid="antigravity-auth-open"
-													className="text-xs text-foreground underline underline-offset-2"
-												>
-													Open link ↗
-												</a>
-												<Button
-													type="button"
-													size="xs"
-													variant="outline"
-													className="cursor-pointer disabled:cursor-not-allowed"
-													onClick={() => void copyAuthLink(status.auth.authUrl!)}
-													data-testid="antigravity-auth-copy"
-												>
-													{copied ? "Copied" : "Copy link"}
-												</Button>
-											</>
-										)}
-										<Button
-											type="button"
-											size="xs"
-											variant="ghost"
-											className="cursor-pointer text-muted-foreground disabled:cursor-not-allowed"
-											disabled={authMutating}
-											onClick={() =>
-												void sendAuthAction(
-													{ action: "cancel", attemptId: status.auth.attemptId ?? undefined },
-													"Could not cancel Google sign-in.",
-												)
-											}
-											data-testid="antigravity-auth-cancel"
-										>
-											Cancel
-										</Button>
-									</div>
-									{status.auth.phase === "waiting" && (
-										<form
-											className="flex flex-wrap items-center gap-2"
-											onSubmit={(e) => {
-												e.preventDefault();
-												if (!callbackDraft.trim() || authMutating) return;
-												void sendAuthAction(
-													{
-														action: "callback",
-														callbackUrl: callbackDraft,
-														attemptId: status.auth.attemptId ?? undefined,
-													},
-													"Invalid redirect URL.",
-												);
-											}}
-										>
-											<input
-												type="text"
-												value={callbackDraft}
-												onChange={(e) => setCallbackDraft(e.target.value)}
-												placeholder="Paste redirect URL (http://127.0.0.1:.../)"
-												aria-label="Paste redirect URL"
-												data-testid="antigravity-auth-callback-input"
-												disabled={authMutating}
-												className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
-											/>
+					{status?.auth.signedIn && status.models?.error && (
+						<p role="alert" data-testid="antigravity-models-error" className="text-xs text-error">
+							{status.models.error}
+						</p>
+					)}
+					{showSignIn && status && (
+						authInFlight ? (
+							<div className="space-y-2">
+								<div className="flex flex-wrap items-center gap-2">
+									<span data-testid="antigravity-auth-status" className="text-xs text-muted-foreground">
+										{status.auth.phase === "starting"
+											? "Starting Google sign-in…"
+											: status.auth.phase === "verifying"
+												? "Completing sign-in…"
+												: "Waiting for Google sign-in…"}
+									</span>
+									{status.auth.phase === "waiting" && status.auth.authUrl && (
+										<>
+											<a
+												href={status.auth.authUrl}
+												target="_blank"
+												rel="noreferrer"
+												data-testid="antigravity-auth-open"
+												className="text-xs text-foreground underline underline-offset-2"
+											>
+												Open link ↗
+											</a>
 											<Button
-												type="submit"
+												type="button"
 												size="xs"
 												variant="outline"
 												className="cursor-pointer disabled:cursor-not-allowed"
-												disabled={authMutating || !callbackDraft.trim()}
-												data-testid="antigravity-auth-callback-submit"
+												onClick={() => void copyAuthLink(status.auth.authUrl!)}
+												data-testid="antigravity-auth-copy"
 											>
-												Submit redirect
+												{copied ? "Copied" : "Copy link"}
 											</Button>
-										</form>
+										</>
 									)}
+									<Button
+										type="button"
+										size="xs"
+										variant="ghost"
+										className="cursor-pointer text-muted-foreground disabled:cursor-not-allowed"
+										disabled={authMutating}
+										onClick={() =>
+											void sendAuthAction(
+												{ action: "cancel", attemptId: status.auth.attemptId ?? undefined },
+												"Could not cancel Google sign-in.",
+											)
+										}
+										data-testid="antigravity-auth-cancel"
+									>
+										Cancel
+									</Button>
 								</div>
-							) : (
-								<div className="space-y-1.5">
-									<div className="flex flex-wrap items-center gap-2">
+								{status.auth.phase === "waiting" && (
+									<form
+										className="flex flex-wrap items-center gap-2"
+										onSubmit={(e) => {
+											e.preventDefault();
+											if (!callbackDraft.trim() || authMutating) return;
+											void sendAuthAction(
+												{
+													action: "callback",
+													callbackUrl: callbackDraft,
+													attemptId: status.auth.attemptId ?? undefined,
+												},
+												"Invalid redirect URL.",
+											);
+										}}
+									>
+										<p className="w-full text-xs text-muted-foreground">
+											The sign-in redirect goes to the machine running LearnHarness. If your browser
+											is on another device, copy the full redirect URL from its address bar and paste it here.
+										</p>
+										<input
+											type="text"
+											value={callbackDraft}
+											onChange={(e) => setCallbackDraft(e.target.value)}
+											placeholder="Paste redirect URL (http://127.0.0.1:.../)"
+											aria-label="Paste redirect URL"
+											data-testid="antigravity-auth-callback-input"
+											disabled={authMutating}
+											className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
+										/>
 										<Button
-											type="button"
+											type="submit"
 											size="xs"
 											variant="outline"
 											className="cursor-pointer disabled:cursor-not-allowed"
-											disabled={authMutating || busy}
-											onClick={() =>
-												void sendAuthAction({ action: "start" }, "Could not start Google sign-in.")
-											}
-											data-testid="antigravity-sign-in"
+											disabled={authMutating || !callbackDraft.trim()}
+											data-testid="antigravity-auth-callback-submit"
 										>
-											Sign in with Google
+											Submit redirect
 										</Button>
-										<span data-testid="antigravity-auth-status" className="text-xs text-muted-foreground">
-											Not signed in
-										</span>
-									</div>
-									{status.auth.phase === "failed" && status.auth.error && (
-										<p role="alert" data-testid="antigravity-auth-error" className="text-xs text-error">
-											{status.auth.error}
-										</p>
-									)}
+									</form>
+								)}
+							</div>
+						) : (
+							<div className="space-y-1.5">
+								<div className="flex flex-wrap items-center gap-2">
+									<Button
+										type="button"
+										size="xs"
+										variant="default"
+										className="cursor-pointer disabled:cursor-not-allowed"
+										disabled={authMutating || busy}
+										onClick={() =>
+											void sendAuthAction({ action: "start" }, "Could not start Google sign-in.")
+										}
+										data-testid="antigravity-sign-in"
+									>
+										Sign in with Google
+									</Button>
+									<span data-testid="antigravity-auth-status" className="text-xs text-muted-foreground">
+										Not signed in
+									</span>
 								</div>
-							)}
-						</div>
+								{status.auth.phase === "failed" && status.auth.error && (
+									<p role="alert" data-testid="antigravity-auth-error" className="text-xs text-error">
+										{status.auth.error}
+									</p>
+								)}
+							</div>
+						)
 					)}
 
 					{showInstallProgress && status && (
@@ -699,20 +706,6 @@ export function AntigravityInstallationStatus() {
 							<p className="text-xs text-muted-foreground">
 								{antigravityInstallPhaseLabel(status.install)}
 							</p>
-							{downloadPercent !== null && (
-								<div
-									role="progressbar"
-									aria-valuemin={0}
-									aria-valuemax={100}
-									aria-valuenow={downloadPercent}
-									className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-muted"
-								>
-									<div
-										className="h-full bg-foreground transition-all"
-										style={{ width: `${downloadPercent}%` }}
-									/>
-								</div>
-							)}
 						</div>
 					)}
 
@@ -722,61 +715,218 @@ export function AntigravityInstallationStatus() {
 						</p>
 					)}
 
-					<div className="flex flex-wrap items-center gap-2">
-						<input
-							type="text"
-							value={draftPath}
-							onChange={(e) => setDraftPath(e.target.value)}
-							onKeyDown={(e) => {
-								if (e.key === "Enter" && !saving) {
-									void saveSettings(true, draftPath).then((ok) => {
-										if (ok) void refresh();
-									});
-								}
-							}}
-							placeholder="Optional custom binary path (e.g. /usr/local/bin/agy)"
-							aria-label="Antigravity custom binary path"
-							data-testid="antigravity-binary-path"
-							disabled={saving || status?.busy === true}
-							className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
-						/>
-						<Button
-							type="button"
-							size="xs"
-							variant="outline"
-							className="cursor-pointer disabled:cursor-not-allowed"
-							disabled={saving || status?.busy === true || draftPath.trim() === binaryPath}
-							onClick={() =>
+					{status?.updates?.error && (
+						<p role="alert" className="text-xs text-error">{status.updates.error}</p>
+					)}
+
+					{(allowBackgroundUse || ackContextPreloading) && (
+						<p data-testid="antigravity-risk-summary" className="text-xs text-warning">
+							{allowBackgroundUse && ackContextPreloading
+								? "Increased Antigravity Terms of Service risk (moderate): Allow background use and ACK context preloading are enabled."
+								: allowBackgroundUse
+									? "Increased Antigravity Terms of Service risk (moderate): Allow background use is enabled."
+									: "Increased Antigravity Terms of Service risk (low): ACK context preloading is enabled."}
+						</p>
+					)}
+
+					<details className="space-y-2">
+						<summary className="cursor-pointer text-xs text-muted-foreground">Advanced</summary>
+						<div className="flex flex-wrap items-center gap-2">
+							{!showStatusRetry && checkAgainButton}
+							{!showMissingModelsRetry && refreshModelsButton}
+							{!showUpdateAction && updateButton}
+							{status?.auth.signedIn && (
+								<Button
+									type="button"
+									size="xs"
+									variant="ghost"
+									className="cursor-pointer text-muted-foreground hover:text-error disabled:cursor-not-allowed"
+									disabled={authMutating || modelsRefreshing || busy}
+									onClick={() => void sendAuthAction({ action: "logout" }, "Could not sign out of Antigravity.")}
+									data-testid="antigravity-sign-out"
+								>
+									Sign out
+								</Button>
+							)}
+							{status?.managedInstalled && (
+								<Button
+									type="button"
+									size="xs"
+									variant="ghost"
+									className="cursor-pointer text-muted-foreground hover:text-error disabled:cursor-not-allowed"
+									disabled={cliActionsDisabled}
+									onClick={() => void changeCli("install", "DELETE", "Could not remove the legacy Antigravity runtime.")}
+									data-testid="antigravity-remove"
+								>
+									Remove legacy runtime
+								</Button>
+							)}
+						</div>
+						{showUpdateSettings && (
+							<div className="space-y-1">
+								<div className="flex flex-wrap items-center gap-2">
+									<span className="text-xs text-foreground">Automatic CLI updates</span>
+									<Toggle
+										label="Automatic CLI updates"
+										checked={autoUpdate}
+										disabled={!loaded || saving}
+										onChange={(next) => void saveSettings(enabled, binaryPath, next)}
+									/>
+								</div>
+								{autoUpdate && (
+									<p className="text-xs text-muted-foreground">Checks daily while LearnHarness is running.</p>
+								)}
+							</div>
+						)}
+						<div className="space-y-1">
+							<div className="flex flex-wrap items-center gap-2">
+								<span className="text-xs text-foreground">Disable CLI telemetry</span>
+								<Toggle
+									label="Disable CLI telemetry"
+									checked={disableTelemetry}
+									disabled={!loaded || saving}
+									onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, next)}
+								/>
+							</div>
+							<p className="text-xs text-muted-foreground">
+								Passes <code className="font-mono">--disable-telemetry</code> to <code className="font-mono">agy acp</code>{" "}
+								(CLI). Manage Google Interactions preferences in Antigravity settings.
+							</p>
+							{!disableTelemetry && (
+								<p data-testid="antigravity-telemetry-warning" className="text-xs text-warning">
+									Privacy notice: <code className="font-mono">agy acp</code> runs without{" "}
+									<code className="font-mono">--disable-telemetry</code> and may send CLI telemetry to Google.
+								</p>
+							)}
+						</div>
+						<div className="space-y-1">
+							<div className="flex flex-wrap items-center gap-2">
+								<span className="text-xs text-foreground">ACK context preloading</span>
+								<Toggle
+									label="ACK context preloading"
+									checked={ackContextPreloading}
+									disabled={!loaded || saving}
+									onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, disableTelemetry, allowBackgroundUse, next)}
+								/>
+							</div>
+							<p className="text-xs text-muted-foreground">
+								Preload &gt;190 KB prompts with hidden ACK turns instead of the local read-only MCP context store. Off by
+								default (low ToS risk).
+							</p>
+							{ackContextPreloading && (
+								<p data-testid="antigravity-ack-warning" className="text-xs text-warning">
+									Low ToS risk: sends non-standard hidden ACK turns to work around the 190 KB limit. Only Antigravity
+									access would be affected if flagged (not your Google account).
+								</p>
+							)}
+						</div>
+						<div className="space-y-1">
+							<div className="flex flex-wrap items-center gap-2">
+								<span className="text-xs text-foreground">Allow background use</span>
+								<Toggle
+									label="Allow background use"
+									checked={allowBackgroundUse}
+									disabled={!loaded || saving}
+									onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, disableTelemetry, next)}
+								/>
+							</div>
+							<p className="text-xs text-muted-foreground">
+								Use Antigravity for automatic compaction, follow-ups, background jobs, graph extraction, and background
+								plugins. Off by default (moderate ToS risk).
+							</p>
+							{allowBackgroundUse && (
+								<p data-testid="antigravity-background-warning" className="text-xs text-warning">
+									Moderate ToS risk: unattended background inference may conflict with Google&apos;s Antigravity terms and
+									suspend your Antigravity access (not your Google account).
+								</p>
+							)}
+						</div>
+						{status?.updates?.lastSuccessAt && !status.updates.busy && !status.updates.error && (
+							<p className="text-xs text-muted-foreground">
+								Last successful update check{" "}
+								<time dateTime={status.updates.lastSuccessAt}>
+									{new Date(status.updates.lastSuccessAt).toLocaleString()}
+								</time>
+							</p>
+						)}
+						{status?.source && (
+							<p className="text-xs text-muted-foreground">
+								Runtime source: <span data-testid="antigravity-source">{antigravitySourceLabel(status.source)}</span>
+							</p>
+						)}
+						<form
+							className="flex flex-wrap items-center gap-2"
+							onSubmit={(e) => {
+								e.preventDefault();
+								if (cliActionsDisabled || draftPath.trim() === binaryPath) return;
 								void saveSettings(true, draftPath).then((ok) => {
 									if (ok) void refresh();
-								})
-							}
-							data-testid="antigravity-binary-save"
+								});
+							}}
 						>
-							Save path
-						</Button>
-						{(binaryPath || draftPath) && (
+							<input
+								type="text"
+								value={draftPath}
+								onChange={(e) => setDraftPath(e.target.value)}
+								placeholder="Optional custom binary path (e.g. /usr/local/bin/agy)"
+								aria-label="Antigravity custom binary path"
+								data-testid="antigravity-binary-path"
+								disabled={cliActionsDisabled}
+								className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
+							/>
 							<Button
-								type="button"
+								type="submit"
 								size="xs"
-								variant="ghost"
+								variant="outline"
 								className="cursor-pointer disabled:cursor-not-allowed"
-								disabled={saving || status?.busy === true}
-								onClick={() => {
-									setDraftPath("");
-									if (binaryPath) {
-										void saveSettings(true, "").then((ok) => {
-											if (ok) void refresh();
-										});
-									}
-								}}
-								data-testid="antigravity-binary-clear"
+								disabled={cliActionsDisabled || draftPath.trim() === binaryPath}
+								data-testid="antigravity-binary-save"
 							>
-								Clear
+								Save path
 							</Button>
-						)}
-					</div>
-
+							{(binaryPath || draftPath) && (
+								<Button
+									type="button"
+									size="xs"
+									variant="ghost"
+									className="cursor-pointer disabled:cursor-not-allowed"
+									disabled={cliActionsDisabled}
+									onClick={() => {
+										setDraftPath("");
+										if (binaryPath) {
+											void saveSettings(true, "").then((ok) => {
+												if (ok) void refresh();
+											});
+										}
+									}}
+									data-testid="antigravity-binary-clear"
+								>
+									Clear
+								</Button>
+							)}
+						</form>
+						<p data-testid="antigravity-terms-notice" className="text-xs leading-relaxed text-muted-foreground">
+							For personal single-user use (no multi-user account sharing). Subject to the{" "}
+							<a
+								href="https://antigravity.google/terms"
+								target="_blank"
+								rel="noreferrer"
+								className="underline underline-offset-2 hover:text-foreground"
+							>
+								Google Antigravity Terms of Service
+							</a>{" "}
+							(including Interactions data handling) and, when selecting Claude models, the{" "}
+							<a
+								href="https://www.anthropic.com/legal/commercial-terms"
+								target="_blank"
+								rel="noreferrer"
+								className="underline underline-offset-2 hover:text-foreground"
+							>
+								Anthropic Commercial Terms
+							</a>
+							.
+						</p>
+					</details>
 				</>
 			)}
 		</div>

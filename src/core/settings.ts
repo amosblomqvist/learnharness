@@ -978,6 +978,10 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 			const rec = raw as Record<string, unknown>;
 			const antigravity: AntigravitySettings = {};
 			if (typeof rec.enabled === "boolean") antigravity.enabled = rec.enabled;
+			if (typeof rec.autoUpdate === "boolean") antigravity.autoUpdate = rec.autoUpdate;
+			if (typeof rec.disableTelemetry === "boolean") antigravity.disableTelemetry = rec.disableTelemetry;
+			if (typeof rec.ackContextPreloading === "boolean") antigravity.ackContextPreloading = rec.ackContextPreloading;
+			if (typeof rec.allowBackgroundUse === "boolean") antigravity.allowBackgroundUse = rec.allowBackgroundUse;
 			if (typeof rec.binaryPath === "string" && !rec.binaryPath.includes("\0") && rec.binaryPath.trim()) {
 				antigravity.binaryPath = rec.binaryPath.trim();
 			}

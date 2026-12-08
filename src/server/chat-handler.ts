@@ -1,8 +1,5 @@
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { normalizeContext, type Usage } from "@earendil-works/pi-ai";
-import { assertAntigravityPromptByteCountFits } from "../agent/antigravity/prompt-budget.ts";
+import type { Usage } from "@earendil-works/pi-ai";
 import { releaseParkedAntigravitySession } from "../agent/antigravity/live-processes.ts";
-import { antigravityContextPromptBytes } from "./antigravity-provider.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import {
 	CONVERSATION_TOOL_NAMES,
@@ -44,6 +41,7 @@ import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, 
 import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
+import { antigravityBackgroundAllowed } from "./antigravity-config.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
@@ -69,7 +67,7 @@ import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
-import { asAgentMessages, toLlmMessages, type LhMessage } from "../core/native-messages.ts";
+import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import {
 	ChatInputError,
@@ -106,15 +104,13 @@ import type {CallUsage} from "../core/contracts.ts";
 /** Fresh check only at new background-run admission; never cancel a run
  * already in progress when the opt-in is switched off. */
 function connectionBackgroundAllowed(provider: string): boolean {
-	return subscriptionBackgroundAllowed(provider) && ((provider !== CLAUDE_CODE_PROVIDER && provider !== ANTIGRAVITY_PROVIDER) || providerKeyPresent(provider));
-}
-
-function continuationBytes(chatId: string, engine: PiEngine, messages: readonly AgentMessage[]): number {
-	return antigravityContextPromptBytes(engine.model, normalizeContext({ messages: toLlmMessages(messages) }), {
-		sessionId: chatId,
-		reasoning: engine.level === "off" ? undefined : engine.level,
-		metadata: { lhConversation: true },
-	});
+	if (provider === ANTIGRAVITY_PROVIDER) {
+		return providerKeyPresent(provider) && antigravityBackgroundAllowed();
+	}
+	return (
+		subscriptionBackgroundAllowed(provider) &&
+		(provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider))
+	);
 }
 
 /** Antigravity's auto threshold uses its discovered session capacity. */
@@ -347,6 +343,10 @@ export async function handleChatInput(
 		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
 		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
 		return Response.json(envelope, { status: 503 });
+	}
+
+	if (input.type === "steers" && conversation.provider === ANTIGRAVITY_PROVIDER && !antigravityBackgroundAllowed()) {
+		return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 	}
 
 	// THE COMPACTION GATE (owner round 14, 2026-10-05 — the structural
@@ -734,14 +734,10 @@ export async function handleChatInput(
 			// and already-drained steering have joined it. A pre-queue estimate
 			// cannot authorize this combined payload.
 			preparedSideIds = new Set(messages.map((message) => (message as LhMessage).id).filter((id) => tentativeSideIds.has(id)));
-			// Check the exact SDK request before recording delivery, using the
-			// same ACP route and byte limit that the stream will enforce.
+			// Keep the newly delivered references available for rollback if the
+			// Antigravity request fails its byte check before dispatch.
 			if (conversation.provider === ANTIGRAVITY_PROVIDER) {
 				antigravityNewSideIds = new Set([...preparedSideIds].filter((id) => !admittedSideIds.has(id)));
-				if (antigravityNewSideIds.size > 0) {
-					try { assertAntigravityPromptByteCountFits(continuationBytes(chatId, engine, messages)); }
-					catch (error) { pendingSideBudgetError = error instanceof Error ? error : new Error(String(error)); }
-				}
 			}
 			if (pendingSideBudgetError || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
 				pendingSideBudgetError ??= sideBudgetError();

@@ -113,6 +113,24 @@ export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: AntigravitySettings = {};
+	if (raw.autoUpdate !== undefined) {
+		if (typeof raw.autoUpdate !== "boolean") return { ok: false, error: "autoUpdate must be a boolean" };
+		settings.autoUpdate = raw.autoUpdate;
+	}
+	if (raw.disableTelemetry !== undefined) {
+		if (typeof raw.disableTelemetry !== "boolean") return { ok: false, error: "disableTelemetry must be a boolean" };
+		settings.disableTelemetry = raw.disableTelemetry;
+	}
+	if (raw.ackContextPreloading !== undefined) {
+		if (typeof raw.ackContextPreloading !== "boolean") {
+			return { ok: false, error: "ackContextPreloading must be a boolean" };
+		}
+		settings.ackContextPreloading = raw.ackContextPreloading;
+	}
+	if (raw.allowBackgroundUse !== undefined) {
+		if (typeof raw.allowBackgroundUse !== "boolean") return { ok: false, error: "allowBackgroundUse must be a boolean" };
+		settings.allowBackgroundUse = raw.allowBackgroundUse;
+	}
 	if (raw.enabled !== undefined) {
 		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 		settings.enabled = raw.enabled;

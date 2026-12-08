@@ -27,8 +27,8 @@ export function prepareAntigravityMcpProfile(
 	server: AcpMcpServer,
 	toolNames: readonly string[],
 	platform: NodeJS.Platform = process.platform,
+	privateRoot = path.join(runDir, "gemini"),
 ): string {
-	const privateRoot = path.join(runDir, "gemini");
 	const configDir = path.join(privateRoot, "config");
 	ensureDirectory(privateRoot);
 	ensureDirectory(configDir);

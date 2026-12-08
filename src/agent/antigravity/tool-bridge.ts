@@ -24,6 +24,11 @@ const TOKEN_BYTES = 32;
 
 export type AntigravityPendingToolCall = { id: string; name: string; arguments: JsonObject };
 
+export interface AntigravityInlineMcpTool {
+	tool: Tool;
+	execute: (args: JsonObject) => CallToolResult | Promise<CallToolResult>;
+}
+
 export type AntigravityBridgeCallbacks = {
 	onCall(): void;
 	onError(error: Error): void;
@@ -142,16 +147,33 @@ class ToolCallQueue {
 
 function createMcpServer(
 	tools: Tool[],
+	inlineTools: ReadonlyMap<string, AntigravityInlineMcpTool>,
 	queue: ToolCallQueue,
 	seenIds: Set<string>,
 	callbacks?: AntigravityBridgeCallbacks,
 	responseStore?: AsyncLocalStorage<http.ServerResponse>,
 ): Server {
 	const server = new Server({ name: ANTIGRAVITY_MCP_SERVER_NAME, version: "1.0.0" }, { capabilities: { tools: {} } });
+	const advertisedTools = [
+		...tools.map(toMcpTool),
+		...[...inlineTools.values()].map((entry) => toMcpTool(entry.tool)),
+	];
 
-	server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map(toMcpTool) }));
+	server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: advertisedTools }));
 
-	server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+	server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+		const inline = inlineTools.get(request.params.name);
+		if (inline) {
+			try {
+				return await inline.execute((request.params.arguments ?? {}) as JsonObject);
+			} catch (error) {
+				return {
+					isError: true,
+					content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
+				};
+			}
+		}
+
 		if (!tools.some((tool) => tool.name === request.params.name)) {
 			const error = new McpError(
 				ErrorCode.InvalidParams,
@@ -217,7 +239,16 @@ type SessionEntry = {
 export async function createAntigravityToolBridge(
 	tools: Tool[],
 	callbacks?: AntigravityBridgeCallbacks,
+	options?: { inlineTools?: readonly AntigravityInlineMcpTool[] },
 ): Promise<AntigravityToolBridge> {
+	const regularToolNames = new Set(tools.map((tool) => tool.name));
+	const inlineToolMap = new Map<string, AntigravityInlineMcpTool>();
+	for (const entry of options?.inlineTools ?? []) {
+		// Regular LearnHarness tools always take precedence over inline helper tools.
+		if (!regularToolNames.has(entry.tool.name) && !inlineToolMap.has(entry.tool.name)) {
+			inlineToolMap.set(entry.tool.name, entry);
+		}
+	}
 	const authorization = `Bearer ${randomBytes(TOKEN_BYTES).toString("hex")}`;
 	const expected = Buffer.from(authorization);
 	const queue = new ToolCallQueue();
@@ -228,7 +259,7 @@ export async function createAntigravityToolBridge(
 	let closing = false;
 
 	const openSession = async (): Promise<SessionEntry> => {
-		const mcpServer = createMcpServer(tools, queue, seenIds, callbacks, responseStore);
+		const mcpServer = createMcpServer(tools, inlineToolMap, queue, seenIds, callbacks, responseStore);
 		let entry!: SessionEntry;
 		const transport = new StreamableHTTPServerTransport({
 			sessionIdGenerator: () => randomUUID(),

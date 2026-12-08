@@ -6,6 +6,8 @@ import {
 	isChatExtractionRunning,
 } from "../agent/subagents/extraction.ts";
 import { releaseParkedAntigravitySession } from "../agent/antigravity/live-processes.ts";
+import { resolveAntigravityProfileDir } from "../agent/antigravity/profile.ts";
+import { deleteAntigravityChatSession } from "../agent/antigravity/session-cache.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -183,6 +185,11 @@ function finishChatRecordDeletion(chatId: string): number {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
 	if (stores.chatStore.deleteChat(chatId)) {
 		void releaseParkedAntigravitySession(chatId);
+		try {
+			deleteAntigravityChatSession(resolveAntigravityProfileDir(), chatId);
+		} catch (error) {
+			console.warn("Could not remove Antigravity session cache:", error);
+		}
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
 		clearExtractionError(chatId);

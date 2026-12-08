@@ -8,7 +8,6 @@ import {
 	consumeAntigravityCheckpoint,
 	createAntigravitySessionRunDir,
 	forgetAllAntigravityCheckpoints,
-	forgetAntigravityCheckpoint,
 	readAntigravityCheckpoint,
 	writeAntigravityCheckpoint,
 	type AntigravityCheckpoint,
@@ -42,9 +41,6 @@ test("ACP checkpoints use hashed chat directories and persist metadata only", (t
 	const stored = fs.readFileSync(file, "utf8");
 	assert.ok(!stored.includes(chat) && !stored.includes("private"));
 	assert.equal(readAntigravityCheckpoint(profile, "another chat"), null);
-	forgetAntigravityCheckpoint(profile, chat);
-	forgetAntigravityCheckpoint(profile, chat);
-	assert.equal(readAntigravityCheckpoint(profile, chat), null);
 	assert.ok(fs.existsSync(checkpoint.runDir));
 });
 

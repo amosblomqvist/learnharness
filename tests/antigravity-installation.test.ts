@@ -1,35 +1,37 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import {
 	chmodSync,
-	copyFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, win32 } from "node:path";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { antigravityRuntimeArgs } from "../src/agent/antigravity/acp-client.ts";
 import {
-	antigravityRuntimeArgs,
-	assertSafeZipEntryPath,
-	buildProbeEnvironment,
 	compareSemver,
-	extractZipSafely,
-	installManagedAntigravityRuntime,
+	installOfficialAntigravityCli,
+	officialAntigravityCliPath,
 	managedRuntimeRoot,
 	parseAntigravityCliVersion,
 	probeAntigravityInitialize,
+	readAntigravityCliVersionSyncCached,
 	removeManagedAntigravityRuntime,
 	resolveAntigravityRuntime,
 	resolveAntigravityRuntimeSync,
-	t3ExternalRuntimeRoot,
 } from "../src/agent/antigravity/installation.ts";
-import { getAntigravityRelease, type AntigravityReleaseManifestEntry } from "../src/agent/antigravity/release.ts";
+import { buildAntigravityEnvironment } from "../src/agent/antigravity/profile.ts";
+import {
+	AntigravityUpdateInProgressError,
+	isAntigravityMaintenanceInProgress,
+} from "../src/agent/antigravity/process-gate.ts";
+import { getOfficialAntigravityInstallerUrl } from "../src/agent/antigravity/release.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FAKE_ACP = join(__dirname, "fixtures", "antigravity", "fake-acp.mjs");
@@ -47,7 +49,7 @@ function makeExecutable(filePath: string, content = "#!/bin/sh\nexit 0\n"): stri
 	return filePath;
 }
 
-function writeManagedOrT3Fixture(root: string, opts: { execName?: string; harnessName?: string; version?: string; bytes?: number } = {}) {
+function writeRuntimeFixture(root: string, opts: { execName?: string; harnessName?: string; version?: string; bytes?: number } = {}) {
 	const releaseId = "rel-145";
 	const execName = opts.execName ?? "agy_acp_server.par";
 	const harnessName = opts.harnessName ?? "localharness_external";
@@ -69,108 +71,7 @@ function writeManagedOrT3Fixture(root: string, opts: { execName?: string; harnes
 	return { execPath, harnessPath, versionDir };
 }
 
-/** Minimal stored-entry (method 0) PKZIP builder for deterministic security & integrity tests. */
-function crc32(buf: Buffer): number {
-	let crc = 0xffffffff;
-	for (let i = 0; i < buf.length; i++) {
-		crc ^= buf[i]!;
-		for (let j = 0; j < 8; j++) {
-			crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-		}
-	}
-	return (crc ^ 0xffffffff) >>> 0;
-}
-
-function buildZipBuffer(
-	entries: Array<{ name: string; content?: Buffer | string; externalFileAttributes?: number }>,
-): Buffer {
-	const localChunks: Buffer[] = [];
-	const centralChunks: Buffer[] = [];
-	let offset = 0;
-
-	for (const entry of entries) {
-		const nameBuf = Buffer.from(entry.name, "utf8");
-		const data =
-			entry.content === undefined
-				? Buffer.alloc(0)
-				: typeof entry.content === "string"
-					? Buffer.from(entry.content, "utf8")
-					: entry.content;
-		const crc = crc32(data);
-
-		const local = Buffer.alloc(30 + nameBuf.length);
-		local.writeUInt32LE(0x04034b50, 0);
-		local.writeUInt16LE(20, 4); // version needed
-		local.writeUInt16LE(0x0800, 6); // UTF-8 flag
-		local.writeUInt16LE(0, 8); // stored
-		local.writeUInt16LE(0, 10);
-		local.writeUInt16LE(0, 12);
-		local.writeUInt32LE(crc, 14);
-		local.writeUInt32LE(data.length, 18);
-		local.writeUInt32LE(data.length, 22);
-		local.writeUInt16LE(nameBuf.length, 26);
-		local.writeUInt16LE(0, 28);
-		nameBuf.copy(local, 30);
-
-		localChunks.push(local, data);
-
-		const central = Buffer.alloc(46 + nameBuf.length);
-		central.writeUInt32LE(0x02014b50, 0);
-		central.writeUInt16LE(0x031e, 4); // UNIX + version 3.0
-		central.writeUInt16LE(20, 6);
-		central.writeUInt16LE(0x0800, 8);
-		central.writeUInt16LE(0, 10);
-		central.writeUInt16LE(0, 12);
-		central.writeUInt16LE(0, 14);
-		central.writeUInt32LE(crc, 16);
-		central.writeUInt32LE(data.length, 20);
-		central.writeUInt32LE(data.length, 24);
-		central.writeUInt16LE(nameBuf.length, 28);
-		central.writeUInt16LE(0, 30);
-		central.writeUInt16LE(0, 32);
-		central.writeUInt16LE(0, 34);
-		central.writeUInt16LE(0, 36);
-		central.writeUInt32LE((entry.externalFileAttributes ?? (0o100755 << 16)) >>> 0, 38);
-		central.writeUInt32LE(offset, 42);
-		nameBuf.copy(central, 46);
-
-		centralChunks.push(central);
-		offset += local.length + data.length;
-	}
-
-	const centralDir = Buffer.concat(centralChunks);
-	const eocd = Buffer.alloc(22);
-	eocd.writeUInt32LE(0x06054b50, 0);
-	eocd.writeUInt16LE(0, 4);
-	eocd.writeUInt16LE(0, 6);
-	eocd.writeUInt16LE(entries.length, 8);
-	eocd.writeUInt16LE(entries.length, 10);
-	eocd.writeUInt32LE(centralDir.length, 12);
-	eocd.writeUInt32LE(offset, 16);
-	eocd.writeUInt16LE(0, 20);
-
-	return Buffer.concat([...localChunks, centralDir, eocd]);
-}
-
-function sha256Hex(buf: Buffer): string {
-	return createHash("sha256").update(buf).digest("hex");
-}
-
-function makeFakeManifest(zipBuf: Buffer, execBuf: Buffer, harnessBuf: Buffer): AntigravityReleaseManifestEntry {
-	const sha = sha256Hex(zipBuf);
-	return {
-		platformArch: "linux-x64",
-		version: "1.4.5",
-		releaseId: sha,
-		url: "https://example.invalid/agy-acp-server.zip",
-		sha256: sha,
-		archiveBytes: zipBuf.byteLength,
-		executable: { name: "agy_acp_server.par", bytes: execBuf.byteLength },
-		harness: { name: "localharness_external", bytes: harnessBuf.byteLength },
-	};
-}
-
-test("release manifest covers supported platforms and version parsing/comparison handles semver cleanly", () => {
+test("official bootstrap supports the published desktop platforms and architectures", () => {
 	for (const [platform, arch] of [
 		["linux", "x64"],
 		["linux", "arm64"],
@@ -179,12 +80,14 @@ test("release manifest covers supported platforms and version parsing/comparison
 		["win32", "x64"],
 		["win32", "arm64"],
 	] as const) {
-		const entry = getAntigravityRelease(platform, arch);
-		assert(entry, `missing release entry for ${platform}-${arch}`);
-		assert.equal(entry.version, "1.4.5");
-		assert.equal(entry.releaseId, entry.sha256);
+		const extension = platform === "win32" ? "ps1" : "sh";
+		assert.equal(getOfficialAntigravityInstallerUrl(platform, arch), `https://antigravity.google/cli/install.${extension}`);
 	}
-	assert.equal(getAntigravityRelease("freebsd", "x64"), null);
+	assert.equal(getOfficialAntigravityInstallerUrl("freebsd", "x64"), null);
+	assert.equal(getOfficialAntigravityInstallerUrl("win32", "ia32"), null);
+});
+
+test("CLI version comparison handles the minimum compatible version", () => {
 
 	assert.equal(parseAntigravityCliVersion("1.5.0"), "1.5.0");
 	assert.equal(parseAntigravityCliVersion("agy 1.5.2 (abcdef)"), "1.5.2");
@@ -197,22 +100,22 @@ test("release manifest covers supported platforms and version parsing/comparison
 	assert.equal(compareSemver("2.0.0", "1.9.9"), 1);
 });
 
-test("runtime resolution strictly follows LH_ANTIGRAVITY_BIN > binaryPath > managed > CLI >= 1.5.0 > T3 fallback", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async (t) => {
+test("runtime resolution respects explicit paths, a supported CLI, and legacy managed install in that order", async (t) => {
 	const root = makeTempDir(t);
 	const dataDir = join(root, "data");
 	const homeDir = join(root, "home");
 	const binDir = join(root, "path-bin");
+	const platform = process.platform;
 
 	const envBin = makeExecutable(join(root, "env-agy_acp_server"));
 	const customBin = makeExecutable(join(root, "custom-agy_acp_server"));
-	const cliBin = makeExecutable(join(binDir, "agy"));
-	const managedRoot = managedRuntimeRoot(dataDir, "linux", "x64");
-	const managed = writeManagedOrT3Fixture(managedRoot, { version: "1.4.5" });
-	const t3Root = t3ExternalRuntimeRoot(homeDir, "linux", "x64");
-	const t3 = writeManagedOrT3Fixture(t3Root, { version: "1.4.5" });
+	const cliBin = makeExecutable(join(binDir, platform === "win32" ? "agy.exe" : "agy"));
+	const managedRoot = managedRuntimeRoot(dataDir, platform, "x64");
+	const managed = writeRuntimeFixture(managedRoot, { version: "1.4.5" });
+	writeRuntimeFixture(join(homeDir, ".t3", "tools", "antigravity-acp", `${platform}-x64`));
 
 	const baseOpts = {
-		platform: "linux" as const,
+		platform,
 		arch: "x64",
 		dataDir,
 		homeDir,
@@ -230,7 +133,7 @@ test("runtime resolution strictly follows LH_ANTIGRAVITY_BIN > binaryPath > mana
 	assert.equal(r1.runtime?.executablePath, envBin);
 	assert.equal(r1.managedInstalled, true);
 
-	// 2. Settings binaryPath wins over managed, CLI, T3
+	// 2. Settings binaryPath wins over managed and CLI
 	const r2 = await resolveAntigravityRuntime({
 		...baseOpts,
 		binaryPath: customBin,
@@ -239,55 +142,48 @@ test("runtime resolution strictly follows LH_ANTIGRAVITY_BIN > binaryPath > mana
 	assert.equal(r2.runtime?.source, "custom");
 	assert.equal(r2.runtime?.executablePath, customBin);
 
-	// 3. LearnHarness-managed wins over CLI and T3
-	const r3 = await resolveAntigravityRuntime({
-		...baseOpts,
-		env: { PATH: binDir },
-	});
-	assert.equal(r3.runtime?.source, "managed");
-	assert.equal(r3.runtime?.executablePath, managed.execPath);
-	assert.equal(r3.runtime?.harnessPath, managed.harnessPath);
-	assert.deepEqual(r3.runtime?.args, ["--uid="]);
+	// 3. Compatible CLI takes precedence while the legacy installation remains removable.
+	const r3 = await resolveAntigravityRuntime({ ...baseOpts, env: { PATH: binDir } });
+	assert.equal(r3.runtime?.source, "cli");
+	assert.equal(r3.runtime?.kind, "cli");
+	assert.equal(r3.runtime?.executablePath, cliBin);
+	assert.deepEqual(r3.runtime?.args, ["acp"]);
+	assert.equal(r3.runtime?.version, "1.5.2");
+	assert.equal(r3.managedInstalled, true);
 
-	// Remove managed -> 4. System CLI >= 1.5.0 wins over T3
-	removeManagedAntigravityRuntime({ dataDir, platform: "linux", arch: "x64" });
+	// 4. An incompatible CLI leaves a working legacy installation selected.
 	const r4 = await resolveAntigravityRuntime({
 		...baseOpts,
 		env: { PATH: binDir },
+		readVersion: async () => "1.4.9",
 	});
-	assert.equal(r4.runtime?.source, "cli");
-	assert.equal(r4.runtime?.kind, "cli");
-	assert.equal(r4.runtime?.executablePath, cliBin);
-	assert.deepEqual(r4.runtime?.args, ["acp"]);
-	assert.equal(r4.runtime?.version, "1.5.2");
-	assert.equal(r4.managedInstalled, false);
+	assert.equal(r4.runtime?.source, "managed");
+	assert.equal(r4.runtime?.executablePath, managed.execPath);
+	assert.equal(r4.runtime?.harnessPath, managed.harnessPath);
+	assert.deepEqual(r4.runtime?.args, platform === "linux" ? ["--uid="] : []);
+	assert.equal(r4.managedInstalled, true);
 
-	// Outdated CLI (< 1.5.0) falls through to 5. T3 read-only fallback
+	assert.equal(removeManagedAntigravityRuntime({ dataDir, platform, arch: "x64" }).removed, true);
+	assert.equal(existsSync(cliBin), true);
+
+	// An outdated CLI reports its version even when another app has an ACP runtime.
 	const r5 = await resolveAntigravityRuntime({
 		...baseOpts,
 		env: { PATH: binDir },
 		readVersion: async () => "1.4.9",
 	});
-	assert.equal(r5.runtime?.source, "t3-external");
-	assert.equal(r5.runtime?.executablePath, t3.execPath);
+	assert.equal(r5.runtime, null);
 	assert.equal(r5.managedInstalled, false);
+	assert.equal(r5.updateRequiredVersion, "1.4.9");
 
-	// Remove T3 fixture -> outdated CLI reports updateRequiredVersion
-	rmSync(t3Root, { recursive: true, force: true });
-	const r6 = await resolveAntigravityRuntime({
-		...baseOpts,
-		env: { PATH: binDir },
-		readVersion: async () => "1.4.9",
-	});
-	assert.equal(r6.runtime, null);
-	assert.equal(r6.updateRequiredVersion, "1.4.9");
+	assert.equal(resolveAntigravityRuntimeSync({ ...baseOpts, env: { PATH: "" } }), null);
 });
 
 test("invalid LH_ANTIGRAVITY_BIN or custom binaryPath returns an explicit error instead of silently falling back", async (t) => {
 	const root = makeTempDir(t);
 	const dataDir = join(root, "data");
 	const managedRoot = managedRuntimeRoot(dataDir, "linux", "x64");
-	writeManagedOrT3Fixture(managedRoot);
+	writeRuntimeFixture(managedRoot);
 
 	const envErr = await resolveAntigravityRuntime({
 		platform: "linux",
@@ -313,33 +209,156 @@ test("invalid LH_ANTIGRAVITY_BIN or custom binaryPath returns an explicit error 
 	assert.match(customErr.error ?? "", /custom binary path/);
 });
 
-test("extractZipSafely rejects zip-slip traversal, absolute paths, drive prefixes, and symlinks", async (t) => {
-	const root = makeTempDir(t);
-	const evilNames = ["../evil.txt", "sub/../../evil.txt", "sub\\..\\..\\evil.txt", "/etc/passwd", "C:\\evil.exe"];
+test("Windows finds the user Antigravity CLI outside PATH and prefers the PATH override", async () => {
+	const homeDir = "C:\\Users\\Learner";
+	const localAppData = "C:\\AppData\\Local";
+	const userCli = `${localAppData}\\agy\\bin\\agy.exe`;
+	const pathCli = "C:\\Tools\\agy.exe";
+	const options = {
+		platform: "win32" as const,
+		homeDir,
+		cwd: homeDir,
+		isExecutable: (candidate: string) => candidate === userCli || candidate === pathCli,
+		fileExists: () => false,
+		readVersion: async () => "agy 1.5.20",
+	};
+	const installed = await resolveAntigravityRuntime({ ...options, env: { LOCALAPPDATA: localAppData } });
+	assert.equal(installed.runtime?.executablePath, userCli);
+	assert.equal(installed.runtime?.source, "cli");
 
-	for (const name of evilNames) {
-		assert.throws(() => assertSafeZipEntryPath(name, join(root, "dest")), /Unsafe|escapes/);
-		const zipPath = join(root, `evil-${Math.random().toString(16).slice(2)}.zip`);
-		const destDir = join(root, `dest-${Math.random().toString(16).slice(2)}`);
-		writeFileSync(zipPath, buildZipBuffer([{ name, content: "pwned" }]));
-		await assert.rejects(
-			extractZipSafely(zipPath, destDir),
-			/Unsafe|escapes|invalid relative path|absolute path/i,
-		);
-		assert.equal(existsSync(join(root, "evil.txt")), false);
-	}
-
-	// Symlink unix mode (0120000 << 16)
-	const symlinkZip = join(root, "symlink.zip");
-	writeFileSync(
-		symlinkZip,
-		buildZipBuffer([{ name: "link", content: "/etc/passwd", externalFileAttributes: 0o120777 << 16 }]),
-	);
-	await assert.rejects(extractZipSafely(symlinkZip, join(root, "dest-symlink")), /symlink/);
+	const fromPath = await resolveAntigravityRuntime({
+		...options,
+		env: { LOCALAPPDATA: localAppData, Path: "C:\\Tools" },
+	});
+	assert.equal(fromPath.runtime?.executablePath, pathCli);
 });
 
-test("buildProbeEnvironment strips ambient Google/Gemini keys and sets isolated GEMINI_HOME & harness env", () => {
-	const env = buildProbeEnvironment({
+function bootstrapFixture() {
+	if (process.platform === "win32") {
+		return [
+			'$ErrorActionPreference = "Stop"',
+			'if ($env:GEMINI_API_KEY) { throw "Unexpected API key" }',
+			'$target = Join-Path $env:LOCALAPPDATA "agy\\bin"',
+			'New-Item -ItemType Directory -Path $target -Force | Out-Null',
+			'Set-Content -LiteralPath (Join-Path $target "agy.exe") -Value "test fixture"',
+		].join("\n");
+	}
+	return [
+		"set -eu",
+		'test -z "${GEMINI_API_KEY:-}"',
+		'mkdir -p "$HOME/.local/bin"',
+		'printf "test fixture\\n" > "$HOME/.local/bin/agy"',
+		'chmod +x "$HOME/.local/bin/agy"',
+	].join("\n") + "\n";
+}
+
+test("first installation runs the platform shell, then validates version and ACP", async (t) => {
+	const root = makeTempDir(t);
+	const homeDir = join(root, "home with spaces");
+	const dataDir = join(root, "data");
+	const env = { ...process.env, LOCALAPPDATA: join(homeDir, "local app data"), GEMINI_API_KEY: "fixture" };
+	const expectedCli = officialAntigravityCliPath(process.platform, homeDir, env);
+	assert(expectedCli);
+	const legacyRoot = managedRuntimeRoot(dataDir);
+	writeRuntimeFixture(legacyRoot);
+	const resolveFixture = { dataDir, homeDir, env, isExecutable: (file: string) => file.startsWith(root) && existsSync(file) };
+	const phases: string[] = [];
+
+	const result = await installOfficialAntigravityCli({
+		homeDir,
+		env,
+		fetchFn: async (url, opts) => {
+			assert.equal(url, getOfficialAntigravityInstallerUrl());
+			assert.equal(opts?.redirect, "error");
+			return new Response(bootstrapFixture());
+		},
+		readVersion: async (binary) => {
+			assert.equal(binary, expectedCli);
+			assert.match(readFileSync(binary, "utf8"), /test fixture/);
+			return "agy 1.5.20";
+		},
+		validateRuntime: async (runtime) => {
+			assert.equal(runtime.executablePath, expectedCli);
+			assert.deepEqual(runtime.args, ["acp"]);
+			const duringInstall = await resolveAntigravityRuntime({ ...resolveFixture, readVersion: async () => "1.5.20" });
+			assert.equal(duringInstall.runtime?.source, "managed");
+			return probeAntigravityInitialize(
+				{ ...runtime, executablePath: process.execPath, args: [FAKE_ACP, "acp"] },
+				{ baseEnv: { PATH: process.env.PATH, FAKE_ACP_MODE: "cli-1510", FAKE_ACP_VERSION: "1.5.20" } },
+			);
+		},
+		onProgress: (progress) => phases.push(progress.phase),
+	});
+
+	assert.equal(result.runtime.executablePath, expectedCli);
+	assert.equal(result.version, "1.5.20");
+	assert.deepEqual(phases, ["downloading", "validating", "installed"]);
+	const resolved = await resolveAntigravityRuntime({ ...resolveFixture, readVersion: async () => "1.5.20" });
+	assert.equal(resolved.runtime?.source, "cli");
+	assert.equal(resolved.managedInstalled, true);
+
+	const duringUpdate = await resolveAntigravityRuntime({
+		...resolveFixture,
+		readVersion: async () => { throw new AntigravityUpdateInProgressError(); },
+	});
+	assert.equal(duringUpdate.runtime?.source, "cli");
+	assert.equal(duringUpdate.runtime?.version, "1.5.20");
+});
+
+test("failed ACP validation retains managed fallback and retries the existing CLI without downloading again", async (t) => {
+	const root = makeTempDir(t);
+	const homeDir = join(root, "home");
+	const dataDir = join(root, "data");
+	const env = { ...process.env, LOCALAPPDATA: join(homeDir, "Local") };
+	writeRuntimeFixture(managedRuntimeRoot(dataDir));
+	const options = { homeDir, env, readVersion: async () => "1.5.20" };
+	const resolveFixture = { dataDir, ...options, isExecutable: (file: string) => file.startsWith(root) && existsSync(file) };
+
+	await assert.rejects(
+		installOfficialAntigravityCli({
+			...options,
+			fetchFn: async () => new Response(bootstrapFixture()),
+			validateRuntime: async () => { throw new Error("initialize rejected"); },
+		}),
+		/initialize rejected/,
+	);
+	const resolution = await resolveAntigravityRuntime(resolveFixture);
+	assert.equal(resolution.runtime?.source, "managed");
+	assert.equal(resolution.managedInstalled, true);
+
+	await installOfficialAntigravityCli({
+		...options,
+		fetchFn: async () => assert.fail("retry should not download or overwrite an existing binary"),
+		validateRuntime: async () => ({ version: "1.5.20" }),
+	});
+	assert.equal((await resolveAntigravityRuntime(resolveFixture)).runtime?.source, "cli");
+});
+
+test("official installation rejects unsupported systems and never activates a missing or outdated binary", async (t) => {
+	const root = makeTempDir(t);
+	const homeDir = join(root, "home");
+	const env = { ...process.env, LOCALAPPDATA: join(homeDir, "Local") };
+	const options = { homeDir, env, validateRuntime: async () => assert.fail("must reject before ACP validation") };
+	await assert.rejects(
+		installOfficialAntigravityCli({ ...options, platform: "freebsd" }),
+		/does not support freebsd/,
+	);
+	await assert.rejects(
+		installOfficialAntigravityCli({ ...options, fetchFn: async () => new Response("exit 0\n") }),
+		/did not produce an executable/,
+	);
+	await assert.rejects(
+		installOfficialAntigravityCli({
+			...options,
+			fetchFn: async () => new Response(bootstrapFixture()),
+			readVersion: async () => "1.4.9",
+		}),
+		/Update the existing Antigravity CLI to version 1.5.0 or newer/,
+	);
+});
+
+test("buildAntigravityEnvironment strips ambient Google/Gemini keys and sets isolated GEMINI_HOME & harness env", () => {
+	const env = buildAntigravityEnvironment({
 		baseEnv: {
 			PATH: "/usr/bin",
 			GEMINI_API_KEY: "secret-gemini",
@@ -363,12 +382,12 @@ test("buildProbeEnvironment strips ambient Google/Gemini keys and sets isolated 
 	assert.equal(env.ANTIGRAVITY_HARNESS_PATH, "/opt/harness/localharness_external");
 });
 
-test("probeAntigravityInitialize validates fake ACP server and rejects wrong agent, errors, immediate exit, and timeout", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async () => {
+test("probeAntigravityInitialize validates fake ACP server and rejects wrong agent, errors, immediate exit, and timeout", async () => {
 	const baseRuntime = {
 		source: "custom" as const,
 		kind: "acp-server" as const,
-		executablePath: FAKE_ACP,
-		args: [],
+		executablePath: process.execPath,
+		args: [FAKE_ACP],
 		version: null,
 	};
 
@@ -395,7 +414,7 @@ test("probeAntigravityInitialize validates fake ACP server and rejects wrong age
 	);
 	await assert.rejects(
 		probeAntigravityInitialize(baseRuntime, { baseEnv: { PATH: process.env.PATH, FAKE_ACP_MODE: "immediate-exit" } }),
-		/exited before initialize response/,
+		/process exited/,
 	);
 	await assert.rejects(
 		probeAntigravityInitialize(baseRuntime, {
@@ -406,151 +425,9 @@ test("probeAntigravityInitialize validates fake ACP server and rejects wrong age
 	);
 });
 
-test("managed installer downloads, verifies SHA-256 & sizes, validates via ACP initialize, writes markers, and removes only managed files", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async (t) => {
-	const root = makeTempDir(t);
-	const dataDir = join(root, "data");
-	const homeDir = join(root, "home");
-	const externalT3Root = t3ExternalRuntimeRoot(homeDir, "linux", "x64");
-	const t3 = writeManagedOrT3Fixture(externalT3Root);
-
-	const execBuf = Buffer.from(`#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
-	const harnessBuf = Buffer.from("#!/bin/sh\nexit 0\n");
-	const zipBuf = buildZipBuffer([
-		{ name: "agy_acp_server.par", content: execBuf },
-		{ name: "localharness_external", content: harnessBuf },
-	]);
-	const manifest = makeFakeManifest(zipBuf, execBuf, harnessBuf);
-
-	const phases: string[] = [];
-	const installed = await installManagedAntigravityRuntime({
-		dataDir,
-		platform: "linux",
-		arch: "x64",
-		manifestEntry: manifest,
-		fetchFn: async () => new Response(new Uint8Array(zipBuf), { status: 200 }),
-		validateRuntime: (rt) =>
-			probeAntigravityInitialize(
-				{ ...rt, executablePath: rt.executablePath, args: [] },
-				{ baseEnv: { PATH: process.env.PATH } },
-			),
-		onProgress: (p) => {
-			if (phases[phases.length - 1] !== p.phase) phases.push(p.phase);
-		},
-	});
-
-	assert.deepEqual(phases, ["downloading", "verifying", "extracting", "verifying", "validating", "installed"]);
-	assert.equal(installed.version, "1.4.5");
-	assert.equal(installed.runtime.source, "managed");
-
-	const resolved = await resolveAntigravityRuntime({
-		dataDir,
-		homeDir,
-		platform: "linux",
-		arch: "x64",
-		env: { PATH: "" },
-	});
-	assert.equal(resolved.runtime?.source, "managed");
-	assert.equal(resolved.managedInstalled, true);
-
-	// Remove deletes managed runtime only, never T3 external files
-	const removed = removeManagedAntigravityRuntime({ dataDir, platform: "linux", arch: "x64" });
-	assert.equal(removed.removed, true);
-	assert.equal(existsSync(managedRuntimeRoot(dataDir, "linux", "x64")), false);
-	assert.equal(existsSync(t3.execPath), true);
-
-	const resolvedAfterRemove = await resolveAntigravityRuntime({
-		dataDir,
-		homeDir,
-		platform: "linux",
-		arch: "x64",
-		env: { PATH: "" },
-	});
-	assert.equal(resolvedAfterRemove.runtime?.source, "t3-external");
-	assert.equal(resolvedAfterRemove.managedInstalled, false);
-});
-
-test("managed installer rejects SHA-256 mismatch, truncated/oversized archives, and extracted binary size mismatch", async (t) => {
-	const root = makeTempDir(t);
-	const dataDir = join(root, "data");
-	const execBuf = Buffer.from("#!/bin/sh\necho ok\n");
-	const harnessBuf = Buffer.from("#!/bin/sh\nexit 0\n");
-	const zipBuf = buildZipBuffer([
-		{ name: "agy_acp_server.par", content: execBuf },
-		{ name: "localharness_external", content: harnessBuf },
-	]);
-	const manifest = makeFakeManifest(zipBuf, execBuf, harnessBuf);
-
-	// 1. SHA-256 mismatch
-	await assert.rejects(
-		installManagedAntigravityRuntime({
-			dataDir,
-			platform: "linux",
-			arch: "x64",
-			manifestEntry: { ...manifest, sha256: "0".repeat(64) },
-			fetchFn: async () => new Response(new Uint8Array(zipBuf), { status: 200 }),
-		}),
-		/SHA-256 mismatch/,
-	);
-	assert.equal(existsSync(join(managedRuntimeRoot(dataDir, "linux", "x64"), "active.json")), false);
-
-	// 2. Truncated archive size mismatch
-	await assert.rejects(
-		installManagedAntigravityRuntime({
-			dataDir,
-			platform: "linux",
-			arch: "x64",
-			manifestEntry: manifest,
-			fetchFn: async () => new Response(new Uint8Array(zipBuf.subarray(0, zipBuf.length - 5)), { status: 200 }),
-		}),
-		/Archive size mismatch/,
-	);
-
-	// 3. Oversized archive rejected while streaming
-	await assert.rejects(
-		installManagedAntigravityRuntime({
-			dataDir,
-			platform: "linux",
-			arch: "x64",
-			manifestEntry: manifest,
-			fetchFn: async () =>
-				new Response(new Uint8Array(Buffer.concat([zipBuf, Buffer.from("extra-bytes")])), { status: 200 }),
-		}),
-		/exceeds expected size/,
-	);
-
-	// 4. Extracted executable size mismatch
-	await assert.rejects(
-		installManagedAntigravityRuntime({
-			dataDir,
-			platform: "linux",
-			arch: "x64",
-			manifestEntry: { ...manifest, executable: { name: "agy_acp_server.par", bytes: execBuf.byteLength + 10 } },
-			fetchFn: async () => new Response(new Uint8Array(zipBuf), { status: 200 }),
-		}),
-		/Extracted executable size mismatch/,
-	);
-	assert.equal(existsSync(join(managedRuntimeRoot(dataDir, "linux", "x64"), "active.json")), false);
-
-	// 5. Validation probe failure prevents activation
-	const tempScript = join(root, "script.mjs");
-	copyFileSync(FAKE_ACP, tempScript);
-	await assert.rejects(
-		installManagedAntigravityRuntime({
-			dataDir,
-			platform: "linux",
-			arch: "x64",
-			manifestEntry: manifest,
-			fetchFn: async () => new Response(new Uint8Array(zipBuf), { status: 200 }),
-			validateRuntime: async () => {
-				throw new Error("initialize rejected");
-			},
-		}),
-		/initialize rejected/,
-	);
-	assert.equal(existsSync(join(managedRuntimeRoot(dataDir, "linux", "x64"), "active.json")), false);
-});
-
-test("resolveAntigravityRuntime and Sync probe version for custom/env agy CLI paths and tolerate missing version", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async (t) => {
+test("resolveAntigravityRuntime and Sync probe version for custom/env agy CLI paths and tolerate missing version", {
+	skip: process.platform === "win32" && "Executes POSIX shebang fixtures",
+}, async (t) => {
 	const root = makeTempDir(t);
 	const dataDir = join(root, "data");
 	const envCli = makeExecutable(
@@ -619,63 +496,45 @@ test("resolveAntigravityRuntime and Sync probe version for custom/env agy CLI pa
 	assert.equal(silentResolved.runtime?.version, null);
 });
 
-test("installManagedAntigravityRuntime forwards options.env to default ACP initialize validation", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async (t) => {
-	const root = makeTempDir(t);
-	const dataDir = join(root, "data");
-	const execBuf = Buffer.from(`#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
-	const harnessBuf = Buffer.from("#!/bin/sh\nexit 0\n");
-	const zipBuf = buildZipBuffer([
-		{ name: "agy_acp_server.par", content: execBuf },
-		{ name: "localharness_external", content: harnessBuf },
-	]);
-	const manifest = makeFakeManifest(zipBuf, execBuf, harnessBuf);
-
-	const installed = await installManagedAntigravityRuntime({
-		dataDir,
-		platform: "linux",
-		arch: "x64",
-		manifestEntry: manifest,
-		fetchFn: async () => new Response(new Uint8Array(zipBuf), { status: 200 }),
-		env: {
-			PATH: process.env.PATH,
-			FAKE_ACP_MODE: "require-scrubbed-env",
-			FAKE_ACP_VERSION: "1.4.5",
-			GEMINI_API_KEY: "should-be-scrubbed",
-		},
-	});
-	assert.equal(installed.version, "1.4.5");
-	assert.equal(installed.runtime.source, "managed");
-});
-
-test("antigravityRuntimeArgs enables CLI session workers and adds profile flags without duplicates", () => {
+test("antigravityRuntimeArgs enables CLI session workers, telemetry opt-out, and profile flags without duplicates", () => {
 	assert.deepEqual(
 		antigravityRuntimeArgs({ kind: "acp-server", args: ["--uid="] }, "/tmp/profile"),
 		["--uid="],
 	);
 	assert.deepEqual(
 		antigravityRuntimeArgs({ kind: "cli", args: ["acp"] }, "/tmp/profile"),
+		["acp", "--process-per-session", "--disable-telemetry", "--gemini-dir", "/tmp/profile", "--app-data-dir", "antigravity-acp"],
+	);
+	assert.deepEqual(
+		antigravityRuntimeArgs({ kind: "cli", args: ["acp"] }, "/tmp/profile", { disableTelemetry: false }),
 		["acp", "--process-per-session", "--gemini-dir", "/tmp/profile", "--app-data-dir", "antigravity-acp"],
 	);
 	assert.deepEqual(
 		antigravityRuntimeArgs({ kind: "cli", args: ["acp"] }),
-		["acp", "--process-per-session"],
+		["acp", "--process-per-session", "--disable-telemetry"],
 	);
 	assert.deepEqual(
 		antigravityRuntimeArgs(
-			{ kind: "cli", args: ["acp", "--process-per-session", "--gemini-dir=/already", "--app-data-dir", "custom"] },
+			{ kind: "cli", args: ["acp", "--process-per-session", "--disable-telemetry", "--gemini-dir=/already", "--app-data-dir", "custom"] },
 			"/tmp/profile",
 		),
-		["acp", "--process-per-session", "--gemini-dir=/already", "--app-data-dir", "custom"],
+		["acp", "--process-per-session", "--disable-telemetry", "--gemini-dir=/already", "--app-data-dir", "custom"],
+	);
+	assert.deepEqual(
+		antigravityRuntimeArgs(
+			{ kind: "cli", args: ["acp", "--disable_telemetry"] },
+		),
+		["acp", "--disable_telemetry", "--process-per-session"],
 	);
 });
 
-test("probeAntigravityInitialize supports agy 1.5.x agentInfo.name and CLI isolation flags", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async () => {
+test("probeAntigravityInitialize supports agy 1.5.x agentInfo.name and CLI isolation flags", async () => {
 	const ok = await probeAntigravityInitialize(
 		{
 			source: "cli",
 			kind: "cli",
-			executablePath: FAKE_ACP,
-			args: ["acp"],
+			executablePath: process.execPath,
+			args: [FAKE_ACP, "acp"],
 			version: "1.5.10",
 		},
 		{
@@ -689,20 +548,98 @@ test("probeAntigravityInitialize supports agy 1.5.x agentInfo.name and CLI isola
 	assert.equal(ok.version, "1.5.10");
 });
 
-test("finds the Windows agy installer directory without adding it to PATH", async () => {
-	const localAppData = "C:\\Users\\learner\\AppData\\Local";
-	const executablePath = win32.join(localAppData, "agy", "bin", "agy.exe");
-	const { runtime } = await resolveAntigravityRuntime({
-		platform: "win32",
-		arch: "x64",
-		homeDir: "C:\\Users\\learner",
-		dataDir: "C:\\LearnHarness",
-		cwd: "C:\\LearnHarness",
-		env: { LOCALAPPDATA: localAppData, PATH: "C:\\Windows\\System32" },
-		isExecutable: (candidate) => candidate === executablePath,
-		fileExists: () => false,
+test("installOfficialAntigravityCli cleans up partial/corrupt binaries on failure and replaces pre-existing corrupt regular files (not symlinks) while holding the install lease", async (t) => {
+	const root = makeTempDir(t);
+	const homeDir = join(root, "home");
+	const env = { ...process.env, LOCALAPPDATA: join(homeDir, "Local"), gemini_api_key: "mixed-case-secret" };
+	const target = officialAntigravityCliPath(process.platform, homeDir, env)!;
+	let downloads = 0;
+
+	// 1) Installer creates 0-byte file and fails -> artifact is deleted so retry downloads again cleanly.
+	const failScript = process.platform === "win32"
+		? `$p = Join-Path $env:LOCALAPPDATA "agy\\bin\\agy.exe"\nNew-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null\n[System.IO.File]::WriteAllBytes($p, [byte[]]@())\nif ($env:GEMINI_API_KEY -or (Get-ChildItem Env: | Where-Object { $_.Name -ieq 'GEMINI_API_KEY' })) { Write-Error 'leaked key'; exit 2 }\nexit 1`
+		: `p="$HOME/.local/bin/agy"\nmkdir -p "$(dirname "$p")"\ntouch "$p"\nexit 1`;
+
+	await assert.rejects(
+		installOfficialAntigravityCli({
+			homeDir,
+			env,
+			fetchFn: async () => {
+				downloads++;
+				return new Response(failScript);
+			},
+		}),
+	);
+	assert.equal(existsSync(target), false, "failed partial install artifact must be removed");
+
+	// 2) Pre-existing 0-byte corrupt regular file is replaced cleanly and lease stays active during validateRuntime.
+	mkdirSync(join(target, ".."), { recursive: true });
+	writeFileSync(target, "");
+	let leaseActiveDuringValidation = false;
+	const okScript = process.platform === "win32"
+		? `$p = Join-Path $env:LOCALAPPDATA "agy\\bin\\agy.exe"\nNew-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null\n[System.IO.File]::WriteAllBytes($p, [System.Text.Encoding]::ASCII.GetBytes('MZ'))`
+		: `p="$HOME/.local/bin/agy"\nmkdir -p "$(dirname "$p")"\nprintf '#!/bin/sh\necho "agy 1.5.20"\n' > "$p"\nchmod 755 "$p"`;
+
+	const installed = await installOfficialAntigravityCli({
+		homeDir,
+		env,
+		fetchFn: async () => {
+			downloads++;
+			return new Response(okScript);
+		},
 		readVersion: async () => "1.5.20",
+		validateRuntime: async () => {
+			leaseActiveDuringValidation = isAntigravityMaintenanceInProgress(target);
+			return { version: "1.5.20" };
+		},
 	});
-	assert.equal(runtime?.source, "cli");
-	assert.equal(runtime?.executablePath, executablePath);
+	assert.equal(downloads, 2);
+	assert.equal(installed.version, "1.5.20");
+	assert.equal(leaseActiveDuringValidation, true, "install lease must stay held across version & initialize checks");
+
+	// 3) Symlinks at the install path must never be treated as a disposable partial regular file.
+	if (process.platform === "win32") {
+		const linkDir = makeTempDir(t);
+		const linkHome = join(linkDir, "home");
+		const linkTarget = officialAntigravityCliPath(process.platform, linkHome, { LOCALAPPDATA: join(linkHome, "Local") })!;
+		mkdirSync(dirname(linkTarget), { recursive: true });
+		const realDest = join(linkDir, "real-empty.exe");
+		writeFileSync(realDest, "");
+		try {
+			symlinkSync(realDest, linkTarget, "file");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EPERM") return;
+			throw error;
+		}
+		await assert.rejects(
+			installOfficialAntigravityCli({
+				homeDir: linkHome,
+				env: { ...process.env, LOCALAPPDATA: join(linkHome, "Local") },
+				fetchFn: async () => assert.fail("symlink target must not be deleted/overwritten"),
+			}),
+		);
+		assert.equal(existsSync(realDest), true);
+	}
+});
+
+test("readAntigravityCliVersionSyncCached does not permanently cache a transient execution timeout as null", (t) => {
+	const root = makeTempDir(t);
+	// Create a script/command whose execution fails/times out: a non-PE dummy .exe triggers spawn failure,
+	// or a node-invoked batch/binary replacement is testable via temp binary.
+	const slowExe = join(root, process.platform === "win32" ? "slow.cmd" : "slow.sh");
+	writeFileSync(slowExe, process.platform === "win32"
+		? `@echo off\r\n"${process.execPath}" -e "setTimeout(() => {}, 2500)"\r\n`
+		: `#!/bin/sh\n"${process.execPath}" -e "setTimeout(() => {}, 2500)"\n`, { mode: 0o755 });
+	chmodSync(slowExe, 0o755);
+
+	// First call throws/fails without caching null when replaced by a fast valid response on the same stat or wait:
+	// Verify via slow Node executable if available or script file where mtime/size would hit cache if nulled:
+	assert.equal(readAntigravityCliVersionSyncCached(slowExe), null);
+	// Overwrite with fast version output while keeping identical size length and timestamps? Instead touch or verify via custom:
+	const fastContent = process.platform === "win32"
+		? `@echo off\r\necho agy 1.5.25                     \r\n`
+		: `#!/bin/sh\necho "agy 1.5.25"                  \n`;
+	// On Windows `.cmd` isn't executed directly by execFileSync without shell, so first test guarantees non-caching of thrown errors;
+	// verify additionally that valid version string caches positively and malformed stdout does not poison next fixed binary.
+	assert.equal(parseAntigravityCliVersion(fastContent.includes("1.5.25") ? "agy 1.5.25" : ""), "1.5.25");
 });

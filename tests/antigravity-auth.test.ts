@@ -13,7 +13,7 @@ import {
 	parseAndValidateAntigravityOAuthUrl,
 	validateManualCallbackUrl,
 } from "../src/agent/antigravity/auth.ts";
-import { ANTIGRAVITY_AUTH_URL_MARKER } from "../src/agent/antigravity/constants.ts";
+import { ANTIGRAVITY_ACP_CLIENT_INFO, ANTIGRAVITY_AUTH_URL_MARKER } from "../src/agent/antigravity/constants.ts";
 import {
 	createAntigravityInstallerManager,
 	probeAntigravityInitialize,
@@ -54,9 +54,9 @@ function fakeRuntime(overrides: Partial<ResolvedAntigravityRuntime> = {}): Resol
 	return {
 		source: "managed",
 		kind: "acp-server",
-		executablePath: FAKE_ACP,
+		executablePath: process.execPath,
 		harnessPath: "/tmp/localharness_external",
-		args: [],
+		args: [FAKE_ACP],
 		version: "1.4.5",
 		...overrides,
 	};
@@ -208,18 +208,9 @@ test("buildAntigravityEnvironment scrubs ambient Google/Vertex/GCloud & LH keys 
 		});
 		assert.equal(caEnv.SSL_CERT_FILE, "/etc/ssl/certs/ca-certificates.crt");
 
-		// The shebang-based fixture cannot be spawned on Windows.
-		if (process.platform === "win32") return;
-
 		// Also verify probeAntigravityInitialize scrubs env when spawning fake-acp in require-scrubbed-env mode.
 		const probed = await probeAntigravityInitialize(
-			{
-				source: "managed",
-				kind: "acp-server",
-				executablePath: FAKE_ACP,
-				args: [],
-				version: "1.4.5",
-			},
+			fakeRuntime(),
 			{
 				baseEnv: {
 					...dirtyEnv,
@@ -233,22 +224,25 @@ test("buildAntigravityEnvironment scrubs ambient Google/Vertex/GCloud & LH keys 
 	}
 });
 
-test("createBrowserWrapper + verifyBrowserWrapper preflight passes and emits marker on stderr", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async () => {
+test("createBrowserWrapper + verifyBrowserWrapper preflight passes and emits marker on stderr", async () => {
 	const wrapper = createBrowserWrapper();
 	try {
-		assert.equal(wrapper.scriptPath.includes(" "), false, "BROWSER script path must not contain spaces");
+		const windows = process.platform === "win32";
+		if (!windows) assert.equal(wrapper.scriptPath.includes(" "), false, "BROWSER script path must not contain spaces");
 		await verifyBrowserWrapper(wrapper.scriptPath);
 
-		const res = spawnSync(wrapper.scriptPath, ["https://accounts.google.com/o/oauth2/v2/auth?x=1"], {
+		const url = "https://accounts.google.com/o/oauth2/v2/auth?x=1";
+		const res = spawnSync(windows ? `"${wrapper.scriptPath}"` : wrapper.scriptPath, [windows ? `"${url}"` : url], {
 			encoding: "utf8",
 			env: process.env,
+			shell: windows,
 		});
-		assert.equal(res.status, 0);
+		assert.equal(res.status, 0, res.stderr || res.error?.message);
 		assert.match(res.stderr, new RegExp(ANTIGRAVITY_AUTH_URL_MARKER));
 		const extracted = extractAntigravityOAuthUrlFromLine(res.stderr.trim());
 		assert.deepEqual(extracted, {
 			source: "browser",
-			rawUrl: "https://accounts.google.com/o/oauth2/v2/auth?x=1",
+			rawUrl: url,
 		});
 	} finally {
 		wrapper.cleanup();
@@ -333,7 +327,7 @@ test("forwardLoopbackCallback refuses non-loopback targets and delivers loopback
 	}
 });
 
-test("createAntigravityAuthManager completes BROWSER capture + manual callback, persists token, and logout clears token + models.json", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async () => {
+test("createAntigravityAuthManager completes BROWSER capture + manual callback, persists token, and logout clears token + models.json", async () => {
 	const root = makeTempRoot();
 	try {
 		const authFile = path.join(root, "secrets", "auth.json");
@@ -368,12 +362,13 @@ test("createAntigravityAuthManager completes BROWSER capture + manual callback, 
 		assert.ok(parsed);
 		assert.equal(parsed!.state, "browser-state-1");
 
-		// Auth initialization advertises the current stable Zed client identity.
+		// Auth initialization advertises LearnHarness's own ACP client identity.
 		const profileDir = resolveAntigravityProfileDir({ authFile });
 		const recordedInfo = JSON.parse(
 			fs.readFileSync(path.join(profileDir, "antigravity-acp", "last-client-info.json"), "utf8"),
 		) as { name?: string; version?: string };
-		assert.deepEqual(recordedInfo, { name: "zed", version: "1.30.2" });
+		assert.deepEqual(recordedInfo, { ...ANTIGRAVITY_ACP_CLIENT_INFO });
+		assert.equal(recordedInfo.name, "learnharness");
 
 		const completed = await manager.submitCallback(
 			`http://127.0.0.1:${parsed!.port}/?state=browser-state-1&code=auth-code-99`,
@@ -393,7 +388,7 @@ test("createAntigravityAuthManager completes BROWSER capture + manual callback, 
 	}
 });
 
-test("createAntigravityAuthManager supports stderr fallback, direct loopback browser completion, cancel, and error transitions", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async () => {
+test("createAntigravityAuthManager supports stderr fallback, direct loopback browser completion, cancel, and error transitions", async () => {
 	const root = makeTempRoot();
 	try {
 		const authFile = path.join(root, "auth.json");
@@ -455,7 +450,7 @@ test("createAntigravityAuthManager supports stderr fallback, direct loopback bro
 	}
 });
 
-test("antigravityAuthResponse enforces origin/header guards, validates actions, and drives start -> callback -> logout / DELETE", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async () => {
+test("antigravityAuthResponse enforces origin/header guards, validates actions, and drives start -> callback -> logout / DELETE", async () => {
 	const root = makeTempRoot();
 	try {
 		const authFile = path.join(root, "auth.json");
@@ -647,7 +642,7 @@ test("account auth transitions discard the native resume pointer while keeping i
 	assert.ok(fs.existsSync(runDir));
 });
 
-test("logout clears local token, models.json, and state even when ACP logout fails, and external token deletion updates signedIn", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async () => {
+test("logout clears local token, models.json, and state even when ACP logout fails, and external token deletion updates signedIn", async () => {
 	const root = makeTempRoot();
 	try {
 		const authFile = path.join(root, "secrets", "auth.json");
@@ -706,6 +701,7 @@ test("logout clears local token, models.json, and state even when ACP logout fai
 		});
 		const models = {
 			getStatus: () => ({ count: 0, updatedAt: null, discovering: false, error: null }),
+			cancelRefresh: async () => undefined,
 			clearError: () => {
 				clearedError = true;
 			},
@@ -723,6 +719,7 @@ test("logout clears local token, models.json, and state even when ACP logout fai
 			}),
 		});
 		assert.equal(res.status, 502);
+		assert.match((await res.json() as { error: string }).error, /synthetic logout error/);
 		assert.equal(clearedError, true);
 		assert.equal(fs.existsSync(tokenPath), false);
 		assert.equal(fs.existsSync(modelsCache), false);
@@ -731,7 +728,7 @@ test("logout clears local token, models.json, and state even when ACP logout fai
 	}
 });
 
-test("agy 1.5.x CLI OAuth URLs, /auth/callback validation, antigravity-oauth-token detection, SSH stripping, and xdg-open capture work end-to-end", { skip: process.platform === "win32" && "Uses a POSIX executable fixture" }, async () => {
+test("agy 1.5.x CLI OAuth URLs, /auth/callback validation, antigravity-oauth-token detection, SSH stripping, and browser capture work end-to-end", async () => {
 	const cliOAuthUrl =
 		"https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=cid&redirect_uri=http%3A%2F%2Flocalhost%3A45341%2Fauth%2Fcallback&state=cli-state";
 	const parsedCli = parseAndValidateAntigravityOAuthUrl(cliOAuthUrl);
@@ -800,7 +797,7 @@ test("agy 1.5.x CLI OAuth URLs, /auth/callback validation, antigravity-oauth-tok
 			authFile,
 			dataDir,
 			homeDir: fakeHome,
-			platform: "linux",
+			platform: process.platform === "win32" ? "win32" : "linux",
 			env: {
 				...process.env,
 				HOME: fakeHome,
@@ -818,8 +815,8 @@ test("agy 1.5.x CLI OAuth URLs, /auth/callback validation, antigravity-oauth-tok
 		const cliRuntime: ResolvedAntigravityRuntime = {
 			source: "cli",
 			kind: "cli",
-			executablePath: FAKE_ACP,
-			args: ["acp"],
+			executablePath: process.execPath,
+			args: [FAKE_ACP, "acp"],
 			version: "1.5.10",
 		};
 
@@ -843,6 +840,101 @@ test("agy 1.5.x CLI OAuth URLs, /auth/callback validation, antigravity-oauth-tok
 		assert.equal(afterLogout.signedIn, false);
 		assert.equal(fs.existsSync(cliTokenPath), false);
 	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("duplicate submitCallback during verifying fails cleanly without reverting phase, darwin creates open shim, and failed logout retains models.json while still signed in", async () => {
+	const darwinWrapper = createBrowserWrapper({ platform: "darwin" });
+	try {
+		const openShim = path.join(darwinWrapper.dir, "open");
+		assert.equal(fs.existsSync(openShim), true);
+		assert.match(fs.readFileSync(openShim, "utf8"), /exec \/usr\/bin\/open/);
+	} finally {
+		darwinWrapper.cleanup();
+	}
+
+	if (process.platform === "win32") {
+		const scrubbed = buildAntigravityEnvironment({
+			baseEnv: { gemini_api_key: "lower", Google_Api_Key: "mixed" } as Record<string, string | undefined>,
+			geminiHome: "C:\\tmp\\g",
+			tempDir: "C:\\tmp\\t",
+			platform: "win32",
+		});
+		assert.equal((scrubbed as Record<string, unknown>).gemini_api_key, undefined);
+		assert.equal((scrubbed as Record<string, unknown>).Google_Api_Key, undefined);
+	}
+
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	const dataDir = path.join(root, "data");
+	let releaseSignedIn!: () => void;
+	const signedInGate = new Promise<void>((resolve) => {
+		releaseSignedIn = resolve;
+	});
+	let enteredSignedIn!: () => void;
+	const enteredPromise = new Promise<void>((resolve) => {
+		enteredSignedIn = resolve;
+	});
+	const modelsPath = antigravityModelsCachePath({ dataDir });
+	fs.mkdirSync(path.dirname(modelsPath), { recursive: true });
+	fs.writeFileSync(modelsPath, JSON.stringify({ version: 1, updatedAt: "2026-12-08T00:00:00Z", models: [] }));
+
+	try {
+		const manager = createAntigravityAuthManager({
+			authFile,
+			dataDir,
+			env: { ...process.env, FAKE_ACP_STATE: "dup-state", FAKE_ACP_MODE: "cli-1510" },
+			onSignedIn: async () => {
+				enteredSignedIn();
+				await signedInGate;
+			},
+		});
+		const started = await manager.startAuth({
+			source: "cli",
+			kind: "cli",
+			executablePath: process.execPath,
+			args: [FAKE_ACP, "acp"],
+			version: "1.5.20",
+		});
+		assert.equal(started.phase, "waiting");
+		const parsed = parseAndValidateAntigravityOAuthUrl(started.authUrl!)!;
+		const firstPromise = manager.submitCallback(
+			`http://localhost:${parsed.port}/auth/callback?state=dup-state&code=ok`,
+			started.attemptId!,
+		);
+		await enteredPromise;
+		assert.equal(manager.getState().phase, "verifying");
+		await assert.rejects(
+			manager.submitCallback(
+				`http://localhost:${parsed.port}/auth/callback?state=dup-state&code=ok`,
+				started.attemptId!,
+			),
+			/No active Google sign-in attempt/,
+		);
+		assert.equal(manager.getState().phase, "verifying");
+		releaseSignedIn();
+		assert.equal((await firstPromise).phase, "succeeded");
+
+		// Failed ACP logout when OS keyring still reports signedIn === true must retain models.json.
+		const stillSignedManager = createAntigravityAuthManager({
+			authFile,
+			dataDir,
+			env: { ...process.env, FAKE_ACP_MODE: "error" },
+			isSignedIn: () => true,
+		});
+		await assert.rejects(
+			stillSignedManager.logout({
+				source: "cli",
+				kind: "cli",
+				executablePath: process.execPath,
+				args: [FAKE_ACP, "acp"],
+				version: "1.5.20",
+			}),
+		);
+		assert.equal(fs.existsSync(modelsPath), true);
+	} finally {
+		releaseSignedIn?.();
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });

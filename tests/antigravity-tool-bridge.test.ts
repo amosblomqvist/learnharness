@@ -337,3 +337,156 @@ test("MCP notifications/cancelled JSON-RPC clears pending call and fires onCance
 		await bridge.close();
 	}
 });
+
+test("inline MCP tools resolve immediately without parking or calling onCall, and regular tools win name collisions", async () => {
+	let callNotifications = 0;
+	const bridge = await createAntigravityToolBridge(
+		[
+			{
+				name: "probe_check",
+				description: "Regular learner tool",
+				parameters: Type.Object({ q: Type.String() }),
+			},
+		],
+		{
+			onCall: () => {
+				callNotifications++;
+			},
+			onError: () => {},
+		},
+		{
+			inlineTools: [
+				{
+					tool: {
+						name: "probe_check",
+						description: "Colliding inline tool that must be ignored",
+						parameters: Type.Object({ q: Type.String() }),
+					},
+					execute: () => ({ content: [{ type: "text", text: "should not run" }] }),
+				},
+				{
+					tool: {
+						name: "lh_read_session_context",
+						description: "Read stored context",
+						parameters: Type.Object({ id: Type.String() }),
+					},
+					execute: (args) => ({ content: [{ type: "text", text: `inline:${String(args.id ?? "")}` }] }),
+				},
+				{
+					tool: {
+						name: "lh_throwing_helper",
+						description: "Throws cleanly",
+						parameters: Type.Object({}),
+					},
+					execute: () => {
+						throw new Error("boom in inline helper");
+					},
+				},
+			],
+		},
+	);
+
+	try {
+		const authHeaders = {
+			"Content-Type": "application/json",
+			Accept: "application/json, text/event-stream",
+			Authorization: bridge.authorization,
+		};
+		const initRes = await fetch(bridge.url, {
+			method: "POST",
+			headers: authHeaders,
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "initialize",
+				params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+			}),
+		});
+		const sessionId = initRes.headers.get("mcp-session-id")!;
+		await fetch(bridge.url, {
+			method: "POST",
+			headers: { ...authHeaders, "mcp-session-id": sessionId },
+			body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+		});
+
+		const listBody = await parseSseOrJson(
+			await fetch(bridge.url, {
+				method: "POST",
+				headers: { ...authHeaders, "mcp-session-id": sessionId },
+				body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+			}),
+		);
+		const listedNames = ((listBody.result as { tools?: Array<{ name: string; description: string }> })?.tools ?? []).map(
+			(t) => [t.name, t.description],
+		);
+		assert.deepEqual(listedNames, [
+			["probe_check", "Regular learner tool"],
+			["lh_read_session_context", "Read stored context"],
+			["lh_throwing_helper", "Throws cleanly"],
+		]);
+
+		// Inline tool resolves immediately with 0 pending calls and 0 onCall notifications.
+		const inlineBody = await parseSseOrJson(
+			await fetch(bridge.url, {
+				method: "POST",
+				headers: { ...authHeaders, "mcp-session-id": sessionId },
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 3,
+					method: "tools/call",
+					params: { name: "lh_read_session_context", arguments: { id: "entry-0" } },
+				}),
+			}),
+		);
+		assert.deepEqual((inlineBody.result as { content?: unknown })?.content, [
+			{ type: "text", text: "inline:entry-0" },
+		]);
+		assert.equal(callNotifications, 0);
+		assert.equal(bridge.getPendingToolCalls().length, 0);
+
+		// Throwing inline tool returns isError result without throwing out of the HTTP bridge.
+		const errBody = await parseSseOrJson(
+			await fetch(bridge.url, {
+				method: "POST",
+				headers: { ...authHeaders, "mcp-session-id": sessionId },
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 4,
+					method: "tools/call",
+					params: { name: "lh_throwing_helper", arguments: {} },
+				}),
+			}),
+		);
+		assert.equal((errBody.result as { isError?: boolean })?.isError, true);
+
+		// Regular probe_check (even though an inline tool shared its name) still parks normally.
+		const regularPromise = fetch(bridge.url, {
+			method: "POST",
+			headers: { ...authHeaders, "mcp-session-id": sessionId },
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 5,
+				method: "tools/call",
+				params: { name: "probe_check", arguments: { q: "hi" } },
+			}),
+		});
+		const pending = await bridge.waitForToolCalls(1);
+		assert.equal(pending.length, 1);
+		assert.equal(pending[0]?.name, "probe_check");
+		assert.equal(callNotifications, 1);
+		bridge.resolveToolCall(pending[0]!, {
+			role: "toolResult",
+			toolCallId: pending[0]!.id,
+			toolName: "probe_check",
+			content: [{ type: "text", text: "regular result" }],
+			isError: false,
+			timestamp: Date.now(),
+		});
+		const regularBody = await parseSseOrJson(await regularPromise);
+		assert.deepEqual((regularBody.result as { content?: unknown })?.content, [
+			{ type: "text", text: "regular result" },
+		]);
+	} finally {
+		await bridge.close();
+	}
+});

@@ -1,12 +1,7 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { execFile, execFileSync, type spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as readline from "node:readline";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import yauzl from "yauzl";
 import { PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
 import type {
@@ -15,14 +10,26 @@ import type {
 	AntigravityRuntimeSource,
 	AntigravityStatus,
 } from "../../core/contracts/antigravity.ts";
+import { spawnAcpClient } from "./acp-client.ts";
 import {
-	ANTIGRAVITY_ACP_CLIENT_INFO,
-	ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS,
+	ANTIGRAVITY_ENV_STRIP_KEYS,
 	ANTIGRAVITY_MINIMUM_CLI_VERSION,
 	ANTIGRAVITY_VERSION_TIMEOUT_MS,
 } from "./constants.ts";
-import { buildAntigravityEnvironment, touchAntigravityKeyringUnavailable } from "./profile.ts";
-import { getAntigravityRelease, type AntigravityReleaseManifestEntry } from "./release.ts";
+import {
+	acquireAntigravityProcessLease,
+	ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE,
+	AntigravityUpdateInProgressError,
+	deleteEnvKeys,
+	isAntigravityMaintenanceInProgress,
+	setEnvKey,
+	tryAcquireAntigravityMaintenanceLease,
+	type AntigravityProcessLease,
+} from "./process-gate.ts";
+import { buildAntigravityEnvironment } from "./profile.ts";
+import { getOfficialAntigravityInstallerUrl, officialAntigravityCliPath } from "./release.ts";
+
+export { officialAntigravityCliPath };
 
 export type AntigravityRuntimeKind = "acp-server" | "cli";
 
@@ -42,8 +49,8 @@ export interface AntigravityResolutionResult {
 	error: string | null;
 }
 
-export type ReadAntigravityVersion = (binary: string) => Promise<string>;
-export type ValidateAntigravityRuntime = (runtime: ResolvedAntigravityRuntime) => Promise<{ version: string | null }>;
+export type ReadAntigravityVersion = (binary: string, options?: { lease?: AntigravityProcessLease }) => Promise<string>;
+export type ValidateAntigravityRuntime = (runtime: ResolvedAntigravityRuntime, options?: { lease?: AntigravityProcessLease }) => Promise<{ version: string | null }>;
 
 export interface ResolveAntigravityOptions {
 	binaryPath?: string;
@@ -102,11 +109,18 @@ function defaultStatSize(filePath: string): number | null {
 }
 
 const cliVersionCache = new Map<string, string | null>();
+const installingCliPaths = new Set<string>();
+const failedCliInstalls = new Map<string, string>();
+
+function cliPathKey(binary: string, platform: NodeJS.Platform): string {
+	const normalized = pathModuleFor(platform).normalize(binary);
+	return platform === "win32" ? normalized.toLowerCase() : normalized;
+}
 
 function cliCacheKey(binary: string): string | null {
 	try {
 		const stat = fs.statSync(binary);
-		return stat.isFile() ? `${binary}:${stat.mtimeMs}:${stat.size}` : null;
+		return stat.isFile() ? `${cliPathKey(binary, process.platform)}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}` : null;
 	} catch {
 		return null;
 	}
@@ -117,16 +131,20 @@ function recordCliVersionCache(binary: string, parsed: string | null): void {
 	if (key) cliVersionCache.set(key, parsed);
 }
 
-function readCliVersionSyncCached(binary: string): string | null {
+export function readAntigravityCliVersionSyncCached(binary: string): string | null {
 	const key = cliCacheKey(binary);
 	if (key && cliVersionCache.has(key)) {
 		return cliVersionCache.get(key) ?? null;
 	}
 	let parsed: string | null = null;
+	let lease: AntigravityProcessLease | undefined;
 	try {
+		lease = acquireAntigravityProcessLease(binary);
+		const env: Record<string, string | undefined> = { ...externalCliEnv() };
+		setEnvKey(env, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true");
 		const stdout = execFileSync(binary, ["--version"], {
 			cwd: os.tmpdir(),
-			env: externalCliEnv(),
+			env: env as NodeJS.ProcessEnv,
 			windowsHide: true,
 			timeout: 1_500,
 			killSignal: "SIGKILL",
@@ -134,28 +152,41 @@ function readCliVersionSyncCached(binary: string): string | null {
 			encoding: "utf8",
 		});
 		parsed = parseAntigravityCliVersion(stdout);
-	} catch {
+		if (key && parsed !== null) cliVersionCache.set(key, parsed);
+	} catch (error) {
+		if (error instanceof AntigravityUpdateInProgressError) return null;
 		parsed = null;
+	} finally {
+		lease?.release();
 	}
-	if (key) cliVersionCache.set(key, parsed);
 	return parsed;
 }
 
-export const readAntigravityCliVersion: ReadAntigravityVersion = (binary) =>
+export const readAntigravityCliVersion: ReadAntigravityVersion = (binary, options) =>
 	new Promise((resolve, reject) => {
-		execFile(
-			binary,
-			["--version"],
-			{
-				cwd: os.tmpdir(),
-				env: externalCliEnv(),
-				windowsHide: true,
-				timeout: ANTIGRAVITY_VERSION_TIMEOUT_MS,
-				killSignal: "SIGKILL",
-				maxBuffer: 4_096,
-			},
-			(error, stdout) => (error ? reject(error) : resolve(stdout)),
-		);
+		const externalLease = options?.lease;
+		const lease = externalLease ?? acquireAntigravityProcessLease(binary);
+		try {
+			const env: Record<string, string | undefined> = { ...externalCliEnv() };
+			setEnvKey(env, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true");
+			const child = execFile(
+				binary,
+				["--version"],
+				{
+					cwd: os.tmpdir(),
+					env: env as NodeJS.ProcessEnv,
+					windowsHide: true,
+					timeout: ANTIGRAVITY_VERSION_TIMEOUT_MS,
+					killSignal: "SIGKILL",
+					maxBuffer: 4_096,
+				},
+				(error, stdout) => (error ? reject(error) : resolve(stdout)),
+			);
+			lease.track(child, !externalLease);
+		} catch (error) {
+			if (!externalLease) lease.release();
+			reject(error);
+		}
 	});
 
 export function parseAntigravityCliVersion(output: string): string | null {
@@ -192,14 +223,6 @@ export function managedRuntimeRoot(
 	env: Record<string, string | undefined> = process.env,
 ): string {
 	return path.join(resolveDataDir(dataDir, env), "antigravity", "runtime", `${platform}-${arch}`);
-}
-
-export function t3ExternalRuntimeRoot(
-	homeDir: string = os.homedir(),
-	platform: NodeJS.Platform = process.platform,
-	arch: string = process.arch,
-): string {
-	return path.join(homeDir, ".t3", "tools", "antigravity-acp", `${platform}-${arch}`);
 }
 
 function expandHome(inputPath: string, homeDir: string): string {
@@ -258,9 +281,8 @@ function buildCustomRuntime(
 	};
 }
 
-function readInstalledMarkerRuntime(
+function readManagedRuntime(
 	root: string,
-	source: "managed" | "t3-external",
 	platform: NodeJS.Platform,
 	isExecutable: (filePath: string) => boolean,
 	fileExists: (filePath: string) => boolean,
@@ -311,7 +333,7 @@ function readInstalledMarkerRuntime(
 	}
 
 	return {
-		source,
+		source: "managed",
 		kind: "acp-server",
 		executablePath: execPath,
 		...(harnessPath ? { harnessPath } : {}),
@@ -329,31 +351,39 @@ function getCliCandidates(
 ): string[] {
 	const paths = pathModuleFor(platform);
 	const names = platform === "win32" ? ["agy.exe", "antigravity.exe"] : ["agy", "antigravity"];
-	const localAppData = env.LOCALAPPDATA ?? paths.join(homeDir, "AppData", "Local");
+	const officialPath = officialAntigravityCliPath(platform, homeDir, env);
+	const officialDir = officialPath ? [paths.dirname(officialPath)] : [];
+	const localAppData = env.LOCALAPPDATA || paths.join(homeDir, "AppData", "Local");
 	const knownDirs =
 		platform === "win32"
 			? [
+					...officialDir,
 					paths.join(homeDir, ".local", "bin"),
-					paths.join(localAppData, "agy", "bin"),
 					paths.join(localAppData, "Programs", "Antigravity", "bin"),
 				]
 			: [
-					paths.join(homeDir, ".local", "bin"),
+					...officialDir,
 					"/opt/homebrew/bin",
 					"/usr/local/bin",
 					...(env.USER ? [paths.join("/etc/profiles/per-user", env.USER, "bin")] : []),
 					paths.join(homeDir, ".nix-profile", "bin"),
 					"/run/current-system/sw/bin",
 				];
-	const pathDirs = (env.PATH ?? "").split(paths.delimiter).filter(Boolean);
+	const pathEnv = platform === "win32" ? env.PATH ?? env.Path : env.PATH;
+	const pathDirs = (pathEnv ?? "").split(paths.delimiter).filter(Boolean);
 	const seen = new Set<string>();
 	const found: string[] = [];
 	for (const name of names) {
 		for (const dir of [...pathDirs, ...knownDirs]) {
 			const candidate = paths.resolve(cwd, dir, name);
-			if (seen.has(candidate)) continue;
-			seen.add(candidate);
-			if (isExecutable(candidate)) found.push(candidate);
+			const key = cliPathKey(candidate, platform);
+			if (seen.has(key) || installingCliPaths.has(key)) continue;
+			seen.add(key);
+			if (!isExecutable(candidate)) continue;
+			const failedInstall = failedCliInstalls.get(key);
+			if (failedInstall && failedInstall === cliCacheKey(candidate)) continue;
+			failedCliInstalls.delete(key);
+			found.push(candidate);
 		}
 	}
 	return found;
@@ -370,8 +400,10 @@ async function resolveCustomCliVersion(
 		const parsed = parseAntigravityCliVersion(output);
 		if (cacheResult) recordCliVersionCache(runtime.executablePath, parsed);
 		return { ...runtime, version: parsed };
-	} catch {
-		if (cacheResult) recordCliVersionCache(runtime.executablePath, null);
+	} catch (error) {
+		if (cacheResult && !(error instanceof AntigravityUpdateInProgressError)) {
+			recordCliVersionCache(runtime.executablePath, null);
+		}
 		return runtime;
 	}
 }
@@ -379,9 +411,8 @@ async function resolveCustomCliVersion(
 /** Strict runtime resolution precedence:
  *  1. LH_ANTIGRAVITY_BIN env override
  *  2. Settings binaryPath
- *  3. LearnHarness-managed install under LH_DATA_DIR
- *  4. agy / antigravity CLI on PATH (>= 1.5.0)
- *  5. Read-only T3 Code fallback under ~/.t3/tools/antigravity-acp
+ *  3. agy / antigravity CLI on PATH or in a known installation directory (>= 1.5.0)
+ *  4. Existing LearnHarness-managed runtime under LH_DATA_DIR
  */
 export async function resolveAntigravityRuntime(
 	options: ResolveAntigravityOptions = {},
@@ -399,9 +430,8 @@ export async function resolveAntigravityRuntime(
 	const paths = pathModuleFor(platform);
 
 	const managedRoot = managedRuntimeRoot(options.dataDir, platform, arch, env);
-	const managedRuntime = readInstalledMarkerRuntime(
+	const managedRuntime = readManagedRuntime(
 		managedRoot,
-		"managed",
 		platform,
 		isExecutable,
 		fileExists,
@@ -452,67 +482,46 @@ export async function resolveAntigravityRuntime(
 		};
 	}
 
-	// 3. LearnHarness-managed install under LH_DATA_DIR
-	if (managedRuntime) {
-		return {
-			runtime: managedRuntime,
-			managedInstalled: true,
-			updateRequiredVersion: null,
-			error: null,
-		};
-	}
-
-	// 4. agy / antigravity on PATH (>= 1.5.0)
 	let updateRequiredVersion: string | null = null;
 	for (const candidate of getCliCandidates(env, platform, homeDir, cwd, isExecutable)) {
+		let parsed: string | null;
 		try {
 			const output = await readVersion(candidate);
-			const parsed = parseAntigravityCliVersion(output);
+			parsed = parseAntigravityCliVersion(output);
 			if (!options.readVersion) recordCliVersionCache(candidate, parsed);
-			if (!parsed) continue;
-			if (compareSemver(parsed, ANTIGRAVITY_MINIMUM_CLI_VERSION) >= 0) {
-				return {
-					runtime: {
-						source: "cli",
-						kind: "cli",
-						executablePath: candidate,
-						args: ["acp"],
-						version: parsed,
-					},
-					managedInstalled: false,
-					updateRequiredVersion: null,
-					error: null,
-				};
+		} catch (error) {
+			if (error instanceof AntigravityUpdateInProgressError) {
+				const key = cliCacheKey(candidate);
+				parsed = (key && cliVersionCache.get(key)) || null;
+				if (!parsed || compareSemver(parsed, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0) {
+					return { runtime: null, managedInstalled, updateRequiredVersion: null, error: error.message };
+				}
+			} else {
+				if (!options.readVersion) recordCliVersionCache(candidate, null);
+				continue;
 			}
-			updateRequiredVersion ??= parsed;
-		} catch {
-			if (!options.readVersion) recordCliVersionCache(candidate, null);
 		}
-	}
-
-	// 5. Read-only T3 Code fallback
-	const t3Root = t3ExternalRuntimeRoot(homeDir, platform, arch);
-	const t3Runtime = readInstalledMarkerRuntime(
-		t3Root,
-		"t3-external",
-		platform,
-		isExecutable,
-		fileExists,
-		readFileText,
-		statSize,
-	);
-	if (t3Runtime) {
-		return {
-			runtime: t3Runtime,
-			managedInstalled: false,
-			updateRequiredVersion: null,
-			error: null,
-		};
+		if (!parsed) continue;
+		if (compareSemver(parsed, ANTIGRAVITY_MINIMUM_CLI_VERSION) >= 0) {
+			return {
+				runtime: {
+					source: "cli",
+					kind: "cli",
+					executablePath: candidate,
+					args: ["acp"],
+					version: parsed,
+				},
+				managedInstalled,
+				updateRequiredVersion: null,
+				error: null,
+			};
+		}
+		updateRequiredVersion ??= parsed;
 	}
 
 	return {
-		runtime: null,
-		managedInstalled: false,
+		runtime: managedRuntime,
+		managedInstalled,
 		updateRequiredVersion,
 		error: null,
 	};
@@ -539,7 +548,7 @@ export function resolveAntigravityRuntimeSync(
 		const resolved = paths.resolve(cwd, expandHome(envBin, homeDir));
 		if (!isExecutable(resolved)) return null;
 		const rt = buildCustomRuntime(resolved, "env", platform, isExecutable);
-		return rt.kind === "cli" ? { ...rt, version: readCliVersionSyncCached(resolved) } : rt;
+		return rt.kind === "cli" ? { ...rt, version: readAntigravityCliVersionSyncCached(resolved) } : rt;
 	}
 
 	// 2. Settings binaryPath override
@@ -548,27 +557,12 @@ export function resolveAntigravityRuntimeSync(
 		const resolved = paths.resolve(cwd, expandHome(customBin, homeDir));
 		if (!isExecutable(resolved)) return null;
 		const rt = buildCustomRuntime(resolved, "custom", platform, isExecutable);
-		return rt.kind === "cli" ? { ...rt, version: readCliVersionSyncCached(resolved) } : rt;
+		return rt.kind === "cli" ? { ...rt, version: readAntigravityCliVersionSyncCached(resolved) } : rt;
 	}
 
-	// 3. LearnHarness-managed install under LH_DATA_DIR
-	const managedRoot = managedRuntimeRoot(options.dataDir, platform, arch, env);
-	const managedRuntime = readInstalledMarkerRuntime(
-		managedRoot,
-		"managed",
-		platform,
-		isExecutable,
-		fileExists,
-		readFileText,
-		statSize,
-	);
-	if (managedRuntime) return managedRuntime;
-
-	// 4. agy / antigravity on PATH (>= 1.5.0)
 	for (const candidate of getCliCandidates(env, platform, homeDir, cwd, isExecutable)) {
-		const parsed = readCliVersionSyncCached(candidate);
-		if (!parsed) continue;
-		if (compareSemver(parsed, ANTIGRAVITY_MINIMUM_CLI_VERSION) >= 0) {
+		const parsed = readAntigravityCliVersionSyncCached(candidate);
+		if (parsed && compareSemver(parsed, ANTIGRAVITY_MINIMUM_CLI_VERSION) >= 0) {
 			return {
 				source: "cli",
 				kind: "cli",
@@ -577,136 +571,18 @@ export function resolveAntigravityRuntimeSync(
 				version: parsed,
 			};
 		}
+		if (isAntigravityMaintenanceInProgress(candidate)) return null;
 	}
 
-	// 5. Read-only T3 Code fallback
-	const t3Root = t3ExternalRuntimeRoot(homeDir, platform, arch);
-	return readInstalledMarkerRuntime(
-		t3Root,
-		"t3-external",
+	const managedRoot = managedRuntimeRoot(options.dataDir, platform, arch, env);
+	return readManagedRuntime(
+		managedRoot,
 		platform,
 		isExecutable,
 		fileExists,
 		readFileText,
 		statSize,
 	);
-}
-
-/** Rejects absolute paths, drive letters, NUL bytes, `..` traversal, symlinks,
- *  and any path escaping `destDir`. */
-export function assertSafeZipEntryPath(fileName: string, destDir: string): string {
-	if (!fileName || fileName.includes("\0")) {
-		throw new Error(`Unsafe zip entry name: ${JSON.stringify(fileName)}`);
-	}
-	if (fileName.startsWith("/") || fileName.startsWith("\\") || /^[a-zA-Z]:/.test(fileName)) {
-		throw new Error(`Unsafe absolute zip entry path: ${fileName}`);
-	}
-	const segments = fileName.split(/[/\\]/);
-	if (segments.some((seg) => seg === "..")) {
-		throw new Error(`Unsafe zip-slip traversal entry: ${fileName}`);
-	}
-	const resolvedDest = path.resolve(destDir);
-	const resolvedTarget = path.resolve(resolvedDest, fileName);
-	if (resolvedTarget !== resolvedDest && !resolvedTarget.startsWith(resolvedDest + path.sep)) {
-		throw new Error(`Zip entry escapes destination directory: ${fileName}`);
-	}
-	return resolvedTarget;
-}
-
-export async function extractZipSafely(zipPath: string, destDir: string): Promise<void> {
-	fs.mkdirSync(destDir, { recursive: true });
-	await new Promise<void>((resolve, reject) => {
-		yauzl.open(zipPath, { lazyEntries: true, autoClose: true }, (openErr, zipfile) => {
-			if (openErr || !zipfile) {
-				reject(openErr ?? new Error("Failed to open zip archive."));
-				return;
-			}
-			let settled = false;
-			const fail = (err: unknown) => {
-				if (settled) return;
-				settled = true;
-				try {
-					zipfile.close();
-				} catch {
-					// ignore close errors
-				}
-				reject(err instanceof Error ? err : new Error(String(err)));
-			};
-			const finish = () => {
-				if (settled) return;
-				settled = true;
-				resolve();
-			};
-
-			zipfile.on("error", fail);
-			zipfile.on("end", finish);
-			zipfile.on("entry", (entry) => {
-				try {
-					const unixType = (entry.externalFileAttributes >>> 16) & 0o170000;
-					if (unixType === 0o120000) {
-						throw new Error(`Refusing symlink entry in archive: ${entry.fileName}`);
-					}
-					const targetPath = assertSafeZipEntryPath(entry.fileName, destDir);
-					if (entry.fileName.endsWith("/") || entry.fileName.endsWith("\\")) {
-						fs.mkdirSync(targetPath, { recursive: true });
-						zipfile.readEntry();
-						return;
-					}
-					fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-					zipfile.openReadStream(entry, (streamErr, readStream) => {
-						if (streamErr || !readStream) {
-							fail(streamErr ?? new Error(`Failed to read zip entry ${entry.fileName}`));
-							return;
-						}
-						const writeStream = fs.createWriteStream(targetPath);
-						readStream.on("error", fail);
-						writeStream.on("error", fail);
-						writeStream.on("finish", () => {
-							zipfile.readEntry();
-						});
-						readStream.pipe(writeStream);
-					});
-				} catch (err) {
-					fail(err);
-				}
-			});
-			zipfile.readEntry();
-		});
-	});
-}
-
-export function buildProbeEnvironment(options: {
-	baseEnv?: Record<string, string | undefined>;
-	geminiHome: string;
-	tempDir: string;
-	harnessPath?: string;
-	platform?: NodeJS.Platform;
-	fileExists?: (filePath: string) => boolean;
-}): NodeJS.ProcessEnv {
-	return buildAntigravityEnvironment(options);
-}
-
-/** Enables HTTP MCP session workers for CLI runtimes and supplies explicit
- *  profile paths because `agy` / `antigravity` ignore `GEMINI_HOME`. */
-export function antigravityRuntimeArgs(
-	runtime: Pick<ResolvedAntigravityRuntime, "kind" | "args">,
-	profileDir?: string,
-): string[] {
-	const args = [...runtime.args];
-	if (runtime.kind !== "cli") {
-		return args;
-	}
-	if (!args.includes("--process-per-session")) {
-		args.push("--process-per-session");
-	}
-	if (!profileDir) return args;
-	if (!args.some((arg) => arg === "--gemini-dir" || arg.startsWith("--gemini-dir="))) {
-		args.push("--gemini-dir", profileDir);
-	}
-	if (!args.some((arg) => arg === "--app-data-dir" || arg.startsWith("--app-data-dir="))) {
-		args.push("--app-data-dir", "antigravity-acp");
-	}
-	return args;
 }
 
 export async function probeAntigravityInitialize(
@@ -716,339 +592,254 @@ export async function probeAntigravityInitialize(
 		spawnProcess?: typeof spawn;
 		baseEnv?: Record<string, string | undefined>;
 		platform?: NodeJS.Platform;
+		disableTelemetry?: boolean;
+		lease?: AntigravityProcessLease;
 	} = {},
 ): Promise<{ version: string | null }> {
-	const timeoutMs = options.timeoutMs ?? ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS;
-	const spawnProcess = options.spawnProcess ?? spawn;
 	const platform = options.platform ?? process.platform;
-
 	const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-init-"));
-	const cwd = path.join(probeDir, "cwd");
-	const geminiHome = path.join(probeDir, "gemini-home");
-	const tempDir = path.join(probeDir, "tmp");
-	fs.mkdirSync(cwd, { recursive: true });
-	fs.mkdirSync(geminiHome, { recursive: true, mode: 0o700 });
-	fs.mkdirSync(tempDir, { recursive: true });
-	if (runtime.kind === "cli") {
-		touchAntigravityKeyringUnavailable(geminiHome, platform);
-	}
+	const removeProbeDir = () =>
+		fs.promises.rm(probeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
-	const env = buildProbeEnvironment({
-		baseEnv: options.baseEnv,
-		geminiHome,
-		tempDir,
-		harnessPath: runtime.harnessPath,
-		platform,
-	});
-
+	let version: string | null;
 	try {
-		return await new Promise<{ version: string | null }>((resolve, reject) => {
-			const child = spawnProcess(runtime.executablePath, antigravityRuntimeArgs(runtime, geminiHome), {
-				cwd,
-				env,
-				stdio: ["pipe", "pipe", "pipe"],
-				windowsHide: true,
-			});
-
-			let settled = false;
-			let stderrText = "";
-			const rl = child.stdout ? readline.createInterface({ input: child.stdout }) : null;
-
-			const cleanupChild = () => {
-				try {
-					child.stdin?.end();
-				} catch {
-					// ignore
-				}
-				const killTimer = setTimeout(() => {
-					if (child.exitCode === null && child.signalCode === null) {
-						try {
-							child.kill("SIGKILL");
-						} catch {
-							// ignore
-						}
-					}
-				}, 1_000);
-				killTimer.unref();
-			};
-
-			const timer = setTimeout(() => {
-				if (settled) return;
-				settled = true;
-				rl?.close();
-				cleanupChild();
-				reject(new Error(`Antigravity ACP initialize probe timed out after ${timeoutMs}ms.`));
-			}, timeoutMs);
-			timer.unref();
-
-			const fail = (err: Error) => {
-				if (settled) return;
-				settled = true;
-				clearTimeout(timer);
-				rl?.close();
-				cleanupChild();
-				reject(err);
-			};
-
-			const succeed = (version: string | null) => {
-				if (settled) return;
-				settled = true;
-				clearTimeout(timer);
-				rl?.close();
-				cleanupChild();
-				resolve({ version });
-			};
-
-			child.stderr?.on("data", (chunk: Buffer | string) => {
-				if (stderrText.length < 4096) {
-					stderrText += chunk.toString();
-				}
-			});
-
-			child.on("error", (err) => {
-				fail(new Error(`Failed to spawn Antigravity runtime: ${err.message}`));
-			});
-
-			child.on("close", (code) => {
-				if (!settled) {
-					const suffix = stderrText.trim() ? `: ${stderrText.trim().slice(0, 300)}` : "";
-					fail(new Error(`Antigravity runtime exited before initialize response (code ${code ?? "null"})${suffix}`));
-				}
-			});
-
-			rl?.on("line", (line) => {
-				const trimmed = line.trim();
-				if (!trimmed) return;
-				let parsed: unknown;
-				try {
-					parsed = JSON.parse(trimmed);
-				} catch {
-					return;
-				}
-				if (!parsed || typeof parsed !== "object") return;
-				const msg = parsed as {
-					id?: unknown;
-					error?: { message?: unknown };
-					result?: {
-						agentInfo?: { name?: unknown; version?: unknown };
-					};
-				};
-				if (msg.id !== 1) return;
-				if (msg.error) {
-					const reason = typeof msg.error.message === "string" ? msg.error.message : "unknown ACP error";
-					fail(new Error(`Antigravity initialize returned error: ${reason}`));
-					return;
-				}
-				const agentName = msg.result?.agentInfo?.name;
-				if (agentName !== "antigravity-acp" && agentName !== "Antigravity ACP Server") {
-					fail(new Error(`Unexpected ACP agentInfo.name: ${String(agentName ?? "missing")}`));
-					return;
-				}
-				const version = typeof msg.result?.agentInfo?.version === "string" ? msg.result.agentInfo.version : null;
-				succeed(version);
-			});
-
-			const request = JSON.stringify({
-				jsonrpc: "2.0",
-				id: 1,
-				method: "initialize",
-				params: {
-					protocolVersion: 1,
-					clientInfo: ANTIGRAVITY_ACP_CLIENT_INFO,
-					clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-				},
-			});
-			child.stdin?.write(`${request}\n`, (err) => {
-				if (err) fail(new Error(`Failed writing initialize request: ${err.message}`));
-			});
+		const cwd = path.join(probeDir, "cwd");
+		const geminiHome = path.join(probeDir, "gemini-home");
+		const tempDir = path.join(probeDir, "tmp");
+		fs.mkdirSync(cwd, { recursive: true });
+		fs.mkdirSync(geminiHome, { recursive: true, mode: 0o700 });
+		fs.mkdirSync(tempDir, { recursive: true });
+		const env = buildAntigravityEnvironment({
+			baseEnv: options.baseEnv,
+			geminiHome,
+			tempDir,
+			harnessPath: runtime.harnessPath,
+			platform,
 		});
-	} finally {
-		fs.rmSync(probeDir, { recursive: true, force: true });
+		const client = spawnAcpClient({
+			runtime,
+			cwd,
+			env,
+			platform,
+			disableTelemetry: options.disableTelemetry,
+			spawnProcess: options.spawnProcess,
+			lease: options.lease,
+		});
+		try {
+			const { agentInfo } = await client.initialize(options.timeoutMs);
+			const agentName = agentInfo?.name;
+			if (agentName !== "antigravity-acp" && agentName !== "Antigravity ACP Server") {
+				throw new Error(`Unexpected ACP agentInfo.name: ${String(agentName ?? "missing")}`);
+			}
+			version = typeof agentInfo?.version === "string" ? agentInfo.version : null;
+		} finally {
+			await client.close();
+		}
+	} catch (error) {
+		await removeProbeDir().catch(() => {});
+		throw error;
 	}
+	await removeProbeDir();
+	return { version };
 }
 
-export interface InstallManagedOptions {
-	dataDir?: string;
+interface InstallOfficialAntigravityOptions {
 	platform?: NodeJS.Platform;
 	arch?: string;
-	manifestEntry?: AntigravityReleaseManifestEntry;
+	homeDir?: string;
+	env?: NodeJS.ProcessEnv;
 	fetchFn?: typeof fetch;
 	signal?: AbortSignal;
+	readVersion?: ReadAntigravityVersion;
+	disableTelemetry?: boolean;
 	validateRuntime?: ValidateAntigravityRuntime;
 	onProgress?: (progress: AntigravityInstallProgress) => void;
-	env?: Record<string, string | undefined>;
 }
 
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-	fs.mkdirSync(path.dirname(filePath), { recursive: true });
-	const tmp = `${filePath}.tmp.${process.pid}.${randomUUID()}`;
-	fs.writeFileSync(tmp, JSON.stringify(payload), { encoding: "utf8", mode: 0o644 });
-	fs.renameSync(tmp, filePath);
+function formatInstallerFailure(
+	error: Error & { code?: unknown },
+	stderr: string,
+	shell: string,
+	signal: AbortSignal,
+): Error {
+	if (error.code === "ENOENT") {
+		const tool = path.basename(shell);
+		return new Error(`Google's Antigravity CLI installer could not run because '${tool}' was not found.`);
+	}
+	if (signal.aborted) {
+		return new Error("Google's Antigravity CLI installer timed out or was cancelled.");
+	}
+	const detail = stderr
+		.replace(/\s+/g, " ")
+		.replace(/(?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*\S+/gi, "[redacted]")
+		.trim()
+		.slice(-200);
+	const base = "Google's Antigravity CLI installer failed. Check your network connection and installation permissions.";
+	return new Error(detail ? `${base} (${detail})` : base);
 }
 
-export async function installManagedAntigravityRuntime(
-	options: InstallManagedOptions = {},
+function runOfficialInstaller(
+	script: string,
+	platform: NodeJS.Platform,
+	env: NodeJS.ProcessEnv,
+	signal: AbortSignal,
+	lease: AntigravityProcessLease,
+): Promise<void> {
+	const windows = platform === "win32";
+	const shell = windows
+		? path.win32.join(env.SystemRoot || env.SYSTEMROOT || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		: "bash";
+	const args = windows
+		? [
+				"-NoLogo",
+				"-NoProfile",
+				"-NonInteractive",
+				"-Command",
+				"& ([ScriptBlock]::Create([Console]::In.ReadToEnd()))",
+			]
+		: ["-s"];
+
+	return new Promise((resolve, reject) => {
+		const child = execFile(shell, args, {
+			cwd: os.tmpdir(),
+			env,
+			signal,
+			windowsHide: true,
+			killSignal: "SIGKILL",
+			maxBuffer: 256 * 1024,
+		}, (error, _stdout, stderr) => {
+			if (error) reject(formatInstallerFailure(error, typeof stderr === "string" ? stderr : "", shell, signal));
+			else resolve();
+		});
+		child.stdin?.on("error", () => {});
+		child.stdin?.end(script);
+		lease.track(child, false);
+	});
+}
+
+async function isExistingCliProvablyBroken(
+	executablePath: string,
+	existing: fs.Stats,
+	platform: NodeJS.Platform,
+	readVersion: ReadAntigravityVersion,
+	lease: AntigravityProcessLease,
+): Promise<boolean> {
+	if (!existing.isFile()) return false;
+	if (existing.size === 0 || !defaultIsExecutable(executablePath)) return true;
+	try {
+		const output = await readVersion(executablePath, { lease });
+		return parseAntigravityCliVersion(output) === null;
+	} catch {
+		return true;
+	}
+}
+
+export async function installOfficialAntigravityCli(
+	options: InstallOfficialAntigravityOptions = {},
 ): Promise<{ runtime: ResolvedAntigravityRuntime; version: string }> {
 	const platform = options.platform ?? process.platform;
 	const arch = options.arch ?? process.arch;
 	const env = options.env ?? process.env;
-	const entry = options.manifestEntry ?? getAntigravityRelease(platform, arch);
-	if (!entry) {
-		throw new Error(`No managed Antigravity runtime release is available for ${platform}-${arch}.`);
+	const homeDir = options.homeDir ?? (platform === "win32" ? env.USERPROFILE : env.HOME) ?? os.homedir();
+	const url = getOfficialAntigravityInstallerUrl(platform, arch);
+	const executablePath = officialAntigravityCliPath(platform, homeDir, env);
+	if (!url || !executablePath) {
+		throw new Error(`The official Antigravity CLI installer does not support ${platform}-${arch}.`);
 	}
 
-	const fetchFn = options.fetchFn ?? globalThis.fetch;
-	const validateRuntime =
-		options.validateRuntime ?? ((rt) => probeAntigravityInitialize(rt, { platform, baseEnv: env }));
-	const root = managedRuntimeRoot(options.dataDir, platform, arch, env);
-	const stagingDir = path.join(root, `staging-${randomUUID()}`);
-	const zipPath = path.join(stagingDir, "archive.zip");
-	const extractDir = path.join(stagingDir, "extracted");
-
-	fs.mkdirSync(extractDir, { recursive: true });
-
+	const key = cliPathKey(executablePath, platform);
+	if (installingCliPaths.has(key)) throw new Error("Antigravity CLI installation is already in progress.");
+	const signal = AbortSignal.any([AbortSignal.timeout(10 * 60_000), ...(options.signal ? [options.signal] : [])]);
+	const readVersion = options.readVersion ?? readAntigravityCliVersion;
+	let lease: AntigravityProcessLease | null = null;
+	let existing = fs.lstatSync(executablePath, { throwIfNoEntry: false });
+	let createdOrReplaced = false;
+	let binaryVerifiedReadable = false;
+	installingCliPaths.add(key);
 	try {
-		options.onProgress?.({ phase: "downloading", downloadedBytes: 0, totalBytes: entry.archiveBytes });
+		signal.throwIfAborted();
+		lease = tryAcquireAntigravityMaintenanceLease(executablePath, undefined, "install");
+		if (!lease) throw new AntigravityUpdateInProgressError();
 
-		const response = await fetchFn(entry.url, { signal: options.signal });
-		if (!response.ok) {
-			throw new Error(`Download failed with HTTP ${response.status}`);
+		if (existing?.isFile() && await isExistingCliProvablyBroken(executablePath, existing, platform, readVersion, lease)) {
+			fs.rmSync(executablePath, { force: true, maxRetries: 8, retryDelay: 100 });
+			existing = undefined;
+			createdOrReplaced = true;
 		}
 
-		const hash = createHash("sha256");
-		let downloadedBytes = 0;
+		if (!existing) {
+			createdOrReplaced = true;
+			options.onProgress?.({ phase: "downloading" });
+			const response = await (options.fetchFn ?? globalThis.fetch)(url, { signal, redirect: "error" });
+			if (!response.ok) throw new Error(`Could not download Google's Antigravity CLI installer (HTTP ${response.status}).`);
+			const script = await response.text();
 
-		if (response.body) {
-			const writeStream = fs.createWriteStream(zipPath);
-			const nodeStream = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
-			nodeStream.on("data", (chunk: Buffer) => {
-				downloadedBytes += chunk.byteLength;
-				if (downloadedBytes > entry.archiveBytes) {
-					nodeStream.destroy(
-						new Error(`Downloaded archive exceeds expected size (${downloadedBytes} > ${entry.archiveBytes} bytes).`),
-					);
-					return;
-				}
-				hash.update(chunk);
-				options.onProgress?.({
-					phase: "downloading",
-					downloadedBytes,
-					totalBytes: entry.archiveBytes,
-				});
-			});
-			await pipeline(nodeStream, writeStream);
-		} else {
-			const buf = Buffer.from(await response.arrayBuffer());
-			downloadedBytes = buf.byteLength;
-			if (downloadedBytes > entry.archiveBytes) {
-				throw new Error(`Downloaded archive exceeds expected size (${downloadedBytes} > ${entry.archiveBytes} bytes).`);
-			}
-			hash.update(buf);
-			fs.writeFileSync(zipPath, buf);
-			options.onProgress?.({
-				phase: "downloading",
-				downloadedBytes,
-				totalBytes: entry.archiveBytes,
-			});
+			const installerEnv = externalCliEnv(env);
+			deleteEnvKeys(installerEnv, ANTIGRAVITY_ENV_STRIP_KEYS, platform);
+			setEnvKey(installerEnv, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true", platform);
+			if (platform === "win32") installerEnv.LOCALAPPDATA = env.LOCALAPPDATA || path.win32.join(homeDir, "AppData", "Local");
+			else installerEnv.HOME = homeDir;
+			// A noninteractive bash would source this ambient startup file before the installer.
+			delete installerEnv.BASH_ENV;
+			await runOfficialInstaller(script, platform, installerEnv, signal, lease);
 		}
 
-		options.onProgress?.({
-			phase: "verifying",
-			downloadedBytes,
-			totalBytes: entry.archiveBytes,
-		});
-
-		if (downloadedBytes !== entry.archiveBytes) {
-			throw new Error(`Archive size mismatch: expected ${entry.archiveBytes} bytes, got ${downloadedBytes}.`);
-		}
-
-		const actualSha256 = hash.digest("hex");
-		if (actualSha256 !== entry.sha256) {
-			throw new Error(`Archive SHA-256 mismatch: expected ${entry.sha256}, got ${actualSha256}.`);
-		}
-
-		options.onProgress?.({ phase: "extracting" });
-		await extractZipSafely(zipPath, extractDir);
-		fs.rmSync(zipPath, { force: true });
-
-		options.onProgress?.({ phase: "verifying" });
-		const stagedExecPath = path.join(extractDir, entry.executable.name);
-		const stagedHarnessPath = path.join(extractDir, entry.harness.name);
-
-		const execStat = defaultStatSize(stagedExecPath);
-		if (execStat === null) {
-			throw new Error(`Extracted archive missing executable ${entry.executable.name}.`);
-		}
-		if (execStat !== entry.executable.bytes) {
-			throw new Error(
-				`Extracted executable size mismatch for ${entry.executable.name}: expected ${entry.executable.bytes} bytes, got ${execStat}.`,
-			);
-		}
-
-		const harnessStat = defaultStatSize(stagedHarnessPath);
-		if (harnessStat === null) {
-			throw new Error(`Extracted archive missing harness ${entry.harness.name}.`);
-		}
-		if (harnessStat !== entry.harness.bytes) {
-			throw new Error(
-				`Extracted harness size mismatch for ${entry.harness.name}: expected ${entry.harness.bytes} bytes, got ${harnessStat}.`,
-			);
-		}
-
-		if (platform !== "win32") {
-			fs.chmodSync(stagedExecPath, 0o755);
-			fs.chmodSync(stagedHarnessPath, 0o755);
-		}
-
-		const stagedRuntime: ResolvedAntigravityRuntime = {
-			source: "managed",
-			kind: "acp-server",
-			executablePath: stagedExecPath,
-			harnessPath: stagedHarnessPath,
-			args: platform === "linux" ? ["--uid="] : [],
-			version: entry.version,
-		};
-
+		signal.throwIfAborted();
 		options.onProgress?.({ phase: "validating" });
-		const probeResult = await validateRuntime(stagedRuntime);
-		const resolvedVersion = probeResult.version ?? entry.version;
-
-		const versionsDir = path.join(root, "versions");
-		const finalVersionDir = path.join(versionsDir, entry.releaseId);
-		fs.mkdirSync(versionsDir, { recursive: true });
-		if (fs.existsSync(finalVersionDir)) {
-			fs.rmSync(finalVersionDir, { recursive: true, force: true });
+		if (!defaultIsExecutable(executablePath)) {
+			throw new Error("Google's Antigravity CLI installer did not produce an executable.");
 		}
-		fs.renameSync(extractDir, finalVersionDir);
-
-		const finalExecPath = path.join(finalVersionDir, entry.executable.name);
-		const finalHarnessPath = path.join(finalVersionDir, entry.harness.name);
-		const marker: InstallCompleteMarker = {
-			releaseId: entry.releaseId,
-			version: resolvedVersion,
-			executable: entry.executable,
-			harness: entry.harness,
+		const output = await readVersion(executablePath, { lease });
+		const version = parseAntigravityCliVersion(output);
+		if (!version || compareSemver(version, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0) {
+			throw new Error(`Update the existing Antigravity CLI to version ${ANTIGRAVITY_MINIMUM_CLI_VERSION} or newer.`);
+		}
+		binaryVerifiedReadable = true;
+		const runtime: ResolvedAntigravityRuntime = {
+			source: "cli",
+			kind: "cli",
+			executablePath,
+			args: ["acp"],
+			version,
 		};
-		writeJsonAtomic(path.join(finalVersionDir, ".install-complete.json"), marker);
-		writeJsonAtomic(path.join(root, "active.json"), { releaseId: entry.releaseId } satisfies ActiveMarker);
+		const validateRuntime =
+			options.validateRuntime ?? ((rt, opts) => probeAntigravityInitialize(rt, {
+				platform,
+				baseEnv: env,
+				disableTelemetry: options.disableTelemetry,
+				lease: opts?.lease,
+			}));
+		await validateRuntime(runtime, { lease });
+		signal.throwIfAborted();
 
-		const finalRuntime: ResolvedAntigravityRuntime = {
-			source: "managed",
-			kind: "acp-server",
-			executablePath: finalExecPath,
-			harnessPath: finalHarnessPath,
-			args: platform === "linux" ? ["--uid="] : [],
-			version: resolvedVersion,
-		};
+		failedCliInstalls.delete(key);
+		recordCliVersionCache(executablePath, version);
 		options.onProgress?.({ phase: "installed" });
-		return { runtime: finalRuntime, version: resolvedVersion };
+		return { runtime, version };
+	} catch (error) {
+		if (
+			createdOrReplaced &&
+			!binaryVerifiedReadable &&
+			!fs.lstatSync(executablePath, { throwIfNoEntry: false })?.isSymbolicLink()
+		) {
+			try {
+				fs.rmSync(executablePath, { force: true, maxRetries: 8, retryDelay: 100 });
+			} catch {
+				// Best-effort cleanup of incomplete artifact.
+			}
+		}
+		// Keep the legacy runtime usable after a failed validation. A retry or a
+		// replacement of the failed binary can make the official CLI usable.
+		const failedBinary = !existing && cliCacheKey(executablePath);
+		if (failedBinary) failedCliInstalls.set(key, failedBinary);
+		throw error;
 	} finally {
-		fs.rmSync(stagingDir, { recursive: true, force: true });
+		lease?.release();
+		installingCliPaths.delete(key);
 	}
 }
 
-/** Removes ONLY LearnHarness-managed runtime files under LH_DATA_DIR.
- *  Never touches T3 Code, system CLI, or custom binary paths. */
+/** Removes the LearnHarness-managed runtime for the selected platform under LH_DATA_DIR. */
 export function removeManagedAntigravityRuntime(
 	options: {
 		dataDir?: string;
@@ -1065,16 +856,21 @@ export function removeManagedAntigravityRuntime(
 
 export interface InstallerManagerDeps {
 	resolveRuntime?: (binaryPath?: string) => Promise<AntigravityResolutionResult>;
-	installManaged?: (onProgress: (p: AntigravityInstallProgress) => void, signal: AbortSignal) => Promise<void>;
+	installOfficial?: (onProgress: (p: AntigravityInstallProgress) => void, signal: AbortSignal) => Promise<void>;
 	removeManaged?: () => { removed: boolean };
+	disableTelemetry?: () => boolean;
 }
 
 export function createAntigravityInstallerManager(deps: InstallerManagerDeps = {}) {
 	const resolveRuntime = deps.resolveRuntime ?? ((binaryPath?: string) => resolveAntigravityRuntime({ binaryPath }));
-	const installManaged =
-		deps.installManaged ??
+	const installOfficial =
+		deps.installOfficial ??
 		(async (onProgress, signal) => {
-			await installManagedAntigravityRuntime({ onProgress, signal });
+			await installOfficialAntigravityCli({
+				onProgress,
+				signal,
+				disableTelemetry: deps.disableTelemetry ? deps.disableTelemetry() : true,
+			});
 		});
 	const removeManaged = deps.removeManaged ?? (() => removeManagedAntigravityRuntime());
 
@@ -1107,6 +903,7 @@ export function createAntigravityInstallerManager(deps: InstallerManagerDeps = {
 				version: null,
 				minimumCliVersion: ANTIGRAVITY_MINIMUM_CLI_VERSION,
 				managedInstalled: false,
+				canInstallOfficialCli: false,
 				busy: false,
 				install: { phase: "idle" },
 				auth: { ...IDLE_AUTH },
@@ -1115,7 +912,7 @@ export function createAntigravityInstallerManager(deps: InstallerManagerDeps = {
 		}
 
 		const resolution = await resolveRuntime(options.binaryPath ?? undefined);
-		if (!isBusy() && installProgress.phase === "installed" && !resolution.managedInstalled) {
+		if (!isBusy() && installProgress.phase === "installed" && resolution.runtime?.source !== "cli") {
 			installProgress = { phase: "idle" };
 		}
 
@@ -1141,6 +938,8 @@ export function createAntigravityInstallerManager(deps: InstallerManagerDeps = {
 			version: resolution.runtime?.version ?? resolution.updateRequiredVersion ?? null,
 			minimumCliVersion: ANTIGRAVITY_MINIMUM_CLI_VERSION,
 			managedInstalled: resolution.managedInstalled,
+			canInstallOfficialCli: Boolean(getOfficialAntigravityInstallerUrl()) &&
+				!options.binaryPath?.trim() && !process.env.LH_ANTIGRAVITY_BIN?.trim(),
 			busy: isBusy(),
 			install: { ...installProgress },
 			auth,
@@ -1148,15 +947,15 @@ export function createAntigravityInstallerManager(deps: InstallerManagerDeps = {
 		};
 	}
 
-	function startInstall(): { started: boolean } {
-		if (activeInstall) return { started: false };
+	function startInstall(binaryPath?: string): { started: boolean } {
+		if (activeInstall || binaryPath?.trim() || process.env.LH_ANTIGRAVITY_BIN?.trim()) return { started: false };
 		const controller = new AbortController();
 		activeController = controller;
-		installProgress = { phase: "downloading", downloadedBytes: 0 };
+		installProgress = { phase: "downloading" };
 
-		activeInstall = (async () => {
+		activeInstall = Promise.resolve().then(async () => {
 			try {
-				await installManaged((next) => {
+				await installOfficial((next) => {
 					if (!controller.signal.aborted) {
 						installProgress = { ...next };
 					}
@@ -1177,7 +976,7 @@ export function createAntigravityInstallerManager(deps: InstallerManagerDeps = {
 					activeInstall = null;
 				}
 			}
-		})();
+		});
 
 		return { started: true };
 	}

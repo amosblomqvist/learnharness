@@ -2,6 +2,7 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
@@ -41,6 +42,7 @@ function makeStatus(overrides: Partial<AntigravityStatus> = {}): AntigravityStat
 		version: null,
 		minimumCliVersion: "1.5.0",
 		managedInstalled: false,
+		canInstallOfficialCli: true,
 		busy: false,
 		install: { phase: "idle" },
 		auth: { signedIn: false, phase: "idle", attemptId: null, authUrl: null, error: null },
@@ -49,12 +51,26 @@ function makeStatus(overrides: Partial<AntigravityStatus> = {}): AntigravityStat
 	};
 }
 
-const toggle = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-installation"] [role="switch"]')!;
+const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Antigravity"]')!;
+const autoUpdateToggle = () =>
+	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Automatic CLI updates"]');
+const disableTelemetryToggle = () =>
+	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Disable CLI telemetry"]');
+const ackContextPreloadingToggle = () =>
+	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="ACK context preloading"]');
+const allowBackgroundUseToggle = () =>
+	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Allow background use"]');
+const termsNotice = () => document.querySelector('[data-testid="antigravity-terms-notice"]');
+const updateBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-update"]');
 const statusLabel = () => document.querySelector('[data-testid="antigravity-installation"] [role="status"]')?.textContent;
-const sourceBadge = () => document.querySelector('[data-testid="antigravity-source-badge"]')?.textContent;
+const source = () => document.querySelector('[data-testid="antigravity-source"]');
+const advanced = () => document.querySelector('[data-testid="antigravity-installation"] details')!;
+
+function openAdvanced() {
+	advanced().setAttribute("open", "");
+}
 const checkAgainBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-check-again"]');
 const installBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-install"]');
-const installManagedBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-install-managed"]');
 const removeBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-remove"]');
 const pathInput = () => document.querySelector<HTMLInputElement>('[data-testid="antigravity-binary-path"]');
 const pathSaveBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-binary-save"]');
@@ -62,24 +78,37 @@ const pathClearBtn = () => document.querySelector<HTMLButtonElement>('[data-test
 const signInBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-sign-in"]');
 const signOutBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-sign-out"]');
 const authStatusText = () => document.querySelector('[data-testid="antigravity-auth-status"]')?.textContent;
+const modelsSummary = () => document.querySelector('[data-testid="antigravity-models-summary"]')?.textContent;
+const refreshModelsBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-refresh-models"]');
 const copyLinkBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-auth-copy"]');
 const cancelAuthBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-auth-cancel"]');
 const callbackInput = () => document.querySelector<HTMLInputElement>('[data-testid="antigravity-auth-callback-input"]');
-const callbackSubmitBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-auth-callback-submit"]');
 
 function fixture(
 	handlers: {
 		getStatus?: (init?: RequestInit) => Promise<Response>;
 		postInstall?: (init?: RequestInit) => Promise<Response>;
+		postUpdate?: (init?: RequestInit) => Promise<Response>;
 		deleteInstall?: (init?: RequestInit) => Promise<Response>;
 		postAuth?: (body: Record<string, unknown>, init?: RequestInit) => Promise<Response>;
 		postModels?: (init?: RequestInit) => Promise<Response>;
 	} = {},
-	initial: { enabled?: boolean; binaryPath?: string } = { enabled: true },
+	initial: {
+		enabled?: boolean;
+		binaryPath?: string;
+		autoUpdate?: boolean;
+		disableTelemetry?: boolean;
+		ackContextPreloading?: boolean;
+		allowBackgroundUse?: boolean;
+	} = { enabled: true },
 ) {
 	const calls: string[] = [];
 	let on = initial.enabled ?? true;
 	let binaryPath = initial.binaryPath;
+	let autoUpdate = initial.autoUpdate;
+	let disableTelemetry = initial.disableTelemetry;
+	let ackContextPreloading = initial.ackContextPreloading;
+	let allowBackgroundUse = initial.allowBackgroundUse;
 
 	globalThis.fetch = (async (url, init) => {
 		const method = init?.method ?? "GET";
@@ -88,19 +117,37 @@ function fixture(
 			return Response.json({
 				settings: {
 					version: 1,
-					antigravity: { enabled: on, ...(binaryPath ? { binaryPath } : {}) },
+					antigravity: {
+						enabled: on,
+						binaryPath,
+						autoUpdate,
+						disableTelemetry,
+						ackContextPreloading,
+						allowBackgroundUse,
+					},
 				},
 			});
 		}
 		if (url === "/api/settings/antigravity") {
 			assert.equal(method, "PUT");
-			const body = JSON.parse(String(init?.body)) as { enabled?: boolean; binaryPath?: string };
+			const body = JSON.parse(String(init?.body)) as typeof initial;
 			on = body.enabled === true;
 			binaryPath = body.binaryPath;
+			autoUpdate = body.autoUpdate;
+			disableTelemetry = body.disableTelemetry;
+			ackContextPreloading = body.ackContextPreloading;
+			allowBackgroundUse = body.allowBackgroundUse;
 			return Response.json({
 				settings: {
 					version: 1,
-					antigravity: { enabled: on, ...(binaryPath ? { binaryPath } : {}) },
+					antigravity: {
+						enabled: on,
+						binaryPath,
+						autoUpdate,
+						disableTelemetry,
+						ackContextPreloading,
+						allowBackgroundUse,
+					},
 				},
 			});
 		}
@@ -113,7 +160,7 @@ function fixture(
 			if (method === "POST") {
 				return handlers.postInstall
 					? handlers.postInstall(init)
-					: Response.json(makeStatus({ busy: true, install: { phase: "downloading", downloadedBytes: 0 } }), {
+					: Response.json(makeStatus({ busy: true, install: { phase: "downloading" } }), {
 							status: 202,
 						});
 			}
@@ -127,6 +174,12 @@ function fixture(
 			assert.equal(new Headers(init?.headers).get("x-learnharness-antigravity"), "1");
 			const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
 			return handlers.postAuth ? handlers.postAuth(body, init) : Response.json(makeStatus());
+		}
+		if (url === "/api/antigravity/update") {
+			assert.equal(method, "POST");
+			assert.equal(init?.body, undefined);
+			assert.equal(new Headers(init?.headers).get("x-learnharness-antigravity"), "1");
+			return handlers.postUpdate ? handlers.postUpdate(init) : Response.json(makeStatus(), { status: 202 });
 		}
 		if (url === "/api/antigravity/models") {
 			assert.equal(method, "POST");
@@ -171,7 +224,7 @@ test("initial SSR render is collapsed and off with no status probe or install co
 	assert.match(html, /Antigravity/);
 	assert.match(html, /aria-checked="false"/);
 	assert.equal((html.match(/<button/g) ?? []).length, 1);
-	assert(!html.includes("Install runtime"));
+	assert(!html.includes("Install CLI"));
 	assert(!html.includes("Check again"));
 });
 
@@ -189,7 +242,9 @@ test("enabling persists before probing, and disabling collapses details without 
 	assert.equal(toggle().getAttribute("aria-checked"), "true");
 	assert.equal(statusLabel(), "Not installed");
 	assert(calls.indexOf("PUT /api/settings/antigravity") < calls.indexOf("GET /api/antigravity"));
-	assert(installBtn());
+	assert.equal(installBtn()?.textContent, "Install CLI");
+	assert.equal(autoUpdateToggle()?.getAttribute("aria-checked"), "true");
+	assert.equal(signInBtn(), null);
 
 	await act(async () => toggle().click());
 	assert.equal(toggle().getAttribute("aria-checked"), "false");
@@ -197,14 +252,13 @@ test("enabling persists before probing, and disabling collapses details without 
 	assert.equal(calls.filter((c) => c === "GET /api/antigravity").length, 1);
 });
 
-test("source badges and status labels format all runtime sources accurately", () => {
-	assert.equal(antigravitySourceLabel("managed"), "Managed");
+test("source and status labels format all runtime sources accurately", () => {
+	assert.equal(antigravitySourceLabel("managed"), "Legacy runtime");
 	assert.equal(antigravitySourceLabel("cli"), "System CLI");
 	assert.equal(antigravitySourceLabel("custom"), "Custom path");
-	assert.equal(antigravitySourceLabel("t3-external"), "T3 Code (read-only)");
 	assert.equal(antigravitySourceLabel("env"), "Env override");
 
-	assert.equal(antigravityStatusLabel(makeStatus({ state: "ready", version: "1.4.5" })), "Ready · v1.4.5");
+	assert.equal(antigravityStatusLabel(makeStatus({ state: "ready", version: "1.4.5" })), "CLI installed · v1.4.5");
 	assert.equal(
 		antigravityStatusLabel(makeStatus({ state: "update-required", version: "1.4.0" })),
 		"Version 1.4.0 · update required (v1.5.0+)",
@@ -212,24 +266,34 @@ test("source badges and status labels format all runtime sources accurately", ()
 	assert.equal(antigravityStatusLabel(makeStatus({ state: "error" })), "Runtime unavailable");
 });
 
-test("T3 external fallback shows read-only badge, offers Install managed copy, and keeps Remove disabled", async () => {
+test("the system CLI offers Google sign-in without another install or a removal action", async () => {
 	fixture({
 		getStatus: async () =>
 			Response.json(
 				makeStatus({
 					state: "ready",
-					source: "t3-external",
-					version: "1.4.5",
+					source: "cli",
+					version: "1.5.20",
 					managedInstalled: false,
 				}),
 			),
 	});
 	await mount();
-	assert.equal(sourceBadge(), "T3 Code (read-only)");
-	assert.equal(statusLabel(), "Ready · v1.4.5");
-	assert(installManagedBtn(), "should offer Install managed copy when on T3 fallback");
-	assert(removeBtn());
-	assert.equal(removeBtn()!.disabled, true, "Remove must be disabled for external fallback");
+	assert.equal(source()?.textContent, "System CLI");
+	assert.equal(source()?.closest("details"), advanced());
+	assert.equal(statusLabel(), "CLI installed · v1.5.20");
+	assert(signInBtn());
+	assert.equal(installBtn(), null);
+	assert.equal(removeBtn(), null);
+});
+
+test("unsupported automatic installation points to manual setup", async () => {
+	fixture({ getStatus: async () => Response.json(makeStatus({ canInstallOfficialCli: false })) });
+	await mount();
+	assert.equal(installBtn(), null);
+	assert.equal(autoUpdateToggle(), null);
+	assert.match(document.body.textContent ?? "", /set its binary path under Advanced/);
+	assert.equal(checkAgainBtn()?.closest("details"), null);
 });
 
 test("managed runtime enables Remove and sends DELETE to /api/antigravity/install", async () => {
@@ -250,34 +314,112 @@ test("managed runtime enables Remove and sends DELETE to /api/antigravity/instal
 		},
 	});
 	await mount();
-	assert.equal(sourceBadge(), "Managed");
-	assert.equal(installManagedBtn(), null);
+	assert.equal(source()?.textContent, "Legacy runtime");
+	assert.equal(installBtn()?.textContent, "Install CLI");
+	assert.equal(signInBtn(), null);
 	assert.equal(removeBtn()!.disabled, false);
 
+	openAdvanced();
 	await act(async () => removeBtn()!.click());
 	assert(calls.includes("DELETE /api/antigravity/install"));
 	assert.equal(statusLabel(), "Not installed");
-	assert.equal(sourceBadge(), undefined);
+	assert.equal(source(), null);
 });
 
-test("Install runtime triggers POST and shows download progress percentage", async () => {
+test("Install CLI shows install progress and polls until Google sign-in is available", async () => {
+	let installed = false;
+	let pollCount = 0;
 	const calls = fixture({
-		getStatus: async () => Response.json(makeStatus()),
-		postInstall: async () =>
-			Response.json(
+		getStatus: async () => {
+			pollCount++;
+			if (installed && pollCount === 2) {
+				return Response.json(makeStatus({ busy: true, install: { phase: "validating" } }));
+			}
+			return Response.json(installed
+				? makeStatus({ state: "ready", source: "cli", version: "1.5.20" })
+				: makeStatus());
+		},
+		postInstall: async () => {
+			installed = true;
+			return Response.json(
 				makeStatus({
 					busy: true,
-					install: { phase: "downloading", downloadedBytes: 5 * 1024 * 1024, totalBytes: 10 * 1024 * 1024 },
+					install: { phase: "downloading" },
 				}),
 				{ status: 202 },
-			),
+			);
+		},
 	});
 	await mount();
 	await act(async () => installBtn()!.click());
 	assert(calls.includes("POST /api/antigravity/install"));
 	const progressText = document.querySelector('[data-testid="antigravity-install-progress"]')?.textContent ?? "";
-	assert.match(progressText, /Downloading… 5\.0 MB \/ 10\.0 MB \(50%\)/);
-	assert.equal(document.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow"), "50");
+	assert.match(progressText, /Installing CLI…/);
+	assert.equal(document.querySelector('[role="progressbar"]'), null);
+	assert.equal(signInBtn(), null);
+	await act(async () => delay(350));
+	const validatingText = document.querySelector('[data-testid="antigravity-install-progress"]')?.textContent ?? "";
+	assert.match(validatingText, /Validating ACP runtime…/);
+	await act(async () => delay(350));
+	assert.equal(statusLabel(), "CLI installed · v1.5.20");
+	assert(signInBtn());
+});
+
+test("an outdated official CLI offers Update now even when automatic updates are turned off", async () => {
+	let updated = false;
+	const updatedAt = "2026-11-15T00:00:00.000Z";
+	const updates = { busy: false, eligible: true, lastAttemptAt: null, lastSuccessAt: null, error: null };
+	const cliStatus = () => makeStatus({
+		state: updated ? "ready" : "update-required",
+		source: updated ? "cli" : null,
+		version: updated ? "1.5.21" : "1.4.0",
+		updates: { ...updates, lastSuccessAt: updated ? updatedAt : null },
+	});
+	const calls = fixture({
+		getStatus: async () => Response.json(cliStatus()),
+		postUpdate: async () => {
+			const running = { ...cliStatus(), updates: { ...updates, busy: true } };
+			updated = true;
+			return Response.json(running, { status: 202 });
+		},
+	});
+	await mount();
+	assert.equal(statusLabel(), "Version 1.4.0 · update required (v1.5.0+)");
+	assert.equal(installBtn(), null);
+	assert.equal(updateBtn()?.closest("details"), null);
+	assert.equal(autoUpdateToggle()?.closest("details"), advanced());
+	assert.equal(autoUpdateToggle()?.getAttribute("aria-checked"), "true");
+	openAdvanced();
+	await act(async () => autoUpdateToggle()!.click());
+	assert.equal(autoUpdateToggle()?.getAttribute("aria-checked"), "false");
+	assert(calls.includes("PUT /api/settings/antigravity"));
+	assert.equal(updateBtn()?.textContent, "Update now");
+	await act(async () => updateBtn()!.click());
+	assert(calls.includes("POST /api/antigravity/update"));
+	assert.equal(statusLabel(), "Checking for CLI updates…");
+	assert.equal(updateBtn()?.disabled, true);
+	await act(async () => delay(350));
+	assert.equal(statusLabel(), "CLI installed · v1.5.21");
+	assert.equal(updateBtn()?.disabled, false);
+	assert.equal(updateBtn()?.closest("details"), advanced());
+	assert.equal(advanced().querySelector("time")?.getAttribute("dateTime"), updatedAt);
+});
+
+test("an eligible official CLI update takes precedence over installation while the legacy runtime is active", async () => {
+	fixture({
+		getStatus: async () => Response.json(makeStatus({
+			state: "ready",
+			source: "managed",
+			version: "1.4.5",
+			managedInstalled: true,
+			updates: { busy: false, eligible: true, lastAttemptAt: null, lastSuccessAt: null, error: null },
+		})),
+	});
+	await mount();
+	assert.equal(installBtn(), null);
+	assert.equal(updateBtn()?.textContent, "Update now");
+	assert.equal(updateBtn()?.closest("details"), advanced());
+	assert.equal(removeBtn()?.textContent, "Remove legacy runtime");
 });
 
 test("custom binary path can be saved and cleared cleanly", async () => {
@@ -295,10 +437,15 @@ test("custom binary path can be saved and cleared cleanly", async () => {
 		{ enabled: true, binaryPath: "/opt/agy/bin/agy" },
 	);
 	await mount();
+	assert.equal(installBtn(), null);
+	assert.equal(updateBtn(), null);
+	assert.equal(autoUpdateToggle(), null);
+	assert.equal(pathInput()!.closest("details")?.getAttribute("open"), null);
 	assert.equal(pathInput()!.value, "/opt/agy/bin/agy");
 	assert.equal(pathSaveBtn()!.disabled, true);
 	assert(pathClearBtn());
 
+	openAdvanced();
 	await act(async () => pathClearBtn()!.click());
 	assert(calls.includes("PUT /api/settings/antigravity"));
 	assert.equal(pathInput()!.value, "");
@@ -316,7 +463,7 @@ test("KeysSection renders Antigravity under Settings -> External CLI group", asy
 	assert.equal(agyEl.closest('[data-testid="group-external-cli"]')?.getAttribute("data-testid"), "group-external-cli");
 });
 
-test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste redirect URL fallback, and Sign out", async () => {
+test("Google sign-in supports the remote redirect and waits for models before reporting Ready", async () => {
 	const authUrl = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&state=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A45678%2F";
 	const opened: string[] = [];
 	const copied: string[] = [];
@@ -343,18 +490,20 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 			authUrl: null,
 			error: null,
 		};
+		const cliStatus = () => makeStatus({
+			state: "ready",
+			source: "cli",
+			version: "1.5.20",
+			auth: authState,
+		});
 		const authPayloads: Array<Record<string, unknown>> = [];
 		fixture({
-			getStatus: async () =>
-				Response.json(
-					makeStatus({
-						state: "ready",
-						source: "managed",
-						version: "1.4.5",
-						managedInstalled: true,
-						auth: authState,
-					}),
-				),
+			getStatus: async () => Response.json({
+				...cliStatus(),
+				models: authState.signedIn
+					? { count: 2, updatedAt: "2026-11-15T00:00:00.000Z", discovering: false, error: null }
+					: undefined,
+			}),
 			postAuth: async (body) => {
 				authPayloads.push(body);
 				if (body.action === "start") {
@@ -365,16 +514,7 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 						authUrl,
 						error: null,
 					};
-					return Response.json(
-						makeStatus({
-							state: "ready",
-							source: "managed",
-							version: "1.4.5",
-							managedInstalled: true,
-							auth: authState,
-						}),
-						{ status: 202 },
-					);
+					return Response.json(cliStatus(), { status: 202 });
 				}
 				if (body.action === "callback") {
 					authState = {
@@ -384,15 +524,10 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 						authUrl: null,
 						error: null,
 					};
-					return Response.json(
-						makeStatus({
-							state: "ready",
-							source: "managed",
-							version: "1.4.5",
-							managedInstalled: true,
-							auth: authState,
-						}),
-					);
+					return Response.json({
+						...cliStatus(),
+						models: { count: 0, updatedAt: null, discovering: true, error: null },
+					});
 				}
 				if (body.action === "logout") {
 					authState = {
@@ -402,15 +537,7 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 						authUrl: null,
 						error: null,
 					};
-					return Response.json(
-						makeStatus({
-							state: "ready",
-							source: "managed",
-							version: "1.4.5",
-							managedInstalled: true,
-							auth: authState,
-						}),
-					);
+					return Response.json(cliStatus());
 				}
 				return Response.json(makeStatus());
 			},
@@ -427,6 +554,7 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 		assert(copyLinkBtn());
 		assert(cancelAuthBtn());
 		assert(callbackInput());
+		assert.match(document.body.textContent ?? "", /sign-in redirect goes to the machine running LearnHarness/);
 
 		await act(async () => copyLinkBtn()!.click());
 		assert.deepEqual(copied, [authUrl]);
@@ -448,7 +576,17 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 		});
 		assert.equal(authStatusText(), "Signed in with Google");
 		assert(signOutBtn());
+		assert.equal(modelsSummary(), "Loading Antigravity models…");
+		assert.equal(refreshModelsBtn()?.closest("details"), null);
+		assert.equal(statusLabel(), "CLI installed · v1.5.20");
+		await act(async () => delay(350));
+		assert.equal(modelsSummary(), "2 models available");
+		assert.equal(statusLabel(), "Ready · v1.5.20");
 
+		assert.equal(advanced().getAttribute("open"), null);
+		assert.equal(signOutBtn()?.closest("details"), advanced());
+		assert.equal(checkAgainBtn()?.closest("details"), advanced());
+		openAdvanced();
 		await act(async () => signOutBtn()!.click());
 		assert.deepEqual(authPayloads[2], { action: "logout" });
 		assert.equal(authStatusText(), "Not signed in");
@@ -533,17 +671,202 @@ test("Refresh models button posts to /api/antigravity/models when signed in and 
 	});
 
 	await mount();
-	const summary = () => document.querySelector('[data-testid="antigravity-models-summary"]')?.textContent;
-	const refreshBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-refresh-models"]');
-	assert.equal(summary(), "1 model available");
-	assert(refreshBtn());
+	assert.equal(modelsSummary(), "1 model available");
+	assert.equal(refreshModelsBtn()?.closest("details"), advanced());
 
-	await act(async () => refreshBtn()!.click());
+	openAdvanced();
+	await act(async () => refreshModelsBtn()!.click());
 	assert(calls.includes("POST /api/antigravity/models"));
-	assert.equal(summary(), "4 models available");
+	assert.equal(modelsSummary(), "4 models available");
 
 	const text = document.body.textContent ?? "";
 	assert.doesNotMatch(text, /Auto-detects|Antigravity controls billing and quota externally/i);
 	assert.doesNotMatch(text, /Verify AI claims independently/i);
 	assert.doesNotMatch(text, /third-party apps|suspension or termination/i);
+});
+
+test("antigravityStatusLabel prioritizes busy install over updates, keeps status across transient poll failures, aborts stale polls on mutations, and preserves dirty binary draft path", async () => {
+	assert.equal(
+		antigravityStatusLabel(makeStatus({ busy: true, updates: { busy: true, eligible: true, lastAttemptAt: null, lastSuccessAt: null, error: null } })),
+		"Installing CLI…",
+	);
+
+	let pollCalls = 0;
+	let stalePollAborted = false;
+	let markPoll2Started!: () => void;
+	const poll2Started = new Promise<void>((resolve) => {
+		markPoll2Started = resolve;
+	});
+	const calls = fixture({
+		getStatus: async (init) => {
+			pollCalls++;
+			if (pollCalls === 1) {
+				return Response.json(makeStatus({
+					state: "ready",
+					source: "cli",
+					version: "1.5.20",
+					auth: {
+						signedIn: false,
+						phase: "waiting",
+						attemptId: "att-poll",
+						authUrl: "https://accounts.google.com/o/oauth2/auth?response_type=code&state=s&redirect_uri=http%3A%2F%2F127.0.0.1%3A43210%2F",
+						error: null,
+					},
+				}));
+			}
+			if (pollCalls === 2) {
+				markPoll2Started();
+				// Simulate a slow in-flight poll when user clicks Cancel -> must be aborted, never overwrite mutation result.
+				return new Promise<Response>((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () => {
+						stalePollAborted = true;
+						reject(new DOMException("Aborted", "AbortError"));
+					});
+				});
+			}
+			return Response.json(makeStatus({ state: "ready", source: "cli", version: "1.5.20" }));
+		},
+		postAuth: async () => Response.json(makeStatus({
+			state: "ready",
+			source: "cli",
+			version: "1.5.20",
+			auth: { signedIn: false, phase: "cancelled", attemptId: "att-poll", authUrl: null, error: null },
+		})),
+		postInstall: async () => Response.json(makeStatus({ busy: true, install: { phase: "downloading" } }), { status: 202 }),
+	});
+	await mount();
+	openAdvanced();
+	await poll2Started;
+	await act(async () => cancelAuthBtn()!.click());
+	assert.equal(stalePollAborted, true, "mutation must abort in-flight status poll");
+	assert(signInBtn());
+	void calls;
+
+	// Dirty draftPath is preserved when background settings refresh arrives.
+	const input = pathInput()!;
+	await act(async () => {
+		const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+		setter.call(input, "C:\\custom\\typed\\agy.exe");
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	await act(async () => {
+		const { notifySettingsSaved } = await import("../components/settings-signal.ts");
+		notifySettingsSaved("antigravity");
+		await delay(20);
+	});
+	assert.equal(pathInput()!.value, "C:\\custom\\typed\\agy.exe");
+});
+
+test("transient poll errors preserve active status and schedule backoff retry without stopping poll", async () => {
+	let pollCalls = 0;
+	fixture({
+		getStatus: async () => {
+			pollCalls++;
+			if (pollCalls === 1) return Response.json(makeStatus());
+			if (pollCalls === 2) return Response.error();
+			return Response.json(makeStatus({ state: "ready", source: "cli", version: "1.5.20" }));
+		},
+		postInstall: async () => Response.json(makeStatus({ busy: true, install: { phase: "downloading" } }), { status: 202 }),
+	});
+	await mount();
+	await act(async () => installBtn()!.click());
+	assert.equal(statusLabel(), "Installing CLI…");
+	await act(async () => delay(350)); // poll 2 fails transiently -> must keep "Installing CLI…"
+	assert.equal(statusLabel(), "Installing CLI…");
+	await act(async () => delay(700)); // backoff retry succeeds on poll 3
+	assert.equal(statusLabel(), "CLI installed · v1.5.20");
+});
+
+test("Disable CLI telemetry defaults on, persists toggle changes, and compliance links stay inside Advanced", async () => {
+	const savedPayloads: Array<Record<string, unknown>> = [];
+	fixture({
+		getStatus: async () =>
+			Response.json(
+				makeStatus({
+					state: "ready",
+					source: "cli",
+					version: "1.5.26",
+					auth: { signedIn: true, phase: "succeeded", attemptId: "att-1", authUrl: null, error: null },
+					models: { count: 5, updatedAt: "2026-12-08T00:00:00.000Z", discovering: false, error: null },
+				}),
+			),
+	});
+	const origFetch = globalThis.fetch;
+	globalThis.fetch = (async (url, init) => {
+		if (url === "/api/settings/antigravity" && init?.method === "PUT") {
+			savedPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+		}
+		return origFetch(url, init);
+	}) as typeof fetch;
+
+	const riskSummary = () => document.querySelector('[data-testid="antigravity-risk-summary"]');
+	const telemetryWarning = () => document.querySelector('[data-testid="antigravity-telemetry-warning"]');
+	const ackWarning = () => document.querySelector('[data-testid="antigravity-ack-warning"]');
+	const backgroundWarning = () => document.querySelector('[data-testid="antigravity-background-warning"]');
+
+	await mount();
+	assert.equal(advanced().getAttribute("open"), null);
+	assert.equal(disableTelemetryToggle()?.closest("details"), advanced());
+	assert.equal(disableTelemetryToggle()?.getAttribute("aria-checked"), "true");
+	assert.equal(termsNotice()?.closest("details"), advanced());
+	assert.equal(riskSummary(), null);
+	assert.equal(telemetryWarning(), null);
+	assert.equal(ackWarning(), null);
+	assert.equal(backgroundWarning(), null);
+
+	openAdvanced();
+	const notice = termsNotice()!;
+	assert(notice.querySelector('a[href="https://antigravity.google/terms"]'));
+	assert(notice.querySelector('a[href="https://www.anthropic.com/legal/commercial-terms"]'));
+	assert.match(notice.textContent ?? "", /single-user/i);
+
+	await act(async () => disableTelemetryToggle()!.click());
+	assert.equal(disableTelemetryToggle()?.getAttribute("aria-checked"), "false");
+	assert.equal(savedPayloads.at(-1)?.disableTelemetry, false);
+	assert.equal(savedPayloads.at(-1)?.allowBackgroundUse, false);
+	assert.equal(telemetryWarning()?.closest("details"), advanced());
+	assert.match(telemetryWarning()?.textContent ?? "", /Privacy notice/i);
+	assert.equal(riskSummary(), null, "telemetry toggle must not trigger the outside-Advanced ToS risk notice");
+
+	assert.equal(allowBackgroundUseToggle()?.closest("details"), advanced());
+	assert.equal(allowBackgroundUseToggle()?.getAttribute("aria-checked"), "false");
+
+	await act(async () => allowBackgroundUseToggle()!.click());
+	assert.equal(allowBackgroundUseToggle()?.getAttribute("aria-checked"), "true");
+	assert.equal(savedPayloads.at(-1)?.allowBackgroundUse, true);
+	assert.equal(backgroundWarning()?.closest("details"), advanced());
+	assert.match(backgroundWarning()?.textContent ?? "", /Moderate ToS risk/i);
+	assert.match(backgroundWarning()?.textContent ?? "", /Antigravity access \(not your Google account\)/i);
+	assert.doesNotMatch(backgroundWarning()?.textContent ?? "", /quota/i);
+	assert.equal(riskSummary()?.closest("details"), null);
+	assert.match(riskSummary()?.textContent ?? "", /Increased Antigravity Terms of Service risk \(moderate\): Allow background use is enabled\./);
+
+	assert.equal(ackContextPreloadingToggle()?.closest("details"), advanced());
+	assert.equal(ackContextPreloadingToggle()?.getAttribute("aria-checked"), "false");
+	await act(async () => ackContextPreloadingToggle()!.click());
+	assert.equal(ackContextPreloadingToggle()?.getAttribute("aria-checked"), "true");
+	assert.equal(savedPayloads.at(-1)?.ackContextPreloading, true);
+	assert.equal(ackWarning()?.closest("details"), advanced());
+	assert.match(ackWarning()?.textContent ?? "", /Low ToS risk/i);
+	assert.doesNotMatch(ackWarning()?.textContent ?? "", /quota/i);
+	assert.equal(riskSummary()?.closest("details"), null);
+	assert.match(
+		riskSummary()?.textContent ?? "",
+		/Increased Antigravity Terms of Service risk \(moderate\): Allow background use and ACK context preloading are enabled\./,
+	);
+
+	await act(async () => allowBackgroundUseToggle()!.click());
+	assert.equal(allowBackgroundUseToggle()?.getAttribute("aria-checked"), "false");
+	assert.equal(savedPayloads.at(-1)?.allowBackgroundUse, false);
+	assert.equal(backgroundWarning(), null);
+	assert.match(riskSummary()?.textContent ?? "", /Increased Antigravity Terms of Service risk \(low\): ACK context preloading is enabled\./);
+
+	await act(async () => ackContextPreloadingToggle()!.click());
+	assert.equal(ackContextPreloadingToggle()?.getAttribute("aria-checked"), "false");
+	assert.equal(savedPayloads.at(-1)?.ackContextPreloading, false);
+	assert.equal(ackWarning(), null);
+	assert.equal(riskSummary(), null);
+
+	await act(async () => disableTelemetryToggle()!.click());
+	assert.equal(telemetryWarning(), null);
 });

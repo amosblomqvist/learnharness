@@ -23,8 +23,10 @@ import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/instal
 import { ensureAntigravityProfile } from "../src/agent/antigravity/profile.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityPromptBytes } from "../src/agent/antigravity/prompt-budget.ts";
 import { planAntigravityPromptTransfer } from "../src/agent/antigravity/prompt-transfer.ts";
+import { antigravityParkedToolMaxWaitMs } from "../src/agent/antigravity/live-processes.ts";
 import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
-import { readAntigravityCheckpoint } from "../src/agent/antigravity/session-cache.ts";
+import { configurationForReuse } from "../src/agent/antigravity/reuse-context.ts";
+import { antigravityStateHash, deleteAntigravityChatSession, readAntigravityCheckpoint, readAntigravityCheckpoints, writeAntigravityCheckpoint } from "../src/agent/antigravity/session-cache.ts";
 import { createAntigravityStream, shutdownAntigravityProcesses } from "../src/agent/antigravity/stream.ts";
 import { toAntigravityPromptBlocks } from "../src/agent/antigravity/transcript.ts";
 
@@ -74,8 +76,9 @@ interface PromptRecord {
 }
 
 interface SessionRecord {
-	method: "session/new" | "session/resume" | "session/load";
+	method: "session/new" | "session/resume" | "session/load" | "session/fork";
 	sessionId: string;
+	sourceSessionId?: string;
 	cwd: string;
 }
 
@@ -99,7 +102,11 @@ function harness(t: TestContext, selectedRuntime = runtime) {
 
 	return {
 		profileDir,
-		stream(envOverrides: Record<string, string> = {}, spawnProcess?: typeof spawn) {
+		stream(
+			envOverrides: Record<string, string> = {},
+			spawnProcess?: typeof spawn,
+			depsOverrides: Partial<Parameters<typeof createAntigravityStream>[0]> = {},
+		) {
 			return createAntigravityStream({
 				isEnabled: () => true,
 				isSignedIn: () => true,
@@ -107,6 +114,7 @@ function harness(t: TestContext, selectedRuntime = runtime) {
 				ensureProfile: () => profileDir,
 				env: { ...env, ...envOverrides },
 				spawnProcess,
+				...depsOverrides,
 			});
 		},
 		runInFreshHost(inputContext: ReturnType<typeof context>, text: string): AssistantMessageEvent[] {
@@ -235,6 +243,26 @@ test("a completed CLI session resumes with current system instructions and the u
 	assert.equal(artifact.params._meta.antigravity.systemPrompt.append, systemPrompt);
 });
 
+test("a CLI checkpoint with the original full configuration hash resumes and is updated", async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
+	const agy = harness(t, cliRuntime);
+	const chatId = conversationOptions.sessionId!;
+	const initial = context([initialUser]);
+	const first = stopped(await collect(agy.stream()(model, initial, conversationOptions)));
+	const checkpoint = readAntigravityCheckpoint(agy.profileDir, chatId);
+	assert.ok(checkpoint);
+	const legacyHash = antigravityStateHash(configurationForReuse(
+		model, initial, conversationOptions.reasoning, cliRuntime, agy.profileDir,
+	));
+	assert.notEqual(legacyHash, checkpoint.configurationHash);
+	writeAntigravityCheckpoint(agy.profileDir, chatId, { ...checkpoint, configurationHash: legacyHash });
+
+	stopped(await collect(agy.stream()(model, context([initialUser, first, nextUser]), conversationOptions)));
+	assert.deepEqual(agy.sessions().map(({ method }) => method), ["session/new", "session/resume"]);
+	assert.deepEqual(agy.prompts().at(-1)?.prompt, toAntigravityPromptBlocks([nextUser]));
+	assert.equal(readAntigravityCheckpoint(agy.profileDir, chatId)?.configurationHash, checkpoint.configurationHash);
+});
+
 test("a completed side exchange is sent as a labelled delta when resuming", async (t) => {
 	const agy = harness(t);
 	const stream = agy.stream();
@@ -349,13 +377,6 @@ test("a fitting delta is sent when full replay exceeds the ACP prompt budget", a
 	assert.ok(fullBytes > ANTIGRAVITY_MAX_PROMPT_BYTES);
 
 	const stream = agy.stream();
-	assert.equal(stream.promptBytes(model, followUp, conversationOptions), antigravityPromptBytes(delta));
-	const replay = planAntigravityPromptTransfer(toAntigravityPromptBlocks(followUp.messages));
-	assert.equal(
-		stream.promptBytes(model, followUp),
-		Math.max(...[...replay.preload, replay.prompt].map(antigravityPromptBytes)),
-	);
-
 	stopped(await collect(stream(model, followUp, conversationOptions)));
 	assert.deepEqual(agy.sessions().map(({ method }) => method), ["session/new", "session/resume"]);
 	assert.deepEqual(agy.prompts()[1]?.prompt, delta);
@@ -380,17 +401,13 @@ test("a cold start transfers a large transcript with tool results and images and
 		},
 		{ ...nextUser, timestamp: 3 },
 	]);
-	const stream = agy.stream({ FAKE_ACP_TEXT: "Visible final answer" });
+	const stream = agy.stream({ FAKE_ACP_TEXT: "Visible final answer" }, undefined, { ackContextPreloading: () => true });
 	const events = await collect(stream(model, input, conversationOptions));
 	const answer = stopped(events);
 
 	assert.deepEqual(agy.sessions().map(({ method }) => method), ["session/new"]);
 	const records = agy.prompts();
 	assertTransferred(records, toAntigravityPromptBlocks(input.messages));
-	assert.equal(
-		stream.promptBytes(model, input),
-		Math.max(...records.map(({ prompt }) => antigravityPromptBytes(prompt))),
-	);
 	assert.equal(events.filter((event) => event.type === "text_delta").map(({ delta }) => delta).join(""), "Visible final answer");
 	assert.equal(events.filter((event) => event.type === "thinking_delta").map(({ delta }) => delta).join(""), "Thinking (high): analyzing.");
 	assert.equal(answer.usage.input, 100);
@@ -399,7 +416,7 @@ test("a cold start transfers a large transcript with tool results and images and
 
 test("successive large user turns resume the same ACP session and transfer only the new delta", async (t) => {
 	const agy = harness(t);
-	const stream = agy.stream();
+	const stream = agy.stream({}, undefined, { ackContextPreloading: () => true });
 	const messages: Message[] = [initialUser];
 	messages.push(stopped(await collect(stream(model, context(messages), conversationOptions))));
 	for (const [timestamp, letter] of [[2, "ä"], [3, "終"]] as const) {
@@ -407,11 +424,9 @@ test("successive large user turns resume the same ACP session and transfer only 
 		messages.push(user);
 		const previousPromptCount = agy.prompts().length;
 		const input = context(messages);
-		const bytes = stream.promptBytes(model, input, conversationOptions);
 		messages.push(stopped(await collect(stream(model, input, conversationOptions))));
 		const records = agy.prompts().slice(previousPromptCount);
 		assertTransferred(records, toAntigravityPromptBlocks([user]));
-		assert.equal(bytes, Math.max(...records.map(({ prompt }) => antigravityPromptBytes(prompt))));
 	}
 
 	const finalUser = { ...nextUser, timestamp: 4 };
@@ -421,12 +436,11 @@ test("successive large user turns resume the same ACP session and transfer only 
 	assert.deepEqual(agy.prompts().at(-1)?.prompt, toAntigravityPromptBlocks([finalUser]));
 });
 
-test("an identical idle prefix costs no replay bytes but never dispatches an empty ACP prompt", async (t) => {
+test("an identical idle prefix never dispatches an empty ACP prompt", async (t) => {
 	const agy = harness(t);
 	const stream = agy.stream();
 	const first = stopped(await collect(stream(model, context([initialUser]), conversationOptions)));
 	const current = context([initialUser, first]);
-	assert.equal(stream.promptBytes(model, current, conversationOptions), 0);
 	stopped(await collect(stream(model, current, conversationOptions)));
 	assert.deepEqual(agy.sessions().map(({ method }) => method), ["session/new", "session/new"]);
 	assert.deepEqual(agy.prompts()[1]?.prompt, toAntigravityPromptBlocks(current.messages));
@@ -489,9 +503,9 @@ test("failed resume cold-starts with a complete replay", async (t) => {
 			const opening = oversized
 				? { ...initialUser, content: "A".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES - 1) }
 				: initialUser;
-			const first = stopped(await collect(agy.stream()(model, context([opening]), conversationOptions)));
+			const first = stopped(await collect(agy.stream({}, undefined, { ackContextPreloading: () => true })(model, context([opening]), conversationOptions)));
 			const followUp = context([opening, first, nextUser]);
-			const events = await collect(agy.stream({ FAKE_ACP_RESUME: "reject" })(model, followUp, conversationOptions));
+			const events = await collect(agy.stream({ FAKE_ACP_RESUME: "reject" }, undefined, { ackContextPreloading: () => true })(model, followUp, conversationOptions));
 			stopped(events);
 			assert.deepEqual(agy.sessions().map(({ method }) => method), ["session/new", "session/resume", "session/new"]);
 			const [initial, ...replay] = agy.prompts();
@@ -514,7 +528,7 @@ test("an unsuccessful preload sends no continuation and invalidates the resumed 
 			const followUp = context([initialUser, first, { ...nextUser, content: "ä".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES) }]);
 			const abort = new AbortController();
 			const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(6000)]);
-			const pending = collect(agy.stream({ FAKE_ACP_PRELOAD_MODE: mode })(
+			const pending = collect(agy.stream({ FAKE_ACP_PRELOAD_MODE: mode }, undefined, { ackContextPreloading: () => true })(
 				model, followUp, { ...conversationOptions, signal },
 			));
 			if (mode === "hang") {
@@ -590,11 +604,6 @@ test("error, abort, incomplete output and a hidden retry invalidate the resumed 
 				assert.equal(agy.prompts().length, 3);
 				assert.equal(agy.prompts()[2]?.sessionId, agy.prompts()[1]?.sessionId);
 			}
-			assert.equal(
-				agy.stream().promptBytes(model, followUp, conversationOptions),
-				antigravityPromptBytes(toAntigravityPromptBlocks(followUp.messages)),
-			);
-
 			const nextContext = last.type === "done"
 				? context([initialUser, first, nextUser, last.message, { ...nextUser, content: "Try a follow-up" }])
 				: followUp;
@@ -603,4 +612,283 @@ test("error, abort, incomplete output and a hidden retry invalidate the resumed 
 			assert.deepEqual(agy.prompts().at(-1)?.prompt, toAntigravityPromptBlocks(nextContext.messages));
 		});
 	}
+});
+
+test("deleteAntigravityChatSession removes persisted checkpoint and run directory, and session/resume falls back to thought_level when configOptions are omitted", async (t) => {
+	const agy = harness(t);
+	const first = stopped(await collect(agy.stream()(model, context([initialUser]), conversationOptions)));
+	assert.ok(readAntigravityCheckpoint(agy.profileDir, conversationOptions.sessionId!));
+	deleteAntigravityChatSession(agy.profileDir, conversationOptions.sessionId!);
+	assert.equal(readAntigravityCheckpoint(agy.profileDir, conversationOptions.sessionId!), null);
+
+	// N1: Verify set_config_option fallback sets "thought_level" even if session/resume omits configOptions.
+	const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-n1-"));
+	t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
+	const fakeScript = path.join(tempRoot, "resume-no-cfg.mjs");
+	const cfgLog = path.join(tempRoot, "cfg.jsonl");
+	const setConfigs: Array<{ configId: string; value: string }> = [];
+	fs.writeFileSync(
+		fakeScript,
+		`import readline from "node:readline";
+import fs from "node:fs";
+const rl = readline.createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-no-cfg", configOptions: [] } });
+  if (msg.method === "session/set_config_option") {
+    fs.appendFileSync(${JSON.stringify(cfgLog)}, JSON.stringify(msg.params) + "\\n");
+    return send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } });
+  }
+  if (msg.method === "session/prompt") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-no-cfg", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } }) + "\\n");
+    return send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+	);
+	const noCfgStream = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		ensureProfile: () => agy.profileDir,
+		resolveRuntime: () => ({ source: "cli", kind: "cli", executablePath: process.execPath, args: [fakeScript], version: "1.5.26" }),
+		spawnProcess: ((_cmd: string, _args: readonly string[], opts?: unknown) =>
+			spawn(process.execPath, [fakeScript], (opts ?? {}) as Parameters<typeof spawn>[2])) as typeof spawn,
+	});
+	stopped(await collect(noCfgStream(model, context([initialUser]), { ...conversationOptions, reasoning: "high" })));
+	for (const line of fs.readFileSync(cfgLog, "utf8").trim().split("\n")) {
+		setConfigs.push(JSON.parse(line) as { configId: string; value: string });
+	}
+	assert.deepEqual(setConfigs.map((c) => [c.configId, c.value]), [["model", model.id], ["thought_level", "high"]]);
+	void first;
+});
+
+test("session/fork preserves the prior checkpoint across errors, aborts, and expired parked tool waits", async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
+	const chatId = conversationOptions.sessionId!;
+
+	for (const kind of ["prompt-error", "abort", "parked-timeout"] as const) {
+		await t.test(kind, async (t) => {
+			const agy = harness(t, cliRuntime);
+			const forkEnv = { FAKE_ACP_FORK: "1" };
+			const first = stopped(await collect(agy.stream(forkEnv)(model, context([initialUser]), conversationOptions)));
+			const before = readAntigravityCheckpoint(agy.profileDir, chatId);
+			assert.ok(before);
+			const followUp = context([initialUser, first, nextUser]);
+
+			if (kind === "prompt-error") {
+				const events = await collect(agy.stream({ ...forkEnv, FAKE_ACP_STREAM_MODE: "prompt-error" })(model, followUp, conversationOptions));
+				assert.equal(events.at(-1)?.type, "error");
+			} else if (kind === "abort") {
+				const abort = new AbortController();
+				const events = await collect(
+					agy.stream({ ...forkEnv, FAKE_ACP_STREAM_MODE: "hang-for-cancel" })(model, followUp, { ...conversationOptions, signal: abort.signal }),
+					(event) => {
+						if (event.type === "thinking_delta") abort.abort();
+					},
+				);
+				assert.equal(events.at(-1)?.type, "error");
+			} else {
+				const origWait = antigravityParkedToolMaxWaitMs.current;
+				antigravityParkedToolMaxWaitMs.current = 80;
+				try {
+					const events = await collect(agy.stream({
+						...forkEnv,
+						FAKE_ACP_STREAM_MODE: "mcp-tool",
+						FAKE_ACP_TOOL_NAME: "check_answer",
+						FAKE_ACP_TOOL_ARGS_JSON: '{"answer":"x"}',
+					})(model, followUp, conversationOptions));
+					const lastEvent = events.at(-1);
+					assert.equal(lastEvent?.type, "done");
+					assert.equal(lastEvent?.type === "done" ? lastEvent.reason : undefined, "toolUse");
+					await delay(150);
+				} finally {
+					antigravityParkedToolMaxWaitMs.current = origWait;
+				}
+			}
+
+			// Prior checkpoint and its runDir must remain intact after the failed/aborted/timed-out forked turn.
+			assert.deepEqual(readAntigravityCheckpoint(agy.profileDir, chatId), before);
+			assert.equal(fs.existsSync(before.runDir), true);
+
+			// Next turn forks cleanly from Turn 1 and sends only the small delta.
+			const retryNext = { ...nextUser, content: "Follow-up after interruption", timestamp: 99 };
+			stopped(await collect(agy.stream(forkEnv)(model, context([initialUser, first, retryNext]), conversationOptions)));
+			const sessionMethods = agy.sessions().map((s) => s.method);
+			assert.deepEqual(sessionMethods, ["session/new", "session/fork", "session/fork"]);
+			assert.equal(agy.sessions().at(-1)?.sourceSessionId, before.acpSessionId);
+			assert.deepEqual(agy.prompts().at(-1)?.prompt, toAntigravityPromptBlocks([retryNext]));
+		});
+	}
+});
+
+test("checkpoint ring bounds to 4 entries, supports edit/retry forks, prunes stale entries, and reads schema: 1", async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
+	const agy = harness(t, cliRuntime);
+	const chatId = conversationOptions.sessionId!;
+	const forkEnv = { FAKE_ACP_FORK: "1" };
+
+	const transcript: Message[] = [initialUser];
+	const assistantTurns: AssistantMessage[] = [];
+	for (let i = 0; i < 5; i++) {
+		if (i > 0) {
+			transcript.push({ ...nextUser, content: `Turn ${i + 1}`, timestamp: i + 10 });
+		}
+		const reply = stopped(await collect(agy.stream(forkEnv)(model, context(transcript), conversationOptions)));
+		transcript.push(reply);
+		assistantTurns.push(reply);
+	}
+
+	const ring = readAntigravityCheckpoints(agy.profileDir, chatId);
+	assert.equal(ring.length, 4);
+	// Oldest checkpoint (prefixLength=2) was evicted once 5 turns completed.
+	assert.deepEqual(ring.map((cp) => cp.prefixLength), [4, 6, 8, 10]);
+
+	// Edit/retry back at Turn 4 (prefixLength=6): forks directly from Turn 3's checkpoint in the ring
+	// while keeping Turn 2 (prefixLength=4) and Turn 3 (prefixLength=6) available for fallback pruning.
+	const editedTranscript = [...transcript.slice(0, 6), { ...nextUser, content: "Edited turn 4 retry", timestamp: 99 }];
+	const retried = stopped(await collect(agy.stream(forkEnv)(model, context(editedTranscript), conversationOptions)));
+	assert.equal(agy.sessions().at(-1)?.method, "session/fork");
+	assert.equal(agy.sessions().at(-1)?.sourceSessionId, ring[1]!.acpSessionId);
+	assert.deepEqual(agy.prompts().at(-1)?.prompt, toAntigravityPromptBlocks([editedTranscript.at(-1)!]));
+
+	// If the newest checkpoint in the ring is rejected, prune only that entry and fork from the next older matching checkpoint.
+	const afterRetryRing = readAntigravityCheckpoints(agy.profileDir, chatId);
+	const newestCp = afterRetryRing.at(-1)!;
+	const olderMatchingCp = afterRetryRing.find((cp) => cp.acpSessionId !== newestCp.acpSessionId && cp.prefixLength < newestCp.prefixLength)!;
+	assert.ok(olderMatchingCp);
+	const afterPruneTranscript = [...editedTranscript, retried, { ...nextUser, content: "Turn after stale fork", timestamp: 100 }];
+	const afterPruneReply = stopped(await collect(agy.stream({ ...forkEnv, FAKE_ACP_FORK_MODE: `reject-id:${newestCp.acpSessionId}` })(
+		model,
+		context(afterPruneTranscript),
+		conversationOptions,
+	)));
+	const recentForks = agy.sessions().slice(-2);
+	assert.equal(recentForks[0]?.method, "session/fork");
+	assert.equal(recentForks[1]?.method, "session/fork");
+	assert.equal(recentForks[1]?.sourceSessionId, olderMatchingCp.acpSessionId);
+	assert.equal(
+		readAntigravityCheckpoints(agy.profileDir, chatId).some((cp) => cp.acpSessionId === newestCp.acpSessionId),
+		false,
+	);
+
+	// Legacy schema: 1 checkpoint file on disk still loads and forks into schema: 2 cleanly.
+	const latest = readAntigravityCheckpoint(agy.profileDir, chatId)!;
+	writeAntigravityCheckpoint(agy.profileDir, chatId, { ...latest, schema: 1 });
+	const legacyFollowUp = [...afterPruneTranscript, afterPruneReply, { ...nextUser, content: "After schema: 1 read", timestamp: 101 }];
+	stopped(await collect(agy.stream(forkEnv)(model, context(legacyFollowUp), conversationOptions)));
+	assert.equal(agy.sessions().at(-1)?.method, "session/fork");
+	assert.equal(agy.sessions().at(-1)?.sourceSessionId, latest.acpSessionId);
+	assert.ok(readAntigravityCheckpoints(agy.profileDir, chatId).length >= 1);
+});
+
+test("CLI thought_level changes keep the native session while model changes cold-start", async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
+	const agy = harness(t, cliRuntime);
+	const forkEnv = { FAKE_ACP_FORK: "1" };
+
+	const first = stopped(await collect(agy.stream(forkEnv)(model, context([initialUser]), { ...conversationOptions, reasoning: "high" })));
+	const second = stopped(await collect(agy.stream(forkEnv)(
+		model,
+		context([initialUser, first, nextUser]),
+		{ ...conversationOptions, reasoning: "medium" },
+	)));
+
+	assert.deepEqual(agy.sessions().map((s) => s.method), ["session/new", "session/fork"]);
+	assert.equal(agy.prompts().at(-1)?.currentThought, "medium");
+	assert.deepEqual(agy.prompts().at(-1)?.prompt, toAntigravityPromptBlocks([nextUser]));
+
+	const thirdUser = { ...nextUser, content: "Switch to pro", timestamp: 10 };
+	stopped(await collect(agy.stream(forkEnv)(
+		{ ...model, id: "gemini-3.1-pro" },
+		context([initialUser, first, nextUser, second, thirdUser]),
+		{ ...conversationOptions, reasoning: "medium" },
+	)));
+	assert.deepEqual(agy.sessions().map((s) => s.method), ["session/new", "session/fork", "session/new"]);
+	assert.equal(agy.prompts().at(-1)?.currentModel, "gemini-3.1-pro");
+});
+
+test("default overflow uses inline MCP context store without ACK turns (cold start, tool-less side-chat, fork continuity, and fallback)", async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
+
+	await t.test("cold start >190 KB, tool-less side-chat, and hasContextStore continuity across session/fork", async (t) => {
+		const agy = harness(t, cliRuntime);
+		const sentinel = "HEAD_SENTINEL_101";
+		const hugeOpening: UserMessage = {
+			role: "user",
+			content: `${sentinel} ${"ä😀".repeat(65_000)}\nQuestion: What is the sentinel?`,
+			timestamp: 1,
+		};
+		assert.ok(antigravityPromptBytes(toAntigravityPromptBlocks([hugeOpening])) > ANTIGRAVITY_MAX_PROMPT_BYTES);
+
+		const events = await collect(agy.stream({
+			FAKE_ACP_FORK: "1",
+			FAKE_ACP_STREAM_MODE: "inline-context-mcp",
+			FAKE_ACP_SEARCH_QUERY: sentinel,
+		})(model, context([hugeOpening]), conversationOptions));
+
+		const answer = stopped(events);
+		assert.equal(events.some((e) => e.type === "toolcall_start"), false);
+		assert.equal(agy.preloadStarted(), false);
+		assert.equal(agy.prompts().length, 1);
+		const replyText = answer.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+		assert.ok(replyText.includes(sentinel), `expected retrieved sentinel in reply: ${replyText}`);
+		assert.equal(readAntigravityCheckpoint(agy.profileDir, conversationOptions.sessionId!)?.hasContextStore, true);
+
+		// Follow-up forked turn with a tiny delta keeps the read-only context store mounted.
+		const followUp = context([hugeOpening, answer, { ...nextUser, content: "Re-read sentinel", timestamp: 2 }]);
+		const followEvents = await collect(agy.stream({
+			FAKE_ACP_FORK: "1",
+			FAKE_ACP_STREAM_MODE: "inline-context-mcp",
+			FAKE_ACP_SEARCH_QUERY: sentinel,
+		})(model, followUp, conversationOptions));
+		const followAnswer = stopped(followEvents);
+		assert.equal(followAnswer.content.filter((b) => b.type === "text").map((b) => b.text).join("").includes(sentinel), true);
+		assert.equal(agy.sessions().at(-1)?.method, "session/fork");
+
+		// Tool-less Side-Chat (tools = []) >190 KB also receives eager mcp_config.json and runs inline MCP tools cleanly.
+		const sideLesson: UserMessage = {
+			role: "user",
+			content: `<lesson>\nSIDE_SENTINEL_777\n${"Lesson paragraph. ".repeat(14_000)}\n</lesson>\nSide question: Find SIDE_SENTINEL_777`,
+			timestamp: 3,
+		};
+		const sideContext = normalizeContext({ systemPrompt: "Side teacher", messages: [sideLesson], tools: [] });
+		const sideEvents = await collect(agy.stream({
+			FAKE_ACP_FORK: "1",
+			FAKE_ACP_STREAM_MODE: "inline-context-mcp",
+			FAKE_ACP_SEARCH_QUERY: "SIDE_SENTINEL_777",
+		})(model, sideContext, { reasoning: "high" }));
+		const sideReply = stopped(sideEvents);
+		assert.equal(sideEvents.some((e) => e.type === "toolcall_start"), false);
+		assert.ok(sideReply.content.filter((b) => b.type === "text").map((b) => b.text).join("").includes("SIDE_SENTINEL_777"));
+	});
+
+	await t.test("failed session/fork falling back to >190 KB full replay mounts inline MCP tools cleanly", async (t) => {
+		const agy = harness(t, cliRuntime);
+		const sentinel = "FALLBACK_SENTINEL_555";
+		// Turn 1 fits <=190 KB so no inline context store is initially mounted on Turn 2's optimistic fork attempt.
+		const largeOpening: UserMessage = {
+			role: "user",
+			content: `${sentinel} ${"z".repeat(ANTIGRAVITY_MAX_PROMPT_BYTES - 1_500)}`,
+			timestamp: 1,
+		};
+		const first = stopped(await collect(agy.stream({ FAKE_ACP_FORK: "1" })(model, context([largeOpening]), conversationOptions)));
+		const largeFollowUpUser: UserMessage = { ...nextUser, content: "q".repeat(2_000), timestamp: 2 };
+		const followUp = context([largeOpening, first, largeFollowUpUser]);
+		assert.ok(antigravityPromptBytes(toAntigravityPromptBlocks(followUp.messages)) > ANTIGRAVITY_MAX_PROMPT_BYTES);
+
+		const fallbackEvents = await collect(agy.stream({
+			FAKE_ACP_FORK: "1",
+			FAKE_ACP_FORK_MODE: "reject",
+			FAKE_ACP_STREAM_MODE: "inline-context-mcp",
+			FAKE_ACP_SEARCH_QUERY: sentinel,
+		})(model, followUp, conversationOptions));
+		const fallbackAnswer = stopped(fallbackEvents);
+		assert.equal(agy.preloadStarted(), false);
+		assert.equal(fallbackEvents.some((e) => e.type === "toolcall_start"), false);
+		assert.ok(fallbackAnswer.content.filter((b) => b.type === "text").map((b) => b.text).join("").includes(sentinel));
+		assert.deepEqual(agy.sessions().slice(-2).map((s) => s.method), ["session/fork", "session/new"]);
+	});
 });

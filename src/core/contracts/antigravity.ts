@@ -9,23 +9,24 @@ export const ANTIGRAVITY_MANAGED_VERSION = "1.4.5";
 export interface AntigravitySettings {
 	enabled?: boolean;
 	binaryPath?: string;
+	autoUpdate?: boolean;
+	disableTelemetry?: boolean;
+	/** Opt-in: absent defaults to `false` (local read-only MCP context store); `true` uses sequential ACK chunk preloading > 190 KB. */
+	ackContextPreloading?: boolean;
+	allowBackgroundUse?: boolean;
 }
 
-export type AntigravityRuntimeSource = "env" | "custom" | "managed" | "cli" | "t3-external";
+export type AntigravityRuntimeSource = "env" | "custom" | "managed" | "cli";
 
 export type AntigravityInstallPhase =
 	| "idle"
 	| "downloading"
-	| "verifying"
-	| "extracting"
 	| "validating"
 	| "installed"
 	| "error";
 
 export interface AntigravityInstallProgress {
 	phase: AntigravityInstallPhase;
-	downloadedBytes?: number;
-	totalBytes?: number;
 	error?: string | null;
 }
 
@@ -54,6 +55,14 @@ export interface AntigravityModelsStatus {
 }
 
 /** Client-safe runtime & installer status DTO for Settings. */
+export interface AntigravityUpdateStatus {
+	busy: boolean;
+	eligible: boolean;
+	lastAttemptAt: string | null;
+	lastSuccessAt: string | null;
+	error: string | null;
+}
+
 export interface AntigravityStatus {
 	enabled: boolean;
 	binaryPath: string | null;
@@ -62,9 +71,11 @@ export interface AntigravityStatus {
 	version: string | null;
 	minimumCliVersion: string;
 	managedInstalled: boolean;
+	canInstallOfficialCli?: boolean;
 	busy: boolean;
 	install: AntigravityInstallProgress;
 	auth: AntigravityAuthState;
 	models?: AntigravityModelsStatus;
+	updates?: AntigravityUpdateStatus;
 	error: string | null;
 }

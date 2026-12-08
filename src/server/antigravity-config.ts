@@ -22,6 +22,26 @@ export function antigravityBinaryPath(): string | undefined {
 	return value || undefined;
 }
 
+export function antigravityDisableTelemetry(): boolean {
+	return settingsStore.readSettings()?.antigravity?.disableTelemetry !== false;
+}
+
+export function antigravityAckContextPreloading(): boolean {
+	return settingsStore.readSettings()?.antigravity?.ackContextPreloading === true;
+}
+
+export function antigravityBackgroundAllowed(): boolean {
+	const antigravity = settingsStore.readSettings()?.antigravity;
+	return antigravity?.enabled === true && antigravity.allowBackgroundUse === true;
+}
+
+const KEYRING_CACHE_TTL_MS = 3_000;
+let keyringCache: { systemRoot: string; signedIn: boolean; expiresAt: number } | null = null;
+
+export function invalidateAntigravityKeyringCache(): void {
+	keyringCache = null;
+}
+
 /** agy on Windows also authenticates from its shared OS credential store. */
 export function antigravitySignedIn(): boolean {
 	if (!antigravityEnabled()) return false;
@@ -31,12 +51,18 @@ export function antigravitySignedIn(): boolean {
 	if (runtime?.kind !== "cli") return false;
 	const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
 	if (!systemRoot) return false;
+	const now = Date.now();
+	if (keyringCache && keyringCache.systemRoot === systemRoot && now < keyringCache.expiresAt) {
+		return keyringCache.signedIn;
+	}
 	try {
 		// cmdkey lists metadata only. The target header also appears when absent,
 		// so require the credential entry itself, with its localized field label.
 		const metadata = execFileSync(path.join(systemRoot, "System32", "cmdkey.exe"),
 			["/list:gemini:antigravity"], { encoding: "utf8", windowsHide: true, timeout: 1500 });
-		return /^\s*[^:\r\n]+:\s*(?:LegacyGeneric:target=)?gemini:antigravity\s*$/m.test(metadata);
+		const signedIn = /^\s*[^:\r\n]+:\s*(?:LegacyGeneric:target=)?gemini:antigravity\s*$/m.test(metadata);
+		keyringCache = { systemRoot, signedIn, expiresAt: now + KEYRING_CACHE_TTL_MS };
+		return signedIn;
 	} catch {
 		return false;
 	}
