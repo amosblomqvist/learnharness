@@ -57,11 +57,12 @@ jobs:
             echo "::error::Missing repository secret RELEASE_TOKEN. Create a fine-grained personal access token with access to only $GITHUB_REPOSITORY and the repository permissions Contents: Read and write and Workflows: Read and write, then add it under Settings > Secrets and variables > Actions as RELEASE_TOKEN."
             exit 1
           fi
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
       - name: Configure git identity
@@ -81,14 +82,24 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Merge ${{ inputs.ref }} into main (not committed yet)
         env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
           if ! git check-ref-format --branch "$REF" >/dev/null 2>&1; then
             echo "::error::'$REF' is not a valid branch name."
             exit 1
           fi
-          git fetch --no-tags origin "+refs/heads/$REF:refs/remotes/origin/$REF"
+          authed_git fetch --no-tags origin "+refs/heads/$REF:refs/remotes/origin/$REF"
           if git merge-base --is-ancestor "origin/$REF" HEAD; then
             echo "::error::origin/$REF has nothing that main does not already have; nothing to release."
             exit 1
@@ -102,10 +113,20 @@ jobs:
           fi
       - name: Collect remote tags and releases
         env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git ls-remote --tags origin > "$RUNNER_TEMP/tags.txt"
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          authed_git ls-remote --tags origin > "$RUNNER_TEMP/tags.txt"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
       # Reads the merged package.json and package-lock.json.
       - name: Compute the next version
@@ -182,10 +203,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
       - name: Configure git identity
         run: |
           git config user.name "github-actions[bot]"
@@ -193,12 +215,22 @@ jobs:
       - name: Push main
         id: main
         env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           SHA: ${{ needs.prepare.outputs.sha }}
           BASE: ${{ needs.prepare.outputs.base }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
           # Pushes as RELEASE_TOKEN, which can push commits that change .github/workflows/.
           # The checkout's GITHUB_TOKEN header is reset for this one command only:
           # the token goes through env (not argv) and is never written to .git/config.
@@ -211,14 +243,14 @@ jobs:
               GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
               git push "$@"
           }
-          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/release/$TAG:refs/remotes/origin/release/$TAG"
+          authed_git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/release/$TAG:refs/remotes/origin/release/$TAG"
           if [ "$(git rev-parse "origin/release/$TAG")" != "$SHA" ]; then
             echo "::error::release/$TAG no longer points at $SHA; rerun Prepare release."
             exit 1
           fi
           # The commit an existing tag points at. ls-remote lists the peeled ^{} line of an
           # annotated tag only when asked for it by name.
-          tagged=$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk -v plain="refs/tags/$TAG" -v peeled="refs/tags/$TAG^{}" \
+          tagged=$(authed_git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | awk -v plain="refs/tags/$TAG" -v peeled="refs/tags/$TAG^{}" \
             '$2 == peeled { p = $1 } $2 == plain { q = $1 } END { print (p != "" ? p : q) }')
           if [ -n "$tagged" ] && [ "$tagged" != "$SHA" ]; then
             echo "::error::Tag $TAG already exists on origin and points at $tagged, not $SHA."
@@ -244,17 +276,27 @@ jobs:
       # Runs after the main push, so the commit is already on main.
       - name: Push the tag
         env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.prepare.outputs.sha }}
           TAG: ${{ needs.prepare.outputs.tag }}
           TAG_PRESENT: ${{ steps.main.outputs.tag_present }}
         run: |
           set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
           if [ "$TAG_PRESENT" = "true" ]; then
             echo "Tag $TAG is already on origin at $SHA; skipping the tag push."
             exit 0
           fi
           git tag -a "$TAG" -m "Release $TAG" "$SHA"
-          git push origin "refs/tags/$TAG"
+          authed_git push origin "refs/tags/$TAG"
 
   # Brings main's release commit back into dev. Packaging does not wait for it.
   sync-dev:
@@ -266,10 +308,11 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
       - name: Configure git identity
         run: |
           git config user.name "github-actions[bot]"
@@ -277,11 +320,21 @@ jobs:
       - name: Fast-forward or merge dev
         id: dev
         env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           SHA: ${{ needs.prepare.outputs.sha }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
           # Pushes as RELEASE_TOKEN, which can push commits that change .github/workflows/.
           # The checkout's GITHUB_TOKEN header is reset for this one command only:
           # the token goes through env (not argv) and is never written to .git/config.
@@ -294,7 +347,7 @@ jobs:
               GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
               git push "$@"
           }
-          git fetch --no-tags origin "+refs/heads/dev:refs/remotes/origin/dev"
+          authed_git fetch --no-tags origin "+refs/heads/dev:refs/remotes/origin/dev"
           if git merge-base --is-ancestor origin/dev "$SHA"; then
             echo "Fast-forwarding dev to $SHA."
             release_push origin "$SHA:refs/heads/dev"
@@ -311,9 +364,9 @@ jobs:
           # can change .github/workflows/.
           branch="sync/$TAG-main-into-dev"
           # Never overwrite work on an existing sync branch: a rerun may only move it forward.
-          existing=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+          existing=$(authed_git ls-remote origin "refs/heads/$branch" | cut -f1)
           if [ -n "$existing" ] && [ "$existing" != "$SHA" ]; then
-            git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+            authed_git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
             if ! git merge-base --is-ancestor "origin/$branch" "$SHA"; then
               echo "::error::$branch has commits that are not in the $TAG release commit. Merge or resolve them, or delete the branch, then re-run this job."
               exit 1
@@ -352,7 +405,12 @@ jobs:
       tag: ${{ needs.prepare.outputs.tag }}
       sha: ${{ needs.prepare.outputs.sha }}
       previous_tag: ${{ needs.prepare.outputs.previous_tag }}
-    secrets: inherit
+    secrets:
+      MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
   # On failure the branch stays for diagnosis.
   cleanup:

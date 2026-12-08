@@ -23,6 +23,17 @@ on:
         type: string
         required: false
         default: ""
+    secrets:
+      MAC_CSC_LINK:
+        required: false
+      MAC_CSC_KEY_PASSWORD:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
 
 permissions:
   contents: read
@@ -83,11 +94,12 @@ jobs:
             echo "sha=$sha"
             echo "previous_tag=$previous_tag"
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: steps.mode.outputs.release == 'true'
         with:
           ref: ${{ steps.mode.outputs.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Tag must match package.json
         if: steps.mode.outputs.release == 'true'
         env:
@@ -104,10 +116,20 @@ jobs:
       - name: Tagged commit must be on main
         if: steps.mode.outputs.release == 'true'
         env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.mode.outputs.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          authed_git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
           if ! git merge-base --is-ancestor "$SHA" origin/main; then
             echo "::error::$SHA is not an ancestor of origin/main; release only commits that are on main."
             exit 1
@@ -141,7 +163,7 @@ jobs:
       # Notes are generated only when the draft is created; an existing draft's body is never touched.
       - name: Create or reuse the tag's draft
         if: needs.gate.outputs.release == 'true'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           TAG: ${{ needs.gate.outputs.tag }}
           PREVIOUS_TAG: ${{ needs.gate.outputs.previous_tag }}
@@ -198,20 +220,21 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.gate.outputs.sha }}
-      - uses: actions/setup-node@v7
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
-          cache: npm
+          package-manager-cache: false
       # The mac icon is the Icon Composer document (build/icon.icon);
       # compiling it needs both macOS 26+ and actool ≥ 26 (Xcode 26+).
       # Xcode 26's asset compiler crashes on macOS 15's older frameworks.
       # Select the latest stable Xcode; no-op for Windows/Linux.
       - name: Select Xcode 26+ for actool (mac icon compile)
         if: runner.os == 'macOS'
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest-stable
       - run: npm ci
@@ -302,7 +325,7 @@ jobs:
             smoke
           fi
       - name: Save installers and update metadata
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: learnharness-${{ matrix.platform }}
           retention-days: 7
@@ -335,14 +358,14 @@ jobs:
       contents: write
     steps:
       # The tagged revision — verify exactly what was packaged, not a moving default.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
-          cache: npm
+          package-manager-cache: false
       - run: npm ci
       - name: List every release, drafts included
         env:

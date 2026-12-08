@@ -324,21 +324,27 @@ describe("workflow action versions", () => {
 	for (const filename of ["ci.yml", "release.yml"]) {
 		it(`${filename} uses supported Action runtimes without changing the app's Node 26`, () => {
 			const workflow = yaml.load(readFileSync(new URL(`../.github/workflows/${filename}`, import.meta.url), "utf8"));
-			const expected = ["actions/checkout@v7", "actions/setup-node@v7"];
+			const expected = ["actions/checkout", "actions/setup-node"];
 			if (filename === "release.yml") {
-				expected.push("actions/github-script@v9", "actions/upload-artifact@v7", "maxim-lobanov/setup-xcode@v1");
+				expected.push("actions/github-script", "actions/upload-artifact", "maxim-lobanov/setup-xcode");
 			}
 			const observed = new Set<string>();
 			for (const job of Object.values(workflow.jobs)) {
 				for (const step of job.steps) {
 					if (!step.uses) continue;
-					assert.ok(expected.includes(step.uses), `unexpected Action reference: ${step.uses}`);
-					observed.add(step.uses);
-					if (step.uses === "actions/setup-node@v7") {
+					const action = step.uses.split("@")[0]!;
+					assert.ok(expected.includes(action), `unexpected Action reference: ${step.uses}`);
+					observed.add(action);
+					if (action === "actions/setup-node") {
 						assert.equal(step.with?.["node-version"], "26");
-						assert.equal(step.with?.cache, "npm");
+						if (filename === "release.yml") {
+							assert.equal(step.with?.cache, undefined, "release jobs must not restore a poisonable cache");
+							assert.equal(step.with?.["package-manager-cache"], false);
+						} else {
+							assert.equal(step.with?.cache, "npm");
+						}
 					}
-					if (step.uses === "actions/upload-artifact@v7") {
+					if (action === "actions/upload-artifact") {
 						assert.equal(step.with?.archive ?? true, true, "multi-file installers remain zipped artifacts");
 					}
 				}
@@ -346,6 +352,38 @@ describe("workflow action versions", () => {
 			assert.deepEqual([...observed].sort(), expected.sort());
 		});
 	}
+
+	it("never persists checkout credentials and authenticates network git through env", () => {
+		type Job = { steps?: { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> }[] };
+		for (const filename of ["ci.yml", "release.yml", "prepare-release.yml"]) {
+			const doc = yaml.load(readFileSync(new URL(`../.github/workflows/${filename}`, import.meta.url), "utf8")) as { jobs: Record<string, Job> };
+			for (const [jobName, job] of Object.entries(doc.jobs)) {
+				for (const step of job.steps ?? []) {
+					const label = `${filename} ${jobName}: ${step.name ?? step.uses}`;
+					if (step.uses?.startsWith("actions/checkout@")) assert.equal(step.with?.["persist-credentials"], false, label);
+					const run = step.run ?? "";
+					const bare = run.split("\n").filter(line => /(?<![\w_])git (fetch|ls-remote|pull|clone)\b/.test(line) || /(?<![\w_])git push (?!"\$@")/.test(line));
+					assert.deepEqual(bare, [], `${label}: bare network git`);
+					if (/\bauthed_git (fetch|ls-remote|push)\b/.test(run)) {
+						assert.equal(step.env?.GIT_AUTH_TOKEN, "${{ github.token }}", label);
+						assert.match(run, /GIT_CONFIG_VALUE_1="AUTHORIZATION: basic \$auth"/, label);
+						assert.match(run, /::add-mask::\$auth/, label);
+					}
+				}
+			}
+		}
+	});
+
+	it("pins every external Action in every workflow to a full commit SHA", () => {
+		for (const filename of ["ci.yml", "release.yml", "prepare-release.yml", "notify-website.yml"]) {
+			const source = readFileSync(new URL(`../.github/workflows/${filename}`, import.meta.url), "utf8");
+			const refs = [...source.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)].map(match => match[1]!);
+			for (const ref of refs) {
+				if (ref.startsWith("./")) continue;
+				assert.match(ref, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${filename}: ${ref}`);
+			}
+		}
+	});
 });
 
 describe("desktop release workflow", () => {
@@ -433,7 +471,7 @@ describe("desktop release workflow", () => {
 		assert.equal(mac?.os, "macos-26", "actool's .icon compiler needs macOS 26 host frameworks, not just newer Xcode");
 		assert.equal(mac?.builder_args, "--mac --arm64");
 		assert.equal(packaging["runs-on"], "${{ matrix.os }}");
-		const xcodeIndex = packaging.steps.findIndex(step => step.uses === "maxim-lobanov/setup-xcode@v1");
+		const xcodeIndex = packaging.steps.findIndex(step => step.uses?.startsWith("maxim-lobanov/setup-xcode@"));
 		assert.ok(xcodeIndex >= 0);
 		const xcode = packaging.steps[xcodeIndex];
 		assert.equal(xcode?.if, "runner.os == 'macOS'");
@@ -602,7 +640,7 @@ n=$(( $(cat "${counter}") + 1 )); echo "$n" > "${counter}"; [ "$n" -gt ${failure
 describe("prepare release workflow", () => {
 	type Step = { name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown> };
 	type Job = {
-		needs?: string | string[]; if?: string; uses?: string; secrets?: string;
+		needs?: string | string[]; if?: string; uses?: string; secrets?: Record<string, string>;
 		with?: Record<string, string>; permissions?: Record<string, string>; steps?: Step[];
 	};
 	type Workflow = {
@@ -704,7 +742,7 @@ describe("prepare release workflow", () => {
 		const dev = step("sync-dev", "Fast-forward or merge dev");
 		const merged = runWithFakes(dev.run ?? "", {
 			git: 'case "$1" in merge-base) exit 1 ;; merge) [ "$2" = "--abort" ] ;; *) exit 0 ;; esac',
-		}, { RELEASE_TOKEN: "tok", SHA: "abc", TAG: "v0.3.0" });
+		}, { GIT_AUTH_TOKEN: "gh-tok", RELEASE_TOKEN: "tok", SHA: "abc", TAG: "v0.3.0" });
 		assert.equal(merged.status, 0);
 		assert.equal(merged.output, "conflict=true\nbranch=sync/v0.3.0-main-into-dev\n");
 		assert.deepEqual(merged.log("git").filter(line => line.startsWith("push")), [
@@ -740,7 +778,7 @@ describe("prepare release workflow", () => {
   merge) [ "$2" = "--abort" ] ;;
   ls-remote) printf '%s\\trefs/heads/${branch}\\n' "${remote}" ;;
 esac`,
-		}, { RELEASE_TOKEN: "tok", SHA: sha, TAG: "v0.3.0" });
+		}, { GIT_AUTH_TOKEN: "gh-tok", RELEASE_TOKEN: "tok", SHA: sha, TAG: "v0.3.0" });
 		const pushes = (result: ReturnType<typeof attempt>) => result.log("git").filter(line => line.startsWith("push"));
 		const fetches = (result: ReturnType<typeof attempt>) => result.log("git").filter(line => line.includes(`refs/heads/${branch}:`));
 
@@ -820,7 +858,7 @@ esac`,
   rev-parse) if [ "$2" = origin/main ]; then echo "${originMain}"; else echo "${sha}"; fi ;;
   ls-remote) printf '%b' "${tags}" ;;
 esac`,
-		}, { RELEASE_TOKEN: "tok", SHA: sha, BASE: "b".repeat(40), TAG: "v0.3.0" });
+		}, { GIT_AUTH_TOKEN: "gh-tok", RELEASE_TOKEN: "tok", SHA: sha, BASE: "b".repeat(40), TAG: "v0.3.0" });
 		const pushes = (result: ReturnType<typeof promote>) => result.log("git").filter(line => line.startsWith("push"));
 		const annotated = (target: string) => `${"c".repeat(40)}\trefs/tags/v0.3.0\n${target}\trefs/tags/v0.3.0^{}\n`;
 
@@ -840,7 +878,7 @@ esac`,
 		assert.ok(elsewhere.stdout.includes(`::error::Tag v0.3.0 already exists on origin and points at ${"d".repeat(40)}, not ${sha}.`));
 		assert.deepEqual(pushes(elsewhere), []);
 
-		const tag = (present: string) => runWithFakes(tagStep.run ?? "", { git: "" }, { SHA: sha, TAG: "v0.3.0", TAG_PRESENT: present });
+		const tag = (present: string) => runWithFakes(tagStep.run ?? "", { git: "" }, { GIT_AUTH_TOKEN: "gh-tok", SHA: sha, TAG: "v0.3.0", TAG_PRESENT: present });
 		assert.deepEqual(tag("true").log("git"), []);
 		assert.deepEqual(tag("").log("git"), [`tag -a v0.3.0 -m Release v0.3.0 ${sha}`, "push origin refs/tags/v0.3.0"]);
 	});
@@ -893,7 +931,8 @@ esac`,
 		const tag = step("promote", "Push the tag");
 		assert.ok(names.indexOf("Push main") < names.indexOf("Push the tag"));
 		assert.equal(tag.env?.RELEASE_TOKEN, undefined);
-		assert.match(tag.run ?? "", /^\s*git push origin "refs\/tags\/\$TAG"$/m);
+		assert.equal(tag.env?.GIT_AUTH_TOKEN, "${{ github.token }}");
+		assert.match(tag.run ?? "", /^\s*authed_git push origin "refs\/tags\/\$TAG"$/m);
 		assert.doesNotMatch(step("promote", "Push main").run ?? "", /(?:git push|release_push)[^\n]*refs\/tags/);
 	});
 
@@ -927,7 +966,13 @@ esac`,
 			sha: "${{ needs.prepare.outputs.sha }}",
 			previous_tag: "${{ needs.prepare.outputs.previous_tag }}",
 		});
-		assert.equal(pkg?.secrets, "inherit");
+		assert.deepEqual(pkg?.secrets, {
+			MAC_CSC_LINK: "${{ secrets.MAC_CSC_LINK }}",
+			MAC_CSC_KEY_PASSWORD: "${{ secrets.MAC_CSC_KEY_PASSWORD }}",
+			APPLE_ID: "${{ secrets.APPLE_ID }}",
+			APPLE_APP_SPECIFIC_PASSWORD: "${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}",
+			APPLE_TEAM_ID: "${{ secrets.APPLE_TEAM_ID }}",
+		});
 		// The called gate job asks for actions: read; a caller must grant at least that.
 		assert.deepEqual(pkg?.permissions, { contents: "write", actions: "read" });
 	});
