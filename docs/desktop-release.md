@@ -107,36 +107,11 @@ This fork has no Apple Developer account, so its published macOS builds are **un
 
 The workflow maps the certificate to `CSC_LINK`/`CSC_KEY_PASSWORD`; signing credentials reach packaging only, not the Next build. The built-in `GITHUB_TOKEN` supplies scoped `GH_TOKEN` for packaging and draft uploads; no signing-related release token is needed. Prepare release separately needs `RELEASE_TOKEN` for its branch pushes (see [Requirements and risks](#requirements-and-risks)). Never commit keys, certificates, passwords, or environment-secret files.
 
-## First release with the pipeline (one time)
-
-Main does not have `prepare-release.yml` yet, and GitHub offers manual dispatch only for workflows on the default branch. So v0.8.2 is released once by hand through the tag-push path:
-
-1. Open a pull request from dev to main that contains this pipeline, and merge it. The push to main starts CI there.
-2. Update main, then set the version and push the release commit:
-   ```sh
-   git switch main && git pull
-   npm version 0.8.2 --no-git-tag-version
-   git add package.json package-lock.json
-   git commit -m "release: v0.8.2"
-   git push origin main
-   ```
-   Always run `git switch main && git pull`. If main's package.json is already 0.8.2, skip only the version edit, commit and push (the last four commands): there is nothing to bump, and the next steps use main's current commit.
-3. Wait until the CI run for the commit you are about to tag on main is green.
-4. Tag that exact main commit, the one whose CI succeeded, and push the tag (`git tag -a v0.8.2 -m "Release v0.8.2" <sha>` if HEAD has moved since). Desktop release starts, and its gate checks the tag, main ancestry and the green CI run:
-   ```sh
-   git tag -a v0.8.2 -m "Release v0.8.2"
-   git push origin v0.8.2
-   ```
-5. Inspect the draft and publish it (runbook steps 3 to 5 below).
-6. Merge main into dev, so dev carries 0.8.2.
-
-After that, always start Prepare release with **Use workflow from: main**. The run uses `ci.yml` and `release.yml` as they are on main, which is the previous release. A change to CI or packaging on dev therefore takes effect one release later.
-
 ## Release runbook
 
 Before you start, agree the scope and version and finish the human functional acceptance on the ref. Use manual dispatch if rehearsal installers are useful; unsigned rehearsal does not prove macOS signing.
 
-1. Start Prepare release from the Actions tab (**Use workflow from: main**) with a bump and a ref. The run then:
+1. Start Prepare release from the Actions tab with **Use workflow from: main**, a bump and a ref. The run uses `ci.yml` and `release.yml` as they are on main, which is the previous release, so a change to CI or packaging on dev takes effect one release later. The run then:
    - merges the ref into main in the runner's working tree. It stops if the ref is not a valid branch name, has nothing main lacks, or conflicts with main. On a conflict, merge main into the ref, resolve it there, and run again.
    - computes the version from origin only: the highest stable `vX.Y.Z` tag from `git ls-remote --tags origin`, plus the bump. Releases with that tag, draft or published, count as taken.
    - commits the merge, then a `release: vX.Y.Z` commit that sets the version in package.json and package-lock.json. No install and no lifecycle scripts run. The commit is force-pushed to `release/vX.Y.Z` with `RELEASE_TOKEN`. Main is not touched yet.
