@@ -134,6 +134,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 
 	return {
 		messages: state.messages,
+		activeMarkdownPartId: state.activeMarkdownPartId,
 		nativeMessages: state.nativeMessages,
 		canonicalMessages: state.canonicalMessages,
 		reconciliation: state.reconciliation,
