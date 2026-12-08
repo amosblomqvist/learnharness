@@ -26,7 +26,7 @@ import {
 	writeSyncAuth,
 	type SyncAuthRecord,
 } from "../../store/auth.ts";
-import type { SyncRemoteProvider } from "./provider.ts";
+import type { SyncRemoteProvider, SyncRootHint } from "./provider.ts";
 
 function envKeysIgnored(): boolean {
 	return process.env.LH_IGNORE_ENV_KEYS === "1";
@@ -36,6 +36,8 @@ const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder";
 // Named after the fork's data folder so it never syncs into the original app's Drive folder.
 const ROOT_FOLDER_NAME = appIdentity.dataFolder;
+// Root folder name used by 0.8.0/0.8.1, adopted only when it belongs to this device's sync state.
+const LEGACY_ROOT_FOLDER_NAME = appIdentity.legacyDataFolder;
 const MANIFEST_FILE_NAME = ".learnharness-sync-manifest.json";
 const DEFAULT_OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
 const DRIVE_QUEUE_CONCURRENCY = 3;
@@ -118,6 +120,7 @@ export interface DriveClientLike {
 		update(
 			params: {
 				fileId: string;
+				requestBody?: { name?: string };
 				media?: { mimeType?: string; body?: unknown };
 				fields?: string;
 			},
@@ -433,20 +436,70 @@ export function createGoogleDriveProvider(deps: GoogleDriveProviderDeps = {}): S
 		return result as T;
 	}
 
-	async function ensureRootInternal(): Promise<string> {
+	async function listRootFolderIds(name: string): Promise<string[]> {
+		const driveClient = getAuthenticatedDriveClient();
+		const listRes = await runDriveCall(() =>
+			driveClient.files.list({
+				q: `mimeType = '${DRIVE_FOLDER_MIME}' and 'root' in parents and name = '${escapeDriveQuery(name)}' and trashed = false`,
+				fields: "files(id, name)",
+				spaces: "drive",
+				pageSize: 10,
+			}),
+		);
+		return (listRes.data.files ?? []).flatMap((f) =>
+			typeof f.id === "string" && f.id.length > 0 ? [f.id] : [],
+		);
+	}
+
+	async function folderHoldsManifest(folderId: string, manifestFileId: string): Promise<boolean> {
+		const driveClient = getAuthenticatedDriveClient();
+		const listRes = await runDriveCall(() =>
+			driveClient.files.list({
+				q: `name = '${MANIFEST_FILE_NAME}' and '${escapeDriveQuery(folderId)}' in parents and trashed = false`,
+				fields: "files(id, name)",
+				spaces: "drive",
+				pageSize: 10,
+			}),
+		);
+		return (listRes.data.files ?? []).some((f) => f.id === manifestFileId);
+	}
+
+	/** Renames the legacy root folder this device synced to, if there is one. */
+	async function adoptLegacyRoot(hint: SyncRootHint | undefined): Promise<string | undefined> {
+		if (!hint?.rootId && !hint?.manifestFileId) return undefined;
+		if (LEGACY_ROOT_FOLDER_NAME === ROOT_FOLDER_NAME) return undefined;
+		const legacyIds = await listRootFolderIds(LEGACY_ROOT_FOLDER_NAME);
+		let ownedId = legacyIds.find((id) => id === hint.rootId);
+		if (!ownedId && hint.manifestFileId) {
+			for (const id of legacyIds) {
+				if (await folderHoldsManifest(id, hint.manifestFileId)) {
+					ownedId = id;
+					break;
+				}
+			}
+		}
+		if (!ownedId) return undefined;
+		const driveClient = getAuthenticatedDriveClient();
+		const legacyId = ownedId;
+		await runDriveCall(() =>
+			driveClient.files.update({
+				fileId: legacyId,
+				requestBody: { name: ROOT_FOLDER_NAME },
+				fields: "id",
+			}),
+		);
+		return legacyId;
+	}
+
+	async function ensureRootInternal(hint?: SyncRootHint): Promise<string> {
 		if (!rootIdPromise) {
 			rootIdPromise = (async () => {
 				const driveClient = getAuthenticatedDriveClient();
-				const listRes = await runDriveCall(() =>
-					driveClient.files.list({
-						q: `mimeType = '${DRIVE_FOLDER_MIME}' and 'root' in parents and name = '${ROOT_FOLDER_NAME}' and trashed = false`,
-						fields: "files(id, name)",
-						spaces: "drive",
-						pageSize: 10,
-					}),
-				);
-				const existingId = listRes.data.files?.find((f) => typeof f.id === "string" && f.id.length > 0)?.id;
+				const existingId = (await listRootFolderIds(ROOT_FOLDER_NAME))[0];
 				if (existingId) return existingId;
+
+				const adoptedId = await adoptLegacyRoot(hint);
+				if (adoptedId) return adoptedId;
 
 				const created = await runDriveCall(() =>
 					driveClient.files.create({
@@ -787,8 +840,8 @@ export function createGoogleDriveProvider(deps: GoogleDriveProviderDeps = {}): S
 			emit("sync-changed", {});
 		},
 
-		async ensureRoot(): Promise<{ rootId: string }> {
-			const rootId = await ensureRootInternal();
+		async ensureRoot(hint?: SyncRootHint): Promise<{ rootId: string }> {
+			const rootId = await ensureRootInternal(hint);
 			return { rootId };
 		},
 

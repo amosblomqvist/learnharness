@@ -19,6 +19,15 @@ import {
 	ENV_GOOGLE_DRIVE_CLIENT_SECRET,
 } from "./google-drive-provider.ts";
 
+/**
+ * What this device's sync state says about the remote root it last synced to.
+ * Lets a provider adopt a renamed-away root folder only when it belongs to this device.
+ */
+export interface SyncRootHint {
+	rootId?: string;
+	manifestFileId?: string;
+}
+
 export interface SyncRemoteProvider {
 	readonly id: SyncProviderId;
 	getAuthStatus(): Promise<SyncAuthStatus>;
@@ -28,7 +37,7 @@ export interface SyncRemoteProvider {
 	): Promise<{ authorizeUrl: string; attemptId: string }>;
 	cancelOAuthLogin(attemptId?: string): Promise<void>;
 	disconnect(): Promise<void>;
-	ensureRoot(): Promise<{ rootId: string }>;
+	ensureRoot(hint?: SyncRootHint): Promise<{ rootId: string }>;
 	readManifest(): Promise<{ manifest: RemoteSyncManifest | null; manifestFileId?: string }>;
 	writeManifest(manifest: RemoteSyncManifest, existingFileId?: string): Promise<string>;
 	listRemoteFiles(): Promise<RemoteFileMeta[]>;
