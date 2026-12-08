@@ -47,9 +47,12 @@ it("a misspelled word offers its suggestions and Add to Dictionary before the ed
 });
 
 it("a misspelled word without suggestions says so and can still be added", () => {
-	const { webContents } = fixture();
+	const { webContents, calls } = fixture();
 	const template: Item[] = contextMenuTemplate({ isEditable: true, misspelledWord: "qzxv", dictionarySuggestions: [], editFlags: allEdits }, webContents);
 	assert.deepEqual(shape(template).slice(0, 3), ["No Spelling Suggestions (disabled)", "Add to Dictionary", "---"]);
+	assert.deepEqual(calls, []);
+	template[1]!.click!();
+	assert.deepEqual(calls, [["addWord", "qzxv"]]);
 });
 
 it("the window's context-menu event pops the menu over that window only for editable fields", () => {
