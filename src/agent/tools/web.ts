@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
-import { safeFetch } from "./safe-fetch.ts";
+import { readCapped, safeFetch } from "./safe-fetch.ts";
 // The search-hit shape lives in the core port since the search wave
 // (2026-09-20); this alias keeps callers churn-free.
 import type { SearchHit as WebSearchResult, SearchProvider } from "../../core/search.ts";
@@ -59,7 +59,7 @@ async function fetchViaJina(url: string): Promise<string | null> {
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 		});
 		if (!res.ok) return null;
-		const content = await res.text();
+		const content = new TextDecoder().decode(await readCapped(res, MAX_RESPONSE_BYTES, "Response too large"));
 		const marker = "Markdown Content:";
 		const start = content.indexOf(marker);
 		if (start < 0) return null;
@@ -108,7 +108,7 @@ async function fetchAndExtract(url: string): Promise<string> {
 	const length = Number(resp.headers.get("content-length") ?? 0);
 	if (length > MAX_RESPONSE_BYTES) throw new Error("Response too large");
 
-	const text = await resp.text();
+	const text = new TextDecoder().decode(await readCapped(resp, MAX_RESPONSE_BYTES, "Response too large"));
 	if (!contentType.includes("html")) return `${sourceLine}\n\n${truncate(text)}`; // plain text / markdown / code
 
 	const extracted = htmlToMarkdown(text);

@@ -40,7 +40,7 @@ import { useEffect, useRef, useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type React from "react";
-import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER } from "@/src/core";
+import { type AgentSettings, type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER, isFileAccessFolder } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
@@ -244,6 +244,86 @@ function prefillLevels(body: ModelsBody | undefined): Partial<Record<ModelSlotNa
 	return levels;
 }
 
+/** New installs start with no readable folders; these are offered unchecked. */
+export const SUGGESTED_FOLDERS = ["~/Documents", "~/Downloads", "~/Desktop"] as const;
+
+/** Pure: the files stage shows only while access is restricted with no
+ *  folders. Exported for tests. */
+export function needsFolderChoice(agent: AgentSettings | undefined): boolean {
+	return agent?.fileAccess?.restricted !== false && (agent?.fileAccess?.folders ?? []).length === 0;
+}
+
+/** The files stage: pick the folders the agent may read. Save writes the
+ *  whole agent section; Skip writes nothing (access stays closed). */
+function SetupFilesBody({ agent, onFinish }: { agent: AgentSettings | undefined; onFinish: () => void }) {
+	const [folders, setFolders] = useState<string[]>([]);
+	const [custom, setCustom] = useState("");
+	const [error, setError] = useState<string | null>(null);
+	const [saving, setSaving] = useState(false);
+	const choose = typeof window === "undefined" ? undefined : window.lh?.chooseAttachmentFolder;
+	const toggle = (folder: string, on: boolean) => setFolders((prev) => on ? [...prev.filter((f) => f !== folder), folder] : prev.filter((f) => f !== folder));
+	const addCustom = (folder: string) => {
+		const next = folder.trim();
+		if (!isFileAccessFolder(next)) { setError("Enter an absolute path or ~/folder."); return; }
+		toggle(next, true);
+		setCustom("");
+		setError(null);
+	};
+	const pick = async () => {
+		try { const chosen = await choose?.(); if (chosen) addCustom(chosen); }
+		catch { setError("Could not choose a folder. Try again."); }
+	};
+	async function save() {
+		setSaving(true);
+		setError(null);
+		const res = await fetch("/api/settings/agent", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ...agent, fileAccess: { restricted: true, folders } }),
+		}).catch(() => null);
+		if (!res || !res.ok) {
+			setSaving(false);
+			setError(res ? `Save failed: ${(await res.json().catch(() => ({}))).error ?? res.status}` : "Save failed. Check your connection and try again.");
+			return;
+		}
+		notifySettingsSaved("agent");
+		onFinish();
+	}
+	const customFolders = folders.filter((f) => !(SUGGESTED_FOLDERS as readonly string[]).includes(f));
+	return (
+		<div className="flex flex-col gap-3 overflow-y-auto px-6 py-5" data-testid="setup-stage-files">
+			<p className="text-xs text-muted-foreground">
+				Choose the folders the agent may read, such as notes and PDFs you attach. Files elsewhere stay private. You can change this later in Settings → Agent.
+			</p>
+			{[...SUGGESTED_FOLDERS, ...customFolders].map((folder) => (
+				<label key={folder} className="flex items-center gap-2 font-ui text-xs text-foreground">
+					<input type="checkbox" data-testid="setup-folder" checked={folders.includes(folder)} onChange={(e) => toggle(folder, e.target.checked)} />
+					<span className="min-w-0 truncate" title={folder}>{folder}</span>
+				</label>
+			))}
+			{choose ? (
+				<button type="button" data-testid="setup-folder-pick" onClick={() => void pick()} className="self-start rounded-sm border border-border px-2 py-1 text-xs">Add folder…</button>
+			) : (
+				<div className="flex gap-2">
+					<input type="text" value={custom} aria-label="Folder path" data-testid="setup-folder-input" placeholder="Absolute path or ~/folder"
+						onChange={(e) => { setCustom(e.target.value); setError(null); }}
+						onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCustom(custom); } }}
+						className="min-w-0 flex-1 rounded-sm border border-border bg-background px-2 py-1 font-ui text-xs" />
+					<button type="button" data-testid="setup-folder-add" disabled={!custom.trim()} onClick={() => addCustom(custom)} className="rounded-sm border border-border px-2 text-xs disabled:opacity-40">Add folder</button>
+				</div>
+			)}
+			{error && <p role="alert" className="text-xs text-error">{error}</p>}
+			<div className="flex items-center gap-3">
+				<button type="button" data-testid="setup-folders-save" disabled={saving} onClick={() => void save()}
+					className="rounded-sm border border-border bg-background px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 disabled:cursor-not-allowed disabled:opacity-40">
+					{saving ? "Saving…" : "Save folders"}
+				</button>
+				<button type="button" data-testid="setup-folders-skip" disabled={saving} onClick={onFinish} className="text-xs text-muted-foreground hover:text-foreground">Skip</button>
+			</div>
+		</div>
+	);
+}
+
 interface SetupDialogProps {
 	open: boolean;
 	onClose: () => void;
@@ -271,6 +351,11 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [openMenu, setOpenMenu] = useState<{ slot: ModelSlotName; kind: "model" | "thinking" } | null>(null);
+	// Models already saved; the files stage is open until Save or Skip.
+	const [filesFor, setFilesFor] = useState<{ models: ModelsSettings; agent: AgentSettings | undefined } | null>(null);
+	// Closing setup mid-save unmounts it; the saved models must still finish.
+	const mounted = useRef(true);
+	useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 	// Stage 1's first-key screen (zero-keys wave): the provider roster,
 	// the chosen provider + pasted value, its busy/error pair, and its own
 	// menu-open bit (the slot menus' dismissal machinery covers it too —
@@ -327,7 +412,8 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	}, [catalog]);
 
 	const stage = setupStage(catalog?.providers ?? null);
-	const closeAfterConnection = stage === "pickers" && providerStageSeen.current && savedSlotsConfigured(catalog?.slots);
+	// Not once models are saved: the refreshed catalog must not close the files stage.
+	const closeAfterConnection = !filesFor && stage === "pickers" && providerStageSeen.current && savedSlotsConfigured(catalog?.slots);
 	useEffect(() => {
 		if (stage === "keys") providerStageSeen.current = true;
 		if (closeAfterConnection && !connectionCloseRequested.current) {
@@ -414,6 +500,9 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 			return;
 		}
 		notifySettingsSaved("models");
+		const agent = await fetch("/api/settings").then((r) => r.json()).then((b: { settings?: { agent?: AgentSettings } | null }) => b.settings?.agent).catch(() => null);
+		// A failed read skips the stage; access stays restricted server-side.
+		if (mounted.current && agent !== null && needsFolderChoice(agent)) { setSaving(false); setFilesFor({ models, agent }); return; }
 		onDone(models);
 	}
 
@@ -434,19 +523,21 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		onSave={() => void saveKey()}
 	/>;
 
-	return <HostDialog open onClose={() => { onClose(); return "closed"; }} aria-label="Set up your models"
+	// Models are saved by now: closing the files stage finishes setup like Skip.
+	const close = filesFor ? () => onDone(filesFor.models) : onClose;
+	return <HostDialog open onClose={() => { close(); return "closed"; }} aria-label={filesFor ? "Choose folders" : "Set up your models"}
 		backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80", "data-testid": "setup-backdrop" }}
 		frame={<div data-testid="setup-dialog"
 			className="settings-dialog-pop flex max-h-[85vh] w-[640px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"
 			onClick={(e) => e.stopPropagation()} />}>
 				<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-					<h2 className="font-title text-2xl tracking-tight">Set up your models</h2>
+					<h2 className="font-title text-2xl tracking-tight">{filesFor ? "Choose folders" : "Set up your models"}</h2>
 					<Hint label="Close" binding="escape" side="left">
 <button
 						type="button"
 						aria-label="Close setup"
 						data-testid="setup-close"
-						onClick={onClose}
+						onClick={close}
 						className="ml-auto text-muted-foreground transition-colors hover:text-foreground"
 					>
 						✕
@@ -459,7 +550,9 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 						{catalogFailure} <button type="button" data-testid="setup-retry" className="underline" onClick={refresh}>Retry</button>
 					</p>
 				)}
-				{stage === "loading" ? (
+				{filesFor ? (
+					<SetupFilesBody agent={filesFor.agent} onFinish={() => onDone(filesFor.models)} />
+				) : stage === "loading" ? (
 					!failed && <p data-testid="setup-stage-loading" role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading models…</p>
 				) : stage === "keys" ? (
 					<div className="flex flex-col px-6 py-5">{keysBody}</div>

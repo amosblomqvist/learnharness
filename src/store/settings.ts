@@ -21,6 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { SETTINGS_FILE } from "../../config.ts";
 import {
+	CURRENT_SETTINGS_VERSION,
 	sanitizeUserSettings,
 	type UserSettings,
 } from "../core/settings.ts";
@@ -37,10 +38,10 @@ const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Le
 function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: FILE_ACCESS_ERROR };
 	const agent = (raw as Record<string, unknown>).agent;
-	if (agent === undefined) return { ok: true, settings: { restricted: false, folders: [] } };
+	if (agent === undefined) return { ok: true, settings: { restricted: true, folders: [] } };
 	if (!agent || typeof agent !== "object" || Array.isArray(agent)) return { ok: false, error: FILE_ACCESS_ERROR };
 	const value = (agent as Record<string, unknown>).fileAccess;
-	if (value === undefined) return { ok: true, settings: { restricted: false, folders: [] } };
+	if (value === undefined) return { ok: true, settings: { restricted: true, folders: [] } };
 	const parsed = parseFileAccessSettings(value);
 	if (!parsed.ok || parsed.settings.folders.some((folder) => folder !== "~" && !folder.startsWith("~/") && !path.isAbsolute(folder))) {
 		return { ok: false, error: FILE_ACCESS_ERROR };
@@ -75,11 +76,36 @@ export function readFileAccessSettings(): FileAccessSettingsResult {
 	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
 	catch (error) {
 		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
-			? { ok: true, settings: { restricted: false, folders: [] } }
+			? { ok: true, settings: { restricted: true, folders: [] } }
 			: { ok: false, error: FILE_ACCESS_ERROR };
 	}
 	try { return fileAccessFromRecord(JSON.parse(raw)); }
 	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
+}
+
+/** Startup step. A missing fileAccess now means restricted, so settings
+ * written before that change are pinned to their old unrestricted behavior,
+ * and a first start pins restricted (otherwise saving models would create a
+ * file that the next start mistakes for an existing user's). A corrupt file
+ * is left alone: it already reads as blocked. */
+export function ensureFileAccessDefault(): void {
+	let raw: string;
+	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
+	catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()) {
+			writeSettings({ version: CURRENT_SETTINGS_VERSION, agent: { fileAccess: { restricted: true, folders: [] } } });
+		}
+		return;
+	}
+	let parsed: unknown;
+	try { parsed = JSON.parse(raw); } catch { return; }
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+	const agent = (parsed as Record<string, unknown>).agent;
+	if (agent !== undefined && (!agent || typeof agent !== "object" || Array.isArray(agent))) return;
+	if (agent && (agent as Record<string, unknown>).fileAccess !== undefined) return;
+	const record = readSettings();
+	if (!record) return;
+	writeSettings({ ...record, agent: { ...record.agent, fileAccess: { restricted: false, folders: [] } } });
 }
 
 /** Validate the unsanitized routing choice: a genuinely absent engine is

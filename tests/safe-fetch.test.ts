@@ -12,7 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { createPdfReadTools } from "../src/agent/tools/pdf-read.ts";
-import { createAddressCheckedAgent, isPublicAddress, safeFetch } from "../src/agent/tools/safe-fetch.ts";
+import { createAddressCheckedAgent, isPublicAddress, readCapped, safeFetch } from "../src/agent/tools/safe-fetch.ts";
 import { createWebTools } from "../src/agent/tools/web.ts";
 
 function server(host: string, handler: http.RequestListener) {
@@ -119,5 +119,18 @@ describe("redirects are checked at every hop", () => {
 			ok.close();
 			await agent.close();
 		}
+	});
+});
+
+describe("readCapped", () => {
+	it("stops a body with no Content-Length once it passes the cap", async () => {
+		let pulls = 0;
+		const endless = new ReadableStream<Uint8Array>({ pull(controller) { pulls++; controller.enqueue(new Uint8Array(1024)); } });
+		await assert.rejects(readCapped(new Response(endless), 10 * 1024, "too large"), /too large/);
+		assert.ok(pulls < 20, `read ${pulls} chunks past a 10-chunk cap`);
+	});
+
+	it("returns a body within the cap", async () => {
+		assert.equal(new TextDecoder().decode(await readCapped(new Response("hello"), 5, "too large")), "hello");
 	});
 });
