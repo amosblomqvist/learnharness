@@ -45,6 +45,7 @@ jobs:
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
       base: ${{ steps.base.outputs.sha }}
+      ref_sha: ${{ steps.merge.outputs.ref_sha }}
       version: ${{ steps.next.outputs.version }}
       tag: ${{ steps.next.outputs.tag }}
       previous_tag: ${{ steps.next.outputs.previous_tag }}
@@ -81,6 +82,7 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Merge ${{ inputs.ref }} into main (not committed yet)
+        id: merge
         env:
           GIT_AUTH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.ref }}
@@ -100,6 +102,7 @@ jobs:
             exit 1
           fi
           authed_git fetch --no-tags origin "+refs/heads/$REF:refs/remotes/origin/$REF"
+          echo "ref_sha=$(git rev-parse "origin/$REF")" >> "$GITHUB_OUTPUT"
           if git merge-base --is-ancestor "origin/$REF" HEAD; then
             echo "::error::origin/$REF has nothing that main does not already have; nothing to release."
             exit 1
@@ -192,7 +195,8 @@ jobs:
     uses: $/.github/workflows/ci.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
-      base: ${{ needs.prepare.outputs.base }}
+      # The release commit merges this SHA, so the ratchet measures only what the release adds.
+      base: ${{ needs.prepare.outputs.ref_sha }}
 
   # Fast-forwards main to the release commit and tags it.
   promote:
