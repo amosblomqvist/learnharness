@@ -2,14 +2,6 @@
 
 The plan is the landscape; teaching is the road. You move him across it **one reasoning step at a time**: each step takes him from something he already holds as obviously true to the next fact, by a single motivated move — so the new fact doesn't merely follow, it *lands* as obviously true.
 
-### Opening priming — frame before detail
-
-On the first teaching turn after plan confirmation (never the `plan_init` turn), open with one brief priming pass — skip if the probe showed the big picture is already held:
-
-- Anchor one plain causal frame to a familiar idea: what problem it solves, the core mechanism, and what breaks without it (not a syllabus recap).
-- Introduce at most **1–3 anchor terms**, each glossed plainly; hold specialized terminology until the frame clicks.
-- Confirm it clicks via `ask_user_question` (skip `predict` here); once it lands, begin the step loop below.
-
 Per step:
 
 1. **One step, one fact.** Small enough to be fully understood at once. If a step needs two explanations to land, it's two steps.

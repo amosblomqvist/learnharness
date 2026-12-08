@@ -50,7 +50,7 @@ Every demand is built in one of three modes, one per engineered yield:
 | **Discrimination** | The right proposition wins against a live confusable | Near-twin situations; the separating feature carries all the signal |
 | **Composition** | The chain runs as a held whole under load | Length follows the chain; decision points at junctions; distractors present |
 
-Keep each problem atomic — one target ask for Recall/Discrimination, or one focused chain for Composition; never bundle unrelated multi-part (a)/(b)/(c)/(d) mini-exams (except §IX's outline/wrap-up).
+Keep each problem atomic — one target ask for Recall/Discrimination, or one focused chain for Composition; never bundle unrelated multi-part (a)/(b)/(c)/(d) mini-exams.
 
 The modes have a prerequisite order. Retrieval of components is prerequisite to both others: what cannot be retrieved cannot be discriminated, and steps that do not come to mind cannot be composed. So the sequence within a target is recall before discrimination before composition — and when a later layer fails, the failure often means the earlier layer is weaker than it looked; drop back and test it.
 
@@ -129,7 +129,7 @@ Conclude when the learner has solved the problem correctly or explicitly asks to
 
 - **Open warm.** One to three low-cue-distance recall demands on the weakest adjacent targets. This reactivates the cluster and calibrates your difficulty read before anything expensive is spent.
 - **Run the main body interleaved.** Targets switch; modes follow the selection rule; difficulty follows the band; cue classes expand on success.
-- **Close with a consolidated recall wrap-up.** Before ending, if any item was missed, surrendered, dismissed, or hint-assisted, bundle them into one final cold-recall `problem` (never prose, never in the same turn as a prior `conclude`) with fresh cues and no prior hints — not separate retests. On a repeat miss, give brief corrective feedback until recalled unaided; once cleared, `conclude` it and close in text (skip only if everything landed unaided or the learner declines).
+- **Close with retests.** Before the session ends, retest every miss, every hint-heavy item, and every surrendered problem — in a fresh surface, never the original's. Nothing that failed in the session ends the session unretested.
 
 If the learner brings a problem from outside — an exam problem, something they have tried before — solve it, map which propositions and chains any correct solution must use, and run it through the identical machinery: hints, verdict, retest. The entry point differs; the process does not.
 
