@@ -1,3 +1,4 @@
+import type { SessionConclusion } from "./contracts/chat.ts";
 /**
  * COMPACTION (owner round 14, 2026-10-05): the context-fitting mechanic,
  * with a bounded local port of Pi coding-agent 1.4.0 cutoff selection.
@@ -384,11 +385,11 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
  * persists through compaction). Structure from record.tree, statuses
  * derived from the transcript (the record's own law: the tree carries
  * structure only). Empty tree → absent section (nothing persisted). */
-export function planTreeToText(tree: PlanTree | undefined, messages: readonly LhMessage[]): string | null {
+export function planTreeToText(tree: PlanTree | undefined, messages: readonly LhMessage[], conclusion?: SessionConclusion): string | null {
 	if (!tree || tree.nodes.length === 0) return null;
-	const statuses = derivePlanStatusesLh(tree, messages);
+	const statuses = derivePlanStatusesLh(tree, messages, conclusion);
 	const byId = new Map(tree.nodes.map((n) => [n.id, n]));
-	const lines: string[] = [];
+	const lines: string[] = conclusion ? ["Session complete."] : [];
 	for (const node of tree.nodes) {
 		const status = derivedNodeStatus(statuses, node.id);
 		const summary = node.summary ? ` — ${node.summary}` : "";

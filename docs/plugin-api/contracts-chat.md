@@ -13,6 +13,7 @@
 - [ExtractionRunUsage](#extractionrunusage) — supporting declaration
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
+- [SessionConclusion](#sessionconclusion) — supporting declaration
 - [SideChatAnchor](#sidechatanchor) — supporting declaration
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
@@ -159,6 +160,7 @@ export interface ChatRecord {
     imageSnapshots?: Record<string, ImageSnapshot>;
     kind?: ChatKind;
     tree?: PlanTree;
+    conclusion?: SessionConclusion;
     turns?: TurnUsage[];
     extractions?: ExtractionRunUsage[];
     settings?: ChatSettings;
@@ -167,7 +169,7 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SessionConclusion](contracts-chat.md#sessionconclusion), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -179,6 +181,7 @@ export interface ChatRecord {
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [kind](#chatrecord-kind)
 - [tree](#chatrecord-tree)
+- [conclusion](#chatrecord-conclusion)
 - [turns](#chatrecord-turns)
 - [extractions](#chatrecord-extractions)
 - [settings](#chatrecord-settings)
@@ -237,6 +240,14 @@ The session's plan tree, written by the native plan tools.
 
 ```ts
 tree?: PlanTree;
+```
+
+### ChatRecord conclusion
+
+Explicit completion persists until the learner reopens the session.
+
+```ts
+conclusion?: SessionConclusion;
 ```
 
 ### ChatRecord turns
@@ -623,6 +634,63 @@ width: number;
 
 ```ts
 height: number;
+```
+
+## SessionConclusion
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Explicit session completion; absence means the session remains open.
+
+```ts
+export interface SessionConclusion {
+    at: string;
+    by: "teacher" | "learner";
+    summary?: string;
+    skippedNodeIds?: string[];
+    planKey?: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [at](#sessionconclusion-at)
+- [by](#sessionconclusion-by)
+- [summary](#sessionconclusion-summary)
+- [skippedNodeIds](#sessionconclusion-skippednodeids)
+- [planKey](#sessionconclusion-plankey)
+
+### SessionConclusion at
+
+```ts
+at: string;
+```
+
+### SessionConclusion by
+
+```ts
+by: "teacher" | "learner";
+```
+
+### SessionConclusion summary
+
+```ts
+summary?: string;
+```
+
+### SessionConclusion skippedNodeIds
+
+```ts
+skippedNodeIds?: string[];
+```
+
+### SessionConclusion planKey
+
+Identity of the plan this conclusion was made against (see planKey). A
+conclusion whose key no longer matches the tree is stale and ignored.
+
+```ts
+planKey?: string;
 ```
 
 ## SideChatAnchor

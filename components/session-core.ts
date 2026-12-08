@@ -49,6 +49,7 @@ export interface PluginProblemAvailability { problemId: string; status: "availab
 export interface PluginProblemDraft { submission: PluginProblemSubmissionState; thinking: string }
 export interface PluginQuestionAvailability { questionId: string; status: "available" | "unavailable" }
 export interface SessionRecordSnapshot {
+	conclusion?: import("../src/core").SessionConclusion;
 	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhMessage[];
 	turnError?: string;

@@ -1,5 +1,6 @@
 "use client";
 
+import type { SessionConclusion } from "@/src/core";
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
@@ -276,6 +277,7 @@ export function Chat({
 	initiallyCompacting = false,
 	initialConfigured = false,
 	kind = "teach",
+	initialConclusion,
 }: {
 	chatId: string;
 	title: string;
@@ -286,6 +288,7 @@ export function Chat({
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
 	 *  tag rides the header instead. */
 	kind?: "teach" | "practice";
+	initialConclusion?: SessionConclusion;
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -303,6 +306,9 @@ export function Chat({
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
+	const [conclusion, setConclusion] = useState(initialConclusion);
+	const [conclusionPending, setConclusionPending] = useState(false);
+	const [conclusionError, setConclusionError] = useState<string>();
 	const reattachSettledRef = useRef<() => void>(() => {});
 
 	// THE SESSION HOOK (Wave D, owner-approved 2026-09-26): the app-owned
@@ -1172,6 +1178,7 @@ export function Chat({
 		if (!record) return;
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
+		setConclusion(record.conclusion);
 		// The continuation seam (contracts.ts protocol §4): a job result
 		// landing in the record leaves the agent owing a continuation — the
 		// record ENDS on un-consumed results, the dock owns no question, and
@@ -1181,6 +1188,45 @@ export function Chat({
 		// sync must never automatically replace a reply that failed to save.
 		continueIfOwed(record.messages);
 	}, [readRecord, continueIfOwed]);
+
+	const changeConclusion = useCallback(async (reopen = false) => {
+		if (kind !== "teach" || busy || conclusionPending) return;
+		if (!reopen && !window.confirm("End this session and mark all topics covered? You can reopen it anytime.")) return;
+		setConclusionPending(true);
+		setConclusionError(undefined);
+		try {
+			const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/conclude`, {
+				method: reopen ? "DELETE" : "POST",
+				headers: { "Content-Type": "application/json" },
+				...(!reopen ? { body: "{}" } : {}),
+			});
+			const result = await response.json();
+			if (!response.ok) throw new Error(result.error ?? "Could not update session conclusion.");
+			setConclusion(result.conclusion);
+			await syncFromServer();
+		} catch (error) {
+			setConclusionError(error instanceof Error ? error.message : String(error));
+		} finally {
+			setConclusionPending(false);
+		}
+	}, [chatId, kind, busy, conclusionPending, syncFromServer]);
+	useEffect(() => {
+		const conclude = (event: Event) => {
+			if ((event as CustomEvent<{ chatId?: string }>).detail?.chatId === chatId && !conclusion) {
+				void changeConclusion();
+			}
+		};
+		window.addEventListener("lh:session-conclude", conclude);
+		return () => window.removeEventListener("lh:session-conclude", conclude);
+	}, [chatId, conclusion, changeConclusion]);
+	const conclusionActions = kind === "teach"
+		? {
+			concluded: !!conclusion,
+			disabled: busy || conclusionPending,
+			onEnd: () => { void changeConclusion(); },
+			onReopen: () => { void changeConclusion(true); },
+		}
+		: {};
 
 	// The settled terminal's other half (stream-reattach wave): the
 	// transport resolved turn-settled — no turn running, the record is
@@ -1777,6 +1823,7 @@ export function Chat({
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
+				{conclusionError && <p role="alert" className="px-4 py-1 text-xs text-destructive">{conclusionError}</p>}
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
@@ -2108,7 +2155,7 @@ export function Chat({
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
-					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
+					plan={hasPlan ? <PlanMarginalia messages={messages} conclusion={conclusion} /> : undefined}
 					onOpenPlan={() => setPlanOpen(true)}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
@@ -2239,7 +2286,7 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} conclusion={conclusion} {...conclusionActions} />}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover

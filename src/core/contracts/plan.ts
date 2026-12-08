@@ -1,3 +1,4 @@
+import type { SessionConclusion } from "./chat.ts";
 /**
  * Plan-tree contracts — the session-scoped dependency tree
  *
@@ -37,10 +38,10 @@ export interface PlanTree {
 // `currentNodeId` / `doneNodeIds` — progress fields. They are GONE by
 // design: the tree carries structure ONLY; position and visited-ness derive
 // from the transcript at render time (derivePlanStatuses below). There is no
-// done ledger of any kind. No backwards compatibility for old records.
+// per-node done ledger. Explicit session conclusion settles the whole map.
 
 /** Derived, never stored: status of a node for the panel (vision §2). */
-export type PlanNodeStatus = "current" | "visited" | "upcoming";
+export type PlanNodeStatus = "current" | "visited" | "upcoming" | "covered" | "skipped";
 
 // ─── derived statuses: position from CALLS, never from results ─────────────
 //
@@ -68,18 +69,34 @@ interface PartsCarrier {
 export interface DerivedPlanStatuses {
 	/** The node the most recent tagged quiz call is about; null before any. */
 	current: string | null;
+	concluded?: boolean;
+	skipped?: ReadonlySet<string>;
 	/** Nodes referenced by earlier tagged calls — been there, monotonic. */
 	visited: ReadonlySet<string>;
 }
 
 /** Statuses of a node: the derived view the plan panel should render. */
 export function derivedNodeStatus(statuses: DerivedPlanStatuses, nodeId: string): PlanNodeStatus {
+	if (statuses.concluded) return statuses.skipped?.has(nodeId) ? "skipped" : "covered";
 	if (statuses.current === nodeId) return "current";
 	if (statuses.visited.has(nodeId)) return "visited";
 	return "upcoming";
 }
 
-export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarrier[]): DerivedPlanStatuses {
+/** Stable identity of a plan: its node ids. A rewrite that changes the topic
+ *  set yields a new key; "" means no plan yet. */
+export function planKey(tree: PlanTree | null | undefined): string {
+	return (tree?.nodes ?? []).map((n) => n.id).sort().join("|");
+}
+
+/** A conclusion is bound to the plan it was made against. Conclusions saved
+ *  before binding existed carry no key and keep applying. */
+export function conclusionAppliesTo(tree: PlanTree | null | undefined, conclusion: SessionConclusion | undefined): conclusion is SessionConclusion {
+	return !!conclusion && (conclusion.planKey === undefined || conclusion.planKey === planKey(tree));
+}
+
+export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarrier[], conclusion?: SessionConclusion): DerivedPlanStatuses {
+	if (conclusionAppliesTo(tree, conclusion)) return concludedStatuses(tree, conclusion);
 	const ids = new Set(tree.nodes.map((n) => n.id));
 	const runs: string[] = []; // distinct tagged nodes in call order, CONSECUTIVE
 	// duplicates collapsed (several checks on one node = one stay on it)
@@ -132,7 +149,8 @@ import { readPluginQuestionMessageAnnotation } from "../plugin-questions.ts";
 
 /** The same derivation over the NATIVE record: quiz CALLS only (any state —
  *  a dangling call still moves position; results feed nothing). */
-export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessage[]): DerivedPlanStatuses {
+export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessage[], conclusion?: SessionConclusion): DerivedPlanStatuses {
+	if (conclusionAppliesTo(tree, conclusion)) return concludedStatuses(tree, conclusion);
 	const ids = new Set(tree.nodes.map((n) => n.id));
 	const runs: string[] = [];
 	for (const m of messages) {
@@ -152,4 +170,9 @@ export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessag
 	const current = runs.at(-1) ?? null;
 	const visited = new Set(runs.slice(0, -1));
 	return { current, visited };
+}
+
+function concludedStatuses(tree: PlanTree, conclusion: SessionConclusion): DerivedPlanStatuses {
+	const skipped = new Set(conclusion.skippedNodeIds ?? []);
+	return { current: null, visited: new Set(tree.nodes.filter((n) => !skipped.has(n.id)).map((n) => n.id)), concluded: true, skipped };
 }

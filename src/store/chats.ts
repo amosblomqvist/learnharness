@@ -228,6 +228,14 @@ function saveTree(id: string, tree: PlanTree): void {
 	writeChat(record);
 }
 
+function saveConclusion(id: string, conclusion: ChatRecord["conclusion"]): void {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (conclusion) record.conclusion = conclusion;
+	else delete record.conclusion;
+	writeChat(record);
+}
+
 /** Side-question threads (2026-11-02): one synchronous read-modify-write,
  *  so a concurrent turn's saveMessages (which re-reads the record) never
  *  loses a thread and a thread write never loses messages. Null when the
@@ -250,6 +258,7 @@ export const chatStore: ChatStore = {
 	saveMessages,
 	saveImageSnapshot,
 	saveTree,
+	saveConclusion,
 	saveSettings,
 	renameChat,
 	deleteChat,

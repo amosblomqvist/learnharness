@@ -95,3 +95,11 @@ Criteria the theory establishes for the system (not the spec — the spec follow
 4. **The plan tree's resolution must not leak into the lesson.** Plan nodes are structural landmarks, not lesson segments. The lesson is not divided into "Node N" chapters — the plan is the map, not the road.
 5. **Delivery is efficient by default.** No meta-narration of the method, no labeled segments for their own sake, no restating structure the learner can see. Explicitness only where it serves absorption (Section 8).
 6. **The system owns the logistics.** Research, fact-checking, planning, ordering, source-finding — none of it is the learner's problem (Section 7a). The agent does it out-of-band or absorbs it silently; the learner's effort is spent only on the material.
+
+## Concluding a session
+
+Teaching sessions keep their plan position until the teacher calls `conclude_session` or the learner chooses **End session**. The teacher concludes after teaching and checking the goal, or when the learner asks to stop, wrap up, or mark everything covered. A prose acknowledgement cannot change completion.
+
+Stopping early records untouched topics as skipped. An explicit request to mark everything covered records all topics as covered. Completion marks remaining topics covered and shows skipped topics distinctly. A pending question blocks the teacher tool; the learner can end the session directly. **Reopen** restores progress derived from the transcript. Further chat does not reopen the session.
+
+The optional `ChatRecord.conclusion` stores the timestamp, author, summary, `planKey`, and skipped node ids. `POST /api/chats/:id/conclude` concludes without a model turn; `DELETE` reopens. Both refuse during an active turn or compaction. Server integrations can register `registerSessionConclusionPreCheck` to reject completion with uncovered ids before persistence.
