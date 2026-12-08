@@ -451,6 +451,26 @@ describe("discoverModels", () => {
 		assert.equal(byId["deepseek-r1-distill"], false, "name guessing would risk sending reasoning_effort to a server that rejects it");
 	});
 
+	it("detects reasoning from a capabilities object (9Router, #1184)", async () => {
+		stubFetch(() => ({
+			status: 200,
+			body: {
+				data: [
+					{ id: "cx/gpt-6.2-sol", capabilities: { reasoning: true }, thinking_levels: ["low", "medium", "high", "xhigh", "max"] },
+					{ id: "cx/plain", capabilities: { reasoning: false } },
+				],
+			},
+		}));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const byId = Object.fromEntries(r.models.map((m) => [m.id, Boolean(m.reasoning)]));
+		assert.equal(byId["cx/gpt-6.2-sol"], true);
+		assert.equal(byId["cx/plain"], false);
+		const provider = buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: r.models });
+		const sol = provider.getModels().find((m) => m.id === "cx/gpt-6.2-sol")!;
+		assert.notDeepEqual(getSupportedThinkingLevels(sol), ["off"], "more than Off in the picker");
+	});
+
 	it("guards the scheme before any fetch", async () => {
 		let called = false;
 		globalThis.fetch = (async () => {

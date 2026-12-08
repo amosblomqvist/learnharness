@@ -194,12 +194,15 @@ function detectImage(row: Record<string, unknown>): boolean {
 /** Does a /models row advertise reasoning? Metadata only — no name guessing,
  *  because a false positive sends reasoning_effort an endpoint will reject.
  *  Trusted signals: an explicit boolean (reasoning / supports_reasoning /
- *  thinking) or a reasoning token in the capability/parameter lists servers
- *  publish (vLLM + OpenRouter's supported_parameters, capabilities, tags).
+ *  thinking), at the top level or in a capabilities object (9Router's
+ *  `capabilities: { reasoning: true }`), or a reasoning token in the
+ *  capability/parameter lists servers publish (vLLM + OpenRouter's
+ *  supported_parameters, capabilities, tags).
  *  Absent or unrecognized → false (thinking stays "off"). */
 function detectReasoning(row: Record<string, unknown>): boolean {
+	const capabilities = isRecord(row.capabilities) ? row.capabilities : {};
 	for (const key of ["reasoning", "supports_reasoning", "thinking"] as const) {
-		if (row[key] === true) return true;
+		if (row[key] === true || capabilities[key] === true) return true;
 	}
 	const architecture = isRecord(row.architecture) ? row.architecture : undefined;
 	const candidates = [row.supported_parameters, row.capabilities, row.tags, architecture?.output_modalities];
