@@ -18,6 +18,7 @@ type SearchSpec = {
 
 function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): SearchSpec {
 	const paths = path.win32;
+	const localAppData = env.LOCALAPPDATA ?? paths.join(homeDir, "AppData", "Local");
 	const appData = env.APPDATA ?? paths.join(homeDir, "AppData", "Roaming");
 	const npmPrefix = env.npm_config_prefix ?? paths.join(appData, "npm");
 
@@ -29,6 +30,8 @@ function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): Search
 		knownDirs: [
 			paths.join(homeDir, ".local", "bin"),
 			paths.join(homeDir, ".claude", "local"),
+			paths.join(localAppData, "Microsoft", "WinGet", "Links"),
+			env.SCOOP ? paths.join(env.SCOOP, "shims") : paths.join(homeDir, "scoop", "shims"),
 			npmPrefix,
 			// `npm install -g @anthropic-ai/claude-code` puts only claude.cmd /
 			// claude.ps1 shims in the prefix; the native claude.exe they launch
@@ -63,22 +66,34 @@ function getPosixSearchSpec(env: BinaryLookup["env"], homeDir: string): SearchSp
 	};
 }
 
-export function resolveClaudeBinary({ env, platform, homeDir, cwd = process.cwd(), isExecutable }: BinaryLookup): string | null {
+function* iterateClaudeBinaries({ env, platform, homeDir, cwd = process.cwd(), isExecutable }: BinaryLookup): IterableIterator<string> {
 	const { paths, names, knownDirs } = platform === "win32"
 		? getWindowsSearchSpec(env, homeDir)
 		: getPosixSearchSpec(env, homeDir);
 
-	const pathDirs = (env.PATH ?? "").split(paths.delimiter).filter(Boolean);
+	const searchPath = env.PATH ?? (platform === "win32" ? env.Path : undefined) ?? "";
+	const pathDirs = searchPath.split(paths.delimiter).filter(Boolean);
+	const seen = new Set<string>();
 
 	for (const name of names) {
 		for (const dir of [...pathDirs, ...knownDirs]) {
 			// Discovery is relative to the server cwd; probes/model work use
 			// different directories and must receive the same absolute identity.
 			const candidate = paths.resolve(cwd, dir, name);
-			if (isExecutable(candidate)) return candidate;
+			const key = platform === "win32" ? candidate.toLowerCase() : candidate;
+			if (seen.has(key) || !isExecutable(candidate)) continue;
+			seen.add(key);
+			yield candidate;
 		}
 	}
+}
 
+export function resolveClaudeBinaries(lookup: BinaryLookup): string[] {
+	return [...iterateClaudeBinaries(lookup)];
+}
+
+export function resolveClaudeBinary(lookup: BinaryLookup): string | null {
+	for (const candidate of iterateClaudeBinaries(lookup)) return candidate;
 	return null;
 }
 
@@ -91,11 +106,23 @@ function isExecutableFile(filePath: string): boolean {
 	}
 }
 
-export function getClaudeBinary(): string | null {
-	return resolveClaudeBinary({
+function getClaudeLookup(): BinaryLookup {
+	return {
 		env: process.env,
 		platform: process.platform,
 		homeDir: os.homedir(),
 		isExecutable: isExecutableFile,
-	});
+	};
+}
+
+export function getClaudeBinaryCandidates(): IterableIterator<string> {
+	return iterateClaudeBinaries(getClaudeLookup());
+}
+
+export function getClaudeBinaries(): string[] {
+	return [...getClaudeBinaryCandidates()];
+}
+
+export function getClaudeBinary(): string | null {
+	return resolveClaudeBinary(getClaudeLookup());
 }
