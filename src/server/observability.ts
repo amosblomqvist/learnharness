@@ -22,7 +22,7 @@
 import { extractionStatuses, type ExtractionPhase } from "../agent/subagents/extraction.ts";
 import { chatStore } from "../store/chats.ts";
 import { graphRevision } from "./graph.ts";
-import { catalogContextLimits } from "./model-catalog.ts";
+import { catalogDisplayContextLimits } from "./model-catalog.ts";
 import { recoverStaleJobs } from "./jobs.ts";
 import { jobCost } from "./pricing.ts";
 import { pluginWorkerActivities, type PluginWorkerActivity } from "./plugin-worker-activity.ts";
@@ -94,7 +94,7 @@ export function activityFeed(): {
 	graphRevision: number;
 } {
 	const chats = chatStore.listChats();
-	const limits = catalogContextLimits();
+	const limits = catalogDisplayContextLimits();
 	const jobs: ActivityJob[] = [];
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
 	for (const chat of chats) {

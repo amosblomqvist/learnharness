@@ -1,13 +1,9 @@
 /**
  * The SIDE-QUESTION model call: #487's tool-less streamed generation,
- * using the session's conversation model. No agent loop, no tools, and no
- * Claude Code session identity — a Claude Code call without a session id
- * never retains or reuses the lesson's live CLI process
- * (docs/claude-code.md "Questions, reuse, and cancellation"). Every other
- * provider gets the chat id: pi-ai only adds OpenCode's required
- * `x-opencode-session` routing header when the request carries a session
- * id, so omitting it fails OpenCode Go side questions with 400
- * MissingSessionID before any token is used.
+ * using the session's conversation model. No agent loop or tools.
+ * Claude Code and Antigravity run side questions without a session id
+ * to keep the lesson's live process isolated. Other providers get the chat
+ * id so pi-ai can set OpenCode Go's required `x-opencode-session` header.
  *
  * Instructions: the side-chat base, then the curated shared appendix the
  * practice agent also composes (voice, accuracy, formatting — one law
@@ -23,6 +19,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { normalizeContext, type AssistantMessage, type Message, type Usage } from "@earendil-works/pi-ai";
 import { backgroundCaptureStream, createBackgroundCapture } from "./background-capture.ts";
+import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
@@ -112,10 +109,10 @@ export async function streamSideAnswer(opts: {
 	let failure: unknown;
 	const capture = createBackgroundCapture({ role: "sideQuestion", runId: opts.runId ?? randomUUID(), sourceId: opts.chatId });
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, "sideQuestion") : undefined;
-	// OpenCode Go rejects requests without `x-opencode-session`; pi-ai derives
-	// it from this option. Claude Code treats it as a live process to resume,
-	// which a side question must never do.
-	const sessionId = opts.chatId && opts.engine.model.provider !== CLAUDE_CODE_PROVIDER ? opts.chatId : undefined;
+	// pi-ai derives OpenCode Go's required routing header from this option.
+	// Claude Code and Antigravity also use it to identify live lesson processes.
+	const provider = opts.engine.model.provider;
+	const sessionId = provider === CLAUDE_CODE_PROVIDER || provider === ANTIGRAVITY_PROVIDER ? undefined : opts.chatId;
 	try {
 		const stream = backgroundCaptureStream(opts.engine.streamFn, capture)(opts.engine.model, normalizeContext({ systemPrompt: opts.instructions, messages, tools: [] }), {
 			signal: opts.signal,

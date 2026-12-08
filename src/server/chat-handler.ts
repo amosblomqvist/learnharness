@@ -1,5 +1,11 @@
-import type { Usage } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { normalizeContext, type Usage } from "@earendil-works/pi-ai";
+import { assertAntigravityPromptByteCountFits } from "../agent/antigravity/prompt-budget.ts";
+import { releaseParkedAntigravitySession } from "../agent/antigravity/live-processes.ts";
+import { antigravityContextPromptBytes } from "./antigravity-provider.ts";
+import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import {
+	CONVERSATION_TOOL_NAMES,
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
@@ -52,18 +58,18 @@ import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts"
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
-import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
+import { SIDE_CONTEXT_BUDGET_ERROR, isLocalAntigravityPromptBudgetFailure, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
-import { composeInstructions } from "../agent/teacher-agent.ts";
-import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
+import { composeInstructions, conversationInstructions } from "../agent/teacher-agent.ts";
+import { ensureCompacted, kickCompaction, compactionThresholdForModel, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
-import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
+import { asAgentMessages, toLlmMessages, type LhMessage } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import {
 	ChatInputError,
@@ -100,7 +106,20 @@ import type {CallUsage} from "../core/contracts.ts";
 /** Fresh check only at new background-run admission; never cancel a run
  * already in progress when the opt-in is switched off. */
 function connectionBackgroundAllowed(provider: string): boolean {
-	return subscriptionBackgroundAllowed(provider) && (provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider));
+	return subscriptionBackgroundAllowed(provider) && ((provider !== CLAUDE_CODE_PROVIDER && provider !== ANTIGRAVITY_PROVIDER) || providerKeyPresent(provider));
+}
+
+function continuationBytes(chatId: string, engine: PiEngine, messages: readonly AgentMessage[]): number {
+	return antigravityContextPromptBytes(engine.model, normalizeContext({ messages: toLlmMessages(messages) }), {
+		sessionId: chatId,
+		reasoning: engine.level === "off" ? undefined : engine.level,
+		metadata: { lhConversation: true },
+	});
+}
+
+/** Antigravity's auto threshold uses its discovered session capacity. */
+function configuredCompactionThreshold(provider: string, defaultThreshold: number): number | undefined {
+	return provider === ANTIGRAVITY_PROVIDER ? stores.settingsStore.readSettings()?.compaction?.thresholdTokens : defaultThreshold;
 }
 
 function settlementErrorText(error: unknown): string {
@@ -344,6 +363,7 @@ export async function handleChatInput(
 	const tentativeSideIds = new Set<string>();
 	const admittedSideIds = new Set<string>();
 	let preparedSideIds = new Set<string>();
+	let antigravityNewSideIds = new Set<string>();
 	const admitSideContext = () => { for (const id of preparedSideIds) admittedSideIds.add(id); };
 	const lifecycle: SubscriptionDispatchLifecycle = {
 		captured: (scope) => requestCycle?.captured(scope),
@@ -380,8 +400,23 @@ export async function handleChatInput(
 	}
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
-	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
+	const thresholdTokens = compactionThresholdForModel(configuredCompactionThreshold(conversation.provider, effective.compaction.thresholdTokens), conversationEngine.model, record.messages, contextWindow);
+	const agentKind = record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teacher" : "prober";
+	let pluginContributions: AgentBuildOptions["pluginContributions"];
+	let pluginInstructions: readonly string[] = [];
+	if (conversation.provider === ANTIGRAVITY_PROVIDER && !buildAgent) {
+		try {
+			const factory = await getPluginAgentContributions();
+			// Use one snapshot for both token preflight and the eventual Agent:
+			// plugin factories must not run twice just to measure instructions.
+			const snapshot = factory({ chatId, agent: agentKind }, CONVERSATION_TOOL_NAMES);
+			pluginInstructions = snapshot.instructions;
+			pluginContributions = (context, names) => context.agent === agentKind ? snapshot : factory(context, names);
+		} catch (error) { console.error("[plugins] Agent contributions unavailable:", error); }
+	}
+	const systemPromptTokens = Math.ceil((conversation.provider === ANTIGRAVITY_PROVIDER
+		? conversationInstructions(agentKind, conversationEngine.model, effective.agent.prompts, pluginInstructions)
+		: composeInstructions(record.kind === "practice" ? "practice" : "teacher")).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -391,7 +426,7 @@ export async function handleChatInput(
 		// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
 		// history in the metadata-only view so omission cannot revive a report
 		// invalidated by a genuine provider failure. New live responses win.
-		const saved = conversation.provider === CLAUDE_CODE_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
+		const saved = conversation.provider === CLAUDE_CODE_PROVIDER || conversation.provider === ANTIGRAVITY_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
 		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
@@ -432,7 +467,7 @@ export async function handleChatInput(
 					const after = [...current.messages, ...next];
 					if (hasUnresolvedQuestion(after)) return current.messages;
 					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after);
-					if (!updates.length) return current.messages;
+					if (!updates.length && conversation.provider !== ANTIGRAVITY_PROVIDER) return current.messages;
 					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : [...updates, ...next])];
 					const omitted = input.type === "retry" ? retryDrops(current.messages) : new Set<string>();
 					return projected.filter((message) => !omitted.has(message.id));
@@ -444,8 +479,7 @@ export async function handleChatInput(
 		},
 		chatId,
 	);
-	let pluginContributions: AgentBuildOptions["pluginContributions"];
-	if (!buildAgent) {
+	if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) {
 		try { pluginContributions = await getPluginAgentContributions(); }
 		catch (error) {
 			// Plugin startup failures must not make the native lesson unusable.
@@ -700,8 +734,17 @@ export async function handleChatInput(
 			// and already-drained steering have joined it. A pre-queue estimate
 			// cannot authorize this combined payload.
 			preparedSideIds = new Set(messages.map((message) => (message as LhMessage).id).filter((id) => tentativeSideIds.has(id)));
+			// Check the exact SDK request before recording delivery, using the
+			// same ACP route and byte limit that the stream will enforce.
+			if (conversation.provider === ANTIGRAVITY_PROVIDER) {
+				antigravityNewSideIds = new Set([...preparedSideIds].filter((id) => !admittedSideIds.has(id)));
+				if (antigravityNewSideIds.size > 0) {
+					try { assertAntigravityPromptByteCountFits(continuationBytes(chatId, engine, messages)); }
+					catch (error) { pendingSideBudgetError = error instanceof Error ? error : new Error(String(error)); }
+				}
+			}
 			if (pendingSideBudgetError || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
-				pendingSideBudgetError = sideBudgetError();
+				pendingSideBudgetError ??= sideBudgetError();
 				const rejected = new Set([...tentativeSideIds].filter((id) => !admittedSideIds.has(id)));
 				// Only unadmitted reference entries are withdrawn from transient
 				// loop state. No saved prefix, learner steer or completed tool is removed.
@@ -748,6 +791,7 @@ export async function handleChatInput(
 	// split, no plan/question tools; problem + conclude and the practice
 	// side-tool registry. buildAgent stays honored (the test seam is
 	// uniform across kinds).
+	if (conversation.provider !== ANTIGRAVITY_PROVIDER) void releaseParkedAntigravitySession(chatId);
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
 		: record.kind === "practice"
@@ -880,6 +924,13 @@ export async function handleChatInput(
 				// Retry's saved record still includes its earlier failed attempts.
 				// Unadmitted reference entries cannot become delivery watermarks
 				// merely because a local/provider refusal settled the running turn.
+				// A persisted ACP checkpoint can disappear between validation and
+				// dispatch. If the cold fallback was refused locally, these latest
+				// side entries are still pending. Earlier admitted steps stay saved.
+				const finalAssistant = turnMessages.findLast((message) => message.role === "assistant") as LhMessage | undefined;
+				if (antigravityNewSideIds.size > 0 && finalAssistant && isLocalAntigravityPromptBudgetFailure(finalAssistant)) {
+					for (const id of antigravityNewSideIds) admittedSideIds.delete(id);
+				}
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
@@ -939,7 +990,8 @@ export async function handleChatInput(
 				// beneath-threshold record is a silent no-op. Skipped under
 				// tests (the extraction precedent — scripted chats are
 				// fixtures; the service itself is pinned directly).
-				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
+				const lastAssistant = stamped.findLast((message) => message.role === "assistant");
+				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && !isLocalAntigravityPromptBudgetFailure(lastAssistant) && (!requestCycle || requestCycle.dispatched))
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
@@ -949,6 +1001,10 @@ export async function handleChatInput(
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord) return null;
+						const freshKind = freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teacher" : "prober";
+						// A phase change needs a fresh plugin snapshot. Let the next
+						// preflight obtain it rather than budgeting the former role.
+						if (spec.provider === ANTIGRAVITY_PROVIDER && freshKind !== agentKind) return null;
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
@@ -956,11 +1012,15 @@ export async function handleChatInput(
 							modelId: kickModelId,
 							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
 							includeReasoning: fresh.compaction.includeReasoning,
-							thresholdTokens: effectiveThresholdTokens(
-								fresh.compaction?.thresholdTokens,
+							thresholdTokens: compactionThresholdForModel(
+								configuredCompactionThreshold(kickEngine.model.provider, fresh.compaction.thresholdTokens),
+								kickEngine.model,
+								freshRecord.messages,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length / 4),
+							systemPromptTokens: Math.ceil((spec.provider === ANTIGRAVITY_PROVIDER
+								? conversationInstructions(freshKind, kickEngine.model, fresh.agent.prompts, pluginInstructions)
+								: composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher")).length / 4),
 						};
 					}, chatId);
 			},
