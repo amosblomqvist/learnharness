@@ -344,32 +344,37 @@ test("Enter after typing into an empty composer keeps the browser-created text n
 	assert.equal(readPathInput(f.root), "Thiss is misspeled\n");
 });
 
-test("Enter, paste, word deletion and undo keep the composer's text node", async () => {
-	const f = await fixture("Thiss is misspeled");
-	const text = f.root.firstChild as Text;
-	f.select(f.value.length);
+test("Enter, paste, word deletion and undo keep the composer's text nodes, chip and caret", async () => {
+	const initial = "Thiss `/notes.pdf` is misspeled";
+	const f = await fixture(initial);
+	const first = f.root.firstChild;
+	const chip = f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`)!;
+	const text = f.root.lastChild as Text;
+	function assertEdit(value: string) {
+		assert.equal(f.value, value);
+		assert.equal(readPathInput(f.root), value);
+		assert.ok(f.root.childNodes[0] === first && f.root.childNodes[1] === chip && f.root.childNodes[2] === text, "the existing text nodes and chip survive");
+		assert.deepEqual(readPathSelection(f.root), { anchor: value.length, focus: value.length });
+	}
+	f.select(initial.length);
 	await f.event("beforeinput", { inputType: "insertLineBreak", isComposing: false });
-	assert.equal(f.value, "Thiss is misspeled\n");
-	assert.ok(f.root.firstChild === text, "Enter edits the existing text node");
+	assertEdit(`${initial}\n`);
 	assert.equal(f.root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1);
 
-	f.select(f.value.length);
 	await f.event("paste", { clipboardData: { getData: (type: string) => type === "text/plain" ? "pasted" : "" } });
-	assert.equal(f.value, "Thiss is misspeled\npasted");
-	assert.ok(f.root.firstChild === text, "paste edits the existing text node");
+	assertEdit(`${initial}\npasted`);
 	assert.equal(f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
 
 	await f.event("beforeinput", {
 		inputType: "deleteWordBackward", isComposing: false,
-		getTargetRanges: () => [{ startContainer: text, startOffset: 19, endContainer: text, endOffset: 25 }],
+		getTargetRanges: () => [{ startContainer: text, startOffset: text.length - "pasted".length, endContainer: text, endOffset: text.length }],
 	});
-	assert.equal(f.value, "Thiss is misspeled\n");
-	assert.ok(f.root.firstChild === text, "word deletion edits the existing text node");
+	assertEdit(`${initial}\n`);
+	assert.equal(f.root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1);
 
 	await f.event("keydown", { key: "z", metaKey: true });
-	assert.equal(f.value, "Thiss is misspeled\npasted");
-	assert.ok(f.root.firstChild === text, "undo edits the existing text node");
-	assert.deepEqual(readPathSelection(f.root), { anchor: 25, focus: 25 });
+	assertEdit(`${initial}\npasted`);
+	assert.equal(f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
 });
 
 test("native typing, token insertion/deletion and undo/redo share one history", async () => {
