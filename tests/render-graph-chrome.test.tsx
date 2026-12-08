@@ -107,7 +107,7 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 			assert.equal(requests.length, 1);
 			assert.ok(host.querySelector('[aria-busy="true"]'));
 			assert.ok(!host.textContent?.includes(prompt));
-			await act(async () => requests[0].resolve(Response.json({ error: "Unavailable" }, { status: 503 })));
+			await act(async () => requests[0]!.resolve(Response.json({ error: "Unavailable" }, { status: 503 })));
 			assert.ok(host.textContent?.includes(failure));
 			assert.ok(!host.textContent?.includes(prompt));
 			assert.equal(host.querySelector('[aria-busy="true"]'), null);
