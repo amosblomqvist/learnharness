@@ -3,11 +3,14 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { sideChatLessonDocument, sideEntryPoints, sideSegmentId } from "../src/core/side-chat.ts";
+import { sessionMarkdown } from "../src/core/session-markdown.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { projectView } from "../src/core/view.ts";
 import type { LhMarkerMessage, LhMessage } from "../src/core/native-messages.ts";
 import type { PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
 import type { PluginProblemSnapshot } from "../src/core/plugin-problems.ts";
+
+process.env.TZ = "Europe/Helsinki";
 
 const at = "2026-11-08T00:00:00.000Z";
 const question: PluginQuestionSnapshot = {
@@ -52,7 +55,8 @@ test("open and answered plugin question context contains common text and Thinkin
 	assert.match(open, /OPEN question/); assert.match(open, /Explain the public code question/); noPrivateData(open);
 	const answered = sideChatLessonDocument([pose(), answer()]);
 	assert.match(answered, /answered/); assert.match(answered, /Explain the public code question/);
-	assert.match(answered, /Public learner thinking/); assert.match(answered, /Public reading thinking/); noPrivateData(answered);
+	assert.match(answered, /^\*The learner's notes:\* Public learner thinking$/m);
+	assert.match(answered, /^\*The learner's notes while reading, before this question:\* Public reading thinking$/m); noPrivateData(answered);
 	const forged = { ...answer(), lhQuestionOccurrence: { ...question.occurrence, contentIndex: 2 } } as LhMessage;
 	assert.doesNotMatch(sideChatLessonDocument([pose(), forged]), /Public learner thinking/);
 	const unreadable = { ...pose(), lhQuestions: { "0": { ...question, protocolVersion: 99 } } } as unknown as LhMessage;
@@ -65,11 +69,25 @@ test("plugin practice keeps the statement and bound plain-text Thinking, creates
 	const entries = [...sideEntryPoints(messages, projectView(messages)).values()].flatMap(points => [...points.values()]);
 	assert.deepEqual(entries, ["problem-pose"]);
 	const document = sideChatLessonDocument([...messages, submission()]);
-	assert.match(document, /OPEN problem/); assert.match(document, /Solve the public practice statement/); assert.match(document, /Public practice thinking/); noPrivateData(document);
+	assert.match(document, /OPEN problem/); assert.match(document, /Solve the public practice statement/);
+	assert.match(document, /^### Learner \(notes on the problem\)\n\nPublic practice thinking$/m); noPrivateData(document);
 	assert.equal(sideSegmentId([...messages, submission(), teacher("reaction", "Next attempt")]), "reaction");
 	const forged = { ...submission(), details: { ...submission().details as object, problemId: "another-problem" } } as LhMessage;
 	assert.doesNotMatch(sideChatLessonDocument([...messages, forged]), /Public practice thinking/);
 	assert.equal(sideSegmentId([...messages, forged, teacher("same-problem", "Still working")]), "problem-pose");
+});
+
+test("the learner-record export retains plugin practice submissions and the displayed statement", () => {
+	const messages = [...problemMessages(), submission()];
+	const legacy = sessionMarkdown(messages, { anchors: false });
+	const exported = sessionMarkdown(messages, { anchors: false, learnerRecord: true });
+	assert.match(exported, /### Learner · 1970-01-01T02:00:00\+02:00/);
+	assert.match(exported, /Solve the public practice statement/);
+	assert.match(exported, /Public practice thinking/);
+	assert.match(exported, /SECRET-SUBMISSION/);
+	assert.match(exported, /SECRET-PROCESSING/);
+	assert.doesNotMatch(exported, /SECRET-SOLUTION|SECRET-PROBLEM-PAYLOAD|SECRET-MARKER-CONTENT|SECRET-ACK/);
+	assert.equal(exported.replace(/ · \d{4}-\d{2}-\d{2}T[^\n]+/g, ""), legacy);
 });
 
 test("compaction preserves common text for still-open plugin assessments without recovering private summaries or completed history", () => {
