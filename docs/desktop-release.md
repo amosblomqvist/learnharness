@@ -69,7 +69,7 @@ npx electron-builder --linux --x64 --publish never # Linux
 A release starts from one of three entry points:
 
 - **Prepare release (normal path):** a manual workflow, [`prepare-release.yml`](../.github/workflows/prepare-release.yml). Pick a bump (`patch`, `minor`, or `major`) and a ref (default `dev`). The [runbook](#release-runbook) below lists each step.
-- **Tag push (alternate path):** a `v<package.json version>` tag pushed to origin. The gate job fails unless the tag equals the package.json version, the commit is on origin/main, and CI passed on that exact SHA. The gate does not rerun typecheck, tests, or lint. The CI run on that SHA covers them. Every push to main starts that CI run, including the `RELEASE_TOKEN` push from Prepare release. Push the tag only after the run is green. A tag pushed earlier fails the gate; pushing the same tag again does nothing, so once CI on that commit is green, re-run the failed Desktop release run with **Re-run all jobs**.
+- **Tag push (alternate path):** a `v<package.json version>` tag pushed to origin. The gate job fails unless the tag equals the package.json version, the commit is on origin/main, and a CI run of a push to main passed on that exact SHA. The gate does not rerun typecheck, tests, or lint. The CI run on that SHA covers them. Every push to main starts that CI run, including the `RELEASE_TOKEN` push from Prepare release. Push the tag only after the run is green. A tag pushed earlier fails the gate; pushing the same tag again does nothing, so once CI on that commit is green, re-run the failed Desktop release run with **Re-run all jobs**.
 - **Manual dispatch:** unsigned rehearsal installers retained as workflow artifacts for seven days. No signing secrets, release creation, or publication. macOS notarization is skipped; these are not production installers.
 
 [Desktop release](../.github/workflows/release.yml) is reusable through `workflow_call`, and Prepare release calls it for packaging. The tag push and Prepare release paths run the same packaging: one shared draft-preparation job, three OS packaging/upload jobs, then read-only draft verification. Published or ambiguous existing releases fail preparation. Runs for the same tag serialize rather than cancelling uploads. macOS is signed and notarized only when the Apple secrets are configured; otherwise the job warns and builds unsigned. **The workflow never publishes the draft.**
@@ -112,7 +112,7 @@ The workflow maps the certificate to `CSC_LINK`/`CSC_KEY_PASSWORD`; signing cred
 Main does not have `prepare-release.yml` yet, and GitHub offers manual dispatch only for workflows on the default branch. So v0.8.2 is released once by hand through the tag-push path:
 
 1. Open a pull request from dev to main that contains this pipeline, and merge it. The push to main starts CI there.
-2. On main, set the version and push the release commit:
+2. Update main, then set the version and push the release commit:
    ```sh
    git switch main && git pull
    npm version 0.8.2 --no-git-tag-version
@@ -120,9 +120,9 @@ Main does not have `prepare-release.yml` yet, and GitHub offers manual dispatch 
    git commit -m "release: v0.8.2"
    git push origin main
    ```
-   If main's package.json is already 0.8.2, skip this step: there is nothing to bump or commit, and the next steps use main's current commit.
-3. Wait until the CI run for that commit on main is green.
-4. Tag that commit and push the tag. Desktop release starts, and its gate checks the tag, main ancestry and the green CI run:
+   Always run `git switch main && git pull`. If main's package.json is already 0.8.2, skip only the version edit, commit and push (the last four commands): there is nothing to bump, and the next steps use main's current commit.
+3. Wait until the CI run for the commit you are about to tag on main is green.
+4. Tag that exact main commit, the one whose CI succeeded, and push the tag (`git tag -a v0.8.2 -m "Release v0.8.2" <sha>` if HEAD has moved since). Desktop release starts, and its gate checks the tag, main ancestry and the green CI run:
    ```sh
    git tag -a v0.8.2 -m "Release v0.8.2"
    git push origin v0.8.2
@@ -165,7 +165,12 @@ Shell, native-module, packaging/updater, or Electron changes warrant focused pla
 
 #### Failure after the tag exists
 
-Once promote has run, main holds the release commit and the tag `vX.Y.Z` exists. Use **Re-run failed jobs** on that run. A rerun reuses an existing draft and leaves its notes alone, and promote skips a tag that already points at the release commit. Do not start a new Prepare release instead: the planner refuses it while the previous tag's release is a draft or missing.
+Once promote has run, main holds the release commit and the tag `vX.Y.Z` exists. Pick the rerun by what failed:
+
+- **An upload failed** (a packaging job failed or was cancelled before or during upload): use **Re-run failed jobs** on that run.
+- **Draft verification failed but packaging succeeded** (for example `latest.yml` is missing from the draft): re-run the affected packaging job on its own (open the run, re-run that specific Package job), or repair the draft by hand, then re-run the verification job. **Re-run failed jobs** would only repeat the verification against the same draft.
+
+A rerun reuses an existing draft and leaves its notes alone, and promote skips a tag that already points at the release commit. Every packaging attempt first checks that the remote tag still points at the built commit, and fails before uploading if it does not (a stale run after the tag was recreated elsewhere). Do not start a new Prepare release instead: the planner refuses it while the previous tag's release is a draft or missing.
 
 If the release needs a code fix, abandon it and release the same version again:
 

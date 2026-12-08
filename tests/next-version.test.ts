@@ -59,6 +59,19 @@ describe("version selection", () => {
 		assert.deepEqual(bumpVersion([0, 8, 1], "major"), [1, 0, 0]);
 	});
 
+	it("reports an unsupported version for components beyond the safe integer range", () => {
+		const big = "9007199254740993";
+		const tooBig = plan({ tags: [`v0.8.${big}`], releases: [] });
+		assert.ok(!tooBig.ok && tooBig.errors.some((message) => /unsupported version/.test(message)));
+		const max = String(Number.MAX_SAFE_INTEGER);
+		const bumped = plan({ tags: [`v0.8.${max}`], releases: [published(`v0.8.${max}`)], manifest: manifest("0.8.1") });
+		assert.equal(bumped.ok, false);
+		assert.ok(!bumped.ok && bumped.errors.some((message) => /unsupported version/.test(message) && !/already exists/.test(message)));
+		const manifestBig = plan({ manifest: manifest(`0.8.${big}`) });
+		assert.ok(!manifestBig.ok && manifestBig.errors.some((message) => /unsupported version/.test(message)));
+		assert.throws(() => bumpVersion([0, 8, Number.MAX_SAFE_INTEGER], "patch"), /unsupported version/);
+	});
+
 	it("flattens slurped release pages", () => {
 		assert.deepEqual(parseReleases([[{ tag_name: "v1", draft: false }], [{ tag_name: "2", draft: true }]]), [
 			{ tagName: "v1", draft: false }, { tagName: "2", draft: true },

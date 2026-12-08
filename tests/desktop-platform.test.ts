@@ -416,9 +416,10 @@ describe("desktop release workflow", () => {
 	 */
 	async function prepareDraft(releases: Release[], previousTag = "") {
 		const created: Record<string, unknown>[] = [];
+		const generated: Record<string, unknown>[] = [];
 		const listReleases = () => {};
 		await runInNewContext(`(async () => { ${script} })()`, {
-			process: { env: { TAG: "v0.3.0", PREVIOUS_TAG: previousTag } },
+			process: { env: { TAG: "v0.3.0", PREVIOUS_TAG: previousTag, SHA: "abc123" } },
 			context: { repo: { owner: "test-owner", repo: "test-repo" }, ref: "refs/heads/dev" },
 			core: { info() {} },
 			github: {
@@ -431,6 +432,10 @@ describe("desktop release workflow", () => {
 				},
 				rest: { repos: {
 					listReleases,
+					generateReleaseNotes: async (options: Record<string, unknown>) => {
+						generated.push(JSON.parse(JSON.stringify(options)));
+						return { data: { name: "0.3.0", body: "generated notes" } };
+					},
 					createRelease: async (options: Record<string, unknown>) => {
 						created.push(JSON.parse(JSON.stringify(options)));
 						return { data: { id: 123 } };
@@ -438,7 +443,7 @@ describe("desktop release workflow", () => {
 				} },
 			},
 		});
-		return created;
+		return { created, generated };
 	}
 
 	it("prepares once after gates, never on rehearsals, before parallel packaging", () => {
@@ -447,6 +452,7 @@ describe("desktop release workflow", () => {
 		assert.deepEqual(prepare.env, {
 			TAG: "${{ needs.gate.outputs.tag }}",
 			PREVIOUS_TAG: "${{ needs.gate.outputs.previous_tag }}",
+			SHA: "${{ needs.gate.outputs.sha }}",
 		});
 		assert.deepEqual(packaging.needs, ["gate", "draft"]);
 		// A called run (tag input) shares the group of a tag push for the same tag.
@@ -485,23 +491,26 @@ describe("desktop release workflow", () => {
 	});
 
 	it("creates exactly one unpublished draft when none matches", async () => {
-		assert.deepEqual(await prepareDraft([{ id: 9, tag_name: "v0.2.0", draft: false }]), [{
+		assert.deepEqual(await prepareDraft([{ id: 9, tag_name: "v0.2.0", draft: false }]), { generated: [], created: [{
 			owner: "test-owner", repo: "test-repo", tag_name: "v0.3.0", name: "0.3.0", draft: true,
 			generate_release_notes: true,
-		}]);
+		}] });
 	});
 
 	it("starts generated notes at the previous tag when one is known", async () => {
-		assert.deepEqual(await prepareDraft([{ id: 9, tag_name: "v0.2.0", draft: false }], "v0.2.0"), [{
-			owner: "test-owner", repo: "test-repo", tag_name: "v0.3.0", name: "0.3.0", draft: true,
-			generate_release_notes: true, previous_tag_name: "v0.2.0",
-		}]);
+		// previous_tag_name belongs to generateReleaseNotes; createRelease gets the generated body.
+		assert.deepEqual(await prepareDraft([{ id: 9, tag_name: "v0.2.0", draft: false }], "v0.2.0"), { generated: [{
+			owner: "test-owner", repo: "test-repo", tag_name: "v0.3.0", target_commitish: "abc123", previous_tag_name: "v0.2.0",
+		}], created: [{
+			owner: "test-owner", repo: "test-repo", tag_name: "v0.3.0", name: "0.3.0", draft: true, body: "generated notes",
+		}] });
 	});
 
 	it("reuses an existing draft without creating another", async () => {
-		assert.deepEqual(await prepareDraft([{ id: 10, tag_name: "v0.3.0", draft: true }]), []);
+		const none = { created: [], generated: [] };
+		assert.deepEqual(await prepareDraft([{ id: 10, tag_name: "v0.3.0", draft: true }], "v0.2.0"), none);
 		// Match the publisher's support for legacy unprefixed tags too.
-		assert.deepEqual(await prepareDraft([{ id: 10, tag_name: "0.3.0", draft: true }]), []);
+		assert.deepEqual(await prepareDraft([{ id: 10, tag_name: "0.3.0", draft: true }]), none);
 	});
 
 	it("refuses to modify an already-published release", async () => {
@@ -516,7 +525,9 @@ describe("desktop release workflow", () => {
 	});
 
 	it("never modifies an existing draft's body", () => {
-		assert.doesNotMatch(script, /updateRelease|generateReleaseNotes/);
+		assert.doesNotMatch(script, /updateRelease/);
+		assert.ok(script.indexOf("return;") < script.indexOf("generateReleaseNotes"), "the existing-draft return precedes any notes call");
+		assert.equal(prepare.env?.SHA, "${{ needs.gate.outputs.sha }}");
 	});
 
 	const gate = workflow.jobs.gate;
@@ -589,7 +600,7 @@ describe("desktop release workflow", () => {
 		const ci = gateStep("CI must have passed on the tagged commit");
 		assert.equal(ci.if, "steps.mode.outputs.mode == 'push'");
 		assert.match(ci.run ?? "", /actions\/workflows\/ci\.yml\/runs\?head_sha=\$SHA/);
-		assert.match(ci.run ?? "", /\.status == "completed" and \.conclusion == "success"/);
+		assert.match(ci.run ?? "", /\.event == "push" and \.head_branch == "main" and \.status == "completed" and \.conclusion == "success"/);
 		// Re-pushing an existing tag is a no-op; the way out is re-running this run.
 		assert.match(ci.run ?? "", /re-run this Desktop release run \(Re-run all jobs\)/);
 		assert.doesNotMatch(ci.run ?? "", /push the tag again/);
@@ -603,6 +614,36 @@ describe("desktop release workflow", () => {
 			["needs.gate.outputs.release != 'true' && runner.os == 'macOS'", false],
 			["needs.gate.outputs.release != 'true' && runner.os != 'macOS'", false],
 		]);
+	});
+
+	it("re-checks the remote tag before any upload, on every attempt", () => {
+		const check = packaging.steps.find(step => step.name === "Tag must still point at the built commit");
+		assert.ok(check?.run);
+		assert.equal(check.if, "needs.gate.outputs.release == 'true'");
+		const index = packaging.steps.indexOf(check);
+		const firstPublish = packaging.steps.findIndex(step => /--publish always/.test(step.run ?? ""));
+		assert.ok(index >= 0 && index < firstPublish, "checked before the first upload");
+		assert.match(check.run, /\bauthed_git ls-remote --tags origin "refs\/tags\/\$TAG" "refs\/tags\/\$TAG\^\{\}"/);
+		if (process.platform === "win32") return;
+		const sha = "a".repeat(40);
+		const run = (refs: string) => {
+			const dir = mkdtempSync(join(tmpdir(), "lh-tag-check-"));
+			writeFileSync(join(dir, "git"), `#!/usr/bin/env bash\ncase "$1" in ls-remote) printf '%b' "${refs}" ;; esac\n`);
+			chmodSync(join(dir, "git"), 0o755);
+			const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", check.run ?? ""], {
+				encoding: "utf8", env: { NODE_ENV: "test", PATH: `${dir}:${process.env.PATH}`, GIT_AUTH_TOKEN: "tok", TAG: "v0.3.0", SHA: sha },
+			});
+			return result;
+		};
+		const annotated = (target: string) => `${"c".repeat(40)}\\trefs/tags/v0.3.0\\n${target}\\trefs/tags/v0.3.0^{}\\n`;
+		assert.equal(run(annotated(sha)).status, 0);
+		assert.equal(run(`${sha}\\trefs/tags/v0.3.0\\n`).status, 0, "lightweight tag");
+		const moved = run(annotated("d".repeat(40)));
+		assert.equal(moved.status, 1);
+		assert.ok(moved.stdout.includes("::error::Tag v0.3.0 now points at " + "d".repeat(40)));
+		const gone = run("");
+		assert.equal(gone.status, 1);
+		assert.ok(gone.stdout.includes("::error::Tag v0.3.0 no longer exists on origin"));
 	});
 
 	it("retries the packaged demo smoke exactly once, with a warning", () => {
@@ -726,6 +767,10 @@ describe("prepare release workflow", () => {
 		const sync = run("sync-dev");
 		assert.match(sync, /release_push origin "\$SHA:refs\/heads\/dev"/);
 		assert.match(sync, /release_push origin HEAD:refs\/heads\/dev/);
+		assert.match(sync, /release_push origin "\$SHA:refs\/heads\/\$branch"/);
+		for (const line of sync.split("\n").filter(entry => /git push|release_push /.test(entry))) {
+			assert.doesNotMatch(line, /--force|\s-f\b|\+/, line);
+		}
 		assert.match(sync, /gh pr create .*--base dev --head "\$BRANCH"/);
 		// main is never a pull request head: resolving conflicts on the web would write dev into main.
 		assert.doesNotMatch(sync, /--head main/);
@@ -746,7 +791,7 @@ describe("prepare release workflow", () => {
 		assert.equal(merged.status, 0);
 		assert.equal(merged.output, "conflict=true\nbranch=sync/v0.3.0-main-into-dev\n");
 		assert.deepEqual(merged.log("git").filter(line => line.startsWith("push")), [
-			"push --force origin abc:refs/heads/sync/v0.3.0-main-into-dev",
+			"push origin abc:refs/heads/sync/v0.3.0-main-into-dev",
 		]);
 
 		const pr = step("sync-dev", "Open a sync pull request into dev");
@@ -784,10 +829,10 @@ esac`,
 
 		// Rerun at the same commit: pushed again (a no-op), nothing fetched.
 		const same = attempt(sha, false);
-		assert.deepEqual([same.status, pushes(same), fetches(same)], [0, [`push --force origin ${sha}:refs/heads/${branch}`], []]);
+		assert.deepEqual([same.status, pushes(same), fetches(same)], [0, [`push origin ${sha}:refs/heads/${branch}`], []]);
 		// Behind the release commit: fetched, checked, moved forward.
 		const behind = attempt("b".repeat(40), true);
-		assert.deepEqual([behind.status, pushes(behind), fetches(behind).length], [0, [`push --force origin ${sha}:refs/heads/${branch}`], 1]);
+		assert.deepEqual([behind.status, pushes(behind), fetches(behind).length], [0, [`push origin ${sha}:refs/heads/${branch}`], 1]);
 		// Extra commits (for example a conflict resolution): fail without pushing.
 		const ahead = attempt("c".repeat(40), false);
 		assert.equal(ahead.status, 1);

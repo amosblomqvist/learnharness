@@ -143,12 +143,12 @@ jobs:
         run: |
           set -euo pipefail
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=100" \
-            --jq '[.workflow_runs[] | select(.status == "completed" and .conclusion == "success")] | length')
+            --jq '[.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .status == "completed" and .conclusion == "success")] | length')
           if [ "$passed" -lt 1 ]; then
-            echo "::error::No successful CI run for $SHA. Once CI on this commit is green, re-run this Desktop release run (Re-run all jobs). Pushing the tag again does nothing."
+            echo "::error::No successful CI run of a push to main for $SHA. Once CI on this commit is green, re-run this Desktop release run (Re-run all jobs). Pushing the tag again does nothing."
             exit 1
           fi
-          echo "Found $passed successful CI run(s) for $SHA."
+          echo "Found $passed successful main push CI run(s) for $SHA."
 
   draft:
     name: Prepare one draft
@@ -167,11 +167,13 @@ jobs:
         env:
           TAG: ${{ needs.gate.outputs.tag }}
           PREVIOUS_TAG: ${{ needs.gate.outputs.previous_tag }}
+          SHA: ${{ needs.gate.outputs.sha }}
         with:
           script: |
             const {owner, repo} = context.repo;
             const tag = process.env.TAG;
             const previousTag = process.env.PREVIOUS_TAG;
+            const sha = process.env.SHA;
             const version = tag.slice(1);
             const releases = await github.paginate(github.rest.repos.listReleases, {
               owner, repo, per_page: 100,
@@ -188,10 +190,16 @@ jobs:
               core.info(`Reusing draft ${matches[0].id} for ${tag}`);
               return;
             }
+            // previous_tag_name is a generateReleaseNotes parameter, not a createRelease one.
+            let notes = {generate_release_notes: true};
+            if (previousTag) {
+              const generated = await github.rest.repos.generateReleaseNotes({
+                owner, repo, tag_name: tag, target_commitish: sha, previous_tag_name: previousTag,
+              });
+              notes = {body: generated.data.body};
+            }
             const {data} = await github.rest.repos.createRelease({
-              owner, repo, tag_name: tag, name: version, draft: true,
-              generate_release_notes: true,
-              ...(previousTag ? {previous_tag_name: previousTag} : {}),
+              owner, repo, tag_name: tag, name: version, draft: true, ...notes,
             });
             core.info(`Created draft ${data.id} for ${tag}`);
 
@@ -249,6 +257,38 @@ jobs:
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
       - run: node scripts/smoke-server.mjs --electron
+      # Fails a stale run (for example the tag was recreated at another commit
+      # after an abandon) before anything is uploaded. Runs on every attempt.
+      - name: Tag must still point at the built commit
+        if: needs.gate.outputs.release == 'true'
+        env:
+          GIT_AUTH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          authed_git() {
+            local auth
+            auth=$(printf 'x-access-token:%s' "$GIT_AUTH_TOKEN" | base64 -w0)
+            echo "::add-mask::$auth" >&2
+            GIT_CONFIG_COUNT=2 \
+              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0='' \
+              GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth" \
+              git "$@"
+          }
+          refs=$(authed_git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          tagged=$(printf '%s\n' "$refs" | awk -v peeled="refs/tags/$TAG^{}" '$2 == peeled {print $1}')
+          if [ -z "$tagged" ]; then
+            tagged=$(printf '%s\n' "$refs" | awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}')
+          fi
+          if [ -z "$tagged" ]; then
+            echo "::error::Tag $TAG no longer exists on origin; refusing to upload."
+            exit 1
+          fi
+          if [ "$tagged" != "$SHA" ]; then
+            echo "::error::Tag $TAG now points at $tagged, not the built commit $SHA; refusing to upload. This run is stale."
+            exit 1
+          fi
       - name: macOS release → draft
         if: needs.gate.outputs.release == 'true' && runner.os == 'macOS'
         env:

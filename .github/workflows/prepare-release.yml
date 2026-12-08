@@ -363,7 +363,7 @@ jobs:
           # web would then write dev into main. RELEASE_TOKEN because the release commit
           # can change .github/workflows/.
           branch="sync/$TAG-main-into-dev"
-          # Never overwrite work on an existing sync branch: a rerun may only move it forward.
+          # Never overwrite work on an existing sync branch: a rerun may only move it forward (no --force: the server rejects a non-fast-forward).
           existing=$(authed_git ls-remote origin "refs/heads/$branch" | cut -f1)
           if [ -n "$existing" ] && [ "$existing" != "$SHA" ]; then
             authed_git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
@@ -372,7 +372,7 @@ jobs:
               exit 1
             fi
           fi
-          release_push --force origin "$SHA:refs/heads/$branch"
+          release_push origin "$SHA:refs/heads/$branch"
           echo "conflict=true" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
       - name: Open a sync pull request into dev

@@ -28,7 +28,10 @@ export const BUMPS = ["patch", "minor", "major"];
  */
 export function parseVersion(text) {
 	const match = STABLE_VERSION.exec(text);
-	return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+	if (!match) return null;
+	const parts = /** @type {Semver} */ ([Number(match[1]), Number(match[2]), Number(match[3])]);
+	if (!parts.every((part) => Number.isSafeInteger(part))) throw new Error(`unsupported version ${text}: a component is larger than ${Number.MAX_SAFE_INTEGER}`);
+	return parts;
 }
 
 /**
@@ -93,10 +96,16 @@ export function pickPrevious(tags) {
  */
 export function bumpVersion(previous, kind) {
 	const [major, minor, patch] = previous;
-	if (kind === "major") return [major + 1, 0, 0];
-	if (kind === "minor") return [major, minor + 1, 0];
-	if (kind === "patch") return [major, minor, patch + 1];
-	throw new Error(`invalid bump kind: ${kind}`);
+	/** @type {Semver} */
+	let next;
+	if (kind === "major") next = [major + 1, 0, 0];
+	else if (kind === "minor") next = [major, minor + 1, 0];
+	else if (kind === "patch") next = [major, minor, patch + 1];
+	else throw new Error(`invalid bump kind: ${kind}`);
+	if (!next.every((part) => Number.isSafeInteger(part) && part <= Number.MAX_SAFE_INTEGER)) {
+		throw new Error(`unsupported version: bumping ${formatVersion(previous)} by ${kind} exceeds ${Number.MAX_SAFE_INTEGER}`);
+	}
+	return next;
 }
 
 /** @typedef {{ tagName: string, draft: boolean }} ReleaseEntry */
@@ -144,12 +153,24 @@ export function planRelease(input) {
 		errors.push(`package.json version ${manifest.packageVersion} does not match package-lock.json packages[""].version ${manifest.lockRootVersion}`);
 	}
 
-	const previous = pickPrevious(remoteTags);
+	/** @type {Semver | null} */
+	let previous = null;
+	try {
+		previous = pickPrevious(remoteTags);
+	} catch (error) {
+		return { ok: false, errors: [...errors, error instanceof Error ? error.message : String(error)] };
+	}
 	if (previous === null) errors.push("no stable vX.Y.Z tag found on the remote");
 
 	if (!validBump || previous === null) return { ok: false, errors };
 
-	const next = bumpVersion(previous, /** @type {string} */ (bump));
+	/** @type {Semver} */
+	let next;
+	try {
+		next = bumpVersion(previous, /** @type {string} */ (bump));
+	} catch (error) {
+		return { ok: false, errors: [...errors, error instanceof Error ? error.message : String(error)] };
+	}
 	const version = formatVersion(next);
 	const tag = `v${version}`;
 
@@ -160,7 +181,14 @@ export function planRelease(input) {
 		errors.push(`previous release v${previousVersion} is not published: Re-run failed jobs on its run, or publish it. To abandon it, see 'Failure after the tag exists' in docs/desktop-release.md`);
 	}
 
-	const current = parseVersion(manifest.packageVersion);
+	/** @type {Semver | null} */
+	let current = null;
+	try {
+		current = parseVersion(manifest.packageVersion);
+	} catch (error) {
+		errors.push(error instanceof Error ? error.message : String(error));
+		return { ok: false, errors };
+	}
 	if (current === null) errors.push(`package.json version ${manifest.packageVersion} is not a stable X.Y.Z version`);
 	else if (compareVersions(current, next) > 0 || (compareVersions(current, next) === 0 && mainVersion !== version)) {
 		// Equal is allowed only when main already carries it: the pipeline's own bump from an abandoned release.
