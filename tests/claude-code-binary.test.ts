@@ -34,6 +34,17 @@ test("checks ~/.claude/local, npm global bin, /opt/homebrew/bin, /usr/local/bin 
 	}
 });
 
+test("checks Nix profile dirs after the other known dirs, in per-user, ~/.nix-profile, system order", () => {
+	const all = ["/usr/local/bin/claude", "/etc/profiles/per-user/u/bin/claude", `${HOME}/.nix-profile/bin/claude`, "/run/current-system/sw/bin/claude"];
+	for (let i = 0; i < all.length; i++) {
+		assert.equal(resolveWith(all.slice(i), { PATH: "", USER: "u" }), all[i]);
+	}
+});
+
+test("skips the per-user Nix profile when USER is unset", () => {
+	assert.equal(resolveWith(["/etc/profiles/per-user/u/bin/claude"], { PATH: "" }), null);
+});
+
 test("npm global bin follows npm_config_prefix when set", () => {
 	const binary = resolveWith(["/opt/npm/bin/claude", `${HOME}/.npm-global/bin/claude`], { npm_config_prefix: "/opt/npm" });
 	assert.equal(binary, "/opt/npm/bin/claude");
@@ -50,6 +61,22 @@ test("windows finds native claude.exe and does not advertise unsupported .cmd-on
 		null,
 	);
 	assert.equal(resolveWith(["C:\\bin\\claude"], env, "win32", winHome), null);
+});
+
+test("windows finds the native claude.exe inside a global npm install, behind its .cmd shim", () => {
+	const winHome = "C:\\Users\\u";
+	const npmPrefix = `${winHome}\\AppData\\Roaming\\npm`;
+	const packaged = `${npmPrefix}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
+	const env = { PATH: "C:\\bin", APPDATA: `${winHome}\\AppData\\Roaming` };
+	assert.equal(resolveWith([`${npmPrefix}\\claude.cmd`, packaged], env, "win32", winHome), packaged);
+	assert.equal(resolveWith([packaged], { PATH: env.PATH }, "win32", winHome), packaged);
+	// A custom npm prefix moves the package with it.
+	const custom = "D:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
+	assert.equal(resolveWith([packaged, custom], { ...env, npm_config_prefix: "D:\\npm" }, "win32", winHome), custom);
+	// A claude.exe directly on PATH or in an existing known dir still wins.
+	assert.equal(resolveWith([packaged, "C:\\bin\\claude.exe"], env, "win32", winHome), "C:\\bin\\claude.exe");
+	assert.equal(resolveWith([packaged, `${winHome}\\.local\\bin\\claude.exe`], env, "win32", winHome), `${winHome}\\.local\\bin\\claude.exe`);
+	assert.equal(resolveWith([packaged, `${npmPrefix}\\claude.exe`], env, "win32", winHome), `${npmPrefix}\\claude.exe`);
 });
 
 test("windows prefers claude.exe anywhere over claude.cmd, which Node cannot spawn without a shell", () => {

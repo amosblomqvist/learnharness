@@ -30,16 +30,19 @@
  * lands here.
  */
 
-import type { AgentSettings, ChatSettings, ModelsSettings } from "@/src/core";
+import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
 	clampChatLevel,
 	clampModelsLevels,
+	clearCustomSttKey,
 	effectiveSettings,
 	fileAccessConfigurationError,
 	promptOverrides,
 	readSettingsRecord,
+	refreshWorkerRequestAdmission,
+	themeStore,
 	validateChatSettings,
 	validateModelsSettings,
 	writeSettingsRecord,
@@ -86,6 +89,19 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 		}
 	}
+	// A newly selected theme must exist. A saved theme whose file vanished
+	// already renders as Default: heal that unchanged reference on write,
+	// rather than trapping unrelated font/size/ligature edits behind a 400.
+	if (section === "appearance") {
+		const appearance = parsed.settings as AppearanceSettings;
+		const theme = appearance.theme;
+		if (theme !== undefined && !isBuiltinThemeId(theme) && themeStore.readTheme(theme) === null) {
+			if (theme !== record.appearance?.theme) {
+				return Response.json({ error: `unknown theme "${theme}"` }, { status: 400 });
+			}
+			appearance.theme = "default";
+		}
+	}
 	if (section === "agent") {
 		// Orphan-heal (contract fix, interlude 2026-09-26): an ON switch
 		// whose override file is gone (or whose segment left the source
@@ -129,7 +145,19 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// Read-modify-write ONE section of the record; everything else rides
 	// along untouched (other sections, unknown keys — sanitize preserves).
 	const next = { ...record, [section]: sectionOut };
+	if (section === "dictation" && (record.dictation?.customBaseUrl ?? "") !== ((sectionOut as DictationSettings).customBaseUrl ?? "")) {
+		try {
+			// Rebinding must not retain a usable credential even if a later
+			// settings write fails or the old URL is subsequently restored.
+			clearCustomSttKey();
+		} catch {
+			return Response.json({ error: "Unable to clear the previous custom transcription credential." }, { status: 500 });
+		}
+	}
 	const stored = writeSettingsRecord(next);
+	// Only a successful durable write changes admission. Increasing the
+	// limit immediately drains queued requests; decreasing never cancels active work.
+	refreshWorkerRequestAdmission();
 	const fileAccessError = fileAccessConfigurationError();
 	return Response.json({ settings: stored, ...(fileAccessError ? { fileAccessError } : {}) });
 }

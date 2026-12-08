@@ -3,26 +3,38 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { FilePathChip } from "./file-path-chip";
+import { CitationChip } from "./citation-chip";
+import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
 import {
-	adjacentPathRange, atomicPathRange, clampPathSelection, insertFilePaths,
-	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readPathInput, readPathSelection, renderPathInput,
+	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
+	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readNativePathInputChips, readPathInput, readPathSelection, renderPathInput,
 	replacePathSelection, restorePathSelection,
-	type PathEditSnapshot, type TextSelection,
+	type ChipHost, type PathEditSnapshot, type TextSelection,
 } from "./path-input-dom";
 
 export const INSERT_FILE_PATHS_EVENT = "lh:insert-file-paths";
+/** detail: { link, onInserted?(range) } — insert a citation link at the saved caret. */
+export const INSERT_CITATION_EVENT = "lh:insert-citation";
+/** detail: { start, end, previous, source, spaceBefore?, spaceAfter? } —
+ *  replace a citation link (new comment), or remove it when source is null
+ *  (with the spaces its insertion added, for a cancelled fresh cite). */
+export const UPDATE_CITATION_EVENT = "lh:update-citation";
+export type CitationInsertedRange = { start: number; end: number; spaceBefore: boolean; spaceAfter: boolean };
+export type InsertCitationDetail = { link: string; onInserted?: (range: CitationInsertedRange) => void };
+export type UpdateCitationDetail = { start: number; end: number; previous: string; source: string | null; spaceBefore?: boolean; spaceAfter?: boolean };
 export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "children" | "dangerouslySetInnerHTML" | "defaultValue" | "onChange"> & {
 	value: string;
 	onValueChange: (value: string) => void;
 	placeholder?: string;
 	autoFocus?: boolean;
 	defaultDropTarget?: boolean;
+	/** Opt out of host file insertion and drop routing; normal text editing remains. */
+	fileInsertion?: boolean;
 	/** Native text-input semantics: strip CR/LF and leave Enter to the caller. */
 	singleLine?: boolean;
 };
 
-type ChipHost = { host: HTMLElement; path: string };
 type Controller = {
 	external: (value: string) => void;
 	remember: () => void;
@@ -32,14 +44,20 @@ type Controller = {
  * A controlled plaintext editor. Only the source string is state; chips are atomic
  * views of it. React never reconciles the editable DOM after a native mutation.
  */
+/** The field's own box classes (the question card's layout stand-in
+ *  rebuilds an empty field from them). */
+export function pathInputClassName(singleLine: boolean): string {
+	return cn("block w-full min-w-0 outline-none data-[empty=true]:before:pointer-events-none data-[empty=true]:before:text-muted-foreground data-[empty=true]:before:content-[attr(data-placeholder)]", singleLine ? "whitespace-pre break-normal overflow-x-auto overflow-y-hidden" : "whitespace-pre-wrap break-words overflow-y-auto");
+}
+
 export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(function PathInput({
-	value, onValueChange, placeholder, autoFocus, defaultDropTarget = false, singleLine = false, className,
+	value, onValueChange, placeholder, autoFocus, defaultDropTarget = false, fileInsertion = true, singleLine = false, className,
 	onKeyDown, onFocus, onBlur, onInput, onPaste, onCopy, onCut,
 	onCompositionStart, onCompositionEnd, ...props
 }, forwardedRef) {
 	const rootRef = React.useRef<HTMLDivElement>(null);
 	const controllerRef = React.useRef<Controller | null>(null);
-	const callbacks = React.useRef({ onValueChange, singleLine });
+	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion });
 	const composing = React.useRef(false);
 	const [chips, setChips] = React.useState<ChipHost[]>([]);
 	// Keep this text child immutable: SSR/hydration gets the complete draft,
@@ -47,19 +65,25 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 	const initial = React.useRef({ value: normalizePathInputValue(value, singleLine), autoFocus, singleLine });
 
 	React.useImperativeHandle(forwardedRef, () => rootRef.current!, []);
-	React.useLayoutEffect(() => { callbacks.current = { onValueChange, singleLine }; }, [onValueChange, singleLine]);
+	React.useLayoutEffect(() => { callbacks.current = { onValueChange, singleLine, fileInsertion }; }, [onValueChange, singleLine, fileInsertion]);
 
 	React.useLayoutEffect(() => {
 		const root = rootRef.current!;
 		const document = root.ownerDocument;
 		let current = normalizePathInputValue(initial.current.value, initial.current.singleLine);
 		let saved: TextSelection = { anchor: current.length, focus: current.length };
+		// A controlled append (dictation) while unfocused should not take
+		// focus, but the next keyboard/programmatic focus belongs at its end.
+		// A pointer click can still choose any caret position normally.
+		let appendCaretOnFocus = false;
 		let beforeEdit: PathEditSnapshot | null = null;
 		let compositionStart: PathEditSnapshot | null = null;
 		let pendingExternal: string | null = null;
 		let pendingPaths: string[] = [];
 		let pendingPaste: string[] = [];
+		let pendingCitations: InsertCitationDetail[] = [];
 		let mounted = true;
+		let currentChips: ChipHost[] = [];
 		const history = new PathInputHistory();
 
 		function remember() {
@@ -67,21 +91,44 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			const selection = readPathSelection(root);
 			if (selection) saved = selection;
 		}
+		function focusAfterAppend() {
+			if (!appendCaretOnFocus) return;
+			appendCaretOnFocus = false;
+			saved = { anchor: current.length, focus: current.length };
+			restorePathSelection(root, saved);
+		}
+		function pointerFocus() { appendCaretOnFocus = false; }
 		function snapshot(): PathEditSnapshot {
 			return { value: current, selection: { ...saved } };
 		}
 		function paint(selection: TextSelection, restore: boolean) {
-			setChips(renderPathInput(root, current));
+			currentChips = renderPathInput(root, current);
+			setChips(currentChips);
 			saved = clampPathSelection(current, selection);
 			if (restore) restorePathSelection(root, saved);
 		}
-		function change(next: PathEditSnapshot, record = true, before = snapshot(), notify = true) {
+		function change(next: PathEditSnapshot, {
+			record = true, before = snapshot(), notify = true, native = false,
+		}: { record?: boolean; before?: PathEditSnapshot; notify?: boolean; native?: boolean } = {}) {
+			const rawValue = next.value;
 			next = normalizePathEdit(next, callbacks.current.singleLine);
-			if (next.value === current) { paint(next.selection, document.activeElement === root); return; }
-			if (record) history.push(before);
+			const changed = next.value !== current;
+			appendCaretOnFocus = false;
+			if (changed && record) history.push(before);
 			current = next.value;
-			paint(next.selection, document.activeElement === root);
-			if (notify) callbacks.current.onValueChange(current);
+			const nativeChips = native && current === rawValue ? readNativePathInputChips(root, current, currentChips) : null;
+			if (nativeChips) {
+				if (nativeChips !== currentChips) {
+					currentChips = nativeChips;
+					setChips(currentChips);
+				}
+				saved = next.selection;
+				const empty = current.length === 0 ? "true" : "false";
+				if (root.dataset.empty !== empty) root.dataset.empty = empty;
+			} else {
+				paint(next.selection, document.activeElement === root);
+			}
+			if (changed && notify) callbacks.current.onValueChange(current);
 		}
 		function replace(text: string) {
 			remember();
@@ -90,7 +137,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		function travel(direction: "undo" | "redo") {
 			remember();
 			const next = history[direction](snapshot());
-			if (next) change(next, false);
+			if (next) change(next, { record: false });
 		}
 		function stage(paths: string[]) {
 			if (composing.current) { pendingPaths.push(...paths); return; }
@@ -103,7 +150,37 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			root.focus();
 			restorePathSelection(root, saved);
 		}
+		function cite(detail: InsertCitationDetail) {
+			if (composing.current) { pendingCitations.push(detail); return; }
+			remember();
+			const next = insertCitation(current, saved, detail.link);
+			change(next);
+			root.focus();
+			restorePathSelection(root, saved);
+			detail.onInserted?.(next.inserted);
+		}
+		function insertCitationEvent(event: Event) {
+			const detail = (event as CustomEvent<unknown>).detail as Partial<InsertCitationDetail> | null;
+			if (detail && typeof detail.link === "string") cite(detail as InsertCitationDetail);
+		}
+		function updateCitationEvent(event: Event) {
+			const detail = (event as CustomEvent<unknown>).detail as Partial<UpdateCitationDetail> | null;
+			if (!detail || typeof detail.previous !== "string" || typeof detail.start !== "number") return;
+			if (composing.current) return;
+			const found = locateToken(current, detail.start, detail.previous);
+			if (!found) return; // moved beyond recognition or deleted: never edit other text
+			let { start, end } = found;
+			const source = typeof detail.source === "string" ? detail.source : "";
+			if (detail.source === null) {
+				if (detail.spaceBefore && current[start - 1] === " ") start -= 1;
+				if (detail.spaceAfter && current[end] === " ") end += 1;
+			}
+			const value = current.slice(0, start) + source + current.slice(end);
+			const caret = start + source.length + (detail.source === null ? 0 : 1);
+			change({ value, selection: { anchor: Math.min(caret, value.length), focus: Math.min(caret, value.length) } });
+		}
 		function insertEvent(event: Event) {
+			if (!callbacks.current.fileInsertion) return;
 			const paths: unknown = (event as CustomEvent<unknown>).detail;
 			if (Array.isArray(paths) && paths.every((path) => typeof path === "string")) stage(paths);
 		}
@@ -149,10 +226,10 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				return;
 			}
 			const nextValue = readPathInput(root);
-			const selection = readPathSelection(root) ?? saved;
+			const selection = readPathSelection(root);
 			const previous = beforeEdit ?? snapshot();
 			beforeEdit = null;
-			change({ value: nextValue, selection }, true, previous);
+			change({ value: nextValue, selection: selection ?? saved }, { before: previous, native: selection !== null });
 		}
 		function keyDown(event: KeyboardEvent) {
 			if (composing.current || event.isComposing || event.keyCode === 229) return;
@@ -161,6 +238,15 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			if (event.key === "Delete" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) return;
 			remember();
 			if ((event.metaKey || event.ctrlKey) && !event.altKey && (event.key.toLowerCase() === "z" || event.key.toLowerCase() === "y")) {
+				// Give the active chat first claim on its configured Why shortcut.
+				// Outside chat the editor keeps its own undo/redo history.
+				if (!event.defaultPrevented && actionForBinding(eventBinding(event)) === "toggle-why") {
+					const why = new window.CustomEvent(kbdEventForAction("toggle-why"), { cancelable: true });
+					if (!window.dispatchEvent(why)) {
+						event.preventDefault();
+						return;
+					}
+				}
 				event.preventDefault();
 				travel(event.key.toLowerCase() === "y" || event.shiftKey ? "redo" : "undo");
 			} else if ((event.key === "Backspace" || event.key === "Delete") && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -217,9 +303,10 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				beforeEdit = null;
 				composing.current = false;
 				if (reset) history.reset();
-				change({ value: nextValue, selection }, !reset, previous, notify);
+				change({ value: nextValue, selection }, { record: !reset, before: previous, notify });
 				if (pendingPaste.length) { const text = pendingPaste.join(""); pendingPaste = []; replace(text); }
 				if (pendingPaths.length) { const paths = pendingPaths; pendingPaths = []; stage(paths); }
+				if (pendingCitations.length) { const citations = pendingCitations; pendingCitations = []; citations.forEach(cite); }
 			});
 		}
 		controllerRef.current = {
@@ -230,18 +317,28 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				if (next === current) return;
 				remember();
 				const previous = snapshot();
-				// Dictation appends are undoable; a controlled reset starts fresh history.
-				if (next && next.startsWith(current)) history.push(previous);
+				// joinDictation trims trailing whitespace and inserts a space before the tail.
+				// Only updates with that shape get the deferred caret; an arbitrary
+				// prefix update keeps its existing selection and undo behavior.
+				const trimmed = current.trimEnd();
+				const dictationAppend = !!next && (!current || (next.startsWith(`${trimmed} `) && next.length > trimmed.length + 1));
+				if (dictationAppend || (next && next.startsWith(current))) history.push(previous);
 				else history.reset();
+				const focused = document.activeElement === root;
+				appendCaretOnFocus = dictationAppend && !focused;
 				const selection = saved.anchor === current.length && saved.focus === current.length
 					? { anchor: next.length, focus: next.length } : clampPathSelection(next, saved);
 				current = next;
-				paint(selection, document.activeElement === root);
+				paint(selection, focused);
 			},
 		};
 		paint(saved, false);
 		if (initial.current.autoFocus) { root.focus(); restorePathSelection(root, saved); }
+		root.addEventListener("focus", focusAfterAppend);
+		root.addEventListener("pointerdown", pointerFocus);
 		root.addEventListener(INSERT_FILE_PATHS_EVENT, insertEvent);
+		root.addEventListener(INSERT_CITATION_EVENT, insertCitationEvent);
+		root.addEventListener(UPDATE_CITATION_EVENT, updateCitationEvent);
 		root.addEventListener("beforeinput", beforeInput);
 		root.addEventListener("input", input);
 		root.addEventListener("keydown", keyDown);
@@ -255,7 +352,11 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			mounted = false;
 			composing.current = false;
 			controllerRef.current = null;
+			root.removeEventListener("focus", focusAfterAppend);
+			root.removeEventListener("pointerdown", pointerFocus);
 			root.removeEventListener(INSERT_FILE_PATHS_EVENT, insertEvent);
+			root.removeEventListener(INSERT_CITATION_EVENT, insertCitationEvent);
+			root.removeEventListener(UPDATE_CITATION_EVENT, updateCitationEvent);
 			root.removeEventListener("beforeinput", beforeInput);
 			root.removeEventListener("input", input);
 			root.removeEventListener("keydown", keyDown);
@@ -280,11 +381,11 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			aria-placeholder={placeholder}
 			contentEditable
 			suppressContentEditableWarning
-			data-file-path-input=""
+			data-file-path-input={fileInsertion ? "" : undefined}
 			data-empty={initial.current.value.length === 0 ? "true" : "false"}
-			data-file-path-default={defaultDropTarget ? "" : undefined}
+			data-file-path-default={fileInsertion && defaultDropTarget ? "" : undefined}
 			data-placeholder={placeholder}
-			className={cn("block w-full min-w-0 outline-none data-[empty=true]:before:pointer-events-none data-[empty=true]:before:text-muted-foreground data-[empty=true]:before:content-[attr(data-placeholder)]", singleLine ? "whitespace-pre break-normal overflow-x-auto overflow-y-hidden" : "whitespace-pre-wrap break-words overflow-y-auto", className)}
+			className={cn(pathInputClassName(singleLine), className)}
 			onKeyDown={(event) => {
 				if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
 				onKeyDown?.(event);
@@ -298,6 +399,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			onCompositionStart={onCompositionStart}
 			onCompositionEnd={onCompositionEnd}
 		>{initial.current.value}</div>
-		{chips.map(({ host, path }) => createPortal(<FilePathChip path={path} contentEditable={false} />, host))}
+		{chips.map(({ host, token }) => createPortal(token.kind === "path"
+			? <FilePathChip path={token.path} contentEditable={false} />
+			: <CitationChip citation={token.citation} variant="composer" contentEditable={false} source={{ start: token.start, end: token.end, link: token.text, host }} />, host))}
 	</>;
 });

@@ -31,7 +31,9 @@ const { createBackgroundCapture, backgroundCaptureEnabled, backgroundCaptureDir,
 const { runSubagent } = await import("../src/agent/subagents/pi-run.ts");
 const { streamSimple } = await import("@earendil-works/pi-ai/api/openai-completions");
 const { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } = await import("@earendil-works/pi-ai");
-const model = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../node_modules/@earendil-works/pi-ai/dist/providers/data/nvidia.json"), "utf8"))["openai-completions"]["chat:deepseek-ai/deepseek-v4.1-flash"] as Model<"openai-completions">;
+const { getBuiltinModel } = await import("@earendil-works/pi-ai/providers/all");
+const model = getBuiltinModel("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b");
+assert.equal(model?.api, "openai-completions");
 const identity = { provider: model.provider, id: model.id, api: model.api };
 const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts");
 const { runVisualMaker } = await import("../src/agent/subagents/visual-maker.ts");
@@ -353,4 +355,47 @@ test("recording failures and unserializable payloads never throw into a worker",
 	t.after(() => { console.warn = warn; });
 	assert.doesNotThrow(() => { bad.begin(model, {}); bad.finish(new Error("Fixture")); });
 	assert.equal(warnings, 1, "One warning per run, no endless debug-log errors");
+});
+
+test("named core captures retain session identity while awaited worker hooks fence tools and continuation", async t => {
+	const dir = setup(t, "all");
+	const faux = createFauxCore({});
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("checkpoint", {})], { stopReason: "toolUse" }),
+		fauxAssistantMessage("Finished after checkpoint."),
+	]);
+	let assistantSaved = false, resultSaved = false, requests = 0;
+	const sessions: Array<string | undefined> = [];
+	const engine: PiEngine = { model: faux.getModel(), streamFn: (selected, context, options) => {
+		sessions.push(options?.sessionId);
+		if (sessions.length === 2) assert.equal(resultSaved, true, "tool result checkpoint precedes continuation");
+		return faux.streamSimple(selected, context, options);
+	} };
+	await runSubagent([{ name: "checkpoint", label: "checkpoint", description: "Offline checkpoint", parameters: Type.Object({}), execute: async () => {
+		assert.equal(assistantSaved, true, "assistant checkpoint precedes side effect");
+		return { content: [{ type: "text", text: "saved tool result" }], details: null };
+	} }], {
+		role: "researcher", engine, systemPrompt: "Fixture", prompt: "Fixture", maxTurns: 2,
+		beforeRequest: async () => { await Promise.resolve(); requests++; },
+		onEvent: async event => {
+			if (event.type === "message_end" && event.message.role === "assistant") { await Promise.resolve(); assistantSaved = true; }
+			if (event.type === "tool_execution_end") { await Promise.resolve(); resultSaved = true; }
+		},
+	});
+	assert.equal(requests, 2); assert.equal(sessions.length, 2); assert.equal(typeof sessions[0], "string"); assert.equal(sessions[1], sessions[0]);
+	const record = readCapture(dir); assert.equal(record.role, "researcher"); assert.equal(record.runId, sessions[0]); assert.equal(record.request.turn, 2);
+});
+
+test("explicit plugin engines have native per-run sessions but no fabricated role capture even under all", async t => {
+	const dir = setup(t, "all");
+	const faux = createFauxCore({}); const sessions: Array<string | undefined> = [];
+	const engine: PiEngine = { model: faux.getModel(), streamFn: (selected, context, options) => {
+		sessions.push(options?.sessionId); return faux.streamSimple(selected, context, options);
+	} };
+	for (let i = 0; i < 2; i++) {
+		faux.setResponses([fauxAssistantMessage("Private plugin result.")]);
+		await runSubagent([], { engine, chatId: "not-a-core-job", systemPrompt: "Plugin instructions", prompt: "Explicit task", maxTurns: 1 });
+	}
+	assert.equal(sessions.length, 2); assert.equal(typeof sessions[0], "string"); assert.notEqual(sessions[0], sessions[1]);
+	assert.deepEqual(fs.readdirSync(dir), []);
 });

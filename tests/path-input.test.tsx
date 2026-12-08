@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PathInput, INSERT_FILE_PATHS_EVENT } from "../components/path-input.tsx";
+import { PathInput, INSERT_CITATION_EVENT, INSERT_FILE_PATHS_EVENT, UPDATE_CITATION_EVENT } from "../components/path-input.tsx";
 import {
 	PATH_CARET_ATTRIBUTE, PATH_SOURCE_ATTRIBUTE, PathInputHistory, adjacentPathRange, atomicPathRange,
-	insertFilePaths, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput,
-	readPathSelection, renderPathInput, replacePathSelection, restorePathSelection,
+	insertCitation, insertFilePaths, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput,
+	readNativePathInputChips, readPathSelection, renderPathInput, replacePathSelection, restorePathSelection,
 } from "../components/path-input-dom.ts";
 import { quoteFilePath } from "../src/core/file-paths.ts";
+import { serializeCitation } from "../src/core/citations.ts";
 
 function editor() {
 	const { document } = parseHTML("<html><body><div id='editor'></div></body></html>");
@@ -156,7 +157,9 @@ async function fixture(initial: string, singleLine = false) {
 	Object.defineProperty(doc, "activeElement", { get: () => active });
 	const selection = {
 		anchorNode: null as Node | null, anchorOffset: 0, focusNode: null as Node | null, focusOffset: 0,
+		writes: 0,
 		setBaseAndExtent(anchorNode: Node, anchorOffset: number, focusNode: Node, focusOffset: number) {
+			this.writes++;
 			Object.assign(this, { anchorNode, anchorOffset, focusNode, focusOffset });
 		},
 	};
@@ -209,6 +212,74 @@ async function fixture(initial: string, singleLine = false) {
 	};
 }
 
+test("plain native edits retain the text node and browser selection without a selection write", async () => {
+	const f = await fixture(" ");
+	const text = f.root.firstChild as Text;
+	f.select(1);
+	await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+	text.data = "Grüße";
+	Object.assign(f.selection, { anchorNode: text, anchorOffset: 5, focusNode: text, focusOffset: 2 });
+	const selectionWrites = f.selection.writes;
+	await f.event("input", { inputType: "insertText" });
+	assert.ok(f.root.firstChild === text, "the browser text node survives normal typing");
+	assert.equal(f.selection.writes, selectionWrites);
+	assert.deepEqual(readPathSelection(f.root), { anchor: 5, focus: 2 });
+	assert.equal(f.root.dataset.empty, "false");
+	assert.deepEqual(f.writes, ["Grüße"]);
+
+	await f.event("beforeinput", { inputType: "deleteContentBackward", isComposing: false });
+	f.root.replaceChildren(f.doc.createElement("br"));
+	Object.assign(f.selection, { anchorNode: f.root, anchorOffset: 0, focusNode: f.root, focusOffset: 0 });
+	await f.event("input", { inputType: "deleteContentBackward" });
+	assert.equal(readPathInput(f.root), "");
+	assert.equal(f.root.querySelector("br"), null, "the browser placeholder was normalized");
+	assert.equal(f.root.dataset.empty, "true");
+	await f.event("keydown", { key: "z", metaKey: true });
+	assert.equal(f.value, "Grüße");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 5, focus: 2 });
+});
+
+test("native text edits beside an existing chip retain its host and move its source range", async () => {
+	const f = await fixture("a `/notes.pdf` z");
+	const host = f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`)!;
+	const text = f.root.firstChild as Text;
+	f.select(1);
+	await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+	text.data = "ab ";
+	Object.assign(f.selection, { anchorNode: text, anchorOffset: 2, focusNode: text, focusOffset: 2 });
+	const selectionWrites = f.selection.writes;
+	await f.event("input", { inputType: "insertText" });
+	assert.ok(f.root.firstChild === text, "ordinary text was not repainted");
+	assert.ok(f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`) === host, "the existing chip was not replaced");
+	assert.equal(f.selection.writes, selectionWrites);
+	assert.deepEqual(f.writes, ["ab `/notes.pdf` z"]);
+	assert.deepEqual(readPathSelection(f.root), { anchor: 2, focus: 2 });
+
+	const root = editor();
+	const chips = renderPathInput(root, "a `/notes.pdf` z");
+	(root.firstChild as Text).data = "ab ";
+	const updated = readNativePathInputChips(root, "ab `/notes.pdf` z", chips);
+	assert.ok(updated?.[0]?.host === chips[0]?.host);
+	assert.deepEqual([updated?.[0]?.token.start, updated?.[0]?.token.end], [3, 15]);
+});
+
+test("native text still materializes completed chips and normalizes a browser paragraph", async () => {
+	const f = await fixture("See `/notes.pdf");
+	f.select(f.value.length);
+	await f.nativeText(f.value + "`");
+	assert.equal(f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`)?.getAttribute(PATH_SOURCE_ATTRIBUTE), "`/notes.pdf`");
+	assert.equal(f.value, "See `/notes.pdf`");
+	await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+	const paragraph = f.doc.createElement("div");
+	paragraph.textContent = "replacement";
+	f.root.replaceChildren(paragraph);
+	f.select("replacement".length);
+	await f.event("input", { inputType: "insertText" });
+	assert.equal(f.value, "replacement");
+	assert.equal(f.root.firstChild?.nodeType, 3);
+	assert.equal(f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`), null);
+});
+
 test("native typing, token insertion/deletion and undo/redo share one history", async () => {
 	const f = await fixture("a");
 	f.select(1);
@@ -226,6 +297,30 @@ test("native typing, token insertion/deletion and undo/redo share one history", 
 	assert.equal(f.value, "a");
 	await f.event("beforeinput", { inputType: "historyRedo" });
 	assert.equal(f.value, "ab");
+});
+
+test("the focused composer offers Mod+Y to chat and keeps redo available", async () => {
+	const f = await fixture("");
+	await f.nativeText("draft");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	let toggles = 0;
+	const claimWhy = (event: Event) => { toggles++; event.preventDefault(); };
+	window.addEventListener("lh:kbd-toggle-why", claimWhy);
+	try {
+		for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+			const key = await f.event("keydown", { key: "y", ...mod });
+			assert.equal(key.defaultPrevented, true);
+			assert.equal(f.value, "");
+		}
+		assert.equal(toggles, 2);
+		await f.event("keydown", { key: "Z", ctrlKey: true, shiftKey: true });
+		assert.equal(f.value, "draft");
+	} finally {
+		window.removeEventListener("lh:kbd-toggle-why", claimWhy);
+	}
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	await f.event("keydown", { key: "y", ctrlKey: true });
+	assert.equal(f.value, "draft", "outside an active chat Mod+Y keeps editor redo");
 });
 
 test("Cmd+Backspace delegates line extent to beforeinput instead of deleting just the final chip", async () => {
@@ -403,6 +498,92 @@ test("external dictation append/reset and drop at an unfocused saved selection",
 	assert.equal(readPathInput(f.root), "");
 	await f.event("keydown", { key: "z", ctrlKey: true });
 	assert.equal(f.value, "");
+});
+
+test("unfocused dictation appends wait for focus, then place the caret at the end", async () => {
+	const f = await fixture("one two  ");
+	f.select(3);
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("one two spoken");
+	await f.external("one two spoken again");
+	assert.equal(f.doc.activeElement, elsewhere, "question dictation must not steal focus");
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	// Native Tab/programmatic focus may initially put the selection at zero.
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: f.value.length, focus: f.value.length });
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "one two spoken");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "one two  ");
+});
+
+test("first dictation into an empty field moves the caret only on the next keyboard focus", async () => {
+	const f = await fixture("");
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("dictated phrase");
+	assert.equal(f.doc.activeElement, elsewhere);
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: f.value.length, focus: f.value.length });
+
+	// Subsequent focus without another append leaves the browser's caret alone.
+	f.select(4);
+	elsewhere.focus();
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 2, focus: 2 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 2, focus: 2 });
+});
+
+test("ordinary controlled prefix changes preserve selection behavior and undo history", async () => {
+	const f = await fixture("draft");
+	f.select(3, 1);
+	await f.external("drafted");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 3, focus: 1 });
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("draftedly");
+	assert.equal(f.doc.activeElement, elsewhere);
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 1, focus: 1 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 1, focus: 1 }, "a prefix alone is not enough to imply dictation");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "drafted");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 3, focus: 1 });
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "draft");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 3, focus: 1 });
+});
+
+test("mouse caret placement and controlled resets do not inherit an old dictation caret", async () => {
+	const f = await fixture("one two");
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	f.select(3);
+	elsewhere.focus();
+	await f.external("one two spoken");
+	await f.event("pointerdown");
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 1, focus: 1 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 1, focus: 1 });
+	elsewhere.focus();
+	await f.external("one two spoken again");
+	await f.external("Another draft");
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 0, focus: 0 });
 });
 
 test("plaintext paste ignores HTML and copy/cut use full token source in either direction", async () => {
@@ -626,4 +807,63 @@ test("single-line IME sanitizes after completion, and queued external assignment
 	await f.event("compositionend");
 	assert.equal(readPathInput(f.root), "externalvalue");
 	assert.deepEqual(f.writes, ["a中文"]);
+});
+
+const citationLink = (text: string, comment?: string) => serializeCitation({ version: 1, chatId: "c", messageId: "m", text, start: 0, end: text.length, prefix: "", suffix: "", ...(comment ? { comment } : {}) });
+
+test("tutor citations render as atomic chips that keep their full link source", () => {
+	const root = editor();
+	const link = citationLink("the derivatives multiply");
+	const value = `why ${link} ${quoteFilePath("/a.pdf")}`;
+	const hosts = renderPathInput(root, value);
+	assert.deepEqual(hosts.map(({ token }) => token.kind), ["citation", "path"]);
+	assert.equal(hosts[0]!.host.getAttribute(PATH_SOURCE_ATTRIBUTE), link);
+	assert.equal(readPathInput(root), value);
+	assert.deepEqual(atomicPathRange(value, { anchor: 6, focus: 6 }), { start: 4, end: 4 + link.length });
+	assert.deepEqual(adjacentPathRange(value, { anchor: 4 + link.length, focus: 4 + link.length }, "backward"), { anchor: 4, focus: 4 + link.length });
+});
+
+test("citation insertion adds a separating space before and one after, swallowing an existing one", () => {
+	const link = citationLink("q");
+	const next = insertCitation("ab cd", { anchor: 2, focus: 2 }, link);
+	assert.equal(next.value, `ab ${link} cd`);
+	assert.deepEqual(next.inserted, { start: 3, end: 3 + link.length, spaceBefore: true, spaceAfter: false });
+	assert.equal(next.selection.anchor, 3 + link.length + 1);
+	const atEnd = insertCitation("ab ", { anchor: 3, focus: 3 }, link);
+	assert.equal(atEnd.value, `ab ${link} `);
+	assert.deepEqual(atEnd.inserted, { start: 3, end: 3 + link.length, spaceBefore: false, spaceAfter: true });
+});
+
+test("citation events insert, re-comment and remove the chip through the owned history", async () => {
+	const f = await fixture("ab");
+	f.select(2);
+	const link = citationLink("q");
+	let inserted: { start: number; end: number; spaceBefore: boolean; spaceAfter: boolean } | undefined;
+	await f.event(INSERT_CITATION_EVENT, { detail: { link, onInserted: (range: typeof inserted) => { inserted = range; } } });
+	assert.equal(f.value, `ab ${link} `);
+	assert.deepEqual(inserted, { start: 3, end: 3 + link.length, spaceBefore: true, spaceAfter: true });
+	const commented = citationLink("q", "why");
+	await f.event(UPDATE_CITATION_EVENT, { detail: { start: 3, end: 3 + link.length, previous: link, source: commented } });
+	assert.equal(f.value, `ab ${commented} `);
+	await f.event(UPDATE_CITATION_EVENT, { detail: { start: 3, end: 3 + commented.length, previous: commented, source: null, spaceBefore: true, spaceAfter: true } });
+	assert.equal(f.value, "ab");
+	await f.event("keydown", { key: "z", metaKey: true });
+	assert.equal(f.value, `ab ${commented} `);
+});
+
+test("a citation update whose source moved or vanished never edits other text", async () => {
+	const link = citationLink("q");
+	const f = await fixture(`x ${link}`);
+	await f.event(UPDATE_CITATION_EVENT, { detail: { start: 0, end: link.length, previous: link, source: null } });
+	assert.equal(f.value, "x ");
+	await f.event(UPDATE_CITATION_EVENT, { detail: { start: 2, end: 2 + link.length, previous: link, source: null } });
+	assert.equal(f.value, "x ");
+});
+
+test("Backspace after a citation chip deletes the whole link", async () => {
+	const link = citationLink("q");
+	const f = await fixture(`a ${link}`);
+	f.select(2 + link.length);
+	await f.event("keydown", { key: "Backspace" });
+	assert.equal(f.value, "a ");
 });

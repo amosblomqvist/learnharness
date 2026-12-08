@@ -10,7 +10,7 @@ LearnHarness supports **one custom OpenAI-compatible endpoint with multiple mode
 4. Optionally enter model IDs, separated by commas or whitespace, for servers without working model discovery.
 5. Click **Connect**, then select Strong, Cheap, and Vision models.
 
-A key is bound to the canonical endpoint URL and authentication mode. Changing the URL requires a new effective key or explicit consent to reuse it; it is never silently forwarded. Clearing authentication selects Keyless. Use this editor—not generic key management—to change custom credentials.
+A key is bound to the canonical endpoint URL and authentication mode. Changing the URL requires a new effective key or explicit consent to reuse it; it is never silently forwarded. Clearing the API key input keeps API key mode selected: leave it blank to keep the authorized effective key, or explicitly select Keyless to connect without a key. Use this editor—not generic key management—to change custom credentials.
 
 Connect requests `GET <base>/models`; reported metadata wins over duplicate entered IDs. A nonfatal discovery failure can fall back to entered IDs. At the same URL, fallback preserves the previous model snapshot/pins; a different URL starts its own snapshot. **401/403, redirects, response-size, and model-count violations fail even with entered IDs.** A failed connect without fallback leaves configuration unchanged.
 

@@ -19,6 +19,7 @@ type SearchSpec = {
 function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): SearchSpec {
 	const paths = path.win32;
 	const appData = env.APPDATA ?? paths.join(homeDir, "AppData", "Roaming");
+	const npmPrefix = env.npm_config_prefix ?? paths.join(appData, "npm");
 
 	return {
 		paths,
@@ -28,7 +29,11 @@ function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): Search
 		knownDirs: [
 			paths.join(homeDir, ".local", "bin"),
 			paths.join(homeDir, ".claude", "local"),
-			env.npm_config_prefix ?? paths.join(appData, "npm"),
+			npmPrefix,
+			// `npm install -g @anthropic-ai/claude-code` puts only claude.cmd /
+			// claude.ps1 shims in the prefix; the native claude.exe they launch
+			// lives inside the package.
+			paths.join(npmPrefix, "node_modules", "@anthropic-ai", "claude-code", "bin"),
 		],
 	};
 }
@@ -48,6 +53,12 @@ function getPosixSearchSpec(env: BinaryLookup["env"], homeDir: string): SearchSp
 			npmBin,
 			"/opt/homebrew/bin",
 			"/usr/local/bin",
+			// Nix (home-manager with useUserPackages, standalone home-manager /
+			// nix profile, NixOS/nix-darwin system packages). These are only on
+			// PATH after shell init, so desktop launches never see them.
+			...(env.USER ? [paths.join("/etc/profiles/per-user", env.USER, "bin")] : []),
+			paths.join(homeDir, ".nix-profile", "bin"),
+			"/run/current-system/sw/bin",
 		],
 	};
 }
