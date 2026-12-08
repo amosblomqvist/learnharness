@@ -979,7 +979,7 @@ function QuestionDockForm({
 									</span>
 								)}
 							</span>
-							{/* Number-key hint (fork): flex order puts it at the row's end, while the label stays the last child. */}
+							{/* Number-key hint: flex order puts it at the row's end, while the label stays the last child. */}
 							{i < 9 && <kbd aria-hidden="true" className={cn("order-last", QC_NUMBER_HINT)}>{i + 1}</kbd>}
 							<span>
 								<ToolContentResponse>{opt.label}</ToolContentResponse>
