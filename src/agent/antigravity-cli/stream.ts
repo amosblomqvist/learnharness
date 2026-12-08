@@ -606,10 +606,14 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		this.turnContextUsed = undefined;
 		this.promptToolSteps = 0;
 		try {
+			// Do not bind `session/prompt` to the transient per-slice `this.signal`:
+			// under `createWorkerRequestScope`, a tool-use slice hands continuation
+			// ownership to `workerOwner` and then aborts the finished slice's signal.
+			// Real cancellation is driven by `this.onAbort` (which follows `setSignal`
+			// onto the active owner, sends `session/cancel`, and closes `this.client`).
 			const result = await this.client.request<{ stopReason?: string; usage?: Record<string, unknown> }>(
 				"session/prompt",
 				{ sessionId: this.acpSessionId, prompt: promptBlocks },
-				this.signal,
 			);
 			if (this.disposed) return;
 			const rawMessages = this.latestMessages;
@@ -786,9 +790,10 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 			return;
 		}
 
-		const allowed = isAllowedLearnHarnessPermissionToolCall(
+		const allowed = this.bridge !== null && isAllowedLearnHarnessPermissionToolCall(
 			reqParams.toolCall,
-			this.bridge?.declaredToolNames ?? new Set(),
+			this.bridge.declaredToolNames,
+			this.bridge.serverName,
 		);
 		const chosen = allowed
 			? options.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ?? options[0]

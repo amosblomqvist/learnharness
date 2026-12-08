@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { ImageContent, JsonObject, TextContent, Tool, ToolResultMessage } from "@earendil-works/pi-ai";
@@ -16,14 +16,30 @@ import {
 
 export const ANTIGRAVITY_BRIDGE_SERVER_NAME = "learnharness";
 
-const PREFIXES = [
-	`mcp_${ANTIGRAVITY_BRIDGE_SERVER_NAME}_`,
-	`mcp__${ANTIGRAVITY_BRIDGE_SERVER_NAME}__`,
-	`${ANTIGRAVITY_BRIDGE_SERVER_NAME}__`,
-	`${ANTIGRAVITY_BRIDGE_SERVER_NAME}/`,
-] as const;
-
 const CALL_MCP_TOOL_NAME = "call_mcp_tool";
+
+function serverPrefixes(serverName: string): readonly string[] {
+	return [
+		`mcp_${serverName}_`,
+		`mcp__${serverName}__`,
+		`${serverName}__`,
+		`${serverName}/`,
+	];
+}
+
+/**
+ * Derive a deterministic MCP server name scoped to the turn's tool set.
+ * `agy 1.5.26+` caches MCP tool schemas in a shared `~/.gemini/antigravity-cli/mcp/<serverName>/`
+ * directory; scoping by sorted tool names isolates concurrent teacher, pdf-reader,
+ * extractor, and auditor processes from clobbering each other's schemas while keeping
+ * directory count bounded to the small fixed set of LearnHarness tool groups.
+ */
+export function resolveAntigravityBridgeServerName(tools: readonly Tool[]): string {
+	const names = [...new Set(tools.map((tool) => tool.name))].sort();
+	if (names.length === 0) return ANTIGRAVITY_BRIDGE_SERVER_NAME;
+	const digest = createHash("sha256").update(names.join("\0")).digest("hex").slice(0, 8);
+	return `${ANTIGRAVITY_BRIDGE_SERVER_NAME}_${digest}`;
+}
 
 const LOOPBACK_HOST = "127.0.0.1";
 const TOKEN_BYTES = 32;
@@ -49,6 +65,7 @@ type BridgeCallbacks = {
 };
 
 export type AntigravityToolBridge = {
+	serverName: string;
 	mcpServerConfig: AntigravityMcpServerConfig;
 	declaredToolNames: ReadonlySet<string>;
 	waitForToolCalls(count: number): Promise<AntigravityPendingToolCall[]>;
@@ -58,8 +75,11 @@ export type AntigravityToolBridge = {
 	close(): Promise<void>;
 };
 
-export function normalizeAntigravityToolName(name: string): string {
-	for (const prefix of PREFIXES) {
+export function normalizeAntigravityToolName(
+	name: string,
+	serverName: string = ANTIGRAVITY_BRIDGE_SERVER_NAME,
+): string {
+	for (const prefix of serverPrefixes(serverName)) {
 		if (name.startsWith(prefix)) return name.slice(prefix.length);
 	}
 	return name;
@@ -75,13 +95,17 @@ export type AntigravityPermissionToolCall = {
  * Only approve ACP permission prompts for LearnHarness MCP tools explicitly declared
  * for this turn. Built-in `agy` file/shell tools always fail closed.
  */
-export function isAllowedLearnHarnessMcpTool(name: string | undefined, declaredToolNames: ReadonlySet<string>): boolean {
+export function isAllowedLearnHarnessMcpTool(
+	name: string | undefined,
+	declaredToolNames: ReadonlySet<string>,
+	serverName: string = ANTIGRAVITY_BRIDGE_SERVER_NAME,
+): boolean {
 	if (!name) return false;
-	const hasMcpPrefix = name.startsWith(`mcp_${ANTIGRAVITY_BRIDGE_SERVER_NAME}_`)
-		|| name.startsWith(`mcp__${ANTIGRAVITY_BRIDGE_SERVER_NAME}__`)
-		|| name.startsWith(`${ANTIGRAVITY_BRIDGE_SERVER_NAME}/`);
+	const hasMcpPrefix = name.startsWith(`mcp_${serverName}_`)
+		|| name.startsWith(`mcp__${serverName}__`)
+		|| name.startsWith(`${serverName}/`);
 	if (!hasMcpPrefix) return false;
-	return declaredToolNames.has(normalizeAntigravityToolName(name));
+	return declaredToolNames.has(normalizeAntigravityToolName(name, serverName));
 }
 
 function extractCallMcpTarget(payload: unknown): { serverName?: string; toolName?: string } | null {
@@ -111,9 +135,10 @@ function extractCallMcpTarget(payload: unknown): { serverName?: string; toolName
 export function isAllowedLearnHarnessPermissionToolCall(
 	toolCall: AntigravityPermissionToolCall | undefined,
 	declaredToolNames: ReadonlySet<string>,
+	serverName: string = ANTIGRAVITY_BRIDGE_SERVER_NAME,
 ): boolean {
 	if (!toolCall?.name) return false;
-	if (isAllowedLearnHarnessMcpTool(toolCall.name, declaredToolNames)) return true;
+	if (isAllowedLearnHarnessMcpTool(toolCall.name, declaredToolNames, serverName)) return true;
 	if (toolCall.name !== CALL_MCP_TOOL_NAME) return false;
 
 	const rawTarget = extractCallMcpTarget(toolCall.rawInput);
@@ -134,10 +159,10 @@ export function isAllowedLearnHarnessPermissionToolCall(
 		return false;
 	}
 
-	const serverName = rawTarget?.serverName ?? argsTarget?.serverName;
+	const targetServer = rawTarget?.serverName ?? argsTarget?.serverName;
 	const toolName = rawTarget?.toolName ?? argsTarget?.toolName;
-	if (serverName !== ANTIGRAVITY_BRIDGE_SERVER_NAME || !toolName) return false;
-	return declaredToolNames.has(normalizeAntigravityToolName(toolName));
+	if (targetServer !== serverName || !toolName) return false;
+	return declaredToolNames.has(normalizeAntigravityToolName(toolName, serverName));
 }
 
 function toMcpContent(block: TextContent | ImageContent): CallToolResult["content"][number] {
@@ -219,15 +244,20 @@ class ToolCallQueue {
 	}
 }
 
-function createMcpServer(tools: Tool[], queue: ToolCallQueue, callbacks?: BridgeCallbacks): Server {
-	const server = new Server({ name: ANTIGRAVITY_BRIDGE_SERVER_NAME, version: "1.0.0" }, { capabilities: { tools: {} } });
+function createMcpServer(
+	serverName: string,
+	tools: Tool[],
+	queue: ToolCallQueue,
+	callbacks?: BridgeCallbacks,
+): Server {
+	const server = new Server({ name: serverName, version: "1.0.0" }, { capabilities: { tools: {} } });
 	server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map(toMcpTool) }));
 
 	const seenIds = new Set<string>();
 	let nextCallNumber = 0;
 
 	server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
-		const name = normalizeAntigravityToolName(request.params.name);
+		const name = normalizeAntigravityToolName(request.params.name, serverName);
 		if (!tools.some((tool) => tool.name === name)) {
 			const error = new McpError(ErrorCode.InvalidParams, "antigravity CLI requested an undeclared harness tool");
 			callbacks?.onError(error);
@@ -358,9 +388,10 @@ export async function createAntigravityToolBridge(
 	tools: Tool[],
 	callbacks?: BridgeCallbacks,
 ): Promise<AntigravityToolBridge> {
+	const serverName = resolveAntigravityBridgeServerName(tools);
 	const authorization = `Bearer ${randomBytes(TOKEN_BYTES).toString("hex")}`;
 	const queue = new ToolCallQueue();
-	const mcpServer = createMcpServer(tools, queue, callbacks);
+	const mcpServer = createMcpServer(serverName, tools, queue, callbacks);
 	const transport = new StreamableHTTPServerTransport({
 		sessionIdGenerator: () => randomUUID(),
 		enableJsonResponse: true,
@@ -381,9 +412,10 @@ export async function createAntigravityToolBridge(
 	}
 
 	return {
+		serverName,
 		mcpServerConfig: {
 			type: "http",
-			name: ANTIGRAVITY_BRIDGE_SERVER_NAME,
+			name: serverName,
 			url: `http://${LOOPBACK_HOST}:${port}/mcp`,
 			headers: [{ name: "Authorization", value: authorization }],
 		},

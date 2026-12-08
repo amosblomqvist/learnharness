@@ -127,6 +127,7 @@ export async function launchAntigravityLogin(deps: {
 				["/c", "start", "Antigravity CLI Login", launch.command, ...launch.prefixArgs, "acp", "--login"],
 				{ cwd: os.tmpdir(), env: childEnv, detached: true, stdio: "ignore", windowsHide: false },
 			);
+			child.on?.("error", () => {});
 			child.unref?.();
 			return { ok: true, launched: true, auth: current };
 		}
@@ -141,6 +142,7 @@ export async function launchAntigravityLogin(deps: {
 				["-e", `tell application "Terminal" to do script "${escaped}"`, "-e", 'tell application "Terminal" to activate'],
 				{ cwd: os.tmpdir(), env: childEnv, detached: true, stdio: "ignore" },
 			);
+			child.on?.("error", () => {});
 			child.unref?.();
 			return { ok: true, launched: true, auth: current };
 		}
@@ -153,6 +155,7 @@ export async function launchAntigravityLogin(deps: {
 			["-e", "sh", "-lc", shellCmd],
 			{ cwd: os.tmpdir(), env: childEnv, detached: true, stdio: "ignore" },
 		);
+		child.on?.("error", () => {});
 		child.unref?.();
 		return { ok: true, launched: true, auth: current };
 	} catch (error) {

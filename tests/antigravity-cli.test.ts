@@ -49,7 +49,9 @@ import {
 	isAllowedLearnHarnessMcpTool,
 	isAllowedLearnHarnessPermissionToolCall,
 	normalizeAntigravityToolName,
+	resolveAntigravityBridgeServerName,
 } from "../src/agent/antigravity-cli/tool-bridge.ts";
+import { createWorkerRequestScope } from "../src/agent/worker-request-admission.ts";
 import { COLD_REPLAY_MAX_BYTES, toColdReplayPromptBlocks } from "../src/agent/antigravity-cli/transcript.ts";
 import { buildCompactionPrompt, COMPACTED_HISTORY_HEADER } from "../src/core/index.ts";
 import {
@@ -358,6 +360,36 @@ describe("Antigravity CLI (`agy`) discovery, auth, models, and security helpers"
 			isAllowedLearnHarnessPermissionToolCall({ name: "read_file", rawInput: { Path: "secret.txt" } }, declared),
 			false,
 		);
+
+		// Deterministic tool-set-scoped server names isolate concurrent subagents' MCP schemas.
+		const pdfTools = [
+			{ name: "pdf_info", description: "", parameters: Type.Object({}) },
+			{ name: "pdf_extract", description: "", parameters: Type.Object({}) },
+		];
+		const pdfToolsReordered = [...pdfTools].reverse();
+		const extractorTools = [{ name: "submit_findings", description: "", parameters: Type.Object({}) }];
+		const pdfServer = resolveAntigravityBridgeServerName(pdfTools);
+		const pdfServerReordered = resolveAntigravityBridgeServerName(pdfToolsReordered);
+		const extractorServer = resolveAntigravityBridgeServerName(extractorTools);
+		assert.equal(pdfServer, pdfServerReordered);
+		assert.match(pdfServer, /^learnharness_[a-f0-9]{8}$/);
+		assert.notEqual(pdfServer, extractorServer);
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall(
+				{ name: "call_mcp_tool", rawInput: { ServerName: pdfServer, ToolName: "pdf_info" } },
+				new Set(["pdf_info", "pdf_extract"]),
+				pdfServer,
+			),
+			true,
+		);
+		assert.equal(
+			isAllowedLearnHarnessPermissionToolCall(
+				{ name: "call_mcp_tool", rawInput: { ServerName: extractorServer, ToolName: "pdf_info" } },
+				new Set(["pdf_info", "pdf_extract"]),
+				pdfServer,
+			),
+			false,
+		);
 	});
 
 	it("enforces bounded cold replay transfer ceiling while retaining latest learner turn", () => {
@@ -427,6 +459,7 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 		const runAntigravity: RunAntigravity = () => {
 			const child = new FakeAcpChild();
 			children.push(child);
+			let mcpServerName = "learnharness";
 			let mcpUrl = "";
 			let mcpAuth = "";
 			let sessionId = "acp-sess-1";
@@ -436,7 +469,8 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 				if (msg.method === "initialize") {
 					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
 				} else if (msg.method === "session/new") {
-					const servers = (msg.params as { mcpServers?: Array<{ url: string; headers: Array<{ value: string }> }> }).mcpServers ?? [];
+					const servers = (msg.params as { mcpServers?: Array<{ name?: string; url: string; headers: Array<{ value: string }> }> }).mcpServers ?? [];
+					mcpServerName = servers[0]?.name ?? "learnharness";
 					mcpUrl = servers[0]?.url ?? "";
 					mcpAuth = servers[0]?.headers?.[0]?.value ?? "";
 					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
@@ -461,7 +495,7 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 							id: "perm-mcp",
 							method: "session/request_permission",
 							params: {
-								toolCall: { name: "mcp_learnharness_ask_question" },
+								toolCall: { name: `mcp_${mcpServerName}_ask_question` },
 								options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
 							},
 						});
@@ -472,8 +506,8 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 							params: {
 								toolCall: {
 									name: "call_mcp_tool",
-									args: { ServerName: "learnharness", ToolName: "ask_question", Arguments: { q: "2+2?" } },
-									rawInput: { ServerName: "learnharness", ToolName: "ask_question", Arguments: { q: "2+2?" } },
+									args: { ServerName: mcpServerName, ToolName: "ask_question", Arguments: { q: "2+2?" } },
+									rawInput: { ServerName: mcpServerName, ToolName: "ask_question", Arguments: { q: "2+2?" } },
 								},
 								options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
 							},
@@ -1050,6 +1084,141 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 		const res = await streamFn(model, normalizeContext({ messages: [{ role: "user", content: "hi", timestamp: 1 }] })).result();
 		assert.equal(res.stopReason, "error");
 		assert.equal(res.errorMessage, AntigravityCliError.NotSignedIn);
+	});
+
+	it("preserves parked ACP session across createWorkerRequestScope slice abort for multi-step workers (pdf-reader, auditor)", async () => {
+		const children: FakeAcpChild[] = [];
+		const runAntigravity: RunAntigravity = () => {
+			const child = new FakeAcpChild();
+			children.push(child);
+			let mcpUrl = "";
+			let mcpAuth = "";
+			const sessionId = "acp-worker-multi";
+
+			child.onRpcMessage = async (msg) => {
+				if (msg.method === "initialize") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+				} else if (msg.method === "session/new") {
+					const servers = (msg.params as { mcpServers?: Array<{ url: string; headers: Array<{ value: string }> }> }).mcpServers ?? [];
+					mcpUrl = servers[0]?.url ?? "";
+					mcpAuth = servers[0]?.headers?.[0]?.value ?? "";
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+				} else if (msg.method === "session/set_config_option") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: {} });
+				} else if (msg.method === "session/prompt") {
+					const initRes = await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+						body: JSON.stringify({
+							jsonrpc: "2.0", id: 1, method: "initialize",
+							params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "agy", version: "1.5.26" } },
+						}),
+					});
+					const mcpSid = initRes.headers.get("mcp-session-id") ?? "";
+					await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", "mcp-session-id": mcpSid },
+						body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+					});
+					const call1Res = await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream", "mcp-session-id": mcpSid },
+						body: JSON.stringify({
+							jsonrpc: "2.0", id: 2, method: "tools/call",
+							params: { name: "pdf_info", arguments: {} },
+						}),
+					});
+					const call1Json = await call1Res.json() as { result?: { content?: Array<{ text?: string }> } };
+					const infoText = call1Json.result?.content?.[0]?.text ?? "";
+
+					const call2Res = await fetch(mcpUrl, {
+						method: "POST",
+						headers: { Authorization: mcpAuth, "Content-Type": "application/json", Accept: "application/json, text/event-stream", "mcp-session-id": mcpSid },
+						body: JSON.stringify({
+							jsonrpc: "2.0", id: 3, method: "tools/call",
+							params: { name: "pdf_extract", arguments: { pages: "1-2" } },
+						}),
+					});
+					const call2Json = await call2Res.json() as { result?: { content?: Array<{ text?: string }> } };
+					const extractText = call2Json.result?.content?.[0]?.text ?? "";
+
+					child.sendRpc({
+						jsonrpc: "2.0",
+						method: "session/update",
+						params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Brief: ${infoText} | ${extractText}` } } },
+					});
+					child.sendRpc({
+						jsonrpc: "2.0",
+						id: msg.id,
+						result: { stopReason: "end_turn", usage: { inputTokens: 150, outputTokens: 25, totalTokens: 175 } },
+					});
+				}
+			};
+			return child as unknown as ChildProcessWithoutNullStreams;
+		};
+
+		const baseStreamFn = createAntigravityStreamFunction(runAntigravity, () => ({ PATH: "/usr/bin", NODE_ENV: "test" }));
+		const scope = createWorkerRequestScope(baseStreamFn);
+		const model = parseAgyModelsOutput("claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)")[0]!;
+		const tools = [
+			{ name: "pdf_info", description: "Inspect PDF", parameters: Type.Object({}) },
+			{ name: "pdf_extract", description: "Extract text", parameters: Type.Object({ pages: Type.String() }) },
+		];
+		const runSlice = async (messages: Parameters<typeof normalizeContext>[0]["messages"]) => {
+			const stream = scope.streamFn(model, normalizeContext({ systemPrompt: "PDF reader", messages, tools }), {
+				sessionId: "worker-pdf-1",
+			});
+			for await (const event of stream) {
+				if (event.type === "done") return event.message;
+				if (event.type === "error") throw new Error(event.error.errorMessage ?? event.reason);
+			}
+			throw new Error("stream ended without terminal event");
+		};
+		try {
+			const msg0 = { role: "user" as const, content: "Read exam PDF", timestamp: 1 };
+			const step1 = await runSlice([msg0]);
+			assert.equal(step1.stopReason, "toolUse");
+			const tc1 = step1.content.find((b) => b.type === "toolCall")!;
+			assert.equal(tc1.name, "pdf_info");
+
+			// Yield a tick so WorkerRequestStream's slice cleanup (controller.abort) has already fired.
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			assert.equal(children.length, 1);
+			assert.equal(children[0]!.exitCode, null, "parked ACP child must survive finished worker slice abort");
+
+			const tr1: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: tc1.id,
+				toolName: "pdf_info",
+				content: [{ type: "text", text: "Pages: 4" }],
+				isError: false,
+				timestamp: 2,
+			};
+			const step2 = await runSlice([msg0, step1, tr1]);
+			assert.equal(step2.stopReason, "toolUse");
+			const tc2 = step2.content.find((b) => b.type === "toolCall")!;
+			assert.equal(tc2.name, "pdf_extract");
+			assert.equal(children.length, 1);
+
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			assert.equal(children[0]!.exitCode, null, "parked ACP child must survive second slice abort");
+
+			const tr2: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: tc2.id,
+				toolName: "pdf_extract",
+				content: [{ type: "text", text: "Q1: Inverting amp" }],
+				isError: false,
+				timestamp: 3,
+			};
+			const step3 = await runSlice([msg0, step1, tr1, step2, tr2]);
+			assert.equal(step3.stopReason, "stop");
+			assert.match(step3.content.map((b) => (b.type === "text" ? b.text : "")).join(""), /Brief: Pages: 4 \| Q1: Inverting amp/);
+			assert.equal(children.length, 1, "entire 3-step PDF job reused one ACP process cleanly");
+		} finally {
+			scope.close();
+			for (const c of children) c.kill();
+		}
 	});
 
 	it("validates server GET / PUT / auth POST endpoints cleanly", async () => {

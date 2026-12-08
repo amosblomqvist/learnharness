@@ -47,6 +47,10 @@ export class AcpClient {
 			if (this.stderrText.length >= MAX_STDERR_BYTES) return;
 			this.stderrText += chunk.toString();
 		});
+		child.stdin?.on?.("error", () => {
+			// Ignore async EPIPE / ERR_STREAM_DESTROYED during child shutdown;
+			// child "close" rejects any pending RPCs cleanly.
+		});
 		child.once("error", (error) => {
 			this.rejectAll(error instanceof Error ? error : new Error(String(error)));
 		});
@@ -74,8 +78,13 @@ export class AcpClient {
 		this.exitHandler = handler;
 	}
 
+	private isStdinClosed(): boolean {
+		const stdin = this.child.stdin;
+		return this.closed || Boolean(stdin?.destroyed) || stdin?.writable === false;
+	}
+
 	request<T = unknown>(method: string, params?: unknown, signal?: AbortSignal): Promise<T> {
-		if (this.closed) {
+		if (this.isStdinClosed()) {
 			return Promise.reject(new Error(this.stderrText.trim() || "agy ACP connection is closed"));
 		}
 		if (signal?.aborted) {
@@ -114,18 +123,30 @@ export class AcpClient {
 	}
 
 	notify(method: string, params?: unknown): void {
-		if (this.closed) return;
-		this.write({ jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) });
+		if (this.isStdinClosed()) return;
+		try {
+			this.write({ jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) });
+		} catch {
+			// Best-effort notification during teardown.
+		}
 	}
 
 	reply(id: string | number, result: unknown): void {
-		if (this.closed) return;
-		this.write({ jsonrpc: "2.0", id, result });
+		if (this.isStdinClosed()) return;
+		try {
+			this.write({ jsonrpc: "2.0", id, result });
+		} catch {
+			// Best-effort reply during teardown.
+		}
 	}
 
 	replyError(id: string | number, code: number, message: string): void {
-		if (this.closed) return;
-		this.write({ jsonrpc: "2.0", id, error: { code, message } });
+		if (this.isStdinClosed()) return;
+		try {
+			this.write({ jsonrpc: "2.0", id, error: { code, message } });
+		} catch {
+			// Best-effort reply during teardown.
+		}
 	}
 
 	close(): void {
