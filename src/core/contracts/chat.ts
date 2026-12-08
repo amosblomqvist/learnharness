@@ -227,12 +227,27 @@ export interface TurnUsage {
  *  artifact, and presenting still ends the turn (the verdict death,
  *  2026-09-26: the learner's next message is a natural reply — a change
  *  request or the go-ahead). */
-export const HANDOFF_TEXT =
-	"Next: plan the full teaching arc from my current understanding to the goal understanding. " +
-	"Apply the teaching methodology in your system prompt, and find the optimal way to teach me this. " +
+const PLANNING_PACE_TEXT =
 	"Find the unconditional truths, plan the motivated derivations/discoveries, so every reasoning step has to land as obviously true. " +
 	"Take your time here and really think this through. " +
 	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes.";
+
+export const HANDOFF_TEXT =
+	"Next: plan the full teaching arc from my current understanding to the goal understanding. " +
+	"Apply the teaching methodology in your system prompt, and find the optimal way to teach me this. " +
+	PLANNING_PACE_TEXT;
+
+export const SKIP_PROBING_START_TEXT =
+	"[Probing skipped] — the learner chose to skip diagnostic probing and start directly in planning. " +
+	"Treat their prior understanding as unmeasured unless stated in their message or attached session context, and carry any uncertain premises into the plan to verify during teaching. " +
+	"Apply the teaching methodology in your system prompt, and find the optimal way to teach them this from foundations to their goal. " +
+	PLANNING_PACE_TEXT;
+
+export const SKIP_PROBING_MID_TEXT =
+	"[Probing skipped] — the learner chose to end diagnostic probing now and move straight to planning. " +
+	"Use their stated goal and any answers they gave so far; treat untested areas as unmeasured and do not restart probing. " +
+	"Apply the teaching methodology in your system prompt, and find the optimal way to teach them this. " +
+	PLANNING_PACE_TEXT;
 
 // ─── Practice sessions (owner, 2026-10-04) — marker + ack texts ──────────────
 // Single-sourced here per the marker law: the model-facing text of every
@@ -301,8 +316,9 @@ export interface ChatSummary {
 	/** Normalized kind (absent record field reads as teach). */
 	kind: ChatKind;
 	messageCount: number;
-	/** Transcript-derived phase: probe ends at successful probe_done completion;
-	 * plan ends at the first node-tagged teaching question call, not its answer. */
+	/** Transcript-derived phase: probe ends at successful probe_done completion
+	 * or a probe-skipped marker; plan ends at the first node-tagged teaching
+	 * question call, not its answer. */
 	phase: Phase3;
 	/** An unanswered quiz/ask question is waiting for the learner. */
 	pendingQuestion: boolean;
