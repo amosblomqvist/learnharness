@@ -209,7 +209,8 @@ to **2 KiB UTF-8**; normal Worker deadlines and output checks still apply.
 - Incomplete and pending fences show source without compiling incomplete input.
   Errors and limit violations use the host's error-plus-readable-source fallback.
 - TeX runs in one lazy serial browser Worker per window. A job has a **10 second**
-  deadline (including cold loading), after which the Worker is terminated. Active
+  compile deadline, after which the Worker is terminated. Downloading the engine
+  files on first use is outside it, under a separate **60 second** deadline. Active
   mount cancellation also terminates it; waiting cancelled jobs are removed.
   Subsequent jobs recreate it. Disabling technical diagrams/plugin disposes it.
 - Source limits are **2 KiB SMILES / 16 KiB ABC / 32 KiB TikZ**, measured as UTF-8.

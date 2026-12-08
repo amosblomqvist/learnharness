@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isPluginHostError } from "./plugin-host.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import type { PluginFrontendContext, PluginInfo } from "../core/plugins.ts";
@@ -64,9 +65,16 @@ export function createPluginTransport(deps: { getHost(): Promise<PluginTransport
 			return json({ result: (await host.call(id, body.operation, body.input)) ?? null });
 		}),
 		convertDocument: (id: string, request: Request) => guarded(async () => json(await (await deps.getHost()).convertDocument(id, request))),
-		asset: (id: string, segments: string[]) => guarded(async () => {
+		// "no-cache" makes the browser revalidate on every use, so an updated or
+		// disabled plugin is never served stale; an unchanged file costs a 304
+		// instead of a full download (the TeX engine alone is about 5 MB).
+		asset: (id: string, segments: string[], request?: Request) => guarded(async () => {
 			const { bytes, contentType } = (await deps.getHost()).asset(id, segments);
-			return new Response(new Uint8Array(bytes), { headers: { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+			const etag = `"${createHash("sha256").update(bytes).digest("base64url")}"`;
+			const headers = { "Content-Type": contentType, "Cache-Control": "no-cache", ETag: etag, "X-Content-Type-Options": "nosniff" };
+			const known = request?.headers.get("if-none-match")?.split(",").map(tag => tag.trim().replace(/^W\//, ""));
+			if (known?.includes(etag) || known?.includes("*")) return new Response(null, { status: 304, headers });
+			return new Response(new Uint8Array(bytes), { headers });
 		}),
 	};
 }
