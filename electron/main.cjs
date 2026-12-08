@@ -89,9 +89,9 @@ function serverEntry() {
 // MUST run before the single-instance lock — a helper is a second
 // instance of this very binary. It owns no user data, but its Chromium
 // profile still needs a folder: a dedicated one inside the fork's, never
-// the original app's default <appData>/LearnHarness.
+// the original app's default <appData>/LearnHarness. An explicit
+// --user-data-dir (Chromium already applied it) wins over that default.
 if (process.argv.includes("--browser-service")) {
-	app.setPath("userData", path.join(app.getPath("appData"), identity.dataFolder, "browser-service"));
 	const { waitForBrowserService } = require("./browser-service-readiness.cjs");
 	// Own the helper's entire startup lifetime, including the readiness wait.
 	const lifetime = new AbortController();
@@ -105,6 +105,11 @@ if (process.argv.includes("--browser-service")) {
 			// real Node IPC channel, and refuse to start an unowned helper.
 			if (!process.channel || !process.connected) throw new Error("browser-service requires connected parent IPC");
 			process.once("disconnect", parentClosed);
+			// Inside the try: a top-level throw here becomes Electron's modal
+			// error box, which on Windows hangs the helper with no output.
+			if (!app.commandLine.hasSwitch("user-data-dir")) {
+				app.setPath("userData", path.join(app.getPath("appData"), identity.dataFolder, "browser-service"));
+			}
 			app.dock?.hide();
 			const port = await freePort();
 			// Must land before app-ready for Chromium to pick it up.

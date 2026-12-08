@@ -15,12 +15,14 @@ const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url))
 const mainSource = readFileSync(mainFile, "utf8");
 const requireMain = createRequire(mainFile);
 
-function helperFixture(connected = true, channel = true) {
+type HelperOptions = { argv?: string[]; appDataError?: Error };
+
+function helperFixture(connected = true, channel = true, { argv = ["electron", "--browser-service"], appDataError }: HelperOptions = {}) {
 	let allowAppReady!: () => void;
 	const appReady = new Promise<void>((resolve) => { allowAppReady = resolve; });
 	let allowReadiness!: () => void;
 	const readiness = new Promise<void>((resolve) => { allowReadiness = resolve; });
-	const state = { quits: 0, exits: [] as number[], windows: 0, readinessCalls: 0, stdinReads: 0, signal: undefined as AbortSignal | undefined };
+	const state = { quits: 0, exits: [] as number[], windows: 0, readinessCalls: 0, stdinReads: 0, appDataReads: 0, signal: undefined as AbortSignal | undefined };
 	const logs: string[] = [];
 	const errors: string[] = [];
 	let userData = "/tmp/learnharness-browser-service/app-data/LearnHarness";
@@ -28,13 +30,19 @@ function helperFixture(connected = true, channel = true) {
 	const stdin = new Readable({ read() {} });
 	stdin.push(null);
 	const process = Object.assign(new EventEmitter(), {
-		platform: "win32", argv: ["electron", "--browser-service"], env: {},
+		platform: "win32", argv, env: {},
 		connected, channel: channel ? {} : undefined,
 	});
 	Object.defineProperty(process, "stdin", { get() { state.stdinReads++; return stdin; } });
 	const app = {
-		setName() {}, commandLine: { appendSwitch() {} }, whenReady: () => appReady,
-		getPath: (name: string) => name === "appData" ? "/tmp/learnharness-browser-service/app-data" : userData,
+		setName() {}, whenReady: () => appReady,
+		commandLine: { appendSwitch() {}, hasSwitch: (name: string) => argv.some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`)) },
+		getPath: (name: string) => {
+			if (name !== "appData") return userData;
+			state.appDataReads++;
+			if (appDataError) throw appDataError;
+			return "/tmp/learnharness-browser-service/app-data";
+		},
 		setPath: (_name: string, value: string) => { userData = value; }, setAppLogsPath() {},
 		quit() { state.quits++; }, exit(code: number) { state.exits.push(code); },
 	};
@@ -77,6 +85,34 @@ describe("browser-service IPC-owned lifetime", () => {
 		const helper = helperFixture();
 		assert.equal(helper.userData, "/tmp/learnharness-browser-service/app-data/LearnHarness-forked/browser-service");
 		helper.disconnect();
+	});
+
+	// Windows CI (release v0.8.2): with USERPROFILE/APPDATA redirected, as
+	// smoke-demo-runtime does, getPath("appData") throws. At top level that
+	// opened Electron's modal error box and the helper hung with no output.
+	it("keeps an explicit --user-data-dir and never resolves appData", async () => {
+		const helper = helperFixture(true, true, {
+			argv: ["electron", "--browser-service", "--user-data-dir=/tmp/smoke-home/browser-profile"],
+			appDataError: new Error("Failed to get 'appData' path"),
+		});
+		assert.equal(helper.state.appDataReads, 0);
+		assert.equal(helper.userData, "/tmp/learnharness-browser-service/app-data/LearnHarness");
+		helper.allowAppReady();
+		helper.allowReadiness();
+		await turn();
+		await turn();
+		assert.deepEqual(helper.logs, ["BROWSER_SERVICE_CDP 54321"]);
+		assert.deepEqual(helper.errors, []);
+		helper.disconnect();
+	});
+
+	it("reports a profile path failure and exits instead of throwing at top level", async () => {
+		const helper = helperFixture(true, true, { appDataError: new Error("Failed to get 'appData' path") });
+		await turn();
+		assert.deepEqual(helper.state.exits, [1]);
+		assert.match(helper.errors.join("\n"), /browser-service failed:.*Failed to get 'appData' path/);
+		assert.equal(helper.state.windows, 0);
+		assert.deepEqual(helper.logs, []);
 	});
 
 	it("ignores synthetic Windows stdin EOF while IPC remains connected", async () => {
