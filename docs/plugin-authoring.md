@@ -36,7 +36,7 @@ explain the exact shapes. Neither requires importing private app runtime modules
 The primary source-development workflow is to **clone into the app's plugins directory
 and build there**. No LearnHarness repository clone is required.
 
-1. Open **Settings → Community plugins** and copy the plugins directory path.
+1. Open **Settings → Community plugins**, exit Restricted mode, and use the folder button next to **Installed plugins** in the desktop app. In browser mode, find `plugins/` inside your LearnHarness data folder.
 2. Clone the plugin's repository into `<plugins-directory>/<plugin-id>`. The folder
    name must match `id` in its manifest, which may differ from the repository name.
 3. Follow the project's dependency setup, then run `npm run build` in that folder.
@@ -164,7 +164,19 @@ or enables a package in a learning-data directory.
 
 ### Install a prebuilt package
 
-Copy/extract the plugin so its built files occupy
+For catalog distribution, upload a built ZIP asset to a stable public GitHub Release.
+Use a version tag matching the manifest version (with optional `v` prefix); do not use
+GitHub-generated source archives. The archive must contain built files at its root or
+inside the exact `<plugin-id>/dist/` prefix. Only built root files and the `assets/`
+tree are installed, not package wrappers, plugin data or nested documentation. Use
+portable slash-separated paths and ordinary stored/deflated ZIP files (no links,
+encryption, ZIP64 or conflicting names). Compressed downloads are capped at 16 MiB;
+expanded entries at 48 MiB total and 16 MiB per file. No npm install or source build
+runs on the user's machine. The manifest must match the listing's ID, version,
+minimum app version and plugin API version. The website owns the community catalog;
+listing requires a verified package and does not enable the plugin or endorse its code.
+
+For manual installation, copy/extract the plugin so its built files occupy
 `<plugins-directory>/<plugin-id>/dist/manifest.json` and sibling bundles/assets. The
 included no-build examples already have the `<plugin-id>/dist/` layout: copy an example's
 whole folder, refresh the list and enable it. No Node/npm setup is required for those
@@ -696,7 +708,7 @@ See [host architecture and testing seams](plugin-architecture.md#testing).
 
 ## Deliberate limits
 
-No marketplace/community updater, sandbox/per-plugin process, hot replacement,
+No automatic community updates, sandbox/per-plugin process, hot replacement,
 programmable core-data writes, general UI/forms or raw keyboard-event framework, or automatic replay
 of interrupted arbitrary tools. The platform supplies mechanisms, not feature prompts,
 algorithms, defaults or deletion policy; product decisions belong to the human.
