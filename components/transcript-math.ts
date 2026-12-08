@@ -15,7 +15,7 @@ function hasClass(node: Element, name: string): boolean {
 	return Array.isArray(classes) && classes.includes(name);
 }
 
-const htmlWithSource: Plugin<[], Root> = function () {
+export const rehypeTranscriptMath: Plugin<[], Root> = function rehypeTranscriptMath() {
 	const render = renderKatex.call(this, { ...options, output: "html" });
 	return (tree, file) => {
 		const sources: { parent: Root | Element; index: number; tex: string }[] = [];
@@ -48,4 +48,12 @@ const htmlWithSource: Plugin<[], Root> = function () {
 	};
 };
 
-export const transcriptMath = { ...math, rehypePlugin: htmlWithSource };
+export const transcriptMath = { ...math, rehypePlugin: rehypeTranscriptMath };
+
+const rehypeMathNoop: Plugin<[], Root> = function rehypeMathNoop() {
+	return () => {};
+};
+
+/** Remark-only math plugin for surfaces that run `rehypeTranscriptMath` explicitly
+ * in `rehypePlugins` (before inline decorators and punctuation glue). */
+export const transcriptMathRemarkOnly = { ...math, rehypePlugin: rehypeMathNoop };

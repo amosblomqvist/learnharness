@@ -5,6 +5,18 @@ import { NOBREAK_CLASS } from "./md-nobreak";
 export const INLINE_DECORATOR_CLASS = "lh-plugin-inline-decorator";
 export const MAX_INLINE_DECORATIONS_PER_NODE = 200;
 const MAX_DECORATOR_KEY_LENGTH = 256;
+const TRANSPARENT_COLOR_STYLE_RE = /(?:^|;)\s*color\s*:\s*transparent(?:\s*!important)?\s*(?:;|$)/i;
+
+/** Detect inline `color: transparent` (e.g. KaTeX `\vphantom` / mhchem struts) without
+ * matching `background-color: transparent` or `border-color: transparent`. */
+export function isTransparentInlineStyle(style: string | null | undefined): boolean {
+	return typeof style === "string" && TRANSPARENT_COLOR_STYLE_RE.test(style);
+}
+
+/** Normalize KaTeX-emitted invisible zero-width spaces and non-breaking spaces. */
+export function cleanKatexText(value: string): string {
+	return value.replace(/\u200b/g, "").replace(/\u00a0/g, " ");
+}
 
 export const INLINE_DECORATOR_SCOPES: readonly PluginInlineDecoratorScope[] = Object.freeze([
 	"teaching:settled",
@@ -97,12 +109,38 @@ function classListOf(node: Element): string[] {
 	return [];
 }
 
+function hasDecoratorAttr(node: Element): boolean {
+	const props = node.properties;
+	return Boolean(props && (props.dataPluginDecorator !== undefined || props["data-plugin-decorator"] !== undefined));
+}
+
+function isInlineKatexElement(node: Element): boolean {
+	if (node.tagName.toLowerCase() !== "span" || hasDecoratorAttr(node)) return false;
+	const classes = classListOf(node);
+	return classes.includes("katex") && !classes.includes("katex-display") && !classes.includes("katex-error");
+}
+
+function extractKatexTextFromHast(node: Element): string {
+	let raw = "";
+	const collect = (parent: Element) => {
+		for (const child of parent.children) {
+			if (child.type === "text") {
+				raw += child.value;
+			} else if (child.type === "element") {
+				if (classListOf(child).includes("katex-mathml")) continue;
+				const style = typeof child.properties?.style === "string" ? child.properties.style : undefined;
+				if (isTransparentInlineStyle(style)) continue;
+				collect(child);
+			}
+		}
+	};
+	collect(node);
+	return cleanKatexText(raw);
+}
+
 function shouldSkipElement(node: Element): boolean {
 	if (SKIPPED_TAGS.has(node.tagName.toLowerCase())) return true;
-	const props = node.properties;
-	if (props && (props.dataPluginDecorator !== undefined || props["data-plugin-decorator"] !== undefined)) {
-		return true;
-	}
+	if (hasDecoratorAttr(node)) return true;
 	for (const cls of classListOf(node)) {
 		if (
 			cls === NOBREAK_CLASS ||
@@ -143,14 +181,19 @@ interface CandidateRange {
 	regIndex: number;
 }
 
-function decorateTextNode(
-	node: Text,
+type RunSegment =
+	| { kind: "text"; node: Text; start: number; end: number }
+	| { kind: "katex"; node: Element; start: number; end: number };
+
+function decorateRun(
+	text: string,
+	segments: readonly RunSegment[],
 	scope: PluginInlineDecoratorScope,
 	decorators: readonly InlineDecoratorEntry[],
 ): ElementContent[] | null {
-	const text = node.value;
-	if (!text || decorators.length === 0) return null;
+	if (!text || segments.length === 0 || decorators.length === 0) return null;
 
+	const katexSegments = segments.filter((seg) => seg.kind === "katex");
 	const candidates: CandidateRange[] = [];
 	const context = Object.freeze({ scope });
 
@@ -190,6 +233,14 @@ function decorateTextNode(
 				continue;
 			}
 			if (splitsSurrogatePair(text, start, end)) continue;
+			if (
+				katexSegments.length > 0 &&
+				katexSegments.some(
+					(seg) => (start > seg.start && start < seg.end) || (end > seg.start && end < seg.end),
+				)
+			) {
+				continue;
+			}
 
 			candidates.push({
 				start,
@@ -222,11 +273,35 @@ function decorateTextNode(
 
 	if (accepted.length === 0) return null;
 
+	let segCursor = 0;
+	const sliceRun = (from: number, to: number): ElementContent[] => {
+		const pieces: ElementContent[] = [];
+		while (segCursor < segments.length && segments[segCursor]!.end <= from) {
+			segCursor++;
+		}
+		let j = segCursor;
+		while (j < segments.length && segments[j]!.start < to) {
+			const seg = segments[j]!;
+			if (seg.kind === "text") {
+				const sliceStart = Math.max(0, from - seg.start);
+				const sliceEnd = Math.min(seg.node.value.length, to - seg.start);
+				if (sliceEnd > sliceStart) {
+					pieces.push({ type: "text", value: seg.node.value.slice(sliceStart, sliceEnd) });
+				}
+			} else {
+				pieces.push(seg.node);
+			}
+			j++;
+		}
+		if (j > segCursor) segCursor = j - 1;
+		return pieces;
+	};
+
 	const out: ElementContent[] = [];
 	let pos = 0;
 	for (const range of accepted) {
 		if (range.start > pos) {
-			out.push({ type: "text", value: text.slice(pos, range.start) });
+			for (const piece of sliceRun(pos, range.start)) out.push(piece);
 		}
 		out.push({
 			type: "element",
@@ -238,12 +313,12 @@ function decorateTextNode(
 				dataDecoratorScope: scope,
 				tabIndex: 0,
 			},
-			children: [{ type: "text", value: text.slice(range.start, range.end) }],
+			children: sliceRun(range.start, range.end),
 		});
 		pos = range.end;
 	}
 	if (pos < text.length) {
-		out.push({ type: "text", value: text.slice(pos) });
+		for (const piece of sliceRun(pos, text.length)) out.push(piece);
 	}
 	return out;
 }
@@ -261,23 +336,50 @@ export function applyInlineDecoratorsToTree(
 		const children = node.children as ElementContent[];
 		let changed = false;
 		const nextChildren: ElementContent[] = [];
+		let runText = "";
+		let runSegments: RunSegment[] = [];
+		let rawNodes: ElementContent[] = [];
+
+		const flushRun = () => {
+			if (rawNodes.length === 0) return;
+			const replaced = runSegments.length > 0 ? decorateRun(runText, runSegments, scope, decorators) : null;
+			if (replaced) {
+				changed = true;
+				for (const piece of replaced) nextChildren.push(piece);
+			} else {
+				for (const raw of rawNodes) nextChildren.push(raw);
+			}
+			runText = "";
+			runSegments = [];
+			rawNodes = [];
+		};
 
 		for (const child of children) {
 			if (child.type === "text") {
-				const replaced = decorateTextNode(child, scope, decorators);
-				if (replaced) {
-					changed = true;
-					for (const piece of replaced) nextChildren.push(piece);
+				rawNodes.push(child);
+				if (child.value.length > 0) {
+					const start = runText.length;
+					runText += child.value;
+					runSegments.push({ kind: "text", node: child, start, end: runText.length });
+				}
+			} else if (child.type === "element" && isInlineKatexElement(child)) {
+				const visible = extractKatexTextFromHast(child);
+				if (visible.length > 0) {
+					rawNodes.push(child);
+					const start = runText.length;
+					runText += visible;
+					runSegments.push({ kind: "katex", node: child, start, end: runText.length });
 				} else {
+					flushRun();
 					nextChildren.push(child);
 				}
-			} else if (child.type === "element") {
-				walk(child);
-				nextChildren.push(child);
 			} else {
+				flushRun();
+				if (child.type === "element") walk(child);
 				nextChildren.push(child);
 			}
 		}
+		flushRun();
 
 		if (changed) {
 			node.children = nextChildren;

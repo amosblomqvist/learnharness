@@ -3,15 +3,25 @@ import React, { act, useRef } from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
-import { MessageResponse, scopedRehypePlugins, streamdownPlugins } from "../components/ai-elements/message.tsx";
+import {
+	MessageResponse,
+	messageStreamdownPlugins,
+	scopedRehypePlugins,
+	streamdownPlugins,
+} from "../components/ai-elements/message.tsx";
+import { rehypeTranscriptMath } from "../components/transcript-math.ts";
+import { Reasoning, ReasoningContent } from "../components/ai-elements/reasoning.tsx";
 import { HostMarkdown } from "../components/host-markdown.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { attachInlineDecoratorEvents } from "../components/inline-decorator-events.ts";
 import { getActiveInlineDecoratorSource, setActiveInlineDecoratorSource } from "../components/md-inline-decorators.ts";
+import { CatalogReadmeMarkdown, PassiveMarkdown } from "../components/passive-markdown.tsx";
 import { PluginFrontendManager, type PluginHost } from "../components/plugin-manager.ts";
 import { PluginManagerContext, PluginsProvider } from "../components/plugins.tsx";
+import { QuestionPreview } from "../components/question-preview.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
@@ -116,6 +126,12 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 		]);
 		assert.ok(streamdownPlugins.math);
 		assert.ok(streamdownPlugins.code);
+		// Streamdown ProcessorCache keys plugins by function.name: keep rehypeTranscriptMath and rehypeMathNoop explicitly named and distinct
+		assert.equal(rehypeTranscriptMath.name, "rehypeTranscriptMath");
+		const messageMathRehype = (messageStreamdownPlugins.math as { rehypePlugin?: { name?: string } } | undefined)?.rehypePlugin;
+		const defaultMathRehype = (streamdownPlugins.math as { rehypePlugin?: { name?: string } } | undefined)?.rehypePlugin;
+		assert.equal(messageMathRehype?.name, "rehypeMathNoop");
+		assert.notEqual(messageMathRehype, defaultMathRehype);
 	});
 
 	it("renders spans on rev 0->1, clears on settled->prompt, restores on prompt->settled, clears on stop(life), and leaves streaming & HostMarkdown undecorated", async () => {
@@ -144,7 +160,7 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 					root.render(
 						<PluginManagerContext.Provider value={manager}>
 							<div data-testid="settled-host">
-								<TrackedStatic text="ATP powers active transport and GTP regulates signaling. `ATP` and $ATP$." decorationScope={scope} />
+								<TrackedStatic text={"ATP powers active transport and GTP regulates signaling. `ATP` and $ATP$.\n\n$$\nATP\n$$"} decorationScope={scope} />
 							</div>
 							<div data-testid="streaming-host">
 								<MessageResponse streaming decorationScope="teaching:settled">ATP streaming text</MessageResponse>
@@ -165,7 +181,7 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 				// Initially 0 spans
 				assert.equal(host.querySelectorAll('[data-testid="settled-host"] .lh-plugin-inline-decorator').length, 0);
 
-				// Register decorator -> rev 0 -> 1 -> renders ATP span (skips inline code and KaTeX!)
+				// Register decorator -> rev 0 -> 1 -> renders prose ATP + inline $ATP$ (skips inline code and display math!)
 				await act(async () => {
 					pluginCtx.registerInlineDecorator({
 						id: "terms",
@@ -186,13 +202,18 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 				});
 
 				const settledSpans = () => [...host.querySelectorAll('[data-testid="settled-host"] .lh-plugin-inline-decorator')];
-				assert.equal(settledSpans().length, 1);
-				assert.equal(settledSpans()[0]!.textContent, "ATP");
+				assert.equal(settledSpans().length, 2);
+				assert.deepEqual(settledSpans().map((s) => s.textContent), ["ATP", "ATP"]);
 				assert.equal(settledSpans()[0]!.getAttribute("data-plugin-decorator"), "glossary-fixture/terms");
 				assert.equal(settledSpans()[0]!.getAttribute("data-decorator-key"), "atp");
 				assert.equal(settledSpans()[0]!.getAttribute("data-decorator-scope"), "practice:settled");
 				assert.equal(settledSpans()[0]!.getAttribute("tabindex"), "0");
 				assert.equal(settledSpans()[0]!.getAttribute("role"), null);
+				assert.equal(settledSpans()[1]!.querySelector('.katex[data-tex="ATP"]') !== null, true);
+				assert.equal(host.querySelectorAll('[data-testid="settled-host"] .katex span.lh-plugin-inline-decorator').length, 0);
+				assert.equal(host.querySelectorAll('[data-testid="settled-host"] code .lh-plugin-inline-decorator').length, 0);
+				assert.equal(host.querySelectorAll('[data-testid="settled-host"] .katex-display .lh-plugin-inline-decorator').length, 0);
+				assert.equal(host.querySelectorAll('[data-testid="settled-host"] .lh-plugin-inline-decorator .katex-display').length, 0);
 
 				// Streaming and HostMarkdown NEVER decorated
 				assert.equal(host.querySelectorAll('[data-testid="streaming-host"] .lh-plugin-inline-decorator').length, 0);
@@ -203,7 +224,7 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 				await act(async () => {
 					pluginCtx.refreshInlineDecorators();
 				});
-				assert.deepEqual(settledSpans().map((s) => s.textContent), ["ATP", "GTP"]);
+				assert.deepEqual(settledSpans().map((s) => s.textContent), ["ATP", "GTP", "ATP"]);
 
 				// Flip practice:settled -> practice:prompt -> ZERO spans (spoiler-safe!)
 				scope = "practice:prompt";
@@ -213,7 +234,7 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 				// Flip practice:prompt -> practice:settled -> spans restored!
 				scope = "practice:settled";
 				await renderAll();
-				assert.deepEqual(settledSpans().map((s) => s.textContent), ["ATP", "GTP"]);
+				assert.deepEqual(settledSpans().map((s) => s.textContent), ["ATP", "GTP", "ATP"]);
 
 				// Unrelated snapshot update (registerView / refreshActions) does NOT re-render MessageResponse
 				const rendersBefore = staticRenderCount;
@@ -856,5 +877,410 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 				await act(async () => toolbarRoot.unmount());
 			}
 		});
+	});
+
+	it("decorates real Streamdown + rehype-katex inline and hybrid formulas while rejecting partial slices, code, display math, and broken TeX", () => {
+		const terms = [
+			"CO2",
+			"x",
+			"H+-pump",
+			"β-oxidation",
+			"G0-phase",
+			"SA-β-gal",
+			"APC/Cdc20",
+			"9×2+2",
+			"pH",
+			"MPF",
+			"Cdk1",
+		];
+		const release = setActiveInlineDecoratorSource({
+			getDecorators: (scope) =>
+				scope === "teaching:settled"
+					? [
+							{
+								qualifiedId: "glossary/terms",
+								pluginId: "glossary",
+								scopes: ["teaching:settled"],
+								decorator: {
+									id: "terms",
+									match(text) {
+										const out: Array<{ start: number; end: number; key: string }> = [];
+										for (const term of terms) {
+											let from = 0;
+											while (true) {
+												const idx = text.indexOf(term, from);
+												if (idx < 0) break;
+												if (term === "x") {
+													const prev = idx > 0 ? (text[idx - 1] ?? "") : "";
+													const next = idx + 1 < text.length ? (text[idx + 1] ?? "") : "";
+													if (/[A-Za-z0-9]/.test(prev) || /[A-Za-z0-9]/.test(next)) {
+														from = idx + 1;
+														continue;
+													}
+												}
+												out.push({ start: idx, end: idx + term.length, key: term });
+												from = idx + term.length;
+											}
+										}
+										return out;
+									},
+								},
+								reportError: () => {},
+							},
+						]
+					: [],
+		});
+
+		try {
+			const markdown = [
+				"Gas $CO_2$, phantom $\\vphantom{X}x$, ($H^+$-pump)., $\\beta$-oxidation, $G_0$-phase, $\\text{SA-}\\beta\\text{-gal}$, $\\text{APC/Cdc20}$, $9\\times 2+2$, and $\\text{pH}$.",
+				"Partial rejected: $\\text{MPF} = \\text{Cdk1} + \\text{cyclin } B$ and $5\\%\\ \\mathrm{CO_2}$ and `CO2` and $\\frac{$.",
+				"$$",
+				"CO_2",
+				"$$",
+			].join("\n\n");
+
+			const html = renderToStaticMarkup(
+				<MessageResponse mode="static" decorationScope="teaching:settled">
+					{markdown}
+				</MessageResponse>,
+			);
+			const { document } = parseHTML(`<div id="r">${html}</div>`);
+			const root = document.getElementById("r")!;
+			const spans = [...root.querySelectorAll(".lh-plugin-inline-decorator")];
+
+			assert.deepEqual(
+				spans.map((s) => s.getAttribute("data-decorator-key")),
+				["CO2", "x", "H+-pump", "β-oxidation", "G0-phase", "SA-β-gal", "APC/Cdc20", "9×2+2", "pH"],
+			);
+			assert.equal(root.querySelectorAll(".katex span.lh-plugin-inline-decorator").length, 0);
+			assert.equal(root.querySelectorAll(".katex-display .lh-plugin-inline-decorator").length, 0);
+			assert.equal(root.querySelectorAll(".katex-error .lh-plugin-inline-decorator").length, 0);
+			assert.equal(root.querySelectorAll("code .lh-plugin-inline-decorator").length, 0);
+			assert.equal(root.querySelector('.lh-plugin-inline-decorator[data-decorator-key="CO2"] > .katex[data-tex="CO_2"]') !== null, true);
+			assert.equal(root.querySelector('.lh-plugin-inline-decorator[data-decorator-key="H+-pump"] > .katex[data-tex="H^+"]') !== null, true);
+			assert.equal(root.querySelector('.lh-nobreak > .lh-plugin-inline-decorator[data-decorator-key="H+-pump"]') !== null, true);
+			assert.equal(
+				[...root.querySelectorAll(".katex[data-tex]")].some(
+					(el) => el.getAttribute("data-tex") === "\\text{MPF} = \\text{Cdk1} + \\text{cyclin } B",
+				),
+				true,
+			);
+		} finally {
+			release();
+		}
+	});
+
+	it("dispatches clean matchedText in attachInlineDecoratorEvents for KaTeX phantoms, mathml, ZWSP, NBSP, aria-hidden, and background-color:transparent", async () => {
+		await withDom(async (dom) => {
+			const events: Array<{ kind: string; key: string; matchedText: string }> = [];
+			const { manager } = makeManager({
+				activate(ctx) {
+					ctx.registerInlineDecorator({
+						id: "terms",
+						match: () => [],
+						onEnter: (e) => events.push({ kind: "enter", key: e.key, matchedText: e.matchedText }),
+						onActivate: (e) => events.push({ kind: "activate", key: e.key, matchedText: e.matchedText }),
+					});
+				},
+			});
+			manager.reconcile([pluginInfo()]);
+			await tick();
+
+			const matchTerms = ["CO2", "x", "H+-pump", "MPF=Cdk1+cyclin B"];
+			const release = setActiveInlineDecoratorSource({
+				getDecorators: (scope) =>
+					scope === "teaching:settled"
+						? [
+								{
+									qualifiedId: "glossary-fixture/terms",
+									pluginId: "glossary-fixture",
+									scopes: ["teaching:settled"],
+									decorator: {
+										id: "terms",
+										match(text) {
+											const out: Array<{ start: number; end: number; key: string }> = [];
+											for (const term of matchTerms) {
+												const idx = text.indexOf(term);
+												if (idx >= 0) out.push({ start: idx, end: idx + term.length, key: term });
+											}
+											return out;
+										},
+									},
+									reportError: () => {},
+								},
+							]
+						: [],
+			});
+
+			let renderedHtml = "";
+			try {
+				renderedHtml = renderToStaticMarkup(
+					<MessageResponse mode="static" decorationScope="teaching:settled">
+						{"See $CO_2$, $\\vphantom{X}x$, ($H^+$-pump)., and $\\text{MPF} = \\text{Cdk1} + \\text{cyclin } B$."}
+					</MessageResponse>,
+				);
+			} finally {
+				release();
+			}
+
+			const scopeEl = dom.document.createElement("div");
+			scopeEl.innerHTML =
+				`<div data-source-message-id="msg-katex">${renderedHtml}` +
+				`<p><span id="synthetic" class="lh-plugin-inline-decorator" data-plugin-decorator="glossary-fixture/terms" data-decorator-key="synthetic-co2" data-decorator-scope="teaching:settled" tabindex="0">` +
+				`<span class="katex" data-tex="\\ce{CO2}">` +
+				`<span class="katex-mathml">CO2</span>` +
+				`<span class="katex-html" aria-hidden="true">` +
+				`<span style="background-color:transparent;">C</span>` +
+				`<span style="border-color:transparent">O</span>` +
+				`<span style="margin-right:0.0785em;color:transparent">X</span>` +
+				`<span style="color: transparent !important;">Y</span>` +
+				`<span>2\u200b</span>` +
+				`</span></span>\u00a0gas</span></p></div>`;
+			dom.document.body.appendChild(scopeEl);
+
+			(dom.window as unknown as Record<string, unknown>).getSelection = () => ({ isCollapsed: true });
+			let clock = 5_000;
+			const detach = attachInlineDecoratorEvents({
+				root: scopeEl,
+				manager,
+				controller: null,
+				now: () => clock,
+			});
+
+			try {
+				const spans = [...scopeEl.querySelectorAll<HTMLElement>(".lh-plugin-inline-decorator")];
+				assert.equal(spans.length, 5);
+				for (const span of spans) {
+					span.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+				}
+				assert.deepEqual(
+					events.filter((e) => e.kind === "activate").map((e) => [e.key, e.matchedText]),
+					[
+						["CO2", "CO2"],
+						["x", "x"],
+						["H+-pump", "H+-pump"],
+						["MPF=Cdk1+cyclin B", "MPF=Cdk1+cyclin B"],
+						["synthetic-co2", "CO2 gas"],
+					],
+				);
+
+				// Hover and keyboard focus also dispatch clean matchedText
+				const phantomSpan = scopeEl.querySelector<HTMLElement>('[data-decorator-key="x"]')!;
+				phantomSpan.dispatchEvent(
+					Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 }),
+				);
+				clock += 400;
+				const mpfSpan = scopeEl.querySelector<HTMLElement>('[data-decorator-key="MPF=Cdk1+cyclin B"]')!;
+				mpfSpan.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+				assert.deepEqual(
+					events.filter((e) => e.kind === "enter").map((e) => [e.key, e.matchedText]),
+					[
+						["x", "x"],
+						["MPF=Cdk1+cyclin B", "MPF=Cdk1+cyclin B"],
+					],
+				);
+			} finally {
+				detach();
+				await manager.dispose();
+			}
+		});
+	});
+
+	it("preserves byte-identical readSourceText and captureSelection parity across decorated inline and hybrid KaTeX", async () => {
+		await withDom(async (dom) => {
+			const markdown = "The ($H^+$-pump). drives $CO_2$ and $\\beta$-oxidation rapidly.";
+			const plainHtml = renderToStaticMarkup(<MessageResponse mode="static">{markdown}</MessageResponse>);
+
+			const release = setActiveInlineDecoratorSource({
+				getDecorators: (scope) =>
+					scope === "teaching:settled"
+						? [
+								{
+									qualifiedId: "glossary/terms",
+									pluginId: "glossary",
+									scopes: ["teaching:settled"],
+									decorator: {
+										id: "terms",
+										match(text) {
+											const out: Array<{ start: number; end: number; key: string }> = [];
+											for (const term of ["H+-pump", "CO2", "β-oxidation"]) {
+												const idx = text.indexOf(term);
+												if (idx >= 0) out.push({ start: idx, end: idx + term.length, key: term });
+											}
+											return out;
+										},
+									},
+									reportError: () => {},
+								},
+							]
+						: [],
+			});
+			let decoratedHtml = "";
+			try {
+				decoratedHtml = renderToStaticMarkup(
+					<MessageResponse mode="static" decorationScope="teaching:settled">
+						{markdown}
+					</MessageResponse>,
+				);
+			} finally {
+				release();
+			}
+
+			const viewport = dom.document.createElement("div");
+			dom.document.body.appendChild(viewport);
+
+			const plain = dom.document.createElement("div");
+			plain.setAttribute("data-source-message-id", "msg-katex-plain");
+			plain.innerHTML = plainHtml;
+
+			const decorated = dom.document.createElement("div");
+			decorated.setAttribute("data-source-message-id", "msg-katex-dec");
+			decorated.innerHTML = decoratedHtml;
+
+			viewport.appendChild(plain);
+			viewport.appendChild(decorated);
+
+			assert.equal(decorated.querySelectorAll(".lh-plugin-inline-decorator").length, 3);
+			assert.equal(decorated.querySelectorAll(".katex span.lh-plugin-inline-decorator").length, 0);
+
+			const plainSource = readSourceText([plain]);
+			const decSource = readSourceText([decorated]);
+			assert.equal(decSource.text, plainSource.text);
+			assert.equal(decSource.text.includes("$H^+$-pump"), true);
+			assert.equal(decSource.text.includes("$CO_2$"), true);
+
+			const orderedNodes = (rootNode: Node): Node[] => {
+				const list: Node[] = [];
+				const walk = (n: Node) => {
+					list.push(n);
+					for (const c of Array.from(n.childNodes)) walk(c);
+				};
+				walk(rootNode);
+				return list;
+			};
+			const makeRange = (startContainer: Node, startOffset: number, endContainer: Node, endOffset: number): Range => {
+				const r = {
+					startContainer,
+					startOffset,
+					endContainer,
+					endOffset,
+					cloneRange: () => makeRange(r.startContainer, r.startOffset, r.endContainer, r.endOffset),
+					setStart: (n: Node, o: number) => {
+						r.startContainer = n;
+						r.startOffset = o;
+					},
+					setEnd: (n: Node, o: number) => {
+						r.endContainer = n;
+						r.endOffset = o;
+					},
+					setStartBefore: (n: Node) => {
+						r.startContainer = n.parentNode!;
+						r.startOffset = Array.from(n.parentNode!.childNodes).indexOf(n as ChildNode);
+					},
+					setEndAfter: (n: Node) => {
+						r.endContainer = n.parentNode!;
+						r.endOffset = Array.from(n.parentNode!.childNodes).indexOf(n as ChildNode) + 1;
+					},
+					intersectsNode: (n: Node) => {
+						const nodes = orderedNodes(viewport);
+						const a = nodes.indexOf(r.startContainer);
+						const b = nodes.indexOf(r.endContainer);
+						const idx = nodes.indexOf(n);
+						return a >= 0 && b >= 0 && idx >= Math.min(a, b) && idx <= Math.max(a, b);
+					},
+				};
+				return r as unknown as Range;
+			};
+			if (!dom.window.getComputedStyle) {
+				(dom.window as unknown as Record<string, unknown>).getComputedStyle = () => ({ userSelect: "text" });
+			}
+
+			// Select from inside the decorated hybrid $H^+$-pump formula to the trailing word "rapidly"
+			const decKatex = decorated.querySelector('.lh-plugin-inline-decorator[data-decorator-key="H+-pump"] .katex')!;
+			const plainKatex = plain.querySelector('.katex[data-tex="H^+"]')!;
+			const decLastText = decSource.chunks.at(-1)!.node;
+			const plainLastText = plainSource.chunks.at(-1)!.node;
+
+			const decCapture = captureSelection(viewport, {
+				isCollapsed: false,
+				rangeCount: 1,
+				getRangeAt: () => makeRange(decKatex, 0, decLastText, decLastText.textContent!.indexOf("rapidly") + "rapidly".length),
+			} as unknown as Selection);
+			const plainCapture = captureSelection(viewport, {
+				isCollapsed: false,
+				rangeCount: 1,
+				getRangeAt: () => makeRange(plainKatex, 0, plainLastText, plainLastText.textContent!.indexOf("rapidly") + "rapidly".length),
+			} as unknown as Selection);
+
+			assert.ok(decCapture);
+			assert.ok(plainCapture);
+			assert.deepEqual(decCapture.selector, plainCapture.selector);
+		});
+	});
+
+	it("keeps QuestionPreview, PassiveMarkdown, CatalogReadmeMarkdown, and ReasoningMarkdown free of double KaTeX and decorator leaks", () => {
+		const release = setActiveInlineDecoratorSource({
+			getDecorators: () => [
+				{
+					qualifiedId: "glossary/terms",
+					pluginId: "glossary",
+					scopes: ["teaching:settled", "teaching:prompt", "practice:settled", "practice:prompt"],
+					decorator: {
+						id: "terms",
+						match(text) {
+							const out: Array<{ start: number; end: number; key: string }> = [];
+							for (const term of ["CO2", "ATP"]) {
+								const idx = text.indexOf(term);
+								if (idx >= 0) out.push({ start: idx, end: idx + term.length, key: term });
+							}
+							return out;
+						},
+					},
+					reportError: () => {},
+				},
+			],
+		});
+
+		try {
+			const previewDoc = parseHTML(
+				`<div id="r">${renderToStaticMarkup(<QuestionPreview>{"Compare $CO_2$ and ATP."}</QuestionPreview>)}</div>`,
+			).document;
+			assert.equal(previewDoc.querySelectorAll('.katex[data-tex="CO_2"]').length, 1);
+			assert.equal(previewDoc.querySelectorAll(".katex .katex").length, 0);
+			assert.equal(previewDoc.querySelectorAll(".lh-plugin-inline-decorator").length, 0);
+
+			const passiveDoc = parseHTML(
+				`<div id="r">${renderToStaticMarkup(<PassiveMarkdown markdown="Read $CO_2$ and ATP." />)}</div>`,
+			).document;
+			assert.equal(passiveDoc.querySelectorAll(".katex").length, 0);
+			assert.equal(passiveDoc.querySelectorAll(".lh-plugin-inline-decorator").length, 0);
+
+			const readmeDoc = parseHTML(
+				`<div id="r">${renderToStaticMarkup(
+					<CatalogReadmeMarkdown
+						markdown="Read $CO_2$ and ATP."
+						baseHref="https://example.com/readme.md"
+						imageHref={() => undefined}
+					/>,
+				)}</div>`,
+			).document;
+			assert.equal(readmeDoc.querySelectorAll(".katex").length, 0);
+			assert.equal(readmeDoc.querySelectorAll(".lh-plugin-inline-decorator").length, 0);
+
+			const reasoningDoc = parseHTML(
+				`<div id="r">${renderToStaticMarkup(
+					<Reasoning open={true}>
+						<ReasoningContent>{"Check $CO_2$, then ATP."}</ReasoningContent>
+					</Reasoning>,
+				)}</div>`,
+			).document;
+			assert.equal(reasoningDoc.querySelectorAll('.katex[data-tex="CO_2"]').length, 1);
+			assert.equal(reasoningDoc.querySelectorAll(".katex .katex").length, 0);
+			assert.equal(reasoningDoc.querySelectorAll(".lh-nobreak").length, 1);
+			assert.equal(reasoningDoc.querySelectorAll(".lh-plugin-inline-decorator").length, 0);
+		} finally {
+			release();
+		}
 	});
 });

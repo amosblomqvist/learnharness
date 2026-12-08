@@ -91,7 +91,7 @@ describe("md-inline-decorators HAST transformer", () => {
 		assert.equal(collectText(tree), "ATP powers active transport of ions.");
 	});
 
-	it("skips KaTeX, math, code, pre, links, buttons, kbd, svg, form controls, lh-nobreak, and already-decorated spans", () => {
+	it("skips katex-display, katex-error, math, code, pre, links, buttons, kbd, svg, form controls, lh-nobreak, and already-decorated spans", () => {
 		const tree = root(
 			el("p", {}, [
 				el("code", {}, [textNode("ATP")]),
@@ -107,7 +107,7 @@ describe("md-inline-decorators HAST transformer", () => {
 				el("input", {}, [textNode("ATP")]),
 				el("select", {}, [textNode("ATP")]),
 				el("span", { className: ["lh-nobreak"] }, [textNode("ATP")]),
-				el("span", { className: ["katex"] }, [textNode("ATP")]),
+				el("span", { className: ["katex-error"] }, [textNode("ATP")]),
 				el("span", { className: "katex-display extra" as unknown as string[] }, [textNode("ATP")]),
 				el("span", { className: ["math-inline"] }, [textNode("ATP")]),
 				el("span", { dataPluginDecorator: "other/dec" }, [textNode("ATP")]),
@@ -226,5 +226,238 @@ describe("md-inline-decorators HAST transformer", () => {
 		assert.equal((spans[0]!.properties as Record<string, unknown>).extra, undefined);
 		assert.equal(spans[0]!.properties?.dataDecoratorKey, '"><script>alert(1)</script>');
 		assert.equal(collectText(tree), "ATP <img src=x onerror=alert(1)>");
+	});
+
+	function katexSpan(tex: string, htmlChildren: Array<Element | Text>, extraChildren: Array<Element | Text> = []): Element {
+		return el("span", { className: ["katex"], dataTex: tex }, [
+			...extraChildren,
+			el("span", { className: ["katex-html"], ariaHidden: "true" }, htmlChildren),
+		]);
+	}
+
+	function literalMatcher(id: string, terms: readonly string[]) {
+		return entry(id, (text) => {
+			const out: Array<{ start: number; end: number; key: string }> = [];
+			for (const term of terms) {
+				let from = 0;
+				while (true) {
+					const idx = text.indexOf(term, from);
+					if (idx < 0) break;
+					out.push({ start: idx, end: idx + term.length, key: term });
+					from = idx + term.length;
+				}
+			}
+			return out;
+		});
+	}
+
+	it("decorates standalone inline KaTeX, hybrid formulas, double formulas, and runs with empty Text nodes while preserving exact KaTeX node references", () => {
+		const co2 = katexSpan("CO_2", [el("span", { className: ["base"] }, [textNode("CO2\u200b")])]);
+		const hPlus = katexSpan("H^+", [el("span", { className: ["base"] }, [textNode("H+")])]);
+		const beta = katexSpan("\\beta", [el("span", { className: ["base"] }, [textNode("β")])]);
+		const g0 = katexSpan("G_0", [el("span", { className: ["base"] }, [textNode("G0\u200b")])]);
+		const hPlus2 = katexSpan("H^+", [el("span", { className: ["base"] }, [textNode("H+")])]);
+		const kPlus = katexSpan("K^+", [el("span", { className: ["base"] }, [textNode("K+")])]);
+
+		const tree = root(
+			el("p", {}, [
+				textNode("Gas "),
+				co2,
+				textNode(", "),
+				hPlus,
+				textNode("-pump, "),
+				beta,
+				textNode("-oxidation, "),
+				g0,
+				textNode("-phase, and "),
+				hPlus2,
+				textNode("/"),
+				kPlus,
+				textNode("-ATPase."),
+			]),
+		);
+
+		const dec = literalMatcher("bio", ["CO2", "H+-pump", "β-oxidation", "G0-phase", "H+/K+-ATPase"]);
+		applyInlineDecoratorsToTree(tree, "teaching:settled", [dec]);
+
+		const spans = findSpans(tree);
+		assert.deepEqual(
+			spans.map((s) => s.properties?.dataDecoratorKey),
+			["CO2", "H+-pump", "β-oxidation", "G0-phase", "H+/K+-ATPase"],
+		);
+		for (const span of spans) {
+			assert.deepEqual(Object.keys(span.properties ?? {}).sort(), [
+				"className",
+				"dataDecoratorKey",
+				"dataDecoratorScope",
+				"dataPluginDecorator",
+				"tabIndex",
+			]);
+		}
+		assert.equal(spans[0]!.children[0] === co2, true);
+		assert.equal(spans[0]!.children.length, 1);
+		assert.equal((spans[0]!.children[0] as Element).properties?.dataTex, "CO_2");
+		assert.equal(spans[1]!.children[0] === hPlus, true);
+		assert.equal((spans[1]!.children[1] as Text).value, "-pump");
+		assert.equal(spans[2]!.children[0] === beta, true);
+		assert.equal((spans[2]!.children[1] as Text).value, "-oxidation");
+		assert.equal(spans[3]!.children[0] === g0, true);
+		assert.equal((spans[3]!.children[1] as Text).value, "-phase");
+		assert.equal(spans[4]!.children[0] === hPlus2, true);
+		assert.equal((spans[4]!.children[1] as Text).value, "/");
+		assert.equal(spans[4]!.children[2] === kPlus, true);
+		assert.equal((spans[4]!.children[3] as Text).value, "-ATPase");
+
+		// Open run containing an empty Text("") node between KaTeX and suffix stays one continuous run
+		const hPlusEmpty = katexSpan("H^+", [textNode("H+")]);
+		const emptyRunTree = root(el("p", {}, [hPlusEmpty, textNode(""), textNode("-pump")]));
+		applyInlineDecoratorsToTree(emptyRunTree, "teaching:settled", [literalMatcher("bio", ["H+-pump"])]);
+		const emptyRunSpans = findSpans(emptyRunTree);
+		assert.equal(emptyRunSpans.length, 1);
+		assert.equal(emptyRunSpans[0]!.children[0] === hPlusEmpty, true);
+		assert.equal((emptyRunSpans[0]!.children[1] as Text).value, "-pump");
+
+		// Unmatched run with empty Text("") preserves original nodes in original order
+		const untouchedEmpty = textNode("");
+		const untouchedKatex = katexSpan("H^+", [textNode("H+")]);
+		const untouchedTree = root(el("p", {}, [untouchedKatex, untouchedEmpty, textNode("-pump")]));
+		applyInlineDecoratorsToTree(untouchedTree, "teaching:settled", [literalMatcher("bio", ["NO_MATCH"])]);
+		const pChildren = (untouchedTree.children[0] as Element).children;
+		assert.equal(pChildren.length, 3);
+		assert.equal(pChildren[0] === untouchedKatex, true);
+		assert.equal(pChildren[1] === untouchedEmpty, true);
+	});
+
+	it("rejects partial slices inside atomic inline KaTeX before per-entry cap while allowing full-formula matches", () => {
+		const mpf = katexSpan("\\text{MPF} = \\text{Cdk1} + \\text{cyclin } B", [
+			textNode("MPF=Cdk1+cyclin\u00a0B"),
+		]);
+		const co2Mix = katexSpan("5\\%\\ \\mathrm{CO_2}", [textNode("5%\u00a0CO2\u200b")]);
+		const tree = root(el("p", {}, [textNode("Complex "), mpf, textNode(" and "), co2Mix, textNode(".")]));
+
+		// Partial matches inside atomic formulas must be rejected without touching internals
+		const partialDec = literalMatcher("partial", ["MPF", "Cdk1", "cyclin", "CO2"]);
+		applyInlineDecoratorsToTree(tree, "teaching:settled", [partialDec]);
+		assert.equal(findSpans(tree).length, 0);
+		assert.equal(mpf.properties?.dataTex, "\\text{MPF} = \\text{Cdk1} + \\text{cyclin } B");
+		assert.equal(co2Mix.properties?.dataTex, "5\\%\\ \\mathrm{CO_2}");
+
+		// Partial rejections happen BEFORE per-entry cap so 205 partial hits do not starve a valid whole match
+		const fullDec = entry("full-after-partials", (text) => {
+			const idx = text.indexOf("MPF=Cdk1+cyclin B");
+			if (idx < 0) return [];
+			const partials = Array.from({ length: MAX_INLINE_DECORATIONS_PER_NODE + 5 }, () => ({
+				start: idx,
+				end: idx + 3,
+				key: "mpf-partial",
+			}));
+			return [...partials, { start: idx, end: idx + "MPF=Cdk1+cyclin B".length, key: "mpf-full" }];
+		});
+		applyInlineDecoratorsToTree(tree, "teaching:settled", [fullDec]);
+		const spans = findSpans(tree);
+		assert.equal(spans.length, 1);
+		assert.equal(spans[0]!.properties?.dataDecoratorKey, "mpf-full");
+		assert.equal(spans[0]!.children[0] === mpf, true);
+	});
+
+	it("strips color:transparent phantoms, .katex-mathml, and ZWSP while keeping background-color:transparent and using empty KaTeX as a run barrier", () => {
+		// 1. Empty visible-text KaTeX (e.g., \phantom{X}) acts as a run barrier and never merges "CO" + "2" into "CO2"
+		const phantom = katexSpan("\\phantom{X}", [
+			el("span", { style: "color:transparent;" }, [textNode("X")]),
+		]);
+		const barrierTree = root(el("p", {}, [textNode("CO"), phantom, textNode("2")]));
+		applyInlineDecoratorsToTree(barrierTree, "teaching:settled", [literalMatcher("chem", ["CO2"])]);
+		assert.equal(findSpans(barrierTree).length, 0);
+
+		// 2. Strips .katex-mathml, color:transparent (with/without trailing semicolon and extra decls), and \u200b;
+		//    preserves background-color:transparent and border-color:transparent text.
+		const cleanedKatex = katexSpan("\\vphantom{X}\\mathrm{CO_2}", [
+			el("span", { style: "background-color:transparent;" }, [textNode("C")]),
+			el("span", { style: "border-color:transparent" }, [textNode("O")]),
+			el("span", { style: "margin-right:0.0785em;color:transparent;" }, [textNode("X")]),
+			el("span", { style: "color: transparent !important" }, [textNode("Y")]),
+			el("span", {}, [textNode("2\u200b")]),
+		], [
+			el("span", { className: ["katex-mathml"] }, [textNode("CO2")]),
+		]);
+		const seenInputs: string[] = [];
+		const cleanTree = root(
+			el("p", {}, [
+				cleanedKatex,
+				textNode(" "),
+				el("span", { className: ["katex-display"] }, [katexSpan("CO_2", [textNode("CO2")])]),
+				textNode(" "),
+				el("span", { className: ["katex-error"] }, [textNode("CO2")]),
+				textNode(" "),
+				el("code", {}, [textNode("CO2")]),
+			]),
+		);
+		const probeDec = entry("probe", (text) => {
+			seenInputs.push(text);
+			const idx = text.indexOf("CO2");
+			return idx >= 0 ? [{ start: idx, end: idx + 3, key: "co2" }] : [];
+		});
+		applyInlineDecoratorsToTree(cleanTree, "teaching:settled", [probeDec]);
+
+		assert.equal(seenInputs.includes("CO2 "), true);
+		const spans = findSpans(cleanTree);
+		assert.equal(spans.length, 1);
+		assert.equal(spans[0]!.children[0] === cleanedKatex, true);
+
+		// 3. Simultaneous ["katex", "katex-display"] classes must never be treated as inline KaTeX and internals stay untouched
+		const dualInner = el("span", { className: ["katex-html"], ariaHidden: "true" }, [textNode("CO2")]);
+		const dualDisplayNode = el("span", { className: ["katex", "katex-display"], dataTex: "CO_2" }, [dualInner]);
+		const dualTree = root(el("p", {}, [dualDisplayNode]));
+		applyInlineDecoratorsToTree(dualTree, "teaching:settled", [literalMatcher("chem", ["CO2"])]);
+		assert.equal(findSpans(dualTree).length, 0);
+		assert.equal((dualTree.children[0] as Element).children[0] === dualDisplayNode, true);
+		assert.equal(dualDisplayNode.children[0] === dualInner, true);
+		assert.equal(dualDisplayNode.properties?.dataTex, "CO_2");
+	});
+
+	it("enforces surrogate-pair, NUL-key, XSS attribute safety, and throwing-matcher isolation across KaTeX runs", () => {
+		const errors: unknown[] = [];
+		const co2 = katexSpan("CO_2", [textNode("CO2\u200b")]);
+		const tree = root(el("p", {}, [textNode("🧬 "), co2, textNode(" α-helix")]));
+		const throwing = entry(
+			"broken",
+			() => {
+				throw new Error("katex run boom");
+			},
+			{ onError: (e) => errors.push(e) },
+		);
+		const mixed = entry("mixed", (text) => {
+			const co2Start = text.indexOf("CO2");
+			const helixStart = text.indexOf("α-helix");
+			return [
+				{ start: 0, end: 1, key: "split-surrogate" },
+				{ start: co2Start, end: co2Start + 3, key: "bad\0key" },
+				{
+					start: co2Start,
+					end: co2Start + 3,
+					key: '"><script>alert(1)</script>',
+					extra: "dropped",
+				} as unknown as { start: number; end: number; key: string },
+				{ start: helixStart, end: helixStart + "α-helix".length, key: "alpha-helix" },
+			];
+		});
+
+		applyInlineDecoratorsToTree(tree, "teaching:settled", [throwing, mixed]);
+
+		assert.equal(errors.length, 1);
+		assert.match(String(errors[0]), /katex run boom/);
+		const spans = findSpans(tree);
+		assert.equal(spans.length, 2);
+		assert.equal(spans[0]!.children[0] === co2, true);
+		assert.equal(spans[0]!.properties?.dataDecoratorKey, '"><script>alert(1)</script>');
+		assert.equal((spans[0]!.properties as Record<string, unknown>).extra, undefined);
+		assert.deepEqual(Object.keys(spans[0]!.properties ?? {}).sort(), [
+			"className",
+			"dataDecoratorKey",
+			"dataDecoratorScope",
+			"dataPluginDecorator",
+			"tabIndex",
+		]);
+		assert.equal(collectText(spans[1]!), "α-helix");
 	});
 });

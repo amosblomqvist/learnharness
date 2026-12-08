@@ -1,6 +1,6 @@
 "use client";
 
-import { transcriptMath } from "@/components/transcript-math";
+import { rehypeTranscriptMath, transcriptMath, transcriptMathRemarkOnly } from "@/components/transcript-math";
 import { Button } from "@/components/ui/button";
 import {
   ButtonGroup,
@@ -374,6 +374,15 @@ export const streamdownPlugins = {
   math: transcriptMath,
 } as unknown as PluginConfig;
 
+/** Streamdown plugins for MessageResponse and ReasoningMarkdown, where
+ * `rehypeTranscriptMath` runs explicitly inside `rehypePlugins` before
+ * inline decorators and punctuation glue instead of running a second time
+ * in Streamdown's trailing math slot. */
+export const messageStreamdownPlugins = {
+  ...streamdownPlugins,
+  math: transcriptMathRemarkOnly,
+} as unknown as PluginConfig;
+
 // Remend's incomplete-HTML heuristic mistakes `<b` in `$a<b$` for a
 // partial tag and deletes the remaining source before math can tokenize.
 // Preserve that text (unfinished prose HTML may show literally); Streamdown's
@@ -393,15 +402,21 @@ export const streamdownRemend = {
 // blocked by the sanitize step; the app's image and SVG cards don't render
 // through markdown. Links are unchanged.
 //
-// Punctuation glue (components/md-nobreak.ts) runs last in this list:
-// after sanitize/harden (its class survives) and before rehype-katex, which
-// Streamdown appends after the list.
+// Rehype order: raw → sanitize → harden → rehypeTranscriptMath →
+// [rehypePluginInlineDecorators] → rehypeGluePunctuation. Inline math is
+// rendered by KaTeX first so inline decorators can match atomic inline
+// formulas (including hybrid terms like `$H^+$-pump`), and punctuation glue
+// runs last over inline code, inline KaTeX, and compact math decorators.
 const [hardenPlugin, hardenOptions] = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
-export const streamdownRehypePlugins = [
+const baseRehypePlugins = [
   ...Object.values({
     ...defaultRehypePlugins,
     harden: [hardenPlugin, { ...hardenOptions, allowedImagePrefixes: [] }],
   }),
+  rehypeTranscriptMath,
+];
+export const streamdownRehypePlugins = [
+  ...baseRehypePlugins,
   rehypeGluePunctuation,
 ] as NonNullable<StreamdownProps["rehypePlugins"]>;
 
@@ -412,20 +427,24 @@ export const scopedRehypePlugins: Record<
   NonNullable<StreamdownProps["rehypePlugins"]>
 > = {
   "teaching:settled": [
-    ...streamdownRehypePlugins,
+    ...baseRehypePlugins,
     [rehypePluginInlineDecorators, { scope: "teaching:settled" }],
+    rehypeGluePunctuation,
   ] as NonNullable<StreamdownProps["rehypePlugins"]>,
   "teaching:prompt": [
-    ...streamdownRehypePlugins,
+    ...baseRehypePlugins,
     [rehypePluginInlineDecorators, { scope: "teaching:prompt" }],
+    rehypeGluePunctuation,
   ] as NonNullable<StreamdownProps["rehypePlugins"]>,
   "practice:settled": [
-    ...streamdownRehypePlugins,
+    ...baseRehypePlugins,
     [rehypePluginInlineDecorators, { scope: "practice:settled" }],
+    rehypeGluePunctuation,
   ] as NonNullable<StreamdownProps["rehypePlugins"]>,
   "practice:prompt": [
-    ...streamdownRehypePlugins,
+    ...baseRehypePlugins,
     [rehypePluginInlineDecorators, { scope: "practice:prompt" }],
+    rehypeGluePunctuation,
   ] as NonNullable<StreamdownProps["rehypePlugins"]>,
 };
 
@@ -472,7 +491,7 @@ export const MessageResponse = memo(
           className
         )}
         components={mdComponents}
-        plugins={streamdownPlugins}
+        plugins={messageStreamdownPlugins}
         rehypePlugins={decorate ? scopedRehypePlugins[decorationScope] : streamdownRehypePlugins}
         remend={streamdownRemend}
         mode={renderMode}

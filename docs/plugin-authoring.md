@@ -281,14 +281,22 @@ React context or graph-selection internals.
 ### Inline prose decorators and selection actions
 
 `ctx.registerInlineDecorator({ id, scopes?, match, onEnter?, onLeave?, onActivate? })`
-decorates static session Markdown prose with plain selectable `<span>` elements while
-skipping KaTeX math, inline/fenced code, links, buttons, form controls and `.lh-nobreak`
-groups. By default decorators target only settled scopes (`"teaching:settled"`,
-`"practice:settled"`) so pending questions and active practice problems stay spoiler-free.
-Call `ctx.refreshInlineDecorators()` after plugin data updates; disabling or unregistering
-clears highlights immediately. `onEnter`/`onLeave`/`onActivate` are delegated once on the
-session root, suppress hover/focus triggers during mouse drag-selection, and pass the live
-decorated `element` plus `key`, `matchedText`, `scope`, `sourceMessageId` and `inputType`.
+decorates static session Markdown prose and atomic inline KaTeX formulas (standalone or
+contiguous with adjacent prose text, keeping `.katex` internals intact and rejecting partial
+slices inside an inline formula) with plain selectable `<span>` elements while skipping
+display math (`.katex-display`), `.katex-error`, inline/fenced code, links, buttons, form
+controls, `.lh-nobreak` groups and already-decorated spans. By default decorators target
+only settled scopes (`"teaching:settled"`, `"practice:settled"`) so pending questions and
+active practice problems stay spoiler-free. Call `ctx.refreshInlineDecorators()` after
+plugin data updates; disabling or unregistering clears highlights immediately.
+`onEnter`/`onLeave`/`onActivate` are delegated once on the session root, suppress
+hover/focus triggers during mouse drag-selection, and pass the live decorated `element`
+plus `key`, `matchedText`, `scope`, `sourceMessageId` and `inputType`. To customize the
+underline consistently across prose and inline KaTeX, override `--lh-decorator-underline-thickness`,
+`--lh-decorator-underline-style`, `--lh-decorator-underline-color` and
+`--lh-decorator-underline-hover-color` on `.lh-plugin-inline-decorator`; do not set
+`border-bottom` directly on `.lh-plugin-inline-decorator` (it draws a second underline
+beneath KaTeX).
 
 `ctx.registerSelectionAction({ id, label, ariaLabel?, icon?, when?, run })` appends a
 button to the session text-selection toolbar. Optional `icon` markup must be safe inline

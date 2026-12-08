@@ -3,7 +3,11 @@
 import { useEffect, type RefObject } from "react";
 import type { PluginInlineDecoratorEvent, PluginInlineDecoratorScope } from "@/src/core";
 import type { InteractionLayersController } from "./interaction-layers";
-import { isInlineDecoratorScope } from "./md-inline-decorators";
+import {
+	cleanKatexText,
+	isInlineDecoratorScope,
+	isTransparentInlineStyle,
+} from "./md-inline-decorators";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import type { PluginFrontendManager } from "./plugin-manager";
 
@@ -27,6 +31,29 @@ function normalizePointerType(value: unknown): "mouse" | "pen" | "touch" {
 	return "mouse";
 }
 
+function isHiddenMathElement(element: Element): boolean {
+	if (element.classList?.contains("katex-mathml")) return true;
+	const styleColor = (element as HTMLElement).style?.color;
+	if (typeof styleColor === "string" && styleColor.trim().toLowerCase() === "transparent") return true;
+	return isTransparentInlineStyle(element.getAttribute("style"));
+}
+
+function extractDecoratorMatchedText(span: HTMLElement): string {
+	let out = "";
+	const walk = (node: Node) => {
+		for (let child = node.firstChild; child; child = child.nextSibling) {
+			if (child.nodeType === 3) {
+				out += (child as Text).data;
+			} else if (child.nodeType === 1) {
+				const element = child as Element;
+				if (!isHiddenMathElement(element)) walk(element);
+			}
+		}
+	};
+	walk(span);
+	return cleanKatexText(out);
+}
+
 function buildDecoratorEvent(
 	span: HTMLElement,
 	inputType: PluginInlineDecoratorEvent["inputType"],
@@ -42,7 +69,7 @@ function buildDecoratorEvent(
 		detail: {
 			element: span,
 			key,
-			matchedText: span.textContent ?? "",
+			matchedText: extractDecoratorMatchedText(span),
 			scope,
 			...(sourceMessageId ? { sourceMessageId } : {}),
 			inputType,
