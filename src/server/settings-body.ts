@@ -32,7 +32,7 @@ import type {
 import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
-import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
+import { isAppleLocaleId, isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
 import { normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
@@ -485,6 +485,7 @@ export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<Di
 	if (raw.groqModel !== undefined && !isGroqDictationModel(raw.groqModel)) return { ok: false, error: "Unsupported Groq dictation model" };
 	if (raw.customBaseUrl !== undefined && (typeof raw.customBaseUrl !== "string" || raw.customBaseUrl.length > 2048 || (raw.customBaseUrl.trim() && !normalizeBaseUrl(raw.customBaseUrl)))) return { ok: false, error: "Invalid transcription server base URL" };
 	if (raw.customModel !== undefined && (typeof raw.customModel !== "string" || raw.customModel.length > 256)) return { ok: false, error: "Invalid transcription model name" };
+	if (raw.appleLocale !== undefined && raw.appleLocale !== "" && !isAppleLocaleId(raw.appleLocale)) return { ok: false, error: "Unsupported Apple Speech language" };
 	return { ok: true, settings: sanitizeDictationSettings(raw) };
 }
 

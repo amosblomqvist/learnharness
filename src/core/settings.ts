@@ -35,7 +35,7 @@ import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
+import { isAppleLocaleId, isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
@@ -353,6 +353,10 @@ export interface DictationSettings {
 	customBaseUrl?: string;
 	customModel?: string;
 	groqModel?: GroqDictationModel;
+	/** Apple Speech's language: an Apple locale id (en_US). Empty or absent
+	 *  means the Mac's language. Kept apart from `language` so neither
+	 *  engine's choice rewrites the other's. */
+	appleLocale?: string;
 }
 
 export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
@@ -362,6 +366,7 @@ export function sanitizeDictationSettings(raw: Record<string, unknown>): Dictati
 	if (typeof raw.customBaseUrl === "string" && raw.customBaseUrl.length <= 2048) result.customBaseUrl = normalizeBaseUrl(raw.customBaseUrl);
 	if (typeof raw.customModel === "string" && raw.customModel.length <= 256) result.customModel = raw.customModel.trim();
 	if (isGroqDictationModel(raw.groqModel)) result.groqModel = raw.groqModel;
+	if (raw.appleLocale === "" || isAppleLocaleId(raw.appleLocale)) result.appleLocale = raw.appleLocale;
 	return result;
 }
 
@@ -604,7 +609,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
 	general: { autoUpdate: true },
-	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
+	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo", appleLocale: "" },
 	appearance: {
 		theme: "default",
 		background: null, // null = the active theme's background

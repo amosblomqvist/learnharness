@@ -21,7 +21,7 @@ const { GET: getSettings } = await import("../app/api/settings/route.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 
 const defaults: Required<DictationSettings> = {
-	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo",
+	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo", appleLocale: "",
 };
 const pcm = new Uint8Array([0, 0, 1, 128, 255, 127]);
 const fakeKeys = { OPENAI_API_KEY: "fake-openai", GROQ_API_KEY: "fake-groq", unknown: { preserve: true } };
@@ -41,7 +41,8 @@ function recording(config: Required<DictationSettings> = defaults, options: Requ
 	});
 }
 const never = async () => { assert.fail("unexpected transcription"); };
-function deps(fetchFn: typeof fetch = never, local = never) { return { fetchFn, local }; }
+type Deps = Parameters<typeof batchTranscriptionPost>[2] & {};
+function deps(fetchFn: Deps["fetchFn"] = never, local: Deps["local"] = never, apple: Deps["apple"] = never) { return { fetchFn, local, apple }; }
 function mutation(method: string, body: object) {
 	return customSttKeyMutation(new Request("http://localhost/api/stt/custom-key", {
 		method, body: JSON.stringify(body), headers: { "content-type": "application/json" },
@@ -166,8 +167,29 @@ test("Parakeet receives unchanged PCM and ignores unrelated language/model setti
 			assert.deepEqual(audio, pcm);
 			return "offline text";
 		},
+		apple: never,
 	});
 	assert.deepEqual(await res.json(), { text: "offline text" });
+});
+
+test("Apple Speech receives unchanged PCM with its own language, ignoring the Deepgram language", async () => {
+	const config = { ...defaults, engine: "apple", appleLocale: "fr_FR" } as const;
+	writeSettings({ version: 1, dictation: { ...config, language: "de" } });
+	const res = await batchTranscriptionPost(recording(config), "apple", deps(never, never, async (audio, locale, signal) => {
+		assert.equal(signal.aborted, false);
+		assert.deepEqual(audio, pcm);
+		assert.equal(locale, "fr_FR");
+		return "texte local";
+	}));
+	assert.deepEqual(await res.json(), { text: "texte local" });
+});
+
+test("Apple Speech refuses a recording made under another Apple language, and a malformed one", async () => {
+	const config = { ...defaults, engine: "apple", appleLocale: "fr_FR" } as const;
+	writeSettings({ version: 1, dictation: { ...config, appleLocale: "it_IT" } });
+	assert.equal((await batchTranscriptionPost(recording(config), "apple", deps())).status, 409);
+	writeSettings({ version: 1, dictation: config });
+	assert.equal((await batchTranscriptionPost(recording({ ...config, appleLocale: "fr FR" }), "apple", deps())).status, 400);
 });
 
 test("reject mismatched engine, malformed settings, changed relevant config, and unsupported engine before transport", async () => {
