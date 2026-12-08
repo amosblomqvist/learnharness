@@ -902,11 +902,11 @@ function QuestionDockForm({
 				{qd.mode === "multi-select" && " · select all that apply"}
 			</div>
 			<div className={QC_QUESTION}>
-				<ToolContentResponse>{qd.question}</ToolContentResponse>
+				<ToolContentResponse decorationScope="teaching:prompt">{qd.question}</ToolContentResponse>
 			</div>
 			{qd.context && (
 				<div className={QC_CONTEXT}>
-					<ToolContentResponse>{qd.context}</ToolContentResponse>
+					<ToolContentResponse decorationScope="teaching:prompt">{qd.context}</ToolContentResponse>
 				</div>
 			)}
 		</div>
@@ -949,7 +949,7 @@ function QuestionDockForm({
 								)}
 							</span>
 							<span>
-								<ToolContentResponse>{opt.label}</ToolContentResponse>
+								<ToolContentResponse decorationScope="teaching:prompt">{opt.label}</ToolContentResponse>
 								{kind !== "quiz" && opt.description && (
 									// Option subtext renders in Source Sans 3 (owner's mockup);
 									// the "I don't know" copy stays JetBrains Mono. QUIZ options render
@@ -958,7 +958,7 @@ function QuestionDockForm({
 									// records must not leak either. Same MessageResponse path as the
 									// label (owner, 2026-10-12): descriptions are full markdown —
 									// LaTeX included — not plain text.
-									<ToolContentResponse className="lh-prose block text-xs text-muted-foreground">
+									<ToolContentResponse decorationScope="teaching:prompt" className="lh-prose block text-xs text-muted-foreground">
 										{opt.description}
 									</ToolContentResponse>
 								)}

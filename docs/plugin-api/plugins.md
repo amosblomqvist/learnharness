@@ -20,11 +20,19 @@
 - [PluginInferenceOptions](#plugininferenceoptions)
 - [PluginInferenceRequest](#plugininferencerequest)
 - [PluginInfo](#plugininfo)
+- [PluginInlineDecorationRange](#plugininlinedecorationrange)
+- [PluginInlineDecorator](#plugininlinedecorator)
+- [PluginInlineDecoratorEvent](#plugininlinedecoratorevent)
+- [PluginInlineDecoratorMatchContext](#plugininlinedecoratormatchcontext)
+- [PluginInlineDecoratorScope](#plugininlinedecoratorscope)
 - [PluginInstructions](#plugininstructions)
 - [PluginLearningData](#pluginlearningdata)
 - [PluginManifest](#pluginmanifest)
 - [PluginNotification](#pluginnotification)
+- [PluginOpenSideChatOptions](#pluginopensidechatoptions)
 - [PluginPageActionContext](#pluginpageactioncontext)
+- [PluginSelectionAction](#pluginselectionaction)
+- [PluginSelectionContext](#pluginselectioncontext)
 - [PluginSettingsRegistration](#pluginsettingsregistration)
 - [PluginToolContext](#plugintoolcontext)
 - [PluginToolRenderer](#plugintoolrenderer)
@@ -678,6 +686,9 @@ export interface PluginFrontendContext {
     registerToolRenderer(renderer: PluginToolRenderer): () => void;
     registerQuestionRenderer(renderer: PluginQuestionRenderer): () => void;
     registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
+    registerInlineDecorator(decorator: PluginInlineDecorator): () => void;
+    refreshInlineDecorators(): void;
+    registerSelectionAction(action: PluginSelectionAction): () => void;
     call<T = unknown>(operation: string, input?: unknown): Promise<T>;
     readonly documents: {
         toMarkdown(file: File, options?: {
@@ -697,11 +708,12 @@ export interface PluginFrontendContext {
         openHome(): void;
         openView(id: string): void;
         openSettings(): void;
+        openSideChat(options?: PluginOpenSideChatOptions): boolean;
     };
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginInlineDecorator](plugins.md#plugininlinedecorator), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginOpenSideChatOptions](plugins.md#pluginopensidechatoptions), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -720,6 +732,9 @@ export interface PluginFrontendContext {
 - [registerToolRenderer](#pluginfrontendcontext-registertoolrenderer)
 - [registerQuestionRenderer](#pluginfrontendcontext-registerquestionrenderer)
 - [registerProblemRenderer](#pluginfrontendcontext-registerproblemrenderer)
+- [registerInlineDecorator](#pluginfrontendcontext-registerinlinedecorator)
+- [refreshInlineDecorators](#pluginfrontendcontext-refreshinlinedecorators)
+- [registerSelectionAction](#pluginfrontendcontext-registerselectionaction)
 - [call](#pluginfrontendcontext-call)
 - [documents](#pluginfrontendcontext-documents)
 - [documents.toMarkdown](#pluginfrontendcontext-documentstomarkdown)
@@ -732,6 +747,7 @@ export interface PluginFrontendContext {
 - [app.openHome](#pluginfrontendcontext-appopenhome)
 - [app.openView](#pluginfrontendcontext-appopenview)
 - [app.openSettings](#pluginfrontendcontext-appopensettings)
+- [app.openSideChat](#pluginfrontendcontext-appopensidechat)
 
 ### PluginFrontendContext manifest
 
@@ -957,6 +973,47 @@ registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
 
 **Returns:** `() => void`.
 
+### PluginFrontendContext registerInlineDecorator
+
+Register an inline prose decorator for settled (or opted-in prompt) Markdown scopes.
+Emits plain selectable `<span>` elements without altering copy/selection semantics.
+Invalid/duplicate registrations throw; returned unregister clears highlights immediately.
+
+```ts
+registerInlineDecorator(decorator: PluginInlineDecorator): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `decorator` | `PluginInlineDecorator` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext refreshInlineDecorators
+
+Notify the host to re-run inline decorators on static rendered prose after plugin data updates.
+
+```ts
+refreshInlineDecorators(): void;
+```
+
+**Returns:** `void`.
+
+### PluginFrontendContext registerSelectionAction
+
+Register a custom action button in the session text-selection toolbar.
+Invalid definitions or unsafe SVG icons throw; returned unregister removes the button.
+
+```ts
+registerSelectionAction(action: PluginSelectionAction): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `action` | `PluginSelectionAction` |
+
+**Returns:** `() => void`.
+
 ### PluginFrontendContext call
 
 Invoke this plugin's named backend operation with JSON-compatible input and
@@ -1075,6 +1132,7 @@ app: {
     openHome(): void;
     openView(id: string): void;
     openSettings(): void;
+    openSideChat(options?: PluginOpenSideChatOptions): boolean;
 };
 ```
 
@@ -1135,6 +1193,22 @@ openSettings(): void;
 ```
 
 **Returns:** `void`.
+
+### PluginFrontendContext app.openSideChat
+
+Open the active session's side conversation without auto-sending.
+Returns true when an active session handled the request; false outside
+a live session, when no matching settled segment exists, or after expiry.
+
+```ts
+openSideChat(options?: PluginOpenSideChatOptions): boolean;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `options?` | `PluginOpenSideChatOptions` |
+
+**Returns:** `boolean`.
 
 ## PluginFrontendModule
 
@@ -1474,6 +1548,264 @@ Identifies the loaded build, not merely its enable/disable state.
 revision: string;
 ```
 
+## PluginInlineDecorationRange
+
+Public SDK type, exported as `PluginInlineDecorationRange`. Import with `import type`; the SDK has no runtime exports.
+
+A matched UTF-16 character range within a single prose text node.
+
+```ts
+export interface PluginInlineDecorationRange {
+    start: number;
+    end: number;
+    key: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [start](#plugininlinedecorationrange-start)
+- [end](#plugininlinedecorationrange-end)
+- [key](#plugininlinedecorationrange-key)
+
+### PluginInlineDecorationRange start
+
+Inclusive UTF-16 start offset within the text node.
+
+```ts
+start: number;
+```
+
+### PluginInlineDecorationRange end
+
+Exclusive UTF-16 end offset within the text node.
+
+```ts
+end: number;
+```
+
+### PluginInlineDecorationRange key
+
+Plugin-defined key written to the rendered span's `data-decorator-key`.
+
+```ts
+key: string;
+```
+
+## PluginInlineDecorator
+
+Public SDK type, exported as `PluginInlineDecorator`. Import with `import type`; the SDK has no runtime exports.
+
+Inline prose decorator that wraps matched text ranges in plain, selectable spans.
+
+```ts
+export interface PluginInlineDecorator {
+    id: string;
+    scopes?: readonly PluginInlineDecoratorScope[];
+    match(text: string, context: PluginInlineDecoratorMatchContext): readonly PluginInlineDecorationRange[];
+    onEnter?(event: PluginInlineDecoratorEvent): void;
+    onLeave?(event: PluginInlineDecoratorEvent): void;
+    onActivate?(event: PluginInlineDecoratorEvent): void;
+}
+```
+
+**Related types:** [PluginInlineDecorationRange](plugins.md#plugininlinedecorationrange), [PluginInlineDecoratorEvent](plugins.md#plugininlinedecoratorevent), [PluginInlineDecoratorMatchContext](plugins.md#plugininlinedecoratormatchcontext), [PluginInlineDecoratorScope](plugins.md#plugininlinedecoratorscope).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugininlinedecorator-id)
+- [scopes](#plugininlinedecorator-scopes)
+- [match](#plugininlinedecorator-match)
+- [onEnter](#plugininlinedecorator-onenter)
+- [onLeave](#plugininlinedecorator-onleave)
+- [onActivate](#plugininlinedecorator-onactivate)
+
+### PluginInlineDecorator id
+
+Route-safe identifier unique within this plugin (1–128 characters).
+
+```ts
+id: string;
+```
+
+### PluginInlineDecorator scopes
+
+Scopes to decorate. Defaults to `["teaching:settled", "practice:settled"]`.
+
+```ts
+scopes?: readonly PluginInlineDecoratorScope[];
+```
+
+### PluginInlineDecorator match
+
+Return matched character ranges for one prose text node. Must be synchronous;
+host validates bounds, caps ranges per node, resolves overlaps and isolates errors.
+
+```ts
+match(text: string, context: PluginInlineDecoratorMatchContext): readonly PluginInlineDecorationRange[];
+```
+
+| Parameter | Type |
+| --- | --- |
+| `text` | `string` |
+| `context` | `PluginInlineDecoratorMatchContext` |
+
+**Returns:** `readonly PluginInlineDecorationRange[]`.
+
+### PluginInlineDecorator onEnter
+
+Invoked on pointer hover or keyboard `:focus-visible` entry (suppressed during drag-select).
+
+```ts
+onEnter?(event: PluginInlineDecoratorEvent): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `event` | `PluginInlineDecoratorEvent` |
+
+**Returns:** `void`.
+
+### PluginInlineDecorator onLeave
+
+Invoked when pointer or focus leaves the decorated span.
+
+```ts
+onLeave?(event: PluginInlineDecoratorEvent): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `event` | `PluginInlineDecoratorEvent` |
+
+**Returns:** `void`.
+
+### PluginInlineDecorator onActivate
+
+Invoked on collapsed click or Enter/Space keyboard activation.
+
+```ts
+onActivate?(event: PluginInlineDecoratorEvent): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `event` | `PluginInlineDecoratorEvent` |
+
+**Returns:** `void`.
+
+## PluginInlineDecoratorEvent
+
+Public SDK type, exported as `PluginInlineDecoratorEvent`. Import with `import type`; the SDK has no runtime exports.
+
+Event payload passed to inline decorator interaction callbacks.
+
+```ts
+export interface PluginInlineDecoratorEvent {
+    readonly element: HTMLElement;
+    readonly key: string;
+    readonly matchedText: string;
+    readonly scope: PluginInlineDecoratorScope;
+    readonly sourceMessageId?: string;
+    readonly inputType: "mouse" | "pen" | "touch" | "keyboard";
+}
+```
+
+**Related types:** [PluginInlineDecoratorScope](plugins.md#plugininlinedecoratorscope).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [element](#plugininlinedecoratorevent-element)
+- [key](#plugininlinedecoratorevent-key)
+- [matchedText](#plugininlinedecoratorevent-matchedtext)
+- [scope](#plugininlinedecoratorevent-scope)
+- [sourceMessageId](#plugininlinedecoratorevent-sourcemessageid)
+- [inputType](#plugininlinedecoratorevent-inputtype)
+
+### PluginInlineDecoratorEvent element
+
+Live decorated `<span>` element; inspect `element.closest("[data-source-message-id]")` as needed.
+
+```ts
+readonly element: HTMLElement;
+```
+
+### PluginInlineDecoratorEvent key
+
+Plugin-defined key from `PluginInlineDecorationRange.key`.
+
+```ts
+readonly key: string;
+```
+
+### PluginInlineDecoratorEvent matchedText
+
+Visible text content of the decorated span.
+
+```ts
+readonly matchedText: string;
+```
+
+### PluginInlineDecoratorEvent scope
+
+Rendering scope in which the span was emitted.
+
+```ts
+readonly scope: PluginInlineDecoratorScope;
+```
+
+### PluginInlineDecoratorEvent sourceMessageId
+
+Enclosing settled tutor message ID, when inside a source passage.
+
+```ts
+readonly sourceMessageId?: string;
+```
+
+### PluginInlineDecoratorEvent inputType
+
+Input modality that triggered the callback.
+
+```ts
+readonly inputType: "mouse" | "pen" | "touch" | "keyboard";
+```
+
+## PluginInlineDecoratorMatchContext
+
+Public SDK type, exported as `PluginInlineDecoratorMatchContext`. Import with `import type`; the SDK has no runtime exports.
+
+Context passed to `PluginInlineDecorator.match`.
+
+```ts
+export interface PluginInlineDecoratorMatchContext {
+    readonly scope: PluginInlineDecoratorScope;
+}
+```
+
+**Related types:** [PluginInlineDecoratorScope](plugins.md#plugininlinedecoratorscope).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [scope](#plugininlinedecoratormatchcontext-scope)
+
+### PluginInlineDecoratorMatchContext scope
+
+```ts
+readonly scope: PluginInlineDecoratorScope;
+```
+
+## PluginInlineDecoratorScope
+
+Public SDK type, exported as `PluginInlineDecoratorScope`. Import with `import type`; the SDK has no runtime exports.
+
+Host rendering scopes eligible for inline prose decoration.
+Default registrations target only settled scopes so active questions and
+practice problems do not receive spoiler highlights.
+
+```ts
+export type PluginInlineDecoratorScope = "teaching:settled" | "teaching:prompt" | "practice:settled" | "practice:prompt";
+```
+
 ## PluginInstructions
 
 Public SDK type, exported as `PluginInstructions`. Import with `import type`; the SDK has no runtime exports.
@@ -1724,6 +2056,60 @@ topic: string;
 data?: unknown;
 ```
 
+## PluginOpenSideChatOptions
+
+Public SDK type, exported as `PluginOpenSideChatOptions`. Import with `import type`; the SDK has no runtime exports.
+
+Options for opening the current session's side conversation without auto-sending.
+
+```ts
+export interface PluginOpenSideChatOptions {
+    sourceMessageId?: string;
+    quote?: string;
+    draft?: string;
+    anchor?: HTMLElement | null;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [sourceMessageId](#pluginopensidechatoptions-sourcemessageid)
+- [quote](#pluginopensidechatoptions-quote)
+- [draft](#pluginopensidechatoptions-draft)
+- [anchor](#pluginopensidechatoptions-anchor)
+
+### PluginOpenSideChatOptions sourceMessageId
+
+Optional settled message ID whose segment should open; defaults to the current segment.
+
+```ts
+sourceMessageId?: string;
+```
+
+### PluginOpenSideChatOptions quote
+
+Optional passage quote attached to the next side question (trimmed and clamped to host limits).
+
+```ts
+quote?: string;
+```
+
+### PluginOpenSideChatOptions draft
+
+Optional draft prefilled into the side question input (clamped to host limits; never auto-sent).
+
+```ts
+draft?: string;
+```
+
+### PluginOpenSideChatOptions anchor
+
+Optional live DOM element anchoring a floating popover; detached elements fall back to the composer.
+
+```ts
+anchor?: HTMLElement | null;
+```
+
 ## PluginPageActionContext
 
 Public SDK type, exported as `PluginPageActionContext`. Import with `import type`; the SDK has no runtime exports.
@@ -1814,6 +2200,171 @@ viewId: string;
 
 ```ts
 pathname: string;
+```
+
+## PluginSelectionAction
+
+Public SDK type, exported as `PluginSelectionAction`. Import with `import type`; the SDK has no runtime exports.
+
+Custom action button appended to the floating text-selection toolbar.
+
+```ts
+export interface PluginSelectionAction {
+    id: string;
+    label: string;
+    ariaLabel?: string;
+    icon?: string;
+    when?(context: PluginSelectionContext): boolean;
+    run(context: PluginSelectionContext): boolean | void | Promise<boolean | void>;
+}
+```
+
+**Related types:** [PluginSelectionContext](plugins.md#pluginselectioncontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginselectionaction-id)
+- [label](#pluginselectionaction-label)
+- [ariaLabel](#pluginselectionaction-arialabel)
+- [icon](#pluginselectionaction-icon)
+- [when](#pluginselectionaction-when)
+- [run](#pluginselectionaction-run)
+
+### PluginSelectionAction id
+
+Route-safe identifier unique within this plugin (1–128 characters).
+
+```ts
+id: string;
+```
+
+### PluginSelectionAction label
+
+Button label shown in the selection toolbar.
+
+```ts
+label: string;
+```
+
+### PluginSelectionAction ariaLabel
+
+Accessible button label; defaults to `label`.
+
+```ts
+ariaLabel?: string;
+```
+
+### PluginSelectionAction icon
+
+Optional validated inline `<svg>` icon markup; scripts, handlers and active content are rejected.
+
+```ts
+icon?: string;
+```
+
+### PluginSelectionAction when
+
+Optional visibility predicate evaluated per selection; thrown errors fail closed and are reported.
+
+```ts
+when?(context: PluginSelectionContext): boolean;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginSelectionContext` |
+
+**Returns:** `boolean`.
+
+### PluginSelectionAction run
+
+Execute for the current selection. Returning `false` keeps the toolbar open;
+`void`, `true` or a Promise closes it. Thrown/rejected errors are reported.
+
+```ts
+run(context: PluginSelectionContext): boolean | void | Promise<boolean | void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginSelectionContext` |
+
+**Returns:** `boolean \| void \| Promise<boolean \| void>`.
+
+## PluginSelectionContext
+
+Public SDK type, exported as `PluginSelectionContext`. Import with `import type`; the SDK has no runtime exports.
+
+Snapshot of a learner's prose selection passed to plugin selection actions.
+
+```ts
+export interface PluginSelectionContext {
+    readonly text: string;
+    readonly sourceMessageId: string;
+    readonly sessionId: string;
+    readonly sessionKind: "teaching" | "practice";
+    readonly selector: Readonly<{
+        text: string;
+        start: number;
+        end: number;
+        prefix: string;
+        suffix: string;
+    }>;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [text](#pluginselectioncontext-text)
+- [sourceMessageId](#pluginselectioncontext-sourcemessageid)
+- [sessionId](#pluginselectioncontext-sessionid)
+- [sessionKind](#pluginselectioncontext-sessionkind)
+- [selector](#pluginselectioncontext-selector)
+
+### PluginSelectionContext text
+
+Selected plain text from the tutor message.
+
+```ts
+readonly text: string;
+```
+
+### PluginSelectionContext sourceMessageId
+
+Enclosing settled tutor message ID.
+
+```ts
+readonly sourceMessageId: string;
+```
+
+### PluginSelectionContext sessionId
+
+Active session ID.
+
+```ts
+readonly sessionId: string;
+```
+
+### PluginSelectionContext sessionKind
+
+Active session kind.
+
+```ts
+readonly sessionKind: "teaching" | "practice";
+```
+
+### PluginSelectionContext selector
+
+Exact text-quote selector for the selection within the message.
+
+```ts
+readonly selector: Readonly<{
+    text: string;
+    start: number;
+    end: number;
+    prefix: string;
+    suffix: string;
+}>;
 ```
 
 ## PluginSettingsRegistration

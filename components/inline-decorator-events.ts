@@ -1,0 +1,243 @@
+"use client";
+
+import { useEffect, type RefObject } from "react";
+import type { PluginInlineDecoratorEvent, PluginInlineDecoratorScope } from "@/src/core";
+import type { InteractionLayersController } from "./interaction-layers";
+import { isInlineDecoratorScope } from "./md-inline-decorators";
+import { isInteractionScopeEligible } from "./plugin-input-focus";
+import type { PluginFrontendManager } from "./plugin-manager";
+
+const POINTER_FOCUS_SUPPRESSION_MS = 300;
+
+function targetElement(target: EventTarget | null): Element | null {
+	if (!target || typeof target !== "object" || !("nodeType" in target)) return null;
+	const node = target as Node;
+	return node.nodeType === 1 ? (node as Element) : node.parentElement;
+}
+
+function findDecoratorSpan(target: EventTarget | null, root: HTMLElement): HTMLElement | null {
+	const element = targetElement(target);
+	const span = element?.closest<HTMLElement>("[data-plugin-decorator]") ?? null;
+	if (!span || !root.contains(span)) return null;
+	return span;
+}
+
+function normalizePointerType(value: unknown): "mouse" | "pen" | "touch" {
+	if (value === "pen" || value === "touch") return value;
+	return "mouse";
+}
+
+function buildDecoratorEvent(
+	span: HTMLElement,
+	inputType: PluginInlineDecoratorEvent["inputType"],
+): { qualifiedId: string; detail: PluginInlineDecoratorEvent } | null {
+	const qualifiedId = span.getAttribute("data-plugin-decorator");
+	const key = span.getAttribute("data-decorator-key");
+	const scopeRaw = span.getAttribute("data-decorator-scope");
+	if (!qualifiedId || !key || !isInlineDecoratorScope(scopeRaw)) return null;
+	const scope: PluginInlineDecoratorScope = scopeRaw;
+	const sourceMessageId = span.closest("[data-source-message-id]")?.getAttribute("data-source-message-id") ?? undefined;
+	return {
+		qualifiedId,
+		detail: {
+			element: span,
+			key,
+			matchedText: span.textContent ?? "",
+			scope,
+			...(sourceMessageId ? { sourceMessageId } : {}),
+			inputType,
+		},
+	};
+}
+
+/** Attach one delegated listener set on a session scope root for all inline plugin decorators. */
+export function attachInlineDecoratorEvents({
+	root,
+	manager,
+	controller,
+	now = () => Date.now(),
+}: {
+	root: HTMLElement;
+	manager: Pick<PluginFrontendManager, "dispatchInlineDecoratorEvent">;
+	controller?: InteractionLayersController | null;
+	now?: () => number;
+}): () => void {
+	const doc = root.ownerDocument;
+	let hoveredSpan: HTMLElement | null = null;
+	let hoveredInput: PluginInlineDecoratorEvent["inputType"] = "mouse";
+	let focusedSpan: HTMLElement | null = null;
+	let pointerDownActive = false;
+	let lastPointerInteractionAt = -Infinity;
+	let lastPointerType: "mouse" | "pen" | "touch" = "mouse";
+
+	const emit = (
+		span: HTMLElement,
+		kind: "enter" | "leave" | "activate",
+		inputType: PluginInlineDecoratorEvent["inputType"],
+	) => {
+		const payload = buildDecoratorEvent(span, inputType);
+		if (!payload) return;
+		manager.dispatchInlineDecoratorEvent(payload.qualifiedId, kind, payload.detail);
+	};
+
+	const clearHover = () => {
+		if (!hoveredSpan) return;
+		const span = hoveredSpan;
+		const input = hoveredInput;
+		hoveredSpan = null;
+		emit(span, "leave", input);
+	};
+
+	const clearFocus = () => {
+		if (!focusedSpan) return;
+		const span = focusedSpan;
+		focusedSpan = null;
+		emit(span, "leave", "keyboard");
+	};
+
+	const isKeyboardFocusVisible = (element: HTMLElement): boolean => {
+		if (pointerDownActive || now() - lastPointerInteractionAt < POINTER_FOCUS_SUPPRESSION_MS) {
+			return false;
+		}
+		try {
+			if (typeof element.matches === "function") {
+				return element.matches(":focus-visible");
+			}
+		} catch {
+			// Synthetic DOM environments (e.g., linkedom) may not support :focus-visible;
+			// fall back to the pointer suppression guard above.
+			return true;
+		}
+		return false;
+	};
+
+	const onDocPointerDown = (event: Event) => {
+		pointerDownActive = true;
+		lastPointerInteractionAt = now();
+		lastPointerType = normalizePointerType((event as PointerEvent).pointerType);
+	};
+
+	const onDocPointerEnd = () => {
+		pointerDownActive = false;
+		lastPointerInteractionAt = now();
+	};
+
+	const onDocKeyDown = (event: Event) => {
+		if ((event as KeyboardEvent).repeat) return;
+		pointerDownActive = false;
+		lastPointerInteractionAt = -Infinity;
+	};
+
+	const onPointerOver = (event: Event) => {
+		const pointerEvent = event as PointerEvent;
+		if (pointerDownActive || (typeof pointerEvent.buttons === "number" && pointerEvent.buttons !== 0)) return;
+		const span = findDecoratorSpan(event.target, root);
+		if (!span || span === hoveredSpan) return;
+		const related = targetElement(pointerEvent.relatedTarget);
+		if (related && span.contains(related)) return;
+		if (!isInteractionScopeEligible(span, controller)) return;
+		if (hoveredSpan && hoveredSpan !== span) clearHover();
+		hoveredSpan = span;
+		hoveredInput = normalizePointerType(pointerEvent.pointerType);
+		emit(span, "enter", hoveredInput);
+	};
+
+	const onPointerOut = (event: Event) => {
+		const pointerEvent = event as PointerEvent;
+		const span = findDecoratorSpan(event.target, root);
+		if (!span || span !== hoveredSpan) return;
+		const related = targetElement(pointerEvent.relatedTarget);
+		if (related && span.contains(related)) return;
+		clearHover();
+	};
+
+	const onFocusIn = (event: Event) => {
+		const span = findDecoratorSpan(event.target, root);
+		if (!span) return;
+		if (!isInteractionScopeEligible(span, controller)) return;
+		if (!isKeyboardFocusVisible(span)) return;
+		if (focusedSpan && focusedSpan !== span) clearFocus();
+		focusedSpan = span;
+		emit(span, "enter", "keyboard");
+	};
+
+	const onFocusOut = (event: Event) => {
+		const span = findDecoratorSpan(event.target, root);
+		if (!span || span !== focusedSpan) return;
+		clearFocus();
+	};
+
+	const onClick = (event: Event) => {
+		const span = findDecoratorSpan(event.target, root);
+		if (!span) return;
+		if (!isInteractionScopeEligible(span, controller)) return;
+		const selection = doc.defaultView?.getSelection?.() ?? globalThis.window?.getSelection?.();
+		if (selection && !selection.isCollapsed) return;
+		emit(span, "activate", lastPointerType);
+	};
+
+	const onKeyDown = (event: Event) => {
+		const keyboardEvent = event as KeyboardEvent;
+		if (
+			keyboardEvent.defaultPrevented ||
+			keyboardEvent.isComposing ||
+			keyboardEvent.altKey ||
+			keyboardEvent.ctrlKey ||
+			keyboardEvent.metaKey
+		) {
+			return;
+		}
+		if (keyboardEvent.key !== "Enter" && keyboardEvent.key !== " ") return;
+		const span = findDecoratorSpan(event.target, root);
+		if (!span) return;
+		if (!isInteractionScopeEligible(span, controller)) return;
+		keyboardEvent.preventDefault();
+		keyboardEvent.stopPropagation();
+		emit(span, "activate", "keyboard");
+	};
+
+	const unsubscribeLayers = controller?.subscribe(() => {
+		if (hoveredSpan && !isInteractionScopeEligible(hoveredSpan, controller)) clearHover();
+		if (focusedSpan && !isInteractionScopeEligible(focusedSpan, controller)) clearFocus();
+	});
+
+	doc.addEventListener("pointerdown", onDocPointerDown, true);
+	doc.addEventListener("pointerup", onDocPointerEnd, true);
+	doc.addEventListener("pointercancel", onDocPointerEnd, true);
+	doc.addEventListener("keydown", onDocKeyDown, true);
+	root.addEventListener("pointerover", onPointerOver);
+	root.addEventListener("pointerout", onPointerOut);
+	root.addEventListener("focusin", onFocusIn);
+	root.addEventListener("focusout", onFocusOut);
+	root.addEventListener("click", onClick);
+	root.addEventListener("keydown", onKeyDown);
+
+	return () => {
+		unsubscribeLayers?.();
+		doc.removeEventListener("pointerdown", onDocPointerDown, true);
+		doc.removeEventListener("pointerup", onDocPointerEnd, true);
+		doc.removeEventListener("pointercancel", onDocPointerEnd, true);
+		doc.removeEventListener("keydown", onDocKeyDown, true);
+		root.removeEventListener("pointerover", onPointerOver);
+		root.removeEventListener("pointerout", onPointerOut);
+		root.removeEventListener("focusin", onFocusIn);
+		root.removeEventListener("focusout", onFocusOut);
+		root.removeEventListener("click", onClick);
+		root.removeEventListener("keydown", onKeyDown);
+		hoveredSpan = null;
+		focusedSpan = null;
+	};
+}
+
+/** React hook binding delegated inline decorator events onto the session root ref. */
+export function useInlineDecoratorEvents(
+	rootRef: RefObject<HTMLElement | null>,
+	manager: PluginFrontendManager | null,
+	controller?: InteractionLayersController | null,
+): void {
+	useEffect(() => {
+		const root = rootRef.current;
+		if (!root || !manager) return;
+		return attachInlineDecoratorEvents({ root, manager, controller });
+	}, [rootRef, manager, controller]);
+}

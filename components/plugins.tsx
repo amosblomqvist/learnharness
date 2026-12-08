@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { SERVER_EVENT_TYPES, type PluginFrontendModule, type ServerEvent } from "@/src/core";
 import { useNotifyHub } from "@/components/server-events";
 import { PluginFrontendManager, type PluginHost, type PluginMount, type PluginSnapshot } from "@/components/plugin-manager";
+import { setActiveInlineDecoratorSource } from "@/components/md-inline-decorators";
 import { createPluginUiStore, PluginUiHost } from "@/components/plugin-ui-host";
 import { BUILTIN_MERMAID_LANGUAGE, reservedToolRendererNames } from "@/components/plugin-renderers";
 
@@ -12,6 +13,8 @@ const EMPTY: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], 
 const emptySubscribe = () => () => {};
 const emptySnapshot = () => EMPTY;
 const PluginsContext = createContext<{ manager: PluginFrontendManager | null; snapshot: PluginSnapshot; uiStore: ReturnType<typeof createPluginUiStore> | null }>({ manager: null, snapshot: EMPTY, uiStore: null });
+/** Stable manager-only context so prose renderers subscribe to decoratorRevision without re-rendering on unrelated PluginsContext snapshot updates. */
+export const PluginManagerContext = createContext<PluginFrontendManager | null>(null);
 
 /** A deferred last-release makes React StrictMode's setup/cleanup/setup one
  * activation lifetime, while a genuine provider teardown still disposes. */
@@ -92,9 +95,16 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 			});
 		}
 		const owner = window.__lhPluginWindow;
+		const releaseDecorators = setActiveInlineDecoratorSource({
+			getDecorators: scope => owner.manager.getInlineDecorators(scope),
+		});
 		setManager(owner.manager);
 		setUiStore(owner.uiStore);
-		return owner.acquire();
+		const releaseOwner = owner.acquire();
+		return () => {
+			releaseDecorators();
+			releaseOwner();
+		};
 	}, []);
 	useEffect(() => {
 		if (!manager) return;
@@ -106,12 +116,17 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 		return () => { for (const off of offs) off(); };
 	}, [hub, manager]);
 	const snapshot = useSyncExternalStore(manager?.subscribe ?? emptySubscribe, manager?.getSnapshot ?? emptySnapshot, emptySnapshot);
-	return <PluginsContext.Provider value={{ manager, snapshot, uiStore }}>{children}</PluginsContext.Provider>;
+	return (
+		<PluginManagerContext.Provider value={manager}>
+			<PluginsContext.Provider value={{ manager, snapshot, uiStore }}>{children}</PluginsContext.Provider>
+		</PluginManagerContext.Provider>
+	);
 }
 
 /** Missing-provider fallback is intentional: existing sidebar render tests and
  * independent shells don't need plugin infrastructure to render. */
 export function usePlugins() { return useContext(PluginsContext); }
+export function usePluginManager() { return useContext(PluginManagerContext); }
 
 /** Render inside SettingsDialogProvider: host widgets keep the real app contexts. */
 export function PluginWidgets() {

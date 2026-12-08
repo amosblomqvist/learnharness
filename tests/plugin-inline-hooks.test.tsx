@@ -1,0 +1,850 @@
+import React, { act, useRef } from "react";
+(globalThis as Record<string, unknown>).React = React;
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { createRoot } from "react-dom/client";
+import { parseHTML } from "linkedom";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
+import { MessageResponse, scopedRehypePlugins, streamdownPlugins } from "../components/ai-elements/message.tsx";
+import { HostMarkdown } from "../components/host-markdown.tsx";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { attachInlineDecoratorEvents } from "../components/inline-decorator-events.ts";
+import { getActiveInlineDecoratorSource, setActiveInlineDecoratorSource } from "../components/md-inline-decorators.ts";
+import { PluginFrontendManager, type PluginHost } from "../components/plugin-manager.ts";
+import { PluginManagerContext, PluginsProvider } from "../components/plugins.tsx";
+import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
+import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
+import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
+import { SelectionToolbar } from "../components/selection-toolbar.tsx";
+import { captureSelection, readSourceText, selectorFromBoundaries } from "../components/selection-text.ts";
+import { SideThreadBody } from "../components/side-thread.tsx";
+import { buildPluginSideChatOpenArgs, sideThreadReducer, type SideThreadState } from "../components/use-side-thread.ts";
+import { parseSideAskInput, serializeCitation, SIDE_QUESTION_MAX_CHARS, SIDE_QUOTE_MAX_CHARS, type LhMessage, type PluginFrontendContext, type PluginFrontendModule, type PluginInfo, type PluginInlineDecoratorEvent, type PluginInlineDecoratorScope, type PluginSurfaceTarget } from "../src/core/index.ts";
+import { installModalDom } from "./modal-dom.ts";
+
+const tick = async () => {
+	for (let i = 0; i < 12; i++) await Promise.resolve();
+};
+
+function pluginInfo(id = "glossary-fixture", overrides: Partial<PluginInfo> = {}): PluginInfo {
+	return {
+		id,
+		origin: "community",
+		enabled: true,
+		status: "active",
+		revision: "rev-1",
+		manifest: {
+			apiVersion: 1,
+			id,
+			name: `Plugin ${id}`,
+			version: "1.0.0",
+			minAppVersion: "0.8.0",
+			main: "main.js",
+		},
+		...overrides,
+	};
+}
+
+function makeManager(frontend: PluginFrontendModule, overrides: Partial<PluginHost> = {}) {
+	let currentPath = "/chat/chat-1";
+	const host: PluginHost = {
+		fetch: async () => Response.json({ plugins: [], directory: "/tmp/plugins" }),
+		importModule: async () => frontend,
+		pathname: () => currentPath,
+		navigate: (path) => {
+			currentPath = path;
+		},
+		...overrides,
+	};
+	return {
+		manager: new PluginFrontendManager(host),
+		setPath(next: string) {
+			currentPath = next;
+		},
+	};
+}
+
+async function withDom<T>(run: (dom: ReturnType<typeof parseHTML>) => Promise<T>): Promise<T> {
+	const dom = parseHTML("<!doctype html><html><head></head><body><div id='root'></div></body></html>");
+	const globals = {
+		window: dom.window,
+		self: dom.window,
+		document: dom.document,
+		HTMLElement: dom.window.HTMLElement,
+		Element: dom.window.Element,
+		Node: dom.window.Node,
+		Text: dom.window.Text,
+		HTMLInputElement: dom.window.HTMLInputElement,
+		HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
+		SVGElement: dom.window.SVGElement,
+		ShadowRoot: dom.window.ShadowRoot,
+		MouseEvent: dom.window.MouseEvent,
+		KeyboardEvent: dom.window.KeyboardEvent,
+		Event: dom.window.Event,
+		CustomEvent: dom.window.CustomEvent,
+		FocusEvent: dom.window.FocusEvent ?? dom.window.Event,
+		PointerEvent: dom.window.PointerEvent ?? dom.window.MouseEvent,
+		ResizeObserver: class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+		IS_REACT_ACT_ENVIRONMENT: true,
+	};
+	const saved = new Map(Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+	Object.assign(globalThis, globals);
+	const restoreModal = installModalDom(dom);
+	try {
+		return await run(dom);
+	} finally {
+		setActiveInlineDecoratorSource(null);
+		restoreModal();
+		for (const [k, desc] of saved) {
+			if (desc) Object.defineProperty(globalThis, k, desc);
+			else Reflect.deleteProperty(globalThis, k);
+		}
+	}
+}
+
+describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
+	it("bounds scopedRehypePlugins to 4 scopes and keeps streamdownPlugins constant", () => {
+		assert.deepEqual(Object.keys(scopedRehypePlugins).sort(), [
+			"practice:prompt",
+			"practice:settled",
+			"teaching:prompt",
+			"teaching:settled",
+		]);
+		assert.ok(streamdownPlugins.math);
+		assert.ok(streamdownPlugins.code);
+	});
+
+	it("renders spans on rev 0->1, clears on settled->prompt, restores on prompt->settled, clears on stop(life), and leaves streaming & HostMarkdown undecorated", async () => {
+		await withDom(async (dom) => {
+			let pluginCtx!: PluginFrontendContext;
+			let activeTerms = ["ATP"];
+			const { manager } = makeManager({
+				activate(ctx) {
+					pluginCtx = ctx;
+				},
+			});
+			const releaseSource = setActiveInlineDecoratorSource({
+				getDecorators: (scope) => manager.getInlineDecorators(scope),
+			});
+			const root = createRoot(dom.document.getElementById("root")!);
+			const host = dom.document.getElementById("root")!;
+
+			let scope: PluginInlineDecoratorScope = "practice:settled";
+			let staticRenderCount = 0;
+			function TrackedStatic({ text, decorationScope }: { text: string; decorationScope: PluginInlineDecoratorScope }) {
+				staticRenderCount++;
+				return <MessageResponse mode="static" decorationScope={decorationScope}>{text}</MessageResponse>;
+			}
+			const renderAll = async () => {
+				await act(async () => {
+					root.render(
+						<PluginManagerContext.Provider value={manager}>
+							<div data-testid="settled-host">
+								<TrackedStatic text="ATP powers active transport and GTP regulates signaling. `ATP` and $ATP$." decorationScope={scope} />
+							</div>
+							<div data-testid="streaming-host">
+								<MessageResponse streaming decorationScope="teaching:settled">ATP streaming text</MessageResponse>
+							</div>
+							<div data-testid="host-md">
+								<HostMarkdown text="ATP inside host markdown" />
+							</div>
+						</PluginManagerContext.Provider>,
+					);
+				});
+			};
+
+			try {
+				manager.reconcile([pluginInfo()]);
+				await tick();
+				await renderAll();
+
+				// Initially 0 spans
+				assert.equal(host.querySelectorAll('[data-testid="settled-host"] .lh-plugin-inline-decorator').length, 0);
+
+				// Register decorator -> rev 0 -> 1 -> renders ATP span (skips inline code and KaTeX!)
+				await act(async () => {
+					pluginCtx.registerInlineDecorator({
+						id: "terms",
+						match(text) {
+							const out: Array<{ start: number; end: number; key: string }> = [];
+							for (const term of activeTerms) {
+								let from = 0;
+								while (true) {
+									const idx = text.indexOf(term, from);
+									if (idx < 0) break;
+									out.push({ start: idx, end: idx + term.length, key: term.toLowerCase() });
+									from = idx + term.length;
+								}
+							}
+							return out;
+						},
+					});
+				});
+
+				const settledSpans = () => [...host.querySelectorAll('[data-testid="settled-host"] .lh-plugin-inline-decorator')];
+				assert.equal(settledSpans().length, 1);
+				assert.equal(settledSpans()[0]!.textContent, "ATP");
+				assert.equal(settledSpans()[0]!.getAttribute("data-plugin-decorator"), "glossary-fixture/terms");
+				assert.equal(settledSpans()[0]!.getAttribute("data-decorator-key"), "atp");
+				assert.equal(settledSpans()[0]!.getAttribute("data-decorator-scope"), "practice:settled");
+				assert.equal(settledSpans()[0]!.getAttribute("tabindex"), "0");
+				assert.equal(settledSpans()[0]!.getAttribute("role"), null);
+
+				// Streaming and HostMarkdown NEVER decorated
+				assert.equal(host.querySelectorAll('[data-testid="streaming-host"] .lh-plugin-inline-decorator').length, 0);
+				assert.equal(host.querySelectorAll('[data-testid="host-md"] .lh-plugin-inline-decorator').length, 0);
+
+				// refreshInlineDecorators picks up newly added term GTP (rev 1 -> 2)
+				activeTerms = ["ATP", "GTP"];
+				await act(async () => {
+					pluginCtx.refreshInlineDecorators();
+				});
+				assert.deepEqual(settledSpans().map((s) => s.textContent), ["ATP", "GTP"]);
+
+				// Flip practice:settled -> practice:prompt -> ZERO spans (spoiler-safe!)
+				scope = "practice:prompt";
+				await renderAll();
+				assert.equal(settledSpans().length, 0, "prompt scope must clear all default spans immediately");
+
+				// Flip practice:prompt -> practice:settled -> spans restored!
+				scope = "practice:settled";
+				await renderAll();
+				assert.deepEqual(settledSpans().map((s) => s.textContent), ["ATP", "GTP"]);
+
+				// Unrelated snapshot update (registerView / refreshActions) does NOT re-render MessageResponse
+				const rendersBefore = staticRenderCount;
+				await act(async () => {
+					pluginCtx.registerView({ id: "overview", name: "Overview", mount() {} });
+					pluginCtx.refreshActions();
+				});
+				assert.equal(staticRenderCount, rendersBefore);
+
+				// Disable plugin -> stop(life) clears decorators and bumps decoratorRevision -> 0 spans!
+				await act(async () => {
+					manager.reconcile([pluginInfo("glossary-fixture", { enabled: false, status: "disabled" })]);
+				});
+				assert.equal(settledSpans().length, 0, "disabling plugin must clear all inline spans immediately");
+			} finally {
+				await act(async () => root.unmount());
+				releaseSource();
+				await manager.dispose();
+			}
+		});
+	});
+
+	it("preserves exact readSourceText and captureSelection offsets across decorated spans", async () => {
+		await withDom(async (dom) => {
+			const viewport = dom.document.createElement("div");
+			dom.document.body.appendChild(viewport);
+
+			const plain = dom.document.createElement("div");
+			plain.setAttribute("data-source-message-id", "msg-plain");
+			plain.innerHTML = "<p>The enzyme ATP synthase generates ATP rapidly.</p>";
+
+			const decorated = dom.document.createElement("div");
+			decorated.setAttribute("data-source-message-id", "msg-dec");
+			decorated.innerHTML =
+				'<p>The enzyme <span class="lh-plugin-inline-decorator" data-plugin-decorator="g/terms" data-decorator-key="atp" data-decorator-scope="teaching:settled" tabindex="0">ATP</span> synthase generates <span class="lh-plugin-inline-decorator" data-plugin-decorator="g/terms" data-decorator-key="atp" data-decorator-scope="teaching:settled" tabindex="0">ATP</span> rapidly.</p>';
+
+			viewport.appendChild(plain);
+			viewport.appendChild(decorated);
+
+			const plainText = readSourceText([plain]);
+			const decText = readSourceText([decorated]);
+			assert.equal(decText.text, plainText.text);
+
+			// Verify selectorFromBoundaries + captureSelection starting before first decorated span and ending inside second decorated span
+			const p = decorated.querySelector("p")!;
+			const firstText = p.childNodes[0]!; // "The enzyme "
+			const secondSpanText = p.querySelectorAll("span")[1]!.firstChild!; // "ATP"
+
+			const directSelector = selectorFromBoundaries(
+				decText.text,
+				decText.chunks,
+				{ node: firstText, offset: 4 },
+				{ node: secondSpanText, offset: 2 },
+			);
+			assert.ok(directSelector);
+			assert.equal(directSelector.text, "enzyme ATP synthase generates AT");
+
+			// Faithful DOM-order Range shim for linkedom (which lacks Range.setStart/intersectsNode)
+			const orderedNodes = (rootNode: Node): Node[] => {
+				const list: Node[] = [];
+				const walk = (n: Node) => {
+					list.push(n);
+					for (const c of Array.from(n.childNodes)) walk(c);
+				};
+				walk(rootNode);
+				return list;
+			};
+			const makeRange = (startContainer: Node, startOffset: number, endContainer: Node, endOffset: number): Range => {
+				const r = {
+					startContainer,
+					startOffset,
+					endContainer,
+					endOffset,
+					cloneRange: () => makeRange(r.startContainer, r.startOffset, r.endContainer, r.endOffset),
+					setStart: (n: Node, o: number) => {
+						r.startContainer = n;
+						r.startOffset = o;
+					},
+					setEnd: (n: Node, o: number) => {
+						r.endContainer = n;
+						r.endOffset = o;
+					},
+					setStartBefore: (n: Node) => {
+						r.startContainer = n.parentNode!;
+						r.startOffset = Array.from(n.parentNode!.childNodes).indexOf(n as ChildNode);
+					},
+					setEndAfter: (n: Node) => {
+						r.endContainer = n.parentNode!;
+						r.endOffset = Array.from(n.parentNode!.childNodes).indexOf(n as ChildNode) + 1;
+					},
+					intersectsNode: (n: Node) => {
+						const nodes = orderedNodes(viewport);
+						const a = nodes.indexOf(r.startContainer);
+						const b = nodes.indexOf(r.endContainer);
+						const idx = nodes.indexOf(n);
+						return a >= 0 && b >= 0 && idx >= Math.min(a, b) && idx <= Math.max(a, b);
+					},
+				};
+				return r as unknown as Range;
+			};
+			const range = makeRange(firstText, 4, secondSpanText, 2);
+			if (!dom.window.getComputedStyle) {
+				(dom.window as unknown as Record<string, unknown>).getComputedStyle = () => ({ userSelect: "text" });
+			}
+			const selection = {
+				isCollapsed: false,
+				rangeCount: 1,
+				getRangeAt: () => range,
+			} as unknown as Selection;
+
+			const captured = captureSelection(viewport, selection);
+			assert.ok(captured);
+			assert.equal(captured.messageId, "msg-dec");
+			assert.equal(captured.selector.text, "enzyme ATP synthase generates AT");
+			assert.equal(captured.selector.start, plainText.text.indexOf("enzyme ATP synthase generates AT"));
+			assert.equal(captured.selector.end, captured.selector.start + "enzyme ATP synthase generates AT".length);
+			assert.deepEqual(captured.selector, directSelector);
+		});
+	});
+
+	it("delegates hover, keyboard focus, click, Enter/Space on session root while suppressing drag-select focusin and non-collapsed click", async () => {
+		await withDom(async (dom) => {
+			const enters: PluginInlineDecoratorEvent[] = [];
+			const leaves: PluginInlineDecoratorEvent[] = [];
+			const activates: PluginInlineDecoratorEvent[] = [];
+
+			const { manager } = makeManager({
+				activate(ctx) {
+					ctx.registerInlineDecorator({
+						id: "terms",
+						match: () => [],
+						onEnter: (e) => enters.push(e),
+						onLeave: (e) => leaves.push(e),
+						onActivate: (e) => activates.push(e),
+					});
+				},
+			});
+			manager.reconcile([pluginInfo()]);
+			await tick();
+
+			let clock = 1_000;
+			const scopeEl = dom.document.createElement("div");
+			scopeEl.innerHTML =
+				'<div data-source-message-id="msg-42"><p>See <span id="term" class="lh-plugin-inline-decorator" data-plugin-decorator="glossary-fixture/terms" data-decorator-key="atp" data-decorator-scope="teaching:settled" tabindex="0">ATP</span> here.</p></div>';
+			dom.document.body.appendChild(scopeEl);
+			const span = scopeEl.querySelector("#term") as HTMLElement;
+
+			let collapsed = true;
+			(dom.window as unknown as Record<string, unknown>).getSelection = () => ({ isCollapsed: collapsed });
+
+			const detach = attachInlineDecoratorEvents({
+				root: scopeEl,
+				manager,
+				controller: null,
+				now: () => clock,
+			});
+
+			try {
+				// 1. Mouse drag-select: pointerdown -> focusin within 300ms MUST NOT fire onEnter
+				const pd = new dom.window.Event("pointerdown", { bubbles: true });
+				span.dispatchEvent(pd);
+				clock += 50;
+				span.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+				assert.equal(enters.length, 0, "focusin during pointerdown/drag must be suppressed");
+
+				// Non-collapsed click after drag MUST NOT fire onActivate
+				collapsed = false;
+				span.dispatchEvent(new dom.window.Event("pointerup", { bubbles: true }));
+				span.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+				assert.equal(activates.length, 0, "click with active text selection must be suppressed");
+
+				// focusin within 300ms after pointerup STILL suppressed
+				clock += 100;
+				span.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+				assert.equal(enters.length, 0, "focusin within 300ms of pointer interaction must be suppressed");
+
+				// 2. Collapsed click fires onActivate with live element & sourceMessageId
+				collapsed = true;
+				span.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+				assert.equal(activates.length, 1);
+				assert.equal(activates[0]!.element, span);
+				assert.equal(activates[0]!.key, "atp");
+				assert.equal(activates[0]!.matchedText, "ATP");
+				assert.equal(activates[0]!.scope, "teaching:settled");
+				assert.equal(activates[0]!.sourceMessageId, "msg-42");
+				assert.equal(activates[0]!.element.closest("[data-source-message-id]")?.getAttribute("data-source-message-id"), "msg-42");
+
+				// 3. Keyboard Tab focus (after keydown or >300ms) fires onEnter with inputType "keyboard"
+				clock += 400;
+				span.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+				assert.equal(enters.length, 1);
+				assert.equal(enters[0]!.inputType, "keyboard");
+				assert.equal(enters[0]!.key, "atp");
+
+				// Enter key activates
+				const enterEvt = Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" });
+				span.dispatchEvent(enterEvt);
+				assert.equal(activates.length, 2);
+				assert.equal(activates[1]!.inputType, "keyboard");
+				assert.equal(enterEvt.defaultPrevented, true);
+
+				// Space key activates
+				const spaceEvt = Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: " " });
+				span.dispatchEvent(spaceEvt);
+				assert.equal(activates.length, 3);
+				assert.equal(spaceEvt.defaultPrevented, true);
+
+				// focusout fires onLeave
+				span.dispatchEvent(new dom.window.Event("focusout", { bubbles: true }));
+				assert.equal(leaves.length, 1);
+
+				// 4. pointerover / pointerout fires enter / leave
+				const over = Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 });
+				span.dispatchEvent(over);
+				assert.equal(enters.length, 2);
+				assert.equal(enters[1]!.inputType, "mouse");
+				const out = Object.assign(new dom.window.Event("pointerout", { bubbles: true }), { pointerType: "mouse" });
+				span.dispatchEvent(out);
+				assert.equal(leaves.length, 2);
+
+				// 5. Inert ancestor makes scope ineligible -> suppresses click & enter
+				scopeEl.setAttribute("inert", "");
+				span.dispatchEvent(over);
+				span.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+				assert.equal(enters.length, 2);
+				assert.equal(activates.length, 3);
+			} finally {
+				detach();
+				await manager.dispose();
+			}
+		});
+	});
+
+	it("validates registerSelectionAction SVGs, isolates throwing when/run callbacks, and reports errors via manager", async () => {
+		const rejectedSvgs = [
+			"<div>not svg</div>",
+			"<svg><script>alert(1)</script></svg>",
+			'<svg onload="alert(1)"><path d="M0 0"/></svg>',
+			'<svg><a href="javascript:alert(1)"><path d="M0 0"/></a></svg>',
+			'<svg><image href="data:image/svg+xml;base64,PHN2Zz4="/></svg>',
+			"<svg><foreignObject><div>hi</div></foreignObject></svg>",
+			'<svg><iframe src="https://evil.test"></iframe></svg>',
+			'<svg><object data="x"></object></svg>',
+			'<svg><embed src="x"/></svg>',
+		];
+
+		let ctxRef!: PluginFrontendContext;
+		const { manager } = makeManager({
+			activate(ctx) {
+				ctxRef = ctx;
+				ctx.registerSelectionAction({
+					id: "good-action",
+					label: "Glossary",
+					icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16"/></svg>',
+					when: (sel) => sel.text.length > 0,
+					run: () => true,
+				});
+				ctx.registerSelectionAction({
+					id: "bad-when",
+					label: "Broken When",
+					when: () => {
+						throw new Error("when exploded");
+					},
+					run: () => true,
+				});
+				ctx.registerSelectionAction({
+					id: "bad-run",
+					label: "Broken Run",
+					run: () => {
+						throw new Error("run exploded");
+					},
+				});
+			},
+		});
+		manager.reconcile([pluginInfo()]);
+		await tick();
+
+		for (const badSvg of rejectedSvgs) {
+			assert.throws(
+				() =>
+					ctxRef.registerSelectionAction({
+						id: "evil",
+						label: "Evil",
+						icon: badSvg,
+						run: () => {},
+					}),
+				/SVG/i,
+				`Expected SVG rejection for: ${badSvg}`,
+			);
+		}
+
+		const built = manager.buildSelectionActions({ sessionId: "chat-1", sessionKind: "teaching" });
+		assert.equal(built.length, 3);
+		const capture = {
+			messageId: "m1",
+			range: {} as Range,
+			selector: { text: "ATP", start: 0, end: 3, prefix: "", suffix: "" },
+		};
+
+		// Good action visible and carries validated iconSvg
+		assert.equal(built[0]!.visible(capture), true);
+		assert.ok(built[0]!.iconSvg?.startsWith("<svg"));
+
+		// Throwing when fails closed and reports via manager
+		assert.equal(built[1]!.visible(capture), false);
+		await tick();
+		assert.match(manager.getSnapshot().plugins[0]!.error ?? "", /when exploded/);
+
+		// Throwing run fails closed and reports via manager
+		assert.equal(built[2]!.onSelect(capture), false);
+		assert.match(manager.getSnapshot().plugins[0]!.error ?? "", /run exploded/);
+
+		await manager.dispose();
+	});
+
+	it("routes ctx.app.openSideChat by pathname, validates segment before dictation finish, trims quote before clamping, and focuses docked side-thread after PluginSurface.dispose()", async () => {
+		const assistantMessage: LhMessage = {
+			id: "m-settled-1",
+			role: "assistant",
+			content: [{ type: "text", text: "ATP synthase produces ATP." }],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "test",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "stop",
+			timestamp: 1,
+		};
+
+		// 1. Pure preparation checks: trim BEFORE clamp, blank quote drop, draft clamp, cross-chat sourceMessageId rejection
+		assert.equal(buildPluginSideChatOpenArgs([assistantMessage], { sourceMessageId: "other-chat-msg" }), null);
+		assert.equal(buildPluginSideChatOpenArgs([], { quote: "ATP" }), null);
+
+		const paddedQuote = `   ${"q".repeat(SIDE_QUOTE_MAX_CHARS)}   `;
+		const prepared = buildPluginSideChatOpenArgs([assistantMessage], {
+			quote: paddedQuote,
+			draft: "d".repeat(SIDE_QUESTION_MAX_CHARS + 500),
+		});
+		assert.ok(prepared);
+		assert.equal(prepared.passage?.text.length, SIDE_QUOTE_MAX_CHARS);
+		assert.equal(prepared.passage?.text, "q".repeat(SIDE_QUOTE_MAX_CHARS));
+		assert.equal(prepared.passage?.sourceMessageId, "m-settled-1");
+		assert.equal(prepared.draft?.length, SIDE_QUESTION_MAX_CHARS);
+		assert.deepEqual(prepared.anchor, { kind: "composer" });
+
+		// Verify generated citation passes real server parseSideAskInput without throwing SideChatInputError!
+		const serialized = serializeCitation({
+			version: 1,
+			chatId: "chat-1",
+			messageId: prepared.passage!.sourceMessageId,
+			text: prepared.passage!.text,
+			start: 0,
+			end: prepared.passage!.text.length,
+			prefix: "",
+			suffix: "",
+		});
+		const parsed = parseSideAskInput({
+			anchor: { messageId: "m-settled-1", partId: "m-settled-1-t0", blockIndex: 0, blockText: "Teaching segment." },
+			text: "Explain this",
+			quotes: [prepared.passage!.text],
+			quoteCitations: [serialized],
+		});
+		assert.equal(parsed.quotes[0], "q".repeat(SIDE_QUOTE_MAX_CHARS));
+
+		// Blank/whitespace quote is dropped cleanly
+		const blankQuote = buildPluginSideChatOpenArgs([assistantMessage], { quote: "   \n\t  ", draft: "Question?" });
+		assert.ok(blankQuote);
+		assert.equal(blankQuote.passage, undefined);
+		assert.equal(blankQuote.draft, "Question?");
+
+		// 2. Route-keyed bridge + dictation guard
+		let ctxRef!: PluginFrontendContext;
+		const { manager, setPath } = makeManager({
+			activate(ctx) {
+				ctxRef = ctx;
+			},
+		});
+		manager.reconcile([pluginInfo()]);
+		await tick();
+
+		let finishForCalls = 0;
+		const openedArgs: Array<ReturnType<typeof buildPluginSideChatOpenArgs>> = [];
+		const unregisterBridge = manager.registerSessionSideChat("/chat/chat-1", (options) => {
+			const args = buildPluginSideChatOpenArgs([assistantMessage], options);
+			if (!args) return false;
+			finishForCalls++;
+			openedArgs.push(args);
+			return true;
+		});
+
+		// Cross-chat / invalid message returns false BEFORE dictation finish
+		assert.equal(ctxRef.app.openSideChat({ sourceMessageId: "foreign-msg", quote: "hi" }), false);
+		assert.equal(finishForCalls, 0);
+
+		// Different pathname (e.g., plugin overview) returns false
+		setPath("/plugins/glossary-fixture/overview");
+		assert.equal(ctxRef.app.openSideChat({ quote: "ATP", draft: "Why?" }), false);
+		assert.equal(finishForCalls, 0);
+
+		// Matching pathname succeeds
+		setPath("/chat/chat-1");
+		assert.equal(ctxRef.app.openSideChat({ quote: "  ATP  ", draft: "Explain ATP" }), true);
+		assert.equal(finishForCalls, 1);
+		assert.equal(openedArgs[0]?.passage?.text, "ATP");
+		assert.equal(openedArgs[0]?.draft, "Explain ATP");
+
+		unregisterBridge();
+		await manager.dispose();
+
+		// 3. Already-open docked SideThreadBody receives focus after PluginSurface.dispose() via focusNonce + queueMicrotask
+		await withDom(async (dom) => {
+			const store = createPluginUiStore();
+			const lifetime = new AbortController();
+			const ui = store.createUi({ signal: lifetime.signal });
+			const root = createRoot(dom.document.getElementById("root")!);
+
+			let surfaceTarget: PluginSurfaceTarget | undefined;
+			let sideState: SideThreadState = sideThreadReducer(null, {
+				type: "open",
+				segmentId: "m-settled-1",
+				anchor: { kind: "composer" },
+			})!;
+			sideState = sideThreadReducer(sideState, { type: "mode", mode: "panel" })!;
+			let setExternalState!: (next: SideThreadState) => void;
+
+			function Harness() {
+				const bodyRef = useRef<HTMLDivElement>(null);
+				const [state, setState] = React.useState<SideThreadState>(sideState);
+				setExternalState = setState;
+				surfaceTarget = usePageSurfaceBoundary({ active: true, viewKey: "chat-1", bodyRef });
+				return (
+					<div ref={bodyRef} className="relative flex">
+						<div data-testid="main-pane">
+							<button type="button" data-testid="opener">Opener</button>
+							<SideThreadBody
+								state={state}
+								chatId="chat-1"
+								draft="Explain ATP"
+								onAsk={async () => true}
+								onStop={() => {}}
+								onExpand={() => {}}
+								onFloat={() => {}}
+								onClose={() => {}}
+							/>
+						</div>
+						<SurfaceRegion target={surfaceTarget} />
+					</div>
+				);
+			}
+
+			try {
+				await act(async () => {
+					root.render(
+						<InteractionLayersProvider>
+							<Harness />
+							<PluginUiHost store={store} />
+						</InteractionLayersProvider>,
+					);
+				});
+				const opener = dom.document.querySelector('[data-testid="opener"]') as HTMLElement;
+				opener.focus();
+				assert.ok(surfaceTarget);
+
+				// Open PluginSurface covering the docked SideThreadBody (sets inert on main-pane!)
+				let handle!: ReturnType<typeof ui.openSurface>;
+				await act(async () => {
+					handle = ui.openSurface(
+						surfaceTarget!,
+						{ title: "Term detail", content: (el) => { el.textContent = "Detail"; } },
+						{ signal: lifetime.signal },
+					);
+				});
+				const mainPane = dom.document.querySelector('[data-testid="main-pane"]')!;
+				assert.equal(mainPane.hasAttribute("inert"), true);
+
+				// Dispose surface AND re-open same docked side-thread in same tick!
+				await act(async () => {
+					handle.dispose();
+					const reopened = sideThreadReducer(sideState, {
+						type: "open",
+						segmentId: "m-settled-1",
+						anchor: { kind: "composer" },
+						passage: { text: "ATP", sourceMessageId: "m-settled-1" },
+					})!;
+					setExternalState(reopened);
+				});
+				await tick();
+
+				assert.equal(mainPane.hasAttribute("inert"), false);
+				const sideInput = dom.document.querySelector('[data-testid="side-thread-input"]');
+				assert.equal(dom.document.activeElement, sideInput, "already-open docked side-thread input must receive focus after PluginSurface.dispose()");
+			} finally {
+				lifetime.abort();
+				await act(async () => root.unmount());
+			}
+		});
+	});
+
+	it("binds and clears the active inline decorator source via PluginsProvider and isolates throwing visible predicates in SelectionToolbar (z-[70])", async () => {
+		await withDom(async (dom) => {
+			// 1. PluginsProvider lifecycle binds and clears the module-level decorator source
+			const prevFetch = globalThis.fetch;
+			(globalThis as unknown as Record<string, unknown>).fetch = async () =>
+				Response.json({ plugins: [], directory: "/tmp/plugins" });
+			const notifySource: NotifySource = {
+				onEvent: () => {},
+				onOpen: () => {},
+				close: () => {},
+			};
+			const router = {
+				back() {},
+				forward() {},
+				refresh() {},
+				push() {},
+				replace() {},
+				prefetch() {},
+			};
+			const root = createRoot(dom.document.getElementById("root")!);
+			try {
+				assert.equal(getActiveInlineDecoratorSource(), null);
+				await act(async () => {
+					root.render(
+						<AppRouterContext.Provider value={router as never}>
+							<ServerEventsProvider connect={() => notifySource}>
+								<PluginsProvider>
+									<div data-testid="inside-provider" />
+								</PluginsProvider>
+							</ServerEventsProvider>
+						</AppRouterContext.Provider>,
+					);
+				});
+				assert.ok(getActiveInlineDecoratorSource() !== null, "PluginsProvider must bind active inline decorator source on mount");
+
+				await act(async () => root.unmount());
+				await tick();
+				assert.equal(getActiveInlineDecoratorSource(), null, "PluginsProvider must clear active inline decorator source on unmount");
+			} finally {
+				globalThis.fetch = prevFetch;
+				delete (dom.window as unknown as { __lhPluginWindow?: unknown }).__lhPluginWindow;
+			}
+
+			// 2. SelectionToolbar raises z-index to z-[70] and fails closed when action.visible throws at selectionchange (line 131) & render (line 41)
+			const viewport = dom.document.createElement("div");
+			viewport.innerHTML = '<div data-source-message-id="msg-1"><p>ATP powers transport</p></div>';
+			dom.document.body.appendChild(viewport);
+			const rect = { left: 0, top: 0, right: 400, bottom: 200, width: 400, height: 200 };
+			viewport.getBoundingClientRect = () => rect as DOMRect;
+			(dom.window as unknown as Record<string, unknown>).getComputedStyle = () => ({
+				overflowX: "visible",
+				overflowY: "visible",
+				userSelect: "text",
+			});
+			(dom.window as unknown as Record<string, unknown>).innerWidth = 1024;
+			(dom.window as unknown as Record<string, unknown>).innerHeight = 768;
+			(dom.window as unknown as Record<string, unknown>).requestAnimationFrame = (cb: FrameRequestCallback) => {
+				cb(0);
+				return 1;
+			};
+			(dom.window as unknown as Record<string, unknown>).cancelAnimationFrame = () => {};
+
+			const textNode = viewport.querySelector("p")!.firstChild!;
+			const fakeRange = {
+				commonAncestorContainer: textNode,
+				startContainer: textNode,
+				startOffset: 0,
+				endContainer: textNode,
+				endOffset: 3,
+				cloneRange: () => fakeRange,
+				setStart: () => {},
+				setEnd: () => {},
+				setStartBefore: () => {},
+				setEndAfter: () => {},
+				intersectsNode: (n: Node) => n === textNode || n === viewport.firstElementChild,
+				selectNodeContents: () => {},
+				toString: () => "ATP",
+				getBoundingClientRect: () => ({ left: 10, top: 10, right: 40, bottom: 28, width: 30, height: 18 }),
+				getClientRects: () => [{ left: 10, top: 10, right: 40, bottom: 28, width: 30, height: 18 }],
+			};
+			(dom.document as unknown as Record<string, unknown>).createRange = () => fakeRange;
+			(dom.document as unknown as Record<string, unknown>).createTreeWalker = () => ({ nextNode: () => null });
+			(dom.window as unknown as Record<string, unknown>).getSelection = () => ({
+				isCollapsed: false,
+				rangeCount: 1,
+				getRangeAt: () => fakeRange,
+				removeAllRanges: () => {},
+			});
+
+			const reported: unknown[] = [];
+			const toolbarRoot = createRoot(dom.document.getElementById("root")!);
+			try {
+				await act(async () => {
+					toolbarRoot.render(
+						<SelectionToolbar
+							viewport={viewport}
+							actions={[
+								{
+									id: "throwing",
+									label: "Throw",
+									ariaLabel: "Throw",
+									visible: () => {
+										throw new Error("visible crash");
+									},
+									onSelect: () => true,
+									onError: (err) => reported.push(err),
+								},
+								{
+									id: "safe-plugin",
+									label: "Save term",
+									ariaLabel: "Save term",
+									iconSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
+									visible: () => true,
+									onSelect: () => true,
+								},
+							]}
+						/>,
+					);
+				});
+
+				await act(async () => {
+					dom.document.dispatchEvent(new dom.window.Event("selectionchange"));
+					await new Promise((r) => setTimeout(r, 20));
+				});
+
+				const toolbar = dom.document.querySelector('[data-testid="selection-toolbar"]');
+				assert.ok(toolbar, "SelectionToolbar must still render when a sibling action's visible() throws");
+				assert.ok(toolbar.getAttribute("class")?.includes("z-[70]"), "SelectionToolbar must have z-[70]");
+				assert.deepEqual([...toolbar.querySelectorAll("button")].map((b) => b.textContent), ["Save term"]);
+				assert.ok(toolbar.querySelector('[data-slot="selection-action-icon"] svg'), "Validated plugin SVG icon must render");
+				assert.ok(reported.length >= 1, "Throwing visible() must report through onError");
+			} finally {
+				await act(async () => toolbarRoot.unmount());
+			}
+		});
+	});
+});

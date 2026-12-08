@@ -276,6 +276,104 @@ export interface PluginToolRenderer {
 	 * Presentation alone does not create pending learner input or run a tool. */
 	mount(container: HTMLElement, tool: PluginToolRenderProps): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
+/** Host rendering scopes eligible for inline prose decoration.
+ * Default registrations target only settled scopes so active questions and
+ * practice problems do not receive spoiler highlights. */
+export type PluginInlineDecoratorScope =
+	| "teaching:settled"
+	| "teaching:prompt"
+	| "practice:settled"
+	| "practice:prompt";
+/** A matched UTF-16 character range within a single prose text node. */
+export interface PluginInlineDecorationRange {
+	/** Inclusive UTF-16 start offset within the text node. */
+	start: number;
+	/** Exclusive UTF-16 end offset within the text node. */
+	end: number;
+	/** Plugin-defined key written to the rendered span's `data-decorator-key`. */
+	key: string;
+}
+/** Context passed to `PluginInlineDecorator.match`. */
+export interface PluginInlineDecoratorMatchContext {
+	readonly scope: PluginInlineDecoratorScope;
+}
+/** Event payload passed to inline decorator interaction callbacks. */
+export interface PluginInlineDecoratorEvent {
+	/** Live decorated `<span>` element; inspect `element.closest("[data-source-message-id]")` as needed. */
+	readonly element: HTMLElement;
+	/** Plugin-defined key from `PluginInlineDecorationRange.key`. */
+	readonly key: string;
+	/** Visible text content of the decorated span. */
+	readonly matchedText: string;
+	/** Rendering scope in which the span was emitted. */
+	readonly scope: PluginInlineDecoratorScope;
+	/** Enclosing settled tutor message ID, when inside a source passage. */
+	readonly sourceMessageId?: string;
+	/** Input modality that triggered the callback. */
+	readonly inputType: "mouse" | "pen" | "touch" | "keyboard";
+}
+/** Inline prose decorator that wraps matched text ranges in plain, selectable spans. */
+export interface PluginInlineDecorator {
+	/** Route-safe identifier unique within this plugin (1–128 characters). */
+	id: string;
+	/** Scopes to decorate. Defaults to `["teaching:settled", "practice:settled"]`. */
+	scopes?: readonly PluginInlineDecoratorScope[];
+	/** Return matched character ranges for one prose text node. Must be synchronous;
+	 * host validates bounds, caps ranges per node, resolves overlaps and isolates errors. */
+	match(text: string, context: PluginInlineDecoratorMatchContext): readonly PluginInlineDecorationRange[];
+	/** Invoked on pointer hover or keyboard `:focus-visible` entry (suppressed during drag-select). */
+	onEnter?(event: PluginInlineDecoratorEvent): void;
+	/** Invoked when pointer or focus leaves the decorated span. */
+	onLeave?(event: PluginInlineDecoratorEvent): void;
+	/** Invoked on collapsed click or Enter/Space keyboard activation. */
+	onActivate?(event: PluginInlineDecoratorEvent): void;
+}
+/** Snapshot of a learner's prose selection passed to plugin selection actions. */
+export interface PluginSelectionContext {
+	/** Selected plain text from the tutor message. */
+	readonly text: string;
+	/** Enclosing settled tutor message ID. */
+	readonly sourceMessageId: string;
+	/** Active session ID. */
+	readonly sessionId: string;
+	/** Active session kind. */
+	readonly sessionKind: "teaching" | "practice";
+	/** Exact text-quote selector for the selection within the message. */
+	readonly selector: Readonly<{
+		text: string;
+		start: number;
+		end: number;
+		prefix: string;
+		suffix: string;
+	}>;
+}
+/** Custom action button appended to the floating text-selection toolbar. */
+export interface PluginSelectionAction {
+	/** Route-safe identifier unique within this plugin (1–128 characters). */
+	id: string;
+	/** Button label shown in the selection toolbar. */
+	label: string;
+	/** Accessible button label; defaults to `label`. */
+	ariaLabel?: string;
+	/** Optional validated inline `<svg>` icon markup; scripts, handlers and active content are rejected. */
+	icon?: string;
+	/** Optional visibility predicate evaluated per selection; thrown errors fail closed and are reported. */
+	when?(context: PluginSelectionContext): boolean;
+	/** Execute for the current selection. Returning `false` keeps the toolbar open;
+	 * `void`, `true` or a Promise closes it. Thrown/rejected errors are reported. */
+	run(context: PluginSelectionContext): boolean | void | Promise<boolean | void>;
+}
+/** Options for opening the current session's side conversation without auto-sending. */
+export interface PluginOpenSideChatOptions {
+	/** Optional settled message ID whose segment should open; defaults to the current segment. */
+	sourceMessageId?: string;
+	/** Optional passage quote attached to the next side question (trimmed and clamped to host limits). */
+	quote?: string;
+	/** Optional draft prefilled into the side question input (clamped to host limits; never auto-sent). */
+	draft?: string;
+	/** Optional live DOM element anchoring a floating popover; detached elements fall back to the composer. */
+	anchor?: HTMLElement | null;
+}
 /** Frontend activation scope, once per enabled plugin per window. Registrations,
  * subscriptions and UI expire with this activation; backend work is server-owned. */
 export interface PluginFrontendContext {
@@ -330,6 +428,15 @@ export interface PluginFrontendContext {
 	 * versions. Invalid/duplicate registrations throw. Returns unregister; does not
 	 * pose, process or conclude a problem by rendering it. */
 	registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
+	/** Register an inline prose decorator for settled (or opted-in prompt) Markdown scopes.
+	 * Emits plain selectable `<span>` elements without altering copy/selection semantics.
+	 * Invalid/duplicate registrations throw; returned unregister clears highlights immediately. */
+	registerInlineDecorator(decorator: PluginInlineDecorator): () => void;
+	/** Notify the host to re-run inline decorators on static rendered prose after plugin data updates. */
+	refreshInlineDecorators(): void;
+	/** Register a custom action button in the session text-selection toolbar.
+	 * Invalid definitions or unsafe SVG icons throw; returned unregister removes the button. */
+	registerSelectionAction(action: PluginSelectionAction): () => void;
 	/** Invoke this plugin's named backend operation with JSON-compatible input and
 	 * resolve its result. Rejects on serialization, transport, backend or activation
 	 * failure. T is a caller annotation, not runtime validation; no caller signal or
@@ -368,6 +475,10 @@ export interface PluginFrontendContext {
 		openView(id: string): void;
 		/** Open this plugin's dedicated Settings page, not package management. */
 		openSettings(): void;
+		/** Open the active session's side conversation without auto-sending.
+		 * Returns true when an active session handled the request; false outside
+		 * a live session, when no matching settled segment exists, or after expiry. */
+		openSideChat(options?: PluginOpenSideChatOptions): boolean;
 	};
 }
 export interface PluginFrontendModule {

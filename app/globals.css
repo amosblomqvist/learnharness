@@ -889,3 +889,35 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* Inline plugin prose decorators (components/md-inline-decorators.ts):
+   plain selectable spans with subtle underline affordance, explicit color/
+   underline transitions (never transition: all), keyboard-only focus ring,
+   and reduced-motion respect. */
+.lh-plugin-inline-decorator {
+	cursor: pointer;
+	text-decoration-line: underline;
+	text-decoration-style: dotted;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.2em;
+	text-decoration-color: color-mix(in oklab, currentColor 42%, transparent);
+	border-radius: 0.1875rem;
+	transition: color 120ms ease, text-decoration-color 120ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.lh-plugin-inline-decorator:hover {
+		text-decoration-color: var(--lh-accent, var(--primary));
+	}
+}
+
+.lh-plugin-inline-decorator:focus-visible {
+	box-shadow: 0 0 0 2px var(--ring);
+	text-decoration-color: var(--lh-accent, var(--primary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-plugin-inline-decorator {
+		transition: none;
+	}
+}

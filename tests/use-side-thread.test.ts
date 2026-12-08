@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { sideThreadReducer as reduce, type SideThreadState } from "../components/use-side-thread.ts";
-import type { SideChatThread } from "../src/core/contracts/chat.ts";
+import { buildPluginSideChatOpenArgs, sideThreadReducer as reduce, type SideThreadState } from "../components/use-side-thread.ts";
+import { SIDE_QUESTION_MAX_CHARS, SIDE_QUOTE_MAX_CHARS, type LhMessage, type SideChatThread } from "../src/core/index.ts";
 
 const anchor = { kind: "composer" as const };
 const thread: SideChatThread = { id: "side_lesson", anchor: { messageId: "lesson", partId: "lesson-t0", blockIndex: 0, blockText: "Explanation" },
@@ -71,5 +71,45 @@ describe("one durable side companion", () => {
 		assert.equal(failed?.failedQuestion, "Why?");
 		assert.equal(failed?.answering, false);
 		assert.equal(reduce(failed, { type: "start", threadId: thread.id })?.error, undefined);
+	});
+	it("bumps focusNonce on every explicit open, including re-opening an already-open docked thread", () => {
+		const first = open();
+		assert.equal(first.focusNonce, 1);
+		const docked = reduce(first, { type: "mode", mode: "panel" })!;
+		assert.equal(docked.focusNonce, 1);
+		const reopened = reduce(docked, { type: "open", segmentId: "lesson", anchor, passage: { text: "Term", sourceMessageId: "lesson" } })!;
+		assert.equal(reopened.focusNonce, 2);
+		assert.equal(reopened.mode, "panel");
+	});
+	it("prepares plugin side-chat open args with trim-before-clamp quote, blank quote drop, draft clamp, and detached anchor fallback", () => {
+		const settled: LhMessage = {
+			id: "lesson",
+			role: "assistant",
+			content: [{ type: "text", text: "ATP powers cellular work." }],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "test",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "stop",
+			timestamp: 1,
+		};
+		assert.equal(buildPluginSideChatOpenArgs([settled], { sourceMessageId: "missing" }), null);
+		assert.equal(buildPluginSideChatOpenArgs([settled], { sourceMessageId: "   " }), null);
+		assert.equal(buildPluginSideChatOpenArgs([], { quote: "ATP" }), null);
+
+		const trimmed = buildPluginSideChatOpenArgs([settled], {
+			quote: `  ${"a".repeat(SIDE_QUOTE_MAX_CHARS)}  `,
+			draft: "d".repeat(SIDE_QUESTION_MAX_CHARS + 100),
+			anchor: { nodeType: 1, isConnected: false } as unknown as HTMLElement,
+		});
+		assert.ok(trimmed);
+		assert.equal(trimmed.passage?.text, "a".repeat(SIDE_QUOTE_MAX_CHARS));
+		assert.equal(trimmed.passage?.sourceMessageId, "lesson");
+		assert.equal(trimmed.draft?.length, SIDE_QUESTION_MAX_CHARS);
+		assert.deepEqual(trimmed.anchor, { kind: "composer" });
+
+		const blank = buildPluginSideChatOpenArgs([settled], { quote: "  \n\t  " });
+		assert.ok(blank);
+		assert.equal(blank.passage, undefined);
 	});
 });
