@@ -116,7 +116,7 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 	const { manager, snapshot } = usePlugins();
 	const name = info.manifest?.name ?? info.id;
 	const community = info.origin === "community";
-	const status = plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined;
+	const status = plugin.busy ? "Saving…" : info.revoked ? "Revoked" : plugin.phase === "loading" ? "Loading…" : undefined;
 	const controls = <div className="flex shrink-0 items-center gap-2">
 		{community && info.repository && <Button asChild variant="ghost" size="icon-sm">
 			<a href={communitySource(info.repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source for ${name}: ${info.repository}`} title={info.repository}><ExternalLink aria-hidden="true" /></a>
@@ -141,6 +141,7 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 			<SettingsRow label={name} hint={plugin.busy ? "Saving…" : plugin.error ? "Error" : status ?? (info.enabled ? "Enabled" : "Disabled")}>{controls}</SettingsRow>
 			{description && <p className="mt-1 font-prose text-sm text-muted-foreground">{description}</p>}
 		</>}
+		{info.revoked && <p role="alert" data-testid={`plugin-revoked-${info.id}`} className="mt-2 break-words text-xs text-destructive">Revoked by the LearnHarness catalog. It stays off while revoked; its files and data were kept. Reason: {info.revoked}</p>}
 		{plugin.error && <p role="alert" className="mt-2 break-words text-xs text-destructive">{plugin.error}</p>}
 	</div>;
 }

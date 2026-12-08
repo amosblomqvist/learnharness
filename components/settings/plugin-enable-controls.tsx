@@ -14,6 +14,6 @@ export function PluginEnableControls({ plugin, onSettings }: { plugin: FrontendP
 		{info.enabled && <button type="button" aria-label={`Settings for ${name}`} title={`Settings for ${name}`}
 			className="flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 			onClick={onSettings}><Settings className="size-3.5" aria-hidden="true" /></button>}
-		<Toggle label={`Enable ${name}`} checked={info.enabled} disabled={!manager || plugin.busy || snapshot.refreshing || (info.origin === "community" && snapshot.communityChanging) || (info.restartRequired && !info.enabled) || (!info.manifest && !info.enabled)} onChange={enabled => void manager?.setEnabled(info.id, enabled)} />
+		<Toggle label={`Enable ${name}`} checked={info.enabled} disabled={!manager || plugin.busy || snapshot.refreshing || (info.origin === "community" && snapshot.communityChanging) || (info.restartRequired && !info.enabled) || (!info.manifest && !info.enabled) || (!!info.revoked && !info.enabled)} onChange={enabled => void manager?.setEnabled(info.id, enabled)} />
 	</>;
 }
