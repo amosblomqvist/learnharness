@@ -313,6 +313,15 @@ describe("md-blocks — tables", () => {
 		assert.equal(links[2]?.properties.title, 'Ti"tle');
 	});
 
+	it("round-trips closing brackets in labels and literal entities in link destinations and titles", () => {
+		const source = '| A |\n| --- |\n| [Array \\] index](https://example.invalid/a?x=&amp;amp; "A &amp;amp; B") |';
+		const copied = tableNodeToMarkdown(parseTable(source));
+		const links = find(firstCell(parseTable(copied)), "a");
+		assert.deepEqual(links.map(link => [textOf(link), link.properties.href, link.properties.title]), [
+			["Array ] index", "https://example.invalid/a?x=&amp;", "A &amp; B"],
+		]);
+	});
+
 	it("copies footnote references, images and inline HTML, and drops empty marks instead of leaving stray delimiters", () => {
 		const footnote = tableNodeToMarkdown(parseTable("| A |\n| --- |\n| note[^n1] <kbd>K</kbd> |\n\n[^n1]: The note."));
 		assert.equal(footnote, "| A |\n| --- |\n| note[^n1] K |", "a footnote reference keeps its label; HTML without a Markdown form keeps its text");
@@ -320,8 +329,8 @@ describe("md-blocks — tables", () => {
 			element("a", [text("1")], { href: "#user-content-fn-%", dataFootnoteRef: true }),
 		])), "| Value |\n| --- |\n| 1 |", "a malformed reference retains its label without aborting copy");
 		assert.equal(
-			tableNodeToMarkdown(cellTable([element("img", [], { src: "https://example.invalid/a b.png", alt: "a *chart*", title: "T" })])),
-			"| Value |\n| --- |\n| ![a \\*chart\\*](<https://example.invalid/a b.png> \"T\") |",
+			tableNodeToMarkdown(cellTable([element("img", [], { src: "https://example.invalid/a b.png", alt: "a *chart* ]", title: "T" })])),
+			"| Value |\n| --- |\n| ![a \\*chart\\* &#93;](<https://example.invalid/a b.png> \"T\") |",
 		);
 		assert.equal(tableNodeToMarkdown(cellTable([element("img", [], { alt: "no source" })])), "| Value |\n| --- |\n| no source |");
 		assert.equal(

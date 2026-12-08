@@ -361,25 +361,30 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 
 type HastElement = NonNullable<ExtraProps["node"]>;
 
+/** Literal entity-like text must not decode to a different character on paste. */
+function escapeEntityText(value: string): string {
+	return value.replace(/&(?=#?[0-9A-Za-z]+;)/g, "\\&");
+}
+
 /** Literal cell text, escaped so a pasted copy reads it back as text: no
- *  emphasis, links, math, entities or HTML out of what was plain. `]` stays
- *  bare — `\[…\]` is a display-math delimiter here, and an escaped `[` is
- *  already enough to keep `[x](y)` from becoming a link. */
+ *  emphasis, links, math, entities or HTML out of what was plain. Encode
+ *  `]` as an entity, not `\]` (a legacy display-math delimiter here), so it
+ *  also preserves text within link and image labels. */
 function escapeMarkdownText(value: string): string {
-	return value
+	const escaped = value
 		.replace(/[\\`*~[<>$|]/g, "\\$&")
-		.replace(/(^|[^\p{L}\p{N}])_|_(?=$|[^\p{L}\p{N}])/gu, (match) => match.replace("_", "\\_"))
-		.replace(/&(?=#?[0-9A-Za-z]+;)/g, "\\&");
+		.replace(/(^|[^\p{L}\p{N}])_|_(?=$|[^\p{L}\p{N}])/gu, (match) => match.replace("_", "\\_"));
+	return escapeEntityText(escaped).replace(/\]/g, "&#93;");
 }
 
 /** A link or image destination: bare when that parses back unchanged, else
  *  the angle-bracket form (which allows spaces and parentheses). */
 function markdownDestination(url: string): string {
-	return (/^[^\s()<>\\]*$/.test(url) ? url : `<${url.replace(/[\\<>]/g, "\\$&")}>`).replace(/\|/g, "\\|");
+	return escapeEntityText((/^[^\s()<>\\]*$/.test(url) ? url : `<${url.replace(/[\\<>]/g, "\\$&")}>`).replace(/\|/g, "\\|"));
 }
 
 function markdownTitle(title: unknown): string {
-	return typeof title === "string" && title ? ` "${title.replace(/["\\|]/g, "\\$&")}"` : "";
+	return typeof title === "string" && title ? ` "${escapeEntityText(title.replace(/["\\|]/g, "\\$&"))}"` : "";
 }
 
 /** TeX is already source, unlike literal text. In particular an escaped
