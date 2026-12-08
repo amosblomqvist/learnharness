@@ -8,8 +8,12 @@ const NEUTRALS = [
   { color: "rgb(102, 102, 102)", original: "#666666", variable: "--rich-code-blocks-hydrogen" },
 ] as const;
 
+// One dark-mode contrast correction for TikZ's blue!70!black highlights.
+const TIKZ_BLUE = { original: "#0000b3", variable: "--rich-code-blocks-tikz-blue" } as const;
+
 /** Theme only a freshly sanitized tree. No model-authored CSS is admitted.
- * Colored paint, white fills, opacity and structural masking remain intact.
+ * Apart from the narrow TikZ highlight correction, colored paint, white fills,
+ * opacity and structural masking remain intact.
  * TikZ gradients/patterns are intentional artwork, not ordinary neutral ink;
  * SMILES gradients instead carry the bond/atom palette and must follow its ink.
  */
@@ -42,6 +46,7 @@ export function prepareInk(svg: SVGSVGElement, language: Language): void {
     if (!element.hasAttribute("fill")) element.setAttribute("fill", fill);
     if (!element.hasAttribute("stroke")) element.setAttribute("stroke", stroke);
     for (const neutral of NEUTRALS) element.style.setProperty(neutral.variable, neutral.original);
+    if (language === "tikz") element.style.setProperty(TIKZ_BLUE.variable, TIKZ_BLUE.original);
   }
   const parser = document.createElement("span").style;
   const palette = language === "smiles" ? NEUTRALS : NEUTRALS.slice(0, 1);
@@ -50,6 +55,10 @@ export function prepareInk(svg: SVGSVGElement, language: Language): void {
     for (const attribute of ["fill", "stroke", "color", "stop-color"]) {
       const paint = element.getAttribute(attribute);
       if (!paint) continue;
+      if (language === "tikz" && (attribute === "fill" || attribute === "stroke") && paint.toLowerCase() === TIKZ_BLUE.original) {
+        element.setAttribute(attribute, `var(${TIKZ_BLUE.variable})`);
+        continue;
+      }
       parser.color = ""; parser.color = paint;
       const canonical = parser.color === "black" ? "rgb(0, 0, 0)" : parser.color;
       const neutral = palette.find(entry => entry.color === canonical);

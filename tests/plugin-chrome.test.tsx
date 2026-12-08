@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { placedPluginActions, pluginActionDisabled, fitPluginTopBarActions, PluginSidebarActions, PluginGraphActions, PluginTopBarActions } from "../components/plugin-chrome.tsx";
 import { TopBar } from "../components/top-bar.tsx";
+import { SidebarProvider, useSidebar } from "../components/sidebar.tsx";
 import type { FrontendPlugin } from "../components/plugin-manager.ts";
 import type { PluginActionContext, PluginFrontendContext } from "../src/core/plugins.ts";
 import type { PluginSurfaceTarget } from "../src/core/plugin-ui.ts";
@@ -72,6 +73,36 @@ describe("explicit plugin chrome", () => {
 		assert.ok(html.indexOf("Teaching") < html.indexOf("Practice"));
 		assert.equal(renderToStaticMarkup(<PluginGraphActions />), "");
 		assert.equal(renderToStaticMarkup(<PluginTopBarActions context={session} />), "");
+	});
+
+	it("graph actions reserve the folder filter row when shown and stay below the closed sidebar toggle", async () => {
+		function GraphRail({ filter }: { filter: boolean }) {
+			const { toggle } = useSidebar();
+			return <><button data-testid="toggle-sidebar" onClick={toggle}>Toggle</button><PluginGraphActions folderFilterVisible={filter} /></>;
+		}
+		const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+		Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => "1", setItem() {} } });
+		let f: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
+		try {
+			const graph = (filter: boolean) => <SidebarProvider><GraphRail filter={filter} /></SidebarProvider>;
+			f = await mountPluginChrome({ activate(ctx) {
+				ctx.registerAction({ id: "run", name: "Fixture action", run() {} });
+				ctx.placeAction({ id: "first", actionId: "run", location: "graph" });
+				ctx.placeAction({ id: "second", actionId: "run", location: "graph" });
+			} }, graph(true));
+			const rail = () => f!.document.querySelector('[data-testid="plugin-graph-actions"]')!;
+			assert.ok(rail().classList.contains("top-11"), "visible folder filter owns the first 44px");
+			assert.ok(!rail().classList.contains("lh-plugin-graph-closed"));
+			await f.render(graph(false));
+			assert.ok(rail().classList.contains("top-0"), "empty graph can use the first row");
+			await f.render(graph(true));
+			await f.click(f.document.querySelector<HTMLButtonElement>('[data-testid="toggle-sidebar"]')!);
+			assert.ok(rail().classList.contains("lh-plugin-graph-closed") && rail().classList.contains("left-0"));
+			assert.deepEqual([...rail().querySelectorAll('button')].map(button => button.dataset.pluginAction), ["fixture/first", "fixture/second"]);
+		} finally {
+			await f?.close();
+			if (saved) Object.defineProperty(globalThis, "localStorage", saved); else Reflect.deleteProperty(globalThis, "localStorage");
+		}
 	});
 
 	it("real provider renders only placements, counts core doors, shares busy state and overflows adaptively", async () => {

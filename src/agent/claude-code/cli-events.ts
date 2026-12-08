@@ -2,6 +2,11 @@ import type { Usage } from "@earendil-works/pi-ai";
 
 export type CliUsage = Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite">>;
 
+export type CliStopDetails = {
+	category?: string;
+	explanation?: string;
+};
+
 export type CliBlock =
 	| { type: "text"; text?: string }
 	| { type: "thinking"; thinking?: string }
@@ -14,11 +19,12 @@ export type CliEvent =
 	| { type: "thinkingDelta"; index: number; thinking: string }
 	| { type: "toolInputDelta"; index: number; partialJson: string }
 	| { type: "blockStop"; index: number }
-	| { type: "messageDelta"; stopReason: string | null; usage: CliUsage }
+	| { type: "messageDelta"; stopReason: string | null; stopDetails?: CliStopDetails; usage: CliUsage }
 	| { type: "messageStop" }
 	/** The CLI gave up on a partial response; a retried message, an error or a non-streamed answer follows. */
 	| { type: "messageAbandoned" }
 	| { type: "assistantError"; error: string; text: string }
+	| { type: "assistantRefusal"; stopDetails?: CliStopDetails }
 	| { type: "resultError"; text: string }
 	| { type: "resultSuccess" }
 	| { type: "toolResults"; ids: string[] };
@@ -32,12 +38,19 @@ type RawUsage = {
 
 type RawContentBlock = { type: string; id?: string; name?: string; text?: string; thinking?: string };
 
+type RawStopDetails = {
+	type?: string;
+	category?: string | null;
+	explanation?: string | null;
+};
+
 type RawDelta = {
 	type?: string;
 	text?: string;
 	thinking?: string;
 	partial_json?: string;
 	stop_reason?: string | null;
+	stop_details?: RawStopDetails | null;
 };
 
 type RawStreamEvent = {
@@ -53,7 +66,11 @@ type RawCliLine = {
 	type?: string;
 	event?: RawStreamEvent;
 	error?: string | null;
-	message?: { content?: { type: string; text?: string; tool_use_id?: string }[] };
+	message?: {
+		content?: { type: string; text?: string; tool_use_id?: string }[];
+		stop_reason?: string | null;
+		stop_details?: RawStopDetails | null;
+	};
 	is_error?: boolean;
 	result?: string;
 	subtype?: string;
@@ -70,6 +87,19 @@ function toUsage(raw: RawUsage): CliUsage {
 	if (typeof raw.cache_creation_input_tokens === "number") usage.cacheWrite = raw.cache_creation_input_tokens;
 
 	return usage;
+}
+
+function toStopDetails(raw: RawStopDetails | null | undefined): CliStopDetails | undefined {
+	if (typeof raw !== "object" || raw === null) return undefined;
+
+	const category = typeof raw.category === "string" ? raw.category.trim() : "";
+	const explanation = typeof raw.explanation === "string" ? raw.explanation.trim() : "";
+	if (!category && !explanation) return undefined;
+
+	const details: CliStopDetails = {};
+	if (category) details.category = category;
+	if (explanation) details.explanation = explanation;
+	return details;
 }
 
 function toBlock(raw: RawContentBlock): CliBlock | null {
@@ -139,7 +169,13 @@ function parseStreamEvent(event: RawStreamEvent): CliEvent | null {
 
 		case "message_delta": {
 			const stopReason = event.delta?.stop_reason ?? null;
-			return { type: "messageDelta", stopReason, usage: toUsage(event.usage ?? {}) };
+			const stopDetails = toStopDetails(event.delta?.stop_details);
+			return {
+				type: "messageDelta",
+				stopReason,
+				...(stopDetails ? { stopDetails } : {}),
+				usage: toUsage(event.usage ?? {}),
+			};
 		}
 
 		case "message_stop":
@@ -181,9 +217,12 @@ export function parseCliLine(text: string): CliEvent | null {
 			if (line.event?.type === "message_stop" && line.abandoned_blocks) return { type: "messageAbandoned" };
 			return line.event ? parseStreamEvent(line.event) : null;
 
-		case "assistant":
-			if (typeof line.error !== "string") return null;
-			return { type: "assistantError", error: line.error, text: getText(line) };
+		case "assistant": {
+			if (typeof line.error === "string") return { type: "assistantError", error: line.error, text: getText(line) };
+			if (line.message?.stop_reason !== "refusal") return null;
+			const stopDetails = toStopDetails(line.message.stop_details);
+			return stopDetails ? { type: "assistantRefusal", stopDetails } : { type: "assistantRefusal" };
+		}
 
 		case "user": {
 			const blocks = Array.isArray(line.message?.content) ? line.message.content : [];

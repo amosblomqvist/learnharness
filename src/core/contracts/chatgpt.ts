@@ -23,5 +23,5 @@ export interface ChatGPTControlBridge {
 	disconnect(id: string): Promise<ChatGPTStatus>;
 	logout(id: string): Promise<ChatGPTStatus>;
 	consent(enabled: boolean): Promise<ChatGPTStatus>;
-	onChange(callback: () => void): () => void;
+	onChange(callback: (notifyCatalogReaders?: boolean) => void): () => void;
 }
