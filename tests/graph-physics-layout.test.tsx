@@ -16,7 +16,7 @@ it("opening and recreating the canvas preserve saved positions; a physics edit m
 	const dom = parseHTML("<html><body><main></main></body></html>");
 	const globals = {
 		window: dom.window, document: dom.document, Element: dom.window.Element,
-		HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+		HTMLElement: dom.window.HTMLElement, SVGElement: dom.window.SVGElement, IS_REACT_ACT_ENVIRONMENT: true,
 		Path2D: class {}, ResizeObserver: class { observe() {} disconnect() {} },
 	};
 	const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -64,7 +64,10 @@ it("opening and recreating the canvas preserve saved positions; a physics edit m
 		switch (url) {
 			case "/api/graph": return Response.json(snapshot);
 			case "/api/graph/render-settings": return init?.method === "PUT" ? Response.json({}) : settings;
-			case "/api/graph/positions": commits.push(JSON.parse(init!.body as string)); return Response.json({});
+			case "/api/graph/positions":
+				assert.equal(init?.method, "PUT");
+				commits.push(JSON.parse(init!.body as string));
+				return Response.json({});
 			case "/api/graph/status": return Response.json({ runs: [] });
 			case "/api/graph/costs": return Response.json({ runs: [] });
 			case "/api/graph/sources": return Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } });
