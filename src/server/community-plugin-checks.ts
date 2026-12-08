@@ -72,10 +72,25 @@ export function scanReleaseFiles(files: ReadonlyMap<string, Buffer>): CatalogFin
 	return findings;
 }
 
+/** `eval(a, b) {` defines a method named eval; it never runs code. Only simple
+ * parameters with the brace on the same line qualify: across a newline,
+ * `eval(x)` then `{` is a call followed by a block. */
+function definesEvalMethod(source: string, match: RegExpExecArray): boolean {
+	if (!match[0].startsWith("eval")) return false;
+	let depth = 0;
+	for (let i = match.index + match[0].length - 1; i < source.length && i < match.index + 1024; i++) {
+		const char = source[i]!;
+		if (char === "(") depth++;
+		else if (char === ")" && --depth === 0) return /^[ \t]*\{/.test(source.slice(i + 1, i + 65));
+		else if ("\"'`{\n".includes(char)) return false;
+	}
+	return false;
+}
+
 function obfuscation(file: string, source: string): CatalogFinding[] {
 	const findings: CatalogFinding[] = [];
 	for (const [label, pattern] of DYNAMIC_CODE) {
-		const offsets = [...source.matchAll(pattern)].map(match => match.index);
+		const offsets = [...source.matchAll(pattern)].filter(match => !definesEvalMethod(source, match)).map(match => match.index);
 		if (offsets.length) findings.push({ rule: "obfuscation", file, detail: `${label} at offset ${offsets.slice(0, 3).join(", ")}${offsets.length > 3 ? ` (+${offsets.length - 3} more)` : ""}` });
 	}
 	const names = new Set([...source.matchAll(OBFUSCATOR_NAME)].map(match => match[0].toLowerCase()));

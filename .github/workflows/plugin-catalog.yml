@@ -1,8 +1,10 @@
 name: Community catalog checks
 
-# Static checks on every release listed in plugin-catalog/community-plugins.json:
-# the pinned ZIP must verify, and must contain no native code, obfuscation or
-# leaked secrets; its source lockfile must have no known-malicious packages.
+# Static checks on every release in the live catalog feed (the website repo
+# owns community-plugins.json): the pinned ZIP must verify, and must contain no
+# native code, obfuscation or leaked secrets; its source lockfile must have no
+# known-malicious packages. Runs when the checks or exceptions change, and
+# weekly so a new finding in an already-listed release is caught.
 on:
   push:
     branches: [main]
@@ -19,6 +21,8 @@ on:
       - src/server/community-plugin-*.ts
       - src/core/community-catalog.ts
       - .github/workflows/plugin-catalog.yml
+  schedule:
+    - cron: "23 6 * * 1"
   workflow_dispatch:
 
 permissions:

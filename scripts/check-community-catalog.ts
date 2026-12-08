@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import coreIds from "../core-plugins.json";
-import { parseCommunityFeed, type CommunityListing, type CommunityRelease } from "../src/core/community-catalog.ts";
+import { COMMUNITY_FEED_LIMIT, COMMUNITY_FEED_URL, parseCommunityFeed, type CommunityListing, type CommunityRelease } from "../src/core/community-catalog.ts";
 import { boundedBytes, CommunityReleaseError, verifyCommunityRelease } from "../src/server/community-plugin-catalog.ts";
 import { applyCheckExceptions, lockedPackages, maliciousDependencies, parseCheckExceptions, scanReleaseFiles, type CatalogFinding, type ReleaseFindings, type ReportedFinding } from "../src/server/community-plugin-checks.ts";
 
@@ -60,9 +61,26 @@ export async function checkCommunityCatalog(deps: { feed: unknown; exceptions: u
 const line = (finding: ReportedFinding) => `${finding.id}@${finding.version} ${finding.rule}${finding.file ? ` ${finding.file}` : ""}: ${finding.detail}`;
 const annotation = (message: string) => message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
+const decode = (bytes: Uint8Array) => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+
+/** The website owns the listings: check a website checkout before publishing,
+ * or the live feed when no checkout is given. */
+async function readFeed(args: readonly string[]): Promise<{ source: string; feed: unknown }> {
+	if (args.length > 1) throw new Error("Usage: tsx scripts/check-community-catalog.ts [<website-checkout>]");
+	if (!args[0]) return { source: COMMUNITY_FEED_URL, feed: decode(await boundedBytes(fetch, COMMUNITY_FEED_URL, COMMUNITY_FEED_LIMIT, AbortSignal.timeout(30_000))) };
+	const site = resolve(args[0]);
+	const config = JSON.parse(readFileSync(resolve(site, "wrangler.jsonc"), "utf8"));
+	if (config.name !== "learnharness-web") throw new Error("Expected a LearnHarness website checkout");
+	const file = resolve(site, "community-plugins.json"), bytes = readFileSync(file);
+	if (bytes.length > COMMUNITY_FEED_LIMIT) throw new Error("Catalog exceeds public feed size limit");
+	return { source: file, feed: decode(bytes) };
+}
+
 async function main() {
-	const read = (name: string) => JSON.parse(readFileSync(new URL(`../plugin-catalog/${name}`, import.meta.url), "utf8"));
-	const result = await checkCommunityCatalog({ feed: read("community-plugins.json"), exceptions: read("check-exceptions.json") });
+	const { source, feed } = await readFeed(process.argv.slice(2));
+	const exceptions = JSON.parse(readFileSync(new URL("../plugin-catalog/check-exceptions.json", import.meta.url), "utf8"));
+	console.log(`Checking ${source}`);
+	const result = await checkCommunityCatalog({ feed, exceptions });
 	const actions = process.env.GITHUB_ACTIONS === "true";
 	for (const finding of result.excused) console.log(`excused  ${line(finding)}`);
 	for (const finding of result.failures) {

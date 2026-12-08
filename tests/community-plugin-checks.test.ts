@@ -18,6 +18,14 @@ test("ordinary bundled plugin code passes every content rule", () => {
 	assert.deepEqual(scanReleaseFiles(files({ "main.js": minified + image, "backend.cjs": labels, "styles.css": font, "manifest.json": "{}", "assets/logo.png": Buffer.from([0x89, 0x50, 0x4e, 0x47]) })), []);
 });
 
+test("a method named eval is a definition, not dynamic code; real eval calls around it still fail", () => {
+	const gates = 'const AND={eval(r,i){return{out:r&i}}},NOT={layout:t=>t,eval(r){return{out:~r}}};class Gate { eval(inputs, attrs) { return inputs; } }let l=g.def.eval(c,o.attrs);';
+	assert.deepEqual(scanReleaseFiles(files({ "main.js": gates })), []);
+	for (const code of ["eval(s)\n{run()}", "eval(s);{run()}", "x=eval(s)", 'eval("a{")', "eval({a:1})", "eval(f(s))"]) {
+		assert.deepEqual(rules(scanReleaseFiles(files({ "main.js": `${gates}${code}` }))), ["obfuscation main.js"], code);
+	}
+});
+
 test("native code is flagged by file signature or file type", () => {
 	const findings = scanReleaseFiles(files({
 		"helper.bin": Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1]),
