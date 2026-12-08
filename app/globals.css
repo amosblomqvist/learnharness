@@ -369,6 +369,25 @@ body {
 	width: 100% !important;
 }
 
+/* Chat-diagram node hover: hovering a node lights every edge connected to it
+ * and that edge's label. components/mermaid-render.ts tags those groups with
+ * `pele-hover` from one delegated pointer handler (no per-edge listeners), and
+ * the colors ride the --pele-* tokens so themes cascade. The node itself stays
+ * plain: only the edges light, not the node. */
+svg.pele g.pele-edge.pele-hover {
+	stroke: var(--pele-fg);
+}
+svg.pele g.pele-edge.pele-hover > path:not(.pele-marker) {
+	stroke-width: 2;
+}
+svg.pele g.pele-edge.pele-hover > path.pele-marker[fill] {
+	fill: var(--pele-fg);
+}
+svg.pele g.pele-edge-label.pele-hover > rect {
+	fill: var(--pele-surface-alt);
+	stroke: var(--pele-fg);
+}
+
 /* TeX math inside Pele diagrams (Temml MathML Core): scoped strictly under
  * .pele-math so nothing leaks to global <math> elements. Uses OS OpenType
  * MATH fonts and inherits --pele-fg via currentColor. */

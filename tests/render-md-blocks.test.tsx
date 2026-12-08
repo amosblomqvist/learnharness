@@ -12,15 +12,16 @@ import React from "react";
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 const renderToStaticMarkup = (node: React.ReactNode) => renderMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
-import { parseHTML } from "linkedom";
+import { Event as LinkedomEvent, Node, parseHTML } from "linkedom";
 import { MessageResponse, ToolContentResponse } from "../components/ai-elements/message.tsx";
 import { ThinkingBlock } from "@/components/thinking-block";
-import { MermaidOverlay, SessionMermaidContext, chartSize } from "../components/session-overlay.tsx";
-import { renderMermaid, resolvedChartFont } from "../components/mermaid-render.ts";
+import { MermaidOverlay, SessionMermaidContext, chartSize, mermaidNodeHoverHandlers } from "../components/session-overlay.tsx";
+import type { PointerEvent as ReactPointerEvent } from "react";
+import { edgeEndpoints, highlightNodeEdges, renderMermaid, resolvedChartFont } from "../components/mermaid-render.ts";
 import { PlanPopup } from "../components/plan-block.tsx";
 import { MarkdownCode, codeSource } from "../components/md-blocks.tsx";
 
@@ -76,6 +77,73 @@ describe("md-blocks — mermaid", () => {
 		assert.ok(!html.includes("graph TD"), "chart source is not leaked as text");
 		// No chat page mounted → no overlay context → no expand button.
 		assert.ok(!html.includes('data-testid="md-mermaid-expand"'), "expand hidden without a session context");
+	});
+
+	it("styles the hovered node's edges and their labels with house tokens, never the node", () => {
+		const css = readFileSync("app/globals.css", "utf8");
+		const start = css.indexOf("Chat-diagram node hover");
+		const section = css.slice(css.lastIndexOf("/*", start), css.indexOf("TeX math inside Pele"));
+		const rules = [...section.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector: selector!.trim(), body: body! }));
+		assert.ok(rules.length >= 4, "the hover section holds its rules");
+		for (const { selector } of rules) {
+			assert.ok(selector.startsWith("svg.pele "), `${selector} stays scoped to Pele svg`);
+			assert.ok(!selector.includes("pele-node"), `${selector} never styles the node itself (Rune's Edges mode, not Neighbours)`);
+		}
+		assert.doesNotMatch(css, /pele-node[^{}]*:hover/, "no node-hover styling anywhere in the stylesheet");
+		const body = (selector: string) => rules.find((r) => r.selector === selector)?.body ?? "";
+		assert.match(body("svg.pele g.pele-edge.pele-hover"), /stroke:\s*var\(--pele-fg\)/, "the connected edge takes the foreground ink");
+		assert.match(body("svg.pele g.pele-edge.pele-hover > path:not(.pele-marker)"), /stroke-width:\s*2/, "the lit edge draws heavier, like Rune's hover trace");
+		assert.match(body("svg.pele g.pele-edge.pele-hover > path.pele-marker[fill]"), /fill:\s*var\(--pele-fg\)/, "filled arrowheads light too");
+		assert.match(body("svg.pele g.pele-edge-label.pele-hover > rect"), /fill:\s*var\(--pele-surface-alt\)[\s\S]*stroke:\s*var\(--pele-fg\)/, "the edge label gets the lit pill");
+	});
+
+	it("lights exactly the edges and edge labels connected to the hovered node", () => {
+		const svg = renderMermaid("flowchart LR\nA[Start] -->|go| B[Stop]\nB --> C[End]").svg ?? "";
+		const { document } = parseHTML(svg);
+		const root = document.querySelector("svg.pele")!;
+		highlightNodeEdges(root, "B");
+		assert.deepEqual([...root.querySelectorAll("g.pele-edge.pele-hover")].map((g) => g.getAttribute("data-id")), ["L_A_B_0", "L_B_C_0"]);
+		assert.deepEqual([...root.querySelectorAll("g.pele-edge-label.pele-hover")].map((g) => g.getAttribute("data-id")), ["L_A_B_0"], "edge labels light with their edge");
+		highlightNodeEdges(root, null);
+		assert.equal(root.querySelectorAll(".pele-hover").length, 0, "leaving clears every lit group");
+		assert.ok(!/<script|\son(?:mouse|pointer|focus)\w*=/i.test(svg), "no script or per-edge listeners ride along");
+	});
+
+	it("links numeric node ids despite the trailing edge index", () => {
+		const svg = renderMermaid("flowchart LR\n0[Zero] --> 1[One]").svg ?? "";
+		const { document } = parseHTML(svg);
+		const root = document.querySelector("svg.pele")!;
+		highlightNodeEdges(root, "0");
+		assert.deepEqual([...root.querySelectorAll("g.pele-edge.pele-hover")].map((g) => g.getAttribute("data-id")), ["L_0_1_0"]);
+	});
+
+	it("never mis-links index-less C4, block or architecture ids", () => {
+		const cases: [chart: string, hover: string][] = [
+			["C4Context\n  System(customer, \"Customer\")\n  System(banking, \"Banking\")\n  System(banking-2, \"Banking 2\")\n  Rel(customer, banking-2, \"Uses\")", "banking"],
+			["block-beta\n  columns 3\n  1[\"One\"] A[\"A\"] 2[\"Two\"]\n  A --> 2", "1"],
+			["architecture-beta\n  service db(database)[DB]\n  service server(server)[Server]\n  service server-2(server)[Server 2]\n  db:R -- L:server-2", "server"],
+		];
+		for (const [chart, hover] of cases) {
+			const svg = renderMermaid(chart).svg ?? "";
+			const { document } = parseHTML(svg);
+			const root = document.querySelector("svg.pele")!;
+			highlightNodeEdges(root, hover);
+			assert.equal(root.querySelectorAll(".pele-hover").length, 0, `hovering ${hover} lights nothing in ${chart.split("\n")[0]}`);
+		}
+	});
+
+	it("leaves diagram types Pele gives no endpoint ids unlit", () => {
+		const cases: [chart: string, node: string][] = [
+			["sequenceDiagram\nparticipant A as Alice\nparticipant B as Bob\nA->>B: Hi", "A"],
+			["stateDiagram-v2\nIdle --> Running", "Idle"],
+		];
+		for (const [chart, node] of cases) {
+			const svg = renderMermaid(chart).svg ?? "";
+			const { document } = parseHTML(svg);
+			const root = document.querySelector("svg.pele")!;
+			highlightNodeEdges(root, node);
+			assert.equal(root.querySelectorAll(".pele-hover").length, 0, `${node} lights nothing in ${chart.split("\n")[0]}`);
+		}
 	});
 
 	it("typesets $$...$$ TeX labels, enforces trust:false/maxSize/idPrefix, caps holder in em, and cleans up DOM probe", () => {
@@ -152,6 +220,81 @@ describe("md-blocks — mermaid", () => {
 			globalThis.document = prevDoc;
 			globalThis.getComputedStyle = prevGetCS;
 		}
+	});
+});
+
+describe("mermaid hover linking (pure)", () => {
+	it("reads the two endpoints out of Pele's concatenated edge ids", () => {
+		assert.deepEqual(edgeEndpoints("L_A_B_0", ["A", "B"]), { from: "A", to: "B" });
+		assert.deepEqual(edgeEndpoints("L_D_D_0", ["D"]), { from: "D", to: "D" }, "a self loop names its node twice");
+		assert.deepEqual(edgeEndpoints("id_Animal_Dog_1", ["Animal", "Dog", "Collar"]), { from: "Animal", to: "Dog" });
+		assert.deepEqual(edgeEndpoints("id_entity-CUSTOMER-0_entity-ORDER-1_0", ["CUSTOMER", "ORDER", "LINE_ITEM"]), { from: "CUSTOMER", to: "ORDER" });
+		assert.deepEqual(edgeEndpoints("req1-e1-0", ["req1", "e1"]), { from: "req1", to: "e1" });
+		assert.deepEqual(edgeEndpoints("user-sys", ["user", "sys"]), { from: "user", to: "sys" });
+		assert.deepEqual(edgeEndpoints("L_0_1_0", ["0", "1"], true), { from: "0", to: "1" }, "the trailing edge index is not an endpoint");
+		assert.equal(edgeEndpoints("customer-banking-2", ["customer", "banking", "banking-2"]), null, "an index-less C4 id keeps its last endpoint");
+		assert.equal(edgeEndpoints("1-A-2", ["1", "A", "2"]), null, "an index-less block id keeps its last endpoint");
+		assert.equal(edgeEndpoints("db-server-2", ["db", "server", "server-2"]), null, "an index-less architecture id keeps its last endpoint");
+	});
+
+	it("refuses ids that do not name exactly two endpoints instead of guessing", () => {
+		assert.equal(edgeEndpoints("i0", ["A", "B"]), null, "sequence message ids carry no endpoints");
+		assert.equal(edgeEndpoints("edge0", ["Idle", "Running"]), null, "state transition ids carry no endpoints");
+		assert.equal(edgeEndpoints("L_A_B_0", ["A", "B", "A_B"]), null, "an overlapping node id makes the split ambiguous");
+	});
+});
+
+describe("mermaid node hover handlers (delegated)", () => {
+	// The handlers' instanceof Node guard reads the browser global; linkedom's
+	// nodes are the DOM under test, so lend them that global for this suite
+	// only (tests in a file run sequentially).
+	before(() => {
+		(globalThis as Record<string, unknown>).Node = Node;
+	});
+	after(() => {
+		delete (globalThis as Record<string, unknown>).Node;
+	});
+	const chart = "flowchart LR\nA[Start] -->|go| B[Stop]\nB --> C[End]";
+	const mount = () => {
+		const svg = renderMermaid(chart).svg ?? "";
+		const { document } = parseHTML(`<div id="holder">${svg}</div>`);
+		const holder = document.getElementById("holder") as unknown as HTMLElement;
+		const hovered: { current: string | null } = { current: null };
+		const handlers = mermaidNodeHoverHandlers(hovered);
+		holder.addEventListener("pointerover", (e) => handlers.onPointerOver(e as unknown as ReactPointerEvent<HTMLElement>));
+		holder.addEventListener("pointerout", (e) => handlers.onPointerOut(e as unknown as ReactPointerEvent<HTMLElement>));
+		return { holder, hovered };
+	};
+	const fire = (target: Element, type: string, props: Record<string, unknown> = {}) => {
+		const event = new LinkedomEvent(type, { bubbles: true });
+		for (const [key, value] of Object.entries(props)) Object.defineProperty(event, key, { value });
+		target.dispatchEvent(event as unknown as Event);
+	};
+	const lit = (holder: HTMLElement, selector: string) => [...holder.querySelectorAll(selector)].map((g) => g.getAttribute("data-id"));
+
+	it("lights the hovered node's edges and clears when the pointer leaves it", () => {
+		const { holder, hovered } = mount();
+		const node = (id: string) => holder.querySelector(`g.pele-node[data-id="${id}"]`)!;
+
+		fire(node("B").querySelector("text")!, "pointerover");
+		assert.equal(hovered.current, "B");
+		assert.deepEqual(lit(holder, "g.pele-edge.pele-hover"), ["L_A_B_0", "L_B_C_0"]);
+		assert.deepEqual(lit(holder, "g.pele-edge-label.pele-hover"), ["L_A_B_0"], "the edge label lights with its edge");
+
+		// Moving between children of one node is not leaving it.
+		fire(node("B").querySelector("rect")!, "pointerout", { relatedTarget: node("B").querySelector("text")! });
+		assert.equal(hovered.current, "B");
+
+		fire(node("B").querySelector("text")!, "pointerout", { relatedTarget: holder });
+		assert.equal(hovered.current, null);
+		assert.equal(holder.querySelectorAll(".pele-hover").length, 0);
+	});
+
+	it("ignores touch pointers", () => {
+		const { holder, hovered } = mount();
+		fire(holder.querySelector('g.pele-node[data-id="A"]')!, "pointerover", { pointerType: "touch" });
+		assert.equal(hovered.current, null);
+		assert.equal(holder.querySelectorAll(".pele-hover").length, 0);
 	});
 });
 
