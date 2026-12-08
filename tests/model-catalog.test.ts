@@ -68,7 +68,7 @@ describe("the model catalog projection", () => {
 			assert.equal(typeof m.id, "string");
 			assert.equal(typeof m.name, "string");
 			assert.ok(Array.isArray(m.supportedLevels));
-			if (m.provider === "claude-code") assert.equal(m.cost, null);
+			if (m.provider === "claude-code" || m.provider === "antigravity-cli") assert.equal(m.cost, null);
 			else assert.ok(m.cost && typeof m.cost.input === "number" && typeof m.cost.output === "number");
 			if (m.provider === "claude-code") assert.equal(m.contextWindow, null);
 			else assert.ok(m.contextWindow !== null && m.contextWindow > 0);
@@ -414,5 +414,74 @@ describe("the claude-code provider (native CLI authentication, no LearnHarness k
 			assert(!modelCatalog().models.some((m) => m.provider === "claude-code"));
 			assert.equal(validateChatSettings({ model: { provider: "claude-code", id: "sonnet" } }).ok, false);
 		}, false);
+	});
+});
+
+function withAntigravityInstalled(installed: boolean, fn: () => void, enabled = true): void {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-catalog-"));
+	const saved = {
+		PATH: process.env.PATH,
+		HOME: process.env.HOME,
+		USERPROFILE: process.env.USERPROFILE,
+		APPDATA: process.env.APPDATA,
+		LOCALAPPDATA: process.env.LOCALAPPDATA,
+		npm_config_prefix: process.env.npm_config_prefix,
+	};
+	const settings = readSettings();
+	writeSettings({ ...(settings ?? { version: 1 }), antigravityCli: { enabled } });
+	if (installed) {
+		fs.writeFileSync(path.join(dir, process.platform === "win32" ? "agy.exe" : "agy"), "#!/bin/sh\n", { mode: 0o755 });
+	}
+	process.env.PATH = dir;
+	process.env.HOME = dir;
+	process.env.USERPROFILE = dir;
+	process.env.APPDATA = dir;
+	process.env.LOCALAPPDATA = dir;
+	delete process.env.npm_config_prefix;
+	try {
+		fn();
+	} finally {
+		for (const [name, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		if (settings) writeSettings(settings);
+		else fs.rmSync(SETTINGS_FILE, { force: true });
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+describe("the antigravity-cli provider (agy ACP integration)", () => {
+	it("lists antigravity-cli models with null cost when enabled and installed", () => {
+		withAntigravityInstalled(true, () => {
+			const agyModels = modelCatalog().models.filter((m) => m.provider === "antigravity-cli");
+			assert.ok(agyModels.some((m) => m.id === "gemini-4-neon"));
+			assert.ok(agyModels.every((m) => m.cost === null));
+			assert.deepEqual(catalogProviders().find((p) => p.id === "antigravity-cli"), {
+				id: "antigravity-cli",
+				envVar: "",
+				keyPresent: true,
+			});
+		});
+	});
+
+	it('providerKeyPresent("antigravity-cli") requires both opt-in and executable presence', () => {
+		withAntigravityInstalled(true, () => assert.equal(providerKeyPresent("antigravity-cli"), true));
+		withAntigravityInstalled(false, () => {
+			assert.equal(providerKeyPresent("antigravity-cli"), false);
+			assert.equal(modelCatalog().models.some((m) => m.provider === "antigravity-cli"), false);
+		});
+		withAntigravityInstalled(true, () => {
+			assert.equal(providerKeyPresent("antigravity-cli"), false);
+			assert.equal(catalogProviders().find((p) => p.id === "antigravity-cli")?.keyPresent, false);
+			assert.equal(modelCatalog().models.some((m) => m.provider === "antigravity-cli"), false);
+			assert.equal(validateChatSettings({ model: { provider: "antigravity-cli", id: "gemini-4-neon" } }).ok, false);
+		}, false);
+	});
+
+	it('piEngineForSpec({ provider: "antigravity-cli", id: "gemini-4-neon" }) resolves', () => {
+		const engine = piEngineForSpec({ provider: "antigravity-cli", id: "gemini-4-neon" });
+		assert.equal(engine.model.provider, "antigravity-cli");
+		assert.equal(engine.model.id, "gemini-4-neon");
 	});
 });
