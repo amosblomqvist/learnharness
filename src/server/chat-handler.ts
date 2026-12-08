@@ -56,12 +56,12 @@ import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
+import { cliContextWindowOf, hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
-import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
+import { catalogContextLimits, needsDynamicCatalogRefresh, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
 import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
@@ -143,12 +143,10 @@ export const extraction = createExtractionPipeline({
 		const providers = [resolveStageProvider("extractor"), resolveStageProvider("auditor")];
 		// Do not contact a catalog when one stage has no configured model.
 		if (providers.some((provider) => !provider)) return undefined;
-		const chatGPT = providers.includes("chatgpt");
-		const native = providers.find((provider) => provider !== "chatgpt" && isSubscriptionProvider(provider));
-		if (!chatGPT && !native) return undefined;
-		// The native provider IDs share one snapshot transport. Refresh each
-		// needed transport once, through the existing catalog owner.
-		return refreshConnectionCatalog(chatGPT && native ? undefined : chatGPT ? "chatgpt" : native);
+		const needed = [...new Set(providers.filter((provider): provider is string => needsDynamicCatalogRefresh(provider)))];
+		if (needed.length === 0) return undefined;
+		if (needed.length === 1) return refreshConnectionCatalog(needed[0]);
+		return Promise.all(needed.map((provider) => refreshConnectionCatalog(provider))).then(() => undefined);
 	},
 	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
 	// role override → slot → NOTHING — read FRESH per stage call; an empty
@@ -321,11 +319,19 @@ export async function handleChatInput(
 	// persist (nothing durable changes); wake-pipeline turns ride the same
 	// path. The affected tier is strong — the conversation chain's own tier
 	// (a chat.model override still resolves through it).
-	if (isSubscriptionProvider(conversation.provider)) {
+	if (needsDynamicCatalogRefresh(conversation.provider)) {
 		await refreshConnectionCatalog(conversation.provider);
-		if (input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
+		if (isSubscriptionProvider(conversation.provider) && input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
 			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		}
+	}
+	const usesAntigravityElsewhere = conversation.provider !== ANTIGRAVITY_CLI_PROVIDER && (
+		effective.models.cheap?.provider === ANTIGRAVITY_CLI_PROVIDER
+		|| effective.models.vision?.provider === ANTIGRAVITY_CLI_PROVIDER
+		|| Object.values(effective.agent.models).some((spec) => spec?.provider === ANTIGRAVITY_CLI_PROVIDER)
+	);
+	if (usesAntigravityElsewhere) {
+		await refreshConnectionCatalog(ANTIGRAVITY_CLI_PROVIDER);
 	}
 	if (!providerKeyPresent(conversation.provider)) {
 		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
@@ -382,7 +388,10 @@ export async function handleChatInput(
 		throw err;
 	}
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
-	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
+	const catalogWindow = catalogContextLimits().get(modelIdForCompaction);
+	const isCliWindowProvider = conversation.provider === CLAUDE_CODE_PROVIDER || conversation.provider === ANTIGRAVITY_CLI_PROVIDER;
+	const cliReport = isCliWindowProvider ? cliContextWindowOf(record.messages) : null;
+	const contextWindow = catalogWindow ?? (cliReport?.model === modelIdForCompaction ? cliReport.tokens : undefined);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
 	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
@@ -394,10 +403,10 @@ export async function handleChatInput(
 		// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
 		// history in the metadata-only view so omission cannot revive a report
 		// invalidated by a genuine provider failure. New live responses win.
-		const saved = conversation.provider === CLAUDE_CODE_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
+		const saved = isCliWindowProvider ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
-		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
+		const window = sideContextWindow(reportHistory, conversationEngine.model, catalogWindow, input.type === "retry");
 		const budget = window === undefined ? thresholdTokens : Math.max(1, window - Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens));
 		return projectedContextTokens(live, systemPromptTokens, estimateModel) <= budget;
 	};

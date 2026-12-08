@@ -60,6 +60,10 @@ import {
 	antigravityCliInstallationStatus,
 	antigravityCliPutResponse,
 } from "../src/server/antigravity-cli.ts";
+import { toModelDto } from "../src/server/model-catalog.ts";
+import { sideContextWindow } from "../src/server/side-context-budget.ts";
+import { contextLimitForModel } from "../components/stats-bar.tsx";
+import type { LhMessage } from "../src/core/native-messages.ts";
 
 class FakeAcpChild extends EventEmitter {
 	stdinLines: Record<string, unknown>[] = [];
@@ -1219,6 +1223,215 @@ describe("Antigravity CLI ACP stream & server endpoints", () => {
 			scope.close();
 			for (const c of children) c.kill();
 		}
+	});
+
+	it("cold-replays on the newly selected model/effort when switched during a parked tool wait, and ignores post-turn signal aborts", async () => {
+		const children: FakeAcpChild[] = [];
+		const configuredModels: Array<{ childIdx: number; model: string; effort?: string }> = [];
+
+		const runAntigravity: RunAntigravity = () => {
+			const childIdx = children.length;
+			const child = new FakeAcpChild();
+			children.push(child);
+			let mcpUrl = "";
+			let mcpAuth = "";
+			let mcpServerName = "learnharness";
+			let currentModel = "";
+			let currentEffort = "";
+
+			child.onRpcMessage = (msg) => {
+				if (msg.method === "initialize") {
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+					return;
+				}
+				if (msg.method === "session/new") {
+					const params = msg.params as { mcpServers?: Array<{ name?: string; url: string; headers: Array<{ name: string; value: string }> }> };
+					mcpServerName = params.mcpServers?.[0]?.name ?? "learnharness";
+					mcpUrl = params.mcpServers?.[0]?.url ?? "";
+					mcpAuth = params.mcpServers?.[0]?.headers?.[0]?.value ?? "";
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { sessionId: `sess-sw-${childIdx}` } });
+					return;
+				}
+				if (msg.method === "session/set_config_option") {
+					const params = msg.params as { configId?: string; value?: string };
+					if (params.configId === "model") currentModel = params.value ?? "";
+					if (params.configId === "thought_level") currentEffort = params.value ?? "";
+					child.sendRpc({ jsonrpc: "2.0", id: msg.id, result: { ok: true } });
+					return;
+				}
+				if (msg.method === "session/prompt") {
+					configuredModels.push({ childIdx, model: currentModel, effort: currentEffort });
+					if (childIdx === 0) {
+						void (async () => {
+							const initRes = await fetch(mcpUrl, {
+								method: "POST",
+								headers: {
+									"content-type": "application/json",
+									accept: "application/json, text/event-stream",
+									authorization: mcpAuth,
+								},
+								body: JSON.stringify({
+									jsonrpc: "2.0",
+									id: 1,
+									method: "initialize",
+									params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fake", version: "1.0.0" } },
+								}),
+							});
+							const mcpSid = initRes.headers.get("mcp-session-id") ?? "";
+							await fetch(mcpUrl, {
+								method: "POST",
+								headers: {
+									"content-type": "application/json",
+									authorization: mcpAuth,
+									"mcp-session-id": mcpSid,
+								},
+								body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+							});
+							await fetch(mcpUrl, {
+								method: "POST",
+								headers: {
+									"content-type": "application/json",
+									accept: "application/json, text/event-stream",
+									authorization: mcpAuth,
+									"mcp-session-id": mcpSid,
+								},
+								body: JSON.stringify({
+									jsonrpc: "2.0",
+									id: 2,
+									method: "tools/call",
+									params: { name: `mcp_${mcpServerName}_quiz`, arguments: { q: "1+1?" } },
+								}),
+							}).catch(() => {});
+						})();
+						return;
+					}
+					child.sendRpc({
+						jsonrpc: "2.0",
+						method: "session/update",
+						params: {
+							sessionId: `sess-sw-${childIdx}`,
+							update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Answered by ${currentModel}:${currentEffort}` } },
+						},
+					});
+					child.sendRpc({
+						jsonrpc: "2.0",
+						id: msg.id,
+						result: { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 } },
+					});
+				}
+			};
+			return child as unknown as ChildProcessWithoutNullStreams;
+		};
+
+		const streamFn = createAntigravityStreamFunction(runAntigravity, () => ({ PATH: "/usr/bin", NODE_ENV: "test" }));
+		const models = parseAgyModelsOutput(
+			"gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)",
+		);
+		const gemini = models.find((m) => m.id === "gemini-4-hydrogen")!;
+		const claude = models.find((m) => m.id === "claude-opus-5-5")!;
+		const tools = [{ name: "quiz", description: "Ask quiz", parameters: Type.Object({ q: Type.String() }) }];
+
+		try {
+			const msg0 = { role: "user" as const, content: "Quiz me", timestamp: 1 };
+			const s1 = streamFn(gemini, normalizeContext({ systemPrompt: "Teach", messages: [msg0], tools }), {
+				sessionId: "switch-sess",
+				reasoning: "low",
+			});
+			const m1 = await s1.result();
+			assert.equal(m1.stopReason, "toolUse");
+			const tc = m1.content.find((b) => b.type === "toolCall")!;
+
+			// Switch model to claude-opus-5-5 (high) while quiz is parked: must NOT reuse child 0.
+			const tr1: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: tc.id,
+				toolName: "quiz",
+				content: [{ type: "text", text: "2" }],
+				isError: false,
+				timestamp: 2,
+			};
+			const turn2Abort = new AbortController();
+			const s2 = streamFn(claude, normalizeContext({ systemPrompt: "Teach", messages: [msg0, m1, tr1], tools }), {
+				sessionId: "switch-sess",
+				reasoning: "high",
+				signal: turn2Abort.signal,
+			});
+			const m2 = await s2.result();
+			assert.equal(m2.stopReason, "stop");
+			assert.equal(children.length, 2, "switching model during parked tool call must spawn fresh ACP process");
+			assert.notEqual(children[0]!.exitCode, null);
+			assert.match(m2.content.map((b) => (b.type === "text" ? b.text : "")).join(""), /Answered by claude-opus-5-5:high/);
+
+			// Aborting turn 2's completed signal must NOT kill the now-idle warm ACP child 1.
+			turn2Abort.abort();
+			assert.equal(children[1]!.exitCode, null, "post-turn abort of finished signal must not kill idle warm child");
+
+			const msg3 = { role: "user" as const, content: "Follow up", timestamp: 3 };
+			const s3 = streamFn(claude, normalizeContext({ systemPrompt: "Teach", messages: [msg0, m1, tr1, m2, msg3], tools }), {
+				sessionId: "switch-sess",
+				reasoning: "high",
+			});
+			const m3 = await s3.result();
+			assert.equal(m3.stopReason, "stop");
+			assert.equal(children.length, 2, "warm follow-up must reuse child 1 after prior turn signal aborted");
+			assert.deepEqual(configuredModels.map((e) => `${e.childIdx}:${e.model}:${e.effort}`), [
+				"0:gemini-4-hydrogen:low",
+				"1:claude-opus-5-5:high",
+				"1:claude-opus-5-5:high",
+			]);
+		} finally {
+			for (const c of children) c.kill();
+		}
+	});
+
+	it("omits placeholder contextWindow for antigravity-cli and bounds cold-replay base64 images", () => {
+		const claude = parseAgyModelsOutput("claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)")[0]!;
+		const dto = toModelDto(claude);
+		assert.equal(dto.contextWindow, null);
+		assert.equal(dto.maxTokens, null);
+		assert.equal(dto.cost, null);
+
+		const fakeCatalogLimits = new Map<string, number>([[`${ANTIGRAVITY_CLI_PROVIDER}:${claude.id}`, 1_048_576]]);
+		assert.equal(contextLimitForModel(`${ANTIGRAVITY_CLI_PROVIDER}:${claude.id}`, fakeCatalogLimits, null), null);
+		assert.equal(
+			contextLimitForModel(
+				`${ANTIGRAVITY_CLI_PROVIDER}:${claude.id}`,
+				fakeCatalogLimits,
+				{ model: `${ANTIGRAVITY_CLI_PROVIDER}:${claude.id}`, tokens: 200_000 },
+			),
+			200_000,
+		);
+
+		const history: LhMessage[] = [
+			{
+				id: "a1",
+				role: "assistant",
+				api: claude.api,
+				provider: claude.provider,
+				model: claude.id,
+				content: [{ type: "text", text: "ok" }],
+				usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, totalTokens: 1100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: "stop",
+				timestamp: 1,
+				cliContextWindow: 200_000,
+			},
+		];
+		assert.equal(sideContextWindow(history, { provider: claude.provider, id: claude.id }, 1_048_576, false), 200_000);
+		assert.equal(sideContextWindow([], { provider: claude.provider, id: claude.id }, 1_048_576, false), undefined);
+
+		// Cold replay must bound total base64 image bytes while preserving the newest image.
+		const blocks = toColdReplayPromptBlocks(
+			[
+				{ role: "user", content: [{ type: "text", text: "page 1" }, { type: "image", data: "A".repeat(400), mimeType: "image/png" }], timestamp: 1 },
+				{ role: "assistant", content: [{ type: "text", text: "saw 1" }], api: claude.api, provider: claude.provider, model: claude.id, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: 2 },
+				{ role: "user", content: [{ type: "text", text: "page 2" }, { type: "image", data: "B".repeat(400), mimeType: "image/png" }], timestamp: 3 },
+			],
+			150_000,
+			500,
+		);
+		const images = blocks.filter((b) => b.type === "image");
+		assert.equal(images.length, 1);
+		assert.equal(images[0]!.type === "image" ? images[0]!.data : "", "B".repeat(400));
 	});
 
 	it("validates server GET / PUT / auth POST endpoints cleanly", async () => {

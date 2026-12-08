@@ -13,6 +13,8 @@ export type AntigravityInput = {
 };
 
 export const COLD_REPLAY_MAX_BYTES = 150_000;
+export const COLD_REPLAY_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const OMITTED_IMAGE_NOTE = "[earlier image omitted to stay within CLI transfer limit]";
 
 type ReplayPart = string | ImageContent;
 
@@ -158,6 +160,7 @@ export function toAcpPromptBlocks(messages: readonly Message[]): AcpPromptBlock[
 export function toColdReplayPromptBlocks(
 	messages: readonly Message[],
 	maxBytes: number = COLD_REPLAY_MAX_BYTES,
+	maxImageBytes: number = COLD_REPLAY_MAX_IMAGE_BYTES,
 ): AcpPromptBlock[] {
 	const conversation = messages.filter((m) => m.role !== "system");
 	if (conversation.length === 0) return [];
@@ -176,7 +179,7 @@ export function toColdReplayPromptBlocks(
 	const rawJoined = allParts.filter((p): p is string => typeof p === "string").join("\n\n");
 	const tag = pickUniqueHistoryTag(rawJoined);
 	const openTag = `<${tag}>\n`;
-	const closeTag = `\n</${tag}>\nContinue the tutoring conversation using only the declared learnharness MCP tools.`;
+	const closeTag = `\n</${tag}>\nContinue using only the declared MCP tools.`;
 	const wrapperBytes = Buffer.byteLength(openTag + closeTag, "utf8") + 4;
 	const budgetForEntries = Math.max(512, maxBytes - wrapperBytes);
 
@@ -202,12 +205,23 @@ export function toColdReplayPromptBlocks(
 	// Walk backwards so the most recent messages/tool results are ALWAYS preserved first.
 	const kept: ReplayPart[] = [];
 	let usedTextBytes = 0;
+	let usedImageBytes = 0;
 	let omittedOlder = false;
 
 	for (let i = allParts.length - 1; i >= tailStartIndex; i--) {
 		const part = allParts[i]!;
 		if (typeof part !== "string") {
-			kept.push(part);
+			const imageBytes = Buffer.byteLength(part.data, "utf8");
+			if (usedImageBytes === 0 || usedImageBytes + imageBytes <= maxImageBytes) {
+				kept.push(part);
+				usedImageBytes += imageBytes;
+			} else {
+				const noteBytes = Buffer.byteLength(OMITTED_IMAGE_NOTE, "utf8") + 2;
+				if (usedTextBytes + noteBytes <= tailBudget - reserveBanner) {
+					kept.push(OMITTED_IMAGE_NOTE);
+					usedTextBytes += noteBytes;
+				}
+			}
 			continue;
 		}
 		const sepBytes = kept.some((k) => typeof k === "string") ? 2 : 0;

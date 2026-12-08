@@ -427,6 +427,8 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 		owner: symbol,
 		sessionId: string | undefined,
 		baseConfiguration: unknown,
+		modelId: string,
+		effort: string | null,
 		messages: Message[],
 		results: ToolResultMessage[],
 	): boolean {
@@ -436,6 +438,8 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 			&& this.promptInFlight
 			&& owner === this.owner
 			&& !!sessionId && sessionId === this.sessionId
+			&& modelId === this.currentModelId
+			&& effort === this.currentEffort
 			&& isDeepStrictEqual(baseConfiguration, this.baseConfiguration)
 			&& isDeepStrictEqual(conv.slice(0, this.committedConversation.length), this.committedConversation)
 			&& conv.length === this.committedConversation.length + this.admitted.length
@@ -641,6 +645,7 @@ class AntigravityAcpProcess implements AntigravityLiveProcess {
 			}
 
 			this.onEmptyFallback = undefined;
+			this.setSignal(undefined);
 			this.turn.complete(mapStopReason(result?.stopReason), result?.usage, {
 				turnContextUsed: this.turnContextUsed,
 				latestContextUsed: this.latestContextUsed,
@@ -859,7 +864,7 @@ function tryReuseProcess(
 		const proc = getAntigravityLiveProcessByTools(ids, owner, sessionId);
 		if (proc instanceof AntigravityAcpProcess) {
 			if (proc.consumeFailure(owner, turn)) return true;
-			if (!proc.canContinueTools(owner, sessionId, baseConfiguration, messages, results)) {
+			if (!proc.canContinueTools(owner, sessionId, baseConfiguration, model.id, effort, messages, results)) {
 				proc.kill();
 				return false;
 			}

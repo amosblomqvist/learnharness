@@ -19,8 +19,9 @@ export function formatContextMeasurement(tokens: number | null, limit: number | 
 export function contextLimitForModel(model: string | undefined, limits: ReadonlyMap<string, number> | undefined,
 	cliWindow: ReturnType<typeof cliContextWindowOf> = null): number | null {
 	if (!model) return null;
-	if (model.startsWith(`${CLAUDE_CODE_PROVIDER}:`)) return cliWindow?.model === model ? cliWindow.tokens : null;
-	if (model.startsWith(`${ANTIGRAVITY_CLI_PROVIDER}:`)) return (cliWindow?.model === model ? cliWindow.tokens : null) ?? limits?.get(model) ?? null;
+	if (model.startsWith(`${CLAUDE_CODE_PROVIDER}:`) || model.startsWith(`${ANTIGRAVITY_CLI_PROVIDER}:`)) {
+		return cliWindow?.model === model ? cliWindow.tokens : null;
+	}
 	return limits?.get(model) ?? null;
 }
 

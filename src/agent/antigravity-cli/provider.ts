@@ -58,6 +58,7 @@ export const DEFAULT_ANTIGRAVITY_MODELS: readonly Model<Api>[] = [
 type ModelsStore = {
 	models: Model<Api>[];
 	fetchedAt: number;
+	inflight?: Promise<readonly Model<Api>[]>;
 };
 
 function store(): ModelsStore {
@@ -148,8 +149,10 @@ export function getAntigravityModels(): readonly Model<Api>[] {
 }
 
 export function resetAntigravityModelsCache(): void {
-	store().models = [...DEFAULT_ANTIGRAVITY_MODELS];
-	store().fetchedAt = 0;
+	const current = store();
+	current.models = [...DEFAULT_ANTIGRAVITY_MODELS];
+	current.fetchedAt = 0;
+	current.inflight = undefined;
 }
 
 export async function refreshAntigravityModels(deps: {
@@ -158,22 +161,37 @@ export async function refreshAntigravityModels(deps: {
 	runModels?: RunAgyModels;
 } = {}): Promise<readonly Model<Api>[]> {
 	const current = store();
+	const customDeps = Boolean(deps.findLaunch || deps.runModels);
 	if (!deps.force && current.fetchedAt > 0 && Date.now() - current.fetchedAt < CACHE_TTL_MS) {
 		return current.models;
 	}
+	if (!customDeps && !deps.force && current.inflight) {
+		return current.inflight;
+	}
 	const launch = (deps.findLaunch ?? getAntigravityLaunch)();
 	if (!launch) return current.models;
-	try {
-		const output = await (deps.runModels ?? defaultRunModels)(launch);
-		const parsed = parseAgyModelsOutput(output);
-		if (parsed.length > 0) {
-			current.models = parsed;
-			current.fetchedAt = Date.now();
+
+	const run = (async (): Promise<readonly Model<Api>[]> => {
+		try {
+			const output = await (deps.runModels ?? defaultRunModels)(launch);
+			const parsed = parseAgyModelsOutput(output);
+			if (parsed.length > 0) {
+				current.models = parsed;
+				current.fetchedAt = Date.now();
+			}
+		} catch {
+			// Retain last known or fallback catalog on transient discovery failures.
 		}
-	} catch {
-		// Retain last known or fallback catalog on transient discovery failures.
+		return current.models;
+	})();
+
+	if (!customDeps) {
+		current.inflight = run;
+		void run.finally(() => {
+			if (current.inflight === run) current.inflight = undefined;
+		});
 	}
-	return current.models;
+	return run;
 }
 
 export function createAntigravityCliProvider(streamSimple: StreamFunction<Api, SimpleStreamOptions>): Provider {

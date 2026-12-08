@@ -1,6 +1,16 @@
 import { retryDrops } from "../core/input-events.ts";
 import { cliContextWindowOf, type LhMessage } from "../core/native-messages.ts";
+import { ANTIGRAVITY_CLI_API, ANTIGRAVITY_CLI_PROVIDER } from "../agent/antigravity-cli/constants.ts";
 import { CLAUDE_CODE_API, CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
+
+function isCliWindowProvider(provider: string): boolean {
+	return provider === CLAUDE_CODE_PROVIDER || provider === ANTIGRAVITY_CLI_PROVIDER;
+}
+
+function isCliWindowMessage(message: Extract<LhMessage, { role: "assistant" }>): boolean {
+	return (message.provider === CLAUDE_CODE_PROVIDER && message.api === CLAUDE_CODE_API)
+		|| (message.provider === ANTIGRAVITY_CLI_PROVIDER && message.api === ANTIGRAVITY_CLI_API);
+}
 
 export const SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges exceed the selected model's context budget. The tutor paused before sending this request. Completed work and all pending side exchanges have been kept. Retry to let normal compaction free older lesson history, or select a model with a larger context window.";
 
@@ -9,7 +19,7 @@ export const SIDE_CONTEXT_BUDGET_ERROR = "New side-chat exchanges exceed the sel
  * recognizable local pre-dispatch failures, but never through a real response
  * without metadata or a compaction boundary. This does not change UI statistics. */
 export function sideContextWindow(messages: readonly LhMessage[], selected: { provider: string; id: string }, catalogWindow: number | undefined, retry: boolean): number | undefined {
-	if (selected.provider !== CLAUDE_CODE_PROVIDER) return catalogWindow;
+	if (!isCliWindowProvider(selected.provider)) return catalogWindow;
 	const report = cliContextWindowOf(retry ? messages.filter((message) => !isLocalSideBudgetFailure(message, selected.id)) : messages);
 	return report?.model === `${selected.provider}:${selected.id}` ? report.tokens : undefined;
 }
@@ -18,7 +28,7 @@ export function sideContextWindow(messages: readonly LhMessage[], selected: { pr
  * exact SDK failure shape, identity, empty output and ALL zero usage; a matching
  * error string alone must not erase a potentially real provider response. */
 function isLocalSideBudgetFailure(message: LhMessage, model: string): boolean {
-	if (message.role !== "assistant" || message.provider !== CLAUDE_CODE_PROVIDER || message.api !== CLAUDE_CODE_API || message.model !== model ||
+	if (message.role !== "assistant" || !isCliWindowMessage(message) || message.model !== model ||
 		message.stopReason !== "error" || message.errorMessage !== SIDE_CONTEXT_BUDGET_ERROR || message.responseId !== undefined || message.cliContextWindow !== undefined ||
 		!message.content.every((block) => block.type === "text" && block.text === "")) return false;
 	const usage = message.usage;
