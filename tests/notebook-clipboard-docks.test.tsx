@@ -52,7 +52,7 @@ function fixture() {
 	};
 }
 
-const quiz = (question: string): QuizToolInput => ({ question, options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct." });
+const quiz = (question: string): QuizToolInput => ({ type: "check", nodeId: "fixture", question, options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct." });
 const thumbLabels = (host: HTMLElement) => Array.from(host.querySelectorAll('[data-testid="pending-images"] img')).map(img => img.getAttribute("alt"));
 const editor = (host: HTMLElement) => host.querySelector('[data-file-path-input]')!;
 const submitButton = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -62,7 +62,7 @@ test("select dock keeps mixed text, requires selection, and routes pasted work t
 	const messages: LhMessage[] = [{ id: "question-batch", role: "assistant", content: [
 		{ type: "toolCall", id: "a", name: "quiz", arguments: quiz("First?") },
 		{ type: "toolCall", id: "b", name: "quiz", arguments: quiz("Second?") },
-	], stopReason: "toolUse", timestamp: 1 } as LhMessage];
+	], stopReason: "toolUse", timestamp: 1 } as unknown as LhMessage];
 	let refuse!: (response: Response) => void;
 	const response = new Promise<Response>(resolve => { refuse = resolve; });
 	const model = new SessionModel({ chatId: "fixture", initialMessages: messages, fetch: async url => String(url) === "/api/chat" ? response : Response.json({ messages, turnInFlight: false }) });
@@ -88,7 +88,8 @@ test("select dock keeps mixed text, requires selection, and routes pasted work t
 		await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Remove extra.gif"]')!.click());
 		assert.equal(submitButton(f.host).disabled, true);
 		await act(async () => f.host.querySelector<HTMLButtonElement>('[role="radio"]')!.click());
-		await act(async () => submitButton(f.host).click());
+		assert.equal(submitButton(f.host).disabled, false);
+		await act(async () => f.host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
 		assert.ok(capture);
 		const captured = capture as BuiltinSubmissionCapture;
 		const target: PluginSubmissionTarget = { type: "answer", sessionId: "fixture", sessionKind: "teaching", surfaceTarget: {} as never, channels: ["answer", "thinking"], question: { ...toClientQuestion(captured.question), occurrence: { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool } } };
@@ -124,7 +125,7 @@ test("open native answer can send just the image on the answer channel", async (
 		assert.equal(submitButton(f.host).disabled, true);
 		await f.paste(editor(f.host), photo("proof.gif"));
 		assert.equal(submitButton(f.host).disabled, false);
-		await act(async () => submitButton(f.host).click());
+		await act(async () => f.host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
 		assert.ok(capture);
 		const next = capture as BuiltinSubmissionCapture;
 		const prepared = await builtinClipboardSubmission(next.question, next.capture(), "", next.captureImages!().files, new AbortController().signal);
