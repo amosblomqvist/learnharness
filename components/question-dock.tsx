@@ -8,6 +8,7 @@ import { finishDictation, isDictationActive, joinDictation, useDictationTarget }
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -698,16 +699,15 @@ function QuestionDockForm({
 			if (typing || modded || e.isComposing) return;
 			if (/^[1-9]$/.test(e.key)) {
 				// Number keys pick the row at that on-screen position; Enter still submits.
+				// Respect leaf claims and the shared IME fallback, just like global shortcuts.
+				if (e.defaultPrevented || pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
 				// Range inputs and selects are controls too: digits belong to them.
 				if (t?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
-				// A held digit auto-repeats keydowns; each one would toggle the row again.
-				if (e.repeat) {
-					e.preventDefault();
-					return;
-				}
 				const idx = Number(e.key) - 1;
 				if (idx >= rowCount) return;
 				e.preventDefault();
+				// A held digit auto-repeats keydowns; each one would toggle the row again.
+				if (e.repeat) return;
 				// Deselecting Other keeps focus where it is (kbdAct's rule), so the
 				// walked row is not focused in that one case.
 				const deselectsOther = kind === "ask" && idx === optionCount && sel.otherSelected;

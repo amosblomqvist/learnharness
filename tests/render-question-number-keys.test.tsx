@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { QuestionDock, questionCardStandIn } from "../components/question-dock.tsx";
+import type { QuestionAnswerData } from "../src/core/question-core.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { React, window: dom.window, document: dom.document, Element: dom.window.Element,
@@ -14,28 +15,35 @@ let focused: Element | null = null;
 Object.defineProperty(dom.document, "activeElement", { configurable: true, get: () => focused ?? dom.document.body });
 Object.defineProperty(dom.window.HTMLElement.prototype, "focus", { configurable: true, writable: true, value(this: Element) { focused = this; } });
 
-async function exercise(toolName: "quiz" | "ask_user_question", multiSelect: boolean, run: (host: HTMLElement, key: (key: string, target?: HTMLElement, extra?: object) => Promise<void>, submits: () => number) => Promise<void>) {
+async function exercise(toolName: "quiz" | "ask_user_question", multiSelect: boolean, run: (host: HTMLElement, key: (key: string, target?: HTMLElement, extra?: object) => Promise<Event>, submissions: QuestionAnswerData[]) => Promise<void>) {
 	const host = document.createElement("div"); document.body.append(host);
 	focused = null;
-	const root = createRoot(host); let submitted = 0;
+	const root = createRoot(host); const submissions: QuestionAnswerData[] = [];
 	try {
-		await act(async () => root.render(<QuestionDock toolName={toolName} toolCallId="number-keys" input={{ question: "Choose", options: [{ label: "Alpha", value: "a" }, { label: "Beta", value: "b" }], correctAnswer: "a", explanation: "A", multiSelect }} expanded dictationClaim={false} onExpand={() => {}} onSubmit={() => { submitted++; }} />));
+		await act(async () => root.render(<QuestionDock toolName={toolName} toolCallId="number-keys" input={{ question: "Choose", options: [{ label: "Alpha", value: "a" }, { label: "Beta", value: "b" }], correctAnswer: "a", explanation: "A", multiSelect }} expanded dictationClaim={false} onExpand={() => {}} onSubmit={answer => { submissions.push(answer); }} />));
 		const key = async (key: string, target: HTMLElement = document.body, extra: object = {}) => {
 			const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
 			Object.assign(event, { key, ...extra });
 			await act(async () => target.dispatchEvent(event));
+			return event;
 		};
-		await run(host, key, () => submitted);
+		await run(host, key, submissions);
 	} finally { await act(async () => root.unmount()); host.remove(); }
 }
 const row = (host: HTMLElement, index: number) => host.querySelector<HTMLElement>(`[data-kbdrow="${index}"]`)!;
 
 test("number keys select the displayed radio row, highlight it and leave submission for Enter", async () => {
-	await exercise("quiz", false, async (host, key, submits) => {
+	await exercise("quiz", false, async (host, key, submissions) => {
 		assert.equal(row(host, 0).querySelector("kbd")?.textContent, "1");
-		await key("2"); assert.equal(row(host, 1).getAttribute("aria-checked"), "true"); assert.equal(submits(), 0);
+		await key("2"); assert.equal(row(host, 1).getAttribute("aria-checked"), "true"); assert.equal(submissions.length, 0);
 		await key("ArrowUp"); await key(" "); assert.equal(row(host, 0).getAttribute("aria-checked"), "true");
-		await key("3"); assert.equal(row(host, 2).getAttribute("aria-pressed"), "true"); assert.equal(submits(), 0);
+		await key("3"); assert.equal(row(host, 2).getAttribute("aria-pressed"), "true"); assert.equal(submissions.length, 0);
+		await key("2"); assert.equal(submissions.length, 0);
+		await key("Enter");
+		assert.equal(submissions.length, 1);
+		assert.equal(submissions[0].dontKnow, false);
+		const label = row(host, 1).lastElementChild?.textContent;
+		assert.deepEqual(submissions[0].answers, [{ index: 2, label, value: label === "Alpha" ? "a" : "b" }]);
 	});
 });
 
@@ -56,8 +64,26 @@ test("typing, modifiers, composition, out-of-range keys and foreground dialogs l
 		await key("1", editor); assert.equal(row(host, 0).getAttribute("aria-checked"), "false", "typing key");
 		await act(async () => { editor.textContent = "1"; editor.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
 		assert.equal(editor.textContent, "1");
-		for (const extra of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }]) { await key("1", document.body, extra); assert.equal(row(host, 0).getAttribute("aria-checked"), "false", JSON.stringify(extra)); }
-		await key("9");
+		for (const extra of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }, { keyCode: 229 }]) {
+			assert.equal((await key("1", document.body, extra)).defaultPrevented, false, JSON.stringify(extra));
+			assert.equal(row(host, 0).getAttribute("aria-checked"), "false", JSON.stringify(extra));
+		}
+		assert.equal((await key("9")).defaultPrevented, false);
+		assert.equal((await key("9", document.body, { repeat: true })).defaultPrevented, false, "out-of-range repeats stay unclaimed");
+		const input = document.createElement("input");
+		const range = document.createElement("input"); range.type = "range";
+		const select = document.createElement("select");
+		for (const control of [input, range, select]) {
+			host.append(control); control.focus();
+			assert.equal((await key("1", control)).defaultPrevented, false, control.tagName);
+			assert.equal(row(host, 0).getAttribute("aria-checked"), "false");
+			control.remove();
+		}
+		const leaf = document.createElement("button"); host.append(leaf);
+		leaf.addEventListener("keydown", e => e.preventDefault());
+		assert.equal((await key("1", leaf)).defaultPrevented, true);
+		assert.equal(row(host, 0).getAttribute("aria-checked"), "false", "a leaf's claim prevents digit selection");
+		leaf.remove();
 		const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog"); document.body.append(dialog);
 		try { await key("1", dialog); assert.equal(row(host, 0).getAttribute("aria-checked"), "false", "dialog"); } finally { dialog.remove(); }
 		assert.equal(row(host, 0).getAttribute("aria-checked"), "false"); assert.equal(row(host, 1).getAttribute("aria-checked"), "false"); assert.equal(row(host, 2).getAttribute("aria-pressed"), "false");
