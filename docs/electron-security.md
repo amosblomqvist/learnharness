@@ -20,7 +20,7 @@ Mandatory for any change under `electron/` or to `electron-builder.yml`. Treat t
 ## Processes
 
 - The server is an `ELECTRON_RUN_AS_NODE=1` child: never disable the `RunAsNode` fuse.
-- The `--browser-service` helper exposes CDP and owns no user data; its Chromium profile lives in `<appData>/LearnHarness-forked/browser-service`, never in the original app's folder. It is not an app window: never add it to `trustedAppWindows`.
+- The `--browser-service` helper exposes CDP and owns no user data; its Chromium profile lives in `<appData>/LearnHarness-forked/browser-service`, never in the original app's folder. An explicit `--user-data-dir` (the demo smoke passes one) replaces that folder, and the helper never resolves `appData` then. It is not an app window: never add it to `trustedAppWindows`.
 
 ## Packaging
 
