@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { setDictationActive } from "../components/dictation-state.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
-import { AUTH_KEYS, DICTATION_LANGUAGES, type AuthKeyStatus, type ModelCatalogEntry, type UserSettings } from "../src/core/index.ts";
+import { AUTH_KEYS, DICTATION_LANGUAGES, selectedDictationEngine, type DictationEngineId, type AuthKeyStatus, type ModelCatalogEntry, type UserSettings } from "../src/core/index.ts";
 import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 let interactionController: InteractionLayersController | undefined;
@@ -48,6 +48,7 @@ async function fixture(failRead = false) {
 		writes: [] as string[], failWrite: false, outerEscapes: 0,
 		failRead,
 		keys: [] as AuthKeyStatus[],
+		selectedOverride: undefined as DictationEngineId | null | undefined,
 		nextWrite: undefined as Promise<Response> | undefined,
 	};
 	const previous = new Map<string, PropertyDescriptor | undefined>();
@@ -60,7 +61,8 @@ async function fixture(failRead = false) {
 		cancelAnimationFrame: clearTimeout,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/keys") return Response.json({ keys: state.keys, providers: [] });
-			if (url === "/api/settings") return state.failRead ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record });
+			if (url === "/api/stt/local") return Response.json({ model: { id: "parakeet", label: "Parakeet", state: "missing", totalBytes: 670_000_000 } });
+			if (url === "/api/settings") return state.failRead ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record, dictationEngine: state.selectedOverride === undefined ? selectedDictationEngine(state.record.dictation?.engine, state.keys.some(key => key.id === "DEEPGRAM_API_KEY" && key.present)) : state.selectedOverride });
 			assert.equal(url, "/api/settings/dictation");
 			const body = JSON.parse(init!.body as string);
 			state.writes.push(body.language);
@@ -225,6 +227,11 @@ test("capture locks the row and dismisses an open language menu until capture en
 
 for (const source of ["none", "file", "env"] as const) test(`Language is below the full key row for ${source}-owned keys, including editing`, async () => {
 	const f = await fixture();
+	if (source === "none") {
+		// Without an existing key, Deepgram is no longer implicitly selected.
+		f.state.record.dictation = { ...f.state.record.dictation, engine: "deepgram" };
+		await act(async () => { notifySettingsSaved("dictation"); });
+	}
 	f.state.keys = [{
 		id: "DEEPGRAM_API_KEY", info: AUTH_KEYS.find((key) => key.id === "DEEPGRAM_API_KEY")!,
 		present: source !== "none", masked: source === "none" ? null : "…test (32 chars)",
@@ -234,17 +241,18 @@ for (const source of ["none", "file", "env"] as const) test(`Language is below t
 	await f.render(<KeysSection />);
 	const group = byTest("group-dictation");
 	const rows = group.lastElementChild!.children;
-	assert.equal(rows[0]!.getAttribute("data-testid"), "key-deepgram_api_key");
-	assert.equal(rows[1]!.getAttribute("data-testid"), "row-dictation-language");
-	assert.equal(rows[2]!.getAttribute("data-testid"), "dictation-setup-hint");
+	assert.equal(rows[0]!.getAttribute("data-testid"), "row-dictation-engine");
+	assert.equal(rows[1]!.getAttribute("data-testid"), "key-deepgram_api_key");
+	assert.equal(rows[2]!.getAttribute("data-testid"), "row-dictation-language");
+	assert.equal(rows[3]!.getAttribute("data-testid"), "dictation-setup-hint");
 	assert.equal(byTest("dictation-setup-hint").textContent, "Create a Deepgram API key with the Member role or higher, then add it above.");
 	assert.match(byTest("dictation-setup-hint").className, /text-muted-foreground/);
 	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.href, "https://console.deepgram.com/");
 	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.textContent, "Deepgram API key");
 	assert.equal(byTest("dictation-setup-hint").querySelectorAll("a").length, 1);
-	assert.match(rows[1]!.querySelector(".font-prose")!.className, /text-\(length:--lh-prose-size\)/);
+	assert.match(rows[2]!.querySelector(".font-prose")!.className, /text-\(length:--lh-prose-size\)/);
 	// The row sets the speech-to-text language, not the app language.
-	assert.equal(rows[1]!.querySelector(".font-prose")!.textContent, "Dictation language");
+	assert.equal(rows[2]!.querySelector(".font-prose")!.textContent, "Dictation language");
 	assert.equal(trigger().disabled, false, "language is independent of key ownership");
 	await click(byTest("key-deepgram_api_key-row"));
 	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"));
@@ -255,6 +263,87 @@ for (const source of ["none", "file", "env"] as const) test(`Language is below t
 	assert.equal(menu(), null);
 	assert.equal(f.state.outerEscapes, 0);
 	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"), "first Escape closes only the menu");
+});
+
+test("engine display follows live selection metadata instead of stale key inventory", async () => {
+	const f = await fixture();
+	f.state.keys = [{ id: "DEEPGRAM_API_KEY", info: AUTH_KEYS.find(key => key.id === "DEEPGRAM_API_KEY")!, present: true, masked: "…test", source: "file", shadowedByEnv: false }];
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	assert.match(byTest("dictation-engine").textContent!, /Deepgram/);
+	// The key inventory stays stale, but the selection response is authoritative.
+	f.state.selectedOverride = null;
+	await act(async () => { notifySettingsSaved("keys"); });
+	assert.match(byTest("dictation-engine").textContent!, /Choose an engine/);
+	assert.equal(byTest("key-deepgram_api_key"), null);
+	f.state.selectedOverride = "parakeet";
+	await act(async () => { notifySettingsSaved("keys"); });
+	assert.match(byTest("dictation-engine").textContent!, /Parakeet/);
+	assert.equal(byTest("key-deepgram_api_key"), null);
+});
+
+test("choosing Parakeet saves one engine, offers an explicit download, and locks selection during recording", async () => {
+	const f = await fixture();
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	const select = byTest("dictation-engine");
+	assert.equal(select.tagName, "BUTTON");
+	assert.match(select.textContent!, /Choose an engine/);
+	assert.equal(byTest("key-deepgram_api_key"), null);
+	assert.equal(byTest("row-dictation-language"), null);
+	await click(select);
+	let options = byTest("dictation-engine-menu");
+	assert(options.hasAttribute("data-lh-menu-options"));
+	assert.deepEqual([...options.querySelectorAll('button')].map(option => option.dataset.testid),
+		["deepgram", "parakeet", "custom", "openai", "groq"].map(id => `dictation-engine-${id}`));
+	await key(options, "ArrowDown");
+	assert.equal(document.activeElement, byTest("dictation-engine-deepgram"));
+	await key(byTest("dictation-engine-deepgram"), "ArrowDown");
+	assert.equal(document.activeElement, byTest("dictation-engine-parakeet"));
+	await key(byTest("dictation-engine-parakeet"), "Escape");
+	assert.equal(byTest("dictation-engine-menu"), null);
+	assert.equal(document.activeElement, select);
+	await click(select);
+	options = byTest("dictation-engine-menu");
+	assert(options);
+	await click(byTest("dictation-engine-parakeet"));
+	assert.equal(byTest("dictation-engine-menu"), null);
+	assert.match(select.textContent!, /Parakeet/);
+	assert.equal(f.state.record.dictation?.engine, "parakeet");
+	const group = byTest("group-dictation");
+	assert.match(group.textContent!, /Download.*670 MB/);
+	assert.match(group.textContent!, /Automatic/);
+	assert.equal(group.querySelector('[data-testid="key-deepgram_api_key"]'), null);
+	await act(async () => { setDictationActive(true); });
+	assert.equal(select.disabled, true);
+	const download = [...group.querySelectorAll('button')].find(button => button.textContent === "Download")!;
+	assert.equal(download.disabled, true);
+});
+
+test("Groq model selection uses the same menu, and capture or an outside click dismisses it", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "groq", language: "pl" };
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	const engine = byTest("dictation-engine");
+	const model = byTest("dictation-groq-model");
+	assert.match(engine.textContent!, /Groq/);
+	assert.match(model.textContent!, /whisper-large-v3-turbo/);
+	await click(model);
+	assert(byTest("dictation-groq-model-menu"));
+	await act(async () => { setDictationActive(true); });
+	assert.equal(byTest("dictation-groq-model-menu"), null);
+	assert.equal(model.disabled, true);
+	await act(async () => { setDictationActive(false); });
+	await click(model);
+	await act(async () => { document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); });
+	assert.equal(byTest("dictation-groq-model-menu"), null);
+	await click(model);
+	await click(byTest("dictation-groq-model-whisper-large-v3"));
+	assert.equal(f.state.record.dictation?.groqModel, "whisper-large-v3");
+	assert.equal(f.state.record.dictation?.language, "pl");
+	assert.equal(f.state.record.dictation?.engine, "groq");
 });
 
 test("the shared model menu preserves ranking, provider identity, keyboard clamping, and row content", async () => {
@@ -307,4 +396,39 @@ test("clearing each search restores the complete catalog order with Multilingual
 		await search("");
 		assert.deepEqual(order(), expected, `catalog order after clearing ${query}`);
 	}
+});
+
+for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} shows generic language hints without rewriting a saved Deepgram locale`, async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "deepgram", language: "zh-HK" };
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	assert.match(trigger().textContent!, /Cantonese, Traditional/);
+	await click(byTest("dictation-engine"));
+	await click(byTest(`dictation-engine-${engine}`));
+	assert.equal(f.state.record.dictation?.engine, engine);
+	assert.equal(f.state.record.dictation?.language, "zh-HK");
+	assert.deepEqual(f.state.writes, ["zh-HK"], "only engine selection wrote settings");
+	assert.match(byTest("row-dictation-language").textContent!, /Language hint/);
+	assert.match(byTest("row-dictation-language").textContent!, engine === "custom" ? /support depends on your server/ : /no regional or script selection/);
+	assert.match(trigger().textContent!, /Chinese/);
+	assert.doesNotMatch(trigger().textContent!, /Cantonese|Mandarin|Traditional|Simplified/);
+	await click(trigger());
+	const options = [...menu()!.querySelectorAll('[data-testid="dictation-language-list"] button')];
+	assert.equal(options[0]!.textContent, "Automatic (detect language)");
+	assert.ok(options.every(item => /^dictation-language-(multi|[a-z]{2})$/.test(item.getAttribute("data-testid")!)));
+	assert.equal(byTest("dictation-language-zh").textContent, "Chinese");
+	assert.match(byTest("dictation-language-zh").className, /bg-muted\/60/);
+	await key(input(), "Escape");
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-deepgram"));
+	assert.match(trigger().textContent!, /Cantonese, Traditional/);
+	assert.equal(f.state.record.dictation?.language, "zh-HK");
+	await click(byTest("dictation-engine"));
+	await click(byTest(`dictation-engine-${engine}`));
+	await click(trigger());
+	await click(byTest("dictation-language-multi"));
+	assert.equal(f.state.record.dictation?.language, "multi");
+	assert.match(trigger().textContent!, /Automatic/);
 });

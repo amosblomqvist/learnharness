@@ -234,5 +234,12 @@ test("session Markdown exports only saved public prompt and bound learner answer
 	assert(exported.includes(code), "learner code whitespace is verbatim");
 	assert(exported.includes("**Thinking:**   my thinking\n"));
 	assert(exported.includes("**Reading thinking:**   before reveal\n"));
+	const learnerRecord = sessionMarkdown([check, accepted], { anchors: false, learnerRecord: true });
+	assert(learnerRecord.includes("**Answer:**\n\n> ```ts\n>   const x = false;\n> \treturn x;\n> ```"));
+	assert(learnerRecord.includes("**Thinking:**\n\n>   my thinking\n"));
+	assert(learnerRecord.includes("**Reading thinking:**\n\n>   before reveal\n"));
+	assert(!learnerRecord.includes("PRIVATE-PAYLOAD"));
+	assert(!learnerRecord.includes("RAW-NOT-CANONICAL"));
+	assert(!sessionMarkdown([pose, answer(old, "STALE-ANSWER")], { anchors: false, learnerRecord: true }).includes("STALE-ANSWER"));
 	assert.equal(projectView([check, accepted]).flatMap(m => m.parts).find(p => p.pluginQuestion)?.state, "output-available");
 });
