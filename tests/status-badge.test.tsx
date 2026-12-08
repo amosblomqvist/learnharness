@@ -153,3 +153,64 @@ it("ConcludeCard keeps absent and unknown outcomes free of badges", () => {
 		assert.equal(parseHTML(conclude(outcome)).document.querySelector(badgeSelector), null);
 	}
 });
+
+function concludeWith(input: Record<string, unknown>) {
+	const part: ArtifactPartProps["part"] = {
+		type: "tool-conclude",
+		state: "output-available",
+		toolCallId: "badge-conclude-rich",
+		input: { verdict: "Verdict fixture", ...input },
+		reveal: "Reveal fixture",
+	};
+	return renderWithInteractionLayers(<ConcludeCard part={part} />);
+}
+
+it("ConcludeCard elevates R3–R5 solvedWithHints and solved records to a single red Guided through badge", () => {
+	for (const rung of ["R3", "R4", "R5"] as const) {
+		for (const outcome of ["solvedWithHints", "solved"] as const) {
+			const html = concludeWith({ outcome, rung, missClass: "cue", retest: true });
+			assertAppearance(badgeFrom(html), "Guided through", "var(--lh-error)");
+		}
+	}
+});
+
+it("ConcludeCard downgrades contradictory solved records with R1–R2, substantive misses, or retest to amber", () => {
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solved", rung: "R1", missClass: null, retest: false })), "Solved with hints", "var(--lh-warning)");
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solved", rung: "R2", missClass: null, retest: false })), "Solved with hints", "var(--lh-warning)");
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solved", rung: null, missClass: null, retest: true })), "Solved", "var(--lh-warning)");
+	for (const missClass of ["cue", "discrimination", "execution"] as const) {
+		assertAppearance(badgeFrom(concludeWith({ outcome: "solved", rung: "R0", missClass, retest: false })), "Solved", "var(--lh-warning)");
+	}
+});
+
+it("ConcludeCard keeps clean solved records (R0/null, careless/null, retest false) green", () => {
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solved", rung: "R0", missClass: "careless", retest: false })), "Solved", "var(--lh-success)");
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solved", rung: "   " })), "Solved", "var(--lh-success)");
+});
+
+it("ConcludeCard marks structural misses at low or null rungs in red without losing the outcome label", () => {
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solvedWithHints", rung: "R1", missClass: "structural", retest: true })), "Solved with hints", "var(--lh-error)");
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solved", rung: "R1", missClass: "structural", retest: false })), "Solved with hints", "var(--lh-error)");
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solved", rung: null, missClass: "structural", retest: false })), "Solved", "var(--lh-error)");
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solved", rung: "R0", missClass: "structural", retest: false })), "Solved", "var(--lh-error)");
+});
+
+it("ConcludeCard keeps movedOn neutral and ignores dirty enums on valid or unknown outcomes", () => {
+	assertAppearance(badgeFrom(concludeWith({ outcome: "movedOn", rung: "R3", missClass: "structural", retest: true })), "Moved on", undefined);
+	assertAppearance(badgeFrom(concludeWith({ outcome: "solvedWithHints", rung: "R9", missClass: "bogus", retest: "yes" })), "Solved with hints", "var(--lh-warning)");
+	const { document } = parseHTML(concludeWith({ outcome: "mystery", rung: "R3", missClass: "structural", retest: true }));
+	assert.equal(document.querySelector(badgeSelector), null);
+	assert.equal(document.querySelector('[data-testid="conclude-rung"]'), null);
+	assert.equal(document.querySelector('[data-testid="conclude-structural"]'), null);
+	assert.equal(document.querySelector('[data-testid="conclude-retest"]'), null);
+});
+
+it("ConcludeCard bare legacy records emit zero secondary indicators and zero buttons", () => {
+	const html = conclude("solvedWithHints");
+	const { document } = parseHTML(html);
+	assertAppearance(badgeFrom(html), "Solved with hints", "var(--lh-warning)");
+	assert.equal(document.querySelector('[data-testid="conclude-rung"]'), null);
+	assert.equal(document.querySelector('[data-testid="conclude-structural"]'), null);
+	assert.equal(document.querySelector('[data-testid="conclude-retest"]'), null);
+	assert.equal(document.querySelector("button"), null);
+});

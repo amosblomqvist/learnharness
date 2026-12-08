@@ -144,14 +144,21 @@ export const concludeInputObject = Type.Object({
 			Type.Literal("surrendered"),
 			Type.Literal("dismissed"),
 		],
-		{ description: "REQUIRED — the outcome: solved, solvedWithHints, movedOn, or surrendered — bare words, no quotes (dismissed is synthesized, never yours)." },
+		{
+			description:
+				"REQUIRED — the outcome: solved (completed unaided, rung null or R0), solvedWithHints (completed after R1–R5 hints or repair), movedOn (learner explicitly asked to skip or switch without solving), or surrendered (learner explicitly gave up or asked for the solution without finishing) — bare words, no quotes (dismissed is synthesized by the UI, never yours).",
+		},
 	),
 	verdict: Type.String({
-		description: "REQUIRED — the plain-language verdict: what was credited, where it broke. On a wrong answer: localize the break, do NOT give the correction.",
+		description:
+			"REQUIRED — the plain-language closing verdict: what was credited, where it broke, and the key takeaway (the committed modelSolution is revealed alongside this verdict).",
 	}),
 	rung: Type.Union(
 		[Type.Literal("R0"), Type.Literal("R1"), Type.Literal("R2"), Type.Literal("R3"), Type.Literal("R4"), Type.Literal("R5"), Type.Null()],
-		{ description: "REQUIRED — the hint-ladder rung the problem needed: R0 through R5, or null = no hint was given (bare, no quotes)." },
+		{
+			description:
+				"REQUIRED — the highest hint-ladder rung the problem needed: R0 through R5 (R3–R5 = retrieval or execution surrendered), or null = no hint was given (bare, no quotes).",
+		},
 	),
 	missClass: Type.Union(
 		[
@@ -164,7 +171,10 @@ export const concludeInputObject = Type.Object({
 		],
 		{ description: "REQUIRED — the miss classification: cue, discrimination, execution, careless, or structural — or null = no miss (bare, no quotes)." },
 	),
-	retest: Type.Boolean({ description: "REQUIRED — true marks the problem for a fresh-surface retest before the session ends." }),
+	retest: Type.Boolean({
+		description:
+			"REQUIRED — true marks the problem for a fresh-surface retest before the session ends (always true for R3–R5, structural misses, or surrendered).",
+	}),
 });
 
 export type ConcludeInput = Static<typeof concludeInputObject>;
@@ -182,9 +192,14 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 		parameters: concludeInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, concludeInputObject) as never,
 		executionMode: "sequential",
-		execute: async (_toolCallId, _input) => {
+		execute: async (_toolCallId, input) => {
 			if (!gate.problemActive) {
 				return invalidInputResult("conclude", ["no active problem to conclude — pose one first"]);
+			}
+			if (input?.outcome === "dismissed") {
+				return invalidInputResult("conclude", [
+					"dismissed is synthesized by the UI when the learner discards a problem — use solved, solvedWithHints, movedOn, or surrendered",
+				]);
 			}
 			gate.problemActive = false;
 			return concludeResult();

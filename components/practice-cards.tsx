@@ -2,7 +2,7 @@
 
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { StatusBadge } from "@/components/ui/status-badge";
-import type { ArtifactPartProps } from "@/src/core";
+import { formatPracticeRung, presentPracticeConclude, type ArtifactPartProps } from "@/src/core";
 
 /**
  * The practice transcript cards (practice sessions, owner design
@@ -75,25 +75,6 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 	);
 }
 
-const OUTCOME_LABEL: Record<string, string> = {
-	solved: "Solved",
-	solvedWithHints: "Solved with hints",
-	movedOn: "Moved on",
-	surrendered: "Surrendered",
-	dismissed: "Dismissed",
-};
-
-/* The outcome chips (owner round 3, 2026-10-05): the EXACT register of the
- * quiz cards' correct/incorrect bubbles. Colors per outcome — solved reads
- * green (the "correct" twin), solved-with-hints amber (succeeded with
- * cost), surrendered red (the problem beat the learner), moved on muted
- * (the agent's call, not a verdict against him). */
-const OUTCOME_COLOR: Record<string, string | undefined> = {
-	solved: "var(--lh-success)",
-	solvedWithHints: "var(--lh-warning)",
-	surrendered: "var(--lh-error)",
-};
-
 export function ConcludeCard({ part }: ArtifactPartProps) {
 	// The conclusion redesigned (owner round, 2026-10-05): the SOLUTION is
 	// the hero — the modelSolution committed at pose time (part.reveal, the
@@ -101,15 +82,22 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 	// below in the quiz-explanation register (small, muted, low-key).
 	// Nothing collapsible. Legacy inputs (pre-slim records) that carry
 	// their own solutionReveal fall back to it.
-	const input = (part.input ?? {}) as { outcome?: string; verdict?: string; solutionReveal?: string };
-	const outcome = typeof input.outcome === "string" ? input.outcome : "";
+	const input = (part.input ?? {}) as {
+		outcome?: unknown;
+		verdict?: string;
+		solutionReveal?: string;
+		rung?: unknown;
+		missClass?: unknown;
+		retest?: unknown;
+	};
+	const presented = presentPracticeConclude(input);
 	const verdict = typeof input.verdict === "string" ? input.verdict : "";
 	const reveal =
 		typeof part.reveal === "string" ? part.reveal : typeof input.solutionReveal === "string" ? input.solutionReveal : "";
 
 	// The dismissal synthesis: no verdict, no reveal — one muted line (the
 	// learner clicked; the record needs only the fact).
-	if (outcome === "dismissed") {
+	if (presented.dismissed) {
 		return (
 			<div data-testid="conclude-card" className="my-1 px-1 text-sm text-muted-foreground/70">
 				Problem dismissed.
@@ -122,10 +110,36 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 			{/* The heading row (owner round 3, 2026-10-05): plain 'Concluded'
 			    eyebrow + the outcome in the quiz cards' EXACT chip register —
 			    no more two same-weight headings stacked. */}
-			<div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				Concluded
-				{(OUTCOME_LABEL[outcome] ?? "") !== "" && outcome !== "dismissed" && (
-					<StatusBadge text={OUTCOME_LABEL[outcome] ?? ""} color={OUTCOME_COLOR[outcome]} />
+				{presented.badgeLabel !== null && (
+					<StatusBadge text={presented.badgeLabel} color={presented.badgeColor} />
+				)}
+				{presented.rung !== null && (
+					<span
+						data-testid="conclude-rung"
+						title={`${presented.rung} — ${presented.rungLabel}`}
+						className="font-mono"
+					>
+						{presented.rung}
+					</span>
+				)}
+				{presented.structural && (
+					<span
+						data-testid="conclude-structural"
+						title="Structural misconception"
+						className="font-mono"
+					>
+						structural
+					</span>
+				)}
+				{presented.retest && (
+					<span
+						data-testid="conclude-retest"
+						className="rounded border border-border/70 px-1.5 py-0.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+					>
+						Retest
+					</span>
 				)}
 			</div>
 			{/* The verdict — plain prose under the heading, no 'Verdict:' label
@@ -173,7 +187,7 @@ function MetadataPopover({
 	concludeInput,
 	problemInput,
 }: {
-	concludeInput: { outcome?: string; rung?: unknown; missClass?: unknown; retest?: unknown };
+	concludeInput: { outcome?: unknown; rung?: unknown; missClass?: unknown; retest?: unknown };
 	problemInput: { mode?: unknown; target?: unknown };
 }) {
 	const [open, setOpen] = useState(false);
@@ -211,11 +225,11 @@ function MetadataPopover({
 		return () => window.removeEventListener("scroll", close, { capture: true });
 	}, [open, interactions]);
 
-	const mode = typeof problemInput.mode === "string" ? problemInput.mode : "";
-	const rung = typeof concludeInput.rung === "string" ? concludeInput.rung : "";
-	const miss = typeof concludeInput.missClass === "string" ? concludeInput.missClass : "";
+	const mode = typeof problemInput.mode === "string" ? problemInput.mode.trim() : "";
+	const rung = typeof concludeInput.rung === "string" ? concludeInput.rung.trim() : "";
+	const miss = typeof concludeInput.missClass === "string" ? concludeInput.missClass.trim() : "";
 	const retest = typeof concludeInput.retest === "boolean" ? concludeInput.retest : undefined;
-	const outcome = typeof concludeInput.outcome === "string" ? concludeInput.outcome : "";
+	const outcome = typeof concludeInput.outcome === "string" ? concludeInput.outcome.trim() : "";
 	if (!mode && targets.length === 0 && !rung && !miss && retest === undefined) return null;
 
 	return (
@@ -259,9 +273,9 @@ function MetadataPopover({
 					>
 				<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
 						<dt className="text-muted-foreground">Mode</dt>
-						<dd className="font-mono">{mode || "—"}</dd>
+						<dd className="min-w-0 break-words font-mono">{mode || "—"}</dd>
 						<dt className="text-muted-foreground">Targets</dt>
-						<dd className="font-mono">
+						<dd className="min-w-0 break-words font-mono">
 							{targets.length === 0 ? (
 								"untagged"
 							) : (
@@ -276,13 +290,13 @@ function MetadataPopover({
 							)}
 						</dd>
 						<dt className="text-muted-foreground">Outcome</dt>
-						<dd className="font-mono">{outcome || "—"}</dd>
+						<dd className="min-w-0 break-words font-mono">{outcome || "—"}</dd>
 						<dt className="text-muted-foreground">Hint rung</dt>
-						<dd className="font-mono">{rung || "none"}</dd>
+						<dd className="min-w-0 break-words font-mono">{formatPracticeRung(concludeInput.rung)}</dd>
 						<dt className="text-muted-foreground">Miss class</dt>
-						<dd className="font-mono">{miss || "none"}</dd>
+						<dd className="min-w-0 break-words font-mono">{miss || "none"}</dd>
 						<dt className="text-muted-foreground">Retest</dt>
-						<dd className="font-mono">{retest === undefined ? "—" : retest ? "yes" : "no"}</dd>
+						<dd className="min-w-0 break-words font-mono">{retest === undefined ? "—" : retest ? "yes" : "no"}</dd>
 					</dl>
 					</div>,
 					interactions.getPortalContainer(triggerRef.current)!,

@@ -322,6 +322,49 @@ describe("persistent practice nudges", () => {
 		assert.equal((result.content[0] as { text: string }).text, CONCLUDE_ACK_TEXT);
 		assert.equal(result.terminate, undefined, "closing prose stays possible; the pause remains an instruction, not a new runtime gate");
 	});
+
+	it("rejects agent-authored outcome='dismissed' without clearing gate.problemActive", async () => {
+		const gate = createPracticeGate(ctxOf(activeProblemRecord()));
+		const tool = concludeTool(gate);
+		const rejected = await tool.execute("call_dismiss_attempt", { ...CONCLUDE_INPUT, outcome: "dismissed" } as never);
+		assert.equal(rejected.isError, true);
+		assert.equal(gate.problemActive, true, "rejected dismiss must leave the active problem open");
+		assert.match((rejected.details as { problems: string[] }).problems[0]!, /dismissed/i);
+		const valid = await tool.execute("call_valid_after_reject", CONCLUDE_INPUT as never);
+		assert.equal(valid.isError, undefined, "a valid conclude still succeeds on the active problem");
+		assert.equal(gate.problemActive, false);
+	});
+
+	it("keeps conclude field descriptions aligned with solution reveal and outcome/rung/retest semantics", () => {
+		const props = concludeInputObject.properties as Record<string, { description?: string }>;
+		const verdictDesc = props.verdict?.description ?? "";
+		const outcomeDesc = props.outcome?.description ?? "";
+		const rungDesc = props.rung?.description ?? "";
+		const retestDesc = props.retest?.description ?? "";
+
+		assert.doesNotMatch(verdictDesc, /do NOT give the correction/i);
+		assert.match(verdictDesc, /closing verdict/i);
+		assert.match(verdictDesc, /modelSolution/i);
+		assert.match(outcomeDesc, /solved.*unaided/i);
+		assert.match(outcomeDesc, /movedOn.*explicitly/i);
+		assert.match(rungDesc, /highest/i);
+		assert.match(rungDesc, /R3[–-]R5/);
+		assert.match(retestDesc, /R3[–-]R5/);
+		assert.match(retestDesc, /structural/i);
+		assert.match(retestDesc, /surrendered/i);
+	});
+
+	it("documents honest outcome, rung, and retest recording in §VIII as pure pedagogical doctrine", () => {
+		for (const text of [doctrine, composeInstructions("practice")]) {
+			const normalized = normalizeWhitespace(text);
+			assert.match(normalized, /\*\*Recording the conclusion\.\*\*/);
+			assert.match(normalized, /`solved`.*unaided/i);
+			assert.match(normalized, /`solvedWithHints`.*R3[–-]R5.*retest:\s*true/i);
+			assert.match(normalized, /`surrendered`.*explicitly gives up/i);
+			assert.match(normalized, /`movedOn`.*never conclude as `movedOn` on your own initiative/i);
+			assert.doesNotMatch(normalized, /Downstream UI|Guided through/i);
+		}
+	});
 });
 
 // ── the prompt composition ──────────────────────────────────────────────────
