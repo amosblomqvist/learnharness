@@ -84,8 +84,8 @@ export function createPluginInference(
 	const dependencies = (): Promise<PluginInferenceDeps> => {
 		check(signal);
 		if (injected) return Promise.resolve(injected);
-		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
-			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
+		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./pi-global.ts")]).then(([catalog, models, pi]) => ({
+			catalog: catalog.modelCatalog, providerKeyPresent: pi.providerUsable, engineForSpec: models.piEngineForSpec,
 		}));
 	};
 	const catalog = async (caller = signal) => {

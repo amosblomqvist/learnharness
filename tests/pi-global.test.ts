@@ -165,6 +165,45 @@ describe("pi-global providers", () => {
 		}
 	});
 
+	it("admits Pi-only providers to side chat", async () => {
+		const { productionEngineFor } = await import("../src/server/side-chat.ts");
+		const forModel = (provider: string) => productionEngineFor({ settings: { model: { provider, id: piModels().getModels(provider)[0]!.id } } } as never);
+		assert.equal((await forModel("zai")) instanceof Response, false, "Pi api key");
+		assert.equal((await forModel("github-copilot")) instanceof Response, false, "Pi login-only provider");
+		const refused = await forModel("anthropic");
+		assert.ok(refused instanceof Response && refused.status === 503, "no key anywhere → refused");
+	});
+
+	it("admits Pi-only providers to plugin inference", async () => {
+		const { createPluginInference } = await import("../src/server/plugin-inference.ts");
+		const controller = new AbortController();
+		after(() => controller.abort());
+		const plugin = createPluginInference({ signal: controller.signal, dataDirectory: path.join(TMP, "plugin") });
+		const spec = (provider: string) => ({ provider, id: piModels().getModels(provider)[0]!.id });
+		assert.equal((await plugin.engineFor(spec("zai"), "user")).model.provider, "zai");
+		assert.equal((await plugin.engineFor(spec("acme"), "background")).model.provider, "acme", "models.json provider");
+		await assert.rejects(plugin.engineFor(spec("templ"), "user"), /key/i, "unkeyed Pi provider → refused");
+	});
+
+	it("refreshes the pi.dev catalog for Pi-supplied providers too", async () => {
+		const { refreshModelCatalog } = await import("../src/server/remote-model-catalog.ts");
+		const original = globalThis.fetch;
+		const requested: string[] = [];
+		globalThis.fetch = (async (url: string | URL) => {
+			requested.push(decodeURIComponent(new URL(String(url)).pathname.split("/").at(-1)!));
+			return new Response(null, { status: 404 });
+		}) as typeof fetch;
+		try {
+			await refreshModelCatalog();
+		} finally {
+			globalThis.fetch = original;
+		}
+		// Pi's api key (zai) and login (openai) join the app's own key (mistral);
+		// login-only routes such as GitHub Copilot are not pi.dev shards.
+		for (const id of ["zai", "openai", "mistral"]) assert.ok(requested.includes(id), id);
+		assert.equal(requested.includes("anthropic"), false, "unkeyed builtin stays out");
+	});
+
 	it("tracks Pi file edits live", async () => {
 		process.env.PI_TEST_TEMPLATE_KEY = "templated-key-value";
 		assert.equal(providerUsable("templ"), true);
