@@ -179,17 +179,19 @@ export interface AgentBuildOptions {
  * loop's own batch check; this finishTurn hook (0.87.1 rename of
  * shouldStopAfterTurn) is the
  * belt-and-suspenders HALF for the mixed batch (a question + other calls
- * in one message) that terminate-only semantics would let run on — the
- * learner cannot answer while a turn is in flight (per-chat 409), so a
- * cleanly-posed question MUST always end the turn. Practice's problem pose
- * has the same wait-for-the-learner contract, including mixed output/problem
- * batches; failed poses must still retry. Prober's `probe_done` has the same
- * clean-stop contract: once `probe_done` concludes cleanly (`!isError` and
- * `details.ok !== false`), the turn ends immediately so the queued handoff
- * steer wakes the teacher without a redundant closing turn. A batch with
- * only refused or errored `probe_done` calls can still retry; any matching
- * clean result has already concluded the probe. maxTurns is gone
- * (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
+ * in one message, including a sibling question call that fails validation)
+ * that terminate-only semantics would let run on — the learner cannot
+ * answer while a turn is in flight (per-chat 409), so ANY cleanly-posed
+ * question MUST always end the turn. Practice's problem pose has the same
+ * wait-for-the-learner contract, including mixed output/problem and
+ * multi-problem batches (where the second call is refused as already
+ * active); batches with only failed poses still retry. Prober's `probe_done`
+ * has the same clean-stop contract: once `probe_done` concludes cleanly
+ * (`!isError` and `details.ok !== false`), the turn ends immediately so the
+ * queued handoff steer wakes the teacher without a redundant closing turn.
+ * A batch with only refused or errored `probe_done` calls can still retry;
+ * any matching clean result has already concluded the probe. maxTurns is
+ * gone (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
  * turn).
  */
 function makeQuestionStopper(kind: AgentKind) {
@@ -209,7 +211,7 @@ function makeQuestionStopper(kind: AgentKind) {
 		}
 		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
-		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
+		const anyQuestionClean = [...questionCalled].some((id) => {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError;
 		});
@@ -217,7 +219,7 @@ function makeQuestionStopper(kind: AgentKind) {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
 		});
-		return allQuestionsClean || anyProbeDoneClean;
+		return anyQuestionClean || anyProbeDoneClean;
 	};
 }
 
