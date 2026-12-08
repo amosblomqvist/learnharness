@@ -83,7 +83,7 @@ function runtime(): Runtime {
 			};
 		},
 		subscribeEvents: subscribe,
-		onChange: () => emit("plugins-changed", {}),
+		onChange: communityEnabled => emit("plugins-changed", { communityEnabled }),
 		onNotification: (notification) => emit("plugin-message", notification),
 	});
 	// Defer recovery/activation until the process-wide holder is published.

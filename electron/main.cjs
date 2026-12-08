@@ -31,6 +31,7 @@ const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
+const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
@@ -575,6 +576,22 @@ function setupAutoUpdater() {
 		log(`updater error: ${err?.message ?? err}`);
 		reportUpdateStatus("error");
 	});
+	// The old AppImage process receives the destination after installation,
+	// before relaunch. No migration or repair is attempted during startup.
+	if (process.platform === "linux") {
+		autoUpdater.on("appimage-filename-updated", (newPath) => {
+			try {
+				const xdgDataHome = process.env.XDG_DATA_HOME;
+				const dataHome = xdgDataHome && path.isAbsolute(xdgDataHome) ? xdgDataHome : path.join(app.getPath("home"), ".local", "share");
+				const dir = path.join(dataHome, "applications");
+				const { rewritten, failed } = repointDesktopEntries({ dir, oldPath: process.env.APPIMAGE, newPath });
+				log(`auto-update: AppImage renamed to ${newPath}; menu entries repointed: ${rewritten.join(", ") || "none"}`);
+				if (failed.length) log(`auto-update: menu entries skipped: ${failed.join(", ")}`);
+			} catch (err) {
+				log(`auto-update: menu entry repoint failed (${err?.message ?? err})`);
+			}
+		});
+	}
 }
 
 /** One result surface for manual checks. Preload buffers the navigation
