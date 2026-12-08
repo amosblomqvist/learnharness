@@ -682,7 +682,7 @@ describe("prepare release workflow", () => {
 	type Step = { name?: string; id?: string; if?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, unknown> };
 	type Job = {
 		needs?: string | string[]; if?: string; uses?: string; secrets?: Record<string, string>;
-		with?: Record<string, string>; permissions?: Record<string, string>; steps?: Step[];
+		with?: Record<string, string>; permissions?: Record<string, string>; steps?: Step[]; outputs?: Record<string, string>;
 	};
 	type Workflow = {
 		on: { workflow_dispatch: { inputs: Record<string, { type: string; options?: string[]; default?: string }> } };
@@ -745,10 +745,12 @@ describe("prepare release workflow", () => {
 		assert.deepEqual(workflow.jobs.prepare?.permissions, { contents: "write" });
 	});
 
-	it("runs CI on the release commit against the old main", () => {
+	it("runs CI on the release commit against the merged ref, not the old main", () => {
 		const ci = workflow.jobs.ci;
 		assert.equal(ci?.uses, "$/.github/workflows/ci.yml");
-		assert.deepEqual(ci?.with, { ref: "${{ needs.prepare.outputs.sha }}", base: "${{ needs.prepare.outputs.base }}" });
+		assert.deepEqual(ci?.with, { ref: "${{ needs.prepare.outputs.sha }}", base: "${{ needs.prepare.outputs.ref_sha }}" });
+		assert.equal(workflow.jobs.prepare?.outputs?.ref_sha, "${{ steps.merge.outputs.ref_sha }}");
+		assert.equal(workflow.jobs.prepare?.outputs?.base, "${{ steps.base.outputs.sha }}", "promote still checks that main did not move");
 		assert.deepEqual(ci?.permissions, { contents: "read" });
 	});
 
@@ -1032,10 +1034,44 @@ describe("CI as a reusable workflow", () => {
 	type Workflow = {
 		on: { workflow_call: { inputs: Record<string, { required: boolean }> } };
 		concurrency: { group: string; "cancel-in-progress": string };
-		jobs: Record<string, { steps: { uses?: string; with?: Record<string, unknown> }[] }>;
+		jobs: Record<string, { steps: { id?: string; run?: string; uses?: string; with?: Record<string, unknown> }[] }>;
 	};
 	const yaml = require("js-yaml") as { load(source: string): unknown };
 	const ci = yaml.load(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8")) as Workflow;
+
+	const resolveBase = (env: Record<string, string>) => {
+		const script = ci.jobs.quality?.steps.find(step => step.id === "base")?.run ?? "";
+		const dir = mkdtempSync(join(tmpdir(), "lh-ci-base-"));
+		const log = join(dir, "git.log");
+		writeFileSync(join(dir, "git"), `#!/usr/bin/env bash\necho "$*" >> "${log}"\n[ "$1" = cat-file ] && exit 1\nexit 0\n`);
+		chmodSync(join(dir, "git"), 0o755);
+		const output = join(dir, "output");
+		writeFileSync(output, "");
+		const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+			encoding: "utf8",
+			env: { NODE_ENV: "test", PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output, GIT_AUTH_TOKEN: "tok", CALL_REF: "", CALL_BASE: "", BASE_REF: "", BEFORE: "", ...env },
+		});
+		const git = (() => { try { return readFileSync(log, "utf8").trim().split("\n").filter(Boolean); } catch { return []; } })();
+		return { status: result.status, output: readFileSync(output, "utf8"), git };
+	};
+
+	it("compares a push to main with dev, other pushes with the previous commit, pull requests with their base", () => {
+		if (process.platform === "win32") return;
+		const main = resolveBase({ EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", BEFORE: "b".repeat(40) });
+		assert.deepEqual([main.status, main.output], [0, "ref=origin/dev\n"]);
+		assert.deepEqual(main.git, ["fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev"]);
+
+		const dev = resolveBase({ EVENT_NAME: "push", GITHUB_REF: "refs/heads/dev", BEFORE: "0".repeat(40) });
+		assert.deepEqual([dev.status, dev.output], [0, "ref=HEAD^\n"]);
+
+		const pr = resolveBase({ EVENT_NAME: "pull_request", GITHUB_REF: "refs/pull/1/merge", BASE_REF: "dev" });
+		assert.equal(pr.output, "ref=origin/dev\n");
+		assert.deepEqual(pr.git, ["fetch --no-tags origin +dev:refs/remotes/origin/dev"]);
+
+		const called = resolveBase({ EVENT_NAME: "push", GITHUB_REF: "refs/heads/main", CALL_REF: "sha", CALL_BASE: "abc" });
+		assert.equal(called.output, "ref=abc\n");
+		assert.deepEqual(called.git, []);
+	});
 
 	it("checks out the called ref in every job and never shares a cancelling group", () => {
 		assert.equal(ci.on.workflow_call.inputs.ref?.required, true);
