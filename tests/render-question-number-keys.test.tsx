@@ -41,9 +41,11 @@ test("number keys select the displayed radio row, highlight it and leave submiss
 		await key("2"); assert.equal(submissions.length, 0);
 		await key("Enter");
 		assert.equal(submissions.length, 1);
-		assert.equal(submissions[0].dontKnow, false);
+		const [answer] = submissions;
+		assert.ok(answer);
+		assert.equal(answer.dontKnow, false);
 		const label = row(host, 1).lastElementChild?.textContent;
-		assert.deepEqual(submissions[0].answers, [{ index: 2, label, value: label === "Alpha" ? "a" : "b" }]);
+		assert.deepEqual(answer.answers, [{ index: 2, label, value: label === "Alpha" ? "a" : "b" }]);
 	});
 });
 
