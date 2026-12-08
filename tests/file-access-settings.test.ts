@@ -20,7 +20,7 @@ await fs.writeFile(auth, "{}\n");
 await fs.writeFile(path.join(a, "notes.md"), "synthetic study\n");
 await fs.writeFile(path.join(b, "notes.md"), "synthetic other\n");
 const { SETTINGS_FILE } = await import("../config.ts");
-const { readFileAccessSettings, readSettings, writeSettings } = await import("../src/store/settings.ts");
+const { ensureFileAccessDefault, readFileAccessSettings, readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { fileAccessPolicy, fileAccessConfigurationError } = await import("../src/server/file-access.ts");
 const { setFileAccessPolicy } = await import("../src/agent/tools/file-access.ts");
 const { resolveSourcePath } = await import("../src/agent/tools/fs-shared.ts");
@@ -37,17 +37,17 @@ after(async () => {
 const blocked = /File-access configuration.*blocked/;
 
 describe("strict persisted file-access policy", () => {
-	it("genuinely absent preferences default OFF, including a not-yet-created data folder", async () => {
-		assert.deepEqual(readFileAccessSettings(), { ok: true, settings: { restricted: false, folders: [] } });
+	it("genuinely absent preferences default ON with no folders, including a not-yet-created data folder", async () => {
+		assert.deepEqual(readFileAccessSettings(), { ok: true, settings: { restricted: true, folders: [] } });
 		assert.equal(fileAccessConfigurationError(), null);
-		assert.equal(resolveSourcePath(path.join(b, "notes.md")), path.join(b, "notes.md"));
+		assert.throws(() => resolveSourcePath(path.join(b, "notes.md")), /allowed folders/);
 		await fs.rmdir(data);
 		try { assert.equal(readFileAccessSettings().ok, true); }
 		finally { await fs.mkdir(data); }
 	});
-	it("valid existing preferences with no policy default OFF; a legacy list alone does not turn it ON", async () => {
+	it("valid existing preferences with no policy default ON; a legacy list alone does not turn it ON", async () => {
 		await stored({ version: 1, agent: { tools: { pdf: false } } });
-		assert.equal(fileAccessPolicy().restricted, false);
+		assert.equal(fileAccessPolicy().restricted, true);
 		await stored({ version: 1, agent: { fileAccess: { folders: [a] } } });
 		assert.equal(fileAccessPolicy().restricted, false);
 		assert.equal(resolveSourcePath(path.join(b, "notes.md")), path.join(b, "notes.md"));
@@ -97,6 +97,28 @@ describe("strict persisted file-access policy", () => {
 		await fs.symlink(path.join(root, "missing-data"), data, process.platform === "win32" ? "junction" : "dir");
 		try { assert.equal(readFileAccessSettings().ok, false); }
 		finally { await fs.unlink(data); await fs.mkdir(data); }
+	});
+});
+
+describe("startup file-access default", () => {
+	it("a first start pins restricted, so later saves are not mistaken for an existing user", async () => {
+		ensureFileAccessDefault();
+		assert.deepEqual(readSettings()?.agent?.fileAccess, { restricted: true, folders: [] });
+		ensureFileAccessDefault();
+		assert.deepEqual(readSettings()?.agent?.fileAccess, { restricted: true, folders: [] });
+	});
+	it("an existing record without a policy keeps unrestricted access and its other preferences", async () => {
+		await stored({ version: 1, agent: { tools: { pdf: false } } });
+		ensureFileAccessDefault();
+		assert.deepEqual(readSettings()?.agent, { tools: { pdf: false }, fileAccess: { restricted: false, folders: [] } });
+	});
+	it("an explicit policy and a corrupt file are left untouched", async () => {
+		await stored({ version: 1, agent: { fileAccess: { restricted: true, folders: [a] } } });
+		ensureFileAccessDefault();
+		assert.deepEqual(readSettings()?.agent?.fileAccess, { restricted: true, folders: [a] });
+		await fs.writeFile(SETTINGS_FILE, "{not json");
+		ensureFileAccessDefault();
+		assert.equal(await fs.readFile(SETTINGS_FILE, "utf8"), "{not json");
 	});
 });
 

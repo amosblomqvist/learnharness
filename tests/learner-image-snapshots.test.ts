@@ -14,6 +14,11 @@ import { jobTools } from "../src/agent/tools/jobs.ts";
 import { GET } from "../app/api/chats/[id]/images/[snapshotId]/route.ts";
 import type { JobRecord, ShowImageDetails } from "../src/core/contracts.ts";
 import type { JobStore } from "../src/core/ports.ts";
+import { setFileAccessPolicy } from "../src/agent/tools/file-access.ts";
+
+// These tests are about images and PDFs, not file access: read with the open
+// policy rather than whatever data/settings.json says (absent now means restricted).
+setFileAccessPolicy(() => ({ restricted: false, folders: [] }));
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "lh-image-snapshots-"));
 const chats: string[] = [];

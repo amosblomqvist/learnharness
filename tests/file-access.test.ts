@@ -300,7 +300,7 @@ describe("settings parsing and UI", () => {
 	it("UI composition preserves the switch, saved roots and unrelated agent preferences", () => {
 		assert.ok(isFolderEntry("~/Study")); assert.ok(isFolderEntry("C:\\Users\\learner")); assert.ok(!isFolderEntry("relative"));
 		const one = composeAddFolder({ tools: { pdf: false }, graphTools: { enabled: false } }, " ~/Study ");
-		assert.deepEqual(one.fileAccess, { restricted: false, folders: ["~/Study"] });
+		assert.deepEqual(one.fileAccess, { restricted: true, folders: ["~/Study"] });
 		const on = composeFileRestriction(one, true);
 		assert.deepEqual(composeAddFolder(on, "~/Study"), on);
 		assert.deepEqual(composeAddFolder(on, "relative"), on);
@@ -310,9 +310,10 @@ describe("settings parsing and UI", () => {
 		assert.deepEqual(empty.graphTools, one.graphTools);
 		assert.deepEqual(composeFileRestriction(on, false).fileAccess, { restricted: false, folders: ["~/Study"] });
 	});
-	it("SSR makes OFF, empty ON, editable folders and fail-closed errors explicit", () => {
+	it("SSR makes absent ON, explicit OFF, editable folders and fail-closed errors explicit", () => {
 		const render = (agent?: Parameters<typeof AgentSection>[0]["agent"], fileAccessError?: string) => renderToStaticMarkup(React.createElement(AgentSection, { agent, fileAccessError, models: undefined, graph: undefined, compaction: undefined, onSectionChange: () => true, onModelsChange: () => {}, onCompactionChange: () => true }));
-		const off = render();
+		assert.match(render(), /aria-checked="true"[^>]*aria-label="Restrict to listed folders"/);
+		const off = render({ fileAccess: { restricted: false, folders: [] } });
 		assert.match(off, /Broad local source access/);
 		assert.match(off, /aria-checked="false"[^>]*aria-label="Restrict to listed folders"/);
 		const empty = render({ fileAccess: { restricted: true, folders: [] } });

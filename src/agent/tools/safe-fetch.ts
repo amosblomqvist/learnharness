@@ -104,3 +104,16 @@ export async function safeFetch(url: string, init: RequestInit = {}, dispatcher:
 		throw err;
 	}
 }
+
+/** Read a body, stopping at maxBytes: Content-Length is the sender's claim,
+ *  and a chunked body without it would otherwise fill memory. */
+export async function readCapped(resp: Response, maxBytes: number, tooLarge: string): Promise<Uint8Array> {
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	if (resp.body) for await (const chunk of resp.body as unknown as AsyncIterable<Uint8Array>) {
+		total += chunk.byteLength;
+		if (total > maxBytes) throw new Error(tooLarge); // leaving the loop cancels the stream
+		chunks.push(chunk);
+	}
+	return Buffer.concat(chunks);
+}

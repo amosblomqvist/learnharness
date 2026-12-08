@@ -28,6 +28,8 @@ let root: Root | undefined;
 let host: HTMLDivElement | undefined;
 let requests: ReturnType<typeof deferred<Response>>[] = [];
 let writes: ModelsSettings[] = [];
+let agentWrites: unknown[] = [];
+let savedAgent: unknown = undefined;
 let snapshot: ReturnType<typeof useModelCatalog>;
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done; }); return { resolve, promise }; }
 const provider = { id: "fixture", envVar: "FIXTURE_KEY", label: "Fixture" };
@@ -44,12 +46,14 @@ function catalog(connected = true): ModelCatalogHttpResponse {
 function Reader() { snapshot = useModelCatalog(); return null; }
 function setup(onClose = () => {}, onDone = (_models: ModelsSettings) => {}) { return <SetupDialog open onClose={onClose} onDone={onDone} />; }
 function installFetch() {
-	requests = []; writes = [];
+	requests = []; writes = []; agentWrites = []; savedAgent = undefined;
 	globalThis.fetch = async (input, init) => {
 		const path = String(input);
 		if (path === "/api/models") { const request = deferred<Response>(); requests.push(request); return request.promise; }
 		if (path === "/api/settings/models") { writes.push(JSON.parse(String(init?.body))); return Response.json({ settings: { models: writes.at(-1) } }); }
 		if (path === "/api/keys") return Response.json({ providers: [provider], keys: [] });
+		if (path === "/api/settings" && savedAgent !== undefined) return Response.json({ settings: { agent: savedAgent } });
+		if (path === "/api/settings/agent") { agentWrites.push(JSON.parse(String(init?.body))); return Response.json({}); }
 		if (path === "/api/settings/prompts") return Response.json({ prober: [], teacher: [], practice: [] });
 		if (path === "/api/search") return Response.json({ available: false, engine: null, reason: "fixture" });
 		throw new Error(`Unexpected request ${path}`);
@@ -393,4 +397,43 @@ test("OpenCode's saved shared credential names both Pi providers without changin
 	assert.equal(providerKeyLabel("OPENCODE_API_KEY", [...providers].reverse()), "OpenCode (Zen / Go)");
 	assert.equal(providerKeyLabel("FIXTURE_KEY", [provider]), "Fixture");
 	assert.equal(classifyKeys([{ id: "OPENCODE_API_KEY", info: null, present: true, masked: "…fake", source: "file", shadowedByEnv: false }], providers).addable.length, 0);
+});
+
+test("after Save models, a restricted install with no folders chooses folders; suggestions start unchecked", async () => {
+	installFetch(); savedAgent = { tools: { pdf: false }, fileAccess: { restricted: true, folders: [] } }; await warm();
+	let completed = 0; await render(<><Reader />{setup(() => {}, () => { completed++; })}</>);
+	await click("setup-save"); await act(async () => {});
+	assert.ok(element("setup-stage-files")); assert.equal(completed, 0);
+	const boxes = [...document.querySelectorAll<HTMLInputElement>('[data-testid="setup-folder"]')];
+	assert.deepEqual(boxes.map((box) => box.checked), [false, false, false]);
+	// linkedom does not toggle a checkbox on click (as in content-view-interaction).
+	const nativeClick = dom.window.HTMLInputElement.prototype.click;
+	dom.window.HTMLInputElement.prototype.click = function () { if (this.type === "checkbox") this.checked = !this.checked; nativeClick.call(this); };
+	try { await act(async () => boxes[0]!.click()); }
+	finally { dom.window.HTMLInputElement.prototype.click = nativeClick; }
+	// react-dom loads before this file's DOM globals, so it takes its no-input-event
+	// path: track the focused input, then read the value on keyup.
+	const input = element("setup-folder-input") as HTMLInputElement;
+	await act(async () => {
+		input.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, "~/Study");
+		input.dispatchEvent(new dom.window.Event("keyup", { bubbles: true }));
+	});
+	await click("setup-folder-add");
+	await click("setup-folders-save"); await act(async () => {});
+	assert.deepEqual(agentWrites, [{ tools: { pdf: false }, fileAccess: { restricted: true, folders: ["~/Documents", "~/Study"] } }]);
+	assert.equal(completed, 1);
+});
+
+test("Skip writes nothing, and an explicit unrestricted choice never shows the folder stage", async () => {
+	installFetch(); savedAgent = { fileAccess: { restricted: true, folders: [] } }; await warm();
+	let completed = 0; await render(<><Reader />{setup(() => {}, () => { completed++; })}</>);
+	await click("setup-save"); await act(async () => {});
+	await click("setup-folders-skip");
+	assert.deepEqual(agentWrites, []); assert.equal(completed, 1);
+	await act(async () => root?.unmount()); root = undefined;
+	installFetch(); savedAgent = { fileAccess: { restricted: false, folders: [] } }; await warm();
+	completed = 0; await render(<><Reader />{setup(() => {}, () => { completed++; })}</>);
+	await click("setup-save"); await act(async () => {});
+	assert.equal(document.querySelector('[data-testid="setup-stage-files"]'), null); assert.equal(completed, 1);
 });
