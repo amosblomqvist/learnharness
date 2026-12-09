@@ -18,6 +18,7 @@ import {
 	boxBlurRound,
 	fitTransform,
 	labelAlpha,
+	physicsApplyPlan,
 	pickNearest,
 	wrapRegionLabel,
 	zoomRatioOf,
@@ -282,6 +283,55 @@ describe("sanitizePhysicsTuning (physics controls)", () => {
 		assert.equal(t.gravity, 0.48);
 		assert.equal(t.clusterPull, 0);
 		assert.equal(t.velocityDecay, 0.9);
+	});
+});
+
+describe("physicsApplyPlan (opening must not reheat)", () => {
+	const vertical = { ...DEFAULT_PHYSICS_TUNING, depthMode: "vertical" as const };
+
+	test("a new object with the same numbers is not a change, even if the user touched a control", () => {
+		const copy = { ...DEFAULT_PHYSICS_TUNING };
+		assert.equal(physicsApplyPlan(DEFAULT_PHYSICS_TUNING, copy, false, false), "ignore");
+		assert.equal(physicsApplyPlan(DEFAULT_PHYSICS_TUNING, copy, true, false), "ignore");
+		// A duplicate feed during an anneal must not rebuild or restart it.
+		assert.equal(physicsApplyPlan(vertical, { ...vertical }, false, true), "ignore");
+	});
+
+	test("mount and saved settings apply cold: different numbers, no user edit, sim at rest", () => {
+		// Canvas just appeared. The renderer still holds defaults; the
+		// saved depth mode is not a gesture and must not anneal.
+		assert.equal(physicsApplyPlan(DEFAULT_PHYSICS_TUNING, vertical, false, false), "apply");
+		assert.equal(physicsApplyPlan(DEFAULT_PHYSICS_TUNING, { ...vertical }, false, false), "apply");
+		// GET resolved to the tuning already installed.
+		assert.equal(physicsApplyPlan(vertical, { ...vertical }, false, false), "ignore");
+	});
+
+	test("a user slider or depth-mode change reheats", () => {
+		assert.equal(
+			physicsApplyPlan(DEFAULT_PHYSICS_TUNING, { ...DEFAULT_PHYSICS_TUNING, depthMode: "radial" }, true, false),
+			"reheat",
+		);
+		assert.equal(
+			physicsApplyPlan(
+				DEFAULT_PHYSICS_TUNING,
+				{ chargeStrength: DEFAULT_PHYSICS_TUNING.chargeStrength - 10 },
+				true,
+				false,
+			),
+			"reheat",
+		);
+	});
+
+	test("an anneal already running survives a real tuning change, and a cold sim does not start", () => {
+		assert.equal(physicsApplyPlan(DEFAULT_PHYSICS_TUNING, vertical, false, true), "reheat");
+		assert.equal(physicsApplyPlan(DEFAULT_PHYSICS_TUNING, vertical, false, false), "apply");
+	});
+
+	test("sanitized no-ops do not reheat; a clamp that moves a value does", () => {
+		assert.equal(physicsApplyPlan(DEFAULT_PHYSICS_TUNING, { chargeStrength: Number.NaN }, true, false), "ignore");
+		const bogus = { depthMode: "nope" } as unknown as Partial<typeof DEFAULT_PHYSICS_TUNING>;
+		assert.equal(physicsApplyPlan(DEFAULT_PHYSICS_TUNING, bogus, true, false), "ignore");
+		assert.equal(physicsApplyPlan(DEFAULT_PHYSICS_TUNING, { chargeStrength: -9999 }, true, false), "reheat");
 	});
 });
 

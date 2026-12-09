@@ -1014,13 +1014,21 @@ export function GraphView({
 	// True once the user has moved a control this mount: the server copy
 	// must never clobber a (possibly newer) local change.
 	const userTouched = useRef(false);
+	// Set when that control was a physics slider or the depth mode. The
+	// physics feed consumes it. Mount and the saved-settings GET apply
+	// tuning cold so opening cannot reheat and PUT positions.
+	const physicsReheat = useRef(false);
 	// True once the initial GET settled — saves are held back until then,
 	// so merely mounting never PUTs defaults over the server copy.
 	const serverLoaded = useRef(false);
 	const savePending = useRef(false);
 	const changeSettings = (update: (cur: RenderSettings) => RenderSettings) => {
 		userTouched.current = true;
-		setSettings(update);
+		setSettings((cur) => {
+			const next = update(cur);
+			if (next.physics !== cur.physics) physicsReheat.current = true;
+			return next;
+		});
 	};
 	const saveToServer = (s: RenderSettings) => {
 		fetch("/api/graph/render-settings", {
@@ -1488,11 +1496,18 @@ export function GraphView({
 		rendererRef.current?.setRegionTuning(regionTuning);
 	}, [regionTuning, isEmpty]);
 
-	// Feed #5 — physics tuning: rebuilds the live sim in place (drag pins
-	// survive; a mid-settle change re-anneals, the honest response). Same
-	// isEmpty dep as Feed #4 — see there.
+	// Feed #5 — physics tuning. `isEmpty` is in the deps for the same
+	// reason as Feed #4: the settings fetch can resolve before the
+	// snapshot creates the renderer. Reheat only for a user slider or
+	// depth-mode change since the last feed. Mount, and a new settings
+	// object with the same numbers, apply cold — a depth anchor would
+	// otherwise walk the saved layout and PUT /api/graph/positions.
 	useEffect(() => {
-		rendererRef.current?.setPhysicsTuning(physicsTuning);
+		const renderer = rendererRef.current;
+		if (!renderer) return;
+		const reheat = physicsReheat.current;
+		physicsReheat.current = false;
+		renderer.setPhysicsTuning(physicsTuning, { reheat });
 	}, [physicsTuning, isEmpty]);
 
 	// Position the detail card: below the clicked node, flipped above near

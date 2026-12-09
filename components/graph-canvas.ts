@@ -581,6 +581,41 @@ function drawNameLines(
 	}
 }
 
+/** Field-wise equality after sanitize. A fresh settings object with the
+ *  same numbers is not a tuning change. */
+function physicsTuningEqual(a: PhysicsTuning, b: PhysicsTuning): boolean {
+	return (
+		a.chargeStrength === b.chargeStrength &&
+		a.linkStrength === b.linkStrength &&
+		a.linkDistance === b.linkDistance &&
+		a.gravity === b.gravity &&
+		a.clusterPull === b.clusterPull &&
+		a.velocityDecay === b.velocityDecay &&
+		a.depthMode === b.depthMode &&
+		a.depthStrength === b.depthStrength &&
+		a.depthSpacing === b.depthSpacing &&
+		a.depthBaseRadius === b.depthBaseRadius
+	);
+}
+
+/** What setPhysicsTuning should do with an incoming feed.
+ *  - ignore: numbers unchanged. Do not rebuild, reheat, or commit.
+ *  - apply: install the tuning cold (canvas mount, saved settings). The
+ *    sim stays at the settle floor, so opening cannot PUT positions.
+ *  - reheat: the user moved a control, or an anneal is already running
+ *    and must survive the rebuild. Alpha goes to 1 and the settle commits. */
+export function physicsApplyPlan(
+	current: PhysicsTuning,
+	incoming: Partial<PhysicsTuning> | null | undefined,
+	userEdited: boolean,
+	simLive: boolean,
+): "ignore" | "apply" | "reheat" {
+	const next = sanitizePhysicsTuning(incoming);
+	if (physicsTuningEqual(current, next)) return "ignore";
+	if (userEdited || simLive) return "reheat";
+	return "apply";
+}
+
 // ─── The renderer ───────────────────────────────────────────────────────────
 
 export class GraphCanvasRenderer {
@@ -620,6 +655,8 @@ export class GraphCanvasRenderer {
 	private simActive = false;
 	private dragId: string | null = null;
 	private dragOrigin: Pt | null = null;
+	/** This press traveled past CLICK_SLOP. A running sim is not a drag. */
+	private dragMoved = false;
 	private simMoved = false; // any real movement since the last commit
 	private commitTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -799,6 +836,7 @@ export class GraphCanvasRenderer {
 		}
 		this.simActive = false;
 		this.dragId = null;
+		this.dragMoved = false;
 		this.simMoved = false;
 		this.simCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
 		this.buildSim();
@@ -829,22 +867,27 @@ export class GraphCanvasRenderer {
 	}
 
 	/** Live-sim physics controls: rebuilds the sim from the CURRENT
-	 *  node positions (same node objects — x/y and any drag pin fx/fy
-	 *  survive; velocities restart clean, which reads as "re-relax with
-	 *  the new feel"). A mid-settle change re-anneals, which is the
-	 *  honest response to new physics. */
-	setPhysicsTuning(input: Partial<PhysicsTuning>): void {
+	 *  node positions when the numbers change (same node objects — x/y
+	 *  and any drag pin fx/fy survive; velocities restart clean).
+	 *  `reheat` is set only for a user slider or depth-mode change.
+	 *  Mount and a replaced settings object apply cold: buildSim parks
+	 *  alpha at the settle floor and the sim is not started, so opening
+	 *  cannot walk a depth anchor and PUT the ledger. Identical numbers
+	 *  are a no-op (no rebuild, no reheat, no commit). */
+	setPhysicsTuning(input: Partial<PhysicsTuning>, options?: { reheat?: boolean }): void {
+		const plan = physicsApplyPlan(this.physicsTuning, input, options?.reheat === true, this.simActive);
+		if (plan === "ignore") return;
 		this.physicsTuning = sanitizePhysicsTuning(input);
 		this.buildSim();
-		// Reheat: a tuning change re-anneals the layout from its current
-		// state, so mode toggles (off/vertical/radial) visibly RE-FORM the
-		// graph instead of waiting for the next drag. Mid-drag is safe —
-		// buildSim preserved the pinned node's fx/fy.
-		if (this.sim) {
+		// A user change re-forms the layout from where it sits. An anneal
+		// already in flight reheats too: buildSim just parked alpha on the
+		// settle floor, and one more tick would scheduleCommit. Mid-drag
+		// is safe — buildSim preserved the pinned node's fx/fy.
+		if (plan === "reheat" && this.sim) {
 			this.sim.alpha(1);
 			this.simActive = true;
+			this.markDirty();
 		}
-		this.markDirty();
 	}
 
 	/** Label-only channel (rename-shuffle fix, 2026-09-23): live
@@ -958,19 +1001,22 @@ export class GraphCanvasRenderer {
 				const moved =
 					this.dragOrigin !== null &&
 					Math.hypot(pos.x - this.dragOrigin.x, pos.y - this.dragOrigin.y) > CLICK_SLOP;
-				if (moved) {
-					// First real movement: reheat and glue the node to the cursor.
+				if (moved) this.dragMoved = true;
+				// Stay pinned at the node's own position until the pointer
+				// crosses CLICK_SLOP. Gluing earlier lets a hot sim nudge
+				// the node during what is still a click.
+				if (this.dragMoved) {
 					if (this.commitTimer) {
 						clearTimeout(this.commitTimer);
 						this.commitTimer = null;
 					}
 					this.sim?.alphaTarget(DRAG_ALPHA_TARGET);
 					this.simActive = true;
+					const { x: tx, y: ty, k } = this.transform;
+					n.fx = (pos.x - tx) / k;
+					n.fy = (pos.y - ty) / k;
 					this.markDirty();
 				}
-				const { x: tx, y: ty, k } = this.transform;
-				n.fx = (pos.x - tx) / k;
-				n.fy = (pos.y - ty) / k;
 			}
 			return;
 		}
@@ -1001,6 +1047,7 @@ export class GraphCanvasRenderer {
 			}
 			this.dragId = node.id;
 			this.dragOrigin = pos;
+			this.dragMoved = false;
 			const n = this.simById.get(node.id);
 			if (n) {
 				n.fx = n.x;
@@ -1019,8 +1066,10 @@ export class GraphCanvasRenderer {
 		// Node press ending: click (no slop) → select; drag → release-and-relax.
 		if (this.dragId) {
 			const id = this.dragId;
+			const dragged = this.dragMoved;
 			this.dragId = null;
 			this.dragOrigin = null;
+			this.dragMoved = false;
 			try {
 				this.canvas.releasePointerCapture(e.pointerId);
 			} catch {
@@ -1032,13 +1081,13 @@ export class GraphCanvasRenderer {
 				n.fx = null;
 				n.fy = null;
 			}
-			if (this.simActive) {
+			if (dragged) {
 				// Real drag: the sim anneals to the new rest state; advanceSim
-				// detects the settle and schedules the commit.
+				// detects the settle and schedules the commit. A running sim
+				// by itself is not a drag — a click still selects.
 				this.sim?.alphaTarget(0);
 				this.markDirty();
 			} else {
-				// Never heated: a plain click on the node.
 				this.callbacks.onSelect(id, this.eventPos(e));
 			}
 			return;
@@ -1362,8 +1411,8 @@ export class GraphCanvasRenderer {
 		// re-anneal the whole graph at full strength (alphaTarget(0.3)
 		// glides DOWN from 1 instead of gently up from rest). Initialize at
 		// the settle floor so first-drag behavior matches steady-state
-		// drags. setPhysicsTuning still rehearses its explicit alpha(1)
-		// when a full re-anneal IS the point.
+		// drags. setPhysicsTuning raises alpha to 1 only for a reheat
+		// (a user tuning change, or an anneal already in flight).
 		this.sim.alpha(SIM_SETTLE_ALPHA);
 	}
 
