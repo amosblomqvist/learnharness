@@ -337,6 +337,15 @@ describe("serializeForSummary + buildCompactionPrompt", () => {
 		assert.ok(!text.toLowerCase().includes("plan-block"), "UI-only markers never serialize");
 	});
 
+	it("serializes a non-array tool result and still summarizes an array of text", () => {
+		const stringResult = { ...resultFor("c-str", "ignored"), content: "not-an-array" } as never;
+		const objectResult = { ...resultFor("c-obj", "ignored"), content: { unexpected: true } } as never;
+		const text = serializeForSummary([stringResult, resultFor("c-arr", "array text"), objectResult]);
+		assert.match(text, /\[RESULT for quiz\] not-an-array/);
+		assert.match(text, /\[RESULT for quiz\] array text/);
+		assert.match(text, /"unexpected":true/);
+	});
+
 	it("preserves legacy summary text when the caller has no separately supplied prior summary", () => {
 		const marker = newCompactionMarker("LEGACY SUMMARY", { firstKeptMessageId: "missing", tokensBefore: 1, at: "fixture" });
 		assert.ok(serializeForSummary([marker]).includes("LEGACY SUMMARY"));

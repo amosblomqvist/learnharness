@@ -811,4 +811,49 @@ describe("learner writes while compaction runs", () => {
 		assert.ok(activeCompactionOf(messages), "compaction landed");
 		assert.equal(saved.details.ui?.inverted, true, "the switch survived compaction");
 	});
+
+	it("an invert whose body arrives after the summary commit keeps the marker", async (t) => {
+		const steer = buildSubagentSteer({ id: "j-518-race", kind: "demo", toolCallId: "c-518-race" }, { title: "T", html: "<p>x</p>", tested: true });
+		const id = overThresholdChat("518: invert during commit");
+		chatStore.saveMessages(id, [...chatStore.getChat(id)!.messages, steer]);
+		let releaseSummary = (): void => {};
+		let releaseBody = (): void => {};
+		const gate = new Promise<void>((done) => { releaseSummary = done; });
+		const bodyGate = new Promise<void>((done) => { releaseBody = done; });
+		let entered!: () => void;
+		const started = new Promise<void>((done) => { entered = done; });
+		const deps = depsOf(id, 40_000);
+		t.after(async () => { releaseBody(); releaseSummary(); await awaitCompaction(id); });
+		kickCompaction(() => ({
+			...deps,
+			summarize: async (prompt, engine) => { entered(); await gate; return deps.summarize!(prompt, engine); },
+		}), id);
+		await started;
+		const stream = new ReadableStream({
+			async pull(controller) {
+				await bodyGate;
+				controller.enqueue(new TextEncoder().encode(JSON.stringify({ input: { messageId: steer.id, inverted: true } })));
+				controller.close();
+			},
+		});
+		const pending = artifactUiRoute.POST(
+			new Request(`http://test/api/chats/${id}/artifact-ui`, { method: "POST", body: stream, duplex: "half" } as RequestInit),
+			{ params: Promise.resolve({ id }) },
+		);
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(compactionInFlight(id), true);
+		releaseSummary();
+		await awaitCompaction(id);
+		const mid = chatStore.getChat(id)!;
+		assert.ok(activeCompactionOf(mid.messages), "marker committed while the invert body was still unread");
+		const early = mid.messages.find((m) => m.id === steer.id) as { details: { ui?: { inverted?: boolean } } };
+		assert.notEqual(early.details.ui?.inverted, true, "the invert write has not landed yet");
+		releaseBody();
+		assert.equal((await pending).status, 200);
+		const messages = chatStore.getChat(id)!.messages;
+		const saved = messages.find((m) => m.id === steer.id) as { details: { ui?: { inverted?: boolean } } };
+		assert.ok(activeCompactionOf(messages), "the summary marker survives the invert save");
+		assert.equal(saved.details.ui?.inverted, true);
+	});
 });

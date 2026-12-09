@@ -382,6 +382,43 @@ describe("exact answer membership precedes debris cleanup", () => {
 		}
 	});
 
+	it("does not grade a leading decimal as the option left after stripping the dot", () => {
+		const options = [
+			{ label: "one half", value: "0.5" },
+			{ label: "five", value: "5" },
+		];
+		const input = {
+			question: "Which number?",
+			options,
+			explanation: "Half is not five.",
+			correctAnswer: ".5",
+		};
+		const problems = quizInputProblems(input);
+		assert.ok(problems.some((problem) => problem.includes('".5"')), "the model must retry; .5 is not option 5");
+		assert.deepEqual(coerceCorrectAnswer(".5", ["0.5", "5"]), [".5"]);
+		const normalized = normalizeOptions(options);
+		const resolved = resolveCorrect(".5", normalized);
+		assert.ok(resolved.error);
+		assert.match(resolved.error ?? "", /\.5/);
+		const qd: QuestionData = {
+			id: "leading-decimal",
+			kind: "quiz",
+			question: input.question,
+			mode: "single-select",
+			options: normalized,
+			correctIndices: resolved.indices,
+			explanation: input.explanation,
+			createdAt: "2026-12-09T00:00:00Z",
+		};
+		assert.equal(buildAnswer(qd, { values: ["5"] }).correct, false, "selecting 5 is not the correct option");
+		assert.equal(buildAnswer(qd, { values: ["0.5"] }).correct, false);
+		assert.deepEqual(resolveCorrect(".5", normalizeOptions([{ label: "half", value: ".5" }, { label: "five", value: "5" }])), { indices: [1] });
+		assert.deepEqual(resolveCorrect("5.", normalizeOptions(options)), { indices: [2] }, "a trailing period still heals onto the key 5");
+		assert.deepEqual(coerceCorrectAnswer([":parmenides"], ["parmenides", "5"]), ["parmenides"]);
+		assert.deepEqual(coerceCorrectAnswer('"5"', ["5"]), ["5"]);
+		assert.deepEqual(coerceCorrectAnswer("`5`", ["5"]), ["5"]);
+	});
+
 	it("retains an exact JSON-looking option key across validation and grading", () => {
 		const key = '["a", "b"]';
 		const input = {

@@ -175,3 +175,8 @@ test("control-space recovery requires unit-like evidence and keeps genuine rows 
 		"`" + math`$2\\ \\text{m}$` + "`",
 	]) assert.equal(repairMathForDisplay(source), source);
 });
+test("display math stops at a code fence, so a $$ inside the fence does not rewrite it", () => {
+	const source = "$$\nx\n\n```text\n$$\nkeep\\n\\nstill\n```\n\nAfter.\n";
+	assert.equal(repairMathForDisplay(source), source);
+	assert.equal(repairMathForDisplay("$not `code` math$"), "$not `code` math$");
+});

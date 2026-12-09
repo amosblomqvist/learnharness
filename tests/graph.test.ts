@@ -701,6 +701,75 @@ describe("the merger (mergeFindings)", () => {
 		// The checkpoint stamps the import time.
 		assert.equal(graphStore.readCheckpoints().find((c) => c.chatId === "src_notesfixture")?.foldedAt, "2026-09-13T00:00:00.000Z");
 	});
+
+	it("skips a chain when any premise does not resolve, so a shorter chain cannot erase the real one", () => {
+		const s1 = fixtureChat("Unresolved premise s1", user("u-s1", "s1"));
+		const s2 = fixtureChat("Unresolved premise s2", user("u-s2", "s2"));
+		const first = mergeFindings(
+			s1.id,
+			{
+				propositions: [
+					{ id: "a", name: "A", statement: "Unresolved A", aliases: [] },
+					{ id: "b", name: "B", statement: "Unresolved B", aliases: [] },
+					{ id: "c", name: "C", statement: "Unresolved C", aliases: [] },
+				],
+				chains: [{ premises: ["a", "b"], conclusion: "c" }],
+			},
+			{ links: [] },
+			graphDeps,
+			sessionSource(s1.id),
+		);
+		assert.equal(first.chains, 1);
+		const born = scopedGraph([s1.id]);
+		const idByStatement = new Map(born.nodes.map((n) => [n.statement, n.id]));
+		const a = idByStatement.get("Unresolved A")!;
+		const b = idByStatement.get("Unresolved B")!;
+		const c = idByStatement.get("Unresolved C")!;
+		const second = mergeFindings(
+			s2.id,
+			{ propositions: [], chains: [{ premises: [a, "no-such-node"], conclusion: c }] },
+			{ links: [] },
+			graphDeps,
+			sessionSource(s2.id),
+		);
+		assert.equal(second.chains, 0, "the unresolved premise skips the whole chain");
+		assert.equal(second.droppedChains, undefined, "nothing was stored for simplification to delete");
+		const stored = graphStore.readChains().filter((chain) => chain.conclusion === c);
+		assert.equal(stored.length, 1);
+		assert.deepEqual([...stored[0]!.premises].sort(), [a, b].sort());
+		assert.equal(stored[0]!.provenance.some((pt) => pt.chatId === s1.id), true);
+		assert.equal(stored.some((chain) => chain.provenance.some((pt) => pt.chatId === s2.id)), false);
+	});
+
+	it("stores a fully resolved chain, drops a premise equal to its conclusion, and does not store empty premises", () => {
+		const chat = fixtureChat("Resolved chain edges", user("u-res", "resolved"));
+		const stats = mergeFindings(
+			chat.id,
+			{
+				propositions: [
+					{ id: "a", name: "RA", statement: "Resolved A", aliases: [] },
+					{ id: "b", name: "RB", statement: "Resolved B", aliases: [] },
+				],
+				chains: [
+					{ premises: ["a"], conclusion: "b" },
+					{ premises: ["a", "b"], conclusion: "b" },
+					{ premises: ["b"], conclusion: "b" },
+					{ premises: [], conclusion: "b" },
+				],
+			},
+			{ links: [] },
+			graphDeps,
+			sessionSource(chat.id),
+		);
+		assert.equal(stats.chains, 1, "only the fully resolved [A]⇒B is stored; the self-premise collapses onto it");
+		assert.equal(stats.droppedChains, undefined, "the equal premise is dropped before store, not by simplification");
+		const graph = scopedGraph([chat.id]);
+		const a = graph.nodes.find((n) => n.statement === "Resolved A")!.id;
+		const b = graph.nodes.find((n) => n.statement === "Resolved B")!.id;
+		assert.equal(graph.chains.length, 1);
+		assert.deepEqual(graph.chains[0]!.premises, [a]);
+		assert.equal(graph.chains[0]!.conclusion, b);
+	});
 });
 
 

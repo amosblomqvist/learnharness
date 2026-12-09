@@ -238,6 +238,11 @@ function finalizeSteer(steer: SteerMessage): void {
  * wake-acceptance/error semantics. Workers never await this promise. */
 export function deliverJobResult(steer: SteerMessage): Promise<void> {
 	const chatId = chatIdOf(steer);
+	if (!chatId) {
+		const rejected = Promise.reject(new Error(`no chat id — cannot deliver steer ${steer.id}`));
+		void rejected.catch(() => undefined);
+		return rejected;
+	}
 	if (steer.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
 	const entry = queueSteer(chatId, steer);
 	void pump(chatId);
@@ -354,8 +359,9 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 export function steerLiveChat(chatId: string, message: LhMessage): boolean {
 	const agent = state().liveAgents.get(chatId);
 	if (!agent) return false;
-	const entry: UserSteerEntry = { message };
 	const q = state().userSteers.get(chatId) ?? [];
+	if (q.some((entry) => entry.message.id === message.id)) return true;
+	const entry: UserSteerEntry = { message };
 	q.push(entry);
 	state().userSteers.set(chatId, q);
 	agent.steer(message);
@@ -698,9 +704,31 @@ function finalizeJob(jobId: string): void {
 	}
 }
 
+/** A stored result that is not a result object must not be graded as success.
+ *  Non-objects throw inside isSubagentFailure (`sources.length`). A PDF
+ *  record of `{ path, question }` has no brief, and `/^PDF failed:/.test(undefined)`
+ *  is false, which would otherwise save the job done. */
+function legacyResultFailed(job: JobRecord): boolean | "unreadable" {
+	const result = job.result;
+	if (typeof result !== "object" || result === null || Array.isArray(result)) return "unreadable";
+	if (job.kind === "pdf" && typeof (result as { brief?: unknown }).brief !== "string") return "unreadable";
+	try {
+		return isSubagentFailure(job.kind, result as never);
+	} catch (err) {
+		console.error(`[job ${job.id}] unreadable result:`, err);
+		return "unreadable";
+	}
+}
+
 function normalizeLegacyResult(job: JobRecord): JobRecord {
 	if (job.delivery || job.status !== "running" || !job.result) return job;
-	const failed = isSubagentFailure(job.kind, job.result as never);
+	const failed = legacyResultFailed(job);
+	if (failed === "unreadable") {
+		return stores.jobStore.updateJob(job.id, {
+			status: "error", error: "Unreadable job result", activity: "failed",
+			delivery: { kind: "failure", status: "pending" },
+		}) ?? job;
+	}
 	return stores.jobStore.updateJob(job.id, {
 		status: failed ? "error" : "done", activity: failed ? "failed" : "finished",
 		delivery: { kind: "result", status: "pending" },
@@ -784,28 +812,46 @@ export function recoverStaleJobs(): void {
 	try {
 		for (const chat of stores.chatStore.listChats()) {
 			for (const job of stores.jobStore.listJobs(chat.id)) {
-				if (isJobLive(job.id)) continue; // never re-run beside live computation
-				if (!stores.chatStore.getChat(job.chatId)) continue;
-				if (isTurnRunning(job.chatId)) continue;
-				const recovered = normalizeLegacyResult(job);
-				if (recovered.delivery?.status === "pending") {
-					restorePendingDeliveries(job.chatId);
-					void pump(job.chatId);
-				} else if (job.status === "running" && !job.result) {
-					if (job.kind === "plugin") {
-						// Canonical task reads only; never respawn plugin tools/code.
-						if (s.recoverPlugin) void s.recoverPlugin(job).catch((error: unknown) => {
-							if (stores.jobStore.getJob(job.id)?.status !== "running") return;
-							const failure = `Plugin job recovery failed: ${String(error)}`;
-							stores.jobStore.updateJob(job.id, { status: "error", error: failure, activity: "recovery failed", delivery: { kind: "failure", status: "pending" } });
-							void deliverJobResult(buildJobFailureSteer(job, failure));
-						});
-						continue;
+				try {
+					if (isJobLive(job.id)) continue; // never re-run beside live computation
+					if (!stores.chatStore.getChat(job.chatId)) continue;
+					if (isTurnRunning(job.chatId)) continue;
+					const recovered = normalizeLegacyResult(job);
+					if (recovered.delivery?.status === "pending") {
+						restorePendingDeliveries(job.chatId);
+						void pump(job.chatId);
+					} else if (job.status === "running" && !job.result) {
+						if (job.kind === "plugin") {
+							// Canonical task reads only; never respawn plugin tools/code.
+							if (s.recoverPlugin) void s.recoverPlugin(job).catch((error: unknown) => {
+								if (stores.jobStore.getJob(job.id)?.status !== "running") return;
+								const failure = `Plugin job recovery failed: ${String(error)}`;
+								stores.jobStore.updateJob(job.id, { status: "error", error: failure, activity: "recovery failed", delivery: { kind: "failure", status: "pending" } });
+								void deliverJobResult(buildJobFailureSteer(job, failure));
+							});
+							continue;
+						}
+						// The sub-agent loop itself died with the process: re-spawn.
+						if (!s.respawn) continue;
+						stores.jobStore.updateJob(job.id, { activity: "recovering: re-running" });
+						s.respawn(job.id);
 					}
-					// The sub-agent loop itself died with the process: re-spawn.
-					if (!s.respawn) continue;
-					stores.jobStore.updateJob(job.id, { activity: "recovering: re-running" });
-					s.respawn(job.id);
+				} catch (err) {
+					// One bad record must not abort the sweep before the next orphan.
+					console.error(`[jobs] stale-job recovery failed for ${job.id}:`, err);
+					try {
+						const current = stores.jobStore.getJob(job.id);
+						if (current?.status === "running") {
+							stores.jobStore.updateJob(job.id, {
+								status: "error",
+								error: current.error ?? "Unreadable job result",
+								activity: "failed",
+								delivery: current.delivery ?? { kind: "failure", status: "pending" },
+							});
+						}
+					} catch (inner) {
+						console.error(`[jobs] could not record recovery failure for ${job.id}:`, inner);
+					}
 				}
 			}
 		}

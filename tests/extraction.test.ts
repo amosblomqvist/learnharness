@@ -2447,6 +2447,15 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		assert.deepEqual(kept.map((c) => c.id), ["arg_1"]);
 	});
 
+	it("a 2-cycle does not make an independent route to the cycled node look redundant", () => {
+		const kept = simplifyChains([
+			chain("arg_ba", ["n_b"], "n_a", "2026-09-30T01:00:00.000Z"),
+			chain("arg_ab", ["n_a"], "n_b", "2026-09-30T02:00:00.000Z"),
+			chain("arg_qb", ["n_q"], "n_b", "2026-09-30T03:00:00.000Z"),
+		]);
+		assert.deepEqual(kept.map((c) => c.id).sort(), ["arg_ab", "arg_ba", "arg_qb"]);
+	});
+
 	it("genuinely different routes to one conclusion stand; a superset route yields to the lean one", () => {
 		const kept = simplifyChains([
 			chain("arg_1", ["n_a"], "n_y", "2026-09-30T01:00:00.000Z"),

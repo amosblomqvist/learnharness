@@ -239,11 +239,14 @@ export function mergeFindings(
 			mapping.get(endpoint) ?? (existingIds.has(endpoint) ? endpoint : undefined);
 		const conclusion = resolve(chain.conclusion);
 		if (conclusion === undefined) return; // unresolvable endpoint — skip
+		// Any unresolved premise skips the WHOLE chain. Dropping it and
+		// storing the remainder lets the simplification pass treat that
+		// shorter chain as the better derivation and delete the real one.
+		const resolved = chain.premises.map(resolve);
+		if (resolved.some((id) => id === undefined)) return;
 		// Duplicate local ids resolving to one node (two phrasings of one
 		// premise) collapse; a premise equal to the conclusion is dropped.
-		const premises = [...new Set(chain.premises.map(resolve))].filter(
-			(p): p is string => p !== undefined && p !== conclusion,
-		);
+		const premises = [...new Set(resolved.filter((id): id is string => id !== undefined && id !== conclusion))];
 		if (premises.length === 0) return; // a chain IS an argument — bare propositions ride the node ledger alone
 		const key = chainKey(premises, conclusion);
 		if (assertedByChat.has(key)) return; // this chat already asserted this argument
@@ -315,6 +318,9 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 	// both A and C ancestors of Y). Memoized walk, cycle-guarded (a cycle
 	// cannot be minted by the extractor — a premise equal to the
 	// conclusion is refused — but the walk stays honest if one ever lands).
+	// While judging chains that conclude C, chains whose conclusion is C
+	// are not ancestry: otherwise a 2-cycle makes an independent argument
+	// for C look redundant, using the candidate itself as evidence.
 	const premisesOf = new Map<string, string[][]>();
 	for (const line of lines) {
 		const bucket = premisesOf.get(line.conclusion);
@@ -322,20 +328,25 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 		else bucket.push(line.premises);
 	}
 	const ancestryMemo = new Map<string, Set<string>>();
-	const ancestry = (id: string, visiting: Set<string>): Set<string> => {
-		const memo = ancestryMemo.get(id);
+	const ancestry = (id: string, excludeConclusion: string, visiting: Set<string>): Set<string> => {
+		const memoKey = `${excludeConclusion}\0${id}`;
+		const memo = ancestryMemo.get(memoKey);
 		if (memo !== undefined) return memo;
 		const out = new Set<string>();
+		if (id === excludeConclusion) {
+			ancestryMemo.set(memoKey, out);
+			return out;
+		}
 		if (visiting.has(id)) return out;
 		visiting.add(id);
 		for (const premises of premisesOf.get(id) ?? []) {
 			for (const premise of premises) {
 				out.add(premise);
-				for (const ancestor of ancestry(premise, visiting)) out.add(ancestor);
+				for (const ancestor of ancestry(premise, excludeConclusion, visiting)) out.add(ancestor);
 			}
 		}
 		visiting.delete(id);
-		ancestryMemo.set(id, out);
+		ancestryMemo.set(memoKey, out);
 		return out;
 	};
 
@@ -352,7 +363,7 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 		else list.push(entry);
 	}
 	const droppedKeys = new Set<string>();
-	for (const candidates of byConclusion.values()) {
+	for (const [conclusion, candidates] of byConclusion) {
 		candidates.sort(
 				(a, b) =>
 					a.premises.length - b.premises.length ||
@@ -367,10 +378,11 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 					// grouped, so a kept ⊆ candidate with fewer premises is strict).
 					if (k.premises.every((p) => candidateSet.has(p))) return true;
 					// Rule 2 — ancestry-cover: every candidate premise is a kept
-					// premise, or reachable behind one.
+					// premise, or reachable behind one. Chains that conclude this
+					// same node are ignored, so a cycle cannot cite the candidate.
 					const covered = new Set(k.premises);
 					for (const p of k.premises) {
-						for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
+						for (const ancestor of ancestry(p, conclusion, new Set())) covered.add(ancestor);
 					}
 					return candidate.premises.every((p) => covered.has(p));
 			});

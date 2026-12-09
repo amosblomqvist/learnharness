@@ -132,4 +132,16 @@ describe("pdf-ops — the pdfjs text layer", () => {
 		assert.deepEqual(parsePageSpec("3", 3), [3]);
 		assert.deepEqual(parsePageSpec(" 2 , 1 ", 3), [1, 2]);
 	});
+
+	it("parsePageSpec: dashes, junk suffixes, and a reversed range", () => {
+		assert.deepEqual(parsePageSpec("1\u20135", 5), [1, 2, 3, 4, 5]);
+		assert.deepEqual(parsePageSpec("1\u20145", 5), [1, 2, 3, 4, 5]);
+		assert.deepEqual(parsePageSpec("1\u20135", 3), [1, 2, 3]);
+		assert.deepEqual(parsePageSpec("1a", 5), []);
+		assert.deepEqual(parsePageSpec("2-3abc", 5), []);
+		assert.deepEqual(parsePageSpec("1, 5-2, 4", 5), [1, 4]);
+		assert.deepEqual(parsePageSpec("1-1", 5), [1]);
+		assert.deepEqual(parsePageSpec("5-2", 5), []);
+		assert.deepEqual(parsePageSpec("", 5), []);
+	});
 });
