@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { Sheets } from "../src/state.ts";
+import { Sheets, type PublishReason } from "../src/state.ts";
 import type { Stroke } from "../src/strokes.ts";
 const stroke = (x = 10): Stroke => ({ tool: "pen", points: [{ x, y: 10, pressure: .5 }] });
 const blank = { background: "data:image/png;base64,fixture", backgroundColor: "#141414", width: 500, height: 400, pixelRatio: 2 };
@@ -110,10 +110,38 @@ it("new-problem reset fences old acceptance and preserves new sheet ownership", 
   sheets.create(state, blank); sheets.update(state, [stroke(80)]); sheets.accepted(captured);
   assert.equal(state.sentSignature, ""); assert.equal(sheets.pending(state), true);
 });
-it("explicit Clear drops undo but retains the displayed reference until reopening", () => {
-  const { sheets, state } = fixture(); sheets.update(state, [stroke()]); const background = state.draft!.background;
-  sheets.clear(state); assert.equal(state.draft!.background, background); assert.equal(state.draft!.strokes.length, 0);
+it("explicit Clear is undoable while open and retains the displayed reference", () => {
+  const { sheets, state } = fixture(); const a = stroke(), b = stroke(80); sheets.update(state, [a, b]);
+  const background = state.draft!.background, sent = sheets.signature(state);
+  sheets.clear(state); assert.equal(state.draft!.background, background);
+  assert.equal(state.draft!.hasInk, false); assert.equal(sheets.pending(state), false); assert.equal(sheets.canClear(state), false);
+  sheets.undo(state); assert.deepEqual(state.draft!.strokes, [a, b]); assert.equal(state.draft!.hasInk, true);
+  assert.equal(sheets.signature(state), sent, "Undo of Clear restores the same drawing");
+});
+it("Clear sends no image and Undo recovers the correct practice resend state", () => {
+  const { sheets, state } = fixture("practice"); const a = stroke(), b = stroke(80);
+  sheets.update(state, [a]); sheets.accepted(sheets.capture(state)!);
+  sheets.clear(state); assert.equal(sheets.capture(state)!.sendImage, false);
+  sheets.undo(state); assert.equal(sheets.pending(state), false); assert.equal(sheets.capture(state)!.sendImage, false);
+  sheets.update(state, [a, b]); const changed = sheets.signature(state);
+  sheets.clear(state); assert.equal(sheets.pending(state), false);
+  sheets.undo(state); assert.equal(sheets.signature(state), changed); assert.equal(sheets.capture(state)!.sendImage, true);
+});
+it("Clear does nothing on an empty history or right after a Clear", () => {
+  const { sheets, state } = fixture(); let ink = 0; sheets.onChange(reason => { if (reason === "ink") ink++; });
+  assert.equal(sheets.canClear(state), false); sheets.clear(state); assert.equal(ink, 0);
+  sheets.update(state, [stroke()]); sheets.clear(state); const cleared = state.draft!.strokes; ink = 0;
+  sheets.clear(state); assert.equal(state.draft!.strokes, cleared); assert.equal(ink, 0);
+  sheets.update(state, [...cleared, stroke(80)]); assert.equal(sheets.canClear(state), true, "drawing after Clear can be cleared again");
+});
+it("closing a cleared sheet drops it so reopening captures a fresh reference", () => {
+  const { sheets, state } = fixture(); sheets.update(state, [stroke()]); sheets.clear(state);
   sheets.dropUntouched(state); assert.equal(state.draft, undefined);
+});
+it("closing a sheet drawn on after Clear keeps it and its history", () => {
+  const { sheets, state } = fixture(); sheets.update(state, [stroke()]); sheets.clear(state);
+  sheets.update(state, [...state.draft!.strokes, stroke(80)]); sheets.dropUntouched(state);
+  assert.equal(state.draft!.strokes.length, 3); sheets.undo(state); sheets.undo(state); assert.equal(state.draft!.hasInk, true);
 });
 it("closing a fully erased sheet preserves its undo history", () => {
   const { sheets, state } = fixture(); sheets.update(state, [stroke(), { tool: "eraser", points: [{ x: 10, y: 10, pressure: .5 }] }]);
@@ -160,8 +188,47 @@ it("accepted ink recolors only current-palette drafts, preserving older raster p
   sheets.setInkForPalette("#7654ab", "light"); assert.equal(current.draft, acceptedDraft); assert.equal(changes, beforeNoop);
   sheets.accepted(captured); assert.equal(sheets.pending(current), true);
 });
+it("practice treats an identical redraw as new ink, but Undo back to the acknowledged stroke suppresses resending", () => {
+  const { sheets, state } = fixture("practice"), original = stroke(10);
+  sheets.update(state, [original]); sheets.accepted(sheets.capture(state)!);
+  const acknowledged = sheets.signature(state);
+  const eraser: Stroke = { tool: "eraser", points: [{ x: 10, y: 10, pressure: .5 }] };
+  sheets.update(state, [original, eraser]); assert.equal(sheets.pending(state), false);
+  const redrawn = structuredClone(original);
+  assert.deepEqual(redrawn, original); assert.notEqual(redrawn, original);
+  sheets.update(state, [original, eraser, redrawn]);
+  assert.equal(sheets.pending(state), true); assert.notEqual(sheets.signature(state), acknowledged);
+  sheets.undo(state); assert.equal(sheets.pending(state), false, "fully erased ink sends nothing");
+  sheets.undo(state); assert.equal(sheets.signature(state), acknowledged); assert.equal(sheets.pending(state), false);
+});
 it("sheet change listeners unsubscribe and disposal loses window-owned drafts", () => {
   const { sheets, state } = fixture(); let calls = 0; const off = sheets.onChange(() => calls++);
   sheets.update(state, [stroke()]); off(); sheets.clear(state); assert.equal(calls, 1);
   sheets.dispose(); assert.equal(sheets.sessions.size, 0);
+});
+it("publishes the reason for every change: ink for strokes, camera for pan, tool for tool", () => {
+  const reasons: PublishReason[] = [], local: PublishReason[] = [];
+  const sheets = new Sheets(reason => reasons.push(reason), () => {}), state = sheets.session("a", "teaching");
+  sheets.onChange(reason => local.push(reason));
+  sheets.create(state, blank); assert.deepEqual(reasons, ["sheet"]); reasons.length = 0;
+  for (let i = 0; i < 5; i++) sheets.update(state, [...state.draft!.strokes, stroke(i * 20)]);
+  assert.deepEqual(reasons, ["ink", "ink", "ink", "ink", "ink"]); reasons.length = 0;
+  sheets.setPan(state, { x: 5, y: 6 }); assert.deepEqual(reasons, ["camera"]); reasons.length = 0;
+  sheets.setTool(state, "eraser"); assert.deepEqual(reasons, ["tool"]); reasons.length = 0;
+  sheets.undo(state); sheets.clear(state); assert.deepEqual(reasons, ["ink", "ink"]); reasons.length = 0;
+  sheets.setColor("#ff0000"); sheets.dropUntouched(state); assert.deepEqual(reasons, ["sheet", "sheet"]);
+  assert.deepEqual(local, ["sheet", "ink", "ink", "ink", "ink", "ink", "camera", "tool", "ink", "ink", "sheet", "sheet"]);
+  const practice = sheets.session("p", "practice"); sheets.create(practice, blank); sheets.update(practice, [stroke()]); reasons.length = 0;
+  sheets.accepted(sheets.capture(practice)!); assert.deepEqual(reasons, ["ink"]); reasons.length = 0;
+  sheets.observePoses(practice, ["pose1"]); assert.deepEqual(reasons, ["sheet"]);
+});
+it("pending and signatures keep their meaning: undo to the sent drawing, missed erasers, and color changes", () => {
+  const { sheets, state } = fixture("practice"), first = stroke(10);
+  sheets.update(state, [first]); sheets.accepted(sheets.capture(state)!); assert.equal(sheets.pending(state), false);
+  sheets.update(state, [first, stroke(50)]); assert.equal(sheets.pending(state), true);
+  sheets.undo(state); assert.equal(sheets.pending(state), false, "undo back to the sent drawing is not pending");
+  const signature = sheets.signature(state);
+  sheets.update(state, [...state.draft!.strokes, { tool: "eraser", points: [{ x: 400, y: 400, pressure: .5 }] }]);
+  assert.equal(sheets.signature(state), signature, "an eraser that misses everything changes nothing"); assert.equal(sheets.pending(state), false);
+  sheets.setColor("#ff0000"); assert.notEqual(sheets.signature(state), signature); assert.equal(sheets.pending(state), true);
 });

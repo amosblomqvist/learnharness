@@ -91,6 +91,16 @@ remain painted and retain state and scroll position. Only the active modal and i
 interactive children receive interaction/accessibility access. A child may naturally
 cover its parent's paint.
 
+### Scroll geometry
+
+Scrollbars are quiet, transient UI chrome. They should not change content width or
+make the right padding look wider than the left. When a scroller already has a
+right inset, keep a layout-consuming native scrollbar within that inset by reducing
+the padding by its actual occupied width; overlay scrollbars consume no width and
+need no compensation. Preserve the intended content bounds when overflow appears
+or disappears. Keep fixed headers/search and scrolling content aligned, and let
+scrolling panes reach their intended surface boundaries.
+
 ### Busy operations and close guards
 
 Source/folder/session/node deletion confirmations consume Escape without closing while

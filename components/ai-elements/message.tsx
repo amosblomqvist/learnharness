@@ -1,5 +1,6 @@
 "use client";
 
+import { transcriptMath } from "@/components/transcript-math";
 import { Button } from "@/components/ui/button";
 import {
   ButtonGroup,
@@ -14,7 +15,6 @@ import {
 import { cn } from "@/lib/utils";
 import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
-import { createMathPlugin } from "@streamdown/math";
 
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
@@ -37,6 +37,8 @@ import {
 } from "streamdown";
 import { mdComponents } from "@/components/md-blocks";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
+import { rehypeGluePunctuation } from "@/components/md-nobreak";
+import { gapBlanksHandlers } from "@/components/md-gap-blanks";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: LhViewMessage["role"];
@@ -327,7 +329,13 @@ export const MessageBranchPage = ({
   );
 };
 
-export type MessageResponseProps = ComponentProps<typeof Streamdown>;
+export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
+  /** Text still arriving. Only then are unfinished Markdown constructs
+   * repaired: on finished text the repair misreads the `[` of an interval
+   * like $[n,\infty)$ as an unfinished link and appends
+   * "](streamdown:incomplete-link)". */
+  streaming?: boolean;
+};
 
 // Type-only version skew: @streamdown/code bundles shiki@3 types while
 // streamdown@2.5 expects shiki@4 types. Both work at runtime (each ships its
@@ -354,14 +362,19 @@ export const streamdownPlugins = {
     remarkPluginsAfter: [...cjk.remarkPluginsAfter, remarkBreaks],
   },
   code,
-  math: createMathPlugin({ singleDollarTextMath: true }),
+  math: transcriptMath,
 } as unknown as PluginConfig;
 
 // Remend's incomplete-HTML heuristic mistakes `<b` in `$a<b$` for a
 // partial tag and deletes the remaining source before math can tokenize.
 // Preserve that text (unfinished prose HTML may show literally); Streamdown's
 // separate sanitization/hardening and all other Markdown repairs stay enabled.
-export const streamdownRemend = { htmlTags: false };
+// Don't append emphasis closers for literal gaps ("茶 ___ 水"). A fresh
+// pair of bracketing handlers per remend invocation keeps their snapshot local.
+export const streamdownRemend = {
+  htmlTags: false,
+  get handlers() { return gapBlanksHandlers(); },
+};
 
 // Model output must not load remote images: a rendered
 // ![x](https://host/?d=...) sends data out with no click. Streamdown's
@@ -370,14 +383,26 @@ export const streamdownRemend = { htmlTags: false };
 // becomes an "[Image blocked: alt]" badge. data: images were already
 // blocked by the sanitize step; the app's image and SVG cards don't render
 // through markdown. Links are unchanged.
+//
+// Punctuation glue (components/md-nobreak.ts) runs last in this list:
+// after sanitize/harden (its class survives) and before rehype-katex, which
+// Streamdown appends after the list.
 const [hardenPlugin, hardenOptions] = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
-export const streamdownRehypePlugins = Object.values({
-  ...defaultRehypePlugins,
-  harden: [hardenPlugin, { ...hardenOptions, allowedImagePrefixes: [] }],
-}) as NonNullable<StreamdownProps["rehypePlugins"]>;
+export const streamdownRehypePlugins = [
+  ...Object.values({
+    ...defaultRehypePlugins,
+    harden: [hardenPlugin, { ...hardenOptions, allowedImagePrefixes: [] }],
+  }),
+  rehypeGluePunctuation,
+] as NonNullable<StreamdownProps["rehypePlugins"]>;
 
 export const MessageResponse = memo(
-  ({ className, children, ...props }: MessageResponseProps) => {
+  ({ className, children, streaming = false, mode, parseIncompleteMarkdown, ...props }: MessageResponseProps) => {
+    const renderMode = mode ?? (streaming || props.isAnimating ? "streaming" : "static");
+    const repair = parseIncompleteMarkdown ?? (renderMode === "streaming");
+    // Streamdown's memo compares mode, but not parseIncompleteMarkdown.
+    // Explicit repair overrides can change even with identical text/mode.
+    const repairKey = parseIncompleteMarkdown === undefined ? "default" : String(parseIncompleteMarkdown);
     // Legacy backslash delimiters are converted in a single linear scan;
     // native dollar math passes through to Streamdown unchanged. Incomplete
     // legacy spans are left for a later render when their closer arrives.
@@ -388,6 +413,7 @@ export const MessageResponse = memo(
 
     return (
       <Streamdown
+        key={repairKey}
         className={cn(
           // Source Sans 3 + emphasis-color tokens on every markdown surface
           // (labels stay JetBrains Mono). Unlayered plain CSS wins over text-sm.
@@ -398,21 +424,21 @@ export const MessageResponse = memo(
         plugins={streamdownPlugins}
         rehypePlugins={streamdownRehypePlugins}
         remend={streamdownRemend}
+        mode={renderMode}
+        parseIncompleteMarkdown={repair}
         {...props}
       >
         {content}
       </Streamdown>
     );
-  },
-  (prevProps, nextProps) =>
-    prevProps.children === nextProps.children &&
-    nextProps.isAnimating === prevProps.isAnimating
+  }
 );
 
 MessageResponse.displayName = "MessageResponse";
 
 /** Recovery is a tool-text presentation concern, not a shape/answer-data
- * transform. Ordinary assistant/user prose keeps MessageResponse unchanged. */
+ * transform. Completed tool text shares MessageResponse's static default,
+ * without applying tool-specific source recovery to ordinary prose. */
 export function ToolContentResponse({ children, ...props }: MessageResponseProps) {
   return (
     <MessageResponse {...props}>

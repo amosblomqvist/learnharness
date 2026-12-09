@@ -7,6 +7,8 @@ import {
 	type Model,
 	type Models,
 	type MutableModels,
+	type Provider,
+	type SimpleStreamOptions,
 	type StreamFunction,
 } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
@@ -15,6 +17,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
+import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
@@ -53,6 +56,30 @@ export interface PiEngine {
 
 export type { ThinkingLevel };
 
+// Route handlers can have separate module instances in Next.js. All of
+// their collections see the same validated overlay without changing auth.
+const CATALOG_KEY = Symbol.for("lh.model-catalog-overlay");
+const catalogGlobal = globalThis as typeof globalThis & { [CATALOG_KEY]?: ReadonlyMap<string, readonly Model<Api>[]> };
+
+export function setModelCatalogOverlay(models: ReadonlyMap<string, readonly Model<Api>[]>): void {
+	catalogGlobal[CATALOG_KEY] = models;
+}
+
+function withCatalogOverlay(provider: Provider): Provider {
+	return {
+		...provider,
+		getModels: () => {
+			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
+			return extra?.length ? [...provider.getModels(), ...extra] : provider.getModels();
+		},
+		getAllModels: () => {
+			const base = provider.getAllModels?.() ?? provider.getModels();
+			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
+			return extra?.length ? [...base, ...extra] : base;
+		},
+	};
+}
+
 let collection: ReturnType<typeof createModels> | undefined;
 interface ProviderSource {
 	sync(models: MutableModels): void;
@@ -87,9 +114,9 @@ export function piModels() {
 			// Keep the native Bedrock implementation reachable by standalone tracing.
 			// Pi's default Node-only loader hides this import from bundlers. Only
 			// replace its lazy forwarding; preserve the native factory's auth/catalog.
-			collection.setProvider(provider.id === "amazon-bedrock"
+			collection.setProvider(withCatalogOverlay(provider.id === "amazon-bedrock"
 				? { ...provider, ...lazyApi(() => import("@earendil-works/pi-ai/api/bedrock-converse-stream")) }
-				: provider);
+				: provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
 	}
@@ -122,6 +149,65 @@ function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 		if (supported.includes(level)) return level;
 	}
 	return supported[0] ?? "off";
+}
+
+const GEMINI_SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Gemini 3+ requires a signature on the first function call of each model
+ * step. Pi strips foreign signatures in `google-shared.js`; use Google's
+ * documented migration sentinel, leaving parallel siblings and native
+ * signatures untouched (including signatures on text or thinking parts).
+ * https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures
+ */
+export function ensureGeminiFunctionCallSignatures(payload: unknown): unknown {
+	if (!isPlainRecord(payload) || !Array.isArray(payload.contents)) return payload;
+	let contentsChanged = false;
+	const nextContents = payload.contents.map((entry) => {
+		if (!isPlainRecord(entry) || entry.role !== "model" || !Array.isArray(entry.parts)) return entry;
+		const firstCall = entry.parts.findIndex((part) => isPlainRecord(part) && part.functionCall != null);
+		if (firstCall === -1) return entry;
+		const part = entry.parts[firstCall];
+		if (typeof part.thoughtSignature === "string" && part.thoughtSignature.length > 0) return entry;
+		const nextParts = entry.parts.slice();
+		nextParts[firstCall] = { ...part, thoughtSignature: GEMINI_SKIP_THOUGHT_SIGNATURE };
+		contentsChanged = true;
+		return { ...entry, parts: nextParts };
+	});
+	return contentsChanged ? { ...payload, contents: nextContents } : payload;
+}
+
+function withGoogleSignatureGuard(
+	model: Model<Api>,
+	requestOptions: SimpleStreamOptions,
+): SimpleStreamOptions {
+	if (model.api !== "google-generative-ai" && model.api !== "google-vertex") {
+		return requestOptions;
+	}
+	// Gemini 2.5 and earlier do not require signatures. Moving aliases may
+	// resolve to Gemini 3 or later; do not apply this repair to Gemma or other
+	// models that merely share a Google transport.
+	const id = model.id.toLowerCase();
+	const major = id.match(/^gemini-(\d+)/)?.[1];
+	if (!(major && Number(major) >= 3) && !/^gemini-(?:flash|flash-lite|pro)-latest$/.test(id)) {
+		return requestOptions;
+	}
+	const callerOnPayload = requestOptions.onPayload;
+	return {
+		...requestOptions,
+		onPayload: async (payload, targetModel) => {
+			const replaced = await callerOnPayload?.(payload, targetModel);
+			const prepared = replaced !== undefined ? replaced : payload;
+			const repaired = ensureGeminiFunctionCallSignatures(prepared);
+			// Background capture's caller hook sees the payload before repair.
+			// Replace that diagnostic snapshot with the final prepared body.
+			if (repaired !== prepared) capturePreparedBackgroundPayload(repaired, targetModel);
+			return repaired;
+		},
+	};
 }
 
 /** The production engine for a RESOLVED spec (model slots wave,
@@ -176,11 +262,21 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				const currentLevel = thinkingPreference
 					? clampThinkingLevel(currentModel, thinkingPreference)
 					: defaultThinkingLevel(currentModel);
-				return current.streamSimple(permitImages(currentModel), context, { ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel });
+				const customModel = permitImages(currentModel);
+				return current.streamSimple(
+					customModel,
+					context,
+					{ ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel },
+				);
 			}
 			const purpose = typeof background === "function" ? background : () => background;
 			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
-			return stream(requestModel, context, requestOptions);
+			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
+			// message-thread fingerprint does not include that rotating credential.
+			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
+				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
+				: requestModel;
+			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
 		},
 	};
 }

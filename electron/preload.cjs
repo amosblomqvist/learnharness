@@ -44,10 +44,13 @@ ipcRenderer.on("lh:open-settings", (_event, section) => {
 
 contextBridge.exposeInMainWorld("lh", {
 	platform: process.platform,
+	takeStartupMessage: () => ipcRenderer.invoke("lh:startup-message:take"),
+	dismissStartupMessage: (id) => ipcRenderer.invoke("lh:startup-message:dismiss", id),
 	// Resolve only a renderer-supplied, OS-backed File. No filesystem API,
 	// uploads, copies, or DOM File IPC to main; sandbox/isolation stay on.
 	getPathForFile: (file) => webUtils.getPathForFile(file),
 	chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
+	openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
 	...(process.argv?.includes("--lh-web-subscriptions") ? {
 		subscriptionTransport: "web",
 		openSubscriptionBrowser: (action) => ipcRenderer.invoke("lh:subscriptions:web-browser", action),
@@ -61,7 +64,7 @@ contextBridge.exposeInMainWorld("lh", {
 		logout: (id) => ipcRenderer.invoke("lh:chatgpt:control", { op: "logout", id }),
 		consent: (enabled) => ipcRenderer.invoke("lh:chatgpt:control", { op: "consent", enabled }),
 		onChange: (cb) => {
-			const listener = () => cb();
+			const listener = (_event, notifyCatalogReaders) => cb(notifyCatalogReaders);
 			ipcRenderer.on("lh:chatgpt:changed", listener);
 			return () => ipcRenderer.removeListener("lh:chatgpt:changed", listener);
 		},
