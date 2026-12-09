@@ -20,6 +20,7 @@ function fixture(t: TestContext) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-host-"));
 	const directory = path.join(root, "plugins");
 	fs.mkdirSync(directory);
+	fs.writeFileSync(path.join(root, "plugins-state.json"), JSON.stringify({ version: 1, enabled: {}, communityEnabled: true }));
 	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 	const listeners = new Set<(event: ServerEvent) => void>();
 	const history: string[] = [];
@@ -488,7 +489,7 @@ test("state persistence, corrupt/future state refusal, atomic writes, and refres
 	await Promise.all([f.host.initialize(), f.host.setEnabled("example", true), f.host.setEnabled("example", false), f.host.setEnabled("example", true)]);
 	assert.equal(f.servicesCreated(), 2);
 	const statePath = path.join(f.root, "plugins-state.json");
-	assert.deepEqual(JSON.parse(fs.readFileSync(statePath, "utf8")), { version: 1, enabled: { example: true } });
+	assert.deepEqual(JSON.parse(fs.readFileSync(statePath, "utf8")), { version: 1, enabled: { example: true }, communityEnabled: true, catalog: {} });
 	assert.equal(fs.readdirSync(f.root).some(p => p.endsWith(".tmp")), false);
 	const restarted = createPluginHost(f.deps); t.after(() => restarted.dispose());
 	await restarted.initialize(); assert.equal(restarted.list()[0]!.status, "active");
@@ -757,4 +758,39 @@ test("omitted web, subagents, and documents services default to safe unavailable
 	await assert.rejects(ctx.subagents.readPdf({ path: "notes.pdf", question: "summary" }), /unavailable/);
 	await assert.rejects(ctx.subagents.research({ question: "topic" }), /unavailable/);
 	await assert.rejects(ctx.documents.extractPdfText("notes.pdf"), /unavailable/);
+});
+
+test("pre-opt-in state turns community plugins on only for users already running one", async t => {
+	for (const [saved, expected] of [
+		[{ version: 1, enabled: { example: true } }, true],
+		[{ version: 1, enabled: { example: false } }, false],
+		[{ version: 1, enabled: { example: true }, communityEnabled: false }, false],
+	] as const) {
+		const f = fixture(t); f.plugin();
+		// An upgraded user already holds the trust approval from enabling it.
+		const previous = createPluginHost(f.deps);
+		await previous.setEnabled("example", true); await previous.dispose();
+		fs.writeFileSync(path.join(f.root, "plugins-state.json"), JSON.stringify(saved));
+		await f.host.initialize();
+		assert.equal(f.host.communityEnabled(), expected);
+		assert.equal(f.host.list()[0]!.status, expected ? "active" : "disabled");
+		const restarted = createPluginHost(f.deps); t.after(() => restarted.dispose());
+		await restarted.initialize();
+		assert.equal(restarted.communityEnabled(), expected);
+	}
+});
+
+test("uninstalling a repository build removes its files and marker but keeps saved data", async t => {
+	const f = fixture(t); const root = path.dirname(f.plugin());
+	fs.writeFileSync(path.join(root, ".store-source.json"), JSON.stringify({ sourceUrl: "https://github.com/example/plugins", installedAt: "2026-01-01T00:00:00Z" }));
+	fs.mkdirSync(path.join(root, "data")); fs.writeFileSync(path.join(root, "data", "user.json"), "{}");
+	await f.host.initialize();
+	const { revision, storeSource } = f.host.list()[0]!;
+	assert.equal(storeSource, "https://github.com/example/plugins");
+	assert.deepEqual(f.host.catalogUninstallableIds(), ["example"]);
+	await f.host.uninstallFromStore("example", revision, new AbortController().signal);
+	assert.equal(fs.existsSync(root), false);
+	assert.equal(fs.existsSync(path.join(f.root, "plugin-data", "example", "user.json")), true);
+	await f.host.refresh();
+	assert.deepEqual(f.host.list(), []);
 });

@@ -312,6 +312,7 @@ test("plugin-host guards web, subagents, and documents with requireLive() after 
 	});
 
 	await host.initialize();
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("svc-test", true);
 	const ctx = (await host.call("svc-test", "ctx")) as PluginBackendContext;
 	assert.deepEqual(ctx.web.status(), { available: false, engine: null, reason: "missing key" });

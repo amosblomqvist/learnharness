@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { DICTATION_LANGUAGES, deepgramListenUrl, isDictationLanguage } from "../src/core/dictation.ts";
+import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, batchDictationLanguageHint, deepgramListenUrl, isDictationLanguage } from "../src/core/dictation.ts";
 import { sanitizeUserSettings } from "../src/core/settings.ts";
 import { resolveSettings } from "../src/core/settings-resolution.ts";
 import { parseDictationSettingsBody } from "../src/server/settings-body.ts";
@@ -58,6 +58,31 @@ describe("Nova-3 dictation language contract", () => {
 	});
 });
 
+describe("Batch language hint contract", () => {
+	it("offers only generic base-language hints and automatic detection", () => {
+		assert.deepEqual(BATCH_DICTATION_LANGUAGES[0], { code: "multi", label: "Automatic (detect language)" });
+		const hints = BATCH_DICTATION_LANGUAGES.slice(1);
+		assert.equal(new Set(hints.map(item => item.code)).size, hints.length);
+		assert.ok(hints.every(item => /^[a-z]{2}$/.test(item.code)));
+		assert.deepEqual(hints.find(item => item.code === "zh"), { code: "zh", label: "Chinese" });
+		assert.equal(batchDictationLanguageHint("multi"), undefined);
+		for (const { code } of DICTATION_LANGUAGES.slice(1)) {
+			const hint = batchDictationLanguageHint(code);
+			assert.equal(hint, code.split("-")[0]);
+			assert.ok(hints.some(item => item.code === hint), `saved locale ${code} maps to a displayed hint`);
+		}
+	});
+
+	it("resolving an engine switch never rewrites the persisted language alias", () => {
+		for (const engine of ["deepgram", "parakeet", "openai", "groq", "custom"] as const) {
+			const raw = { version: 1, dictation: { engine, language: "zh-HK" } };
+			const record = sanitizeUserSettings(raw);
+			assert.deepEqual(record, raw);
+			assert.equal(resolveSettings(record).dictation.language, "zh-HK");
+		}
+	});
+});
+
 const testData = mkdtempSync(path.join(tmpdir(), "lh-dictation-settings-"));
 process.env.LH_DATA_DIR = testData;
 after(() => { rmSync(testData, { recursive: true, force: true }); });
@@ -81,12 +106,13 @@ it("the section route persists language independently and rejects unsupported va
 	assert.deepEqual(readSettings(), { ...saved, general: { autoUpdate: true } }, "auto-update cannot erase dictation language");
 });
 
-it("validates and resolves the explicit dictation provider without changing existing records", () => {
-	assert.equal(resolveSettings({ version: 1 }).dictation.provider, "deepgram");
-	assert.deepEqual(parseDictationSettingsBody({ language: "pl", provider: "codex" }), { ok: true, settings: { language: "pl", provider: "codex" } });
-	assert.deepEqual(parseDictationSettingsBody({ language: "it", provider: "antigravity" }), { ok: true, settings: { language: "it", provider: "antigravity" } });
-	assert.equal(parseDictationSettingsBody({ provider: "unknown" }).ok, false);
-	assert.equal(resolveSettings(sanitizeUserSettings({ version: 1, dictation: { language: "pl", provider: "codex" } })).dictation.provider, "codex");
-	assert.equal(resolveSettings(sanitizeUserSettings({ version: 1, dictation: { language: "it", provider: "antigravity" } })).dictation.provider, "antigravity");
-	assert.equal(resolveSettings(sanitizeUserSettings({ version: 1, dictation: { language: "pl", provider: "unknown" } })).dictation.provider, "deepgram");
+it("validates subscription engines and migrates a saved fork provider", () => {
+	assert.equal(resolveSettings({ version: 1 }).dictation.engine, "deepgram");
+	assert.deepEqual(parseDictationSettingsBody({ language: "pl", engine: "codex" }), { ok: true, settings: { engine: "codex", language: "pl" } });
+	assert.deepEqual(parseDictationSettingsBody({ language: "it", engine: "antigravity" }), { ok: true, settings: { engine: "antigravity", language: "it" } });
+	assert.equal(parseDictationSettingsBody({ engine: "unknown" }).ok, false);
+	for (const provider of ["deepgram", "codex", "antigravity"] as const) {
+		assert.deepEqual(sanitizeUserSettings({ version: 1, dictation: { language: "pl", provider } })!.dictation, { engine: provider, language: "pl" });
+	}
+	assert.deepEqual(sanitizeUserSettings({ version: 1, dictation: { language: "pl", provider: "unknown" } })!.dictation, { language: "pl" });
 });

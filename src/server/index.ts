@@ -30,6 +30,7 @@ export { readRenderSettings, writeRenderSettings } from "../store/render-setting
 // seam they touch (the raw record, not the chat-section convenience view).
 export {
 	readSettings as readSettingsRecord,
+	readSettingsSnapshot,
 	writeSettings as writeSettingsRecord,
 	settingsStore,
 } from "../store/settings.ts";
@@ -63,8 +64,11 @@ export { effectivePromptSegments, allSegmentPaths, readPromptOverride } from "..
 // keeps its plain process.env reads (that seam is the point).
 export * from "./keys.ts";
 export * from "./search.ts";
-export { authStore } from "../store/auth.ts";
+export { authStore, AuthStorageError } from "../store/auth.ts";
 export * from "./settings-body.ts";
+export { batchTranscriptionPost } from "./batch-stt.ts";
+export { customSttKeyGet, customSttKeyMutation, clearCustomSttKey } from "./custom-stt-key.ts";
+export { localSttStatusResponse, localSttDownloadResponse, localSttRemoveResponse, transcribeParakeet } from "./local-stt/http.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
 export { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
 export { recordStudy, studyHistory } from "./study.ts";
@@ -80,13 +84,14 @@ export * from "./model-catalog.ts";
 export { refreshModelCatalog } from "./remote-model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse, subscriptionRequestOrigin } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
-export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport } from "./plugins.ts";
+export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport, communityPluginCatalog } from "./plugins.ts";
 export {
 	PluginStoreError,
 	isPluginStoreError,
 	getStoreCatalog,
 	getStorePluginReadme,
 	installStorePlugin,
+	uninstallStorePlugin,
 	pluginStoreErrorStatus,
 	type StoreCatalogPlugin,
 	type StoreCatalogRepository,
@@ -102,14 +107,7 @@ export { claudeCodeInstallationResponse } from "./claude-code.ts";
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export { codexBinary } from "./codex-binary.ts";
-export { codexDictationAuth, transcribeCodexDictation, MAX_DICTATION_BYTES } from "./codex-dictation.ts";
-export {
-	antigravityDictationAuth,
-	checkAntigravityAvailable,
-	checkCodexAvailable,
-	pcmToWav,
-	transcribeAntigravityDictation,
-} from "./antigravity-dictation.ts";
+export { checkAntigravityAvailable, checkCodexAvailable } from "./antigravity-dictation.ts";
 export * from "./topics.ts";
 export { assertNotRestoring, hasActiveWork } from "./sync/active-work.ts";
 export { getSyncEngine, recoverPendingSyncRestore, SyncEngine } from "./sync/engine.ts";

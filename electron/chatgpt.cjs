@@ -141,7 +141,10 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		return groups;
 	}
 	const backgroundAllowed = () => state?.allowBackgroundUse !== false && backgroundIntent?.enabled !== false;
-	const notify = (invalidate = "none") => { revision++; onChange({ channel: "lh:chatgpt", kind: "state", stamp: stamp(), status: snapshot(), invalidate }); };
+	const notify = (invalidate = "none", notifyCatalogReaders = true) => {
+		revision++;
+		onChange({ channel: "lh:chatgpt", kind: "state", stamp: stamp(), status: snapshot(), invalidate, notifyCatalogReaders });
+	};
 	function stop(backgroundOnly = false) {
 		if (backgroundOnly) {
 			backgroundAbort.abort();
@@ -428,7 +431,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		return credential(background, expected);
 	}
 	const modelValue = () => ({ ...stamp(), status: snapshot(), accountId: active()?.id ?? null, models: catalog });
-	async function models() {
+	async function models(notifyCatalogReaders = true) {
 		const sequence = ++catalogSequence;
 		try {
 			await ready();
@@ -456,12 +459,13 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			catalog = visible;
 			if (changed) authorityRevision++;
 			const hadError = catalogError !== null; catalogError = null;
-			if (changed || hadError) notify();
+			if (changed || hadError) notify("none", notifyCatalogReaders);
 			return modelValue();
 		} catch {
 			if (sequence === catalogSequence) {
 				if (catalog.length) { catalog = []; authorityRevision++; }
-				catalogError = publicError(fail("catalog")); notify();
+				catalogError = publicError(fail("catalog"));
+				notify("none", notifyCatalogReaders);
 			}
 			return modelValue();
 		}

@@ -1,11 +1,13 @@
 import React, { act } from "react";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { collectCitations, type LhMessage, type SideChatThread } from "../src/core/index.ts";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
-import { useSideThread } from "../components/use-side-thread.ts";
+import { SideThreadBody } from "../components/side-thread.tsx";
+import { useSideThread, type SideThreadState } from "../components/use-side-thread.ts";
 
 test("a delayed GET cannot rewind newer streamed text; selected quote retains its actual native source", async () => {
 	const { document, window } = parseHTML("<html><body><div id='root'></div></body></html>");
@@ -66,5 +68,26 @@ test("a delayed GET cannot rewind newer streamed text; selected quote retains it
 		for (const [key, descriptor] of previous) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
 		}
+	}
+});
+
+test("only the still-streaming side reply gets Markdown repair", () => {
+	const text = "a **bold";
+	const reply = { id: "partial", role: "assistant" as const, text, at: "" };
+	const state: SideThreadState = { threadId: "side_lesson", segmentId: "lesson", messages: [reply], answering: true, streamText: text, mode: "popover", anchor: { kind: "composer" } };
+	const render = (value: SideThreadState) => parseHTML(`<html><body>${renderToStaticMarkup(<SideThreadBody state={value} onAsk={async () => true} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => {}} />)}</body></html>`).document;
+	const previous = Object.getOwnPropertyDescriptor(globalThis, "React");
+	Object.defineProperty(globalThis, "React", { configurable: true, writable: true, value: React });
+	try {
+		const live = render(state);
+		assert.equal(live.querySelector('[data-testid="side-streaming-answer"] strong')?.textContent, "bold");
+		assert.equal(live.querySelectorAll('[data-testid="side-helper-message"] strong').length, 0);
+		assert.equal(live.querySelector('[data-testid="side-helper-message"]')?.textContent, text);
+		const stopped = render({ ...state, messages: [{ ...reply, stopped: true }], answering: false, streamText: "" });
+		assert.equal(stopped.querySelector('[data-testid="side-streaming-answer"]'), null);
+		assert.equal(stopped.querySelectorAll('[data-testid="side-helper-message"] strong').length, 0);
+		assert.ok(stopped.body.textContent?.includes(text));
+	} finally {
+		if (previous) Object.defineProperty(globalThis, "React", previous); else Reflect.deleteProperty(globalThis, "React");
 	}
 });

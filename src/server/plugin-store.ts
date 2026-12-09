@@ -9,9 +9,11 @@ import packageJson from "../../package.json";
 import { externalCliEnv } from "../core/auth-env.ts";
 import { PLUGIN_MODE_ICONS, PLUGIN_MODE_ID_PATTERN } from "../core/plugin-modes.ts";
 import { PLUGIN_ID_PATTERN, parsePluginManifest, type PluginInfo, type PluginModeMetadata } from "../core/plugins.ts";
+import type { StoreCatalogPlugin, StoreCatalogRepository, StoreCatalogResult, StorePluginMode, StoreRegistryPlugin } from "../core/plugin-store-catalog.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
 import { isBlockedPluginSourceHost, normalizeAndValidatePluginSourceUrl, type PluginSourceRepo } from "../core/settings.ts";
 import { settingsStore } from "../store/settings.ts";
+import { readStoreSourceMetadata, STORE_SOURCE_FILE } from "./community-plugin-files.ts";
 import { resolveNpmCommand, withoutServerSettings } from "./npm-command.ts";
 import { isPluginHostError } from "./plugin-host.ts";
 import { getPluginHost, pluginDirectory } from "./plugins.ts";
@@ -44,57 +46,12 @@ export function isPluginStoreError(error: unknown): error is PluginStoreError {
 	return error instanceof PluginStoreError;
 }
 
-export type StorePluginMode = Omit<PluginModeMetadata, "pluginId"> & { pluginId?: string };
-
-export interface StoreRegistryPlugin {
-	id: string;
-	name: string;
-	version: string;
-	minAppVersion: string;
-	description?: string;
-	author?: string;
-	path: string;
-	readmePath?: string;
-	tarballUrl?: string;
-	image?: string;
-	tags?: string[];
-	capabilities?: string[];
-	modes?: StorePluginMode[];
-}
+export type { StoreCatalogPlugin, StoreCatalogRepository, StoreCatalogResult, StorePluginMode, StoreRegistryPlugin };
 
 export interface StoreRegistry {
 	version?: number;
 	name?: string;
 	plugins: StoreRegistryPlugin[];
-}
-
-export interface StoreCatalogPlugin extends StoreRegistryPlugin {
-	sourceId: string;
-	sourceUrl: string;
-	sourceLabel?: string;
-	resolvedBranch?: string;
-	compatible: boolean;
-	installable: boolean;
-	isCoreConflict: boolean;
-	installedVersion: string | null;
-	installedEnabled: boolean;
-	installedSourceUrl: string | null;
-	updateAvailable: boolean;
-	restartRequired: boolean;
-}
-
-export interface StoreCatalogRepository {
-	id: string;
-	url: string;
-	label?: string;
-	resolvedBranch?: string;
-	error?: string;
-	plugins: StoreCatalogPlugin[];
-}
-
-export interface StoreCatalogResult {
-	repositories: StoreCatalogRepository[];
-	plugins: StoreCatalogPlugin[];
 }
 
 export interface StoreInstallResult {
@@ -432,24 +389,6 @@ interface CachedRegistryEntry {
 	registry: StoreRegistry;
 }
 
-interface StoreSourceFile {
-	sourceUrl: string;
-	installedAt: string;
-}
-
-function readStoreSourceMetadata(pluginsDir: string, pluginId: string): StoreSourceFile | null {
-	const file = path.join(/* turbopackIgnore: true */ pluginsDir, pluginId, ".store-source.json");
-	try {
-		const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<StoreSourceFile>;
-		if (typeof parsed.sourceUrl === "string" && typeof parsed.installedAt === "string") {
-			return { sourceUrl: parsed.sourceUrl, installedAt: parsed.installedAt };
-		}
-		return null;
-	} catch {
-		return null;
-	}
-}
-
 function validateTarEntryName(name: string): void {
 	if (!name || name.includes("\0") || name.includes("\\")) {
 		throw new PluginStoreError(502, `Unsafe tar entry path: ${name}`);
@@ -782,9 +721,11 @@ async function swapDist(sourceDistDir: string, pluginsDir: string, pluginId: str
 
 export interface PluginStoreHost {
 	list(): PluginInfo[];
+	/** The global community opt-in. Store browsing and installs require it. */
+	communityEnabled(): boolean;
 	conflicts(): { id: string; error: string }[];
 	refresh(): Promise<void>;
-	setEnabled(id: string, enabled: boolean): Promise<void>;
+	uninstallFromStore?(id: string, revision: string, signal: AbortSignal): Promise<void>;
 }
 
 export interface PluginStoreDeps {
@@ -899,9 +840,14 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 		return match;
 	}
 
+	function requireCommunityEnabled(host: PluginStoreHost): void {
+		if (!host.communityEnabled()) throw new PluginStoreError(409, "Turn on community plugins before browsing.");
+	}
+
 	async function getStoreCatalog(options: { refresh?: boolean } = {}): Promise<StoreCatalogResult> {
 		const repos = getRepositories().filter((r) => r.enabled !== false);
 		const host = await getHost();
+		requireCommunityEnabled(host);
 		const installedById = new Map(host.list().map((p) => [p.id, p]));
 
 		const repositories: StoreCatalogRepository[] = [];
@@ -959,6 +905,7 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 	}
 
 	async function getStorePluginReadme(input: { sourceUrl: string; pluginId: string }): Promise<{ readme: string | null }> {
+		requireCommunityEnabled(await getHost());
 		if (!PLUGIN_ID_PATTERN.test(input.pluginId)) {
 			throw new PluginStoreError(400, "Invalid plugin id");
 		}
@@ -1005,6 +952,8 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 		input: { sourceUrl: string; pluginId: string },
 		options: { signal?: AbortSignal } = {},
 	): Promise<StoreInstallResult> {
+		const host = await getHost();
+		requireCommunityEnabled(host);
 		if (!PLUGIN_ID_PATTERN.test(input.pluginId)) {
 			throw new PluginStoreError(400, "Invalid plugin id");
 		}
@@ -1025,7 +974,6 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 			throw new PluginStoreError(400, `Plugin '${input.pluginId}' is not installable (no tarball source)`);
 		}
 
-		const host = await getHost();
 		const existing = host.list().find((p) => p.id === input.pluginId);
 		if (existing?.origin === "core") {
 			throw new PluginStoreError(409, `Plugin '${input.pluginId}' is a core plugin and cannot be overwritten by the store`);
@@ -1075,16 +1023,14 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 			}
 
 			await installDistAtomically(distDir, pluginsDir, input.pluginId, appVersion);
-			const sourceMetaPath = path.join(/* turbopackIgnore: true */ pluginsDir, input.pluginId, ".store-source.json");
+			const sourceMetaPath = path.join(/* turbopackIgnore: true */ pluginsDir, input.pluginId, STORE_SOURCE_FILE);
 			fs.writeFileSync(
 				sourceMetaPath,
 				JSON.stringify({ sourceUrl: repo.url, installedAt: new Date(getNow()).toISOString() }, null, 2),
 			);
 
+			// Like catalog installs, a new build stays off until the user enables it.
 			await host.refresh();
-			if (!wasLoaded) {
-				await host.setEnabled(input.pluginId, true);
-			}
 
 			return {
 				ok: true,
@@ -1098,7 +1044,14 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 		}
 	}
 
+	async function uninstallStorePlugin(input: { pluginId: string; revision: string }, options: { signal?: AbortSignal } = {}): Promise<void> {
+		const host = await getHost();
+		if (!host.uninstallFromStore) throw new PluginStoreError(503, "Plugin uninstall unavailable");
+		await host.uninstallFromStore(input.pluginId, input.revision, options.signal ?? new AbortController().signal);
+	}
+
 	return {
+		uninstallStorePlugin,
 		getStoreCatalog,
 		getStorePluginReadme,
 		installStorePlugin,
@@ -1111,6 +1064,7 @@ const defaultStoreService = createPluginStoreService();
 export const getStoreCatalog = defaultStoreService.getStoreCatalog;
 export const getStorePluginReadme = defaultStoreService.getStorePluginReadme;
 export const installStorePlugin = defaultStoreService.installStorePlugin;
+export const uninstallStorePlugin = defaultStoreService.uninstallStorePlugin;
 
 export function pluginStoreErrorStatus(error: unknown): { status: number; message: string } {
 	if (isPluginStoreError(error) || isPluginHostError(error)) {

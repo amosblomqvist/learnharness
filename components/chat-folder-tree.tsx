@@ -26,6 +26,7 @@ import {
 import { SessionRow, RenameRow } from "@/components/sidebar";
 import { WorkspaceRow, RenameWorkspaceRow } from "@/components/workspace-row";
 import { cn } from "@/lib/utils";
+import { useAppearance } from "@/components/settings/appearance";
 import {
 	CHAT_DRAG_TYPE,
 	calculateDropPosition,
@@ -175,6 +176,7 @@ export function RenameFolderRow({
 	onCommit: (next: string) => void;
 	onCancel: () => void;
 }) {
+	const { appearance: { compactSessionList: compact } } = useAppearance();
 	const [draft, setDraft] = useState(folder.name);
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	const committedRef = useRef(false);
@@ -236,7 +238,7 @@ export function RenameFolderRow({
 				}}
 				aria-label="Rename folder"
 				data-testid={`folder-rename-input-${folder.id}`}
-				className="lh-input w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 font-prose text-sm font-medium leading-snug text-foreground outline-none ml-1.5"
+				className={cn("lh-input w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 text-sm font-medium leading-snug text-foreground outline-none ml-1.5", compact ? "font-ui" : "font-prose")}
 			/>
 		</div>
 	);
@@ -280,6 +282,7 @@ export function ChatFolderRow({
 	onDrop?: (e: React.DragEvent<HTMLDivElement>) => void;
 	dropIndicator?: DropPosition | null;
 }) {
+	const { appearance: { compactSessionList: compact } } = useAppearance();
 	return (
 		<div
 			tabIndex={0}
@@ -345,7 +348,7 @@ export function ChatFolderRow({
 				</span>
 			</div>
 
-			<span className="min-w-0 flex-1 truncate font-prose text-sm font-medium leading-snug text-foreground ml-1.5">
+			<span className={cn("min-w-0 flex-1 truncate text-sm font-medium leading-snug text-foreground ml-1.5", compact ? "font-ui" : "font-prose")}>
 				{folder.name}
 			</span>
 

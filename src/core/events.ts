@@ -43,8 +43,9 @@ export interface ServerEvents {
 	/** An inline widget's record changed (building, ready, failed).
 	 *  Notify-then-fetch: GET /api/chats/:chatId/widgets/:widgetId. */
 	"widget-changed": { chatId: string; widgetId: string };
-	/** Plugin availability/lifecycle changed; refetch installed packages. */
-	"plugins-changed": Record<string, never>;
+	/** Plugin availability/lifecycle changed; refetch installed packages.
+	 * Explicit false fences community execution before any refetch. */
+	"plugins-changed": { communityEnabled?: boolean };
 	/** Host workspaces changed (create, rename, delete, recover). */
 	"workspaces-changed": Record<string, never>;
 	/** Cloud sync status, auth, or conflicts changed. */

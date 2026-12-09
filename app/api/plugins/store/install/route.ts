@@ -1,5 +1,5 @@
-import { PLUGIN_ID_PATTERN } from "@/src/core";
-import { installStorePlugin, pluginStoreErrorStatus } from "@/src/server";
+import { PLUGIN_ID_PATTERN, tryEnterAdmittedWrite } from "@/src/core";
+import { assertNotRestoring, installStorePlugin, pluginStoreErrorStatus, uninstallStorePlugin } from "@/src/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,5 +33,24 @@ export async function POST(request: Request) {
 	} catch (error) {
 		const { status, message } = pluginStoreErrorStatus(error);
 		return json({ error: message }, status);
+	}
+}
+
+export async function DELETE(request: Request) {
+	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+	const { pluginId, revision } = body ?? {};
+	if (typeof pluginId !== "string" || !PLUGIN_ID_PATTERN.test(pluginId) || typeof revision !== "string" || !revision) {
+		return json({ error: "Invalid uninstall request" }, 400);
+	}
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? json({ error: "Restore from sync is in progress" }, 409);
+	try {
+		await uninstallStorePlugin({ pluginId, revision }, { signal: request.signal });
+		return json({ ok: true });
+	} catch (error) {
+		const { status, message } = pluginStoreErrorStatus(error);
+		return json({ error: message }, status);
+	} finally {
+		release();
 	}
 }

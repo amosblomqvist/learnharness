@@ -6,9 +6,10 @@ import * as core from "@cortexkit/antigravity-auth-core";
 import { AUTH_FILE } from "../../config.ts";
 import appIdentity from "../../electron/app-identity.json";
 import { DICTATION_LANGUAGES } from "../core/dictation.ts";
+import { DICTATION_SUBSCRIPTION_MAX_SECONDS } from "../core/dictation.ts";
 import { codexDictationAuth } from "./codex-dictation.ts";
 
-export const MAX_DICTATION_BYTES = 24_000 * 2 * 120;
+export const MAX_DICTATION_BYTES = 24_000 * 2 * DICTATION_SUBSCRIPTION_MAX_SECONDS;
 const LOGIN_ERROR = "Connect your Google Antigravity account in Settings to use dictation.";
 
 export function pcmToWav(pcm: Buffer, sampleRate = 24000): Buffer {

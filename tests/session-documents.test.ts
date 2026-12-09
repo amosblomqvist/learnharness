@@ -10,8 +10,8 @@
  *   - a tiny PDF goes through the SAME local converter the notes import
  *     uses (readNotesFile → pdf-markdown), converted text staged + handed
  *     to the pipeline;
- *   - the unstubbed pipeline still mints the graph source record before
- *     its model stages refuse (models not configured in this data dir);
+ *   - the unstubbed pipeline refuses (models not configured in this data
+ *     dir) before writing any graph source record;
  *   - validation: no files in a multipart create, documents on a practice
  *     create, oversized uploads, and an image-only PDF are all refused
  *     with NO session created.
@@ -108,16 +108,13 @@ it("a tiny PDF converts through the shared notes-import converter before staging
 	}
 });
 
-it("the unstubbed pipeline mints the graph source record (identity = the path/name hash)", async () => {
+it("a refused background import leaves no graph source record; the session keeps its document", async () => {
 	const id = await createdId(await POST(multipartCreate("Unconfigured but sourced", [new File(["Notes on entailment."], "identity.md")])));
 	const record = chatStore.getChat(id)!;
 	await flush();
-	const sources = graphStore.readSources();
-	const minted = sources.find((s) => s.id === sourceId("identity.md"));
-	assert.ok(minted, `the graph source was created (have: ${sources.map((s) => s.id).join(", ")})`);
-	assert.equal(minted!.filePath, "identity.md");
-	// The staged document's identity matches the record linkage.
-	assert.equal(record.sourceDocuments![0]!.sourceId, minted!.id);
+	assert.equal(graphStore.readSources().some((s) => s.id === sourceId("identity.md")), false);
+	assert.equal(record.sourceDocuments![0]!.sourceId, sourceId("identity.md"));
+	assert.equal(fs.readFileSync(record.sourceDocuments![0]!.path, "utf-8"), "Notes on entailment.");
 });
 
 it("the plain JSON create keeps its shape: no documents, no staging", async () => {

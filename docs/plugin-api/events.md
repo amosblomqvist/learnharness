@@ -68,7 +68,9 @@ export interface ServerEvents {
         chatId: string;
         widgetId: string;
     };
-    "plugins-changed": Record<string, never>;
+    "plugins-changed": {
+        communityEnabled?: boolean;
+    };
     "workspaces-changed": Record<string, never>;
     "sync-changed": Record<string, never>;
     "settings-changed": Record<string, never>;
@@ -105,6 +107,7 @@ export interface ServerEvents {
 - ["widget-changed".chatId](#serverevents-widget-changedchatid)
 - ["widget-changed".widgetId](#serverevents-widget-changedwidgetid)
 - ["plugins-changed"](#serverevents-plugins-changed)
+- ["plugins-changed".communityEnabled](#serverevents-plugins-changedcommunityenabled)
 - ["workspaces-changed"](#serverevents-workspaces-changed)
 - ["sync-changed"](#serverevents-sync-changed)
 - ["settings-changed"](#serverevents-settings-changed)
@@ -299,9 +302,18 @@ widgetId: string;
 ### ServerEvents "plugins-changed"
 
 Plugin availability/lifecycle changed; refetch installed packages.
+Explicit false fences community execution before any refetch.
 
 ```ts
-"plugins-changed": Record<string, never>;
+"plugins-changed": {
+    communityEnabled?: boolean;
+};
+```
+
+### ServerEvents "plugins-changed".communityEnabled
+
+```ts
+communityEnabled?: boolean;
 ```
 
 ### ServerEvents "workspaces-changed"

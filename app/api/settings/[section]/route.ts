@@ -30,13 +30,14 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, tryEnterAdmittedWrite, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings, type PluginSourcesSettings } from "@/src/core";
+import { isBuiltinThemeId, tryEnterAdmittedWrite, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings, type PluginSourcesSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
 	assertNotRestoring,
 	clampChatLevel,
 	clampModelsLevels,
+	clearCustomSttKey,
 	effectiveSettings,
 	fileAccessConfigurationError,
 	promptOverrides,
@@ -150,6 +151,15 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	const next = { ...record, [section]: sectionOut };
 	if (section === "pluginSources" && (sectionOut as PluginSourcesSettings).repositories === undefined) {
 		delete (next as Record<string, unknown>).pluginSources;
+	}
+	if (section === "dictation" && (record.dictation?.customBaseUrl ?? "") !== ((sectionOut as DictationSettings).customBaseUrl ?? "")) {
+		try {
+			// Rebinding must not retain a usable credential even if a later
+			// settings write fails or the old URL is subsequently restored.
+			clearCustomSttKey();
+		} catch {
+			return Response.json({ error: "Unable to clear the previous custom transcription credential." }, { status: 500 });
+		}
 	}
 	const stored = writeSettingsRecord(next);
 	// Only a successful durable write changes admission. Increasing the

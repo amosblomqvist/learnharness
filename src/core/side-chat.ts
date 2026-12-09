@@ -41,8 +41,10 @@ import {
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { citationsToReadableText, collectCitations } from "./citations.ts";
 import { messageMarkdown } from "./session-markdown.ts";
-import { normalizeOptions, seededRandom, shuffleOptions, type QuestionAnswerData } from "./question-core.ts";
+import { answeredOptionLetters } from "./answer-presentation.ts";
+import { displayedOptionLetter, questionDisplayOptions, type QuestionAnswerData } from "./question-core.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
+import { parseQuestionInput } from "./tool-parts.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
 import { pluginProblemForCall, readPluginProblemSubmission } from "./plugin-problems.ts";
 
@@ -371,11 +373,13 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	const correct = new Set(answer.correctIndices ?? []);
 	const isQuiz = answer.kind === "quiz";
 	if (answer.options && answer.options.length > 0) {
+		const letters = answeredOptionLetters(answer, input);
 		lines.push(
 			answer.options
 				.map((o) => {
 					const marks = [isQuiz && correct.has(o.index) ? "correct" : "", chosen.has(o.index) ? "chosen by the learner" : ""].filter(Boolean);
-					return `- ${o.label}${marks.length > 0 ? ` *(${marks.join(", ")})*` : ""}`;
+					const letter = letters.get(o.index);
+					return `- ${letter ? `${letter}. ` : ""}${o.label}${marks.length > 0 ? ` *(${marks.join(", ")})*` : ""}`;
 				})
 				.join("\n"),
 		);
@@ -388,7 +392,7 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	}
 	if (typeof answer.confidence === "number") lines.push(`The learner's stated confidence: ${answer.confidence}%.`);
 	const thinking = answer.thinking ?? answer.note;
-	if (typeof thinking === "string" && thinking.trim()) lines.push(`*The learner's thinking:* ${thinking.trim()}`);
+	if (typeof thinking === "string" && thinking.trim()) lines.push(`*The learner's notes:* ${thinking.trim()}`);
 	if (answer.explanation) lines.push(`**Explanation shown to the learner:** ${answer.explanation}`);
 	if (answer.committed) lines.push(`**The teacher's committed answer, shown to the learner:** ${answer.committed}`);
 	return lines.join("\n\n");
@@ -404,9 +408,16 @@ function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string):
 	const details = typeof args.details === "string" ? args.details.trim() : "";
 	if (details) lines.push(details);
 	if (tool !== "explain" && tool !== "recall") {
-		const rawOptions = normalizeOptions(args.options as Parameters<typeof normalizeOptions>[0]);
-		const options = toolQuestionKind(tool) === "quiz" ? shuffleOptions(rawOptions, seededRandom(toolCallId)) : rawOptions;
-		if (options.length > 0) lines.push(options.map((o, index) => `${index + 1}. ${o.label}`).join("\n"));
+		// Saved calls can contain encoded fields (e.g. multiSelect: "true").
+		// Interpret the options and selection mode exactly as the dock does.
+		const parsed = parseQuestionInput(tool, input);
+		if (parsed && "options" in parsed) {
+			const { options, optionOrder } = questionDisplayOptions(parsed.options, toolQuestionKind(tool), parsed.multiSelect === true, toolCallId);
+			if (options.length > 0) lines.push(options.map((o, index) => {
+				const letter = displayedOptionLetter(optionOrder, index + 1);
+				return letter ? `- ${letter}. ${o.label}` : `${index + 1}. ${o.label}`;
+			}).join("\n"));
+		}
 	}
 	return lines.join("\n\n");
 }
@@ -423,7 +434,7 @@ function sidePluginQuestionMarkdown(question: ReturnType<typeof sidePluginQuesti
 	} else {
 		const answer = readPluginQuestionAnswer(question.result.role === "toolResult" ? question.result.details : undefined, snapshot);
 		if (answer?.readingThinking?.trim()) lines.push(`*The learner's notes while reading, before this question:* ${answer.readingThinking.trim()}`);
-		if (answer?.thinking?.trim()) lines.push(`*The learner's thinking:* ${answer.thinking.trim()}`);
+		if (answer?.thinking?.trim()) lines.push(`*The learner's notes:* ${answer.thinking.trim()}`);
 	}
 	return lines.join("\n\n");
 }
@@ -556,10 +567,10 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 			const marker = m as LhMarkerMessage;
 			if (marker.customType === "plugin-problem-submission") {
 				const submission = sidePluginSubmission(messages, start + offset);
-				if (submission?.thinking.trim()) blocks.push(`### Learner (thinking on the problem)\n\n${submission.thinking.trim()}`);
+				if (submission?.thinking.trim()) blocks.push(`### Learner (notes on the problem)\n\n${submission.thinking.trim()}`);
 			} else if (marker.customType === "practice-thinking") {
 				const text = (marker.details as { text?: unknown } | null)?.text;
-				if (typeof text === "string" && text.trim()) blocks.push(`### Learner (thinking on the problem)\n\n${text.trim()}`);
+				if (typeof text === "string" && text.trim()) blocks.push(`### Learner (notes on the problem)\n\n${text.trim()}`);
 			}
 		}
 	}

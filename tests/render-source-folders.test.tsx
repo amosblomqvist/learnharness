@@ -86,3 +86,9 @@ it("both trees hide empty and graph-backed practice sources without suppressing 
 	}
 });
 
+it("folder rows offer child creation only when organization writes are available", () => {
+	const editable = render({ expandedClusters: new Set(["f1", "f2"]) });
+	assert.match(editable, /data-testid="folder-new-subfolder-f1"[^>]*aria-label="New subfolder in Course"/);
+	assert.match(editable, /data-testid="folder-new-subfolder-f2"[^>]*aria-label="New subfolder in Week"/);
+	assert.doesNotMatch(render({ onOrganizationChange: undefined }), /folder-new-subfolder-/);
+});
