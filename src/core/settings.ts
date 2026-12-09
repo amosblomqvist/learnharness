@@ -36,7 +36,7 @@ import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import type { SyncProviderId } from "./contracts/sync.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
+import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
@@ -166,7 +166,9 @@ export interface ProviderKeyMissing {
 }
 /** The refusal wording's invariant tail — the matcher below keys on it
  * (the label prefix varies by provider). */
-const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
+const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Providers";
+/** The tail before the section was renamed; job records saved then still carry it. */
+const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
@@ -182,7 +184,7 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE);
+	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE);
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
@@ -348,12 +350,14 @@ export interface GeneralSettings {
 	notes?: boolean;
 }
 
-export type DictationProvider = "deepgram" | "codex" | "antigravity";
-
 /** One app-wide dictation preference, shared by every composer. */
 export interface DictationSettings {
+	/** Absent preserves existing Deepgram setups; selection is never inferred from other keys. */
+	engine?: DictationEngineId;
 	language?: DictationLanguage;
-	provider?: DictationProvider;
+	customBaseUrl?: string;
+	customModel?: string;
+	groqModel?: GroqDictationModel;
 }
 
 /** Teaching preferences. Written by the server when a Teach session is
@@ -363,6 +367,16 @@ export interface TeachingSettings {
 	lastStyleId?: string;
 	/** Built-in style ids hidden/deleted by the user. */
 	hiddenBuiltinStyles?: string[];
+}
+
+export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
+	const result: DictationSettings = {};
+	if (isDictationEngineId(raw.engine)) result.engine = raw.engine;
+	if (isDictationLanguage(raw.language)) result.language = raw.language;
+	if (typeof raw.customBaseUrl === "string" && raw.customBaseUrl.length <= 2048) result.customBaseUrl = normalizeBaseUrl(raw.customBaseUrl);
+	if (typeof raw.customModel === "string" && raw.customModel.length <= 256) result.customModel = raw.customModel.trim();
+	if (isGroqDictationModel(raw.groqModel)) result.groqModel = raw.groqModel;
+	return result;
 }
 
 /** Agent settings — everything about the non-conversation machinery. */
@@ -452,6 +466,16 @@ export interface AppearanceSettings {
 	codeLigatures?: boolean;
 	/** Session names in CMU Serif (default true — today's look). */
 	sessionNameSerif?: boolean;
+	/** Session transcript maximum width in rem (TRANSCRIPT_WIDTH_MIN_REM–
+	 *  TRANSCRIPT_WIDTH_MAX_REM, even steps). Absent = Full (no cap). Caps
+	 *  everything in the transcript, centered; narrow windows keep the
+	 *  column's own margins. It is also the adapted question card's limit. */
+	transcriptMaxWidth?: number;
+	/** Native questions adapt the bottom region's width/layout while
+	 *  expanded (wide content; question/answers side by side). Default true. */
+	adaptiveQuestions?: boolean;
+	/** Single-line monospace rows in the session sidebar. Default false. */
+	compactSessionList?: boolean;
 	mdRendering?: MdRenderingSettings;
 	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
 	 *  factory value. */
@@ -474,6 +498,23 @@ export interface TopicSettings {
 	unification?: TopicUnification;
 	/** Optional custom directives or rules for the AI topic classifier. */
 	customPrompt?: string;
+}
+
+/** Transcript width bounds (rem). The minimum is the default composer
+ *  width; the slider's top step before Full is the maximum. */
+export const TRANSCRIPT_WIDTH_MIN_REM = 46;
+export const TRANSCRIPT_WIDTH_MAX_REM = 120;
+export const TRANSCRIPT_WIDTH_STEP_REM = 2;
+
+/** A valid stored transcript width: an even integer rem inside the bounds. */
+export function isTranscriptMaxWidth(value: unknown): value is number {
+	return (
+		typeof value === "number" &&
+		Number.isInteger(value) &&
+		value >= TRANSCRIPT_WIDTH_MIN_REM &&
+		value <= TRANSCRIPT_WIDTH_MAX_REM &&
+		(value - TRANSCRIPT_WIDTH_MIN_REM) % TRANSCRIPT_WIDTH_STEP_REM === 0
+	);
 }
 
 /** Knowledge-graph settings — a strict dependency ladder (owner decision
@@ -742,6 +783,10 @@ export interface FactorySettings {
 		proseFontSize: number;
 		codeLigatures: boolean;
 		sessionNameSerif: boolean;
+		/** null = Full (no transcript cap). */
+		transcriptMaxWidth: number | null;
+		adaptiveQuestions: boolean;
+		compactSessionList: boolean;
 		mdRendering: {
 			headingWeight: number;
 			boldColor: string | null;
@@ -760,7 +805,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
 	general: { autoUpdate: true, studyHub: true, notes: true },
-	dictation: { language: "en", provider: "deepgram" },
+	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
 		background: null, // null = the active theme's background
@@ -769,6 +814,9 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		proseFontSize: 16,
 		codeLigatures: false,
 		sessionNameSerif: true,
+		transcriptMaxWidth: null, // Full
+		adaptiveQuestions: true,
+		compactSessionList: false,
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
 		expandByDefault: Object.fromEntries(
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
@@ -1049,6 +1097,12 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	if (codeLigatures !== undefined) out.codeLigatures = codeLigatures;
 	const sessionNameSerif = boolOrDrop(raw.sessionNameSerif);
 	if (sessionNameSerif !== undefined) out.sessionNameSerif = sessionNameSerif;
+	// Invalid widths drop on read (= Full); the PUT parser rejects them.
+	if (isTranscriptMaxWidth(raw.transcriptMaxWidth)) out.transcriptMaxWidth = raw.transcriptMaxWidth;
+	const adaptiveQuestions = boolOrDrop(raw.adaptiveQuestions);
+	if (adaptiveQuestions !== undefined) out.adaptiveQuestions = adaptiveQuestions;
+	const compactSessionList = boolOrDrop(raw.compactSessionList);
+	if (compactSessionList !== undefined) out.compactSessionList = compactSessionList;
 	if (raw.mdRendering !== undefined) out.mdRendering = sanitizeMdRendering(raw.mdRendering);
 	if (raw.expandByDefault !== null && typeof raw.expandByDefault === "object" && !Array.isArray(raw.expandByDefault)) {
 		const stored = raw.expandByDefault as Record<string, unknown>;
@@ -1189,11 +1243,10 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.dictation !== undefined) {
 		const raw = r.dictation;
 		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
-			const dictRaw = raw as Record<string, unknown>;
-			const dictOut: DictationSettings = {};
-			if (isDictationLanguage(dictRaw.language)) dictOut.language = dictRaw.language;
-			if (dictRaw.provider === "codex" || dictRaw.provider === "deepgram" || dictRaw.provider === "antigravity") dictOut.provider = dictRaw.provider;
-			out.dictation = dictOut;
+			// Fork records saved `provider` (deepgram/codex/antigravity) before
+			// `engine` existed. It maps 1:1 and is dropped on the next write.
+			const { provider, ...rest } = raw as Record<string, unknown>;
+			out.dictation = sanitizeDictationSettings(rest.engine === undefined && provider !== undefined ? { ...rest, engine: provider } : rest);
 		} else {
 			out.dictation = {};
 		}

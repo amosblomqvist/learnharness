@@ -23,10 +23,25 @@ after(() => {
  if (send) Object.defineProperty(process, "send", send); else delete process.send;
  if (connected) Object.defineProperty(process, "connected", connected); else delete (process as { connected?: boolean }).connected;
 });
+test("overlapping cold catalog callers await the winning generation even when the older reply arrives first", async () => {
+ assert.equal(chatGPTModels().length, 0);
+ let settled = false;
+ const old = refreshConnectionCatalog("chatgpt").then(() => { settled = true; });
+ const latest = refreshConnectionCatalog("chatgpt");
+ reply(pending.at(-2), value("discarded", 1));
+ // Let both the bridge and composition-root promise continuations run.
+ await new Promise<void>(resolve => setImmediate(resolve));
+ assert.equal(settled, false);
+ assert.equal(chatGPTModels().length, 0);
+ reply(pending.at(-1), value("winner", 2));
+ await Promise.all([old, latest]);
+ assert.equal(chatGPTModels()[0]?.name, "winner");
+ assert.ok(chatGPTScopeCurrent(chatGPTScope(model.id)));
+});
 test("overlapping catalog requests only install the newest generation", async () => {
  const old = refreshChatGPTModels([model as never]), latest = refreshChatGPTModels([model as never]);
- reply(pending[1], value("newest", 2)); await latest;
- reply(pending[0], value("stale", 1)); await old;
+ reply(pending.at(-1), value("newest", 2)); await latest;
+ reply(pending.at(-2), value("stale", 1)); await old;
  assert.equal(chatGPTModels()[0]?.name, "newest");
 });
 test("consent-only status does not discard current-authority catalog or overwrite newer consent from an old status embedded in models", async () => {
@@ -43,8 +58,15 @@ test("consent-only status does not discard current-authority catalog or overwrit
 });
 test("account/full and catalog authority changes reject outstanding old leases without silently switching identity", async () => {
  const scope = chatGPTScope(model.id); const lease = chatGPTLease(scope, false); const request = pending.at(-1);
+ const old = refreshChatGPTModels([model as never]), latest = refreshChatGPTModels([model as never]);
+ const latestRequest = pending.at(-1);
+ reply(pending.at(-2), value("discarded", 5));
+ await new Promise<void>(resolve => setImmediate(resolve));
  ipc({ channel: "lh:chatgpt", kind: "state", stamp: { epoch: 2, authorityRevision: 2, revision: 6 }, status: status("B"), invalidate: "all" });
  assert.equal(chatGPTModels().length, 0); assert(!chatGPTScopeCurrent(scope));
+ reply(latestRequest, value("invalidated", 5));
+ await Promise.all([old, latest]);
+ assert.equal(chatGPTModels().length, 0, "waiting for the winning request must not resurrect invalidated authority");
  reply(request, { epoch: 1, authorityRevision: 1, revision: 5, accountId: "A", accessToken: "dummy-old" });
  await assert.rejects(lease, /stale/);
  const refresh = refreshChatGPTModels([model as never]); reply(pending.at(-1), value("B", 7, "B", 2)); await refresh;

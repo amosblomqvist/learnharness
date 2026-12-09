@@ -555,7 +555,7 @@ export class SyncEngine {
 	}
 
 	async start(): Promise<void> {
-		this.startWatcher();
+		this.reconcileWatcher();
 		const settings = this.getSyncSettings();
 		if (settings.enabled && settings.autoSync) {
 			try {
@@ -570,7 +570,18 @@ export class SyncEngine {
 		}
 	}
 
-	startWatcher(): void {
+	isWatching(): boolean {
+		return this.watcher !== null;
+	}
+
+	/** Watch the data dir only while auto-sync is on; close it otherwise. */
+	reconcileWatcher(): void {
+		const settings = this.getSyncSettings();
+		if (settings.enabled && settings.autoSync) this.startWatcher();
+		else void this.stop();
+	}
+
+	private startWatcher(): void {
 		if (this.watcher) return;
 		if (!fs.existsSync(/* turbopackIgnore: true */ this.dataDir)) {
 			fs.mkdirSync(/* turbopackIgnore: true */ this.dataDir, { recursive: true });
@@ -638,6 +649,7 @@ export class SyncEngine {
 
 	async handleOAuthConnected(): Promise<void> {
 		const settings = this.getSyncSettings();
+		this.reconcileWatcher();
 		if (!settings.enabled) {
 			emit("sync-changed", {});
 			return;
@@ -1149,6 +1161,7 @@ export class SyncEngine {
 
 				// Post-Restore In-Memory Refresh
 				this.refreshAdmissionFn();
+				this.reconcileWatcher();
 				this.resetWakePipelineFn();
 				const reloadResult = await this.reloadPluginsFn();
 				if (reloadResult.restartRequired) {

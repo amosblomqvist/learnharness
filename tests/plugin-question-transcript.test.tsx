@@ -199,3 +199,11 @@ test("historical answered renderer never receives unexpected v1 grading", async 
 	assert.deepEqual(persisted.grading, { result: "stray" });
 });
 
+test("a pending plugin question shown in the dock leaves no \"Preparing question…\" line in the transcript", async () => {
+	const { PluginQuestionPart } = await import("../components/plugin-question-part.tsx");
+	const part = { type: "tool-code", toolCallId: "call", sourceMessageId: "assistant", sourceContentIndex: 0, state: "input-available" as const, pluginQuestion: { status: "posed" as const, snapshot } };
+	assert.equal(renderToStaticMarkup(<PluginQuestionPart part={part} chatId="chat" shownInDock />), "", "the dock shows the question; the transcript says nothing");
+	assert.match(renderToStaticMarkup(<PluginQuestionPart part={part} chatId="chat" shownInDock={false} />), /Preparing question…/, "until the dock shows it");
+	const answered = { ...part, state: "output-available" as const, output: savedAnswer() };
+	assert.doesNotMatch(renderToStaticMarkup(<PluginQuestionPart part={answered} chatId="chat" shownInDock={false} />), /Preparing question/);
+});

@@ -120,6 +120,8 @@ it("1. installed, enabled plugin with registered mode resolves workspace as avai
 	});
 
 	await host.initialize();
+
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("concurrency-lab", true);
 
 	const ws = await host.createWorkspace({
@@ -163,6 +165,8 @@ it("2. absent plugin resolves workspace as plugin-missing", async () => {
 
 	await host.initialize();
 
+	await host.setCommunityEnabled(true);
+
 	const orphanWs = parseWorkspaceRecord({
 		version: 1,
 		id: parseWorkspaceId("workspace_11111111-1111-4000-8000-111111111111"),
@@ -205,6 +209,8 @@ it("3. installed but disabled plugin resolves workspace as plugin-disabled", asy
 	});
 
 	await host.initialize();
+
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("concurrency-lab", true);
 
 	const ws = await host.createWorkspace({
@@ -267,6 +273,8 @@ it("4. installed plugin whose mode is no longer registered resolves as mode-miss
 	});
 
 	await host.initialize();
+
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("concurrency-lab", true);
 
 	const ws = await host.createWorkspace({
@@ -332,6 +340,8 @@ it("5. plugin with valid ID and malformed historic task has safe recovery and is
 
 	await host.initialize();
 
+	await host.setCommunityEnabled(true);
+
 	// concurrency-lab was NOT blocked by the invalid folder or task recovery!
 	const pkg = host.list().find((p) => p.id === "concurrency-lab");
 	assert.ok(pkg, "concurrency-lab package found");
@@ -367,6 +377,8 @@ it("6. workspace creation persists pluginId identical to the owning plugin ID", 
 	});
 
 	await host.initialize();
+
+	await host.setCommunityEnabled(true);
 	await host.setEnabled("concurrency-lab", true);
 
 	const ws = await host.createWorkspace({
@@ -412,6 +424,8 @@ it("7. app restart retains workspace and continues resolving availability correc
 		});
 
 		await host1.initialize();
+
+		await host1.setCommunityEnabled(true);
 		await host1.setEnabled("concurrency-lab", true);
 
 		const ws1 = await host1.createWorkspace({
@@ -438,6 +452,8 @@ it("7. app restart retains workspace and continues resolving availability correc
 		});
 
 		await host2.initialize();
+
+		await host2.setCommunityEnabled(true);
 
 		// Check workspace record on disk
 		const wsRecord = newWorkspaceStore.read(wsId);
@@ -485,6 +501,8 @@ it("event invalidation: host.setEnabled and host.refresh trigger onWorkspaceChan
 	});
 
 	await host.initialize();
+
+	await host.setCommunityEnabled(true);
 	const initialCount = workspaceChangedCount;
 
 	await host.setEnabled("concurrency-lab", true);

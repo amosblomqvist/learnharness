@@ -213,10 +213,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			studyHub: record?.general?.studyHub ?? FACTORY_SETTINGS.general.studyHub,
 			notes: record?.general?.notes ?? FACTORY_SETTINGS.general.notes,
 		},
-		dictation: {
-			language: record?.dictation?.language ?? FACTORY_SETTINGS.dictation.language,
-			provider: record?.dictation?.provider ?? FACTORY_SETTINGS.dictation.provider,
-		},
+		dictation: { ...FACTORY_SETTINGS.dictation, ...record?.dictation },
 		agent: {
 			workerRequestConcurrency: agent.workerRequestConcurrency ?? FACTORY_SETTINGS.agent.workerRequestConcurrency,
 			models,
@@ -238,6 +235,9 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			proseFontSize: appearance.proseFontSize ?? factoryAppearance.proseFontSize,
 			codeLigatures: appearance.codeLigatures ?? factoryAppearance.codeLigatures,
 			sessionNameSerif: appearance.sessionNameSerif ?? factoryAppearance.sessionNameSerif,
+			transcriptMaxWidth: appearance.transcriptMaxWidth ?? factoryAppearance.transcriptMaxWidth,
+			adaptiveQuestions: appearance.adaptiveQuestions ?? factoryAppearance.adaptiveQuestions,
+			compactSessionList: appearance.compactSessionList ?? factoryAppearance.compactSessionList,
 			mdRendering: {
 				headingWeight: md.headingWeight ?? factoryMd.headingWeight,
 				boldColor: md.boldColor ?? factoryMd.boldColor,

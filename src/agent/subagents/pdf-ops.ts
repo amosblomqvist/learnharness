@@ -55,11 +55,20 @@ export function standardFontsDir(): string {
 	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "standard_fonts") + "/";
 }
 
+/** pdfjs's bundled WASM image decoders (jbig2.wasm for JBIG2/CCITT fax
+ *  and openjpeg.wasm for JPEG 2000; qcms_bg.wasm lives in the same dir).
+ *  Without this dir pdfjs cannot load those decoders in node and paints
+ *  the images as nothing, so scanned pages render blank. Same trailing
+ *  slash rule as standardFontsDir. */
+export function pdfWasmDir(): string {
+	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "wasm") + "/";
+}
+
 async function openDocument(filePath: string, signal?: AbortSignal) {
 	signal?.throwIfAborted();
 	const bytes = new Uint8Array(await fs.readFile(filePath));
 	signal?.throwIfAborted();
-	return openBytes(bytes, signal);
+	return openPdfBytes(bytes, signal);
 }
 
 type PdfLoadingTask = Pick<import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask, "promise" | "destroy">;
@@ -73,10 +82,11 @@ async function loadBytes(data: Uint8Array, signal?: AbortSignal): Promise<PdfLoa
 	// workerSrc needed); teardown is the loading task's destroy().
 	// verbosity 0 = errors only — scanned PDFs (JBIG2 XObjects) otherwise
 	// flood the log with per-page warnings (live-smoke finding 2026-09-19).
-	return pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), verbosity: 0 });
+	return pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), wasmUrl: pdfWasmDir(), verbosity: 0 });
 }
 
-async function openBytes(data: Uint8Array, signal?: AbortSignal, loadTask: PdfTaskLoader = loadBytes) {
+/** Open caller-owned bytes (pdfjs may transfer them). The caller owns task destruction. */
+export async function openPdfBytes(data: Uint8Array, signal?: AbortSignal, loadTask: PdfTaskLoader = loadBytes) {
 	signal?.throwIfAborted();
 	const loadingTask = await loadTask(data, signal);
 	let destruction: Promise<void> | undefined;
@@ -212,11 +222,11 @@ function isAbortError(error: unknown): boolean {
 export function createPdfConverter(loadTask: PdfTaskLoader = loadBytes) {
 	return async (data: Uint8Array, maxPages: number, options?: { signal?: AbortSignal }): Promise<PdfConversion> => {
 		const signal = options?.signal;
-		let opened: Awaited<ReturnType<typeof openBytes>> | undefined;
+		let opened: Awaited<ReturnType<typeof openPdfBytes>> | undefined;
 		let result: PdfConversion | undefined;
 		let failure: unknown;
 		try {
-			opened = await openBytes(data, signal, loadTask);
+			opened = await openPdfBytes(data, signal, loadTask);
 			signal?.throwIfAborted();
 			result = opened.doc.numPages > maxPages
 				? { kind: "too-long", pageCount: opened.doc.numPages }

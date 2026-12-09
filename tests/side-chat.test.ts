@@ -127,18 +127,34 @@ describe("side lesson document", () => {
 	it("renders prose, learner text and answered checks in full", () => {
 		const doc = sideChatLessonDocument([
 			newUserMessage("I want to learn arithmetic"),
-			assistant([text("Addition combines counts."), call("q1", "quiz", { ...QUIZ_ARGS, question: "What is 2+2?" })]),
+			assistant([text("Addition combines counts."), call("q1", "quiz", {
+				...QUIZ_ARGS, question: "What is 2+2?", correctAnswer: "4",
+				options: [{ label: "4", value: "4" }, { label: "3", value: "3" }],
+			})]),
 			result("q1", "quiz", answeredQuiz()),
 		]);
 		assert.match(doc, /### Learner\n\nI want to learn arithmetic/);
 		assert.match(doc, /### Teacher\n\nAddition combines counts\./);
 		assert.match(doc, /Check question \(answered\)/);
-		assert.match(doc, /- 3 \*\(chosen by the learner\)\*/);
-		assert.match(doc, /- 4 \*\(correct\)\*/);
+		assert.match(doc, /- A\. 3 \*\(chosen by the learner\)\*/);
+		assert.match(doc, /- B\. 4 \*\(correct\)\*/);
 		assert.match(doc, /Verdict: incorrect/);
 		assert.match(doc, /Two pairs make four/);
 		assert.match(doc, /confidence: 70%/);
 		assert.match(doc, /I counted wrong/);
+	});
+
+	it("attributes current and legacy written notes to the learner", () => {
+		const posed = assistant([text("Addition combines counts."), call("q1", "quiz", {
+			...QUIZ_ARGS, question: "What is 2+2?", correctAnswer: "4",
+			options: [{ label: "4", value: "4" }, { label: "3", value: "3" }],
+		})]);
+		const current = answeredQuiz();
+		const legacy = { ...current, thinking: undefined, note: current.thinking };
+		for (const answer of [current, legacy]) {
+			const doc = sideChatLessonDocument([posed, result("q1", "quiz", answer)]);
+			assert.match(doc, /^\*The learner's notes:\* I counted wrong$/m);
+		}
 	});
 
 	it("shows the OPEN check without its key, explanation or committed answer", () => {
@@ -147,11 +163,32 @@ describe("side lesson document", () => {
 		]);
 		assert.match(doc, /OPEN question/);
 		assert.match(doc, /Which limit defines the derivative\?/);
-		assert.match(doc, /\d\. Difference quotient as h→0/);
+		assert.match(doc, /- [AB]\. Difference quotient as h→0/);
 		assert.match(doc, /Explain the slope\./);
 		assert.doesNotMatch(doc, /SECRET-EXPLANATION/);
 		assert.doesNotMatch(doc, /SECRET-COMMITTED/);
 		assert.doesNotMatch(doc, /correctAnswer|"dq"/);
+	});
+
+	it("uses the same letters before and after answering a probe, without spoiling the open answer", () => {
+		const id = "lettered-probe";
+		const posed = assistant([call(id, "probe", QUIZ_ARGS)]);
+		const displayed = core.questionDisplayOptions(QUIZ_ARGS.options, "quiz", false, id);
+		const open = sideChatLessonDocument([posed]);
+		assert.doesNotMatch(open, /SECRET-EXPLANATION|chosen by the learner|\*\(correct\)\*/);
+		const qd = {
+			id, kind: "quiz", question: QUIZ_ARGS.question, mode: "single-select", ...displayed,
+			correctIndices: core.resolveCorrect(QUIZ_ARGS.correctAnswer, displayed.options).indices,
+			createdAt: new Date().toISOString(),
+		} as const;
+		const answer = core.buildAnswer(qd, { values: [displayed.options[1]!.value] }, "probe");
+		const answered = sideChatLessonDocument([posed, core.newAnswerResult(id, "probe", answer)]);
+		for (const [i, o] of displayed.options.entries()) {
+			const line = `- ${String.fromCharCode(65 + i)}. ${o.label}`;
+			assert.ok(open.includes(line));
+			assert.ok(answered.includes(line));
+		}
+		assert.match(answered, /- B\..*chosen by the learner/);
 	});
 
 	it("pairs a reused call ID's answer with its preceding call, not the last reuse", () => {
@@ -206,6 +243,30 @@ describe("side lesson document", () => {
 		assert.doesNotMatch(doc, /LATE-STATEMENT/);
 	});
 
+	for (const tool of ["quiz", "probe", "ask_user_question"]) {
+		it(`keeps ${tool} options unlettered when the saved multiSelect flag is encoded`, () => {
+			const id = `encoded-multi-${tool}`;
+			const raw = { ...QUIZ_ARGS, multiSelect: "true" };
+			const posed = assistant([call(id, tool, raw)]);
+			const parsed = core.parseQuestionInput(tool, raw);
+			assert.ok(parsed && "options" in parsed);
+			assert.equal(parsed.multiSelect, true, "the dock sees a multi-select question");
+			const kind = tool === "ask_user_question" ? "ask" : "quiz";
+			const displayed = core.questionDisplayOptions(parsed.options, kind, parsed.multiSelect, id);
+			const open = sideChatLessonDocument([posed]);
+			assert.doesNotMatch(open, /^- [A-Z]\. |SECRET-EXPLANATION|\*\(correct\)\*/m);
+			for (const [i, option] of displayed.options.entries()) assert.ok(open.includes(`${i + 1}. ${option.label}`));
+
+			const answer = core.buildAnswer({
+				id, kind, question: parsed.question, mode: "multi-select", ...displayed,
+				createdAt: "2026-01-01",
+			}, { values: [displayed.options[0]!.value] }, tool);
+			const answered = sideChatLessonDocument([posed, core.newAnswerResult(id, tool, answer)]);
+			assert.doesNotMatch(answered, /^- [A-Z]\. /m);
+			assert.ok(answered.includes(`- ${displayed.options[0]!.label} *(chosen by the learner)*`));
+		});
+	}
+
 	it("hides the ACTIVE problem's solution, reveals concluded ones", () => {
 		const active = sideChatLessonDocument([
 			assistant([text("Try this."), call("p1", "problem", { statement: "Integrate x dx.", modelSolution: "SECRET-SOLUTION x^2/2" })]),
@@ -214,7 +275,7 @@ describe("side lesson document", () => {
 		]);
 		assert.match(active, /OPEN problem/);
 		assert.match(active, /Integrate x dx\./);
-		assert.match(active, /maybe power rule\?/);
+		assert.match(active, /^### Learner \(notes on the problem\)\n\nmaybe power rule\?$/m);
 		assert.doesNotMatch(active, /SECRET-SOLUTION/);
 
 		const concluded = sideChatLessonDocument([

@@ -32,6 +32,7 @@ const { createTrustedIpc } = require("./ipc-trust.cjs");
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
+const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
 const { applyShellPath } = require("./shell-path.cjs");
 const { randomBytes } = require("node:crypto");
@@ -201,6 +202,9 @@ function freePort() {
  *  effect on the next model call — no restart. Real environment variables
  *  still win over the file inside the child (its documented rule). */
 
+// Lines batch into one append per ~100 ms; the exit flush keeps the tail.
+let logBuffer = "";
+let logFlushTimer = null;
 function log(line) {
 	const stamp = new Date().toISOString();
 	// The stdout write is guarded (EPIPE hardening, 2026-10-10): a packaged
@@ -215,13 +219,28 @@ function log(line) {
 	// Belt and braces: also append to userData/logs so a misbehaving child
 	// can be diagnosed after the window is gone. Best effort only.
 	try {
-		const dir = path.join(app.getPath("userData"), "logs");
-		fs.mkdirSync(dir, { recursive: true });
-		fs.appendFileSync(path.join(dir, "main.log"), `[${stamp}] ${line}\n`);
+		logBuffer += `[${stamp}] ${line}\n`;
+		logFlushTimer ??= setTimeout(flushLog, 100);
 	} catch {
 		/* best effort */
 	}
 }
+
+function flushLog() {
+	if (logFlushTimer) clearTimeout(logFlushTimer);
+	logFlushTimer = null;
+	if (!logBuffer) return;
+	const text = logBuffer;
+	logBuffer = "";
+	try {
+		const dir = path.join(app.getPath("userData"), "logs");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.appendFileSync(path.join(dir, "main.log"), text);
+	} catch {
+		/* best effort */
+	}
+}
+process.on("exit", flushLog);
 
 function startServer(port) {
 	return new Promise((resolve, reject) => {
@@ -238,6 +257,7 @@ function startServer(port) {
 					...process.env,
 					ELECTRON_RUN_AS_NODE: "1",
 					NODE_ENV: "production",
+					NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? path.join(app.getPath("userData"), "node-compile-cache"),
 					PORT: String(port),
 					HOSTNAME: "127.0.0.1", // the server defaults to 0.0.0.0 — never
 					LH_DATA_DIR: DATA_DIR(),
@@ -272,7 +292,7 @@ function startServer(port) {
 }
 
 /** No "ready" event exists — poll until the server answers (docs-confirmed). */
-function waitUntilUp(url, tries = 150) {
+function waitUntilUp(url, tries = 1200) {
 	return new Promise((resolve, reject) => {
 		const attempt = (n) => {
 			const req = http.get(url, (res) => {
@@ -281,7 +301,7 @@ function waitUntilUp(url, tries = 150) {
 			});
 			req.on("error", () => {
 				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 200);
+				else setTimeout(() => attempt(n - 1), 25);
 			});
 		};
 		attempt(tries);
@@ -640,6 +660,22 @@ function setupAutoUpdater() {
 		log(`updater error: ${err?.message ?? err}`);
 		reportUpdateStatus("error");
 	});
+	// The old AppImage process receives the destination after installation,
+	// before relaunch. No migration or repair is attempted during startup.
+	if (process.platform === "linux") {
+		autoUpdater.on("appimage-filename-updated", (newPath) => {
+			try {
+				const xdgDataHome = process.env.XDG_DATA_HOME;
+				const dataHome = xdgDataHome && path.isAbsolute(xdgDataHome) ? xdgDataHome : path.join(app.getPath("home"), ".local", "share");
+				const dir = path.join(dataHome, "applications");
+				const { rewritten, failed } = repointDesktopEntries({ dir, oldPath: process.env.APPIMAGE, newPath });
+				log(`auto-update: AppImage renamed to ${newPath}; menu entries repointed: ${rewritten.join(", ") || "none"}`);
+				if (failed.length) log(`auto-update: menu entries skipped: ${failed.join(", ")}`);
+			} catch (err) {
+				log(`auto-update: menu entry repoint failed (${err?.message ?? err})`);
+			}
+		});
+	}
 }
 
 /** One result surface for manual checks. Preload buffers the navigation
@@ -762,10 +798,11 @@ async function main() {
 
 	// Read the same record/custom theme the server uses before constructing
 	// any native window, including the external development shell.
-	appearance = readAppearance(serverDataDir({
+	const dataDir = serverDataDir({
 		devUrl: process.env.LH_DEV_URL, env: process.env,
 		packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, ".."),
-	}));
+	});
+	appearance = readAppearance(dataDir);
 	nativeTheme.themeSource = themeSourceFor(appearance.mode);
 
 	// Dev mode: point at a running `next dev` server (LH_DEV_URL) — no
@@ -785,7 +822,7 @@ async function main() {
 			openExternal: openExternalFromMain,
 			onChange: (value) => {
 				chatgptChild?.send(value);
-				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:chatgpt:changed");
+				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:chatgpt:changed", value.notifyCatalogReaders);
 			},
 		});
 		subscriptions = createSubscriptions({
@@ -797,13 +834,13 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
-		await subscriptions.ready;
-		// Before the spawn: the child inherits PATH (plugin installs run npm).
-		await applyShellPath({ log });
+		// Overlaps the subscription SDK load (neither spawns nor reads PATH). The
+		// server spawn below still waits: the child inherits PATH (plugin installs run npm).
+		await Promise.all([subscriptions.ready, applyShellPath({ log })]);
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
 		await startServer(new URL(url).port);
-		await waitUntilUp(url);
+		await waitUntilUp(new URL("/healthz", url).href);
 		log(`server up: ${url}`);
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
@@ -857,6 +894,13 @@ async function main() {
 	trustedIpc.handle("lh:attachment:pick", (event, mode) => pickAttachmentPath(event, mode, {
 		BrowserWindow, dialog, trustedAppWindows, origin: appOrigin,
 	}));
+
+	// Only the trusted app window can open this fixed directory. The
+	// renderer supplies no path (and this channel cannot open a file).
+	trustedIpc.handle("lh:plugins:open-folder", async () => {
+		const folder = path.join(dataDir, "plugins");
+		if (!(await fs.promises.lstat(folder)).isDirectory() || await shell.openPath(folder)) throw new Error("Could not open the plugins folder.");
+	});
 
 	installMenu();
 

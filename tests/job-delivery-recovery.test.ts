@@ -77,7 +77,7 @@ after(() => fs.rmSync(directory, { recursive: true, force: true }));
 for (const [kind, input] of Object.entries({
 	research: { question: "Saved research question", context: "Saved context" },
 	visual: { brief: "Saved figure brief", image: path.join(directory, "figure.png") },
-	pdf: { path: "fixture.pdf", question: "Saved PDF question" },
+	pdf: { path: path.join(import.meta.dirname, "fixtures", "sample-3page.pdf"), question: "Saved PDF question" },
 })) test(`${kind}: dispatch saves input before spawn and does not overwrite it on repeated dispatch`, async () => {
 	const owner = chat();
 	let spawns = 0;

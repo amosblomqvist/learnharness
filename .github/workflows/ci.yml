@@ -136,6 +136,7 @@ jobs:
       - run: npm run test:e2e
         env:
           CHROME_PATH: /usr/bin/google-chrome
+      - run: python3 -B -m unittest discover -s tests/skills -v
 
   standalone:
     name: Standalone (${{ matrix.platform }})

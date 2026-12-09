@@ -23,6 +23,12 @@ export function installModalDom(dom: ReturnType<typeof parseHTML>) {
 	// Chromium normalizes HTML attribute names; linkedom otherwise retains
 	// React's ariaHidden casing and makes visibility checks inaccurate.
 	prototype.setAttribute = function (name: string, value: string) { originalSetAttribute.call(this, name.toLowerCase(), value); };
+	// The fork's chat can mount CodeMirror, which measures text through a Range.
+	const rangeDescriptor = Object.getOwnPropertyDescriptor(dom.document, "createRange");
+	const rect = { top: 0, right: 0, bottom: 0, left: 0, width: 0, height: 0 };
+	Object.defineProperty(dom.document, "createRange", { configurable: true, value: () => ({
+		setStart() {}, setEnd() {}, getClientRects: () => [rect], getBoundingClientRect: () => rect,
+	}) });
 	const style = (element: HTMLElement) => ({
 		display: element.style.display || "block", visibility: element.style.visibility || "visible",
 		position: element.style.position || "static", overflow: element.style.overflow || "visible",
@@ -44,6 +50,8 @@ export function installModalDom(dom: ReturnType<typeof parseHTML>) {
 			if (descriptor) Object.defineProperty(prototype, key, descriptor);
 			else Reflect.deleteProperty(prototype, key);
 		}
+		if (rangeDescriptor) Object.defineProperty(dom.document, "createRange", rangeDescriptor);
+		else Reflect.deleteProperty(dom.document, "createRange");
 		if (activeDescriptor) Object.defineProperty(dom.document, "activeElement", activeDescriptor);
 		else Reflect.deleteProperty(dom.document, "activeElement");
 		for (const [key, descriptor] of saved) {

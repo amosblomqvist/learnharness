@@ -59,7 +59,7 @@ const rowSchema = z.object({
 	maxTokens: tokens,
 });
 
-// Pi 1.5.2 wire flags, per transport. Unknown behavior fails closed; the
+// Pi 1.7.0 wire flags, per transport. Unknown behavior fails closed; the
 // descriptors below are bounded values, never arbitrary request arguments.
 const flag = z.boolean().optional();
 const sessionAffinity = z.enum(["openai", "openai-nosession", "openrouter"]).optional();

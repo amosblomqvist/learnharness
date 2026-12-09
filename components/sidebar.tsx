@@ -30,6 +30,7 @@ import { BrailleSpinner } from "@/components/braille-spinner";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { useGeneralSettings } from "@/components/settings/general-settings";
+import { useAppearance } from "@/components/settings/appearance";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -114,6 +115,8 @@ declare global {
 			getPathForFile?: (file: File) => string;
 			/** Choose one original directory path, without reading its contents. */
 			chooseAttachmentFolder?: () => Promise<string | null>;
+			/** Open only the app-owned community plugins directory. */
+			openPluginsFolder?: () => Promise<void>;
 			/** External Next desktop-dev uses the server's web connections. */
 			subscriptionTransport?: "desktop" | "web";
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
@@ -150,7 +153,9 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	useEffect(() => {
 		const bridge = window.lh?.chatgpt;
 		if (!bridge) return;
-		const off = bridge.onChange(() => notifySettingsSaved("keys"));
+		const off = bridge.onChange((notifyCatalogReaders) => {
+			if (notifyCatalogReaders !== false) notifySettingsSaved("keys");
+		});
 		notifySettingsSaved("keys"); // cover changes missed before this root-lifetime subscription
 		return off;
 	}, []);
@@ -419,6 +424,7 @@ export function SessionRow({
 }) {
 	const status = sessionStatusText(chat);
 	const isBusy = Boolean(chat.busy || chat.compacting);
+	const { appearance: { compactSessionList: compact } } = useAppearance();
 
 	return (
 		<button
@@ -445,17 +451,19 @@ export function SessionRow({
 				)}
 				{/* Title and date row with dedicated icon slot and fixed-position date */}
 				<div className="flex h-5 items-center justify-between gap-1.5 min-w-0">
-					<span className="truncate font-prose text-sm leading-snug text-foreground min-w-0">
+					<span className={cn("truncate text-sm leading-snug text-foreground min-w-0", compact ? "font-ui" : "font-prose")}>
 						{chat.title}
 					</span>
 					<div className="flex items-center gap-1.5 shrink-0 ml-auto pl-1.5">
-						<SessionStatusMeta status={status} isBusy={isBusy} />
+						{(!compact || isBusy) && <SessionStatusMeta status={status} isBusy={isBusy} />}
 						{(chat.kind ?? "teach") === "practice" && (
 							<DumbbellIcon className="size-3 shrink-0 text-muted-foreground/60" aria-label="Practice session" />
 						)}
-						<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
-							{timeAgo(chat.updatedAt)}
-						</span>
+						{!compact && (
+							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
+								{timeAgo(chat.updatedAt)}
+							</span>
+						)}
 					</div>
 				</div>
 			</span>
@@ -484,6 +492,7 @@ export function RenameRow({
 	const cancelledRef = useRef(false);
 	const status = sessionStatusText(chat);
 	const isBusy = Boolean(chat.busy || chat.compacting);
+	const { appearance: { compactSessionList: compact } } = useAppearance();
 
 	useEffect(() => {
 		const el = inputRef.current;
@@ -540,16 +549,18 @@ export function RenameRow({
 						}}
 						aria-label="Rename session"
 						data-testid="session-rename-input"
-						className="w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 font-prose text-sm leading-snug text-foreground outline-none"
+						className={cn("w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 text-sm leading-snug text-foreground outline-none", compact ? "font-ui" : "font-prose")}
 					/>
 					<div className="flex items-center gap-1.5 shrink-0 ml-auto pl-1.5">
-						<SessionStatusMeta status={status} isBusy={isBusy} />
+						{(!compact || isBusy) && <SessionStatusMeta status={status} isBusy={isBusy} />}
 						{(chat.kind ?? "teach") === "practice" && (
 							<DumbbellIcon className="size-3 shrink-0 text-muted-foreground/60" aria-label="Practice session" />
 						)}
-						<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
-							{timeAgo(chat.updatedAt)}
-						</span>
+						{!compact && (
+							<span className="min-w-[44px] text-right text-[10px] tabular-nums text-muted-foreground/60 shrink-0">
+								{timeAgo(chat.updatedAt)}
+							</span>
+						)}
 					</div>
 				</div>
 			</span>
@@ -2043,8 +2054,12 @@ export function SessionsSidebar({
 					>
 						Delete…
 					</button>
-					<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
-					<CoverageMenuBlock chatId={ctxChatId} />
+					{chats?.some((c) => c.id === ctxChatId && c.kind !== "practice") && (
+						<>
+							<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
+							<CoverageMenuBlock chatId={ctxChatId} />
+						</>
+					)}
 				</MenuShell>
 			)}
 

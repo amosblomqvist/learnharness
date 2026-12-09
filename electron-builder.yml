@@ -87,6 +87,15 @@ extraResources:
   # Attribution/license for the bounded local Pi cutoff-selector port.
   - from: docs/compaction-accounting.md
     to: licenses/pi-compaction.md
+  # Native dictation runtime license and downloadable model attribution.
+  - from: docs/parakeet-model.md
+    to: licenses/parakeet-model.md
+  - from: docs/licenses/sherpa-onnx.txt
+    to: licenses/sherpa-onnx.txt
+  - from: docs/licenses/onnxruntime.txt
+    to: licenses/onnxruntime.txt
+  - from: docs/licenses/onnxruntime-third-party.txt
+    to: licenses/onnxruntime-third-party.txt
   # Copy from the PARENT dir (.next), not .next/standalone itself:
   # electron-builder hard-excludes a copy's root node_modules and the
   # default no-filter pattern is a literal path match (empirically both
@@ -99,6 +108,11 @@ extraResources:
     to: server
     filter:
       - "standalone/**/*"
+      # Trim payload (2026-12): source maps (~11 MB, stack-trace-only) and
+      # test/docs dirs inside node_modules. Last match wins (gitignore order).
+      - "!standalone/**/*.map"
+      - "!standalone/**/node_modules/*/{test,tests,__tests__,docs,example,examples}/**"
+      - "!standalone/**/node_modules/@*/*/{test,tests,__tests__,docs,example,examples}/**"
 mac:
   # The backend's --require runs before Next loads. Keep this resource
   # outside app.asar so early Node-mode loading needs no ASAR support.

@@ -108,7 +108,8 @@ and font, each with a dark fallback, e.g. color: var(--text, #e6e6e6):
 - The page background is transparent or var(--bg). No hard-coded colours, no filter:invert or other
   colour-inversion tricks. Text must stay legible on --bg and --surface in both light and dark themes.
 - In Canvas, read the variables with getComputedStyle(document.documentElement).getPropertyValue(...)
-  and fall back to the same defaults when empty.
+  and fall back to the same defaults when empty. Re-read theme variables when the host theme changes so
+  canvas drawings stay legible in the current light or dark scheme.
 
 THE HOUSE RULE — never deliver untested. You have at most ${MAX_WRITES} write_widget calls in total:
 1. Call write_widget with the complete HTML document.

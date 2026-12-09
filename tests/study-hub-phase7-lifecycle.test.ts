@@ -101,6 +101,8 @@ it("lifecycle: plugin disable hides modes, preserves workspaces and state, and r
 	);
 
 	await env.host.initialize();
+
+	await env.host.setCommunityEnabled(true);
 	await env.host.setEnabled("sample-plugin", true);
 
 	// 1. Verify modes appear in catalog
@@ -192,6 +194,7 @@ it("lifecycle: actual package removal preserves workspace metadata and external 
 	};
 	writePackage();
 	await env.host.initialize();
+	await env.host.setCommunityEnabled(true);
 	await env.host.setEnabled("recoverable-plugin", true);
 	const workspace = await env.host.createWorkspace({ pluginId: "recoverable-plugin", modeId: "special-mode", title: "Orphaned Workspace" });
 	const saved = { score: 95, attempts: ["missed", "solved"], note: "nontrivial plugin-owned state" };
@@ -203,6 +206,7 @@ it("lifecycle: actual package removal preserves workspace metadata and external 
 	assert.equal(fs.existsSync(pluginDataDir), true, "Plugin-owned data is outside the removable package directory");
 	const missingHost = createPluginHost({ directory: env.pluginsDir, appVersion: "0.7.0", workspaces: env.service, workspaceStateStore: env.stateStore, createServices: createDefaultServices });
 	await missingHost.initialize();
+	await missingHost.setCommunityEnabled(true);
 	assert.equal(missingHost.list().some(plugin => plugin.id === "recoverable-plugin"), false, "Removed package is no longer installed");
 	const retained = env.service.read(workspace.id)!;
 	assert.ok(retained, "Uninstall must retain workspace record");
@@ -215,6 +219,7 @@ it("lifecycle: actual package removal preserves workspace metadata and external 
 	writePackage();
 	const reinstalledHost = createPluginHost({ directory: env.pluginsDir, appVersion: "0.7.0", workspaces: env.service, workspaceStateStore: env.stateStore, createServices: createDefaultServices });
 	await reinstalledHost.initialize();
+	await reinstalledHost.setCommunityEnabled(true);
 	await reinstalledHost.setEnabled("recoverable-plugin", true);
 	assert.equal(reinstalledHost.workspaceAvailability(retained), "available", "Compatible reinstall restores workspace availability");
 	assert.deepEqual(env.stateStore.open(pluginDataDir, workspace.id).get("saved-progress"), saved);
@@ -250,6 +255,8 @@ it("lifecycle: stale async mode registration and repeated cleanup do not corrupt
 	);
 
 	await env.host.initialize();
+
+	await env.host.setCommunityEnabled(true);
 	await env.host.setEnabled("async-plugin", true);
 
 	const capturedCtx = (globalThis as any).__asyncPluginContext;

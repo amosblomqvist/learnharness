@@ -11,7 +11,7 @@ const port = parentPort;
 if (!port) {
     throw new Error("image resize worker requires parentPort");
 }
-port.once("message", (message) => {
+port.on("message", (message) => {
     void (async () => {
         try {
             if (!isResizeImageWorkerRequest(message)) {

@@ -41,7 +41,7 @@ Build **on each target OS**. Next traces native binaries for its build machine; 
    This environment-prefix syntax is for a POSIX shell; CI uses Bash on every OS.
 3. `npm run build`
 4. `node scripts/smoke-provider-runtime.mjs` — check the **fresh trace before curation**, including native provider initialization and fixture payloads, not real sign-in/generation.
-5. `node scripts/build-server.mjs` — copy static assets, validate prompt assets, refuse known data/credential leaks, and remove only standalone-root old installers/development Electron.
+5. `node scripts/build-server.mjs` — copy static assets, validate prompt assets and PDF.js WASM image resources, refuse known data/credential leaks and external-module links that do not resolve to top-level packages in the standalone payload, and remove only standalone-root old installers/development Electron.
 6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, providers, gzip backpressure, and isolated standalone HTTP boot under Electron's Node.
 7. Package with Electron Builder using the appropriate local/release policy below.
 
@@ -107,36 +107,11 @@ This fork has no Apple Developer account, so its published macOS builds are **un
 
 The workflow maps the certificate to `CSC_LINK`/`CSC_KEY_PASSWORD`; signing credentials reach packaging only, not the Next build. The built-in `GITHUB_TOKEN` supplies scoped `GH_TOKEN` for packaging and draft uploads; no signing-related release token is needed. Prepare release separately needs `RELEASE_TOKEN` for its branch pushes (see [Requirements and risks](#requirements-and-risks)). Never commit keys, certificates, passwords, or environment-secret files.
 
-## First release with the pipeline (one time)
-
-Main does not have `prepare-release.yml` yet, and GitHub offers manual dispatch only for workflows on the default branch. So v0.8.2 is released once by hand through the tag-push path:
-
-1. Open a pull request from dev to main that contains this pipeline, and merge it. The push to main starts CI there.
-2. Update main, then set the version and push the release commit:
-   ```sh
-   git switch main && git pull
-   npm version 0.8.2 --no-git-tag-version
-   git add package.json package-lock.json
-   git commit -m "release: v0.8.2"
-   git push origin main
-   ```
-   Always run `git switch main && git pull`. If main's package.json is already 0.8.2, skip only the version edit, commit and push (the last four commands): there is nothing to bump, and the next steps use main's current commit.
-3. Wait until the CI run for the commit you are about to tag on main is green.
-4. Tag that exact main commit, the one whose CI succeeded, and push the tag (`git tag -a v0.8.2 -m "Release v0.8.2" <sha>` if HEAD has moved since). Desktop release starts, and its gate checks the tag, main ancestry and the green CI run:
-   ```sh
-   git tag -a v0.8.2 -m "Release v0.8.2"
-   git push origin v0.8.2
-   ```
-5. Inspect the draft and publish it (runbook steps 3 to 5 below).
-6. Merge main into dev, so dev carries 0.8.2.
-
-After that, always start Prepare release with **Use workflow from: main**. The run uses `ci.yml` and `release.yml` as they are on main, which is the previous release. A change to CI or packaging on dev therefore takes effect one release later.
-
 ## Release runbook
 
 Before you start, agree the scope and version and finish the human functional acceptance on the ref. Use manual dispatch if rehearsal installers are useful; unsigned rehearsal does not prove macOS signing.
 
-1. Start Prepare release from the Actions tab (**Use workflow from: main**) with a bump and a ref. The run then:
+1. Start Prepare release from the Actions tab with **Use workflow from: main**, a bump and a ref. The run uses `ci.yml` and `release.yml` as they are on main, which is the previous release, so a change to CI or packaging on dev takes effect one release later. The run then:
    - merges the ref into main in the runner's working tree. It stops if the ref is not a valid branch name, has nothing main lacks, or conflicts with main. On a conflict, merge main into the ref, resolve it there, and run again.
    - computes the version from origin only: the highest stable `vX.Y.Z` tag from `git ls-remote --tags origin`, plus the bump. Releases with that tag, draft or published, count as taken.
    - commits the merge, then a `release: vX.Y.Z` commit that sets the version in package.json and package-lock.json. No install and no lifecycle scripts run. The commit is force-pushed to `release/vX.Y.Z` with `RELEASE_TOKEN`. Main is not touched yet.
@@ -228,6 +203,8 @@ The pipeline reads only origin's tags (`git ls-remote --tags origin`), so a loca
 
 Packaged apps check at startup and every 24 hours by default. Windows and Linux download automatically and install on quit or Restart. macOS builds are unsigned and cannot self-update: the app only reports the newer version and links to [GitHub Releases](https://github.com/MrJoelao/learnharness/releases). **Settings → General** provides release notes, manual checks, status, and Automatic updates. Disabling automatic checks does not cancel downloads/staged installs; manual checks still download updates on Windows and Linux. Dev builds disable the updater. Errors go to `userData/logs/main.log`; `LH_UPDATE_FEED` is a test-only generic-feed override.
 
-Sources: [`electron/main.cjs`](../electron/main.cjs), [`preload.cjs`](../electron/preload.cjs), [`update-settings.tsx`](../components/settings/update-settings.tsx).
+On Linux AppImage installs, the updater can replace a versioned filename with the new version's filename. When that happens, the old process tries to keep existing menu launchers working by replacing exact, direct references to the old executable in `Exec` and `TryExec` of regular top-level `.desktop` files in `$XDG_DATA_HOME/applications` (or `~/.local/share/applications` if unset or relative). It preserves arguments, unrelated lines and file permissions, skips symlinks and unsupported escaped or wrapped commands, and uses a same-directory temporary file plus atomic rename. Entries it cannot safely update are left alone. It does not change icons, flags, system entries or create launchers. This only prevents stale paths on future updates from a version containing the handler; it cannot repair launchers already broken or the update into the first version containing this fix. The approach was also proposed by [Owen000 in #511](https://github.com/amosblomqvist/learnharness/pull/511).
+
+Sources: [`electron/main.cjs`](../electron/main.cjs), [`desktop-entry.cjs`](../electron/desktop-entry.cjs), [`preload.cjs`](../electron/preload.cjs), [`update-settings.tsx`](../components/settings/update-settings.tsx).
 
 After stable publication, [`notify-website.yml`](../.github/workflows/notify-website.yml) dispatches the tag to the website using `WEBSITE_DISPATCH_TOKEN`. Drafts/prereleases do not trigger it. HTTP 204 means the website update was queued, not deployed or publicly verified.

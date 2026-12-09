@@ -10,11 +10,13 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 
 import { ChatFolderTree } from "../components/chat-folder-tree.tsx";
-import { SessionsSidebar, SidebarProvider } from "../components/sidebar.tsx";
+import { SessionsSidebar, SidebarProvider, timeAgo } from "../components/sidebar.tsx";
+import { AppearanceProvider } from "../components/settings/appearance.tsx";
+import { RenameWorkspaceRow, WorkspaceRow } from "../components/workspace-row.tsx";
 import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
-import type { ChatDirectoryItem, WorkspaceDirectoryEntry } from "../src/core/index.ts";
+import { BUILTIN_THEMES, type ChatDirectoryItem, type WorkspaceDirectoryEntry } from "../src/core/index.ts";
 
 const sampleChat: ChatDirectoryItem = {
 	id: "chat-alpha",
@@ -958,6 +960,23 @@ describe("LH-WS-04: Workspace and Chat Rename Event Synchronization", () => {
 			(globalThis as Record<string, unknown>).IntersectionObserver = originalIO;
 			(globalThis as Record<string, unknown>).requestIdleCallback = originalRIC;
 			(globalThis as Record<string, unknown>).cancelIdleCallback = originalCIC;
+		}
+	});
+});
+
+describe("workspace rows follow the compact session list setting", () => {
+	it("shows the date only when compact is off", () => {
+		const date = timeAgo(sampleWorkspace.updatedAt);
+		for (const compactSessionList of [false, true]) {
+			for (const row of [
+				<WorkspaceRow key="row" workspace={sampleWorkspace} active={false} onOpen={() => {}} />,
+				<RenameWorkspaceRow key="rename" workspace={sampleWorkspace} onCommit={() => {}} onCancel={() => {}} />,
+			]) {
+				const html = renderToStaticMarkup(
+					<AppearanceProvider initialAppearance={{ compactSessionList }} initialTheme={BUILTIN_THEMES[0]!}>{row}</AppearanceProvider>,
+				);
+				assert.equal(html.includes(`>${date}<`), !compactSessionList);
+			}
 		}
 	});
 });

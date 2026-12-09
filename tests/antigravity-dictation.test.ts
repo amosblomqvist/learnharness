@@ -100,28 +100,3 @@ describe("Antigravity credentials and status check", () => {
 		assert.equal(await checkAntigravityAvailable(), true);
 	});
 });
-
-describe("Antigravity dictation route integration", () => {
-
-	it("POST /api/stt/transcribe rejects when dictation provider is not configured", async () => {
-		const { writeSettings } = await import("../src/store/settings.ts");
-		writeSettings({ version: 1, dictation: { provider: "deepgram" } });
-		const { POST } = await import("../app/api/stt/transcribe/route.ts");
-
-		const req = new Request("http://localhost:3000/api/stt/transcribe", {
-			method: "POST",
-			headers: {
-				"x-lh-dictation": "1",
-				origin: "http://localhost:3000",
-				host: "localhost:3000",
-				"content-type": "audio/pcm;rate=24000",
-			},
-			body: Buffer.alloc(9600),
-		});
-
-		const res = await POST(req);
-		assert.equal(res.status, 403);
-		const body = (await res.json()) as { message: string };
-		assert.match(body.message, /Select Codex CLI or Google Antigravity/);
-	});
-});
