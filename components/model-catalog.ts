@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { ModelCatalogHttpRefreshResponse, ModelCatalogHttpResponse } from "@/src/core";
+import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus, type ModelCatalogHttpRefreshResponse, type ModelCatalogHttpResponse } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
 
 export const MODEL_CATALOG_LOAD_ERROR = "Model catalog could not be loaded. Check the connection and retry.";
@@ -16,7 +16,31 @@ let stopCatalogSignals: (() => void) | undefined;
 const catalogReaders = new Set<() => void>();
 const publishCatalog = () => { for (const reader of catalogReaders) reader(); };
 
-function fetchCatalog(revalidate = false): void {
+let antigravityStatusInflight: Promise<AntigravityStatus> | undefined;
+
+/** Native metadata checks are separate from the shared picker GET. One
+ * cold-start check can hydrate its cache without holding up other providers;
+ * Settings and picker readers share the check already in flight. */
+export function checkAntigravityStatus(force = true): Promise<AntigravityStatus> {
+	return antigravityStatusInflight ??= fetch(force ? "/api/antigravity" : "/api/antigravity?refresh=cached", {
+		cache: "no-store", headers: { "x-learnharness-antigravity": "1" },
+	}).then(async (response) => {
+		if (!response.ok) throw new Error("Antigravity status unavailable");
+		const value = await response.json() as AntigravityStatus;
+		if (!["not-found", "meets-minimum", "update-required", "version-unchecked"].includes(value.state)
+			|| value.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION
+			|| (value.version !== null && (typeof value.version !== "string" || !/^\d+\.\d+\.\d+$/.test(value.version)))
+			|| (value.modelCount !== undefined && (!Number.isSafeInteger(value.modelCount) || value.modelCount <= 0))
+			|| (value.catalogError !== undefined && typeof value.catalogError !== "string")) throw new Error("Invalid Antigravity status");
+		return value;
+	}).finally(() => {
+		antigravityStatusInflight = undefined;
+		if (catalogReaders.size) fetchCatalog(true, false);
+		else { catalogGeneration++; catalogInflight = undefined; catalogCache = undefined; }
+	});
+}
+
+function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 	if (revalidate) { catalogGeneration++; catalogInflight = undefined; }
 	if (catalogInflight) return;
 	const generation = catalogGeneration;
@@ -25,7 +49,14 @@ function fetchCatalog(revalidate = false): void {
 	catalogInflight = fetch("/api/models")
 		.then((r) => { if (!r.ok) throw new Error(`catalog request failed: ${r.status}`); return r.json() as Promise<ModelCatalogHttpResponse>; })
 		.then((c) => {
-			if (generation === catalogGeneration) { catalogCache = c; catalogError = false; publishCatalog(); }
+			if (generation === catalogGeneration) {
+				// A completed check which could not hydrate (e.g. a changed
+				// installation) is no longer pending in this window.
+				catalogCache = !discoverAntigravity && c.antigravityDiscoveryNeeded ? { ...c, antigravityDiscoveryNeeded: undefined } : c;
+				catalogError = false; publishCatalog();
+				// Do not automatically repeat after the hydration's own follow-up GET.
+				if (discoverAntigravity && c.antigravityDiscoveryNeeded) void checkAntigravityStatus(false).catch(() => {});
+			}
 		})
 		.catch(() => {
 			if (generation === catalogGeneration) { catalogError = true; publishCatalog(); }

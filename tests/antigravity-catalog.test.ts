@@ -3,11 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
 import { acpModelOption, selectAntigravityModel, type AcpSelectionClient } from "../src/agent/antigravity/model-selection.ts";
 import { surveyAntigravityModels, antigravityModels } from "../src/agent/antigravity/catalog.ts";
 import { assertAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
-import { createAntigravityProvider } from "../src/agent/antigravity/provider.ts";
+import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 
 const offered = [
 	{ name: "Gemini", options: [{ value: "gemini-4-neon", name: "Gemini Neon" }, { value: "account-only-next", name: "Account Next" }] },
@@ -135,13 +135,13 @@ rl.createInterface({input:process.stdin}).on('line', line => {
 		await writeFile(process.env.LH_AUTH_FILE, "{}");
 		const { settingsStore } = await import("../src/store/settings.ts");
 		const { refreshAntigravityCatalog, antigravityAvailable } = await import("../src/server/antigravity-config.ts");
-		const { modelCatalogHttp, validateChatSettings } = await import("../src/server/model-catalog.ts");
+		const { modelCatalogHttp, validateChatSettings, refreshConnectionCatalog } = await import("../src/server/model-catalog.ts");
 		const { antigravityInstallationResponse } = await import("../src/server/antigravity.ts");
 		const statusRequest = (headers: Record<string, string>) => new Request("http://localhost:3000/api/antigravity", { headers });
 		assert.equal((await antigravityInstallationResponse(statusRequest({ "x-learnharness-antigravity": "1" }))).status, 403);
-		const { piEngineForSpec } = await import("../src/agent/models.ts");
+		const { piEngineForSpec, piModels } = await import("../src/agent/models.ts");
+		const { GET } = await import("../app/api/models/route.ts");
 		const picker = () => modelCatalogHttp().models.filter(model => model.provider === "antigravity");
-		const provider = createAntigravityProvider(() => { throw new Error("Discovery must not stream"); });
 		await refreshAntigravityCatalog();
 		await assert.rejects(readFile(log));
 		assert.equal(antigravityAvailable(), false);
@@ -149,15 +149,35 @@ rl.createInterface({input:process.stdin}).on('line', line => {
 		assert.equal((await antigravityInstallationResponse(statusRequest({ "x-learnharness-antigravity": "1", "sec-fetch-site": "cross-site" }))).status, 403);
 		assert.equal((await antigravityInstallationResponse(statusRequest({}))).status, 403);
 		await assert.rejects(readFile(log), "unauthorized status reads cannot launch the CLI");
-		const [first, second] = await Promise.all([refreshAntigravityCatalog(), refreshAntigravityCatalog({ force: true })]);
+		const cold = await (await GET()).json();
+		assert.equal(cold.antigravityDiscoveryNeeded, undefined, "unverified native confinement must not trigger automatic discovery");
+		assert.equal(cold.providers.find((provider: { id: string }) => provider.id === "antigravity").catalogError, "Native tool confinement is not yet verified");
+		assert.equal(picker().length, 0);
+		await refreshConnectionCatalog("antigravity");
+		await assert.rejects(readFile(log), "the shared picker and admission must not launch unavailable AGY");
+		const [first, second] = await Promise.all([
+			antigravityInstallationResponse(new Request("http://localhost:3000/api/antigravity?refresh=cached", { headers: { "x-learnharness-antigravity": "1" } })).then(response => response.json()),
+			refreshAntigravityCatalog(),
+		]);
 		assert.deepEqual(first, second);
 		assert.equal(first.modelCount, 3);
-		assert.equal(antigravityAvailable(), true);
-		assert.equal(provider.getModels().length, 3);
-		assert.deepEqual(picker().map(({ id }) => id), ["account-only-next", "fixed-model", "gemini-4-neon"]);
-		assert(picker().every(({ cost, contextWindow }) => cost === null && contextWindow === null));
-		assert.deepEqual(validateChatSettings({ model: { provider: "antigravity", id: "account-only-next" } }), { ok: true });
-		assert.equal(piEngineForSpec({ provider: "antigravity", id: "gemini-4-neon", thinkingLevel: "xhigh" }).level, "xhigh");
+		assert.equal(first.catalogError, "Native tool confinement is not yet verified");
+		assert.equal(antigravityAvailable(), false, "valid metadata is insufficient for runtime readiness");
+		assert.equal(antigravityModels().length, 3, "discovery remains metadata-only");
+		assert.equal(modelCatalogHttp().antigravityDiscoveryNeeded, undefined);
+		assert.deepEqual(modelCatalogHttp().providers.find(provider => provider.id === "antigravity"), { id: "antigravity", envVar: "", keyPresent: false, catalogError: "Native tool confinement is not yet verified" });
+		assert.equal(piModels().getProvider("antigravity"), undefined, "metadata must not register a raw Pi provider");
+		assert.deepEqual(antigravityModels().map(({ id }) => id).sort(), ["account-only-next", "fixed-model", "gemini-4-neon"]);
+		assert.equal(picker().length, 0, "unverified offers cannot be selected");
+		assert.equal(validateChatSettings({ model: { provider: "antigravity", id: "account-only-next" } }).ok, false);
+		const engine = piEngineForSpec({ provider: "antigravity", id: "gemini-4-neon", thinkingLevel: "xhigh" });
+		assert.equal(engine.level, "xhigh");
+		assert.equal(engine.streamFn, rejectAntigravityStream);
+		const refused = await (await engine.streamFn(engine.model, normalizeContext({ messages: [] }))).result();
+		assert.equal(refused.stopReason, "error");
+		assert.match(refused.errorMessage!, /managed native ACP tasks/);
+		const unregistered = await piModels().streamSimple(engine.model, { messages: [] }).result();
+		assert.equal(unregistered.stopReason, "error");
 		assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["--version", "acp", "initialize", "session/new", "session/set_config_option", "session/set_config_option"]);
 		await refreshAntigravityCatalog();
 		assert.equal((await readFile(log, "utf8")).match(/--version/g)?.length, 1);
@@ -168,6 +188,7 @@ rl.createInterface({input:process.stdin}).on('line', line => {
 		assert.equal(antigravityModels().length, 0);
 		assert.equal(antigravityAvailable(), false);
 		assert.equal(picker().length, 0);
+		assert.equal(modelCatalogHttp().antigravityDiscoveryNeeded, undefined, "failed probe must not trigger automatic loops");
 		assert.equal(validateChatSettings({ model: { provider: "antigravity", id: "account-only-next" } }).ok, false);
 		delete process.env.TEST_AGY_FAIL;
 		process.env.TEST_AGY_VERSION = "1.5.15";

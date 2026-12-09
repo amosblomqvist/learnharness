@@ -60,11 +60,14 @@ test("toAcpPromptBlocks preserves text and images", () => {
 	]);
 });
 
-test("isLearnHarnessPermissionRequest approves only mcp_learnharness_* tools", () => {
-	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "mcp_learnharness_ask_user_question" } }), true);
-	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { title: "Run mcp_learnharness_probe" } }), true);
-	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "ls" } }), false);
-	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "run_command", title: "Run shell" } }), false);
+test("permission requires the exact registered MCP tool name, never the displayed title", () => {
+	const tools = [{ name: "ask_user_question" }];
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "mcp_learnharness_ask_user_question" } }, tools), true);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "mcp_learnharness_ask_user_question_extra" } }, tools), false);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "mcp_learnharness_probe" } }, tools), false);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { title: "Run mcp_learnharness_ask_user_question" } }, tools), false);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "ls" } }, tools), false);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "run_command", title: "Run mcp_learnharness_ask_user_question" } }, tools), false);
 });
 
 test("AcpClient replies to session/request_permission for both string and numeric JSON-RPC ids", async () => {
@@ -83,7 +86,7 @@ test("AcpClient replies to session/request_permission for both string and numeri
 		written.push(chunk.toString("utf8"));
 	});
 
-	const client = new AcpClient(child, isLearnHarnessPermissionRequest);
+	const client = new AcpClient(child, params => isLearnHarnessPermissionRequest(params, [{ name: "ask_user_question" }]));
 
 	stdout.write(`${JSON.stringify({
 		jsonrpc: "2.0",
@@ -91,7 +94,7 @@ test("AcpClient replies to session/request_permission for both string and numeri
 		method: "session/request_permission",
 		params: {
 			toolCall: { name: "mcp_learnharness_ask_user_question" },
-			options: [{ optionId: "allow", kind: "allow_always" }],
+			options: [{ optionId: "always", kind: "allow_always" }, { optionId: "allow", kind: "allow_once" }],
 		},
 	})}\n`);
 
@@ -108,15 +111,17 @@ test("AcpClient replies to session/request_permission for both string and numeri
 		},
 	})}\n`);
 
+	stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/request_permission", params: { toolCall: { name: "mcp_learnharness_ask_user_question" }, options: [{ optionId: "always", kind: "allow_always" }] } })}\n`);
 	await new Promise((resolve) => setTimeout(resolve, 25));
 	client.close();
 
 	const replies = written.join("").trim().split("\n").map((line) => JSON.parse(line) as { id: string | number; result: { outcome: { outcome: string; optionId?: string } } });
-	assert.equal(replies.length, 2);
+	assert.equal(replies.length, 3);
 	assert.strictEqual(replies[0]?.id, "1");
 	assert.deepEqual(replies[0]?.result.outcome, { outcome: "selected", optionId: "allow" });
 	assert.strictEqual(replies[1]?.id, 2);
 	assert.deepEqual(replies[1]?.result.outcome, { outcome: "selected", optionId: "deny" });
+	assert.deepEqual(replies[2]?.result.outcome, { outcome: "cancelled" });
 });
 
 test("buildAcpPromptBlocks converts custom subagent-steer markers and skips UI-only plan blocks", () => {
@@ -152,7 +157,7 @@ test("buildAcpPromptBlocks converts custom subagent-steer markers and skips UI-o
 
 test("runVisualMaker routes Antigravity provider through ACP MCP tools instead of pi-ai tool loop", { timeout: 10000 }, async () => {
 	const { runVisualMaker } = await import("../src/agent/subagents/visual-maker.ts");
-	const { streamAntigravity } = await import("../src/agent/antigravity/stream.ts");
+	const { rejectAntigravityStream } = await import("../src/agent/antigravity/provider.ts");
 
 	const sampleSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="white"/><circle cx="60" cy="40" r="20" fill="black"/></svg>`;
 	// 1x1 valid PNG
@@ -176,8 +181,8 @@ test("runVisualMaker routes Antigravity provider through ACP MCP tools instead o
 		rl.on("line", async (line) => {
 			const msg = JSON.parse(line);
 			if (msg.method === "initialize") {
-				send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" } } });
-			} else if (msg.method === "session/new") {
+				send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { promptCapabilities: { image: true }, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } } } });
+			} else if (msg.method === "session/new" || msg.method === "session/resume") {
 				const srv = msg.params.mcpServers[0];
 				mcpUrl = srv.url;
 				mcpAuth = srv.headers.find((h) => h.name === "Authorization").value;
@@ -200,7 +205,7 @@ test("runVisualMaker routes Antigravity provider through ACP MCP tools instead o
 		{
 			engine: {
 				model: modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" }),
-				streamFn: streamAntigravity,
+				streamFn: rejectAntigravityStream,
 				level: "medium",
 			},
 			headless: {

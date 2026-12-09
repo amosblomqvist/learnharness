@@ -114,7 +114,9 @@ export class AcpClient {
 	async closeAndWait(): Promise<boolean> {
 		this.close();
 		const wait = async (milliseconds: number) => {
-			if (this.exited || this.child.exitCode != null || this.child.signalCode != null) return true;
+			// Wait for the child's close event, not just exitCode: the
+			// stdio streams must have closed before retiring this writer.
+			if (this.exited) return true;
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			try { return await Promise.race([this.exitedPromise.then(() => true), new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), milliseconds); })]); }
 			finally { clearTimeout(timer); }
@@ -144,6 +146,7 @@ export class AcpClient {
 			// Vendor errors may embed credentials, authorization URLs and local
 			// paths. Keep protocol operation and numeric code, never raw data.
 			if (error) entry.reject(new Error(`Antigravity rejected ${entry.method} (ACP error ${typeof error.code === "number" ? error.code : "unknown"})`));
+			else if (Object.hasOwn(msg, "error") || !Object.hasOwn(msg, "result")) entry.reject(new Error(`Antigravity returned an invalid ACP response to ${entry.method}`));
 			else entry.resolve(msg.result);
 			return;
 		}
@@ -160,7 +163,7 @@ export class AcpClient {
 		if (msg.method === "session/request_permission") {
 			const allowed = this.allowPermission(params);
 			const options = Array.isArray(params.options) ? params.options as Array<{ optionId?: string; kind?: string }> : [];
-			const chosen = (allowed ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"])
+			const chosen = (allowed ? ["allow_once"] : ["reject_once"])
 				.map(kind => options.find(option => option?.kind === kind && typeof option.optionId === "string")).find(Boolean);
 			this.write({ jsonrpc: "2.0", id: msg.id, result: { outcome: chosen?.optionId
 				? { outcome: "selected", optionId: chosen.optionId }

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -9,6 +9,7 @@ import type { Agent, AgentContext, AgentEvent, AgentMessage, AgentState, Thinkin
 import type { Api, AssistantMessage, ImageContent, Model, StopReason, ToolResultMessage } from "@earendil-works/pi-ai";
 
 import packageMetadata from "../../../package.json" with { type: "json" };
+import { PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
 import type { AntigravityResumeReference } from "../../core/antigravity-resume.ts";
 import { danglingQuestionOf, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
@@ -16,7 +17,7 @@ import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpUsage } from "./acp-client.ts";
 import { getAntigravityBinary } from "./binary.ts";
-import { AntigravityError } from "./constants.ts";
+import { ANTIGRAVITY_CONFINEMENT_UNVERIFIED, ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED, AntigravityError } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { selectAntigravityModel } from "./model-selection.ts";
@@ -25,9 +26,8 @@ import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from 
 export type RunAcpBinaryOptions = { cwd: string; env: NodeJS.ProcessEnv };
 export type RunAcpBinary = (args: string[], options: RunAcpBinaryOptions) => ChildProcessWithoutNullStreams | null;
 
-const SESSION_IDLE_MS = 15 * 60_000;
 const CANCEL_GRACE_MS = 5_000;
-export const ACP_ARGS = ["acp", "--stdio", "--include-default-customizations=false", "--sandbox"];
+export const ACP_ARGS = ["acp", "--stdio", "--include-default-customizations=false", "--sandbox", "--process-per-session"];
 
 export function acpStopReason(reason: string | undefined): Exclude<StopReason, "pending" | "toolUse"> {
 	switch (reason) {
@@ -39,6 +39,7 @@ export function acpStopReason(reason: string | undefined): Exclude<StopReason, "
 }
 
 export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
+	if (!ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED) throw new Error(ANTIGRAVITY_CONFINEMENT_UNVERIFIED);
 	const binary = getAntigravityBinary();
 	return binary ? spawn(binary, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }) : null;
 }
@@ -64,11 +65,11 @@ export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpCont
 }
 
 /** Only explicitly identified LearnHarness MCP tools may receive permission. */
-export function isLearnHarnessPermissionRequest(params: Record<string, unknown>): boolean {
-	const toolCall = params.toolCall as { name?: unknown; title?: unknown } | undefined;
-	const prefix = `mcp_${ACP_MCP_SERVER_NAME}_`;
-	if (typeof toolCall?.name === "string") return toolCall.name.startsWith(prefix);
-	return typeof toolCall?.title === "string" && toolCall.title.startsWith(`Run ${prefix}`);
+export function isLearnHarnessPermissionRequest(params: Record<string, unknown>, activeTools: readonly { name: string }[]): boolean {
+	const toolCall = params.toolCall as { name?: unknown } | undefined;
+	// A display title is not an identity. Native AGY may omit the name;
+	// such a permission request cannot be safely approved by this host.
+	return typeof toolCall?.name === "string" && activeTools.some(tool => toolCall.name === `mcp_${ACP_MCP_SERVER_NAME}_${tool.name}`);
 }
 
 interface LiveAcpChatSession {
@@ -79,23 +80,27 @@ interface LiveAcpChatSession {
 	thinkingLevel: ThinkingLevel;
 	systemPrompt: string;
 	toolSignature: string;
-	/** The run's expected canonical model-facing content, before disk settlement. */
-	expected?: AgentMessage[];
-	/** Set only by the owner after canonical settlement succeeds. */
-	committed?: AgentMessage[];
-	pendingQuestion?: { toolCallId: string; tool: string };
-	idleTimer?: ReturnType<typeof setTimeout>;
-	idleWatch?: () => void;
-	cleanup(): Promise<void>;
+	invalidated?: boolean;
+	cleanup(): Promise<boolean>;
+}
+
+type PendingQuestion = { toolCallId: string; tool: string };
+type ResumeConfig = Pick<LiveAcpChatSession, "modelId" | "thinkingLevel" | "systemPrompt" | "toolSignature"> & { cwd: string };
+interface ResumeCandidate extends ResumeConfig {
+	sessionId: string;
+	expected: AgentMessage[];
+	ephemeral: boolean;
 }
 
 const LIVE_SESSIONS_KEY = Symbol.for("lh.antigravity.live-acp-sessions");
 const RETIRING_SESSIONS_KEY = Symbol.for("lh.antigravity.retiring-acp-sessions");
-const UNSAFE_SESSIONS_KEY = Symbol.for("lh.antigravity.unsynchronized-acp-sessions");
-const globalSessions = globalThis as typeof globalThis & { [LIVE_SESSIONS_KEY]?: Map<string, LiveAcpChatSession>; [RETIRING_SESSIONS_KEY]?: Map<string, Promise<boolean>>; [UNSAFE_SESSIONS_KEY]?: Map<string, string> };
+const CANDIDATES_KEY = Symbol.for("lh.antigravity.resume-candidates");
+const EPHEMERAL_KEY = Symbol.for("lh.antigravity.ephemeral-resume");
+const globalSessions = globalThis as typeof globalThis & { [LIVE_SESSIONS_KEY]?: Map<string, LiveAcpChatSession>; [RETIRING_SESSIONS_KEY]?: Map<string, Promise<boolean>>; [CANDIDATES_KEY]?: Map<string, ResumeCandidate>; [EPHEMERAL_KEY]?: Map<string, AntigravityResumeReference> };
 const liveChatSessions = globalSessions[LIVE_SESSIONS_KEY] ??= new Map();
 const retiringSessions = globalSessions[RETIRING_SESSIONS_KEY] ??= new Map();
-const unsafeSessions = globalSessions[UNSAFE_SESSIONS_KEY] ??= new Map();
+const candidates = globalSessions[CANDIDATES_KEY] ??= new Map();
+const ephemeralReferences = globalSessions[EPHEMERAL_KEY] ??= new Map();
 
 function canonicalMessages(messages: readonly AgentMessage[]): AgentMessage[] {
 	return messages.filter(message => message.role !== "system");
@@ -104,8 +109,8 @@ function equalProjection(a: readonly AgentMessage[], b: readonly AgentMessage[])
 	return isDeepStrictEqual(toLlmMessages(canonicalMessages(a)), toLlmMessages(canonicalMessages(b)));
 }
 
-function projectionFingerprint(session: Pick<LiveAcpChatSession, "modelId" | "thinkingLevel" | "systemPrompt" | "toolSignature">, messages: readonly AgentMessage[]): string {
-	const encoded = JSON.stringify({ version: 1, model: session.modelId, thinking: session.thinkingLevel, prompt: session.systemPrompt, tools: session.toolSignature, messages: toLlmMessages(canonicalMessages(messages)) }, (_key, value) => {
+function projectionFingerprint(chatId: string, sessionId: string, session: ResumeConfig, messages: readonly AgentMessage[]): string {
+	const encoded = JSON.stringify({ version: 2, chatId, sessionId, cwd: session.cwd, model: session.modelId, thinking: session.thinkingLevel, prompt: session.systemPrompt, tools: session.toolSignature, messages: toLlmMessages(canonicalMessages(messages)) }, (_key, value) => {
 		if (value && typeof value === "object" && !Array.isArray(value)) return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
 		return value;
 	});
@@ -113,32 +118,44 @@ function projectionFingerprint(session: Pick<LiveAcpChatSession, "modelId" | "th
 }
 
 export function commitLiveAcpSession(chatId: string, messages: readonly AgentMessage[]): AntigravityResumeReference | undefined {
-	const session = liveChatSessions.get(chatId);
-	if (!session?.expected) return;
+	const session = candidates.get(chatId);
+	candidates.delete(chatId);
+	if (!session) return;
 	const canonical = canonicalMessages(messages);
-	if (!equalProjection(session.expected, canonical)) {
-		void session.cleanup();
-		return;
-	}
-	session.committed = structuredClone(canonical);
-	session.expected = undefined;
-	return { sessionId: session.sessionId, messageCount: canonical.length, fingerprint: projectionFingerprint(session, canonical) };
+	if (!equalProjection(session.expected, canonical)) return;
+	const reference = { sessionId: session.sessionId, messageCount: canonical.length, fingerprint: projectionFingerprint(chatId, session.sessionId, session, canonical) };
+	if (session.ephemeral) ephemeralReferences.set(chatId, reference);
+	return reference;
 }
 
 export async function closeLiveAcpSession(chatId: string): Promise<void> {
-	await liveChatSessions.get(chatId)?.cleanup();
+	candidates.delete(chatId);
+	ephemeralReferences.delete(chatId);
+	const live = liveChatSessions.get(chatId);
+	if (live) { live.invalidated = true; await live.cleanup(); }
 	await retiringSessions.get(chatId);
 }
 
-function reusableDelta(session: LiveAcpChatSession, messages: readonly AgentMessage[]): AgentMessage[] | null {
-	if (!session.committed || session.client.isClosed) return null;
-	const canonical = canonicalMessages(messages);
-	const prefix = canonical.slice(0, session.committed.length);
-	if (!equalProjection(session.committed, prefix)) return null;
-	return synchronizedDelta(prefix, canonical.slice(prefix.length), session.pendingQuestion);
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function synchronizedDelta(prefix: AgentMessage[], delta: AgentMessage[], pendingQuestion: LiveAcpChatSession["pendingQuestion"]): AgentMessage[] | null {
+function validResumeResponse(value: unknown, sessionId: string): value is Record<string, unknown> {
+	if (!isRecord(value)) return false;
+	// ACP resume succeeds with a result object, optional session config and
+	// metadata. The ID is implicit; if supplied it must agree with the request.
+	for (const [key, entry] of Object.entries(value)) {
+		switch (key) {
+			case "sessionId": if (entry !== sessionId) return false; break;
+			case "configOptions": if (!Array.isArray(entry) || !entry.every(isRecord)) return false; break;
+			case "models": case "modes": case "_meta": if (!isRecord(entry)) return false; break;
+			default: return false;
+		}
+	}
+	return true;
+}
+
+function synchronizedDelta(prefix: AgentMessage[], delta: AgentMessage[], pendingQuestion: PendingQuestion | undefined): AgentMessage[] | null {
 	if (delta.some(message => message.role === "assistant" || (message.role === "custom" && (message as LhMessage & { customType?: string }).customType === "compaction"))) return null;
 	const results = delta.filter(message => message.role === "toolResult");
 	// A question's acknowledged MCP call was already delivered to AGY; only
@@ -205,13 +222,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let contextWindow: number | undefined;
 		let contextUsed: number | undefined;
 		let toolAssistant: AssistantMessage | undefined;
-		let pendingQuestion: LiveAcpChatSession["pendingQuestion"];
+		let pendingQuestion: PendingQuestion | undefined;
 		let appStopped = false;
 		let lateWork = false;
 		let turnOpen = false;
 		let dispatched = false;
 		let promptAdmitted = false;
-		let keepAlive = false;
+		let candidate: ResumeCandidate | undefined;
+		let uncertain = false;
 		let releasePermit: (() => void) | undefined;
 		let cancelTimer: ReturnType<typeof setTimeout> | undefined;
 		let unsubscribe: (() => void) | undefined;
@@ -341,51 +359,46 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		try {
 			await emit({ type: "agent_start" });
 			for (const message of [...input, ...drain(steering, base.steeringMode)]) await append(message);
+			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);
+			resumeReference = undefined;
+			// Invalidate before preparation or native mutation. A local refusal
+			// cannot leave an old reference available to a later run.
+			opts.invalidateResume?.();
+			if (chatId) {
+				await closeLiveAcpSession(chatId);
+			}
+			// Explicit injected runners exercise the native protocol in fixtures.
+			// Production has no setting or environment escape hatch for this gate.
+			if (!opts.runAcp && !ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED) throw new Error(ANTIGRAVITY_CONFINEMENT_UNVERIFIED);
 			await applyPreparation();
 			const tools = state.tools;
 			const toolSignature = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, outputSchema: t.outputSchema })));
 			const systemPrompt = state.systemPrompt;
-			const config = { modelId: model.id, thinkingLevel: level, systemPrompt, toolSignature };
-			let resumeRef = resumeReference;
-			resumeReference = undefined;
-			// Invalidate the durable writer reference *before* any native mutation.
-			// Only successful canonical settlement can publish a replacement.
-			opts.invalidateResume?.();
-			if (chatId && resumeRef?.sessionId === unsafeSessions.get(chatId)) resumeRef = undefined;
-			if (chatId) unsafeSessions.delete(chatId);
-			let blocks = buildAcpPromptBlocks(state.messages);
-			const existing = chatId ? liveChatSessions.get(chatId) : undefined;
-			if (existing) {
-				const durableMatch = !opts.invalidateResume || !!(resumeRef && existing.committed && resumeRef.sessionId === existing.sessionId && resumeRef.messageCount === existing.committed.length && resumeRef.fingerprint === projectionFingerprint(existing, existing.committed));
-				const delta = durableMatch && existing.modelId === model.id && existing.thinkingLevel === level && existing.systemPrompt === systemPrompt && existing.toolSignature === toolSignature
-					? reusableDelta(existing, state.messages) : null;
-				if (delta && existing) {
-					live = existing;
-					clearTimeout(existing.idleTimer);
-					existing.idleWatch?.();
-					existing.idleWatch = undefined;
-					existing.committed = undefined;
-					existing.pendingQuestion = undefined;
-					blocks = buildAcpPromptBlocks(delta);
-				} else {
-					if (!durableMatch && resumeRef?.sessionId === existing.sessionId) resumeRef = undefined;
-					await existing.cleanup();
+			// The native session's workspace is stable across resumes but never
+			// reused from disk: an existing directory (including a symlink or
+			// crash remnant) causes exclusive mkdir to fail closed.
+			const scratchId = createHash("sha256").update(JSON.stringify([PATHS.data, chatId ?? randomUUID()])).digest("hex");
+			const tempDir = join(tmpdir(), `lh-agy-acp-${scratchId}`);
+			const config = { modelId: model.id, thinkingLevel: level, systemPrompt, toolSignature, cwd: tempDir };
+			const canonical = canonicalMessages(state.messages);
+			let persistedDelta: AgentMessage[] | null = null;
+			if (resumeRef && chatId) {
+				const prefix = canonical.slice(0, resumeRef.messageCount);
+				if (prefix.length === resumeRef.messageCount && projectionFingerprint(chatId, resumeRef.sessionId, config, prefix) === resumeRef.fingerprint) {
+					persistedDelta = synchronizedDelta(prefix, canonical.slice(prefix.length), danglingQuestionOf(prefix as LhMessage[]) ?? undefined);
 				}
 			}
-			if (!live) {
+			if (resumeRef && !persistedDelta) throw new Error("Antigravity saved session does not match this chat or its current context");
+			if (!persistedDelta && canonical.some(message => message.role === "assistant" || message.role === "toolResult" || (message.role === "custom" && (message as LhMessage & { customType?: string }).customType === "compaction"))) throw new Error("Antigravity cannot continue this history without a synchronized native session");
+			const blocks = buildAcpPromptBlocks(persistedDelta ?? state.messages);
+			{
 				if (chatId && await retiringSessions.get(chatId) === false) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
-				const tempDir = await mkdtemp(join(tmpdir(), "lh-agy-acp-"));
+				await mkdir(tempDir, { mode: 0o700 });
 				let client: AcpClient | undefined;
 				let mcp: DirectMcpServer | null = null;
-				let cleanPromise: Promise<void> | undefined;
+				let cleanPromise: Promise<boolean> | undefined;
 				const cleanup = () => {
 					if (cleanPromise) return cleanPromise;
-					const registered = chatId ? liveChatSessions.get(chatId) : undefined;
-					if (registered?.client === client && registered && chatId) {
-						clearTimeout(registered.idleTimer);
-						registered.idleWatch?.();
-						liveChatSessions.delete(chatId);
-					}
 					const retiring = Promise.resolve().then(async () => client ? client.closeAndWait() : true);
 					if (chatId) {
 						retiringSessions.set(chatId, retiring);
@@ -393,7 +406,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 					cleanPromise = Promise.resolve().then(async () => {
 						await mcp?.close().catch(() => {});
-						if (await retiring) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+						const stopped = await retiring;
+						if (stopped) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+						return stopped;
 					});
 					return cleanPromise;
 				};
@@ -403,30 +418,24 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					const child = runAcp([...ACP_ARGS], { cwd: tempDir, env: externalCliEnv() });
 					if (!child) throw new Error(AntigravityError.NotInstalled);
 					client = new AcpClient(child);
-					const initialized = await client.request("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: packageMetadata.name, version: packageMetadata.version } }, { signal, timeoutMs: 90_000 });
+					const initialized = await client.request<{ agentCapabilities?: { mcpCapabilities?: { http?: boolean }; sessionCapabilities?: { resume?: object } } }>("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: packageMetadata.name, version: packageMetadata.version } }, { signal, timeoutMs: 90_000 });
 					assertAntigravityRuntime(initialized);
+					if (mcp && initialized.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error("Antigravity does not advertise HTTP MCP support");
+					if (chatId && !isRecord(initialized.agentCapabilities?.sessionCapabilities?.resume)) throw new Error("Antigravity does not advertise native session resume");
 					const setup = { cwd: tempDir, mcpServers: mcp ? [mcp.mcpServer] : [], ...(systemPrompt ? { _meta: { antigravity: { systemPrompt: { append: systemPrompt } } } } : {}) };
-					let persistedDelta: AgentMessage[] | null = null;
-					if (resumeRef && resumeRef.messageCount > 0) {
-						const canonical = canonicalMessages(state.messages);
-						const prefix = canonical.slice(0, resumeRef.messageCount);
-						if (prefix.length === resumeRef.messageCount && projectionFingerprint(config, prefix) === resumeRef.fingerprint) {
-							persistedDelta = synchronizedDelta(prefix, canonical.slice(prefix.length), danglingQuestionOf(prefix as LhMessage[]) ?? undefined);
-						}
-					}
 					let created: { sessionId?: string };
 					if (persistedDelta && resumeRef) {
-						// Native AGY 1.5.x implements session/resume, not session/load.
-						// No subscribers are installed during history replay.
+						// ACP resume restores the requested ID and reconnects to the
+						// supplied MCP servers without replay. Trust native history;
+						// this host only verifies its own identity/config/projection.
 						let restored: Record<string, unknown>;
 						try { restored = await client.request<Record<string, unknown>>("session/resume", { ...setup, sessionId: resumeRef.sessionId }, { signal, timeoutMs: 90_000 }); }
 						catch (error) {
 							if (signal.aborted) throw error;
-							throw new Error("Antigravity could not resume the saved session. Retry to start a fresh session.");
+							throw new Error("Antigravity could not resume the saved session");
 						}
-						if (!restored || typeof restored !== "object" || (restored.sessionId !== undefined && restored.sessionId !== resumeRef.sessionId)) throw new Error("Antigravity did not confirm the restored session");
+						if (!validResumeResponse(restored, resumeRef.sessionId)) throw new Error("Antigravity did not confirm the restored session");
 						created = { ...restored, sessionId: resumeRef.sessionId };
-						blocks = buildAcpPromptBlocks(persistedDelta);
 					} else {
 						created = await client.request<{ sessionId?: string }>("session/new", setup, { signal, timeoutMs: 90_000 });
 					}
@@ -438,10 +447,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
 			detachClose = live.client.onClose(() => connection.abort());
-			live.client.setPermissionHandler(params => !!live && dispatched && !appStopped && !signal.aborted && params.sessionId === live.sessionId && isLearnHarnessPermissionRequest(params));
+			live.client.setPermissionHandler(params => !!live && dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === live.sessionId && isLearnHarnessPermissionRequest(params, tools));
 			signal.throwIfAborted();
 			unsubscribe = live.client.onUpdate((update, sessionId) => {
-				if (sessionId !== live?.sessionId || !dispatched) return;
+				if (sessionId !== live?.sessionId || !dispatched || uncertain) return;
 				if (terminal) {
 					if (["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)) lateWork = true;
 					return;
@@ -515,22 +524,39 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						if (!isError && (QUESTION_TOOLS as readonly string[]).includes(toolCall.name)) pendingQuestion = { toolCallId: toolCall.id, tool: toolCall.name };
 						return true;
 					}
-					if (!signal.aborted) {
+					if (!signal.aborted && !uncertain) {
 						if (assistant) {
 							const next = await base.prepareNextTurnWithContext?.({ message: assistant, toolResults: [message], context: context(), newMessages: state.messages.slice(initialCount) }, signal) ?? await base.prepareNextTurn?.(signal);
 							if (next?.context || next?.model || next?.thinkingLevel) throw new Error("Antigravity cannot replace a live native session context");
 							if (next?.messages) steering.push(...next.messages);
 						}
+						// Validate the prospective post-tool context and run worker
+						// preparation before AGY can consume the host result. New
+						// context messages still require an explicit steer prompt;
+						// this is not an exact native model-request boundary.
+						const nextContext = context();
+						nextContext.messages.push(...steering);
+						const prepared = await base.prepareRequest?.({ context: nextContext, model, thinkingLevel: level }, signal);
+						if (prepared?.context || prepared?.model || prepared?.thinkingLevel) throw new Error("Antigravity cannot replace a live native session context");
 						await acquire();
 					}
 					return false;
 				}),
-				onToolResponse: () => {
+				onTransportFailure: error => {
+					uncertain = true;
+					updateError = error;
 					inTool = false;
+					bufferedUpdates.length = 0;
+					connection.abort();
+					live?.client.close();
+				},
+				onToolResponse: sent => {
+					inTool = false;
+					if (!sent || uncertain || signal.aborted) { bufferedUpdates.length = 0; return; }
 					for (const accept of bufferedUpdates.splice(0)) accept();
 					scheduleSteer();
 				},
-				onStop: cancel,
+				onStop: () => { inTool = false; cancel(); },
 			});
 			sendPrompt(blocks);
 			scheduleSteer();
@@ -554,6 +580,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				break;
 			}
 			terminal = true;
+			if (inTool && !signal.aborted) {
+				uncertain = true;
+				bufferedUpdates.length = 0;
+				throw new Error("Antigravity ended the prompt before its MCP tool response settled");
+			}
 			await live.mcp?.endTurn();
 			await updateTail;
 			// AGY ends the replaced prompt before the current steer completes.
@@ -571,38 +602,30 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (contextUsed !== undefined) assistant.cliContextUsed = contextUsed;
 				}
 			}
-			if (chatId && !signal.aborted && !lateWork && !live.client.isClosed && reason === "stop" && (!appStopped || result?.stopReason === "cancelled" || result?.stopReason === "end_turn")) {
-				live.pendingQuestion = pendingQuestion;
-				live.expected = structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool)));
-				live.idleTimer = setTimeout(() => { void live?.cleanup(); }, SESSION_IDLE_MS);
-				live.idleTimer.unref?.();
-				keepAlive = true;
+			if (chatId && !signal.aborted && !uncertain && !lateWork && !live.client.isClosed && reason === "stop" && (!appStopped || result?.stopReason === "cancelled" || result?.stopReason === "end_turn")) {
+				candidate = { ...config, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, expected: structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool))) };
 			}
 		} catch (error) {
 			terminal = true;
 			connection.abort();
 			await live?.mcp?.endTurn();
 			await updateTail;
-			if (!appStopped || signal.aborted) await finishTurn(await flushAssistant(signal.aborted ? "aborted" : "error", error instanceof Error ? error.message : String(error)));
+			const failure = updateError ?? error;
+			if (!appStopped || signal.aborted || uncertain) await finishTurn(await flushAssistant(signal.aborted ? "aborted" : "error", failure instanceof Error ? failure.message : String(failure)));
 		} finally {
 			release();
 			clearTimeout(cancelTimer);
 			signal.removeEventListener("abort", onAbort);
-			unsubscribe?.();
 			detachClose?.();
 			live?.client.setPermissionHandler(() => false);
-			if (keepAlive && live && chatId) {
-				const idleSession = live;
-				idleSession.idleWatch = live.client.onUpdate((update, sessionId) => {
-					if (liveChatSessions.get(chatId) !== idleSession || sessionId !== idleSession.sessionId || !["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)) return;
-					// A native agent that continues after a confirmed end may have
-					// mutated its history. This session is no longer synchronized.
-					unsafeSessions.set(chatId, idleSession.sessionId);
-					try { opts.invalidateResume?.(); }
-					catch { console.error("Antigravity could not clear an unsynchronized resume reference"); }
-					void idleSession.cleanup();
-				});
-			} else await live?.cleanup();
+			const stopped = await live?.cleanup();
+			unsubscribe?.();
+			// A new native process and bearer are used for every app run.
+			// Publish only after the old process is confirmed stopped.
+			if (chatId && live && liveChatSessions.get(chatId) === live) {
+				liveChatSessions.delete(chatId);
+				if (stopped && candidate && !live.invalidated && !signal.aborted && !uncertain && !lateWork) candidates.set(chatId, candidate);
+			}
 		}
 		await emit({ type: "agent_end", messages: state.messages.slice(initialCount) });
 	};

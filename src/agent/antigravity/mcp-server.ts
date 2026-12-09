@@ -17,6 +17,10 @@ export const ACP_MCP_SERVER_NAME = "learnharness";
 
 const LOOPBACK_HOST = "127.0.0.1";
 const TOKEN_BYTES = 32;
+// Tool arguments are JSON, not learner file uploads. Allow large generated
+// text/SVG inputs while bounding allocations for even authenticated clients.
+const MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
+class RequestBodyTooLarge extends Error {}
 
 type RpcId = string | number | null;
 type MaybePromise<T> = T | Promise<T>;
@@ -34,15 +38,17 @@ export type DirectMcpCallbacks = ToolCallHooks & {
 	onToolUpdate?(toolCall: ToolCall, partialResult: AgentToolResult<unknown>): MaybePromise<void>;
 	/** Record the finalized result and return true if the app's turn policy ends the turn. */
 	onToolEnd(outcome: AgentToolCallOutcome): MaybePromise<boolean | void>;
-	/** After sending a non-stopping admitted call's MCP response, allow the app to advance its steering boundary. */
-	onToolResponse?(): void;
+	/** Settle a started call's response boundary, including an unsuccessful delivery. */
+	onToolResponse?(sent: boolean): void;
+	/** Uncertain transport/observer failures revoke admission and require native-run invalidation. */
+	onTransportFailure?(error: Error): void;
 	/** After revoking call admission and sending the stopping tool's real MCP response, cancel the ACP prompt. */
 	onStop?(): void;
 };
 
 export type DirectMcpServer = {
 	mcpServer: AcpMcpServerConfig;
-	/** The server advertises tools while idle but executes them only during an explicitly admitted turn. */
+	/** Admit exactly one app run per server/token. Never authorize a later run with this token. */
 	beginTurn(tools: readonly AgentTool<any, any>[], callbacks: DirectMcpCallbacks): void;
 	/** Revoke admission immediately, cancel calls and await settlement of started tool events. */
 	endTurn(): Promise<void>;
@@ -53,6 +59,8 @@ interface Turn {
 	tools: ReadonlyMap<string, AgentTool<any, any>>;
 	callbacks: DirectMcpCallbacks;
 	controller: AbortController;
+	accepting: boolean;
+	failureReported: boolean;
 	requests: Map<RpcId, AbortController>;
 	tail: Promise<void>;
 }
@@ -123,9 +131,12 @@ async function executeToolCall(
 ): Promise<AgentToolCallOutcome> {
 	const { callbacks } = turn;
 	const pendingUpdates: Promise<void>[] = [];
+	// An observer failing to record a tool call is not a retryable tool
+	// failure: the host transcript may be incomplete. Let the server revoke
+	// native admission rather than silently continue with an error result.
+	const { assistantMessage, context } = await callbacks.onToolStart(toolCall);
 	let outcome: AgentToolCallOutcome;
 	try {
-		const { assistantMessage, context } = await callbacks.onToolStart(toolCall);
 		signal.throwIfAborted();
 		// Pi's public single-call runner provides exactly the native argument
 		// healing, validation, hook, error, duration and result-override rules.
@@ -154,7 +165,9 @@ async function executeToolCall(
 			},
 			onUpdate: (partialResult) => {
 				if (signal.aborted) return;
-				const update = Promise.resolve(callbacks.onToolUpdate?.(toolCall, partialResult));
+				const update = Promise.resolve().then(() => {
+					if (!signal.aborted) return callbacks.onToolUpdate?.(toolCall, partialResult);
+				});
 				// Pi awaits these after execute returns. Handle early rejection
 				// immediately as well (execute may still be pending on abort).
 				void update.catch(() => undefined);
@@ -167,7 +180,8 @@ async function executeToolCall(
 	}
 	// Await already admitted app observers even on abort: they must not emit
 	// after the matching end event or into the following turn.
-	await Promise.allSettled(pendingUpdates);
+	const updateError = (await Promise.allSettled(pendingUpdates)).find(result => result.status === "rejected");
+	if (updateError?.status === "rejected") throw updateError.reason;
 	return signal.aborted ? errorOutcome(toolCall, "Operation aborted") : outcome;
 }
 
@@ -179,12 +193,61 @@ function isAuthorized(header: string | undefined, expected: Buffer): boolean {
 
 function readBody(req: http.IncomingMessage): Promise<string> {
 	return new Promise((resolve, reject) => {
-		let data = "";
-		req.setEncoding("utf8");
-		req.on("data", (chunk: string) => { data += chunk; });
-		req.on("end", () => resolve(data));
 		req.on("error", reject);
+		if (Number(req.headers["content-length"]) > MAX_REQUEST_BODY_BYTES) {
+			req.resume();
+			reject(new RequestBodyTooLarge());
+			return;
+		}
+		let bytes = 0;
+		let exceeded = false;
+		const chunks: Buffer[] = [];
+		req.on("data", (chunk: Buffer) => {
+			if (exceeded) return;
+			bytes += chunk.length;
+			if (bytes > MAX_REQUEST_BODY_BYTES) {
+				exceeded = true;
+				chunks.length = 0;
+				reject(new RequestBodyTooLarge());
+				return;
+			}
+			chunks.push(chunk);
+		});
+		req.on("end", () => { if (!exceeded) resolve(Buffer.concat(chunks).toString("utf8")); });
 	});
+}
+
+/** A queued res.end is not a finished response. A disconnect before finish
+ * leaves native tool execution uncertain; an ending turn must not hang on it. */
+function responseFinished(res: http.ServerResponse, signal: AbortSignal): Promise<boolean> {
+	return new Promise(resolve => {
+		const settle = (sent: boolean) => {
+			res.off("finish", finish);
+			res.off("close", close);
+			res.off("error", close);
+			signal.removeEventListener("abort", close);
+			resolve(sent);
+		};
+		const finish = () => settle(true);
+		const close = () => settle(res.writableFinished);
+		res.once("finish", finish);
+		res.once("close", close);
+		res.once("error", close);
+		signal.addEventListener("abort", close, { once: true });
+		if (res.writableFinished) finish();
+		else if (res.destroyed || signal.aborted) close();
+	});
+}
+
+function failTurn(turn: Turn, error: unknown): void {
+	turn.accepting = false;
+	turn.controller.abort();
+	if (turn.failureReported) return;
+	turn.failureReported = true;
+	// This notification may run inside an HTTP close/error listener. Even a
+	// failing observer cannot reopen admission or throw through Node's emitter.
+	try { turn.callbacks.onTransportFailure?.(error instanceof Error ? error : new Error(String(error))); }
+	catch { /* admission already revoked */ }
 }
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): boolean {
@@ -209,11 +272,13 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 	const expected = Buffer.from(authorization);
 	let mcpTools = tools.map(toMcpTool);
 	let currentTurn: Turn | undefined;
+	let admitted = false;
 	let closed = false;
 
 	const endTurn = async () => {
 		const turn = currentTurn;
 		if (!turn) return;
+		turn.accepting = false;
 		turn.controller.abort();
 		await turn.tail;
 		if (currentTurn === turn) currentTurn = undefined;
@@ -246,7 +311,12 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		let rpc: unknown;
 		try {
 			rpc = JSON.parse(await readBody(req));
-		} catch {
+		} catch (error) {
+			if (error instanceof RequestBodyTooLarge) {
+				res.setHeader("Connection", "close");
+				sendJson(res, 413, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request body too large" } });
+				return;
+			}
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
 			return;
 		}
@@ -258,7 +328,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		}
 		const { id, method } = rpc;
 		const params = isObject(rpc.params) ? rpc.params : undefined;
-		const isActive = () => turn !== undefined && currentTurn === turn && !turn.controller.signal.aborted;
+		const isActive = () => turn !== undefined && currentTurn === turn && turn.accepting && !turn.controller.signal.aborted;
 
 		// Notifications (no id) get 202 Accepted immediately.
 		if (id === undefined) {
@@ -312,32 +382,47 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		const controller = new AbortController();
 		turn.requests.set(id, controller);
 		const signal = AbortSignal.any([turn.controller.signal, controller.signal]);
-		res.on("close", () => { if (!res.writableEnded) controller.abort(); });
-		if (res.destroyed) controller.abort();
+		let started = false;
+		const onDisconnect = () => {
+			if (res.writableFinished) return;
+			controller.abort();
+			if (!turn.controller.signal.aborted && (started || turn.accepting)) failTurn(turn, new Error("Antigravity MCP tool response disconnected"));
+		};
+		res.on("close", onDisconnect);
+		res.on("error", onDisconnect);
+		if (res.destroyed) onDisconnect();
 		const toolCall: ToolCall = { type: "toolCall", id: `agy_${randomUUID()}`, name, arguments: args as JsonObject };
 		const work = turn.tail.then(async () => {
 			if (!isActive() || signal.aborted) {
 				callError("Operation aborted");
 				return;
 			}
-			const outcome = await executeToolCall(turn, tool, toolCall, signal);
-			const stop = await turn.callbacks.onToolEnd(outcome);
-			// A clean pose already recorded by the app closes the turn even if
-			// that individual HTTP response disconnected during settlement.
-			const shouldStop = stop === true && !turn.controller.signal.aborted;
-			if (shouldStop) turn.controller.abort();
+			started = true;
+			let sent = false;
+			let shouldStop = false;
 			try {
-				const sent = reply(toMcpResult(outcome));
-				if (sent && !shouldStop && isActive()) turn.callbacks.onToolResponse?.();
+				const outcome = await executeToolCall(turn, tool, toolCall, signal);
+				const stop = await turn.callbacks.onToolEnd(outcome);
+				shouldStop = stop === true && !turn.controller.signal.aborted;
+				// A clean pose closes admission immediately, but don't abort
+				// the response that the native runtime still needs to receive.
+				if (shouldStop) turn.accepting = false;
+				sent = reply(toMcpResult(outcome)) && await responseFinished(res, turn.controller.signal);
+				if (!sent && !turn.controller.signal.aborted) failTurn(turn, new Error("Antigravity MCP tool response was not delivered"));
+			} catch (error) {
+				failTurn(turn, error);
+				throw error;
 			} finally {
-				// Hand off the result before asking ACP to stop, not vice versa.
-				if (shouldStop) turn.callbacks.onStop?.();
+				// Every started call settles its boundary, even if the socket
+				// disappeared or an observer threw. A stop is clean only after
+				// the real result is sent; otherwise the native run is uncertain.
+				if (shouldStop && sent && !turn.controller.signal.aborted) turn.callbacks.onStop?.();
+				else turn.callbacks.onToolResponse?.(sent && !turn.failureReported);
 			}
 		});
-		// An observer failure must not allow another tool to run against an
-		// incompletely recorded transcript. Stop admission; the request itself
-		// reports the internal error via the outer handler.
-		turn.tail = work.catch(() => { turn.controller.abort(); });
+		// Observer failures may not admit later calls against an incompletely
+		// recorded transcript. Keep the queue drainable for endTurn.
+		turn.tail = work.catch(error => { failTurn(turn, error); });
 		try {
 			await work;
 		} finally {
@@ -366,11 +451,12 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			headers: [{ name: "Authorization", value: authorization }],
 		},
 		beginTurn: (nextTools, callbacks) => {
-			if (closed || currentTurn) throw new Error("LearnHarness MCP turn is not idle");
+			if (closed || admitted) throw new Error("LearnHarness MCP server is single-turn; create a new server for the next turn");
+			admitted = true;
 			mcpTools = nextTools.map(toMcpTool);
 			currentTurn = {
 				tools: new Map(nextTools.map((tool) => [tool.name, tool])), callbacks,
-				controller: new AbortController(), requests: new Map(), tail: Promise.resolve(),
+				controller: new AbortController(), accepting: true, failureReported: false, requests: new Map(), tail: Promise.resolve(),
 			};
 		},
 		endTurn,

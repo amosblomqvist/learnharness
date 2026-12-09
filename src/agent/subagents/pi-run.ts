@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { createAppAgent } from "../app-agent.ts";
+import type { RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { usageWasAdmitted } from "../subscription-request-cycle.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import { providerEventObserver } from "../provider-events.ts";
@@ -28,6 +29,8 @@ export interface SubagentRunOptions {
 	role?: ModelRole;
 	/** Explicit engine (also the off-network test seam); required without a role. */
 	engine?: PiEngine;
+	/** Offline native ACP fixture; analogous to an injected Pi stream. */
+	runAcp?: RunAcpBinary;
 	systemPrompt: string;
 	/** Initial transcript (continuation semantics: ends user / toolResult). */
 	messages?: AgentMessage[];
@@ -112,7 +115,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 				? { action: "end" }
 				: undefined;
 		},
-	}, { onUsage: opts.onUsage, acquireRequest: requests ? acquireNativeWorkerRequest : undefined });
+	}, { onUsage: opts.onUsage, acquireRequest: requests ? acquireNativeWorkerRequest : undefined, runAcp: opts.runAcp });
 
 	const onAbort = () => agent.abort();
 	opts.abortSignal?.addEventListener("abort", onAbort, { once: true });

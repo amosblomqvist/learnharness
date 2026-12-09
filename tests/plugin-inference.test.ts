@@ -16,6 +16,7 @@ import type { PluginModelSpec } from "../src/core/plugin-agents.ts";
 import type { PluginInferenceOptions, PluginInferenceRequest } from "../src/core/plugins.ts";
 import { usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../src/agent/subscription-request-cycle.ts";
 import { CLAUDE_CODE_PROVIDER } from "../src/agent/claude-code/constants.ts";
+import { ANTIGRAVITY_PROVIDER } from "../src/agent/antigravity/constants.ts";
 
 const spec = { provider: "fixture", id: "explicit-model", thinkingLevel: "medium" } as const;
 const usage = () => ({ input: 3, output: 4, cacheRead: 1, cacheWrite: 0, totalTokens: 8, cost: { input: 0.1, output: 0.2, cacheRead: 0.01, cacheWrite: 0, total: 0.31 } });
@@ -133,6 +134,22 @@ test("one-shot Claude Code calls never receive a reusable session id", async (t)
 	await collect(f.adapter.inference.stream(request(pin)));
 	assert.equal(f.calls.length, 2);
 	for (const call of f.calls) assert.equal(call.options.sessionId, undefined);
+});
+
+test("Antigravity rejects raw plugin stream and complete before discovery or engine access", async (t) => {
+	const pin = { ...spec, provider: ANTIGRAVITY_PROVIDER };
+	const f = fixture(t, { model: pin });
+	const forbidden = () => { throw new Error("Raw inference must not access connection state"); };
+	const adapter = createPluginInference({ signal: f.signal.signal, dataDirectory: f.directory }, {
+		catalog: forbidden, prepareModel: forbidden, providerKeyPresent: forbidden, engineForSpec: forbidden,
+	});
+	for (const purpose of ["user", "background"] as const) {
+		const req = { ...request(pin), purpose };
+		await assert.rejects(adapter.inference.complete(req), /not available for raw plugin inference/);
+		await assert.rejects(collect(adapter.inference.stream(req)), /not available for raw plugin inference/);
+	}
+	assert.deepEqual(ledger(f.directory), []);
+	assert.equal(f.calls.length, 0);
 });
 
 test("stream forwards native events without text-only conversion; native error states are returned by complete", async (t) => {

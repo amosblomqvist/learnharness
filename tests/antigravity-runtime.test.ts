@@ -5,18 +5,19 @@ import { createInterface } from "node:readline";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import test from "node:test";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
-import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { Type } from "typebox";
 import { askUserQuestionTool } from "../src/agent/tools.ts";
 import { newAnswerResult } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
-import { streamAntigravity, createAntigravityStream } from "../src/agent/antigravity/stream.ts";
+import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
+import { ANTIGRAVITY_CONFINEMENT_UNVERIFIED } from "../src/agent/antigravity/constants.ts";
 
 const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" });
 const offer = { configOptions: [{ id: "model", type: "select", currentValue: model.id, options: [{ value: model.id, name: model.name }] }] };
 type Request = { id?: number; method: string; params?: Record<string, unknown> };
-function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true) {
+function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } }) {
 	const observed: Request[] = [];
 	const events = new EventEmitter();
 	let processes = 0;
@@ -37,7 +38,7 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 			events.emit(message.method, message);
 			const respond = (result: unknown, id = message.id) => send({ jsonrpc: "2.0", id, result });
 			const update = (update: unknown, id = sessionId) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: id, update } });
-			if (message.method === "initialize") { if (initialize) respond({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" } }); }
+			if (message.method === "initialize") { if (initialize) respond({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: capabilities }); }
 			else if (message.method === "session/new") respond({ sessionId, ...offer });
 			else void Promise.resolve(handle(message, respond, update)).catch(error => send({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: String(error) } }));
 		});
@@ -46,7 +47,7 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 	return { run, observed, events, processes: () => processes, killed: () => killed };
 }
 function agent(options: AcpFrontendOptions, messages: AgentMessage[] = [], systemPrompt = "Tutor") {
-	return createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt, messages, thinkingLevel: "off" }, streamFn: streamAntigravity, steeringMode: "all" }), options);
+	return createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt, messages, thinkingLevel: "off" }, streamFn: rejectAntigravityStream, steeringMode: "all" }), options);
 }
 const user = (content: string): AgentMessage => ({ role: "user", timestamp: Date.now(), content });
 const text = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
@@ -140,37 +141,34 @@ test("native session resume requires a durable, exact synchronized projection an
 		assert.ok(next);
 		const third = agent({ chatId, runAcp: fixture.run, resume: next, invalidateResume: () => {} }, [...savedSecond, user("three")]);
 		await third.continue();
-		assert.equal(fixture.processes(), 2, "unchanged authoritative prefix keeps live process warm");
+		assert.equal(fixture.processes(), 3, "every run retires its prior process and resumes with fresh admission");
+		assert.equal(fixture.killed(), 3);
+		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 2);
 		assert.deepEqual(prompts(fixture).at(-1)?.params?.prompt, [{ type: "text", text: "three" }]);
 		const thirdSaved = transcript(third.state.messages);
 		const thirdRef = commitLiveAcpSession(chatId, thirdSaved);
 		assert.ok(thirdRef);
 		const edited = [...thirdSaved];
 		edited[0] = { ...edited[0] as Extract<AgentMessage, { role: "user" }>, content: "edited" };
-		const fourth = agent({ chatId, runAcp: fixture.run, resume: thirdRef, invalidateResume: () => {} }, [...edited, user("four")]);
-		await fourth.continue();
-		assert.equal(fixture.processes(), 3);
-		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 1, "edited prefix must not resume");
-		assert.match(JSON.stringify(prompts(fixture).at(-1)?.params?.prompt), /edited/);
-		const fourthSaved = transcript(fourth.state.messages);
-		const fourthRef = commitLiveAcpSession(chatId, fourthSaved);
-		assert.ok(fourthRef);
-		const fifth = agent({ chatId, runAcp: fixture.run, resume: fourthRef, invalidateResume: () => {} }, [...fourthSaved, user("phase changed")], "New teacher instructions");
-		await fifth.continue();
-		assert.equal(fixture.processes(), 4, "changed tutor phase/prompt requires a fresh native context");
-		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 1);
-		assert.match(JSON.stringify(prompts(fixture).at(-1)?.params?.prompt), /edited.*phase changed/);
-		const fifthSaved = transcript(fifth.state.messages).map((message, i) => ({ ...message, id: `saved-${i}` }));
-		const fifthRef = commitLiveAcpSession(chatId, fifthSaved);
-		assert.ok(fifthRef);
-		const compact = newCompactionMarker("Earlier learning summarized.", { firstKeptMessageId: fifthSaved.at(-2)!.id, tokensBefore: 1000, at: new Date().toISOString() });
-		const sixth = agent({ chatId, runAcp: fixture.run, resume: fifthRef, invalidateResume: () => {} }, [...fifthSaved, compact, user("post compaction")], "New teacher instructions");
-		await sixth.continue();
-		assert.equal(fixture.processes(), 5, "compaction invalidates native prefix, even when appended to durable history");
-		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 1);
-		const prompt = JSON.stringify(prompts(fixture).at(-1)?.params?.prompt);
-		assert.match(prompt, /Earlier learning summarized.*post compaction/);
-		assert.doesNotMatch(prompt, /edited/);
+		const savedWithIds = thirdSaved.map((message, i) => ({ ...message, id: `saved-${i}` }));
+		const compact = newCompactionMarker("Earlier learning summarized.", { firstKeptMessageId: savedWithIds.at(-2)!.id, tokensBefore: 1000, at: new Date().toISOString() });
+		const cases = [
+			{ chatId, resume: thirdRef, messages: [...edited, user("edited")] },
+			{ chatId: `${chatId}-other`, resume: thirdRef, messages: [...thirdSaved, user("different chat")] },
+			{ chatId, resume: { ...thirdRef, sessionId: "wrong-session" }, messages: [...thirdSaved, user("wrong session")] },
+			{ chatId, resume: thirdRef, messages: [...thirdSaved, user("phase changed")], systemPrompt: "New teacher instructions" },
+			{ chatId, resume: thirdRef, messages: [...savedWithIds, compact, user("post compaction")] },
+			{ chatId, resume: undefined, messages: [...thirdSaved, user("retry without reference")] },
+		];
+		for (const item of cases) {
+			let invalidated = false;
+			const rejected = agent({ chatId: item.chatId, resume: item.resume, runAcp: fixture.run, invalidateResume: () => { invalidated = true; } }, item.messages, item.systemPrompt);
+			await rejected.continue();
+			assert.equal(invalidated, true);
+			const last = rejected.state.messages.at(-1);
+			assert.ok(last?.role === "assistant" && last.stopReason === "error");
+			assert.equal(fixture.processes(), 3, "unverified history must never be replayed or resumed");
+		}
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
@@ -178,6 +176,7 @@ test("a builtin posed question resumes with only its actual learner answer, not 
 	let promptId: number | undefined;
 	let turns = 0;
 	const fixture = fakeAgy(async (message, respond, update) => {
+		if (message.method === "session/resume") { respond(offer); return; }
 		if (message.method === "session/cancel") { respond({ stopReason: "cancelled", usage: { inputTokens: 10, outputTokens: 2 } }, promptId); return; }
 		if (message.method !== "session/prompt") return;
 		if (++turns === 1) {
@@ -187,10 +186,17 @@ test("a builtin posed question resumes with only its actual learner answer, not 
 			const response = await fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask_user_question", arguments: { question: "What next?" } } }) });
 			const json = await response.json();
 			assert.equal(json.result.isError, false);
-		} else { update(text("Acknowledged")); respond({ stopReason: "end_turn" }); }
+		} else {
+			type Server = { url: string; headers: Array<{ name: string; value: string }> };
+			const oldServer = (fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Server[])[0]!;
+			const newServer = (fixture.observed.find(request => request.method === "session/resume")!.params!.mcpServers as Server[])[0]!;
+			const stale = await fetch(newServer.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(oldServer.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ask_user_question", arguments: { question: "Stale question" } } }) });
+			assert.equal(stale.status, 401, "a prior app turn bearer cannot be admitted by resumed native context");
+			update(text("Acknowledged")); respond({ stopReason: "end_turn" });
+		}
 	});
 	const chatId = "runtime-quiz-test";
-	const build = (options: AcpFrontendOptions, messages: AgentMessage[] = []) => createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", messages, tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: streamAntigravity }), options);
+	const build = (options: AcpFrontendOptions, messages: AgentMessage[] = []) => createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", messages, tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), options);
 	try {
 		const first = build({ chatId, runAcp: fixture.run });
 		await first.prompt("Ask me a question");
@@ -204,12 +210,42 @@ test("a builtin posed question resumes with only its actual learner answer, not 
 		const answer = newAnswerResult(call.id, call.name, { kind: "ask", questionText: "What next?", text: "Continue learning", dontKnow: false, answers: [], answeredAt: new Date().toISOString() });
 		const second = build({ chatId, runAcp: fixture.run, resume: reference, invalidateResume: () => {} }, [...canonical, answer]);
 		await second.continue();
-		assert.equal(fixture.processes(), 1);
+		assert.equal(fixture.processes(), 2);
+		assert.equal(fixture.killed(), 2);
+		assert.equal(second.state.messages.at(-1)?.role, "assistant");
+		assert.equal((second.state.messages.at(-1) as { stopReason?: string }).stopReason, "stop");
+		const firstSetup = fixture.observed.find(request => request.method === "session/new")!.params!;
+		const resumeSetup = fixture.observed.find(request => request.method === "session/resume")!.params!;
+		assert.equal(firstSetup.cwd, resumeSetup.cwd, "resume preserves stable scratch cwd");
+		assert.notDeepEqual(firstSetup.mcpServers, resumeSetup.mcpServers, "resume uses a fresh MCP endpoint and bearer");
 		const prompt = JSON.stringify(prompts(fixture).at(-1)?.params?.prompt);
 		assert.match(prompt, /Continue learning/);
 		assert.doesNotMatch(prompt, /Ask me a question|Question posed|Interrupted/);
 		assert.equal(fixture.observed.filter(request => request.method === "session/cancel").length, 1);
 	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("native resume rejects a response naming another session or a malformed result", { timeout: 5000 }, async () => {
+	for (const result of [{ ...offer, sessionId: "wrong" }, { ...offer, invalid: true }, [offer], null]) {
+		const fixture = fakeAgy((message, respond, update) => {
+			if (message.method === "session/resume") respond(result);
+			if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+		});
+		const chatId = "runtime-resume-malformed";
+		try {
+			const first = agent({ chatId, runAcp: fixture.run });
+			await first.prompt("one");
+			const saved = transcript(first.state.messages);
+			const reference = commitLiveAcpSession(chatId, saved);
+			assert.ok(reference);
+			const second = agent({ chatId, runAcp: fixture.run, resume: reference, invalidateResume() {} }, [...saved, user("two")]);
+			await second.continue();
+			assert.equal(prompts(fixture).length, 1);
+			const final = second.state.messages.at(-1);
+			assert.ok(final?.role === "assistant" && final.stopReason === "error");
+			assert.equal(commitLiveAcpSession(chatId, second.state.messages), undefined);
+		} finally { await closeLiveAcpSession(chatId); }
+	}
 });
 
 test("failed native resume is surfaced without replaying or issuing a prompt", { timeout: 5000 }, async () => {
@@ -232,9 +268,66 @@ test("failed native resume is surfaced without replaying or issuing a prompt", {
 		const final = second.state.messages.at(-1);
 		assert.ok(final?.role === "assistant");
 		assert.equal(final.stopReason, "error");
-		assert.match(final.errorMessage ?? "", /could not resume.*Retry/);
+		assert.match(final.errorMessage ?? "", /could not resume/);
 		assert.equal(prompts(fixture).length, 1);
 		assert.equal(commitLiveAcpSession(chatId, second.state.messages), undefined);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("post-tool preparation validates queued context before the native response; local refusal retires the session", { timeout: 5000 }, async () => {
+	let prepared = 0;
+	let delivered = false;
+	const fixture = fakeAgy(async (message, respond) => {
+		if (message.method !== "session/prompt") return;
+		const servers = fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>;
+		const server = servers[0]!;
+		const response = await fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture", arguments: {} } }) });
+		delivered = !((await response.json()).result?.isError) && response.ok;
+		respond({ stopReason: "end_turn" });
+	});
+	const tool = { name: "fixture", label: "Fixture", description: "Fixture", parameters: Type.Object({}), execute: async () => ({ content: [{ type: "text" as const, text: "result" }], details: {} }) };
+	const chatId = "runtime-post-tool-refusal";
+	const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [tool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream,
+		prepareNextTurnWithContext: () => ({ messages: [user("fresh reference")] }),
+		prepareRequest: request => { if (++prepared === 2) { assert.match(JSON.stringify(request.context.messages), /fresh reference/); assert.equal(delivered, false); throw new Error("Local post-tool refusal"); } },
+	}), { chatId, runAcp: fixture.run });
+	try {
+		await wrapped.prompt("task");
+		assert.equal(prepared, 2);
+		assert.equal(delivered, false);
+		const last = wrapped.state.messages.at(-1);
+		assert.ok(last?.role === "assistant" && last.stopReason === "error");
+		assert.match(last.errorMessage ?? "", /Local post-tool refusal/);
+		assert.equal(fixture.killed(), 1);
+		assert.equal(commitLiveAcpSession(chatId, wrapped.state.messages), undefined);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("an admitted MCP disconnect closes ACP and cannot publish a resume reference", { timeout: 5000 }, async () => {
+	const disconnect = new AbortController();
+	let executeStarted!: () => void;
+	const started = new Promise<void>(resolve => { executeStarted = resolve; });
+	const fixture = fakeAgy(async message => {
+		if (message.method !== "session/prompt") return;
+		const servers = fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>;
+		const server = servers[0]!;
+		await fetch(server.url, { signal: disconnect.signal, method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture", arguments: {} } }) }).catch(() => {});
+		// No native prompt response arrives; MCP disconnect alone must retire ACP.
+	});
+	const tool = { name: "fixture", label: "Fixture", description: "Fixture", parameters: Type.Object({}), execute: async (_id: string, _args: unknown, signal?: AbortSignal) => { executeStarted(); await new Promise<void>(resolve => signal?.addEventListener("abort", () => resolve(), { once: true })); return { content: [{ type: "text" as const, text: "aborted" }], details: {} }; } };
+	const chatId = "runtime-disconnect";
+	const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [tool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId, runAcp: fixture.run });
+	try {
+		const run = wrapped.prompt("task");
+		await started;
+		disconnect.abort();
+		await run;
+		const last = wrapped.state.messages.at(-1);
+		assert.ok(last?.role === "assistant" && last.stopReason === "error");
+		assert.match(last.errorMessage ?? "", /MCP tool response disconnected/);
+		assert.equal(fixture.killed(), 1);
+		assert.equal(wrapped.state.pendingToolCalls.size, 0);
+		assert.equal(commitLiveAcpSession(chatId, wrapped.state.messages), undefined);
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
@@ -280,7 +373,33 @@ test("abort while initializing releases the child without issuing session/new", 
 	assert.equal(fixture.killed(), 1);
 });
 
-test("tool-free stream preserves native occupancy and actual usage; ignores unrelated session updates", { timeout: 5000 }, async () => {
+test("native session setup requires advertised resume and HTTP MCP capabilities", async () => {
+	for (const capabilities of [{}, { sessionCapabilities: { resume: {} } }]) {
+		const fixture = fakeAgy(() => {}, "native-session", true, capabilities);
+		const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId: "runtime-capability-refusal", runAcp: fixture.run });
+		await wrapped.prompt("task");
+		assert.deepEqual(fixture.observed.map(request => request.method), ["initialize"]);
+		assert.equal(fixture.killed(), 1);
+		const last = wrapped.state.messages.at(-1);
+		assert.ok(last?.role === "assistant" && last.stopReason === "error");
+		assert.match(last.errorMessage ?? "", /does not advertise/);
+	}
+	const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true } });
+	const wrapped = agent({ chatId: "runtime-capability-refusal", runAcp: fixture.run });
+	await wrapped.prompt("task");
+	assert.deepEqual(fixture.observed.map(request => request.method), ["initialize"]);
+	assert.equal(fixture.killed(), 1);
+});
+
+test("production native launch remains unavailable without verified confinement", async () => {
+	const wrapped = agent({});
+	await wrapped.prompt("Do not start a native CLI");
+	const final = wrapped.state.messages.at(-1);
+	assert.ok(final?.role === "assistant" && final.stopReason === "error");
+	assert.equal(final.errorMessage, ANTIGRAVITY_CONFINEMENT_UNVERIFIED);
+});
+
+test("tool-free native agent preserves native occupancy and actual usage; ignores unrelated session updates", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method !== "session/prompt") return;
 		update(text("ignore"), "other");
@@ -290,8 +409,10 @@ test("tool-free stream preserves native occupancy and actual usage; ignores unre
 		update({ sessionUpdate: "usage_update", used: 0 });
 		respond({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 3, thoughtTokens: 2 } });
 	});
-	const stream = createAntigravityStream(fixture.run)(model, normalizeContext({ messages: [user("question") as Extract<AgentMessage, { role: "user" }>] }));
-	const result = await (await stream).result();
+	const wrapped = agent({ runAcp: fixture.run });
+	await wrapped.prompt("question");
+	const result = wrapped.state.messages.at(-1);
+	assert.ok(result?.role === "assistant");
 	assert.deepEqual(result.content, [{ type: "thinking", thinking: "thought" }, { type: "text", text: "reply" }]);
 	assert.equal((result as { cliContextUsed?: number }).cliContextUsed, 700);
 	assert.equal(result.usage.input, 10);

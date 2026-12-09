@@ -17,6 +17,9 @@ const catalogGlobal = globalThis as typeof globalThis & { [CATALOG_KEY]?: readon
 export function antigravityModels(): readonly Model<Api>[] {
 	return catalogGlobal[CATALOG_KEY] ?? [];
 }
+export function antigravityModel(id: string): Model<Api> | undefined {
+	return antigravityModels().find((model) => model.id === id);
+}
 export function setAntigravityModels(models: readonly Model<Api>[]): void {
 	catalogGlobal[CATALOG_KEY] = models;
 }

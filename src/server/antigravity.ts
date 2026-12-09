@@ -2,8 +2,8 @@ import { antigravityEnabled, refreshAntigravityCatalog } from "./antigravity-con
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 
 /** Explicit Settings check: bypass cached installation and model metadata. */
-export async function antigravityInstallationStatus() {
-	return refreshAntigravityCatalog({ force: true });
+export async function antigravityInstallationStatus(force = true) {
+	return refreshAntigravityCatalog({ force });
 }
 
 /** Same-origin browser intent, not user authentication. No CORS grants. */
@@ -22,5 +22,5 @@ export async function antigravityInstallationResponse(
 		return Response.json({ error: "Antigravity checks require a same-origin LearnHarness request." }, { status: 403, headers });
 	}
 	if (!enabled()) return Response.json({ error: "Antigravity is disabled." }, { status: 403, headers });
-	return Response.json(await inspect(), { headers });
+	return Response.json(await inspect(new URL(request.url).searchParams.get("refresh") !== "cached"), { headers });
 }

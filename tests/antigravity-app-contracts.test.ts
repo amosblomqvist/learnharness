@@ -12,7 +12,10 @@ const scratch = mkdtempSync(join(tmpdir(), "lh-agy-app-contracts-"));
 process.env.LH_DATA_DIR = scratch;
 process.env.LH_AUTH_FILE = join(scratch, "auth.json");
 after(() => rmSync(scratch, { recursive: true, force: true }));
-const { createProberAgent } = await import("../src/agent/teacher-agent.ts");
+const { createProberAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
+const { runSubagent } = await import("../src/agent/subagents/pi-run.ts");
+const { jobStore } = await import("../src/store/jobs.ts");
+const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts");
 const { modelFromAntigravityOffer } = await import("../src/agent/antigravity/catalog.ts");
 const { closeLiveAcpSession, commitLiveAcpSession } = await import("../src/agent/antigravity/acp-agent.ts");
 const { newUserMessage, pendingPluginQuestionOf } = await import("../src/core/native-messages.ts");
@@ -30,7 +33,7 @@ const engine = {
 	streamFn: () => { throw new Error("Native ACP must not run Pi inference"); },
 };
 
-const fixtureScript = `
+const fixtureScript = (promptProgram: string) => `
 const rl = require('node:readline').createInterface({ input: process.stdin });
 let server;
 const sessionId = 'fixture-session';
@@ -42,19 +45,22 @@ async function tool(name,args,id) {
 }
 rl.on('line', async line => {
   const request = JSON.parse(line);
-  if (request.method === 'initialize') reply(request.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.16'},agentCapabilities:{promptCapabilities:{image:true}}});
-  else if (request.method === 'session/new') {
+  if (request.method === 'initialize') reply(request.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.16'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{}}}});
+  else if (request.method === 'session/new' || request.method === 'session/resume') {
     server=request.params.mcpServers[0];
     reply(request.id,{sessionId,configOptions:[{id:'model',type:'select',currentValue:'gemini-4-neon',options:[{value:'gemini-4-neon',name:'Gemini Neon'}]}]});
   } else if (request.method === 'session/prompt') {
+    ${promptProgram}
+  }
+});`;
+const runFixture = (program: string): RunAcpBinary => (_args, options) => spawn(process.execPath, ["-e", fixtureScript(program)], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+const runAcp = runFixture(`
     const result=await tool('plugin_code',{question:'Write a value.',payload:{privateReference:'fixture-secret'}},1);
     if (result?.isError) return reply(request.id,{stopReason:'refusal'});
     // The host must close this run's tool admission at the successful pose.
     await tool('ordinary',{},2);
     reply(request.id,{stopReason:'cancelled',usage:{inputTokens:12,outputTokens:4,totalTokens:16}});
-  }
-});`;
-const runAcp: RunAcpBinary = (_args, options) => spawn(process.execPath, ["-e", fixtureScript], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+`);
 
 test("native teacher binds plugin question occurrence ledger before execution, closes tool admission and counts aggregate usage once", { timeout: 15_000 }, async () => {
 	const chatId = "agy-plugin-question";
@@ -89,6 +95,108 @@ test("native teacher binds plugin question occurrence ledger before execution, c
 		assert(dispatched[0]!.some(message => message.id === input.id), "dispatch reports its own assembled source context");
 		assert.equal(commitLiveAcpSession(chatId, canonical), undefined, "a plugin occurrence's canonical transcript cannot inherit a mismatched native acknowledgement prefix");
 	} finally { await closeLiveAcpSession(chatId); }
+});
+
+const ordinaryTool = (execute: () => void) => ({
+	name: "ordinary", label: "Ordinary", description: "Fixture tool", parameters: Type.Object({}),
+	execute: async () => { execute(); return { content: [{ type: "text" as const, text: "ok" }], details: null }; },
+});
+
+for (const stopRule of ["cap", "shouldStop"] as const) {
+	test(`native runSubagent stops host tool admission at ${stopRule} and prepares each observable continuation`, { timeout: 15_000 }, async () => {
+		let requests = 0;
+		let executions = 0;
+		const preparedAtExecution: number[] = [];
+		const steps: number[] = [];
+		const usages: number[] = [];
+		const result = await runSubagent([ordinaryTool(() => { executions++; preparedAtExecution.push(requests); })], {
+			engine, systemPrompt: "Fixture worker", prompt: "Perform the task",
+			...(stopRule === "cap" ? { maxTurns: 2 } : { shouldStop: (_message, results) => results.some(result => !result.isError) }),
+			beforeRequest: () => { requests++; },
+			onAssistantMessage: (_message, step) => steps.push(step),
+			onUsage: usage => usages.push(usage.totalTokens),
+			runAcp: runFixture(`
+				await tool('ordinary',{},1);
+				await tool('ordinary',{},2);
+				await tool('ordinary',{},3);
+				reply(request.id,{stopReason:'cancelled',usage:{inputTokens:12,outputTokens:4,totalTokens:16}});
+			`),
+		});
+		const expected = stopRule === "cap" ? 2 : 1;
+		assert.equal(executions, expected, "no admitted sibling after stop boundary");
+		assert.equal(requests, expected, "next native step prepared before next host execution");
+		assert.deepEqual(preparedAtExecution, Array.from({ length: expected }, (_, index) => index + 1));
+		assert.deepEqual(steps, preparedAtExecution);
+		assert.equal(result.newMessages.filter(message => message.role === "toolResult").length, expected);
+		assert.deepEqual(usages, [16], "usage represents the reported native prompt, not invented model requests");
+	});
+}
+
+const assessment = { strands: [{ strand: "derivative", assessment: "Floor: secants. Ceiling: limits untested." }], summary: "Begin with tangent slope." };
+
+test("successful native probe_done queues a single handoff and closes host tool admission", { timeout: 15_000 }, async () => {
+	const chat = chatStore.createChat("Probe stop");
+	let handoffs = 0;
+	let ordinary = 0;
+	const agent = createProberAgent({ chatId: chat.id, chatStore, jobStore, deliver: () => { handoffs++; }, spawn: () => {} }, {
+		chatId: chat.id, engine,
+		pluginContributions: () => ({ instructions: [], tools: [ordinaryTool(() => ordinary++)], questionTypes: [] }),
+		runAcp: runFixture(`
+			await tool('probe_done',{assessment:${JSON.stringify(assessment)}},1);
+			await tool('ordinary',{},2);
+			reply(request.id,{stopReason:'cancelled'});
+		`),
+	});
+	try {
+		await agent.prompt("Here is my answer.");
+		assert.equal(handoffs, 1);
+		assert.equal(ordinary, 0);
+		const result = agent.state.messages.find(message => message.role === "toolResult" && message.toolName === "probe_done");
+		assert(result?.role === "toolResult" && !result.isError);
+		assert.deepEqual(result.details, { ok: true });
+	} finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("successful native practice problem pose stops the run", { timeout: 15_000 }, async () => {
+	const chat = chatStore.createChat("Practice stop", "practice");
+	let ordinary = 0;
+	const agent = createPracticeAgent({ chatId: chat.id, chatStore }, {
+		chatId: chat.id, engine,
+		pluginContributions: () => ({ instructions: [], tools: [ordinaryTool(() => ordinary++)], questionTypes: [] }),
+		runAcp: runFixture(`
+			await tool('problem',{statement:'Compute 2+2.',mode:'recall',modelSolution:'4'},1);
+			await tool('ordinary',{},2);
+			reply(request.id,{stopReason:'cancelled'});
+		`),
+	});
+	try {
+		await agent.prompt("Give me a problem.");
+		assert.equal(ordinary, 0);
+		assert(agent.state.messages.some(message => message.role === "assistant" && message.content.some(content => content.type === "toolCall" && content.name === "problem")));
+		const result = agent.state.messages.find(message => message.role === "toolResult" && message.toolName === "problem");
+		assert(result?.role === "toolResult" && !result.isError);
+	} finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("native PDF reader receives page images and counts consulted pages through MCP", { timeout: 15_000 }, async () => {
+	const pages: number[] = [];
+	const usages: number[] = [];
+	const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+	const result = await runPdfReaderAgent({ path: join(import.meta.dirname, "fixtures", "sample-3page.pdf"), question: "Read page two." }, {
+		engine, onUsage: usage => usages.push(usage.totalTokens),
+		headless: { renderPdfPages: async (_path: string, requested: number[]) => { pages.push(...requested); return requested.map(page => ({ page, png })); } } as never,
+		runAcp: runFixture(`
+			const rendered=await tool('pdf_render',{pages:'2',dpi:100},1);
+			if (!rendered?.content.some(block=>block.type==='image')) return reply(request.id,{stopReason:'refusal'});
+			send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Page two read. (p. 2)\\nPages consulted: 2'}}}});
+			reply(request.id,{stopReason:'end_turn',usage:{inputTokens:12,outputTokens:4,totalTokens:16}});
+		`),
+	});
+	assert.deepEqual(pages, [2]);
+	assert.deepEqual(result.pagesRead, [2]);
+	assert.deepEqual(result.pagesConsulted, [2]);
+	assert.match(result.brief, /Page two read\./);
+	assert.deepEqual(usages, [16]);
 });
 
 test("native teacher validates the actual drained initial context and refuses before starting ACP", async () => {

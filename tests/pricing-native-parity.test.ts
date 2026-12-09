@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateCost, type Usage } from "@earendil-works/pi-ai";
-import { piModels } from "../src/agent/models.ts";
+import { piEngineForSpec, piModels } from "../src/agent/models.ts";
 import { modelFromAntigravityOffer, setAntigravityModels } from "../src/agent/antigravity/catalog.ts";
 import { isSubscriptionModel } from "../src/core/prices.ts";
 import { callCost, jobCost } from "../src/server/pricing.ts";
@@ -32,7 +32,8 @@ test("a dynamically offered Antigravity model's zero rate placeholder is neither
 	const id = `${model.provider}:${model.id}`;
 	setAntigravityModels([model]);
 	try {
-		assert.equal(piModels().getModel(model.provider, model.id), model);
+		assert.equal(piModels().getModel(model.provider, model.id), undefined);
+		assert.equal(piEngineForSpec({ provider: model.provider, id: model.id }).model, model);
 		assert.equal(calculateCost(model, nativeUsage(1_000)).total, 0);
 		assert.equal(callCost(saved(nativeUsage(1_000)), id), null);
 		assert.equal(isSubscriptionModel(id), false);
