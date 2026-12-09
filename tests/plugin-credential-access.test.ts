@@ -44,13 +44,28 @@ describe("plugin credential files", () => {
 		}
 	});
 
-	it("read refuses the key file and walks skip it", async () => {
-		fs.mkdirSync(core, { recursive: true });
-		fs.writeFileSync(path.join(core, "credentials.json"), JSON.stringify({ version: 1, keys: { elevenlabs: "synthetic-key" } }));
-		fs.writeFileSync(path.join(core, "settings.json"), JSON.stringify({ version: 1 }));
-		assert.throws(() => resolveSourcePath(path.join(core, "credentials.json")), /Access denied/);
+	it("refuses protected files and visits every ordinary file in both plugin roots", async () => {
+		const allowed: string[] = [];
+		const policy = { restricted: true, folders: [DATA], unavailable: [] };
+		for (const directory of [core, community]) {
+			fs.mkdirSync(directory, { recursive: true });
+			for (const name of ["credentials.json", TEMP]) {
+				const file = path.join(directory, name);
+				fs.writeFileSync(file, "{}"); // inert placeholder, not a credential
+				assert.throws(() => resolveSourcePath(file), /Access denied: .*protected location/);
+				assert.throws(() => resolveSourcePath(file, policy), /Access denied: .*protected location/);
+			}
+			for (const name of ["settings.json", "notes.txt"]) {
+				const file = path.join(directory, name);
+				fs.writeFileSync(file, "{}");
+				assert.equal(resolveSourcePath(file), file);
+				assert.equal(resolveSourcePath(file, policy), file);
+				allowed.push(file);
+			}
+		}
 		const visited: string[] = [];
-		await walkFiles(DATA, (file) => { visited.push(path.basename(file)); return true; });
-		assert.deepEqual(visited.sort(), ["settings.json"]);
+		const result = await walkFiles(DATA, (file) => { visited.push(file); return false; }, undefined, { policy });
+		assert.deepEqual(result, { timedOut: false, aborted: false });
+		assert.deepEqual(visited.sort(), allowed.sort());
 	});
 });
