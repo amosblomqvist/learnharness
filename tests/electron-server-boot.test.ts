@@ -83,6 +83,10 @@ describe("electron main logger", () => {
 });
 
 describe("electron server boot", () => {
+	it("probes readiness on /healthz, not the home page", () => {
+		assert.match(mainSource, /await waitUntilUp\(new URL\("\/healthz", url\)\.href\)/);
+	});
+
 	it("starts the server with a compile cache under userData", () => {
 		const f = boot();
 		runInContext("startServer(4321)", f.context);
