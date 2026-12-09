@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import { createAppAgent } from "../app-agent.ts";
 import type { AssistantMessage, Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
 import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
-import { closeLiveAcpSession, createAcpFrontendAgent, type RunAcpBinary } from "../antigravity/acp-agent.ts";
+import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
-import { createWorkerRequestScope } from "../worker-request-admission.ts";
+import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import type { VisualResult } from "../../core/contracts.ts";
 import type { LearnerImage } from "../tools/learner-image.ts";
 import type { PdfFigureImage, PdfFigureSource } from "../tools/pdf-figure.ts";
@@ -410,7 +411,8 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 						]
 					: []),
 			];
-			const baseAgent = new Agent({
+			let turns = 0;
+			const agent = createAppAgent({
 				identity: APP_IDENTITY,
 				sessionId,
 				initialState: {
@@ -421,9 +423,18 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					messages: messages as AgentMessage[],
 				},
 				streamFn: streamEngine.streamFn,
-			});
-			const agent = createAcpFrontendAgent(baseAgent, {
+				...(opts.chatId ? { onProviderStreamEvent: providerEventObserver(opts.chatId, "job:visualMaker") } : {}),
+				prepareRequest: (request) => {
+					opts.abortSignal?.throwIfAborted();
+					capture?.begin(request.model, request.context, request.thinkingLevel);
+				},
+				finishTurn: () => {
+					turns++;
+					if (maxIterations !== undefined && turns >= maxIterations) return { action: "end" };
+				},
+			}, {
 				chatId: acpSessionKey,
+				acquireRequest: acquireNativeWorkerRequest,
 				onUsage: (usage) => opts.onUsage?.(usage),
 				runAcp: opts.runAcp,
 			});
@@ -452,7 +463,9 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 				}
 				if (errorMessage !== undefined) throw new Error(errorMessage);
 				const maxNudges = maxIterations === undefined ? 3 : Math.max(0, maxIterations - 1);
-				for (let nudge = 0; currentSvg && renderedSvg !== currentSvg && nudge < maxNudges; nudge++) {
+				for (let nudge = 0; currentSvg && renderedSvg !== currentSvg && nudge < maxNudges &&
+					(maxIterations === undefined || turns < maxIterations); nudge++) {
+					commitLiveAcpSession(acpSessionKey, agent.state.messages);
 					let png: Buffer;
 					try {
 						png = await render(currentSvg);

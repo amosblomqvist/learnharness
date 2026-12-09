@@ -4,7 +4,7 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type Model, type Api, type StreamFunction } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { configureWorkerRequestAdmission, createWorkerRequestScope, refreshWorkerRequestAdmission, workerRequestStream } from "../src/agent/worker-request-admission.ts";
+import { acquireNativeWorkerRequest, configureWorkerRequestAdmission, createWorkerRequestScope, refreshWorkerRequestAdmission, workerRequestStream } from "../src/agent/worker-request-admission.ts";
 import { usageWasAdmitted } from "../src/agent/subscription-request-cycle.ts";
 
 const key = Symbol.for("lh.worker-request-admission.pool.v1");
@@ -64,6 +64,30 @@ test("default global capacity is eight, FIFO spans distinct wrappers, and wrappi
 	assert.equal(globals[key]?.active, 8);
 	for (const source of [...a.sources, ...b.sources]) finish(source);
 	await Promise.all(results);
+});
+
+test("native ACP spans share the stream FIFO, release for host tools, and cancel before dispatch", async () => {
+	configureWorkerRequestAdmission(() => 1);
+	const native = new AbortController();
+	const release = await acquireNativeWorkerRequest(native.signal);
+	const f = fixture(), pending = f.call().result();
+	const queuedNative = new AbortController();
+	const cancelled = acquireNativeWorkerRequest(queuedNative.signal);
+	await tick();
+	assert.equal(f.sources.length, 0, "native span owns the same permit");
+	assert.equal(globals[key]?.queue.length, 2);
+	queuedNative.abort();
+	await assert.rejects(cancelled, { name: "AbortError" });
+	release(); release();
+	await tick();
+	assert.equal(f.sources.length, 1, "host tool wait leaves the permit available to ordinary requests");
+	const next = acquireNativeWorkerRequest(native.signal);
+	finish(f.sources[0]!);
+	await pending;
+	const releaseNext = await next;
+	native.abort();
+	releaseNext();
+	assert.equal(globals[key]?.active, 0);
 });
 
 test("live increase drains immediately; decrease does not cancel active streams", async () => {

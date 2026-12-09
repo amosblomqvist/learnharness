@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import { createAppAgent } from "../app-agent.ts";
 import type { AssistantMessage, Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
@@ -7,10 +8,10 @@ import { Type } from "typebox";
 import { resolveSourcePath } from "../tools/fs-shared.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
-import { closeLiveAcpSession, createAcpFrontendAgent, type RunAcpBinary } from "../antigravity/acp-agent.ts";
+import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
-import { createWorkerRequestScope } from "../worker-request-admission.ts";
+import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
 import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
@@ -307,7 +308,8 @@ export async function runPdfReaderAgent(
 					},
 				},
 			];
-			const baseAgent = new Agent({
+			let turns = 0;
+			const agent = createAppAgent({
 				identity: APP_IDENTITY,
 				sessionId,
 				initialState: {
@@ -318,9 +320,18 @@ export async function runPdfReaderAgent(
 					messages: messages as AgentMessage[],
 				},
 				streamFn: streamEngine.streamFn,
-			});
-			const agent = createAcpFrontendAgent(baseAgent, {
+				...(opts.chatId ? { onProviderStreamEvent: providerEventObserver(opts.chatId, "job:pdfReader") } : {}),
+				prepareRequest: (request) => {
+					opts.abortSignal?.throwIfAborted();
+					capture?.begin(request.model, request.context, request.thinkingLevel);
+				},
+				finishTurn: () => {
+					turns++;
+					if (maxIterations !== undefined && turns >= maxIterations) return { action: "end" };
+				},
+			}, {
 				chatId: acpSessionKey,
+				acquireRequest: acquireNativeWorkerRequest,
 				onUsage: (usage) => opts.onUsage?.(usage),
 				runAcp: opts.runAcp,
 			});
@@ -348,7 +359,8 @@ export async function runPdfReaderAgent(
 					throw err;
 				}
 				if (errorMessage !== undefined) throw new Error(errorMessage);
-				if (consulted.size === 0 && !nudged && (maxIterations === undefined || maxIterations > 1)) {
+				if (consulted.size === 0 && !nudged && (maxIterations === undefined || turns < maxIterations)) {
+					commitLiveAcpSession(acpSessionKey, agent.state.messages);
 					nudged = true;
 					await agent.prompt({
 						role: "user",

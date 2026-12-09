@@ -18,6 +18,7 @@ import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-val
  * so supplying it never initializes host stores, accounts, or model collections. */
 export interface PluginInferenceDeps {
 	catalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>;
+	prepareModel?(provider: string): Promise<void> | undefined;
 	providerKeyPresent(provider: string): boolean | Promise<boolean>;
 	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle): PiEngine | Promise<PiEngine>;
 }
@@ -87,6 +88,7 @@ export function createPluginInference(
 		if (injected) return Promise.resolve(injected);
 		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
 			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
+			prepareModel: (provider) => provider === ANTIGRAVITY_PROVIDER ? catalog.refreshConnectionCatalog(provider) : undefined,
 		}));
 	};
 	const catalog = async (caller = signal) => {
@@ -95,6 +97,8 @@ export function createPluginInference(
 	};
 	const available = async (spec: PluginModelSpec, caller: AbortSignal) => {
 		const deps = await bounded(dependencies(), caller);
+		const preparation = deps.prepareModel?.(spec.provider);
+		if (preparation) await bounded(preparation, caller);
 		const listing = await bounded(deps.catalog(), caller);
 		if (!listing.providers.some((p) => p.id === spec.provider)) throw new Error(`Unknown model provider: ${spec.provider}`);
 		if (!await bounded(deps.providerKeyPresent(spec.provider), caller)) {

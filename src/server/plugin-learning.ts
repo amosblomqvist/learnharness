@@ -30,7 +30,10 @@ export function createPluginLearningData(deps: PluginLearningDeps): PluginLearni
 		listSessions: () => deps.chatStore.listChats().map((s) => ({ ...s, busy: deps.isBusy(s.id), compacting: deps.isCompacting(s.id) })),
 		getSession: (id) => {
 			if (typeof id !== "string" || !/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid learning session id");
-			return deps.chatStore.getChat(id);
+			const stored = deps.chatStore.getChat(id);
+			if (!stored) return null;
+			const { antigravityResume: _nativeSession, ...record } = stored;
+			return record;
 		},
 		graph: () => graphSnapshot({ chatStore: deps.chatStore, graphStore: deps.graphStore }),
 		readGraphFile: (name) => {

@@ -10,6 +10,7 @@
  */
 
 import type { LhMessage } from "./native-messages.ts";
+import type { AntigravityResumeReference, StoredChatRecord } from "./antigravity-resume.ts";
 import type { PluginAgentRecord } from "./plugin-agents.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
@@ -58,7 +59,9 @@ export interface ChatStore {
 	 *  (absent = teach, the default). */
 	createChat(title: string, kind?: "practice"): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
-	getChat(id: string): ChatRecord | null;
+	getChat(id: string): StoredChatRecord | null;
+	/** Local provider resume cache; absent clears it without changing activity. */
+	saveAntigravityResume(id: string, reference?: AntigravityResumeReference): void;
 	/** All sessions, newest activity first (the sidebar's list view). */
 	listChats(): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent

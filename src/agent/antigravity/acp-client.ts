@@ -14,186 +14,171 @@ export type AcpUsage = {
 	totalTokens?: number;
 };
 
-export type AcpSessionUpdate =
-	| { sessionUpdate: "agent_message_chunk"; content?: { type?: string; text?: string } }
-	| { sessionUpdate: "agent_thought_chunk"; content?: { type?: string; text?: string } }
-	| { sessionUpdate: "usage_update"; used?: number; size?: number }
-	| { sessionUpdate: "tool_call"; toolCallId?: string; name?: string; args?: Record<string, unknown>; status?: string }
-	| { sessionUpdate: "tool_call_update"; toolCallId?: string; status?: string }
-	| { sessionUpdate: string; [key: string]: unknown };
-
-export type AcpPromptResult = {
-	stopReason?: string;
-	usage?: AcpUsage;
-};
-
-type JsonRpcResponse = {
-	jsonrpc?: string;
-	id?: number | string;
-	result?: unknown;
-	error?: { code?: number; message?: string; data?: unknown };
-	method?: string;
-	params?: Record<string, unknown>;
-};
+export type AcpSessionUpdate = { sessionUpdate: string; [key: string]: unknown };
+export type AcpPromptResult = { stopReason?: string; usage?: AcpUsage };
 
 type PendingRequest = {
+	method: string;
 	resolve: (value: unknown) => void;
 	reject: (error: Error) => void;
 };
-
 export type AcpPermissionHandler = (params: Record<string, unknown>) => boolean;
+export type AcpRequestOptions = { signal?: AbortSignal; timeoutMs?: number; onSent?: () => void };
 
 export class AcpClient {
 	private nextId = 1;
 	private readonly pending = new Map<number, PendingRequest>();
-	private readonly updateListeners = new Set<(update: AcpSessionUpdate) => void>();
+	private readonly updateListeners = new Set<(update: AcpSessionUpdate, sessionId?: string) => void>();
 	private readonly closeListeners = new Set<(error: Error | null) => void>();
+	private readonly rl: ReturnType<typeof createInterface>;
 	private closed = false;
-	private stderrTail = "";
+	private exited = false;
+	private readonly exitedPromise: Promise<void>;
 
 	constructor(
 		private readonly child: ChildProcessWithoutNullStreams,
-		private readonly allowPermission?: AcpPermissionHandler,
+		private allowPermission: AcpPermissionHandler = () => false,
 	) {
-		const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
-		rl.on("line", (line) => this.handleLine(line));
-
-		child.stderr.on("data", (chunk: Buffer) => {
-			this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-4_000);
+		this.exitedPromise = new Promise(resolve => {
+			const exited = () => { this.exited = true; resolve(); };
+			child.once("close", exited);
+			// Spawn failure has no live process to wait for.
+			child.once("error", () => { if (child.pid === undefined) exited(); });
 		});
-
+		this.rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+		this.rl.on("line", (line) => this.handleLine(line));
+		this.rl.on("close", () => this.handleClose(new Error("agy acp output closed")));
+		// Drain stderr; native sign-in diagnostics may contain authorization URLs.
+		child.stderr.resume();
 		child.on("error", (error) => this.handleClose(error));
-		child.on("exit", (code, signal) => {
-			const detail = this.stderrTail.trim();
-			const reason = code === 0 || this.closed
-				? null
-				: new Error(detail || `agy acp exited (${signal ?? `code ${code ?? "unknown"}`})`);
-			this.handleClose(reason);
+		child.stdin.on("error", (error) => this.handleClose(error));
+		child.stdout.on("error", (error) => this.handleClose(error));
+		child.on("close", (code, signal) => {
+			this.handleClose(new Error(`agy acp exited (${signal ?? `code ${code ?? "unknown"}`})`));
 		});
 	}
 
-	get isClosed(): boolean {
-		return this.closed;
-	}
+	get isClosed(): boolean { return this.closed; }
 
-	onUpdate(listener: (update: AcpSessionUpdate) => void): () => void {
+	setPermissionHandler(handler: AcpPermissionHandler): void { this.allowPermission = handler; }
+
+	onUpdate(listener: (update: AcpSessionUpdate, sessionId?: string) => void): () => void {
 		this.updateListeners.add(listener);
 		return () => this.updateListeners.delete(listener);
 	}
 
 	onClose(listener: (error: Error | null) => void): () => void {
+		if (this.closed) { listener(null); return () => {}; }
 		this.closeListeners.add(listener);
 		return () => this.closeListeners.delete(listener);
 	}
 
-	request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
-		if (this.closed) {
-			return Promise.reject(new Error("agy acp connection is closed"));
-		}
+	request<T = unknown>(method: string, params?: Record<string, unknown>, options: AcpRequestOptions = {}): Promise<T> {
+		if (this.closed) return Promise.reject(new Error("agy acp connection is closed"));
+		if (options.signal?.aborted) return Promise.reject(new Error("Request was aborted"));
 		const id = this.nextId++;
 		return new Promise<T>((resolve, reject) => {
-			this.pending.set(id, {
-				resolve: (value) => resolve(value as T),
-				reject,
-			});
-			const payload = JSON.stringify({ jsonrpc: "2.0", id, method, ...(params !== undefined ? { params } : {}) });
-			this.child.stdin.write(`${payload}\n`, (error) => {
-				if (error) {
-					this.pending.delete(id);
-					reject(error);
-				}
-			});
+			const timeoutMs = options.timeoutMs ?? (method === "session/prompt" ? 0 : 30_000);
+			const timer = timeoutMs > 0 ? setTimeout(() => fail(new Error(`agy acp ${method} timed out`)), timeoutMs) : undefined;
+			const onAbort = () => fail(new Error("Request was aborted"));
+			const cleanup = () => {
+				clearTimeout(timer);
+				options.signal?.removeEventListener("abort", onAbort);
+				this.pending.delete(id);
+			};
+			const fail = (error: Error) => { cleanup(); reject(error); };
+			let confirmed = !options.onSent;
+			let received = false;
+			let response: unknown;
+			const finish = () => { cleanup(); resolve(response as T); };
+			this.pending.set(id, { method, resolve: (value) => { received = true; response = value; if (confirmed) finish(); }, reject: fail });
+			options.signal?.addEventListener("abort", onAbort, { once: true });
+			try { this.write({ jsonrpc: "2.0", id, method, params }, () => {
+				try {
+					options.onSent?.();
+					confirmed = true;
+					if (received) finish();
+				} catch (error) { fail(error instanceof Error ? error : new Error(String(error))); this.close(); }
+			}); }
+			catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }
 		});
 	}
 
 	notify(method: string, params?: Record<string, unknown>): void {
-		if (this.closed) return;
-		const payload = JSON.stringify({ jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) });
-		this.child.stdin.write(`${payload}\n`);
+		if (!this.closed) this.write({ jsonrpc: "2.0", method, params });
 	}
 
-	close(): void {
+	close(): void { this.handleClose(null); }
+
+	/** Retire a native session writer before another process may resume it. */
+	async closeAndWait(): Promise<boolean> {
+		this.close();
+		const wait = async (milliseconds: number) => {
+			if (this.exited || this.child.exitCode != null || this.child.signalCode != null) return true;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try { return await Promise.race([this.exitedPromise.then(() => true), new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), milliseconds); })]); }
+			finally { clearTimeout(timer); }
+		};
+		if (await wait(2_000)) return true;
+		try { this.child.kill("SIGKILL"); } catch { /* already exited */ }
+		return wait(2_000);
+	}
+
+	private write(payload: object, onSent?: () => void): void {
 		if (this.closed) return;
-		this.closed = true;
-		try {
-			this.child.stdin.end();
-		} catch {
-			// ignore
-		}
-		try {
-			this.child.kill();
-		} catch {
-			// ignore
-		}
-		this.rejectPending(new Error("agy acp connection closed"));
+		this.child.stdin.write(`${JSON.stringify(payload)}\n`, (error) => {
+			if (error) this.handleClose(error);
+			else if (!this.closed) onSent?.();
+		});
 	}
 
 	private handleLine(line: string): void {
-		const trimmed = line.trim();
-		if (!trimmed) return;
-		let msg: JsonRpcResponse;
-		try {
-			msg = JSON.parse(trimmed) as JsonRpcResponse;
-		} catch {
-			return;
-		}
-
-		// Response to one of our outgoing requests
+		if (this.closed) return;
+		let msg: Record<string, unknown>;
+		try { msg = JSON.parse(line); } catch { return; }
+		if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
 		if (typeof msg.id === "number" && !msg.method) {
 			const entry = this.pending.get(msg.id);
 			if (!entry) return;
-			this.pending.delete(msg.id);
-			if (msg.error) {
-				entry.reject(new Error(msg.error.message || `ACP error ${msg.error.code ?? "unknown"}`));
-			} else {
-				entry.resolve(msg.result);
-			}
+			const error = msg.error as { message?: string; code?: number } | undefined;
+			// Vendor errors may embed credentials, authorization URLs and local
+			// paths. Keep protocol operation and numeric code, never raw data.
+			if (error) entry.reject(new Error(`Antigravity rejected ${entry.method} (ACP error ${typeof error.code === "number" ? error.code : "unknown"})`));
+			else entry.resolve(msg.result);
 			return;
 		}
-
-		// Server-initiated notification: session/update
+		const params = (msg.params ?? {}) as Record<string, unknown>;
 		if (msg.method === "session/update") {
-			const update = msg.params?.update as AcpSessionUpdate | undefined;
-			if (update && typeof update === "object") {
-				for (const listener of this.updateListeners) listener(update);
+			if ((params._meta as { isReplay?: unknown } | undefined)?.isReplay === true) return;
+			const update = params.update as AcpSessionUpdate | undefined;
+			if (update && typeof update.sessionUpdate === "string") {
+				for (const listener of this.updateListeners) listener(update, typeof params.sessionId === "string" ? params.sessionId : undefined);
 			}
 			return;
 		}
-
-		// Server-initiated permission request (scoped to LearnHarness MCP tools)
-		if ((typeof msg.id === "number" || typeof msg.id === "string") && msg.method === "session/request_permission") {
-			const params = msg.params ?? {};
-			const allowed = this.allowPermission ? this.allowPermission(params) : true;
-			const options = (params.options as Array<{ optionId?: string; kind?: string }> | undefined) ?? [];
-			let chosen: { optionId?: string } | undefined;
-			if (allowed) {
-				chosen = options.find((opt) => opt.kind === "allow_always")
-					?? options.find((opt) => opt.kind === "allow_once")
-					?? options[0];
-			} else {
-				chosen = options.find((opt) => opt.kind === "reject_once")
-					?? options.find((opt) => opt.kind === "reject_always");
-			}
-			const response = chosen?.optionId
-				? { outcome: { outcome: "selected", optionId: chosen.optionId } }
-				: { outcome: { outcome: "cancelled" } };
-			this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: response })}\n`);
+		if (typeof msg.id !== "number" && typeof msg.id !== "string") return;
+		if (msg.method === "session/request_permission") {
+			const allowed = this.allowPermission(params);
+			const options = Array.isArray(params.options) ? params.options as Array<{ optionId?: string; kind?: string }> : [];
+			const chosen = (allowed ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"])
+				.map(kind => options.find(option => option?.kind === kind && typeof option.optionId === "string")).find(Boolean);
+			this.write({ jsonrpc: "2.0", id: msg.id, result: { outcome: chosen?.optionId
+				? { outcome: "selected", optionId: chosen.optionId }
+				: { outcome: "cancelled" } } });
+		} else if (typeof msg.method === "string") {
+			this.write({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not supported" } });
 		}
 	}
 
 	private handleClose(error: Error | null): void {
-		const wasClosed = this.closed;
+		if (this.closed) return;
 		this.closed = true;
-		this.rejectPending(error ?? new Error("agy acp process exited"));
-		if (!wasClosed || error) {
-			for (const listener of this.closeListeners) listener(error);
-		}
+		this.rl.close();
+		try { this.child.stdin.end(); } catch { /* already closed */ }
+		try { this.child.kill(); } catch { /* already exited */ }
+		for (const entry of this.pending.values()) entry.reject(error ?? new Error("agy acp connection closed"));
+		for (const listener of this.closeListeners) listener(error);
 		this.closeListeners.clear();
 		this.updateListeners.clear();
-	}
-
-	private rejectPending(error: Error): void {
-		for (const entry of this.pending.values()) entry.reject(error);
-		this.pending.clear();
 	}
 }

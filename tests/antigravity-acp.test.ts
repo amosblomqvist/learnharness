@@ -8,7 +8,7 @@ import { buildAcpPromptBlocks, isLearnHarnessPermissionRequest } from "../src/ag
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
 import { inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
-import { ANTIGRAVITY_MODELS, toAcpModelId } from "../src/agent/antigravity/provider.ts";
+import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "../src/agent/antigravity/transcript.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION } from "../src/core/contracts/antigravity.ts";
 
@@ -41,16 +41,6 @@ test("inspectAntigravityInstallation classifies version states", async () => {
 	);
 	assert.equal(old.state, "update-required");
 	assert.equal(old.version, "1.4.0");
-});
-
-test("toAcpModelId maps base models and thinking levels cleanly", () => {
-	assert.equal(toAcpModelId("gemini-4-neon", "low"), "gemini-4-neon-low");
-	assert.equal(toAcpModelId("gemini-4-neon", "medium"), "gemini-4-neon-medium");
-	assert.equal(toAcpModelId("gemini-4-neon", "xhigh"), "gemini-4-neon-xhigh");
-	assert.equal(toAcpModelId("gemini-4-carbon", "xhigh"), "gemini-4-carbon-high");
-	assert.equal(toAcpModelId("claude-sonnet-5-5", undefined), "claude-sonnet-5-5-medium");
-	assert.equal(toAcpModelId("gemini-pro-orchestrator-neon", "high"), "gemini-pro-orchestrator-neon");
-	assert.ok(ANTIGRAVITY_MODELS.some((m) => m.id === "gemini-4-neon"));
 });
 
 test("toAcpPromptBlocks preserves text and images", () => {
@@ -186,12 +176,12 @@ test("runVisualMaker routes Antigravity provider through ACP MCP tools instead o
 		rl.on("line", async (line) => {
 			const msg = JSON.parse(line);
 			if (msg.method === "initialize") {
-				send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+				send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" } } });
 			} else if (msg.method === "session/new") {
 				const srv = msg.params.mcpServers[0];
 				mcpUrl = srv.url;
 				mcpAuth = srv.headers.find((h) => h.name === "Authorization").value;
-				send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess_vm", models: { currentModelId: "gemini-4-neon-medium" } } });
+				send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess_vm", configOptions: [{ id: "model", type: "select", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon", name: "Gemini Neon" }] }] } });
 			} else if (msg.method === "session/set_model") {
 				send({ jsonrpc: "2.0", id: msg.id, result: {} });
 			} else if (msg.method === "session/prompt") {
@@ -209,7 +199,7 @@ test("runVisualMaker routes Antigravity provider through ACP MCP tools instead o
 		{ brief: "Draw a circle" },
 		{
 			engine: {
-				model: ANTIGRAVITY_MODELS.find((m) => m.id === "gemini-4-neon")!,
+				model: modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" }),
 				streamFn: streamAntigravity,
 				level: "medium",
 			},

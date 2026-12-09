@@ -28,6 +28,7 @@ import {
 	unregisterLiveAgent,
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
+import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
@@ -41,7 +42,7 @@ import { preparePluginProblemSubmission, requirePluginProblemTarget, type Proble
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
-import { createAcpFrontendAgent } from "../agent/antigravity/acp-agent.ts";
+import { closeLiveAcpSession, commitLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
@@ -119,6 +120,8 @@ const jobRunner = createJobRunner({
 	// undefined and the runner refuses the spawn honestly.
 	engineFor: (role) =>
 		resolveEngine(role),
+	prepareEngine: (role) => resolveStageProvider(role) === ANTIGRAVITY_PROVIDER
+		? refreshConnectionCatalog(ANTIGRAVITY_PROVIDER) : undefined,
 	// Key-presence gate (provider-key interlude, 2026-09-25): the runner
 	// reads the resolved engine's provider and asks THIS check (the agent
 	// layer may not read the key store); a missing key refuses the spawn
@@ -144,10 +147,15 @@ export const extraction = createExtractionPipeline({
 		if (providers.some((provider) => !provider)) return undefined;
 		const chatGPT = providers.includes("chatgpt");
 		const native = providers.find((provider) => provider !== "chatgpt" && isSubscriptionProvider(provider));
-		if (!chatGPT && !native) return undefined;
-		// The native provider IDs share one snapshot transport. Refresh each
-		// needed transport once, through the existing catalog owner.
-		return refreshConnectionCatalog(chatGPT && native ? undefined : chatGPT ? "chatgpt" : native);
+		const antigravity = providers.includes(ANTIGRAVITY_PROVIDER);
+		if (!chatGPT && !native && !antigravity) return undefined;
+		// Native subscription IDs share one snapshot transport. Refresh only
+		// the selected transports; AGY has its own on-demand local discovery.
+		return Promise.all([
+			...(chatGPT ? [refreshConnectionCatalog("chatgpt")] : []),
+			...(native ? [refreshConnectionCatalog(native)] : []),
+			...(antigravity ? [refreshConnectionCatalog(ANTIGRAVITY_PROVIDER)] : []),
+		]).then(() => undefined);
 	},
 	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
 	// role override → slot → NOTHING — read FRESH per stage call; an empty
@@ -320,8 +328,8 @@ export async function handleChatInput(
 	// persist (nothing durable changes); wake-pipeline turns ride the same
 	// path. The affected tier is strong — the conversation chain's own tier
 	// (a chat.model override still resolves through it).
+	if (isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(conversation.provider);
 	if (isSubscriptionProvider(conversation.provider)) {
-		await refreshConnectionCatalog(conversation.provider);
 		if (input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
 			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		}
@@ -620,6 +628,12 @@ export async function handleChatInput(
 	const stagedAutomatic = isSubscriptionProvider(conversation.provider) && input.type === "steers";
 	let persistBaseCount = stagedAutomatic ? record.messages.length : agentMessages.length;
 	try {
+		// Retry's temporary prefix is intentionally different from durable
+		// history. A non-AGY turn must also retire the prior CLI session.
+		if (!buildAgent && (conversation.provider !== ANTIGRAVITY_PROVIDER || input.type === "retry")) {
+			stores.chatStore.saveAntigravityResume(chatId);
+			void closeLiveAcpSession(chatId);
+		}
 		if (!stagedAutomatic) {
 			stores.chatStore.saveMessages(chatId, merged);
 			inputSaved = true;
@@ -691,11 +705,29 @@ export async function handleChatInput(
 		restoreAutomatic: (automaticIds, retainedIds) => restoreUncommittedAutomatic(chatId, constructed, automaticIds, retainedIds),
 	});
 	let pendingSideBudgetError: Error | undefined;
+	const nativeAcp = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
+	const nativeInputs = nativeAcp ? new NativeConfirmedInputs(agentMessages) : undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
 		engine,
 		callPurpose,
 		requestCycle,
+		...(nativeAcp ? {
+			acpResume: {
+				resume: stores.chatStore.getChat(chatId)?.antigravityResume,
+				invalidateResume: () => stores.chatStore.saveAntigravityResume(chatId),
+			},
+			onNativePromptDispatched: (messages) => {
+				// Each actual ACP prompt admits its own snapshot, including
+				// overlapping native steering prompts. A failed setup or local
+				// context refusal must leave undelivered references pending.
+				nativeInputs?.notePrompt(messages);
+				for (const message of messages) {
+					const id = (message as LhMessage).id;
+					if (tentativeSideIds.has(id)) admittedSideIds.add(id);
+				}
+			},
+		} : {}),
 		messages: asAgentMessages(agentMessages),
 		validateContext: (messages) => {
 			// This is the SDK's ACTUAL request, after both prepared references
@@ -711,7 +743,9 @@ export async function handleChatInput(
 				requestCycle?.rejectLocalRequest(rejected);
 				throw pendingSideBudgetError;
 			}
-			if (!requestCycle) admitSideContext(); // BYOK has no subscription admission gate
+			// Native ACP confirms actual prompt dispatch separately. The
+			// ordinary BYOK paths have no subscription admission gate.
+			if (!requestCycle && !nativeAcp) admitSideContext();
 		},
 		contextUpdates: (messages) => {
 			pendingSideBudgetError = undefined;
@@ -831,11 +865,8 @@ export async function handleChatInput(
 		// JSONL event stream with the record's turns; no-op unless
 		// LH_PROVIDER_EVENTS=1.
 		providerEventNote(chatId, "turn", `run start (base: ${agentMessages.length} messages)`);
-		const turnAgent = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER
-			? createAcpFrontendAgent(constructed, { chatId, onUsage: collectUsage })
-			: constructed;
 		const handle = runPiTurn({
-			agent: turnAgent,
+			agent: constructed,
 			requestCycle,
 			// The next-turn SDK hook covers internal calls. The steering poll
 			// supplies the same fresh cargo on the first/recovery call, with
@@ -866,6 +897,11 @@ export async function handleChatInput(
 			onSettleError: settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {
 				if (preparation && !preparation.isCurrent()) return;
+				if (conversation.provider === ANTIGRAVITY_PROVIDER) {
+					void closeLiveAcpSession(chatId);
+					try { stores.chatStore.saveAntigravityResume(chatId); }
+					catch (cacheError) { console.error("Could not invalidate Antigravity resume cache", cacheError); }
+				}
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error));
@@ -885,7 +921,13 @@ export async function handleChatInput(
 				// Retry's saved record still includes its earlier failed attempts.
 				// Unadmitted reference entries cannot become delivery watermarks
 				// merely because a local/provider refusal settled the running turn.
-				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
+				const admittedMessages = turnMessages.filter((message) => {
+					const id = (message as LhMessage).id;
+					if (tentativeSideIds.has(id) && !admittedSideIds.has(id)) return false;
+					// If native steering never dispatched, leave its live registry
+					// entry pending rather than stamping it into the saved record.
+					return nativeInputs?.retain(message) ?? true;
+				});
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
@@ -919,6 +961,26 @@ export async function handleChatInput(
 				// subsequent fetch reads the dismissal already in the record
 				// (the same ordering law as persistTurn itself).
 				applyParkedDismissal(stores.chatStore, chatId);
+				// A warm ACP session is only a cache of the canonical transcript.
+				// Publish its verified identity after every durable settlement write
+				// and before relinquishing turn ownership.
+				if (!buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER) {
+					const saved = stores.chatStore.getChat(chatId);
+					try {
+						if (isAborted || !saved) {
+							void closeLiveAcpSession(chatId);
+							stores.chatStore.saveAntigravityResume(chatId);
+						} else {
+							const reference = commitLiveAcpSession(chatId, asAgentMessages(saved.messages));
+							stores.chatStore.saveAntigravityResume(chatId, reference);
+						}
+					} catch (cacheError) {
+						// A cache-write failure can't undo a durable learner turn.
+						// Its old reference was invalidated before native mutation.
+						void closeLiveAcpSession(chatId);
+						console.error("Could not commit Antigravity resume cache", cacheError);
+					}
+				}
 				// Any helper activity after the last model call stays pending;
 				// settlement never injects it behind the agent's context.
 				// LAST: a poller that sees not-in-flight must read an already-persisted

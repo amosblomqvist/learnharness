@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateCost, type Usage } from "@earendil-works/pi-ai";
 import { piModels } from "../src/agent/models.ts";
+import { modelFromAntigravityOffer, setAntigravityModels } from "../src/agent/antigravity/catalog.ts";
+import { isSubscriptionModel } from "../src/core/prices.ts";
 import { callCost, jobCost } from "../src/server/pricing.ts";
 import { accumulateJobUsage, piUsageToStep } from "../src/core/contracts/jobs.ts";
 
@@ -18,10 +20,26 @@ test("API catalog models price through Pi at every tier boundary; native CLI sta
 			const usage = nativeUsage(input);
 			const call = Object.freeze(saved(usage));
 			const before = structuredClone(call);
-			const expected = model.provider === "claude-code" ? null : calculateCost(model, usage).total;
+			const expected = ["claude-code", "antigravity"].includes(model.provider) ? null : calculateCost(model, usage).total;
 			assert.equal(callCost(call, `${model.provider}:${model.id}`), expected, `${model.provider}:${model.id} input=${input}`);
 			assert.deepEqual(call, before);
 		}
+	}
+});
+
+test("a dynamically offered Antigravity model's zero rate placeholder is neither a $0 estimate nor subscription classification", () => {
+	const model = modelFromAntigravityOffer({ id: "fixture-offer", name: "Fixture Offer" });
+	const id = `${model.provider}:${model.id}`;
+	setAntigravityModels([model]);
+	try {
+		assert.equal(piModels().getModel(model.provider, model.id), model);
+		assert.equal(calculateCost(model, nativeUsage(1_000)).total, 0);
+		assert.equal(callCost(saved(nativeUsage(1_000)), id), null);
+		assert.equal(isSubscriptionModel(id), false);
+		const usage = accumulateJobUsage(undefined, id, piUsageToStep(nativeUsage(1_000)));
+		assert.equal(jobCost({ usage }), null);
+	} finally {
+		setAntigravityModels([]);
 	}
 });
 

@@ -36,7 +36,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	// (core/view.ts projectView). turnInFlight lets a returning client
 	// re-attach to a running turn; coverage is the chat view's ring meter.
 	// Snapshot bytes have a session-scoped endpoint; do not resend the whole image pool on every poll.
-	const { imageSnapshots: _imageSnapshots, ...record } = chat;
+	const { imageSnapshots: _imageSnapshots, antigravityResume: _nativeSession, ...record } = chat;
 	return Response.json({
 		...record,
 		messages: chat.messages,

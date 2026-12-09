@@ -1,12 +1,9 @@
-import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
-import { initAuthEnv } from "./keys.ts";
+import { antigravityEnabled, refreshAntigravityCatalog } from "./antigravity-config.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
-import { antigravityEnabled } from "./antigravity-config.ts";
 
-/** The Settings status seam: initialize provenance before any child env is copied. */
+/** Explicit Settings check: bypass cached installation and model metadata. */
 export async function antigravityInstallationStatus() {
-	initAuthEnv();
-	return inspectAntigravityInstallation();
+	return refreshAntigravityCatalog({ force: true });
 }
 
 /** Same-origin browser intent, not user authentication. No CORS grants. */

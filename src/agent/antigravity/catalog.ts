@@ -1,0 +1,107 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import packageMetadata from "../../../package.json" with { type: "json" };
+import { externalCliEnv } from "../../core/auth-env.ts";
+import { AcpClient } from "./acp-client.ts";
+import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "./constants.ts";
+import { assertAntigravityRuntime } from "./installation.ts";
+import { acpEffortOption, acpModelOption, acpSessionId, effortLevelMap, setAdvertisedModel, type AcpOffer, type AcpSelect, type AcpSelectionClient } from "./model-selection.ts";
+
+const CATALOG_KEY = Symbol.for("lh.antigravity.models");
+const catalogGlobal = globalThis as typeof globalThis & { [CATALOG_KEY]?: readonly Model<Api>[] };
+
+/** One in-memory catalog shared by picker and engine across Next route modules. */
+export function antigravityModels(): readonly Model<Api>[] {
+	return catalogGlobal[CATALOG_KEY] ?? [];
+}
+export function setAntigravityModels(models: readonly Model<Api>[]): void {
+	catalogGlobal[CATALOG_KEY] = models;
+}
+
+export function modelFromAntigravityOffer(offer: AcpOffer, effort?: AcpSelect, imageInput = true): Model<Api> {
+	const thinkingLevelMap = effortLevelMap(effort);
+	return {
+		id: offer.id,
+		name: offer.name,
+		api: ANTIGRAVITY_API,
+		provider: ANTIGRAVITY_PROVIDER,
+		baseUrl: "",
+		input: imageInput ? ["text", "image"] : ["text"],
+		reasoning: Object.entries(thinkingLevelMap).some(([level, value]) => level !== "off" && value !== null),
+		thinkingLevelMap,
+		// Pi requires these placeholders. Client/catalog accounting reports
+		// unknown pricing and context limits; the CLI owns actual routing.
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 1_048_576,
+		maxTokens: 65_536,
+	};
+}
+
+/** Ask for per-model effort choices only. These RPCs never request inference.
+ * The initial model's choices must not leak onto the rest of the catalog. */
+export async function surveyAntigravityModels(client: AcpSelectionClient, session: unknown, imageInput: boolean, budgetMs = 15_000, signal?: AbortSignal): Promise<Model<Api>[]> {
+	acpSessionId(session);
+	const modelOption = acpModelOption(session);
+	if (!modelOption?.values.length) throw new Error("Antigravity did not advertise any models.");
+	const efforts = new Map<string, AcpSelect | undefined>();
+	if (modelOption.currentValue) efforts.set(modelOption.currentValue, acpEffortOption(session));
+	const deadline = Date.now() + budgetMs;
+	let selected = session;
+	if (modelOption.configId) {
+		for (const model of modelOption.values) {
+			if (efforts.has(model.id)) continue;
+			const remaining = deadline - Date.now();
+			if (remaining <= 0 || signal?.aborted) break;
+			try {
+				selected = await setAdvertisedModel(client, selected, model.id, { timeoutMs: remaining, signal });
+				efforts.set(model.id, acpEffortOption(selected));
+			} catch {
+				// A failed switch may have changed the session already. Stop rather
+				// than infer the next model's currently active effort selector.
+				break;
+			}
+		}
+	}
+	return modelOption.values.map((model) => modelFromAntigravityOffer(model, efforts.get(model.id), imageInput));
+}
+
+export type RunCatalogCli = (binary: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
+const runCatalogCli: RunCatalogCli = (binary, args, options) => spawn(binary, args, { ...options, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+
+/** Use the user's installed, unmodified CLI and its native sign-in. No
+ * authenticate, session/prompt, MCP tools, or credential-file inspection. */
+export async function probeAntigravityModels(binary: string, run: RunCatalogCli = runCatalogCli, signal?: AbortSignal): Promise<Model<Api>[]> {
+	const cwd = await mkdtemp(join(tmpdir(), "lh-agy-catalog-"));
+	let client: AcpClient | undefined;
+	let child: ChildProcessWithoutNullStreams | undefined;
+	let exited: Promise<void> | undefined;
+	try {
+		signal?.throwIfAborted();
+		child = run(binary, ["acp", "--stdio", "--include-default-customizations=false", "--sandbox"], { cwd, env: externalCliEnv() });
+		exited = new Promise<void>((resolve) => child!.once("close", () => resolve()));
+		client = new AcpClient(child, () => false);
+		const initialized = await client.request<{ agentCapabilities?: { promptCapabilities?: { image?: boolean } } }>("initialize", {
+			protocolVersion: 1,
+			clientCapabilities: {},
+			clientInfo: { name: packageMetadata.name, version: packageMetadata.version },
+		}, { timeoutMs: 90_000, signal });
+		assertAntigravityRuntime(initialized);
+		const session = await client.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: 90_000, signal });
+		return await surveyAntigravityModels(client, session, initialized.agentCapabilities?.promptCapabilities?.image === true, 15_000, signal);
+	} finally {
+		client?.close();
+		if (child && exited) {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([exited, new Promise<void>((resolve) => {
+				timer = setTimeout(() => {
+					try { child?.kill("SIGKILL"); } catch { /* already exited */ }
+					resolve();
+				}, 1_000);
+			})]).finally(() => clearTimeout(timer));
+		}
+		await rm(cwd, { recursive: true, force: true }).catch(() => {});
+	}
+}

@@ -1,0 +1,26 @@
+import type { ChatRecord } from "./contracts/chat.ts";
+
+/** Local-only reference to a native AGY session. The fingerprint covers the
+ * exact synchronized model projection and config, not a transcript copy.
+ * This cache is never part of the public chat/plugin/export record. */
+export interface AntigravityResumeReference {
+	sessionId: string;
+	messageCount: number;
+	fingerprint: string;
+}
+
+export interface StoredChatRecord extends ChatRecord {
+	antigravityResume?: AntigravityResumeReference;
+}
+
+/** Malformed or stale references are ignored; they do not invalidate learning
+ * records or authorize a native load. Validation of the projection itself
+ * belongs to the runtime, which also knows the selected model and tools. */
+export function validAntigravityResume(value: unknown, messageCount: number): value is AntigravityResumeReference {
+	if (!value || typeof value !== "object") return false;
+	const ref = value as Partial<AntigravityResumeReference>;
+	return typeof ref.sessionId === "string" && ref.sessionId.length > 0 && ref.sessionId.length <= 1024 &&
+		!/[\u0000-\u001f\u007f]/.test(ref.sessionId) &&
+		typeof ref.messageCount === "number" && Number.isSafeInteger(ref.messageCount) && ref.messageCount > 0 && ref.messageCount <= messageCount &&
+		typeof ref.fingerprint === "string" && /^[a-f0-9]{64}$/.test(ref.fingerprint);
+}

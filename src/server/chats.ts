@@ -15,6 +15,7 @@ import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
+import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -181,6 +182,9 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatD
 function finishChatRecordDeletion(chatId: string): number {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
 	if (stores.chatStore.deleteChat(chatId)) {
+		// Retire only our local runtime/cache. The native CLI history belongs
+		// to the user's account and is never deleted with a LearnHarness chat.
+		void closeLiveAcpSession(chatId);
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
 		clearExtractionError(chatId);

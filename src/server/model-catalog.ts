@@ -31,6 +31,7 @@ export async function refreshConnectionCatalog(provider?: string, { notifyCatalo
 		// The subscription bridge still trusts only the bundled OpenAI catalog.
 		!provider || provider === "chatgpt" ? refreshChatGPTModels(getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses"), notifyCatalogReaders) : Promise.resolve(),
 		!provider || nativeSubscriptionId(provider) ? refreshSubscriptionModels() : Promise.resolve(),
+		!provider || provider === ANTIGRAVITY_PROVIDER ? refreshAntigravityCatalog() : Promise.resolve(),
 	]);
 }
 function connectionModel(provider: string, id: string): Model<Api> | undefined {
@@ -56,7 +57,7 @@ import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolut
 import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
-import { antigravityAvailable } from "./antigravity-config.ts";
+import { antigravityAvailable, antigravityCatalogError, refreshAntigravityCatalog } from "./antigravity-config.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
@@ -247,9 +248,10 @@ export function modelCatalogHttp(): ModelCatalogHttpResponse {
 	const catalogError = chatGPTStatus().catalogError;
 	return {
 		...catalog,
-		providers: catalog.providers.map((provider) => provider.id === "chatgpt" && catalogError
-			? { ...provider, catalogError }
-			: provider),
+		providers: catalog.providers.map((provider) => {
+			const error = provider.id === "chatgpt" ? catalogError : provider.id === ANTIGRAVITY_PROVIDER ? antigravityCatalogError() : undefined;
+			return error ? { ...provider, catalogError: error } : provider;
+		}),
 	};
 }
 

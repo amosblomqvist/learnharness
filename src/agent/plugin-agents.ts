@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { Agent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
+import type { Agent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
-import { createAcpFrontendAgent } from "./antigravity/acp-agent.ts";
+import { createAppAgent } from "./app-agent.ts";
 import type { AssistantMessage, JsonValue, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import type {
@@ -168,7 +168,14 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 						return tool.execute!(id, args, signal, onUpdate);
 					},
 				}));
-				const baseAgent = new Agent({
+				const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
+				const accountUsage = (usage: Usage) => {
+					try { deps.onUsage?.(clone(d.model), clone(usage)); } catch {
+						// Accounting cannot rewrite committed output; keep failures visible.
+						console.error("[plugin-agents] Plugin accounting failure", { definitionId: d.id, sessionId: s.record.id });
+					}
+				};
+				const agent = createAppAgent({
 					sessionId: s.record.id,
 					initialState: {
 						systemPrompt: d.instructions, model: engine.model,
@@ -185,10 +192,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 						turns++;
 						if (s.record.pending.length || endedByTool || (d.maxTurns !== undefined && turns >= d.maxTurns)) return { action: "end" };
 					},
-				});
-				const agent = engine.model.provider === ANTIGRAVITY_PROVIDER
-					? createAcpFrontendAgent(baseAgent)
-					: baseAgent;
+				}, { onUsage: accountUsage });
 				run.agent = agent;
 				const saveResult = (message: ToolResultMessage) => {
 					const messages = [...s.record.messages];
@@ -223,13 +227,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 								...(m.stopReason === "error" ? { error: m.errorMessage ?? "Provider error" } : {}) });
 							if (new Set(ids).size !== ids.length) throw new Error("Duplicate tool call IDs in assistant response");
 							// This awaited native subscription is the side-effect write barrier.
-							if (m.stopReason !== "aborted" && usageWasAdmitted(m.usage)) {
-								try { deps.onUsage?.(clone(d.model), clone(m.usage)); } catch {
-									// Accounting cannot rewrite an already committed response, but
-									// failures must be visible. Never log callback errors/request data.
-									console.error("[plugin-agents] Plugin accounting failure", { definitionId: d.id, sessionId: s.record.id });
-								}
-							}
+							if (!nativeAcp && m.stopReason !== "aborted" && usageWasAdmitted(m.usage)) accountUsage(m.usage);
 						} else if (m.role === "toolResult" && !inputs.has(m.toolCallId)) saveResult(m);
 					} else if (event.type === "tool_execution_end") {
 						const tool = d.tools?.find((t) => t.name === event.toolName);

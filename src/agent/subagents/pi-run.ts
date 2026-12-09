@@ -1,11 +1,11 @@
-import { Agent, type AgentEvent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
-import { createAcpFrontendAgent } from "../antigravity/acp-agent.ts";
+import { createAppAgent } from "../app-agent.ts";
 import { usageWasAdmitted } from "../subscription-request-cycle.ts";
-import { createWorkerRequestScope } from "../worker-request-admission.ts";
+import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import { providerEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture } from "../background-capture.ts";
 import type { ModelRole } from "../../../config.ts";
@@ -85,7 +85,8 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	// role; do not misattribute them or invent a new capture product surface.
 	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
 	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal);
-	const baseAgent = new Agent({
+	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
+	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		// One unsaved conversation per invocation, stable through every turn.
 		sessionId,
@@ -97,9 +98,10 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 			messages: opts.messages ?? [],
 		},
 		streamFn: backgroundCaptureStream(requests?.streamFn ?? engine.streamFn, capture),
-		prepareRequest: async () => {
+		prepareRequest: async (request) => {
 			if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
 			await opts.beforeRequest?.();
+			if (nativeAcp) capture?.begin(request.model, request.context, request.thinkingLevel);
 		},
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// 0.87.1: shouldStopAfterTurn → finishTurn (same call point; "end"
@@ -110,10 +112,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 				? { action: "end" }
 				: undefined;
 		},
-	});
-	const agent = engine.model.provider === ANTIGRAVITY_PROVIDER
-		? createAcpFrontendAgent(baseAgent)
-		: baseAgent;
+	}, { onUsage: opts.onUsage, acquireRequest: requests ? acquireNativeWorkerRequest : undefined });
 
 	const onAbort = () => agent.abort();
 	opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
@@ -140,7 +139,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 						}
 						if (!usageWasAdmitted(m.usage)) { if (m.stopReason === "error") errorMessage = m.errorMessage ?? "Subagent provider error"; break; }
 						step++;
-						opts.onUsage?.(m.usage);
+						if (!nativeAcp) opts.onUsage?.(m.usage);
 						opts.onAssistantMessage?.(m, step);
 						if (m.stopReason === "error") errorMessage = m.errorMessage ?? "Subagent provider error";
 					} else if (event.message.role === "toolResult") {

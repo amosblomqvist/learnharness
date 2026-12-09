@@ -2,14 +2,24 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import type { ImageContent, JsonObject, TextContent } from "@earendil-works/pi-ai";
+import {
+	runToolCall,
+	type AgentContext,
+	type AgentTool,
+	type AgentToolCallOutcome,
+	type AgentToolResult,
+	type ToolCallHooks,
+} from "@earendil-works/pi-agent-core";
+import type { AssistantMessage, ImageContent, JsonObject, TextContent, ToolCall } from "@earendil-works/pi-ai";
 import type { CallToolResult, Tool as McpTool } from "@modelcontextprotocol/sdk/types.js";
 
 export const ACP_MCP_SERVER_NAME = "learnharness";
 
 const LOOPBACK_HOST = "127.0.0.1";
 const TOKEN_BYTES = 32;
+
+type RpcId = string | number | null;
+type MaybePromise<T> = T | Promise<T>;
 
 export type AcpMcpServerConfig = {
 	type: "http";
@@ -18,16 +28,42 @@ export type AcpMcpServerConfig = {
 	headers: Array<{ name: string; value: string }>;
 };
 
-export type DirectMcpCallbacks = {
-	onToolStart?: (toolCallId: string, toolName: string, args: JsonObject) => void;
-	onToolEnd?: (toolCallId: string, toolName: string, result: AgentToolResult<unknown>, isError: boolean) => void;
+export type DirectMcpCallbacks = ToolCallHooks & {
+	/** Record the raw call before preparation, and supply the issuing message/context for Pi's hooks. */
+	onToolStart(toolCall: ToolCall): MaybePromise<{ assistantMessage: AssistantMessage; context: AgentContext }>;
+	onToolUpdate?(toolCall: ToolCall, partialResult: AgentToolResult<unknown>): MaybePromise<void>;
+	/** Record the finalized result and return true if the app's turn policy ends the turn. */
+	onToolEnd(outcome: AgentToolCallOutcome): MaybePromise<boolean | void>;
+	/** After sending a non-stopping admitted call's MCP response, allow the app to advance its steering boundary. */
+	onToolResponse?(): void;
+	/** After revoking call admission and sending the stopping tool's real MCP response, cancel the ACP prompt. */
+	onStop?(): void;
 };
 
 export type DirectMcpServer = {
 	mcpServer: AcpMcpServerConfig;
-	updateHandlers(tools: readonly AgentTool<any, any>[], callbacks?: DirectMcpCallbacks): void;
+	/** The server advertises tools while idle but executes them only during an explicitly admitted turn. */
+	beginTurn(tools: readonly AgentTool<any, any>[], callbacks: DirectMcpCallbacks): void;
+	/** Revoke admission immediately, cancel calls and await settlement of started tool events. */
+	endTurn(): Promise<void>;
 	close(): Promise<void>;
 };
+
+interface Turn {
+	tools: ReadonlyMap<string, AgentTool<any, any>>;
+	callbacks: DirectMcpCallbacks;
+	controller: AbortController;
+	requests: Map<RpcId, AbortController>;
+	tail: Promise<void>;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isRpcId(value: unknown): value is RpcId {
+	return value === null || typeof value === "number" || typeof value === "string";
+}
 
 function toMcpContent(block: TextContent | ImageContent): CallToolResult["content"][number] {
 	switch (block.type) {
@@ -43,7 +79,96 @@ function toMcpTool(tool: AgentTool<any, any>): McpTool {
 		name: tool.name,
 		description: tool.description,
 		inputSchema: tool.parameters as McpTool["inputSchema"],
+		// MCP structured content and its schema must be objects; Pi can also
+		// represent scalar/array structured data, retained in the local result.
+		...(isObject(tool.outputSchema) && tool.outputSchema.type === "object"
+			? { outputSchema: tool.outputSchema as McpTool["outputSchema"] }
+			: {}),
 	};
+}
+
+function toMcpResult(outcome: AgentToolCallOutcome): CallToolResult {
+	return {
+		content: (outcome.result.content ?? []).map(toMcpContent),
+		isError: outcome.isError,
+		...(isObject(outcome.result.structuredContent) ? { structuredContent: outcome.result.structuredContent } : {}),
+	};
+}
+
+function errorOutcome(toolCall: ToolCall, error: unknown): AgentToolCallOutcome {
+	return {
+		toolCall,
+		result: { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], details: {} },
+		isError: true,
+	};
+}
+
+/** Don't wait indefinitely for a tool that ignores its signal. The underlying
+ * JS invocation cannot be forcibly killed; its signal stays aborted, and no
+ * late update, hook entry, or final result can be admitted to a later turn. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const abort = () => reject(new Error("Operation aborted"));
+		signal.addEventListener("abort", abort, { once: true });
+		if (signal.aborted) abort();
+		void promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+	});
+}
+
+async function executeToolCall(
+	turn: Turn,
+	tool: AgentTool<any, any>,
+	toolCall: ToolCall,
+	signal: AbortSignal,
+): Promise<AgentToolCallOutcome> {
+	const { callbacks } = turn;
+	const pendingUpdates: Promise<void>[] = [];
+	let outcome: AgentToolCallOutcome;
+	try {
+		const { assistantMessage, context } = await callbacks.onToolStart(toolCall);
+		signal.throwIfAborted();
+		// Pi's public single-call runner provides exactly the native argument
+		// healing, validation, hook, error, duration and result-override rules.
+		// Guard execute and hook entry too: abortion may happen at an await
+		// inside that runner, not just before we invoke it.
+		const guardedTool: AgentTool<any, any> = {
+			...tool,
+			...(tool.prepareArguments ? { prepareArguments: (args: unknown) => tool.prepareArguments!(args) } : {}),
+			execute: (...args) => {
+				signal.throwIfAborted();
+				return tool.execute(...args);
+			},
+		};
+		outcome = await untilAborted(runToolCall(toolCall, {
+			tools: [guardedTool],
+			assistantMessage,
+			context,
+			signal,
+			beforeToolCall: async (hookContext, hookSignal) => {
+				signal.throwIfAborted();
+				return callbacks.beforeToolCall?.(hookContext, hookSignal);
+			},
+			afterToolCall: async (hookContext, hookSignal) => {
+				signal.throwIfAborted();
+				return callbacks.afterToolCall?.(hookContext, hookSignal);
+			},
+			onUpdate: (partialResult) => {
+				if (signal.aborted) return;
+				const update = Promise.resolve(callbacks.onToolUpdate?.(toolCall, partialResult));
+				// Pi awaits these after execute returns. Handle early rejection
+				// immediately as well (execute may still be pending on abort).
+				void update.catch(() => undefined);
+				pendingUpdates.push(update);
+				return update;
+			},
+		}), signal);
+	} catch (error) {
+		outcome = errorOutcome(toolCall, error);
+	}
+	// Await already admitted app observers even on abort: they must not emit
+	// after the matching end event or into the following turn.
+	await Promise.allSettled(pendingUpdates);
+	return signal.aborted ? errorOutcome(toolCall, "Operation aborted") : outcome;
 }
 
 function isAuthorized(header: string | undefined, expected: Buffer): boolean {
@@ -56,41 +181,54 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 	return new Promise((resolve, reject) => {
 		let data = "";
 		req.setEncoding("utf8");
-		req.on("data", (chunk: string) => {
-			data += chunk;
-		});
+		req.on("data", (chunk: string) => { data += chunk; });
 		req.on("end", () => resolve(data));
 		req.on("error", reject);
 	});
 }
 
-function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
-	if (res.writableEnded) return;
+function sendJson(res: http.ServerResponse, status: number, payload: unknown): boolean {
+	if (res.writableEnded || res.destroyed) return false;
+	const body = JSON.stringify(payload);
 	res.writeHead(status, { "Content-Type": "application/json" });
-	res.end(JSON.stringify(payload));
+	res.end(body);
+	return true;
 }
 
 /**
  * Standard, direct-execution MCP server for LearnHarness domain tools.
- *
- * Unlike a bridge that pauses the agent to drive an outer tool loop, this
- * server executes each LearnHarness tool directly inside `tools/call` and
- * returns the real result immediately to `agy acp`, leaving `agy` in full
- * control of its own agent loop.
+ * Each admitted call executes inside its MCP request; agy remains in full
+ * control of model inference and its agent loop. Calls are serialized because
+ * LearnHarness tools share run-local state and a successful question pose
+ * closes admission even if other MCP requests are queued. MCP does not expose
+ * a reliable model-issued batch boundary, so queued calls cannot be treated
+ * as sibling calls after a clean stop.
  */
-export async function createDirectMcpServer(
-	tools: readonly AgentTool<any, any>[],
-	callbacks?: DirectMcpCallbacks,
-): Promise<DirectMcpServer> {
+export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[]): Promise<DirectMcpServer> {
 	const authorization = `Bearer ${randomBytes(TOKEN_BYTES).toString("hex")}`;
 	const expected = Buffer.from(authorization);
-	let byName = new Map(tools.map((tool) => [tool.name, tool]));
 	let mcpTools = tools.map(toMcpTool);
-	let activeCallbacks = callbacks;
+	let currentTurn: Turn | undefined;
+	let closed = false;
 
-	const httpServer = http.createServer(async (req, res) => {
-		if (req.url?.startsWith("/.well-known/")) {
+	const endTurn = async () => {
+		const turn = currentTurn;
+		if (!turn) return;
+		turn.controller.abort();
+		await turn.tail;
+		if (currentTurn === turn) currentTurn = undefined;
+	};
+
+	async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+		if (req.url !== "/mcp") {
 			res.writeHead(404).end();
+			return;
+		}
+		// MCP HTTP clients are local native processes. When an Origin is
+		// present, refuse foreign browser origins in addition to requiring
+		// the private bearer token on every protocol request.
+		if (req.headers.origin !== undefined && req.headers.origin !== `http://${LOOPBACK_HOST}:${req.socket.localPort}`) {
+			res.writeHead(403).end();
 			return;
 		}
 		if (!isAuthorized(req.headers.authorization, expected)) {
@@ -102,106 +240,116 @@ export async function createDirectMcpServer(
 			return;
 		}
 
-		let rpc: { id?: string | number | null; method?: string; params?: Record<string, unknown> };
+		// Bind to the turn at request arrival, not after reading the body or
+		// waiting behind another call. A replaced handler must never receive it.
+		const turn = currentTurn;
+		let rpc: unknown;
 		try {
-			const raw = await readBody(req);
-			rpc = JSON.parse(raw) as typeof rpc;
+			rpc = JSON.parse(await readBody(req));
 		} catch {
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
 			return;
 		}
 
-		const { id, method, params } = rpc;
-		if (typeof method !== "string") {
-			sendJson(res, 400, { jsonrpc: "2.0", id: id ?? null, error: { code: -32600, message: "Invalid Request" } });
+		if (!isObject(rpc) || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string" ||
+			(rpc.id !== undefined && !isRpcId(rpc.id))) {
+			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 			return;
 		}
+		const { id, method } = rpc;
+		const params = isObject(rpc.params) ? rpc.params : undefined;
+		const isActive = () => turn !== undefined && currentTurn === turn && !turn.controller.signal.aborted;
 
 		// Notifications (no id) get 202 Accepted immediately.
 		if (id === undefined) {
+			if (method === "notifications/cancelled" && isActive() && isRpcId(params?.requestId)) {
+				turn?.requests.get(params.requestId)?.abort();
+			}
 			res.writeHead(202).end();
 			return;
 		}
 
+		const reply = (result: unknown) => sendJson(res, 200, { jsonrpc: "2.0", id, result });
+		const invalidParams = (message: string) => sendJson(res, 200, { jsonrpc: "2.0", id, error: { code: -32602, message } });
+		const callError = (message: string) => reply({ content: [{ type: "text", text: message }], isError: true } satisfies CallToolResult);
+
 		if (method === "initialize") {
 			const requestedVersion = typeof params?.protocolVersion === "string" ? params.protocolVersion : "2024-11-05";
-			sendJson(res, 200, {
-				jsonrpc: "2.0",
-				id,
-				result: {
-					protocolVersion: requestedVersion,
-					capabilities: { tools: {} },
-					serverInfo: { name: ACP_MCP_SERVER_NAME, version: "1.0.0" },
-				},
-			});
+			reply({ protocolVersion: requestedVersion, capabilities: { tools: {} }, serverInfo: { name: ACP_MCP_SERVER_NAME, version: "1.0.0" } });
 			return;
 		}
-
 		if (method === "ping") {
-			sendJson(res, 200, { jsonrpc: "2.0", id, result: {} });
+			reply({});
 			return;
 		}
-
 		if (method === "tools/list") {
-			sendJson(res, 200, { jsonrpc: "2.0", id, result: { tools: mcpTools } });
+			reply({ tools: mcpTools });
 			return;
 		}
-
-		if (method === "tools/call") {
-			const name = typeof params?.name === "string" ? params.name : "";
-			const tool = byName.get(name);
-			if (!tool) {
-				sendJson(res, 200, {
-					jsonrpc: "2.0",
-					id,
-					error: { code: -32602, message: `Unknown LearnHarness tool: ${name}` },
-				});
+		if (method !== "tools/call") {
+			sendJson(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
+			return;
+		}
+		if (!turn || !isActive()) {
+			callError("No active LearnHarness turn");
+			return;
+		}
+		const name = typeof params?.name === "string" ? params.name : "";
+		const tool = turn.tools.get(name);
+		if (!tool) {
+			invalidParams(`Unknown LearnHarness tool: ${name}`);
+			return;
+		}
+		const args = params?.arguments === undefined ? {} : params.arguments;
+		if (!isObject(args)) {
+			invalidParams("Tool arguments must be an object");
+			return;
+		}
+		if (turn.requests.has(id)) {
+			invalidParams("Duplicate active request id");
+			return;
+		}
+		const controller = new AbortController();
+		turn.requests.set(id, controller);
+		const signal = AbortSignal.any([turn.controller.signal, controller.signal]);
+		res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+		if (res.destroyed) controller.abort();
+		const toolCall: ToolCall = { type: "toolCall", id: `agy_${randomUUID()}`, name, arguments: args as JsonObject };
+		const work = turn.tail.then(async () => {
+			if (!isActive() || signal.aborted) {
+				callError("Operation aborted");
 				return;
 			}
-
-			const toolCallId = `agy_${randomUUID()}`;
-			const args = (params?.arguments ?? {}) as JsonObject;
-			const controller = new AbortController();
-			res.on("close", () => {
-				if (!res.writableEnded) controller.abort();
-			});
-
-			activeCallbacks?.onToolStart?.(toolCallId, name, args);
-
+			const outcome = await executeToolCall(turn, tool, toolCall, signal);
+			const stop = await turn.callbacks.onToolEnd(outcome);
+			// A clean pose already recorded by the app closes the turn even if
+			// that individual HTTP response disconnected during settlement.
+			const shouldStop = stop === true && !turn.controller.signal.aborted;
+			if (shouldStop) turn.controller.abort();
 			try {
-				const result = await tool.execute(toolCallId, args, controller.signal);
-				activeCallbacks?.onToolEnd?.(toolCallId, name, result, false);
-				sendJson(res, 200, {
-					jsonrpc: "2.0",
-					id,
-					result: {
-						content: result.content.map(toMcpContent),
-						isError: false,
-					} satisfies CallToolResult,
-				});
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				const errorResult: AgentToolResult<unknown> = {
-					content: [{ type: "text", text: message }],
-					details: null,
-				};
-				activeCallbacks?.onToolEnd?.(toolCallId, name, errorResult, true);
-				sendJson(res, 200, {
-					jsonrpc: "2.0",
-					id,
-					result: {
-						content: [{ type: "text", text: message }],
-						isError: true,
-					} satisfies CallToolResult,
-				});
+				const sent = reply(toMcpResult(outcome));
+				if (sent && !shouldStop && isActive()) turn.callbacks.onToolResponse?.();
+			} finally {
+				// Hand off the result before asking ACP to stop, not vice versa.
+				if (shouldStop) turn.callbacks.onStop?.();
 			}
-			return;
+		});
+		// An observer failure must not allow another tool to run against an
+		// incompletely recorded transcript. Stop admission; the request itself
+		// reports the internal error via the outer handler.
+		turn.tail = work.catch(() => { turn.controller.abort(); });
+		try {
+			await work;
+		} finally {
+			turn.requests.delete(id);
 		}
+	}
 
-		sendJson(res, 200, {
-			jsonrpc: "2.0",
-			id,
-			error: { code: -32601, message: `Method not found: ${method}` },
+	const httpServer = http.createServer((req, res) => {
+		void handleRequest(req, res).catch(() => {
+			// Invalid request/observer failures must not become unhandled promise
+			// rejections on Node's HTTP event emitter.
+			sendJson(res, 500, { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error" } });
 		});
 	});
 
@@ -217,12 +365,19 @@ export async function createDirectMcpServer(
 			url: `http://${LOOPBACK_HOST}:${port}/mcp`,
 			headers: [{ name: "Authorization", value: authorization }],
 		},
-		updateHandlers: (nextTools, nextCallbacks) => {
-			byName = new Map(nextTools.map((tool) => [tool.name, tool]));
+		beginTurn: (nextTools, callbacks) => {
+			if (closed || currentTurn) throw new Error("LearnHarness MCP turn is not idle");
 			mcpTools = nextTools.map(toMcpTool);
-			activeCallbacks = nextCallbacks;
+			currentTurn = {
+				tools: new Map(nextTools.map((tool) => [tool.name, tool])), callbacks,
+				controller: new AbortController(), requests: new Map(), tail: Promise.resolve(),
+			};
 		},
+		endTurn,
 		close: async () => {
+			if (closed) return;
+			closed = true;
+			await endTurn();
 			httpServer.closeAllConnections();
 			await new Promise<void>((resolve, reject) => {
 				httpServer.close((error) => (error ? reject(error) : resolve()));
