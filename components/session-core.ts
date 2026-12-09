@@ -74,6 +74,19 @@ export interface PluginQuestionDraft { answer: PluginQuestionAnswerState; thinki
 export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
 
 /** How often to poll turnInFlight while a racing turn runs (409 retry). */
+/** A content identity for a record: its length plus an FNV-1a hash of its
+ *  JSON (a few ms for a large session). Two reads of the same record agree;
+ *  any appended, rewritten or removed message differs. */
+export function recordFingerprint(messages: readonly LhMessage[]): string {
+	const json = JSON.stringify(messages);
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < json.length; i++) {
+		hash ^= json.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	return `${messages.length}:${json.length}:${(hash >>> 0).toString(36)}`;
+}
+
 export const TURN_POLL_MS = 500;
 /** Give up waiting (a wake turn can run long) and surface the 409. */
 export const TURN_WAIT_MAX_MS = 30_000;
@@ -1209,6 +1222,20 @@ export class SessionModel {
 		this.streamingMessageId = null;
 		this.executions = new Map();
 		this.setStatus("ready");
+	}
+
+	/**
+	 * The keep-alive seam (components/chat-keep-alive.tsx): this model's
+	 * canonical record fingerprint while it is AT REST — nothing in flight,
+	 * no optimistic tail, no queued steer, no error, no pending sync. A
+	 * hidden session is reused on return only when the server's fresh record
+	 * still carries this fingerprint; null means "not at rest — remount".
+	 */
+	restFingerprint(): string | null {
+		if (this.statusValue !== "ready" || this.reconciliationValue !== "ready") return null;
+		if (this.tail.length > 0 || this.steerQueueValue.length > 0 || this.errorValue !== null) return null;
+		if (this.imagePostOwner || this.imagePreview) return null;
+		return recordFingerprint(this.base);
 	}
 
 	/** Submission snapshots outlive the dock, not the session mount. */

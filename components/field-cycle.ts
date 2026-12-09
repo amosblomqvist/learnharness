@@ -23,7 +23,9 @@ export function useFieldCycle(fields: () => readonly HTMLElement[]) {
 	const controller = useOptionalInteractionLayers();
 	useEffect(() => {
 		const onCycle = () => {
-			const list = fields().filter((el) => isInteractionScopeEligible(el, controller));
+			// Rendered fields only: kept-alive sessions stay in the DOM hidden
+			// (components/chat-keep-alive.tsx), and their fields can't take focus.
+			const list = fields().filter((el) => (el.checkVisibility?.() ?? true) && isInteractionScopeEligible(el, controller));
 			if (list.length === 0) return;
 			const active = document.activeElement;
 			const idx = active ? list.findIndex((el) => el === active || el.contains(active)) : -1;

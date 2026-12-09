@@ -14,9 +14,10 @@
  * | streaming | error.
  */
 
-import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import type { ChatInput, LhMessage, QuestionAnswerData } from "@/src/core";
 import { SessionModel, type SessionState } from "@/components/session-core";
+import { ChatKeepAliveContext } from "@/components/chat-keep-alive-core";
 
 export interface UseChatSessionOptions {
 	chatId: string;
@@ -49,6 +50,17 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 			model.onChange = undefined;
 		};
 	}, [model, bump]);
+
+	// KEEP-ALIVE REPORT (components/chat-keep-alive.tsx): when the session is
+	// hidden (navigated away, kept mounted) or unmounted, tell the host
+	// whether it was at rest and on which record. A LAYOUT cleanup, so it
+	// runs before the passive cleanup below stops the stream.
+	const keepAlive = useContext(ChatKeepAliveContext);
+	useLayoutEffect(() => {
+		if (!keepAlive) return;
+		keepAlive.shown(chatId);
+		return () => keepAlive.hidden(chatId, model.restFingerprint());
+	}, [keepAlive, chatId, model]);
 
 	// Reattach on mount (StrictMode-safe: a newer resume cancels the older).
 	// ATTACH-FIRST (owner, reattach round 2026-10-02): the page render just
