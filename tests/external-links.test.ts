@@ -22,6 +22,7 @@ type PermissionHandler = (wc: unknown, permission: string, callback: (granted: b
 function appWindow() {
 	const opened: string[] = [];
 	const logged: string[] = [];
+	const timers: (() => void)[] = [];
 	let userData = "/tmp/learnharness-external-links/app-data/LearnHarness-forked";
 	let openHandler: OpenHandler | undefined;
 	let permissionHandler: PermissionHandler | undefined;
@@ -57,7 +58,7 @@ function appWindow() {
 		},
 		process: { argv: [], env: {}, platform: "darwin", on() {}, stdout: { write() {} } },
 		__dirname: path.dirname(mainFile), URL,
-		setInterval() {}, setTimeout() {},
+		setInterval() {}, setTimeout: (fn: () => void) => { timers.push(fn); return 0; }, clearTimeout() {},
 	});
 	runInContext(mainSource, context, { filename: mainFile });
 	const win = runInContext(`createWindow(${JSON.stringify(appUrl)})`, context) as FakeWindow;
@@ -71,7 +72,9 @@ function appWindow() {
 		permissionHandler!(win.webContents, permission, (granted) => answers.push(granted), { requestingUrl });
 		return answers;
 	};
-	return { opened, logged, navigate, requestPermission, openWindow: (target: string) => openHandler!({ url: target }) };
+	// Log lines batch behind a timer; running it is the flush.
+	const flush = () => timers.splice(0).forEach((fn) => fn());
+	return { opened, logged, flush, navigate, requestPermission, openWindow: (target: string) => openHandler!({ url: target }) };
 }
 
 const allowed = ["https://en.wikipedia.org/wiki/Entropy", "http://example.com/paper", "mailto:teacher@example.com"];
@@ -109,6 +112,7 @@ describe("links leaving the app window", () => {
 	it("logs the blocked scheme, never the URL", () => {
 		const w = appWindow();
 		w.openWindow("smb://attacker.example/share?token=secret");
+		w.flush();
 		const lines = w.logged.filter((line) => line.includes("external link blocked"));
 		assert.equal(lines.length, 1);
 		assert.match(lines[0]!, /scheme smb:/);
