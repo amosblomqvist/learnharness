@@ -18,7 +18,7 @@ The phone opens LearnHarness through a direct link that uses the PC's Tailscale 
 
 While Mobile Access is on and the direct link is ready, the home page also shows the link at the top middle of the window. Select it to copy, or select the QR button beside it and scan the code with the phone's camera. Settings → Mobile Access shows the same QR code beside the link. The home link is hidden until the direct link is ready.
 
-Traffic still travels inside Tailscale's encrypted connection, but the page itself is plain HTTP, so the browser may label it not secure, and browser features that need a secure context (such as the browser clipboard API) are unavailable on the phone. Tailscale passes each connection's tailnet address to LearnHarness using the PROXY protocol. LearnHarness accepts a connection only from untagged, unexpired devices on the PC's account, and it checks that list on every request. The gateway requires the same Tailscale user as the PC; Funnel and tagged-device identity are not supported.
+Traffic still travels inside Tailscale's encrypted connection, but the page itself is plain HTTP, so the browser may label it not secure, and browser features that need a secure context (such as the browser clipboard API) are unavailable on the phone. Tailscale passes each connection's tailnet address to LearnHarness using the PROXY protocol. LearnHarness accepts a connection only from untagged devices on the PC's Tailscale account, and it checks that list on every request. Access has no expiry of its own and no pairing code: a phone keeps access until you remove it from Tailscale's device list, which also takes effect at the next check. Funnel, LAN addresses, and tagged devices are not supported, and the PC must be untagged itself.
 
 Turn **Mobile Access** off to stop phone connections and close active streams. The preference is remembered on this PC, and an enabled gateway starts when the desktop app starts. Remove only this Tailscale endpoint with:
 
@@ -28,7 +28,7 @@ tailscale serve --tcp=9081 off
 
 ### Earlier HTTPS link
 
-Earlier versions also showed an HTTPS link (`https://<your-PC>.<your-tailnet>.ts.net:9443`, which needs Tailscale DNS on the phone). The app no longer shows or sets it up. If you configured it before, the gateway still serves it while Mobile Access is on. Remove it with `tailscale serve --https=9443 off`.
+Earlier versions also showed an HTTPS link (`https://<your-PC>.<your-tailnet>.ts.net:9443`). The app no longer serves it, and the gateway no longer listens for it, so that link stops working once Mobile Access is on. If you configured it before, remove the old Tailscale rule with `tailscale serve --https=9443 off`.
 
 ## Use the phone interface
 

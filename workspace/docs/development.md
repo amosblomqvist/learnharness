@@ -88,7 +88,7 @@ After registration, run `learn` from any terminal. For a trusted distribution in
 
 ### Other devices on your network
 
-For private iPhone access and a connected local phone viewport, use [Mobile Access](mobile-access.md) in the desktop app. It shares the existing loopback server through a separate same-account Tailscale gateway; no LAN binding is needed.
+For private iPhone access and a connected local phone viewport, use [Mobile Access](mobile-access.md) in the desktop app. It shares the existing loopback server through a same-account Tailscale TCP forward only: no short-lived pairing codes, and no LAN, Funnel, or public URL is advertised. The desktop phone viewport stays on localhost.
 
 `npm run dev`, `npm start`, and `desktop:dev` listen on `localhost` only. Browser-only mode has **no login**: anyone who can reach the port can read every chat and setting, change saved keys, and start agent turns. To open it from another device on a network you trust, pass a later host flag:
 

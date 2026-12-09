@@ -9,11 +9,9 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { randomBytes } = require("node:crypto");
 const exec = promisify(execFile);
-const LOCAL_PORT = 4397;
-const HTTPS_PORT = 9443;
-const TARGET = `http://127.0.0.1:${LOCAL_PORT}`;
-// DNS-independent link: Tailscale forwards raw TCP with a PROXY v1 header
-// naming the visiting tailnet address (same scheme as Budget Terminal).
+// The only phone link: Tailscale forwards raw TCP with a PROXY v1 header naming
+// the visiting tailnet address (same scheme as Budget Terminal). Nothing listens
+// on a LAN or Funnel address, and the gateway has no HTTPS or other ts.net path.
 const DIRECT_LOCAL_PORT = 4398;
 const DIRECT_PORT = 9081;
 const DIRECT_TARGET = `127.0.0.1:${DIRECT_LOCAL_PORT}`;
@@ -25,23 +23,23 @@ function isTailnetIPv4(address) {
 	return first === 100 && second >= 64 && second <= 127;
 }
 
+/** Tailnet state for this PC, or null when Tailscale is not running or this PC is
+ * tagged. The phone route exists only when the PC serves the direct TCP forward
+ * with PROXY protocol and no Funnel. Tailscale's device-expiry flag is ignored:
+ * access ends when a device is removed from the tailnet or its tag/account changes. */
 function tailnetFrom(status, serve) {
 	const self = status?.Self;
-	const name = self?.DNSName?.replace(/\.$/, "").toLowerCase();
-	const login = status?.User?.[self?.UserID]?.LoginName;
-	if (status?.BackendState !== "Running" || !name || !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(name) || !login || self.Tags?.length) return null;
-	const authority = `${name}:${HTTPS_PORT}`;
+	if (status?.BackendState !== "Running" || !self || self.Tags?.length) return null;
 	const isPrivate = port => !Object.entries(serve?.AllowFunnel ?? {}).some(([host, allowed]) => allowed && host.endsWith(`:${port}`)) &&
 		!Object.values(serve?.Foreground ?? {}).some(value => Object.hasOwn(value.TCP ?? {}, port));
-	const serving = serve?.TCP?.[HTTPS_PORT]?.HTTPS === true && serve?.Web?.[authority]?.Handlers?.["/"]?.Proxy === TARGET && isPrivate(HTTPS_PORT);
-	/** @type {{ origin: string, login: string, serving: boolean, direct?: { origin: string, address: string, owners: Set<string> } }} */
-	const result = { origin: `https://${authority}`, login, serving };
+	/** @type {{ direct?: { origin: string, address: string, owners: Set<string> } }} */
+	const result = {};
 	const address = self.TailscaleIPs?.find(isTailnetIPv4);
 	const direct = serve?.TCP?.[DIRECT_PORT];
 	if (address && direct?.TCPForward === DIRECT_TARGET && direct.ProxyProtocol === 1 && isPrivate(DIRECT_PORT)) {
-		// Same-account, untagged, unexpired devices only; checked on every request.
+		// Same-account, untagged devices only; checked on every request.
 		const owners = [self, ...Object.values(status.Peer ?? {})]
-			.filter(node => node.UserID === self.UserID && !node.Tags?.length && node.Expired !== true)
+			.filter(node => node.UserID === self.UserID && !node.Tags?.length)
 			.flatMap(node => node.TailscaleIPs?.filter(isTailnetIPv4) ?? []);
 		result.direct = { origin: `http://${address}:${DIRECT_PORT}`, address, owners: new Set(owners) };
 	}
@@ -89,14 +87,12 @@ async function readTailnet() {
 }
 
 /** Authorize before *any* HTML, API, upload, stream, or websocket is forwarded.
- * Tailscale injects identity at its loopback proxy. Never listen on the LAN. */
+ * Remote requests need a socket whose PROXY-protocol source is a same-account
+ * tailnet device; the desktop preview needs its per-run token. Never listen on the LAN. */
 function requestOrigin(request, tailnet, localOrigin, previewToken, directSource) {
 	if (localOrigin) return request.headers.host === new URL(localOrigin).host && request.headers["x-learnharness-preview"] === previewToken ? localOrigin : null;
-	if (directSource) {
-		const route = tailnet?.direct;
-		return route?.owners.has(directSource) && request.headers.host === new URL(route.origin).host ? route.origin : null;
-	}
-	return tailnet?.serving && request.headers.host === new URL(tailnet.origin).host && request.headers["tailscale-user-login"] === tailnet.login && request.headers["x-forwarded-proto"] === "https" ? tailnet.origin : null;
+	const route = tailnet?.direct;
+	return directSource && route?.owners.has(directSource) && request.headers.host === new URL(route.origin).host ? route.origin : null;
 }
 function sameOrigin(request, origin) {
 	const supplied = request.headers.origin;
@@ -131,7 +127,7 @@ async function commandBody(request) {
 	return value;
 }
 
-function createMobileAccess({ app, BrowserWindow, session, origin, directory, desktopSecret, appearance, nativeControl, updateControl, openWebBrowser, openExternal = () => {}, readTailnet: read = readTailnet, port = LOCAL_PORT, directPort = DIRECT_LOCAL_PORT }) {
+function createMobileAccess({ app, BrowserWindow, session, origin, directory, desktopSecret, appearance, nativeControl, updateControl, openWebBrowser, openExternal = () => {}, readTailnet: read = readTailnet, directPort = DIRECT_LOCAL_PORT }) {
 	const upstream = new URL(origin);
 	const setting = path.join(directory, "mobile-access.json");
 	let enabled = false, tailnet = null, issue = "", directIssue = "", remoteServer, direct, previewServer, previewWindow, localOrigin, refreshing, timer;
@@ -141,29 +137,31 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 	const directSources = new WeakMap();
 	const previewToken = randomBytes(32).toString("hex");
 	const directUrl = () => enabled && direct && tailnet?.direct ? tailnet.direct.origin : null;
-	const status = () => ({ available: true, enabled, remote: false, serving: !!remoteServer && !!tailnet?.serving, url: tailnet?.origin ?? null, directUrl: directUrl(),
-		message: issue || (enabled ? tailnet?.serving || directUrl() ? `Ready. Connect your iPhone to the same Tailscale account.${directIssue ? ` ${directIssue}` : ""}` : directIssue || "Set up a Tailscale link, then check the connection." : "Enable Mobile Access while using LearnHarness on your phone."),
-		setupCommand: `tailscale serve --bg --https=${HTTPS_PORT} ${TARGET}`, directSetupCommand: `tailscale serve --bg --tcp=${DIRECT_PORT} --proxy-protocol=1 tcp://${DIRECT_TARGET}`,
+	const status = () => ({ available: true, enabled, remote: false, directUrl: directUrl(),
+		message: issue || (enabled ? directUrl() ? `Ready. Connect your iPhone to the same Tailscale account.${directIssue ? ` ${directIssue}` : ""}` : directIssue || "Set up a Tailscale link, then check the connection." : "Enable Mobile Access while using LearnHarness on your phone."),
+		directSetupCommand: `tailscale serve --bg --tcp=${DIRECT_PORT} --proxy-protocol=1 tcp://${DIRECT_TARGET}`,
 		transport: desktopSecret ? "desktop" : "web" });
-	const disconnect = () => { for (const socket of sockets) socket.destroy(); sockets.clear(); if (direct) { for (const socket of direct.sockets) socket.destroy(); } };
-	/** Open streams follow their own link: a removed device or a stopped HTTPS link closes them, not just new requests. */
-	const prune = () => { for (const socket of sockets) { const source = directSources.get(socket); if (source ? !tailnet?.direct?.owners.has(source) : !tailnet?.serving) socket.destroy(); } };
+	/** `keep` is the socket of the request that caused the disconnect; it is closed
+	 * by its own reply (Connection: close), so its response is never cut off. */
+	const disconnect = keep => { for (const socket of sockets) if (socket !== keep) socket.destroy(); sockets.clear(); if (direct) { for (const socket of direct.sockets) if (socket !== keep) socket.destroy(); } };
+	/** Open streams follow their own link: a removed device closes them, not just new requests. */
+	const prune = () => { for (const socket of sockets) { const source = directSources.get(socket); if (!source || !tailnet?.direct?.owners.has(source)) socket.destroy(); } };
 	async function startDirectListener() {
 		const listener = startDirect(() => tailnet?.direct, (socket, source) => { directSources.set(socket, source); remoteServer?.emit("connection", socket); });
 		try { await listen(listener.server, directPort); }
 		catch { directIssue = `The direct link could not open local port ${directPort}. Close its other listener, then turn Mobile Access off and on.`; return; }
 		directIssue = ""; direct = listener;
 	}
-	function stopDirectListener() {
+	function stopDirectListener(keep) {
 		if (!direct) return;
-		direct.server.close(); for (const socket of direct.sockets) socket.destroy();
+		direct.server.close(); for (const socket of direct.sockets) if (socket !== keep) socket.destroy();
 		direct = undefined;
 	}
 	async function refresh() {
 		refreshing ??= (async () => {
 			try {
 				const next = await read();
-				if (tailnet && (tailnet.origin !== next?.origin || tailnet.login !== next?.login || tailnet.direct?.origin !== next?.direct?.origin)) disconnect();
+				if (tailnet && tailnet.direct?.origin !== next?.direct?.origin) disconnect();
 				tailnet = next;
 				prune();
 				issue = next ? "" : "Connect this PC to Tailscale with your personal account, then check again.";
@@ -179,10 +177,11 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 			const command = await commandBody(request);
 			if (command.op === "refresh") return json(response, { ...await refresh(), remote: true });
 			if (command.op === "enable" && typeof command.enabled === "boolean") {
-				// Persist successfully before acknowledging, then close the client's
-				// socket only after its response has been delivered.
-				const updated = await setEnabled(command.enabled, true);
-				if (!command.enabled) response.once("finish", disconnect);
+				// Persist successfully before acknowledging. Disabling from a phone closes
+				// every other stream now, and this request's own socket after its reply.
+				if (!command.enabled) response.setHeader("Connection", "close");
+				const updated = await setEnabled(command.enabled, true, request.socket);
+				if (!command.enabled) response.once("finish", () => disconnect(request.socket));
 				return json(response, { ...updated, remote: true });
 			}
 			return json(response, { error: "Use Mobile Access in the desktop app to open a phone viewport." }, 400);
@@ -251,19 +250,18 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 	async function listen(server, listenPort) {
 		await new Promise((resolve, reject) => { server.once("error", reject); server.listen(listenPort, "127.0.0.1", () => { server.removeListener("error", reject); resolve(); }); });
 	}
-	function setEnabled(next, deferDisconnect = false) {
+	function setEnabled(next, deferDisconnect = false, keep) {
 		const change = queue.then(async () => {
 			if (next && !remoteServer) {
 				await refresh();
-				const server = createGateway();
-				try { await listen(server, port); } catch { throw new Error(`Mobile Access could not open local port ${port}. Close its other listener and retry.`); }
-				remoteServer = server;
+				// Not listening on any port: only the PROXY-verified direct listener feeds this server.
+				remoteServer = createGateway();
 				await startDirectListener();
 			}
 			try { await fs.mkdir(directory, { recursive: true }); await fs.writeFile(setting, JSON.stringify({ enabled: next }), { mode: 0o600 }); }
 			catch (error) { if (!enabled && remoteServer) { stopDirectListener(); remoteServer.close(); disconnect(); remoteServer = undefined; } throw error; }
 			enabled = next;
-			if (!next && remoteServer) { stopDirectListener(); remoteServer.close(); if (!deferDisconnect) disconnect(); remoteServer = undefined; }
+			if (!next && remoteServer) { stopDirectListener(keep); remoteServer.close(); if (!deferDisconnect) disconnect(keep); remoteServer = undefined; }
 			if (timer) clearInterval(timer);
 			if (next) { timer = setInterval(() => { void refresh(); }, 15000); timer.unref(); }
 			return status();
@@ -303,6 +301,6 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 		previewServer?.closeAllConnections();
 	}
 	app.once("before-quit", close);
-	return { initialize, status, refresh, setEnabled, openPreview, close, address: () => remoteServer?.address(), directAddress: () => direct?.server.address() };
+	return { initialize, status, refresh, setEnabled, openPreview, close, directAddress: () => direct?.server.address() };
 }
-module.exports = { createMobileAccess, tailnetFrom, requestOrigin, sameOrigin, forwardHeaders, readTailnet, LOCAL_PORT, HTTPS_PORT, DIRECT_LOCAL_PORT, DIRECT_PORT };
+module.exports = { createMobileAccess, tailnetFrom, requestOrigin, sameOrigin, forwardHeaders, readTailnet, DIRECT_LOCAL_PORT, DIRECT_PORT };

@@ -36,9 +36,8 @@ export async function mobileCommand(op: string, fields: Record<string, unknown> 
 /** Settings announces each Mobile Access status change so the home link stays current. */
 export const MOBILE_STATUS_EVENT = "lh:mobile-access-status";
 export function announceMobileStatus(status: MobileAccessStatus) { window.dispatchEvent(new CustomEvent<MobileAccessStatus>(MOBILE_STATUS_EVENT, { detail: status })); }
-/** The link the home pill copies: only the direct link, since it needs no
- * Tailscale DNS on the phone. The HTTPS (ts.net) link is never shown, even
- * when Tailscale Serve still forwards it. Null hides the pill. */
+/** The link the home pill copies: the direct link, which needs no Tailscale DNS
+ * on the phone. Null hides the pill. */
 export function mobileShareLink(status: MobileAccessStatus | undefined): string | null {
 	if (!status?.available || !status.enabled || status.remote) return null;
 	return status.directUrl || null;

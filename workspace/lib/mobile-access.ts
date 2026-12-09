@@ -2,12 +2,9 @@ export interface MobileAccessStatus {
 	available: boolean;
 	enabled: boolean;
 	remote: boolean;
-	serving?: boolean;
-	url?: string | null;
-	/** DNS-independent http://<tailnet IPv4>:<port> link, when configured. */
+	/** The only phone link: http://<tailnet IPv4>:<port>, when configured. */
 	directUrl?: string | null;
 	message: string;
-	setupCommand?: string;
 	directSetupCommand?: string;
 	transport?: "desktop" | "web";
 }
