@@ -11,7 +11,7 @@ import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCaptur
 import { createWorkerRequestScope } from "../worker-request-admission.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
-import { openPdfReadSession, type PdfReadSession, type PdfTaskLoader } from "./pdf-ops.ts";
+import { openPdfReadSession, parsePageSpec, type PdfReadSession, type PdfTaskLoader } from "./pdf-ops.ts";
 
 /**
  * The pdf-reader sub-agent (sources v0, 2026-09): reads a learner-provided
@@ -309,7 +309,7 @@ export async function runPdfReaderAgent(
 							opts.onActivity?.(`pdf_extract: ${spec}`);
 							const r = await pdfExtractText(session, spec);
 							toolResults.push(toolText(call.id, call.name, String(r)));
-							for (const p of specNumbers(spec, Infinity)) {
+							for (const p of parsePageSpec(spec, session.numPages)) {
 								consulted.add(p);
 								read.add(p);
 							}
@@ -333,8 +333,12 @@ export async function runPdfReaderAgent(
 						} else if (call.name === "pdf_render") {
 							const spec = String(args.pages ?? "1");
 							const dpi = numOr(args.dpi, 150);
-							const wanted = specNumbers(spec, RENDER_BATCH_CAP);
+							const wanted = parsePageSpec(spec, session.numPages).slice(0, RENDER_BATCH_CAP);
 							opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
+							if (wanted.length === 0) {
+								toolResults.push(toolText(call.id, call.name, "ERROR: no pages rendered (spec matched nothing?)"));
+								continue;
+							}
 							const resize = engine.model.inputLimits?.images?.resize;
 							const rawFit = Math.max(resize?.maxWidth ?? 2000, resize?.maxHeight ?? 2000);
 							// Limit the canvas before allocation; the shared image processor still
@@ -422,28 +426,6 @@ export async function runPdfReaderAgent(
 }
 
 // ─── small helpers ───────────────────────────────────────────────────────────
-
-/** Parse a page spec into concrete page numbers, capped. */
-function specNumbers(spec: string, cap: number): number[] {
-	// total = Infinity: bounds come from the document at execution time; the
-	// cap alone protects the batch.
-	const parts = spec.trim().toLowerCase() === "all" ? [`${cap}`] : spec.split(",");
-	const out = new Set<number>();
-	for (const part of parts) {
-		const p = part.trim();
-		if (!p) continue;
-		if (p.includes("-")) {
-			const [s, e] = p.split("-", 2) as [string, string];
-			const start = Math.max(1, parseInt(s, 10) || 1);
-			const end = Math.min(parseInt(e, 10) || start, start + cap - 1);
-			for (let pg = start; pg <= end && out.size < cap; pg++) out.add(pg);
-		} else {
-			const pg = parseInt(p, 10);
-			if (Number.isFinite(pg) && pg >= 1 && out.size < cap) out.add(pg);
-		}
-	}
-	return [...out].sort((a, b) => a - b);
-}
 
 function numOr(v: unknown, dflt: number): number {
 	return typeof v === "number" && Number.isFinite(v) ? v : dflt;

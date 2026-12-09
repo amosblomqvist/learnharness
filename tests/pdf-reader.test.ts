@@ -405,4 +405,80 @@ describe("pdf-reader loop (faux engine)", () => {
 			fs.rmSync(file, { force: true });
 		}
 	});
+
+	it('pdf_extract("all") records all document pages as read without triggering the unread-finish nudge', async () => {
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "all" }, { id: "e1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("All three pages summarized (p. 1, p. 2, p. 3).")]),
+			fauxAssistantMessage([fauxText("Unexpected post-nudge response.")]),
+		]);
+		let calls = 0;
+		const contexts: string[] = [];
+		const origStream = engine.streamFn;
+		engine.streamFn = (...args) => {
+			calls++;
+			contexts.push(JSON.stringify(args[1]));
+			return origStream(...args);
+		};
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "Summarize all pages" }, { engine });
+		assert.equal(calls, 2, "must finish after extract without an unread-finish nudge");
+		assert.ok(!contexts.some((c) => c.includes("without consulting any page")), "must not emit unread-finish nudge");
+		assert.equal(result.brief, "All three pages summarized (p. 1, p. 2, p. 3).");
+		assert.deepEqual(result.pagesRead, [1, 2, 3]);
+		assert.deepEqual(result.pagesConsulted, [1, 2, 3]);
+	});
+
+	it('pdf_render("all") renders all pages on a 3-page PDF and caps at 6 pages on a 10-page PDF', async () => {
+		// 3-page fixture: [1, 2, 3]
+		const headless3 = fakeHeadless();
+		const engine3 = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "all", dpi: 100 }, { id: "r1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Rendered all 3 pages (p. 1, p. 2, p. 3).")]),
+		]);
+		const res3 = await runPdfReaderAgent({ path: FIXTURE, question: "Inspect all pages" }, { engine: engine3, headless: headless3 });
+		assert.deepEqual(headless3.calls, ["render:1,2,3"]);
+		assert.deepEqual(res3.pagesRead, [1, 2, 3]);
+		assert.deepEqual(res3.pagesConsulted, [1, 2, 3]);
+
+		// 10-page synthetic PDF: capped to RENDER_BATCH_CAP (6) -> [1..6]
+		const file10 = path.join(os.tmpdir(), `pdf-reader-10page-${process.pid}.pdf`);
+		fs.writeFileSync(
+			file10,
+			tinyPdf(Array.from({ length: 10 }, (_, idx) => ({ runs: [{ text: `Page ${idx + 1} content`, x: 72, y: 700 }] }))),
+		);
+		try {
+			const headless10 = fakeHeadless();
+			const engine10 = fauxEngine([
+				fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "all", dpi: 100 }, { id: "r1" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("Rendered first batch of 6 pages (p. 1-6).")]),
+			]);
+			const res10 = await runPdfReaderAgent({ path: file10, question: "Inspect pages" }, { engine: engine10, headless: headless10 });
+			assert.deepEqual(headless10.calls, ["render:1,2,3,4,5,6"]);
+			assert.deepEqual(res10.pagesRead, [1, 2, 3, 4, 5, 6]);
+			assert.deepEqual(res10.pagesConsulted, [1, 2, 3, 4, 5, 6]);
+		} finally {
+			fs.rmSync(file10, { force: true });
+		}
+	});
+
+	it('pdf_render short-circuits without calling renderPdfPages when page spec matches nothing ("abc-def", "99")', async () => {
+		const headless = fakeHeadless();
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "abc-def", dpi: 100 }, { id: "r1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "99", dpi: 100 }, { id: "r2" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1" }, { id: "e1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Recovered with page 1 extraction (p. 1).")]),
+		]);
+		let lastContext = "";
+		const origStream = engine.streamFn;
+		engine.streamFn = (...args) => {
+			lastContext = JSON.stringify(args[1]);
+			return origStream(...args);
+		};
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "Read valid pages" }, { engine, headless });
+		assert.deepEqual(headless.calls, [], "renderPdfPages must not be called when page spec resolves to empty");
+		assert.match(lastContext, /ERROR: no pages rendered \(spec matched nothing\?\)/);
+		assert.deepEqual(result.pagesRead, [1]);
+		assert.deepEqual(result.pagesConsulted, [1]);
+	});
 });

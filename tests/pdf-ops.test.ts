@@ -20,6 +20,7 @@ import {
 	pdfInfo,
 	pdfProbe,
 	pdfSearch,
+	renderDir,
 	scanPageOperators,
 	VECTOR_FIGURE_THRESHOLD,
 	type PdfTaskLoader,
@@ -145,6 +146,28 @@ describe("pdf-ops — the pdfjs text layer", () => {
 		assert.deepEqual(parsePageSpec("1,3,7", 3), [1, 3]);
 		assert.deepEqual(parsePageSpec("3", 3), [3]);
 		assert.deepEqual(parsePageSpec(" 2 , 1 ", 3), [1, 2]);
+	});
+
+	it("renderDir resolves a deterministic per-file directory under os.tmpdir()", () => {
+		const dir = renderDir(FIXTURE);
+		assert.equal(path.dirname(dir), path.resolve(os.tmpdir()));
+		assert.match(path.basename(dir), /^lh-pdf-[0-9a-f]{8}$/);
+		assert.equal(renderDir(path.relative(process.cwd(), FIXTURE)), dir, "same absolute path hashes identically");
+		assert.notEqual(renderDir(path.join(path.dirname(FIXTURE), "other.pdf")), dir);
+
+		const prev = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
+		const customTmp = path.join(os.tmpdir(), "lh-custom-tmp-probe");
+		try {
+			process.env.TMPDIR = customTmp;
+			process.env.TMP = customTmp;
+			process.env.TEMP = customTmp;
+			assert.equal(path.dirname(renderDir(FIXTURE)), path.resolve(customTmp));
+		} finally {
+			for (const [k, v] of Object.entries(prev)) {
+				if (v === undefined) delete process.env[k];
+				else process.env[k] = v;
+			}
+		}
 	});
 });
 
