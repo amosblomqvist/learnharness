@@ -55,9 +55,10 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   while the pad stays open. Clear is unavailable right after a Clear. Closing/reopening
   an untouched or explicitly cleared sheet captures a fresh reference and drops its
   history. The window keeps its 8 most recent reference pictures, keyed by session,
-  reference content, palette, sheet color, root font size and pixel ratio, so reopening
-  an unchanged question reuses its picture instead of laying it out again. An erased sheet with undo history retains its original background until
-  cleared/reset.
+  reference content, palette, sheet color, root font size, reading settings (font,
+  size, leading, code ligatures, heading weight) and pixel ratio, so reopening an
+  unchanged question reuses its picture instead of laying it out again. An erased
+  sheet with undo history retains its original background until cleared/reset.
 - Existing work retains its original reference content and geometry when reopened/resized.
   Live app theme/palette changes re-rasterize that same saved learner-visible reference,
   never substitute later question/input content, and recolor ink for the active app mode.

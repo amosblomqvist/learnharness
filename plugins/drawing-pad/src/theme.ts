@@ -16,7 +16,7 @@ export function appPalette(): { key: string; mode: "dark" | "light" } {
 
 /** Repaint only the saved original reference, never the current session input.
  * Offscreen mounts are temporary; the sheet's dimensions and camera stay fixed. */
-export async function recolorReference(draft: Draft, ctx: PluginFrontendContext, signal: AbortSignal, session = ""): Promise<Pick<Draft, "background" | "backgroundColor">> {
+export async function recolorReference(draft: Draft, ctx: PluginFrontendContext, signal: AbortSignal, session: string): Promise<Pick<Draft, "background" | "backgroundColor">> {
   const root = document.createElement("div"); root.className = "drawing-pad-root";
   root.style.cssText = "position:fixed;inset:auto;left:-100000px;top:0;pointer-events:none";
   // The original was laid out inside the session page, whose reading rules
