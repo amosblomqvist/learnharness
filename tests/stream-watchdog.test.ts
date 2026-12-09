@@ -9,6 +9,8 @@ import test, { afterEach, beforeEach, type TestContext } from "node:test";
 
 import { Agent } from "@earendil-works/pi-agent-core";
 import {
+	createFauxCore,
+	createProvider,
 	normalizeContext,
 	type Api,
 	type AssistantMessage,
@@ -16,6 +18,7 @@ import {
 	type JsonObject,
 	type Message,
 	type Model,
+	type SimpleStreamOptions,
 	type StreamFunction,
 	type Tool,
 	type ToolResultMessage,
@@ -23,12 +26,21 @@ import {
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 
 import {
+	configureProviderSource,
+	piEngineForSpec,
+	piModels,
+} from "../src/agent/models.ts";
+import {
 	DEFAULT_FIRST_EVENT_TIMEOUT_MS,
 	DEFAULT_IDLE_EVENT_TIMEOUT_MS,
+	defaultFirstEventTimeoutMs,
+	HIGH_THINKING_FIRST_EVENT_TIMEOUT_MS,
+	markStreamWatchdogWrapped,
 	reportStreamActivity,
 	streamWatchdog,
 	type WatchdogTimer,
 } from "../src/agent/stream-watchdog.ts";
+import { createPluginInference } from "../src/server/plugin-inference.ts";
 import {
 	configureWorkerRequestAdmission,
 	createWorkerRequestScope,
@@ -1093,4 +1105,361 @@ test("hanging Claude CLI child triggers stall error and kills child process", { 
 	assert.equal(events.at(-1)?.type, "error");
 	await waitForExit(child);
 	assert.equal(clock.activeCount, 0);
+});
+
+// ---------------------------------------------------------------------------
+// High-thinking 240s budget, piEngineForSpec/plugin-inference wiring,
+// custom single-lookup, and result-only source.end / rejected result races
+// ---------------------------------------------------------------------------
+
+test("high/xhigh/max reasoning defaults first-event timeout to 240s while medium/low/omitted stay 120s", async () => {
+	assert.equal(HIGH_THINKING_FIRST_EVENT_TIMEOUT_MS, 240_000);
+	assert.equal(defaultFirstEventTimeoutMs("high"), 240_000);
+	assert.equal(defaultFirstEventTimeoutMs("xhigh"), 240_000);
+	assert.equal(defaultFirstEventTimeoutMs("max"), 240_000);
+	assert.equal(defaultFirstEventTimeoutMs("medium"), 120_000);
+	assert.equal(defaultFirstEventTimeoutMs(undefined), 120_000);
+
+	const marked = markStreamWatchdogWrapped((() => new AssistantMessageEventStream()) as StreamFunction);
+	assert.equal(markStreamWatchdogWrapped(marked), marked, "markStreamWatchdogWrapped is idempotent");
+	assert.equal(streamWatchdog(marked), marked, "marked outer wrapper stays idempotent under streamWatchdog");
+
+	for (const reasoning of ["high", "xhigh", "max"] as const) {
+		const clock = new FakeClock();
+		let innerSignal!: AbortSignal;
+		const wrapped = streamWatchdog((_model, _context, options) => {
+			innerSignal = options!.signal!;
+			return new AssistantMessageEventStream();
+		}, {
+			setTimeoutFn: clock.setTimeoutFn,
+			clearTimeoutFn: clock.clearTimeoutFn,
+		});
+
+		const stream = wrapped(MODEL, CONTEXT, { reasoning } as SimpleStreamOptions);
+		const eventsPromise = collect(stream);
+		await tick();
+
+		clock.advance(120_000);
+		await tick();
+		assert.equal(innerSignal.aborted, false, `reasoning=${reasoning} must not stall at 120s`);
+		assert.equal(clock.activeCount, 1);
+
+		clock.advance(119_999);
+		await tick();
+		assert.equal(innerSignal.aborted, false, `reasoning=${reasoning} must stay alive until 240s`);
+
+		clock.advance(1);
+		const [events, result] = await Promise.all([eventsPromise, stream.result()]);
+		assert.equal(innerSignal.aborted, true);
+		assert.equal(result.stopReason, "error");
+		assert.match(result.errorMessage ?? "", /after 240s/);
+		assert.equal(events.at(-1)?.type, "error");
+		assert.equal(clock.activeCount, 0);
+	}
+
+	for (const reasoning of [undefined, "medium", "low"] as const) {
+		const clock = new FakeClock();
+		const wrapped = streamWatchdog(() => new AssistantMessageEventStream(), {
+			setTimeoutFn: clock.setTimeoutFn,
+			clearTimeoutFn: clock.clearTimeoutFn,
+		});
+
+		const stream = wrapped(MODEL, CONTEXT, reasoning ? { reasoning } as SimpleStreamOptions : {});
+		const eventsPromise = collect(stream);
+		await tick();
+
+		clock.advance(120_000);
+		const [, result] = await Promise.all([eventsPromise, stream.result()]);
+		assert.equal(result.stopReason, "error");
+		assert.match(result.errorMessage ?? "", /after 120s/);
+		assert.equal(clock.activeCount, 0);
+	}
+});
+
+test("piEngineForSpec arms 240s for high-effort engines without caller options.reasoning, uses single getModel in custom mode, and stays idempotent", async (t) => {
+	// Part A: built-in provider + plugin-inference one-shot stream without options.reasoning
+	{
+		const providerId = "watchdog-high-native-fixture";
+		const faux = createFauxCore({});
+		const modelEntry: Model<Api> = { ...faux.getModel(), provider: providerId, id: "reasoner-high", reasoning: true };
+		const seenReasoning: Array<string | undefined> = [];
+		const streamImpl: StreamFunction = (_m, _c, options) => {
+			seenReasoning.push((options as SimpleStreamOptions | undefined)?.reasoning);
+			const s = new AssistantMessageEventStream();
+			const doneMsg = makeMessage({ provider: providerId, model: modelEntry.id, content: [{ type: "text", text: "ok" }] });
+			setImmediate(() => {
+				s.push({ type: "done", reason: "stop", message: doneMsg });
+				s.end();
+			});
+			return s;
+		};
+		piModels().setProvider(createProvider({
+			id: providerId,
+			models: [modelEntry],
+			auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } },
+			api: { stream: streamImpl, streamSimple: streamImpl },
+		}));
+		t.after(() => piModels().deleteProvider(providerId));
+
+		const engine = piEngineForSpec({ provider: providerId, id: modelEntry.id, thinkingLevel: "high" });
+		assert.equal(engine.level, "high");
+		assert.equal(streamWatchdog(engine.streamFn), engine.streamFn, "piEngineForSpec streamFn must stay idempotent under streamWatchdog");
+
+		const armedDelays: number[] = [];
+		const origSetTimeout = globalThis.setTimeout;
+		t.mock.method(globalThis, "setTimeout", ((cb: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
+			if (typeof ms === "number") armedDelays.push(ms);
+			return origSetTimeout(cb, ms, ...rest);
+		}) as typeof setTimeout);
+
+		const direct = engine.streamFn(engine.model, CONTEXT, {});
+		await direct.result();
+		assert.equal(seenReasoning.at(-1), "high");
+		assert.ok(armedDelays.includes(240_000), `expected 240000ms timer for direct high engine call, got ${JSON.stringify(armedDelays)}`);
+		assert.ok(!armedDelays.includes(120_000), `must not arm 120000ms timer for high engine, got ${JSON.stringify(armedDelays)}`);
+
+		// Also exercise plugin-inference stream() omitting request.options.reasoning
+		armedDelays.length = 0;
+		const pluginDir = mkdtempSync(join(tmpdir(), "lh-watchdog-plugin-"));
+		t.after(() => rmSync(pluginDir, { recursive: true, force: true }));
+		const ac = new AbortController();
+		t.after(() => ac.abort());
+		const adapter = createPluginInference({ signal: ac.signal, dataDirectory: pluginDir }, {
+			catalog: () => ({
+				models: [{
+					provider: providerId,
+					id: modelEntry.id,
+					name: "Reasoner High",
+					reasoning: true,
+					input: ["text"],
+					supportedLevels: ["off", "medium", "high"],
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					contextWindow: 8192,
+					maxTokens: 1024,
+				}],
+				providers: [{ id: providerId, envVar: "FIXTURE_KEY", keyPresent: true }],
+				defaults: { model: { provider: providerId, id: modelEntry.id } },
+				rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
+				slots: { strong: null, cheap: null, vision: null },
+			}),
+			providerKeyPresent: () => true,
+			engineForSpec: (pin, background, lifecycle) => piEngineForSpec(pin, background, lifecycle),
+		});
+		const final = await adapter.inference.complete({
+			model: { provider: providerId, id: modelEntry.id, thinkingLevel: "high" },
+			purpose: "background",
+			context: { messages: [{ role: "user", content: "hi", timestamp: 1 }] },
+		});
+		assert.equal(final.stopReason, "stop");
+		assert.ok(armedDelays.includes(240_000), `expected 240000ms timer via plugin-inference, got ${JSON.stringify(armedDelays)}`);
+		assert.ok(!armedDelays.includes(120_000), `must not arm 120000ms timer via plugin-inference, got ${JSON.stringify(armedDelays)}`);
+	}
+
+	// Part B: custom provider single getModel() lookup + 240s budget
+	{
+		const customId = "watchdog-high-custom-fixture";
+		const faux = createFauxCore({});
+		const modelEntry: Model<Api> = { ...faux.getModel(), provider: customId, id: "custom-reasoner", reasoning: true };
+		const seenReasoning: Array<string | undefined> = [];
+		const streamImpl: StreamFunction = (_m, _c, options) => {
+			seenReasoning.push((options as SimpleStreamOptions | undefined)?.reasoning);
+			const s = new AssistantMessageEventStream();
+			const doneMsg = makeMessage({ provider: customId, model: modelEntry.id, content: [{ type: "text", text: "custom-ok" }] });
+			setImmediate(() => {
+				s.push({ type: "done", reason: "stop", message: doneMsg });
+				s.end();
+			});
+			return s;
+		};
+		const customProvider = createProvider({
+			id: customId,
+			models: [modelEntry],
+			auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } },
+			api: { stream: streamImpl, streamSimple: streamImpl },
+		});
+		configureProviderSource({
+			isCustom: (id) => id === customId,
+			sync: (models) => { models.setProvider(customProvider); },
+		});
+		t.after(() => {
+			configureProviderSource({ isCustom: () => false, sync: () => {} });
+			piModels().deleteProvider(customId);
+		});
+
+		const engine = piEngineForSpec({ provider: customId, id: modelEntry.id, thinkingLevel: "high" });
+		assert.equal(streamWatchdog(engine.streamFn), engine.streamFn, "custom piEngineForSpec streamFn must stay idempotent");
+
+		const models = piModels();
+		let getModelCalls = 0;
+		const origGetModel = models.getModel.bind(models);
+		t.mock.method(models, "getModel", (provider: string, id: string) => {
+			if (provider === customId && id === modelEntry.id) getModelCalls++;
+			return origGetModel(provider, id);
+		});
+
+		const armedDelays: number[] = [];
+		const origSetTimeout = globalThis.setTimeout;
+		t.mock.method(globalThis, "setTimeout", ((cb: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
+			if (typeof ms === "number") armedDelays.push(ms);
+			return origSetTimeout(cb, ms, ...rest);
+		}) as typeof setTimeout);
+
+		const res = await engine.streamFn(engine.model, CONTEXT, {}).result();
+		assert.equal(res.stopReason, "stop");
+		assert.equal(seenReasoning.at(-1), "high");
+		assert.equal(getModelCalls, 1, "custom mode must call piModels().getModel() exactly once per request");
+		assert.ok(armedDelays.includes(240_000), `expected 240000ms timer for custom high engine, got ${JSON.stringify(armedDelays)}`);
+		assert.ok(!armedDelays.includes(120_000), `must not arm 120000ms timer for custom high engine, got ${JSON.stringify(armedDelays)}`);
+	}
+});
+
+test("result-only source.end(msg) and iterator-vs-result microtask race emit terminal done or error events", async () => {
+	// Part A: standard AssistantMessageEventStream result-only source.end(msg)
+	for (const stopReason of ["stop", "error"] as const) {
+		const clock = new FakeClock();
+		let source!: AssistantMessageEventStream;
+		const wrapped = streamWatchdog(() => {
+			source = new AssistantMessageEventStream();
+			return source;
+		}, {
+			setTimeoutFn: clock.setTimeoutFn,
+			clearTimeoutFn: clock.clearTimeoutFn,
+		});
+
+		const stream = wrapped(MODEL, CONTEXT);
+		const eventsPromise = collect(stream);
+		await tick();
+
+		const finalMsg = makeMessage({
+			stopReason,
+			content: [{ type: "text", text: stopReason }],
+			...(stopReason === "error" ? { errorMessage: "upstream provider failure" } : {}),
+		});
+		source.end(finalMsg);
+
+		const [events, result] = await Promise.all([eventsPromise, stream.result()]);
+		assert.equal(result, finalMsg);
+		assert.equal(clock.activeCount, 0);
+		assert.equal(events.length, 1);
+		assert.deepEqual(
+			events[0],
+			stopReason === "stop"
+				? { type: "done", reason: "stop", message: finalMsg }
+				: { type: "error", reason: "error", error: finalMsg },
+		);
+	}
+
+	// Part B: race where source iterator finishes before a chained source.result() settles
+	{
+		const clock = new FakeClock();
+		const doneMsg = makeMessage({ stopReason: "stop", content: [{ type: "text", text: "raced-done" }] });
+		const wrapped = streamWatchdog(() => {
+			const fake = new AssistantMessageEventStream();
+			fake[Symbol.asyncIterator] = () => ({
+				next: () => Promise.resolve({ value: undefined, done: true }),
+				return: () => Promise.resolve({ value: undefined, done: true }),
+			}) as unknown as AsyncGenerator<AssistantMessageEvent>;
+			fake.result = () => Promise.resolve().then(() => Promise.resolve(doneMsg));
+			return fake;
+		}, {
+			setTimeoutFn: clock.setTimeoutFn,
+			clearTimeoutFn: clock.clearTimeoutFn,
+		});
+
+		const stream = wrapped(MODEL, CONTEXT);
+		const [events, result] = await Promise.all([collect(stream), stream.result()]);
+		assert.equal(result, doneMsg);
+		assert.equal(clock.activeCount, 0);
+		assert.equal(events.length, 1);
+		assert.deepEqual(events[0], { type: "done", reason: "stop", message: doneMsg });
+	}
+});
+
+test("rejected source.result() finalizes cleanly via finalizeFailure with zero unhandled rejections", async () => {
+	const unhandled: unknown[] = [];
+	const onUnhandled = (reason: unknown) => unhandled.push(reason);
+	process.on("unhandledRejection", onUnhandled);
+
+	try {
+		// Part A: iterator finishes synchronously while source.result() rejects on next microtask
+		{
+			const clock = new FakeClock();
+			const wrapped = streamWatchdog(() => {
+				const fake = new AssistantMessageEventStream();
+				fake[Symbol.asyncIterator] = () => ({
+					next: () => Promise.resolve({ value: undefined, done: true }),
+					return: () => Promise.resolve({ value: undefined, done: true }),
+				}) as unknown as AsyncGenerator<AssistantMessageEvent>;
+				fake.result = () => Promise.resolve().then(() => Promise.reject(new Error("upstream transport crash")));
+				return fake;
+			}, {
+				setTimeoutFn: clock.setTimeoutFn,
+				clearTimeoutFn: clock.clearTimeoutFn,
+			});
+
+			const stream = wrapped(MODEL, CONTEXT);
+			const [events, result] = await Promise.all([collect(stream), stream.result()]);
+			await tick();
+			await tick();
+
+			assert.equal(unhandled.length, 0, "no unhandled rejection on raced source.result() failure");
+			assert.equal(clock.activeCount, 0);
+			assert.equal(result.stopReason, "error");
+			assert.equal(result.errorMessage, "upstream transport crash");
+			assert.equal(events.length, 1);
+			assert.equal(events[0]?.type, "error");
+			if (events[0]?.type === "error") {
+				assert.equal(events[0].error.errorMessage, "upstream transport crash");
+			}
+		}
+
+		// Part B: source.result() returns immediately rejected promise while iterator stays pending
+		{
+			const clock = new FakeClock();
+			const wrapped = streamWatchdog(() => {
+				const fake = new AssistantMessageEventStream();
+				fake.result = () => Promise.reject(new Error("immediate result failure"));
+				return fake;
+			}, {
+				setTimeoutFn: clock.setTimeoutFn,
+				clearTimeoutFn: clock.clearTimeoutFn,
+			});
+
+			const stream = wrapped(MODEL, CONTEXT);
+			const [events, result] = await Promise.all([collect(stream), stream.result()]);
+			await tick();
+			await tick();
+
+			assert.equal(unhandled.length, 0, "no unhandled rejection on immediate rejected source.result()");
+			assert.equal(clock.activeCount, 0);
+			assert.equal(result.stopReason, "error");
+			assert.equal(result.errorMessage, "immediate result failure");
+			assert.equal(events.at(-1)?.type, "error");
+		}
+
+		// Part C: source.result() throws synchronously
+		{
+			const clock = new FakeClock();
+			const wrapped = streamWatchdog(() => {
+				const fake = new AssistantMessageEventStream();
+				fake.result = () => { throw new Error("sync result getter failure"); };
+				return fake;
+			}, {
+				setTimeoutFn: clock.setTimeoutFn,
+				clearTimeoutFn: clock.clearTimeoutFn,
+			});
+
+			const stream = wrapped(MODEL, CONTEXT);
+			const [events, result] = await Promise.all([collect(stream), stream.result()]);
+			await tick();
+
+			assert.equal(unhandled.length, 0, "no unhandled rejection on synchronous source.result() throw");
+			assert.equal(clock.activeCount, 0, "timer cleaned up when source.result() throws synchronously");
+			assert.equal(result.stopReason, "error");
+			assert.equal(result.errorMessage, "sync result getter failure");
+			assert.equal(events.at(-1)?.type, "error");
+		}
+	} finally {
+		process.off("unhandledRejection", onUnhandled);
+	}
 });

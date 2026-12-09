@@ -1,10 +1,21 @@
-import type { AssistantMessage, AssistantMessageEvent, StreamFunction } from "@earendil-works/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent, SimpleStreamOptions, StreamFunction } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { markUnadmittedUsage } from "./subscription-request-cycle.ts";
 import { forwardWorkerContinuation } from "./worker-request-admission.ts";
 
 export const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 120_000;
+export const HIGH_THINKING_FIRST_EVENT_TIMEOUT_MS = 240_000;
 export const DEFAULT_IDLE_EVENT_TIMEOUT_MS = 60_000;
+
+const HIGH_THINKING_LEVELS = new Set<string>(["high", "xhigh", "max"]);
+
+/** Default initial-response timeout: 240s for high-effort reasoning levels
+ * that may think silently before the first content delta, 120s otherwise. */
+export function defaultFirstEventTimeoutMs(reasoning?: string): number {
+	return reasoning !== undefined && HIGH_THINKING_LEVELS.has(reasoning)
+		? HIGH_THINKING_FIRST_EVENT_TIMEOUT_MS
+		: DEFAULT_FIRST_EVENT_TIMEOUT_MS;
+}
 
 export type StreamActivityKind = "progress" | "content";
 
@@ -20,13 +31,22 @@ export interface StreamWatchdogOptions {
 }
 
 interface ResolvedWatchdogConfig {
-	firstEventTimeoutMs: number;
+	firstEventTimeoutMs?: number;
 	idleEventTimeoutMs: number;
 	setTimeoutFn: (callback: () => void, ms: number) => WatchdogTimer;
 	clearTimeoutFn: (handle: WatchdogTimer) => void;
 }
 
 const WRAPPED_KEY = Symbol.for("lh.stream-watchdog.wrapped.v1");
+
+/** Mark an outer StreamFunction that already delegates through streamWatchdog
+ * so default streamWatchdog(fn) wrapping stays idempotent without duplicating WRAPPED_KEY. */
+export function markStreamWatchdogWrapped<T extends StreamFunction>(streamFn: T): T {
+	if (!(streamFn as StreamFunction & { [WRAPPED_KEY]?: boolean })[WRAPPED_KEY]) {
+		Object.defineProperty(streamFn, WRAPPED_KEY, { value: true });
+	}
+	return streamFn;
+}
 const ACTIVITY_KEY = Symbol.for("lh.stream-watchdog.activity.v1");
 const WOKE = Symbol("watchdog-woke");
 
@@ -73,6 +93,7 @@ type Phase = "first-event" | "idle";
 class WatchdogStream extends AssistantMessageEventStream {
 	private source?: AssistantMessageEventStream;
 	private iterator?: AsyncIterator<AssistantMessageEvent>;
+	private sourceResult?: Promise<void>;
 	private partial?: AssistantMessage;
 	private final?: AssistantMessage;
 	private syntheticTerminal?: Terminal;
@@ -82,6 +103,7 @@ class WatchdogStream extends AssistantMessageEventStream {
 	private timer?: WatchdogTimer;
 	private readonly innerController = new AbortController();
 	private readonly callerSignal?: AbortSignal;
+	private readonly firstEventTimeoutMs: number;
 	private unlinkContinuation?: () => void;
 	private readonly closedToolCallIndexes = new Set<number>();
 	private woken = false;
@@ -98,6 +120,8 @@ class WatchdogStream extends AssistantMessageEventStream {
 			this.wakeResolve = () => resolve(WOKE);
 		});
 		this.callerSignal = args[2]?.signal;
+		const reasoning = (args[2] as SimpleStreamOptions | undefined)?.reasoning;
+		this.firstEventTimeoutMs = config.firstEventTimeoutMs ?? defaultFirstEventTimeoutMs(reasoning);
 
 		if (this.callerSignal?.aborted) {
 			const msg = this.buildSyntheticMessage("aborted", "Stream aborted before start", true);
@@ -135,10 +159,21 @@ class WatchdogStream extends AssistantMessageEventStream {
 		this.iterator = this.source[Symbol.asyncIterator]();
 		// Observe source.result() independently so paused-iterator consumers
 		// still resolve and hand off worker continuations without deadlock.
-		void Promise.resolve(this.source.result()).then(
-			(message) => this.finishNormal(message),
-			(error: unknown) => this.finalizeFailure(error, "Stream failed"),
-		).catch(() => {});
+		let rawResult: Promise<AssistantMessage>;
+		try {
+			rawResult = Promise.resolve(this.source.result());
+		} catch (error) {
+			this.finalizeFailure(error, "Stream failed");
+			return;
+		}
+		this.sourceResult = rawResult.then(
+			(message) => {
+				if (message) this.finishNormal(message);
+			},
+			(error: unknown) => {
+				this.finalizeFailure(error, "Stream failed");
+			},
+		);
 
 		if (this.callerSignal?.aborted) {
 			this.handleCallerAbort();
@@ -189,7 +224,7 @@ class WatchdogStream extends AssistantMessageEventStream {
 		if (this.final) return;
 		this.clearTimer();
 		const timeoutMs = this.phase === "first-event"
-			? this.config.firstEventTimeoutMs
+			? this.firstEventTimeoutMs
 			: this.config.idleEventTimeoutMs;
 		const handle = this.config.setTimeoutFn(() => this.onStallTimeout(), timeoutMs);
 		handle?.unref?.();
@@ -283,7 +318,7 @@ class WatchdogStream extends AssistantMessageEventStream {
 			return;
 		}
 		const timeoutMs = this.phase === "first-event"
-			? this.config.firstEventTimeoutMs
+			? this.firstEventTimeoutMs
 			: this.config.idleEventTimeoutMs;
 		const sec = formatSeconds(timeoutMs);
 		const errorMessage = this.phase === "first-event"
@@ -402,6 +437,14 @@ class WatchdogStream extends AssistantMessageEventStream {
 				yield event;
 				if (terminal) return;
 			}
+			// Wait up to two microtask ticks for result-only source.end(msg) or
+			// rejected source.result() to settle before emitting a synthetic error.
+			if (!this.final && this.sourceResult) {
+				await Promise.race([
+					this.sourceResult,
+					Promise.resolve().then(() => Promise.resolve()),
+				]);
+			}
 			// Guard against empty source.end() with no terminal event or resolved result.
 			if (!this.final) {
 				const msg = this.buildSyntheticMessage("error", "Stream ended without a terminal response");
@@ -462,19 +505,21 @@ class WatchdogStream extends AssistantMessageEventStream {
 }
 
 /** Wrap a StreamFunction with a two-phase inactivity watchdog (120s first content,
- * 60s idle between events). Idempotent across duplicated Next.js module instances
- * when called with default options; explicit options always create a fresh wrapper. */
+ * 240s for high/xhigh/max reasoning, 60s idle between events). Idempotent across
+ * duplicated Next.js module instances when called with default options; explicit
+ * options always create a fresh wrapper. */
 export function streamWatchdog(streamFn: StreamFunction, options?: StreamWatchdogOptions): StreamFunction {
 	if (options === undefined && (streamFn as StreamFunction & { [WRAPPED_KEY]?: boolean })[WRAPPED_KEY]) {
 		return streamFn;
 	}
 	const config: ResolvedWatchdogConfig = {
-		firstEventTimeoutMs: validTimeoutMs(options?.firstEventTimeoutMs ?? DEFAULT_FIRST_EVENT_TIMEOUT_MS, "firstEventTimeoutMs"),
+		firstEventTimeoutMs: options?.firstEventTimeoutMs !== undefined
+			? validTimeoutMs(options.firstEventTimeoutMs, "firstEventTimeoutMs")
+			: undefined,
 		idleEventTimeoutMs: validTimeoutMs(options?.idleEventTimeoutMs ?? DEFAULT_IDLE_EVENT_TIMEOUT_MS, "idleEventTimeoutMs"),
 		setTimeoutFn: options?.setTimeoutFn ?? defaultSetTimeout,
 		clearTimeoutFn: options?.clearTimeoutFn ?? defaultClearTimeout,
 	};
 	const wrapped: StreamFunction = (...args) => new WatchdogStream(streamFn, args, config);
-	Object.defineProperty(wrapped, WRAPPED_KEY, { value: true });
-	return wrapped;
+	return markStreamWatchdogWrapped(wrapped);
 }

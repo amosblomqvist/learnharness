@@ -23,7 +23,7 @@ import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
 import { streamClaudeCode } from "./claude-code/stream.ts";
-import { streamWatchdog } from "./stream-watchdog.ts";
+import { markStreamWatchdogWrapped, streamWatchdog } from "./stream-watchdog.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
 
@@ -235,6 +235,18 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 	const level = thinkingPreference
 		? clampThinkingLevel(model, thinkingPreference)
 		: defaultThinkingLevel(model);
+	const watched = streamWatchdog((requestModel, context, requestOptions) => {
+		if (custom) {
+			return models.streamSimple(requestModel, context, requestOptions);
+		}
+		const purpose = typeof background === "function" ? background : () => background;
+		const stream = spec.provider === "chatgpt"
+			? chatGPTStream(purpose, lifecycle)
+			: nativeId
+				? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle)
+				: models.streamSimple.bind(models);
+		return stream(requestModel, context, withGoogleSignatureGuard(requestModel, requestOptions ?? {}));
+	});
 	// A lesson's agent loop can stay alive through many tool calls. Remember
 	// only that this is a custom route, never its configuration for that run.
 	return {
@@ -243,15 +255,19 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 		// The agent loop forwards state.thinkingLevel as `reasoning` (undefined
 		// = off on pi-ai's scale). Built-ins keep the factory clamp; custom
 		// requests re-resolve thinking against their current metadata below.
-		streamFn: streamWatchdog((requestModel, context, options) => {
+		// Resolve effective reasoning before invoking `watched` so the watchdog
+		// arms the 240s high-effort budget even when callers omit `options.reasoning`.
+		streamFn: markStreamWatchdogWrapped((requestModel, context, options) => {
 			// Read the slot preference for every operation, not just engine creation.
 			// Unset adds NOTHING: native defaults/env and explicit caller options survive.
 			const retention = cacheRetention?.();
-			const requestOptions = {
+			const baseOptions = {
 				...options,
 				...(retention !== undefined ? { cacheRetention: retention } : {}),
-				reasoning: level === "off" ? undefined : level,
 			};
+			if (options?.signal?.aborted) {
+				return watched(requestModel, context, baseOptions);
+			}
 			if (custom) {
 				// Revalidate before EVERY upstream model operation, including later
 				// tool-loop steps. Resolve thinking from the ORIGINAL preference (or
@@ -259,25 +275,31 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				// Pi retains the setup of an operation already in flight.
 				const current = piModels();
 				const currentModel = current.getModel(spec.provider, spec.id);
-				if (!currentModel) return lazyStream(requestModel, async () => { throw new Error("The selected custom model is unavailable."); });
+				if (!currentModel) {
+					return lazyStream(requestModel, async () => {
+						throw new Error("The selected custom model is unavailable.");
+					});
+				}
 				const currentLevel = thinkingPreference
 					? clampThinkingLevel(currentModel, thinkingPreference)
 					: defaultThinkingLevel(currentModel);
 				const customModel = permitImages(currentModel);
-				return current.streamSimple(
-					customModel,
-					context,
-					{ ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel },
-				);
+				const customOptions: SimpleStreamOptions = {
+					...baseOptions,
+					reasoning: currentLevel === "off" ? undefined : currentLevel,
+				};
+				return watched(customModel, context, customOptions);
 			}
-			const purpose = typeof background === "function" ? background : () => background;
-			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
 			// message-thread fingerprint does not include that rotating credential.
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
 				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
 				: requestModel;
-			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
+			const requestOptions: SimpleStreamOptions = {
+				...baseOptions,
+				reasoning: level === "off" ? undefined : level,
+			};
+			return watched(wireModel, context, requestOptions);
 		}),
 	};
 }
