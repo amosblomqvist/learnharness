@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "
 import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon, ChevronUpIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
+import { QuestionPreview } from "@/components/question-preview";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
@@ -123,6 +124,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	useEnterSubmits(submit, rootRef);
 
 	/* ── the collapsed bar ── */
+	const statementPreview = typeof input.statement === "string" ? input.statement : String(input.statement ?? "");
 	const bar = (
 		<button
 			type="button"
@@ -136,7 +138,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 		>
 			<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
 			<span className="shrink-0 font-medium">Problem</span>
-			<span className="min-w-0 flex-1 truncate">{input.statement}</span>
+			<span className="min-w-0 flex-1"><QuestionPreview>{statementPreview}</QuestionPreview></span>
 		</button>
 	);
 
