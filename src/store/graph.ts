@@ -32,7 +32,7 @@
  * sync fs, no framework.
  */
 
-import * as fs from "node:fs";
+import fs from "node:fs"; // default import so tests can inject read failures on fs.readFileSync
 import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
@@ -267,26 +267,30 @@ const isPosition = (v: unknown): v is Position =>
 	isRecord(v) && typeof v.x === "number" && Number.isFinite(v.x) && typeof v.y === "number" && Number.isFinite(v.y);
 
 /** sources.json — { id: NotesSource }. Read-modify-write, NOT append-only:
- *  the usage log lives inside the record (like a chat's JSON file). */
+ *  the usage log lives inside the record (like a chat's JSON file).
+ *  Fail closed on unreadable, corrupt, or partially damaged files so
+ *  read-modify-write callers never silently wipe sources.json. */
 function readSourceMap(): Record<string, NotesSource> {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SOURCES_FILE, "utf-8");
-	} catch {
-		return {};
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		throw error;
 	}
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		if (!isRecord(parsed)) return {};
-		const out: Record<string, NotesSource> = {};
-		for (const [id, value] of Object.entries(parsed)) {
-			if (isNotesSource(value)) out[id] = value;
+	const parsed: unknown = JSON.parse(raw);
+	if (!isRecord(parsed) || Array.isArray(parsed)) {
+		throw new Error("Could not read imported sources. Its data is invalid.");
+	}
+	const out: Record<string, NotesSource> = {};
+	for (const [id, value] of Object.entries(parsed)) {
+		if (!isNotesSource(value)) {
+			throw new Error(`Could not read imported sources. Entry "${id}" is invalid.`);
 		}
-		return out;
-	} catch {
-		return {};
+		out[id] = value;
 	}
+	return out;
 }
 
 function writeSourceMap(map: Record<string, NotesSource>): void {
@@ -315,4 +319,4 @@ function writeSourceMap(map: Record<string, NotesSource>): void {
 }
 
 const isNotesSource = (v: unknown): v is NotesSource =>
-	isRecord(v) && isString(v.id) && isString(v.filePath) && isString(v.importedAt);
+	isRecord(v) && !Array.isArray(v) && isString(v.id) && isString(v.filePath) && isString(v.importedAt);

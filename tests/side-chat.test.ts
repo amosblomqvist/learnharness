@@ -15,10 +15,11 @@ process.env.LH_DATA_DIR = TMP_DATA;
 
 const { chatStore } = await import("../src/store/chats.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
-const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
+const { composeSideChatInstructions, streamSideAnswer } = await import("../src/agent/side-chat.ts");
+const { backgroundCaptureDir } = await import("../src/agent/background-capture.ts");
 const { subscribe } = await import("../src/core/events.ts");
 const core = await import("../src/core/index.ts");
-import { createFauxCore, fauxAssistantMessage, type AssistantMessage, type ToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, createFauxCore, fauxAssistantMessage, type AssistantMessage, type ToolCall, type TranscriptContext, type Usage } from "@earendil-works/pi-ai";
 import type { LhMessage, SideChatAnchor, SideChatThread, QuestionAnswerData } from "../src/core/index.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 
@@ -523,6 +524,70 @@ describe("side chat service", () => {
 		assert.equal((await service.ask(chatId, { threadId: thread.id, text: "", quotes: [], retry: true })).status, 409, "nothing to retry");
 	});
 
+	it("surfaces length-truncated and blank done responses as retryable errors while keeping partial text and usage", async () => {
+		for (const [label, reply, expectedText, expectedError] of [
+			["empty length", fauxAssistantMessage("", { stopReason: "length" }), "", /output limit/i],
+			["partial length", fauxAssistantMessage("First half...", { stopReason: "length" }), "First half...", /output limit/i],
+			["blank stop (no thinking)", fauxAssistantMessage(" \n\t ", { stopReason: "stop" }), "", /empty response/i],
+		] as const) {
+			const { service, chatId, anchor, answer } = setup();
+			answer(reply);
+			await readAll(await service.ask(chatId, { anchor, text: "q", quotes: [] }));
+			let record = chatStore.getChat(chatId)!;
+			let thread = record.sideChats![0]!;
+			const failed = thread.messages.at(-1)!;
+			assert.equal(failed.role, "assistant", label);
+			assert.equal(failed.text, expectedText, label);
+			assert.match(failed.error ?? "", expectedError, label);
+			assert.ok(record.turns?.some((t) => t.messageId === failed.id), `${label}: billed usage is preserved`);
+
+			answer("recovered");
+			await readAll(await service.ask(chatId, { threadId: thread.id, text: "", quotes: [], retry: true }));
+			record = chatStore.getChat(chatId)!;
+			thread = record.sideChats![0]!;
+			assert.equal(thread.messages.at(-1)!.text, "recovered", label);
+			assert.equal(thread.messages.at(-1)!.error, undefined, label);
+		}
+	});
+
+	it("defense-in-depth converts a blank done result from streamAnswer into a retryable error with preserved usage", async () => {
+		const faux = createFauxCore({});
+		const engine: PiEngine = { model: faux.getModel(), streamFn: faux.streamSimple };
+		const usage: Usage = { input: 90, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 92, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+		let calls = 0;
+		const service = createSideChatService({
+			chatStore,
+			engineFor: async () => engine,
+			instructions: () => "SIDE-INSTRUCTIONS",
+			streamAnswer: async () => (++calls === 1
+				? { text: " \n\t ", usage, outcome: "done" }
+				: { text: "recovered", usage, outcome: "done" }),
+		});
+		const chat = chatStore.createChat("side blank guard");
+		const prose = assistant([text("Teaching prose."), call("q-blank", "quiz", QUIZ_ARGS)]);
+		chatStore.saveMessages(chat.id, [newUserMessage("teach me"), prose]);
+		const anchor: SideChatAnchor = { messageId: prose.id, partId: `${prose.id}-t0`, blockIndex: 0, blockText: "Teaching prose." };
+
+		await readAll(await service.ask(chat.id, { anchor, text: "why?", quotes: [] }));
+		let record = chatStore.getChat(chat.id)!;
+		let thread = record.sideChats![0]!;
+		const failed = thread.messages.at(-1)!;
+		assert.equal(failed.role, "assistant");
+		assert.equal(failed.text, "");
+		assert.equal(failed.error, "The model returned an empty response.");
+		const billed = record.turns?.find((t) => t.messageId === failed.id);
+		assert.ok(billed, "billed usage is saved for the blank-done error");
+		assert.equal(billed.steps[0]?.inputTokens, 90);
+		assert.equal(billed.steps[0]?.outputTokens, 2);
+
+		await readAll(await service.ask(chat.id, { threadId: thread.id, text: "", quotes: [], retry: true }));
+		record = chatStore.getChat(chat.id)!;
+		thread = record.sideChats![0]!;
+		assert.equal(calls, 2);
+		assert.equal(thread.messages.at(-1)!.text, "recovered");
+		assert.equal(thread.messages.at(-1)!.error, undefined);
+	});
+
 	it("closing keeps messages and generation; deleting the whole session never resurrects it", async () => {
 		const { service, chatId, anchor, answer, faux } = setup();
 		answer("a");
@@ -581,5 +646,90 @@ describe("side chat provider routing", () => {
 		const lines = await readAll(await service.ask(chat.id, { anchor, text: "why?", quotes: [] }));
 		assert.equal(lines.at(-1)!.type, "done");
 		assert.equal(seen, chat.id);
+	});
+});
+
+describe("streamSideAnswer terminal guards", () => {
+	it("treats length-truncated and blank done events as errors with preserved usage and capture failure", async () => {
+		const faux = createFauxCore({});
+		const captureRoot = path.join(TMP_DATA, "side-capture-guard");
+		const prevCaptureEnv = process.env.LH_BACKGROUND_CAPTURE;
+		const prevCaptureDir = backgroundCaptureDir.current;
+		process.env.LH_BACKGROUND_CAPTURE = "sideQuestion";
+		backgroundCaptureDir.current = captureRoot;
+		try {
+			const cases: Array<{
+				runId: string;
+				reason: "length" | "stop";
+				content: AssistantMessage["content"];
+				usage: Usage;
+				expectedText: string;
+				expectedError: RegExp;
+			}> = [
+				{
+					runId: "guard_len_empty",
+					reason: "length",
+					content: [{ type: "thinking", thinking: "spent budget thinking" }],
+					usage: { input: 120, output: 64, reasoning: 64, cacheRead: 0, cacheWrite: 0, totalTokens: 184, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+					expectedText: "",
+					expectedError: /output limit/i,
+				},
+				{
+					runId: "guard_len_partial",
+					reason: "length",
+					content: [{ type: "text", text: "First half..." }],
+					usage: { input: 120, output: 80, cacheRead: 0, cacheWrite: 0, totalTokens: 200, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+					expectedText: "First half...",
+					expectedError: /output limit/i,
+				},
+				{
+					runId: "guard_stop_blank",
+					reason: "stop",
+					content: [{ type: "text", text: " \n\t " }],
+					usage: { input: 90, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 92, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+					expectedText: "",
+					expectedError: /empty response/i,
+				},
+			];
+
+			for (const testCase of cases) {
+				const message: AssistantMessage = {
+					...fauxAssistantMessage(""),
+					content: testCase.content,
+					stopReason: testCase.reason,
+					usage: testCase.usage,
+				};
+				const engine: PiEngine = {
+					model: faux.getModel(),
+					streamFn: () => {
+						const stream = createAssistantMessageEventStream();
+						queueMicrotask(() => {
+							stream.push({ type: "done", reason: testCase.reason, message });
+							stream.end(message);
+						});
+						return stream;
+					},
+				};
+				const result = await streamSideAnswer({
+					engine,
+					instructions: "SIDE-INSTRUCTIONS",
+					turns: [{ role: "user", text: "why?" }],
+					runId: testCase.runId,
+				});
+				assert.equal(result.outcome, "error", testCase.runId);
+				assert.equal(result.text, testCase.expectedText, testCase.runId);
+				assert.match(result.errorMessage ?? "", testCase.expectedError, testCase.runId);
+				assert.deepEqual(result.usage, testCase.usage, `${testCase.runId}: usage preserved`);
+
+				const capturePath = path.join(captureRoot, `sideQuestion-${testCase.runId}.json`);
+				const captured = JSON.parse(fs.readFileSync(capturePath, "utf-8")) as { error: { name?: string; message?: string } | null };
+				assert.ok(captured.error, `${testCase.runId}: capture records failure`);
+				assert.equal(captured.error.message, result.errorMessage, `${testCase.runId}: capture error matches`);
+			}
+		} finally {
+			backgroundCaptureDir.current = prevCaptureDir;
+			if (prevCaptureEnv === undefined) delete process.env.LH_BACKGROUND_CAPTURE;
+			else process.env.LH_BACKGROUND_CAPTURE = prevCaptureEnv;
+		}
 	});
 });
