@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { Chat } from "@/components/chat";
+import { KeptChat } from "@/components/chat-keep-alive";
 import { slotsConfigured } from "@/src/core";
 import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, turnFailure } from "@/src/server";
 
@@ -20,8 +20,9 @@ export default async function ChatPage({
 	// server's 503 stays the truth; this only decides whether the pill rides.
 	const record = readSettingsRecord();
 	return (
-		<Chat
-			key={chat.id}
+		// Rendered by the /chat layout's keep-alive host (recent sessions stay
+		// mounted, hidden), which this hands the fresh props to.
+		<KeptChat
 			chatId={chat.id}
 			title={chat.title}
 			kind={chat.kind ?? "teach"}
