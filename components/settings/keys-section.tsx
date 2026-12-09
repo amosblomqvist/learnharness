@@ -24,6 +24,8 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { listNamedKeys, saveNamedKey, deleteNamedKey, setActiveNamedKey, getActiveProviderKey } from "@/src/server/keys.ts";
+import type { NamedKey } from "@/src/core/auth-keys.ts";
 import {
 	AUTH_KEYS,
 	CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,
@@ -406,6 +408,14 @@ export function KeysSection({
 	const [openRow, setOpenRow] = useState<string | null>(initialRow ?? null);
 	/** The paste editor for a freshly chosen Add-provider target. */
 	const [adding, setAdding] = useState<ProviderKeyInfo | null>(null);
+	/** Named keys being edited per provider (envVar -> open). */
+	const [namedKeyEditors, setNamedKeyEditors] = useState<Set<string>>(new Set());
+	/** Named key being renamed per provider (envVar -> keyId). */
+	const [renamingKey, setRenamingKey] = useState<{ envVar: string; keyId: string } | null>(null);
+	/** Rename draft value. */
+	const [renameDraft, setRenameDraft] = useState("");
+	/** Cached named keys per provider env var. */
+	const [namedKeysCache, setNamedKeysCache] = useState<Record<string, NamedKey[]>>({});
 	// Only previously opened providers are cached. Escape folds their editors
 	// without destroying drafts; explicit Save/Cancel still discard them.
 	const [addingEditors, setAddingEditors] = useState<ProviderKeyInfo[]>([]);
@@ -462,6 +472,18 @@ export function KeysSection({
 		} catch {
 			/* custom status unavailable — leave it unset */
 		}
+		// Pre-load named keys for all stored providers so the UI can show them immediately.
+		try {
+			const providerEnvVars = (statuses ?? [])
+				.filter(s => !TOOL_IDS.includes(s.id) && s.id !== CUSTOM_PROVIDER.envVar)
+				.map(s => s.id);
+			await Promise.all(providerEnvVars.map(async (envVar) => {
+				const keys = await fetchNamedKeys(envVar);
+				setNamedKeysCache(prev => ({ ...prev, [envVar]: keys }));
+			}));
+		} catch {
+			/* named keys pre-load failed — UI will lazy-load on demand */
+		}
 	};
 
 	useEffect(() => {
@@ -511,6 +533,78 @@ export function KeysSection({
 		return null;
 	}
 
+	/** Fetch all named keys for a provider env var. */
+	async function fetchNamedKeys(envVar: string): Promise<NamedKey[]> {
+		const res = await fetch(`/api/keys/${envVar}/named`).catch(() => null);
+		if (!res?.ok) return [];
+		const body = (await res.json().catch(() => null)) as { keys?: NamedKey[] } | null;
+		return body?.keys ?? [];
+	}
+
+	/** Create a new named key for a provider. */
+	async function createNamedKey(envVar: string, name: string, value: string, active?: boolean): Promise<string | null> {
+		const res = await fetch(`/api/keys/${envVar}/named`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ name, value, active }),
+		}).catch(() => null);
+		if (!res) return "Could not confirm save. Check your connection and try again.";
+		if (!res.ok) {
+			const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+			return typeof body?.error === "string" ? body.error : `Save failed (${res.status})`;
+		}
+		await reload();
+		notifySettingsSaved("keys");
+		return null;
+	}
+
+	/** Update (rename or change value) a named key. */
+	async function updateNamedKey(envVar: string, keyId: string, updates: { name?: string; value?: string; active?: boolean }): Promise<string | null> {
+		const res = await fetch(`/api/keys/${envVar}/named/${keyId}`, {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(updates),
+		}).catch(() => null);
+		if (!res) return "Could not confirm save. Check your connection and try again.";
+		if (!res.ok) {
+			const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+			return typeof body?.error === "string" ? body.error : `Save failed (${res.status})`;
+		}
+		await reload();
+		notifySettingsSaved("keys");
+		return null;
+	}
+
+	/** Delete a named key. */
+	async function removeNamedKey(envVar: string, keyId: string): Promise<string | null> {
+		const res = await fetch(`/api/keys/${envVar}/named/${keyId}`, { method: "DELETE" }).catch(() => null);
+		if (!res) return "Could not confirm deletion. Check your connection and try again.";
+		if (!res.ok) {
+			const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+			return typeof body?.error === "string" ? body.error : `Delete failed (${res.status})`;
+		}
+		await reload();
+		notifySettingsSaved("keys");
+		return null;
+	}
+
+	/** Set the active key for a provider. */
+	async function setActiveKey(envVar: string, keyId: string): Promise<string | null> {
+		const res = await fetch(`/api/keys/${envVar}/named/${keyId}`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ active: true }),
+		}).catch(() => null);
+		if (!res) return "Could not confirm save. Check your connection and try again.";
+		if (!res.ok) {
+			const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+			return typeof body?.error === "string" ? body.error : `Save failed (${res.status})`;
+		}
+		await reload();
+		notifySettingsSaved("keys");
+		return null;
+	}
+
 	/** Forget the custom endpoint (config + key server-side), same rhythm as
 	 *  deleteKey: fire, re-read, broadcast so the catalog narrows everywhere. */
 	async function disconnectCustom(revision: string): Promise<string | null> {
@@ -542,24 +636,90 @@ export function KeysSection({
 	return (
 		<div ref={editorScopeRef} className="contents">
 			<SettingsGroup label="Model API keys" testid="group-provider-keys">
-				{providerRows.map((status) => (
-					<KeyTableRow
-						key={status.id}
-						label={providerKeyLabel(status.id, providers) ?? status.info?.label ?? status.id}
-						docsUrl={status.info?.docsUrl}
-						status={status}
-						expanded={openRow === status.id}
-						onToggle={() => setOpenRow(openRow === status.id ? null : status.id)}
-						onSave={async (v) => {
-							const err = await saveKey(status.id, v);
-							if (!err) setOpenRow(null); // fold on success — rest state
-							return err;
-						}}
-						onCancel={() => setOpenRow(null)}
-						onDelete={() => deleteKey(status.id)}
-						testid={`key-${status.id.toLowerCase()}`}
-					/>
-				))}
+				{providerRows.map((status) => {
+			const providerName = providerKeyLabel(status.id, providers) ?? status.info?.label ?? status.id;
+			const namedKeys = namedKeysCache[status.id] ?? [];
+			const hasNamedKeys = namedKeys.length > 0;
+			const activeKey = namedKeys.find((k) => k.active);
+			return (
+				<div key={status.id} className="mb-2">
+					{hasNamedKeys ? (
+						<>
+							<div className="flex items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left cursor-pointer transition-colors hover:bg-accent/50" onClick={() => setOpenRow(openRow === status.id ? null : status.id)}>
+								<div className="flex items-center gap-2 min-w-0 flex-1">
+									<span className="font-ui text-xs text-foreground">{providerName}</span>
+									{activeKey && (
+										<span className="text-[9px] bg-primary/10 text-primary-foreground px-1.5 py-0.5 rounded">active: {activeKey.name}</span>
+									)}
+								</div>
+								<span data-testid={`key-${status.id}-status`} className="font-mono text-[11px] text-muted-foreground">
+									{keyStatusLine(status)}
+								</span>
+							</div>
+							<div className="ml-3 space-y-0.5">
+								{namedKeys.map((namedKey) => (
+									<NamedKeyRow
+										key={namedKey.id}
+										envVar={status.id}
+										namedKey={namedKey}
+										isActive={namedKey.active}
+										onSaveName={async (keyId, name) => {
+											const err = await updateNamedKey(status.id, keyId, { name });
+											if (!err) setRenamingKey(null);
+											return err;
+										}}
+										onSaveValue={async (keyId, value) => {
+											const err = await updateNamedKey(status.id, keyId, { value });
+											if (!err) setRenamingKey(null);
+											return err;
+										}}
+										onSetActive={async (keyId) => {
+											const err = await setActiveKey(status.id, keyId);
+											if (!err) setOpenRow(null);
+											return err;
+										}}
+										onDelete={async (keyId) => {
+											const err = await removeNamedKey(status.id, keyId);
+											if (!err) setOpenRow(null);
+											return err;
+										}}
+										onCancelRename={() => setRenamingKey(null)}
+									/>
+								))}
+								<button
+									type="button"
+									onClick={() => {
+										setRenamingKey(null);
+										setAddingEditors(editors => editors.some(p => p.envVar === status.id) ? editors : [...editors, { id: status.id, envVar: status.id, label: providerName }]);
+										setAdding({ id: status.id, envVar: status.id, label: providerName });
+									}}
+									className="flex items-center gap-1 text-[10px] text-primary underline-offset-2 hover:underline"
+								>
+									<span>+ Add key</span>
+								</button>
+							</div>
+						</>
+					) : (
+						<KeyTableRow
+							key={status.id}
+							label={providerName}
+							docsUrl={status.info?.docsUrl}
+							status={status}
+							expanded={openRow === status.id}
+							onToggle={() => setOpenRow(openRow === status.id ? null : status.id)}
+							onSave={async (v) => {
+								const err = await saveKey(status.id, v);
+								if (!err) setOpenRow(null);
+								return err;
+							}}
+							onCancel={() => setOpenRow(null)}
+							onDelete={() => deleteKey(status.id)}
+							testid={`key-${status.id.toLowerCase()}`}
+						/>
+					)}
+				</div>
+			);
+		})}
 				{custom?.baseUrl && (
 					<CustomEndpointRow
 						status={custom}
@@ -613,14 +773,28 @@ export function KeysSection({
 						}}
 					/>
 				)}
-				{addingEditors.map(provider => (
-					<div key={provider.id} hidden={adding?.id !== provider.id} inert={adding?.id !== provider.id}
-						style={{ display: adding?.id === provider.id ? undefined : "none" }}
-						className="flex items-center gap-2 rounded-sm px-1 py-1.5" data-testid={`key-${provider.id}-editor`}>
-						<span className="shrink-0 font-ui text-xs text-foreground">{provider.label}</span>
-						<AddProviderEditor provider={provider} active={adding?.id === provider.id} onSave={(v) => void saveNewProvider(provider, v)} onCancel={() => discardProviderEditor(provider.id)} error={addError} />
-					</div>
-				))}
+				{addingEditors.map(provider => {
+					const namedKeys = namedKeysCache[provider.envVar] ?? [];
+					const hasNamedKeys = namedKeys.length > 0;
+					return (
+						<div key={provider.id} hidden={adding?.id !== provider.id} inert={adding?.id !== provider.id}
+							style={{ display: adding?.id === provider.id ? undefined : "none" }}
+							className="flex items-center gap-2 rounded-sm px-1 py-1.5" data-testid={`key-${provider.id}-editor`}>
+							<span className="shrink-0 font-ui text-xs text-foreground">{provider.label}</span>
+							{hasNamedKeys ? (
+								<AddNamedKeyEditor
+									envVar={provider.envVar}
+									active={adding?.id === provider.id}
+									onSave={(name, value) => void createNamedKey(provider.envVar, name, value)}
+									onCancel={() => discardProviderEditor(provider.id)}
+									error={addError}
+								/>
+							) : (
+								<AddProviderEditor provider={provider} active={adding?.id === provider.id} onSave={(v) => void saveNewProvider(provider, v)} onCancel={() => discardProviderEditor(provider.id)} error={addError} />
+							)}
+						</div>
+					);
+				})}
 				{unknownRows.length > 0 && <div data-testid="group-unknown-keys">
 					{unknownRows.map((status) => <div key={status.id} data-testid={`unknown-${status.id}`} className="flex items-center justify-between gap-3 px-1 py-1.5 opacity-40">
 						<span className="font-mono text-xs text-foreground">{status.id}</span>
@@ -684,6 +858,194 @@ export function KeysSection({
 	);
 }
 
+/** One named key row within a provider's key set — shows name, masked value,
+ *  active badge, rename input, and delete button. */
+function NamedKeyRow({
+	envVar,
+	namedKey,
+	isActive,
+	onSaveName,
+	onSaveValue,
+	onSetActive,
+	onDelete,
+	onCancelRename,
+}: {
+	envVar: string;
+	namedKey: NamedKey;
+	isActive: boolean;
+	onSaveName: (keyId: string, name: string) => Promise<string | null>;
+	onSaveValue: (keyId: string, value: string) => Promise<string | null>;
+	onSetActive: (keyId: string) => Promise<string | null>;
+	onDelete: (keyId: string) => Promise<string | null>;
+	onCancelRename: () => void;
+}) {
+	const [name, setName] = useState(namedKey.name);
+	const [value, setValue] = useState("");
+	const [renaming, setRenaming] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const inputRef = useRef<HTMLInputElement>(null);
+
+	async function saveName() {
+		if (!name.trim() || busy) return;
+		setBusy(true);
+		setError(null);
+		const err = await onSaveName(namedKey.id, name.trim());
+		if (err) setError(err);
+		else { setRenaming(false); }
+		setBusy(false);
+	}
+
+	async function saveValue() {
+		if (!value.trim() || busy) return;
+		setBusy(true);
+		setError(null);
+		const err = await onSaveValue(namedKey.id, value.trim());
+		if (err) setError(err);
+		setBusy(false);
+	}
+
+	async function remove() {
+		if (busy) return;
+		setBusy(true);
+		setError(null);
+		const err = await onDelete(namedKey.id);
+		if (err) setError(err);
+		setBusy(false);
+	}
+
+	const masked = namedKey.value ? `…${namedKey.value.slice(-4)} (${namedKey.value.trim().length} chars)` : "not set";
+
+	return (
+		<div data-testid={`named-key-${namedKey.id}`} className="flex items-center justify-between gap-3 rounded-sm px-1 py-1.5 border border-border/50">
+			<div className="flex items-center gap-2 min-w-0 flex-1">
+				{renaming ? (
+					<input
+						ref={inputRef}
+						type="text"
+						value={name}
+						onChange={(e) => setName(e.target.value)}
+						onKeyDown={(e) => { if (e.key === "Enter") void saveName(); }}
+						placeholder="Name…"
+						autoFocus
+						className="h-6 min-w-0 flex-1 rounded-sm border border-border bg-background px-1 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-primary/50"
+					/>
+				) : (
+					<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground">{namedKey.name}</span>
+				)}
+				{namedKey.active && <span className="text-[9px] bg-primary/10 text-primary-foreground px-1.5 py-0.5 rounded">active</span>}
+			</div>
+			<div className="flex items-center gap-1">
+				{renaming ? (
+					<>
+						<button
+							type="button"
+							onClick={() => void saveName()}
+							disabled={busy || !name.trim()}
+							data-testid={`named-key-${namedKey.id}-save-name`}
+							className="shrink-0 text-[10px] text-foreground underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"
+						>
+							Save
+						</button>
+						<button
+							type="button"
+							onClick={() => { setRenaming(false); onCancelRename(); }}
+							disabled={busy}
+							data-testid={`named-key-${namedKey.id}-cancel-name`}
+							className="shrink-0 text-[10px] text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+						>
+							Cancel
+						</button>
+					</>
+				) : (
+					<>
+						{namedKey.active ? (
+							<button
+								type="button"
+								onClick={() => setRenaming(true)}
+								disabled={busy}
+								data-testid={`named-key-${namedKey.id}-rename`}
+								className="shrink-0 text-[10px] text-primary underline-offset-2 hover:underline"
+							>
+								Rename
+							</button>
+						) : (
+							<button
+								type="button"
+								onClick={() => { const result = setActiveNamedKey(envVar, namedKey.id); if (!result.ok) setError(result.error); }}
+								disabled={busy}
+								data-testid={`named-key-${namedKey.id}-activate`}
+								className="shrink-0 text-[10px] text-foreground underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"
+							>
+								Use
+							</button>
+						)}
+						<button
+							type="button"
+							onClick={() => setValue("")}
+							disabled={busy || !namedKey.value}
+							data-testid={`named-key-${namedKey.id}-edit-value`}
+							className="shrink-0 text-[10px] text-primary underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"
+						>
+							Edit value
+						</button>
+						<button
+							type="button"
+							onClick={() => void remove()}
+							disabled={busy}
+							data-testid={`named-key-${namedKey.id}-delete`}
+							className="shrink-0 text-[10px] text-muted-foreground/70 underline-offset-2 hover:text-error hover:underline"
+						>
+							Delete
+						</button>
+					</>
+				)}
+			</div>
+			{renaming ? (
+				<div className="flex items-center gap-1">
+					<span className="text-[10px] text-muted-foreground">{masked}</span>
+				</div>
+			) : (
+				<span className="text-[10px] text-muted-foreground">{masked}</span>
+			)}
+			{!renaming && value && (
+				<div className="flex items-center gap-1">
+					<input
+						type="text"
+						value={value}
+						onChange={(e) => setValue(e.target.value)}
+						placeholder="New key value…"
+						className="h-6 min-w-0 rounded-sm border border-border bg-background px-1 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-primary/50"
+					/>
+					<button
+						type="button"
+						onClick={() => void saveValue()}
+						disabled={busy || !value.trim()}
+						data-testid={`named-key-${namedKey.id}-save-value`}
+						className="shrink-0 text-[10px] text-foreground underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"
+					>
+						Save
+					</button>
+					<button
+						type="button"
+						onClick={() => setValue("")}
+						disabled={busy}
+						data-testid={`named-key-${namedKey.id}-cancel-value`}
+						className="shrink-0 text-[10px] text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+					>
+						Cancel
+					</button>
+				</div>
+			)}
+			{error && (
+				<p role="alert" className="text-[10px] text-error">
+					{error}
+				</p>
+			)}
+		</div>
+	);
+}
+
 /** The paste field for a provider chosen in the Add dropdown — rendered
  *  beneath the Add row until saved or cancelled. */
 function AddProviderEditor({
@@ -740,6 +1102,77 @@ function AddProviderEditor({
 			</button>
 			{error && (
 				<p role="alert" className="w-full pl-0 text-xs text-error" data-testid={`key-${provider.id}-error`}>
+					{error}
+				</p>
+			)}
+		</>
+	);
+}
+
+/** Paste field for adding a new named key to a provider that already has
+ *  named keys. */
+function AddNamedKeyEditor({
+	envVar,
+	active,
+	onSave,
+	onCancel,
+	error,
+}: {
+	envVar: string;
+	active: boolean;
+	onSave: (name: string, value: string) => void;
+	onCancel: () => void;
+	error: string | null;
+}) {
+	const [name, setName] = useState("");
+	const [value, setValue] = useState("");
+	const inputRef = useRef<HTMLInputElement>(null);
+	const interactions = useInteractionLayers();
+	useEffect(() => {
+		if (active && isInteractionScopeEligible(inputRef.current, interactions)) inputRef.current?.focus();
+	}, [active, interactions]);
+	return (
+		<>
+			<input
+				ref={inputRef}
+				type="text"
+				value={name}
+				onChange={(e) => setName(e.target.value)}
+				placeholder="Name (e.g. Work key)…"
+				aria-label="Named key name"
+				data-testid={`named-key-${envVar}-name-input`}
+				autoFocus={active}
+				className="h-6 min-w-0 flex-1 rounded-sm border border-border bg-background px-1 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-primary/50"
+			/>
+			<input
+				type="text"
+				value={value}
+				onChange={(e) => setValue(e.target.value)}
+				onKeyDown={(e) => { if (e.key === "Enter" && value.trim()) onSave(name, value); }}
+				placeholder="Paste key…"
+				aria-label="Named key value"
+				data-testid={`named-key-${envVar}-value-input`}
+				className="h-6 min-w-0 flex-1 rounded-sm border border-border bg-background px-1 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-primary/50"
+			/>
+			<button
+				type="button"
+				onClick={() => name.trim() && value.trim() && onSave(name.trim(), value.trim())}
+				disabled={!name.trim() || !value.trim()}
+				data-testid={`named-key-${envVar}-save`}
+				className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"
+			>
+				Save
+			</button>
+			<button
+				type="button"
+				onClick={onCancel}
+				data-testid={`named-key-${envVar}-cancel`}
+				className="shrink-0 text-xs text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+			>
+				Cancel
+			</button>
+			{error && (
+				<p role="alert" className="w-full pl-0 text-xs text-error" data-testid={`named-key-${envVar}-error`}>
 					{error}
 				</p>
 			)}
