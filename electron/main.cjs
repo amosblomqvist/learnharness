@@ -818,9 +818,7 @@ async function main() {
 		});
 		// Overlaps the subscription SDK load (neither spawns nor reads PATH). The
 		// server spawn below still waits: the child inherits PATH (plugin installs run npm).
-		const shellPath = applyShellPath({ log });
-		await subscriptions.ready;
-		await shellPath;
+		await Promise.all([subscriptions.ready, applyShellPath({ log })]);
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
 		await startServer(new URL(url).port);

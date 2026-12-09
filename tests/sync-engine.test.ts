@@ -153,7 +153,8 @@ describe("SyncEngine & Two-Phase Restore", () => {
 		});
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await engine.stop();
 		setRestoreBlocked(false);
 		setRestoreSwapping(false);
 	});
@@ -606,6 +607,37 @@ describe("SyncEngine file watcher lifecycle", () => {
 		settings.enabled = false;
 		engine.reconcileWatcher();
 		assert.equal(engine.isWatching(), false);
+		await engine.stop();
+	});
+
+	it("re-evaluates the watcher after a pull restores settings that enable sync", async () => {
+		const provider = new MockSyncProvider();
+		const settings = { enabled: false, autoSync: true };
+		const dir = fs.mkdtempSync(path.join(scratch, "watch-"));
+		const engine = new SyncEngine({
+			dataDir: dir,
+			authFile: path.join(dir, "auth.json"),
+			appVersion: "0.7.1",
+			getProvider: () => provider,
+			readSettings: () => ({ version: 1, sync: { provider: "google-drive", ...settings } }),
+			hasActiveWork,
+			refreshAdmission: () => { settings.enabled = true; },
+			resetWakePipeline: () => {},
+			reloadPlugins: async () => ({ restartRequired: false }),
+		});
+		await engine.start();
+		assert.equal(engine.isWatching(), false);
+		const f1 = provider.seedRemoteFile("settings.json", '{"version":1}\n');
+		provider.manifest = {
+			version: 1,
+			deviceId: "remote-dev",
+			revision: 1,
+			updatedAt: new Date().toISOString(),
+			files: { "settings.json": f1 },
+		};
+		const res = await engine.syncNow({ direction: "pull" });
+		assert.equal(res.ok, true);
+		assert.equal(engine.isWatching(), true);
 		await engine.stop();
 	});
 

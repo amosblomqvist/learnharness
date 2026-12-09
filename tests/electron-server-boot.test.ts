@@ -22,6 +22,7 @@ function boot({ existingCompileCache, modules = {}, events = [], singleInstance 
 	const appended: string[] = [];
 	const timers: { fn: () => void; ms: number }[] = [];
 	const spawns: { env: Record<string, string> }[] = [];
+	const requests: string[] = [];
 	const proc = Object.assign(new EventEmitter(), {
 		argv: [], platform: "darwin", resourcesPath: "/res", execPath: "/node", stdout: { write() {} },
 		env: existingCompileCache === undefined ? {} : { NODE_COMPILE_CACHE: existingCompileCache },
@@ -40,7 +41,8 @@ function boot({ existingCompileCache, modules = {}, events = [], singleInstance 
 		stdout: new EventEmitter(), stderr: new EventEmitter(), connected: false, exitCode: null, signalCode: null, kill() {},
 	});
 	const http = {
-		get: (_url: string) => {
+		get: (url: string) => {
+			requests.push(url);
 			const req = new EventEmitter();
 			Promise.resolve().then(() => req.emit("error", new Error("ECONNREFUSED")));
 			return req;
@@ -60,7 +62,7 @@ function boot({ existingCompileCache, modules = {}, events = [], singleInstance 
 		setInterval() { return 0; }, clearTimeout() {}, console: { log() {} },
 	});
 	runInContext(mainSource, context, { filename: mainFile });
-	return { appended, timers, spawns, proc, context };
+	return { appended, timers, spawns, requests, proc, context };
 }
 
 describe("electron main logger", () => {
@@ -86,8 +88,18 @@ describe("electron main logger", () => {
 });
 
 describe("electron server boot", () => {
-	it("probes readiness on /healthz, not the home page", () => {
-		assert.match(mainSource, /await waitUntilUp\(new URL\("\/healthz", url\)\.href\)/);
+	it("probes readiness on /healthz, not the home page", async () => {
+		const modules = {
+			"./subscriptions.cjs": {
+				loadSubscriptionSDK: () => undefined,
+				createSubscriptions: () => ({ ready: Promise.resolve(), close() {} }),
+			},
+			"./shell-path.cjs": { applyShellPath: async () => {} },
+		};
+		const f = boot({ modules, singleInstance: true });
+		for (let i = 0; i < 1000 && f.requests.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 1));
+		assert.ok(f.requests.length > 0, "startup polls the server");
+		assert.equal(new URL(f.requests[0]!).pathname, "/healthz");
 	});
 
 	it("starts the server with a compile cache under userData", () => {

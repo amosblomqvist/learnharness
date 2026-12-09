@@ -1161,6 +1161,7 @@ export class SyncEngine {
 
 				// Post-Restore In-Memory Refresh
 				this.refreshAdmissionFn();
+				this.reconcileWatcher();
 				this.resetWakePipelineFn();
 				const reloadResult = await this.reloadPluginsFn();
 				if (reloadResult.restartRequired) {
