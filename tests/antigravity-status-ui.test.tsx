@@ -852,12 +852,15 @@ test("Advanced keeps usage settings and terms together and saves each switch", a
 	const telemetryWarning = () => document.querySelector('[data-testid="antigravity-telemetry-warning"]');
 
 	await mount();
+	assert.match(document.querySelector('[data-testid="antigravity-installation"]')?.textContent ?? "", /Antigravity \(beta\)/);
 	assert.equal(advanced().getAttribute("open"), null);
 	assert.equal(signInDialog(), null);
 	assert.equal(disableTelemetryToggle()?.closest("details"), advanced());
 	assert.equal(disableTelemetryToggle()?.getAttribute("aria-checked"), "true");
 	assert.equal(termsNotice()?.closest("details"), advanced());
-	assert.equal(riskSummary(), null);
+	assert.equal(riskSummary()?.closest("summary"), advanced().querySelector("summary"));
+	assert.match(riskSummary()?.textContent ?? "", /Current risk of violating the Antigravity Terms of Service: Low\./);
+	assert.doesNotMatch(riskSummary()?.textContent ?? "", /Usage options enabled/);
 	assert.equal(telemetryWarning(), null);
 
 	openAdvanced();
@@ -879,7 +882,8 @@ test("Advanced keeps usage settings and terms together and saves each switch", a
 	assert.equal(savedPayloads.at(-1)?.allowBackgroundUse, false);
 	assert.equal(telemetryWarning()?.closest("details"), advanced());
 	assert.match(telemetryWarning()?.textContent ?? "", /telemetry may be sent to Google/i);
-	assert.equal(riskSummary(), null, "telemetry toggle must not trigger the usage reminder");
+	assert.match(riskSummary()?.textContent ?? "", /Current risk of violating the Antigravity Terms of Service: Low\./);
+	assert.doesNotMatch(riskSummary()?.textContent ?? "", /Usage options enabled/);
 
 	assert.equal(allowBackgroundUseToggle()?.closest("details"), advanced());
 	assert.equal(allowBackgroundUseToggle()?.getAttribute("aria-checked"), "false");
@@ -908,7 +912,8 @@ test("Advanced keeps usage settings and terms together and saves each switch", a
 	await act(async () => ackContextPreloadingToggle()!.click());
 	assert.equal(ackContextPreloadingToggle()?.getAttribute("aria-checked"), "false");
 	assert.equal(savedPayloads.at(-1)?.ackContextPreloading, false);
-	assert.equal(riskSummary(), null);
+	assert.match(riskSummary()?.textContent ?? "", /Current risk of violating the Antigravity Terms of Service: Low\./);
+	assert.doesNotMatch(riskSummary()?.textContent ?? "", /Usage options enabled/);
 
 	assert.equal(allowPluginInferenceToggle()?.closest("details"), advanced());
 	assert.equal(allowPluginInferenceToggle()?.getAttribute("aria-checked"), "false");
@@ -930,7 +935,8 @@ test("Advanced keeps usage settings and terms together and saves each switch", a
 	await act(async () => allowPluginInferenceToggle()!.click());
 	assert.equal(allowPluginInferenceToggle()?.getAttribute("aria-checked"), "false");
 	assert.equal(savedPayloads.at(-1)?.allowPluginInference, false);
-	assert.equal(riskSummary(), null);
+	assert.match(riskSummary()?.textContent ?? "", /Current risk of violating the Antigravity Terms of Service: Low\./);
+	assert.doesNotMatch(riskSummary()?.textContent ?? "", /Usage options enabled/);
 
 	await act(async () => disableTelemetryToggle()!.click());
 	assert.equal(telemetryWarning(), null);

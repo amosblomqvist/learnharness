@@ -610,7 +610,9 @@ export function AntigravityInstallationStatus() {
 	return (
 		<div className="space-y-2" data-testid="antigravity-installation">
 			<div className="flex items-center gap-3">
-				<span className="font-prose text-(length:--lh-prose-size) text-foreground">Antigravity</span>
+				<span className="font-prose text-(length:--lh-prose-size) text-foreground">
+					Antigravity <span className="text-xs text-muted-foreground">(beta)</span>
+				</span>
 				<Toggle
 					label="Antigravity"
 					checked={enabled}
@@ -833,11 +835,14 @@ export function AntigravityInstallationStatus() {
 					<details className="group/antigravity space-y-3">
 						<summary className="cursor-pointer text-xs text-muted-foreground">
 							Advanced
-							{hasUsageOptions && (
-								<span data-testid="antigravity-risk-summary" className="ml-2 text-warning group-open/antigravity:hidden">
-									Usage options enabled. Current risk of violating the Antigravity Terms of Service: {allowBackgroundUse ? "Moderate to high" : "Moderate"}.
-								</span>
-							)}
+							<span
+								data-testid="antigravity-risk-summary"
+								className={`ml-2 ${hasUsageOptions ? "text-warning" : "text-muted-foreground"}`}
+							>
+								{hasUsageOptions ? "Usage options enabled. " : ""}
+								Current risk of violating the Antigravity Terms of Service:{" "}
+								{allowBackgroundUse ? "Moderate to high" : hasUsageOptions ? "Moderate" : "Low"}.
+							</span>
 						</summary>
 						<div data-testid="antigravity-advanced-options" className="ml-4 space-y-4">
 							<AntigravityTermsNotice
