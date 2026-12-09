@@ -32,12 +32,14 @@ const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cj
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
+const { shutdownServer, killServerSync } = require("./server-shutdown.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
+const os = require("node:os");
 const path = require("node:path");
 
 // Mirrors SIDEBAR_AUTOCLOSE in components/sidebar.tsx — keep in sync (the
@@ -93,6 +95,18 @@ if (process.argv.includes("--browser-service")) {
 	const { waitForBrowserService } = require("./browser-service-readiness.cjs");
 	// Own the helper's entire startup lifetime, including the readiness wait.
 	const lifetime = new AbortController();
+	let fallbackUserDataDir = null;
+	const cleanupFallbackProfile = () => {
+		if (!fallbackUserDataDir) return;
+		const dir = fallbackUserDataDir;
+		try {
+			fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+			fallbackUserDataDir = null;
+		} catch {
+			if (!fs.existsSync(dir)) fallbackUserDataDir = null;
+			/* best effort: retry on process exit if will-quit hit a busy handle */
+		}
+	};
 	const parentClosed = () => {
 		lifetime.abort(new Error("browser-service parent IPC disconnected"));
 		app.quit();
@@ -103,6 +117,16 @@ if (process.argv.includes("--browser-service")) {
 			// real Node IPC channel, and refuse to start an unowned helper.
 			if (!process.channel || !process.connected) throw new Error("browser-service requires connected parent IPC");
 			process.once("disconnect", parentClosed);
+			const hasUserDataDir = process.argv.some((arg, index) =>
+				(arg.startsWith("--user-data-dir=") && arg.length > "--user-data-dir=".length) ||
+				(arg === "--user-data-dir" && typeof process.argv[index + 1] === "string" && process.argv[index + 1].length > 0 && !process.argv[index + 1].startsWith("-")));
+			if (!hasUserDataDir) {
+				fallbackUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-bs-"));
+				app.setPath?.("userData", fallbackUserDataDir);
+				app.commandLine.appendSwitch("user-data-dir", fallbackUserDataDir);
+				app.once?.("will-quit", cleanupFallbackProfile);
+				process.once("exit", cleanupFallbackProfile);
+			}
 			app.dock?.hide();
 			const port = await freePort();
 			// Must land before app-ready for Chromium to pick it up.
@@ -118,6 +142,7 @@ if (process.argv.includes("--browser-service")) {
 			if (!lifetime.signal.aborted) console.log(`BROWSER_SERVICE_CDP ${port}`);
 		} catch (err) {
 			if (lifetime.signal.aborted) return; // Parent disconnect is normal.
+			cleanupFallbackProfile();
 			console.error("browser-service failed:", err);
 			app.exit(1);
 		}
@@ -144,11 +169,17 @@ if (process.argv.includes("--browser-service")) {
 				win.focus();
 			}
 		});
-		main();
+		main().catch((err) => {
+			log(`startup failed: ${err?.stack ?? err}`);
+			killServer();
+			app.exit?.(1);
+		});
 	}
 }
 
 let serverProcess = null;
+let shutdownComplete = false;
+let shutdownPromise = null;
 let chatgpt = null;
 let chatgptChild = null;
 let subscriptions = null;
@@ -241,6 +272,8 @@ function startServer(port) {
 			},
 		);
 		serverProcess = child;
+		shutdownComplete = false;
+		shutdownPromise = null;
 		chatgptChild = attachChatGPTChild(child, chatgpt);
 		subscriptionChild = attachSubscriptionChild(child, subscriptions);
 		const fwd = (buf) => buf.toString().trimEnd().split("\n").forEach((l) => l && log(`server: ${l}`));
@@ -283,14 +316,24 @@ function killServer() {
 	if (!serverProcess) return;
 	const child = serverProcess;
 	serverProcess = null;
-	child.kill("SIGTERM");
-	setTimeout(() => {
-		try {
-			child.kill("SIGKILL");
-		} catch {
-			/* already gone */
-		}
-	}, 3000);
+	killServerSync(child, { platform: process.platform });
+}
+
+function handleBeforeQuit(event) {
+	chatgpt?.close();
+	subscriptions?.close();
+	if (shutdownComplete || (!serverProcess && !shutdownPromise)) return;
+	event?.preventDefault?.();
+	if (!shutdownPromise) {
+		const child = serverProcess;
+		shutdownPromise = shutdownServer(child, { platform: process.platform })
+			.catch(() => {})
+			.finally(() => {
+				if (serverProcess === child) serverProcess = null;
+				shutdownComplete = true;
+				app.quit();
+			});
+	}
 }
 
 /** Links leaving the app window may open only in a browser or mail client:
@@ -690,7 +733,7 @@ async function main() {
 	});
 
 	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	app.on("before-quit", handleBeforeQuit);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 

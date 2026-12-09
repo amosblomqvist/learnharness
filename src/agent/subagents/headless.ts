@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
+import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -175,7 +176,71 @@ export function browserServiceBinary(): string | null {
 }
 
 const BROWSER_SERVICE_TIMEOUT_MS = 15_000;
+const BROWSER_SERVICE_PROFILE_PREFIX = "lh-browser-service-";
 let browserServiceProc: import("node:child_process").ChildProcess | null = null;
+const activeBrowserServiceProfiles = new Set<string>();
+let browserServiceExitHookRegistered = false;
+
+function removeBrowserServiceProfile(profileDir: string): void {
+	try {
+		fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+		activeBrowserServiceProfiles.delete(profileDir);
+	} catch {
+		if (!fs.existsSync(profileDir)) activeBrowserServiceProfiles.delete(profileDir);
+		/* best effort: Windows Chromium may still hold a transient file handle */
+	}
+}
+
+function ensureBrowserServiceExitHook(): void {
+	if (browserServiceExitHookRegistered) return;
+	browserServiceExitHookRegistered = true;
+	process.once("exit", () => {
+		const proc = browserServiceProc;
+		browserServiceProc = null;
+		try {
+			if (proc?.connected) proc.disconnect();
+		} catch {
+			/* already disconnected */
+		}
+		try {
+			if (proc && proc.exitCode === null && proc.signalCode === null) proc.kill();
+		} catch {
+			/* already exited */
+		}
+		for (const dir of [...activeBrowserServiceProfiles]) {
+			removeBrowserServiceProfile(dir);
+		}
+	});
+}
+
+/** Create an isolated per-session temporary profile directory for the helper. */
+export function createBrowserServiceProfileDir(): string {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), BROWSER_SERVICE_PROFILE_PREFIX));
+	activeBrowserServiceProfiles.add(dir);
+	ensureBrowserServiceExitHook();
+	return dir;
+}
+
+/** Spawn arguments (pure; exported for tests and runtime smoke): always pass an
+ *  isolated --user-data-dir so Windows Chromium 136+ never refuses the default
+ *  or locked profile. */
+export function browserServiceSpawnArgs(
+	profileDir: string,
+	packaged = Boolean(process.versions.electron),
+): string[] {
+	const userDataArg = `--user-data-dir=${profileDir}`;
+	// Packaged: execPath runs the bundled app (flag reaches main.cjs).
+	// Dev: the bare electron binary needs the repo root as the app arg —
+	// flagless it would open Electron's default app instead of our shell.
+	return packaged
+		? ["--browser-service", userDataArg]
+		: [
+			// src/agent/subagents → repo root
+			path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
+			"--browser-service",
+			userDataArg,
+		];
+}
 
 type ConnectedBrowserService = {
 	browser: import("puppeteer-core").Browser;
@@ -195,33 +260,41 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 	if (port === null) {
 		const binary = browserServiceBinary();
 		if (!binary) return null;
-		// Packaged: execPath runs the bundled app (flag reaches main.cjs).
-		// Dev: the bare electron binary needs the repo root as the app arg —
-		// flagless it would open Electron's default app instead of our shell.
-		const appArgs = process.versions.electron ? ["--browser-service"] : [
-			// src/agent/subagents → repo root
-			path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
-			"--browser-service",
-		];
-		proc = spawn(binary, appArgs, {
-			// Cast: the sanitizer is pure over a loose record; NODE_ENV is
-			// always present in a real process.env.
-			env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
-			stdio: ["ignore", "pipe", "pipe", "ipc"] as const,
-		});
+		const profileDir = createBrowserServiceProfileDir();
+		const appArgs = browserServiceSpawnArgs(profileDir);
+		try {
+			proc = spawn(binary, appArgs, {
+				// Cast: the sanitizer is pure over a loose record; NODE_ENV is
+				// always present in a real process.env.
+				env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
+				stdio: ["ignore", "pipe", "pipe", "ipc"] as const,
+			});
+		} catch (error) {
+			removeBrowserServiceProfile(profileDir);
+			throw error;
+		}
 		browserServiceProc = proc;
 		const startingProc = proc;
+		(startingProc as { __profileDir?: string }).__profileDir = profileDir;
+		const cleanupProfile = () => {
+			if (browserServiceProc === startingProc) browserServiceProc = null;
+			removeBrowserServiceProfile(profileDir);
+		};
+		startingProc.once("exit", cleanupProfile);
+		startingProc.once("error", cleanupProfile);
 		port = await new Promise<number | null>((resolve) => {
 			let buf = "";
 			const timer = setTimeout(() => {
 				startingProc.kill();
+				cleanupProfile();
 				resolve(null);
 			}, BROWSER_SERVICE_TIMEOUT_MS);
 			const onData = (chunk: Buffer) => {
 				buf += chunk.toString("utf8");
-				const line = buf.split("\n").find((l) => parseBrowserServiceLine(l) !== null);
+				const line = buf.split(/\r?\n/).find((l) => parseBrowserServiceLine(l) !== null);
 				if (line !== undefined) {
 					clearTimeout(timer);
+					startingProc.stdout!.off("data", onData);
 					resolve(parseBrowserServiceLine(line));
 				}
 			};
@@ -230,9 +303,13 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 				clearTimeout(timer);
 				resolve(null);
 			});
+			startingProc.once("error", () => {
+				clearTimeout(timer);
+				resolve(null);
+			});
 		});
 		if (port === null) {
-			browserServiceProc = null;
+			cleanupProfile();
 			return null;
 		}
 		(proc as { __cdpPort?: number }).__cdpPort = port;
@@ -277,6 +354,8 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 				// on the shared target. The next job starts a fresh owned helper.
 				helper.proc.kill();
 				if (browserServiceProc === helper.proc) browserServiceProc = null;
+				const profileDir = (helper.proc as { __profileDir?: string }).__profileDir;
+				if (profileDir) removeBrowserServiceProfile(profileDir);
 			}
 			throw error;
 		} finally {
