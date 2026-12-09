@@ -1,6 +1,5 @@
 import { getAntigravityBinary } from "../agent/antigravity/binary.ts";
-import { antigravityModels, probeAntigravityModels, setAntigravityModels } from "../agent/antigravity/catalog.ts";
-import { ANTIGRAVITY_CONFINEMENT_UNVERIFIED, ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED } from "../agent/antigravity/constants.ts";
+import { antigravityModels, probeAntigravityModels, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../core/contracts/antigravity.ts";
 import { settingsStore } from "../store/settings.ts";
@@ -26,32 +25,28 @@ function clearCache(): void {
 	setAntigravityModels([]);
 }
 
-/** Metadata alone never admits inference. Native tool confinement must be
- * established independently before a discovered model can be selected. */
+/** Explicit opt-in, supported installation and discovered metadata, not
+ * proof of quota, inference success or native tool confinement. */
 export function antigravityAvailable(): boolean {
 	const cache = stateGlobal[STATE_KEY];
-	return ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED && antigravityEnabled() && !!cache?.binary && cache.binary === getAntigravityBinary()
-		&& cache.status?.state === "meets-minimum" && antigravityModels().length > 0;
+	return antigravityEnabled() && !!cache?.binary && cache.binary === getAntigravityBinary()
+		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION && antigravityModels().length > 0;
 }
+setAntigravityRuntimeAdmission(antigravityAvailable);
 
 /** Cold start only. Clients may request the dedicated status route without
  * delaying or repeatedly probing through the shared catalog GET. */
 export function antigravityDiscoveryNeeded(): boolean {
-	if (!ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED || !antigravityEnabled()) return false;
+	if (!antigravityEnabled()) return false;
 	const binary = getAntigravityBinary();
 	const cache = stateGlobal[STATE_KEY];
-	return !!binary && (cache?.binary !== binary || !cache.status);
+	return !!binary && (cache?.binary !== binary || !cache.status || cache.status.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION);
 }
 
 export function antigravityCatalogError(): string | undefined {
 	if (!antigravityEnabled()) return undefined;
 	const status = stateGlobal[STATE_KEY]?.status;
-	return status?.catalogError ?? (ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED ? undefined : ANTIGRAVITY_CONFINEMENT_UNVERIFIED);
-}
-
-function withConfinementReason(status: AntigravityStatus): AntigravityStatus {
-	if (ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED) return status;
-	return { ...status, catalogError: status.catalogError ? `${ANTIGRAVITY_CONFINEMENT_UNVERIFIED}. ${status.catalogError}` : ANTIGRAVITY_CONFINEMENT_UNVERIFIED };
+	return status?.catalogError;
 }
 
 const SUCCESS_TTL_MS = 5 * 60_000;
@@ -70,7 +65,7 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 	const binary = getAntigravityBinary();
 	if (!binary) {
 		clearCache();
-		return withConfinementReason({ ...base, state: "not-found" });
+		return { ...base, state: "not-found" };
 	}
 	let cache = stateGlobal[STATE_KEY];
 	if (!cache || cache.binary !== binary) {
@@ -79,7 +74,7 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 		stateGlobal[STATE_KEY] = cache;
 	}
 	if (cache.inflight) return cache.inflight;
-	if (!force && cache.status && Date.now() - cache.checkedAt < (cache.status.modelCount ? SUCCESS_TTL_MS : FAILURE_TTL_MS)) return cache.status;
+	if (!force && cache.status?.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION && Date.now() - cache.checkedAt < (cache.status.modelCount ? SUCCESS_TTL_MS : FAILURE_TTL_MS)) return cache.status;
 	const target = cache;
 	const controller = new AbortController();
 	target.controller = controller;
@@ -96,7 +91,6 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 				status = { ...status, catalogError: DISCOVERY_ERROR };
 			}
 		}
-		status = withConfinementReason(status);
 		// A disabled or changed installation must not publish a late result.
 		if (stateGlobal[STATE_KEY] === target) {
 			if (!antigravityEnabled() || binary !== getAntigravityBinary()) clearCache();

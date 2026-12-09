@@ -51,11 +51,63 @@ function rpc(server: DirectMcpServer) {
 	};
 }
 
+async function listTools(server: DirectMcpServer): Promise<Response> {
+	return fetch(server.mcpServer.url, {
+		method: "POST", headers: Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value])),
+		body: JSON.stringify({ jsonrpc: "2.0", id: "list", method: "tools/list" }),
+	});
+}
+
+async function activate(server: DirectMcpServer, tools: AgentTool<any>[], handlers: DirectMcpCallbacks): Promise<void> {
+	const response = await listTools(server);
+	assert.equal(response.status, 200);
+	const listed = (await response.json()).result.tools;
+	assert.deepEqual(listed.map((entry: { name: string }) => entry.name), tools.map(tool => tool.name));
+	await server.waitForToolList(new AbortController().signal);
+	server.beginTurn(tools, handlers);
+}
+
 function tool(name: string, execute: AgentTool<any>["execute"]): AgentTool<any> {
 	return { name, label: name, description: name, parameters: Type.Object({}), execute };
 }
 
 const ok = { content: [{ type: "text" as const, text: "done" }], details: { saved: true } };
+
+test("only a completed valid tool-list response on the current server admits the exact advertised registry", async () => {
+	const fixture = tool("fixture", async () => ok);
+	const server = await createDirectMcpServer([fixture]);
+	try {
+		const signal = new AbortController().signal;
+		assert.throws(() => server.beginTurn([fixture], callbacks()), /tool list was not fetched/);
+		const body = JSON.stringify({ jsonrpc: "2.0", id: "list", method: "tools/list" });
+		assert.equal((await fetch(server.mcpServer.url, { method: "POST", body })).status, 401);
+		const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
+		const invalidList = await fetch(server.mcpServer.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: "invalid", method: "tools/list", params: { cursor: "not-paginated" } }) });
+		assert.equal((await invalidList.json()).error.code, -32602);
+		await assert.rejects(server.waitForToolList(signal, 20), /did not fetch/);
+		const abort = new AbortController();
+		const abortedWait = server.waitForToolList(abort.signal);
+		abort.abort();
+		await assert.rejects(abortedWait, /Operation aborted/);
+		const wait = server.waitForToolList(signal);
+		const listed = await listTools(server);
+		assert.deepEqual((await listed.json()).result.tools, [{ name: fixture.name, description: fixture.description, inputSchema: JSON.parse(JSON.stringify(fixture.parameters)) }]);
+		await wait;
+		assert.throws(() => server.beginTurn([{ ...fixture, description: "different" }], callbacks()), /registry changed/);
+		server.beginTurn([fixture], callbacks());
+		assert.equal((await rpc(server).call(fixture.name)).isError, false);
+	} finally {
+		await server.close();
+	}
+});
+
+test("closing an unlisted MCP server interrupts setup readiness", async () => {
+	const server = await createDirectMcpServer([]);
+	const wait = server.waitForToolList(new AbortController().signal);
+	const rejected = assert.rejects(wait, /closed during setup/);
+	await server.close();
+	await rejected;
+});
 
 test("direct MCP requires its private bearer token and refuses foreign origins", async () => {
 	let executions = 0;
@@ -63,7 +115,7 @@ test("direct MCP requires its private bearer token and refuses foreign origins",
 	const server = await createDirectMcpServer([fixture]);
 	try {
 		assert.equal(new URL(server.mcpServer.url).hostname, "127.0.0.1");
-		server.beginTurn([fixture], callbacks());
+		await activate(server, [fixture], callbacks());
 		const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: fixture.name } });
 		const noToken = await fetch(server.mcpServer.url, { method: "POST", body });
 		assert.equal(noToken.status, 401);
@@ -80,12 +132,36 @@ test("direct MCP requires its private bearer token and refuses foreign origins",
 	}
 });
 
+test("harmless discovery is inert, but an invalid tool transport call revokes native admission", async () => {
+	let executions = 0;
+	const errors: Error[] = [];
+	const fixture = tool("fixture", async () => { executions++; return ok; });
+	const server = await createDirectMcpServer([fixture]);
+	try {
+		await activate(server, [fixture], callbacks({ onTransportFailure: error => { errors.push(error); } }));
+		const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
+		assert.equal((await fetch(new URL("/.well-known/fixture", server.mcpServer.url))).status, 404);
+		assert.equal((await fetch(server.mcpServer.url, { headers })).status, 405);
+		const unknown = await fetch(server.mcpServer.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/list" }) });
+		assert.equal((await unknown.json()).error.code, -32601);
+		assert.equal(errors.length, 0);
+		assert.equal((await rpc(server).call(fixture.name)).isError, false);
+		const badCall = await fetch(server.mcpServer.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "unknown" } }) });
+		assert.equal((await badCall.json()).error.code, -32602);
+		assert.equal(errors.length, 1);
+		assert.match(errors[0]!.message, /Unknown LearnHarness tool/);
+		assert.equal((await rpc(server).call(fixture.name)).isError, true);
+		assert.equal(executions, 1);
+	} finally {
+		await server.close();
+	}
+});
+
 test("authenticated oversized MCP bodies are rejected before tool execution", { timeout: 5_000 }, async () => {
 	let executions = 0;
 	const fixture = tool("fixture", async () => { executions++; return ok; });
 	const server = await createDirectMcpServer([fixture]);
 	try {
-		server.beginTurn([fixture], callbacks());
 		const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
 		const oversized = 17 * 1024 * 1024;
 		// Declared oversize can be rejected without ever buffering its body.
@@ -104,8 +180,18 @@ test("authenticated oversized MCP bodies are rejected before tool execution", { 
 		assert.equal(second.statusCode, 413);
 		second.resume();
 		assert.equal(executions, 0);
-		assert.equal((await rpc(server).call(fixture.name)).isError, false);
-		assert.equal(executions, 1);
+		const errors: Error[] = [];
+		await activate(server, [fixture], callbacks({ onTransportFailure: error => { errors.push(error); } }));
+		const activeOversize = request(server.mcpServer.url, { method: "POST", headers: { ...headers, "Content-Length": oversized } });
+		const activeResponse = once(activeOversize, "response");
+		activeOversize.flushHeaders();
+		const [third] = await activeResponse;
+		assert.equal(third.statusCode, 413);
+		third.resume();
+		activeOversize.destroy();
+		assert.equal(errors.length, 1);
+		assert.equal((await rpc(server).call(fixture.name)).isError, true);
+		assert.equal(executions, 0);
 	} finally {
 		await server.close();
 	}
@@ -131,7 +217,7 @@ test("direct MCP uses native argument preparation, validation, hooks and result 
 	try {
 		const client = rpc(server);
 		const base = callbacks();
-		server.beginTurn([fixture], callbacks({
+		await activate(server, [fixture], callbacks({
 			onToolStart: (call) => { calls.push(`start:${call.arguments.count}`); return base.onToolStart(call); },
 			beforeToolCall: async ({ args, toolCall, assistantMessage }) => {
 				assert.equal(assistantMessage.content[0], toolCall);
@@ -188,7 +274,7 @@ test("a rejected pose can retry but a clean stop revokes queued and idle MCP cal
 	try {
 		const client = rpc(server);
 		assert.equal((await client.call("effect")).isError, true);
-		server.beginTurn(tools, callbacks({
+		await activate(server, tools, callbacks({
 			onToolEnd: ({ isError, result }) => !isError && result.terminate === true,
 			onToolResponse: () => { responses++; },
 			onStop: () => { stops++; },
@@ -234,7 +320,7 @@ test("endTurn aborts and drains even a noncooperative tool without late callback
 	const server = await createDirectMcpServer([slow]);
 	try {
 		const client = rpc(server);
-		server.beginTurn([slow], callbacks({
+		await activate(server, [slow], callbacks({
 			onToolUpdate: () => { updates++; },
 			afterToolCall: async () => { afterHooks++; return undefined; },
 			onToolEnd: (outcome) => { outcomes.push(outcome); },
@@ -250,7 +336,7 @@ test("endTurn aborts and drains even a noncooperative tool without late callback
 		let nextEnds = 0;
 		const nextServer = await createDirectMcpServer([next]);
 		try {
-			nextServer.beginTurn([next], callbacks({ onToolEnd: () => { nextEnds++; } }));
+			await activate(nextServer, [next], callbacks({ onToolEnd: () => { nextEnds++; } }));
 			lateUpdate?.(ok);
 			release.resolve();
 			assert.equal((await rpc(nextServer).call("next")).isError, false);
@@ -273,7 +359,7 @@ test("a request whose body crosses a turn boundary never executes against new ha
 	const server = await createDirectMcpServer([fixture]);
 	try {
 		const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
-		server.beginTurn([fixture], callbacks());
+		await activate(server, [fixture], callbacks());
 		const req = request(server.mcpServer.url, { method: "POST", headers: { ...headers, Expect: "100-continue" } });
 		const continued = once(req, "continue");
 		const response = once(req, "response");
@@ -285,7 +371,7 @@ test("a request whose body crosses a turn boundary never executes against new ha
 		await server.endTurn();
 		const next = await createDirectMcpServer([fixture]);
 		try {
-			next.beginTurn([fixture], callbacks());
+			await activate(next, [fixture], callbacks());
 			const body = JSON.stringify({ jsonrpc: "2.0", id: 123, method: "tools/call", params: { name: fixture.name, arguments: {} } });
 			req.end(body);
 			const [res] = await response;
@@ -326,7 +412,7 @@ test("disconnect during an admitted call revokes the turn and settles the failed
 	});
 	const server = await createDirectMcpServer([fixture]);
 	try {
-		server.beginTurn([fixture], callbacks({
+		await activate(server, [fixture], callbacks({
 			onToolEnd: outcome => { outcomes.push(outcome); },
 			onTransportFailure: error => { errors.push(error); },
 			onToolResponse: sent => { responses.push(sent); boundary.resolve(); },
@@ -359,7 +445,7 @@ test("an observer failure after execution revokes admission and settles the resp
 	const fixture = tool("fixture", async () => { executions++; return ok; });
 	const server = await createDirectMcpServer([fixture]);
 	try {
-		server.beginTurn([fixture], callbacks({
+		await activate(server, [fixture], callbacks({
 			onToolEnd: () => { throw new Error("Fixture write failed"); },
 			onTransportFailure: error => { errors.push(error); },
 			onToolResponse: sent => { responses.push(sent); },
@@ -387,7 +473,7 @@ test("MCP cancellation during beforeToolCall never starts the blocked execution"
 	const server = await createDirectMcpServer([fixture]);
 	try {
 		const client = rpc(server);
-		server.beginTurn([fixture], callbacks({
+		await activate(server, [fixture], callbacks({
 			beforeToolCall: async () => { entered.resolve(); await release.promise; return undefined; },
 		}));
 		const request = client.call("fixture", {}, 42);

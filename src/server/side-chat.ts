@@ -175,10 +175,15 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		}
 		const lesson = sideChatLessonDocument(record.messages);
 		const turns = sideChatModelTurns(modelThread, lesson);
+		if (engine.model.provider === ANTIGRAVITY_PROVIDER && (turns.length !== 1 || turns[0]?.role !== "user")) {
+			return Response.json({ error: "Antigravity side-question follow-ups need a synchronized native side thread; this thread has no such reference. Select another model for this follow-up." }, { status: 409 });
+		}
 		if (input.working?.trim()) turns[turns.length - 1]!.text += `\n\nLearner's current working (not submitted):\n${input.working.trim()}`;
 		const instructions = deps.instructions();
 		const estimatedTokens = Math.ceil((instructions.length + turns.reduce((sum, turn) => sum + turn.text.length, 0)) / 4);
-		if (engine.model.contextWindow > 0 && estimatedTokens > Math.max(1, engine.model.contextWindow - Math.min(COMPACTION_RESERVE_TOKENS, engine.model.maxTokens))) {
+		// A fresh native task has no session-reported capacity yet; its
+		// catalogue placeholder is not a context measurement.
+		if (engine.model.provider !== ANTIGRAVITY_PROVIDER && engine.model.contextWindow > 0 && estimatedTokens > Math.max(1, engine.model.contextWindow - Math.min(COMPACTION_RESERVE_TOKENS, engine.model.maxTokens))) {
 			return Response.json({ error: "This side conversation and lesson exceed the selected model's context window. Select a model with a larger context window." }, { status: 400 });
 		}
 		const stored = deps.chatStore.updateSideChats(chatId, (current) => current.some((entry) => entry.id === thread.id)

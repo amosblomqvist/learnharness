@@ -152,6 +152,17 @@ test("Antigravity rejects raw plugin stream and complete before discovery or eng
 	assert.equal(f.calls.length, 0);
 });
 
+test("Antigravity managed selection permits only native model/thinking controls and presents no raw transport", async (t) => {
+	const pin = { ...spec, provider: ANTIGRAVITY_PROVIDER };
+	const f = fixture(t, { model: pin });
+	await assert.rejects(f.adapter.engineFor(pin, "user", { temperature: 0.5 }), /native|Antigravity managed tasks/);
+	const managed = await f.adapter.engineFor(pin, "user", { reasoning: "medium" });
+	assert.equal(managed.model.provider, ANTIGRAVITY_PROVIDER);
+	const final = await managed.streamFn(managed.model, normalizeContext(request(pin).context), {}).result();
+	assert.equal(final.stopReason, "error");
+	assert.equal(f.calls.length, 0, "even a fixture engine cannot expose a raw Antigravity transport through the managed adapter");
+});
+
 test("stream forwards native events without text-only conversion; native error states are returned by complete", async (t) => {
 	const events: AssistantMessageEvent[] = [];
 	const expected = { ...output(), stopReason: "error" as const, errorMessage: "Native provider quota error" };

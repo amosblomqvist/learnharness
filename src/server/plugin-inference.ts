@@ -6,6 +6,7 @@ import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-s
 import type { PiEngine } from "../agent/models.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
+import { rejectAntigravityStream } from "../agent/antigravity/provider.ts";
 import { markUnadmittedUsage, usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.ts";
 import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } from "../core/plugins.ts";
@@ -129,6 +130,13 @@ export function createPluginInference(
 		const base = await bounded(deps.engineForSpec(spec, classified === "background"), signal);
 		if (base.model.provider !== spec.provider || base.model.id !== spec.id) throw new Error("Inference engine did not honor the explicitly selected model");
 		if (boundOptions.reasoning !== undefined && boundOptions.reasoning !== base.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
+		// Native ACP owns generation controls. A managed task may select its
+		// model/thinking level, but unsupported raw transport controls must
+		// not silently appear to work or reopen a generic inference route.
+		if (spec.provider === ANTIGRAVITY_PROVIDER) {
+			if (Object.keys(boundOptions).some(key => key !== "reasoning")) throw new Error("Antigravity managed tasks support model selection and thinking level, not raw inference options.");
+			return { model: base.model, level: base.level, streamFn: rejectAntigravityStream };
+		}
 		return { model: base.model, level: base.level, streamFn: (_model, context, runtime) => {
 			const controller = new AbortController();
 			const combined = AbortSignal.any([signal, controller.signal, ...(runtime?.signal ? [runtime.signal] : [])]);

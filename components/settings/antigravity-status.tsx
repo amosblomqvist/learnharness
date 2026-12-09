@@ -9,7 +9,7 @@ import { Toggle } from "./controls";
 export function antigravityStatusLabel(status: AntigravityStatus | null): string {
 	switch (status?.state) {
 		case "not-found": return "Not found";
-		case "meets-minimum": return `Version ${status.version} · ${status.modelCount === undefined ? "meets minimum" : `${status.modelCount} ${status.modelCount === 1 ? "model" : "models"} discovered${status.catalogError ? " (metadata only)" : ""}`}`;
+		case "meets-minimum": return `Version ${status.version} · ${status.modelCount === undefined ? "meets minimum" : `${status.modelCount} ${status.modelCount === 1 ? "model" : "models"} discovered`}`;
 		case "update-required": return `Version ${status.version} · update required`;
 		default: return "Version could not be checked";
 	}
@@ -103,6 +103,7 @@ export function AntigravityInstallationStatus() {
 			<span className="font-prose text-(length:--lh-prose-size) text-foreground">Antigravity (ACP)</span>
 			<Toggle label="Antigravity (ACP)" checked={enabled} disabled={!loaded || saving} onChange={(next) => void save(next)} />
 		</div>
+		<p className="text-xs leading-relaxed text-muted-foreground">Antigravity runs its native agent under the CLI&apos;s own tool permissions. Actions already allowed by its rules may not request LearnHarness approval.</p>
 		{error && <p role="alert" className="text-xs text-error">{error}</p>}
 		{enabled && <>
 			<div className="flex flex-wrap items-center gap-3">
@@ -110,7 +111,7 @@ export function AntigravityInstallationStatus() {
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="antigravity-check-again">Check again</Button>
 			</div>
 			{!busy && status?.catalogError && <p role="alert" className="text-xs text-error">{status.catalogError}</p>}
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and sign in to Antigravity CLI (`agy`) in your terminal to check model metadata.</strong> LearnHarness launches `agy acp` for discovery on demand—no background server required.</p>
+			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and sign in to Antigravity CLI (`agy`) in your terminal, then select an Antigravity model in Models.</strong> LearnHarness starts it when needed—no background process required.</p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Checks the installed version and discovers models without generating a response. Antigravity controls billing; discovery does not guarantee quota or successful inference. Requires v{ANTIGRAVITY_MINIMUM_VERSION}+. <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
 		</>}
 	</div>;

@@ -10,5 +10,5 @@ export interface AntigravityStatus {
 	catalogError?: string;
 }
 
-// Native `agy acp` with HTTP MCP server support and advertised session config.
-export const ANTIGRAVITY_MINIMUM_VERSION = "1.5.16";
+// First verified native default-agent ACP build with HTTP MCP and native resume.
+export const ANTIGRAVITY_MINIMUM_VERSION = "1.5.25";

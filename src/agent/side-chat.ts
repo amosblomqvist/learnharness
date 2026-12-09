@@ -25,6 +25,8 @@ import { normalizeContext, type AssistantMessage, type Message, type Usage } fro
 import { backgroundCaptureStream, createBackgroundCapture } from "./background-capture.ts";
 import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
+import { createAppAgent } from "./app-agent.ts";
+import type { RunAcpBinary } from "./antigravity/acp-agent.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
 import type { SideModelTurn } from "../core/side-chat.ts";
@@ -93,6 +95,8 @@ export async function streamSideAnswer(opts: {
 	/** Existing opt-in diagnostic identity, NOT a reusable provider session. */
 	chatId?: string;
 	runId?: string;
+	/** Internal offline fixture, not a route or plugin option. */
+	runAcp?: RunAcpBinary;
 }): Promise<SideAnswerResult> {
 	const now = Date.now();
 	const messages: Message[] = opts.turns.map((turn) =>
@@ -118,6 +122,40 @@ export async function streamSideAnswer(opts: {
 	// which a side question must never do.
 	const sessionId = opts.chatId && opts.engine.model.provider !== CLAUDE_CODE_PROVIDER && opts.engine.model.provider !== ANTIGRAVITY_PROVIDER ? opts.chatId : undefined;
 	try {
+		if (opts.engine.model.provider === ANTIGRAVITY_PROVIDER) {
+			// A side answer is a single learner task, not a general raw stream or
+			// a replay of prior assistant turns. Continuation needs its own
+			// synchronized native side-thread identity (not the main chat's).
+			if (messages.length !== 1 || messages[0]?.role !== "user") throw new Error("Antigravity side-question follow-ups require a synchronized native side thread.");
+			opts.signal?.throwIfAborted();
+			let usage: Usage | undefined;
+			let final: AssistantMessage | undefined;
+			const agent = createAppAgent({
+				initialState: { systemPrompt: opts.instructions, model: opts.engine.model, thinkingLevel: opts.engine.level, messages, tools: [] },
+				streamFn: opts.engine.streamFn,
+				prepareRequest: request => { opts.signal?.throwIfAborted(); capture?.begin(request.model, request.context, request.thinkingLevel); },
+				...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
+				finishTurn: () => ({ action: "end" }),
+			}, { runAcp: opts.runAcp, onUsage: value => { usage = value; } });
+			agent.subscribe(event => {
+				if ((event.type === "message_update" || event.type === "message_end") && event.message.role === "assistant") {
+					const next = textOf(event.message);
+					if (next !== text) { text = next; opts.onText?.(text); }
+					if (event.type === "message_end") { final = event.message; capture?.reply(event.message); }
+				}
+			});
+			const abort = () => agent.abort();
+			opts.signal?.addEventListener("abort", abort, { once: true });
+			try { await agent.continue(); }
+			finally { opts.signal?.removeEventListener("abort", abort); }
+			if (opts.signal?.aborted || final?.stopReason === "aborted") return { text, usage, outcome: "aborted" };
+			if (!final || final.stopReason === "error") {
+				const errorMessage = final?.errorMessage ?? "The native task ended without a result.";
+				failure = new Error(errorMessage);
+				return { text, usage, outcome: "error", errorMessage };
+			}
+			return { text, usage, outcome: "done" };
+		}
 		const stream = backgroundCaptureStream(opts.engine.streamFn, capture)(opts.engine.model, normalizeContext({ systemPrompt: opts.instructions, messages, tools: [] }), {
 			signal: opts.signal,
 			reasoning: opts.engine.level === "off" ? undefined : opts.engine.level,

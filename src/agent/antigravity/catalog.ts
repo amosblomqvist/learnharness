@@ -11,7 +11,20 @@ import { assertAntigravityRuntime } from "./installation.ts";
 import { acpEffortOption, acpModelOption, acpSessionId, effortLevelMap, setAdvertisedModel, type AcpOffer, type AcpSelect, type AcpSelectionClient } from "./model-selection.ts";
 
 const CATALOG_KEY = Symbol.for("lh.antigravity.models");
-const catalogGlobal = globalThis as typeof globalThis & { [CATALOG_KEY]?: readonly Model<Api>[] };
+const ADMISSION_KEY = Symbol.for("lh.antigravity.runtime-admission");
+const catalogGlobal = globalThis as typeof globalThis & {
+	[CATALOG_KEY]?: readonly Model<Api>[];
+	[ADMISSION_KEY]?: () => boolean;
+};
+
+/** Server-composed fresh opt-in and installation check. Unconfigured agent
+ * contexts cannot launch the native CLI, even given catalog metadata. */
+export function setAntigravityRuntimeAdmission(provider: () => boolean): void {
+	catalogGlobal[ADMISSION_KEY] = provider;
+}
+export function antigravityRuntimeAllowed(): boolean {
+	return catalogGlobal[ADMISSION_KEY]?.() === true;
+}
 
 /** One in-memory catalog shared by picker and engine across Next route modules. */
 export function antigravityModels(): readonly Model<Api>[] {
@@ -83,7 +96,7 @@ export async function probeAntigravityModels(binary: string, run: RunCatalogCli 
 	let exited: Promise<void> | undefined;
 	try {
 		signal?.throwIfAborted();
-		child = run(binary, ["acp", "--stdio", "--include-default-customizations=false", "--sandbox"], { cwd, env: externalCliEnv() });
+		child = run(binary, ["acp", "--stdio", "--include-default-customizations=false", "--sandbox"], { cwd, env: { ...externalCliEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
 		exited = new Promise<void>((resolve) => child!.once("close", () => resolve()));
 		client = new AcpClient(child, () => false);
 		const initialized = await client.request<{ agentCapabilities?: { promptCapabilities?: { image?: boolean } } }>("initialize", {

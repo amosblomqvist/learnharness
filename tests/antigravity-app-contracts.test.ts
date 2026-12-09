@@ -16,6 +16,12 @@ const { createProberAgent, createPracticeAgent } = await import("../src/agent/te
 const { runSubagent } = await import("../src/agent/subagents/pi-run.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts");
+const { createPluginAgentService } = await import("../src/agent/plugin-agents.ts");
+const { createPluginWorkerService } = await import("../src/agent/plugin-workers.ts");
+const { createPluginAgentRecordStore } = await import("../src/store/plugin-agent-records.ts");
+const { createPluginTaskRecordStore } = await import("../src/store/plugin-task-records.ts");
+const { streamSideAnswer } = await import("../src/agent/side-chat.ts");
+const { ensureCompacted, kickCompaction } = await import("../src/server/compaction.ts");
 const { modelFromAntigravityOffer } = await import("../src/agent/antigravity/catalog.ts");
 const { closeLiveAcpSession, commitLiveAcpSession } = await import("../src/agent/antigravity/acp-agent.ts");
 const { newUserMessage, pendingPluginQuestionOf } = await import("../src/core/native-messages.ts");
@@ -36,6 +42,7 @@ const engine = {
 const fixtureScript = (promptProgram: string) => `
 const rl = require('node:readline').createInterface({ input: process.stdin });
 let server;
+let resumed=false;
 const sessionId = 'fixture-session';
 const send = obj => process.stdout.write(JSON.stringify(obj) + '\\n');
 const reply = (id,result) => send({ jsonrpc:'2.0', id, result });
@@ -45,9 +52,11 @@ async function tool(name,args,id) {
 }
 rl.on('line', async line => {
   const request = JSON.parse(line);
-  if (request.method === 'initialize') reply(request.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.16'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{}}}});
+  if (request.method === 'initialize') reply(request.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.25'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{}}}});
   else if (request.method === 'session/new' || request.method === 'session/resume') {
+    resumed=request.method==='session/resume';
     server=request.params.mcpServers[0];
+    if (server) await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:0,method:'tools/list',params:{}})});
     reply(request.id,{sessionId,configOptions:[{id:'model',type:'select',currentValue:'gemini-4-neon',options:[{value:'gemini-4-neon',name:'Gemini Neon'}]}]});
   } else if (request.method === 'session/prompt') {
     ${promptProgram}
@@ -197,6 +206,146 @@ test("native PDF reader receives page images and counts consulted pages through 
 	assert.deepEqual(result.pagesConsulted, [2]);
 	assert.match(result.brief, /Page two read\./);
 	assert.deepEqual(usages, [16]);
+});
+
+test("native history never runs LearnHarness summarization at preflight or settle", async () => {
+	const chat = chatStore.createChat("Native compaction");
+	const messages = [newUserMessage("History that native AGY owns ".repeat(10_000))];
+	chatStore.saveMessages(chat.id, messages);
+	let summaries = 0;
+	const deps = { chatStore, engine, modelId: `${engine.model.provider}:${engine.model.id}`, kind: "teach" as const,
+		thresholdTokens: 1, systemPromptTokens: 1, summarize: async () => { summaries++; throw new Error("must not summarize native history"); } };
+	await ensureCompacted(deps, chat.id);
+	kickCompaction(() => deps, chat.id);
+	assert.equal(summaries, 0);
+	assert.deepEqual(chatStore.getChat(chat.id)?.messages, messages);
+});
+
+test("ordinary managed plugin agent resumes exact native prefix with only new input", { timeout: 15_000 }, async () => {
+	const usages: number[] = [];
+	let runs = 0;
+	const run = runFixture(`
+		const payload=JSON.stringify(request.params.prompt);
+		if(resumed ? (!payload.includes('Second task')||payload.includes('First task')) : !payload.includes('First task')) return reply(request.id,{stopReason:'refusal'});
+		await tool('ordinary',{},1);
+		send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:resumed?'Second answer':'First answer'}}}});
+		reply(request.id,{stopReason:'end_turn',usage:{inputTokens:12,outputTokens:4,totalTokens:16}});
+	`);
+	const service = createPluginAgentService({ store: createPluginAgentRecordStore(join(scratch, "plugin-agents")), engineFor: () => engine, runAcp: run, onUsage: (_model, usage) => usages.push(usage.totalTokens) });
+	const model = { provider: engine.model.provider, id: engine.model.id };
+	service.register({ id: "native-managed", instructions: "Fixture managed agent", model, tools: [ordinaryTool(() => runs++)] });
+	const session = service.create("native-managed");
+	const settle = () => new Promise<ReturnType<typeof service.get>>(resolve => {
+		const unsubscribe = service.subscribe(session.id, snapshot => {
+			if (snapshot.status !== "running") { queueMicrotask(() => { unsubscribe(); resolve(snapshot); }); }
+		});
+	});
+	try {
+		await service.send(session.id, "First task", { requestId: "one" });
+		const first = await settle();
+		assert.equal(first.status, "idle");
+		assert.equal(first.messages.at(-1)?.role, "assistant");
+		await service.send(session.id, "Second task", { requestId: "two" });
+		const second = await settle();
+		assert.equal(second.status, "idle", second.error);
+		assert.equal(runs, 2);
+		assert.deepEqual(usages, [16, 16]);
+		const last = second.messages.at(-1);
+		assert(last?.role === "assistant" && last.content.some(block => block.type === "text" && block.text === "Second answer"));
+	} finally { await service.dispose(); }
+});
+
+test("native managed input-tool pause retains only the exact canonical occurrence and resumes validated learner answer", { timeout: 15_000 }, async () => {
+	let siblingRuns = 0;
+	const run = runFixture(`
+		const payload=JSON.stringify(request.params.prompt);
+		if(!resumed) {
+			await tool('ask',{label:'Choose'},1);
+			await tool('ordinary',{},2);
+			return reply(request.id,{stopReason:'cancelled',usage:{inputTokens:8,outputTokens:2,totalTokens:10}});
+		}
+		if(!payload.includes('Approved') || payload.includes('Start input task')) return reply(request.id,{stopReason:'refusal'});
+		send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Validated choice received'}}}});
+		reply(request.id,{stopReason:'end_turn',usage:{inputTokens:8,outputTokens:2,totalTokens:10}});
+	`);
+	const store = createPluginAgentRecordStore(join(scratch, "plugin-input"));
+	const service = createPluginAgentService({ store, engineFor: () => engine, runAcp: run });
+	const model = { provider: engine.model.provider, id: engine.model.id };
+	const definition = { id: "native-input", instructions: "Fixture input agent", model, tools: [
+		{ name: "ask", kind: "input" as const, description: "Ask", parameters: Type.Object({ label: Type.String() }), resultSchema: Type.String() },
+		ordinaryTool(() => siblingRuns++),
+	] };
+	service.register(definition);
+	const session = service.create(definition.id);
+	const settle = () => new Promise<ReturnType<typeof service.get>>(resolve => {
+		const unsubscribe = service.subscribe(session.id, snapshot => {
+			if (snapshot.status !== "running") queueMicrotask(() => { unsubscribe(); resolve(snapshot); });
+		});
+	});
+	try {
+		await service.send(session.id, "Start input task", { requestId: "one" });
+		const paused = await settle();
+		assert.equal(paused.status, "waiting", paused.error);
+		assert.equal(paused.pending.length, 1);
+		assert.equal(siblingRuns, 0);
+		assert.equal(paused.messages.filter(message => message.role === "toolResult").length, 0, "native acknowledgement stays runtime-only");
+		const pending = paused.pending[0]!;
+		await assert.rejects(service.answer(session.id, "wrong-id", "Approved", { requestId: "wrong" }), /Pending input not found/);
+		await assert.rejects(service.answer(session.id, pending.toolCallId, 42, { requestId: "bad" }), /Invalid answer/);
+		assert.deepEqual(service.get(session.id).pending, paused.pending);
+		await service.answer(session.id, pending.toolCallId, "Approved", { requestId: "two" });
+		const done = await settle();
+		assert.equal(done.status, "idle", done.error);
+		assert.equal(done.pending.length, 0);
+		assert.equal(done.messages.filter(message => message.role === "toolResult").length, 1, "only the validated actual answer persists");
+		const last = done.messages.at(-1);
+		assert(last?.role === "assistant" && last.content.some(block => block.type === "text" && block.text === "Validated choice received"));
+	} finally { await service.dispose(); }
+});
+
+test("native plugin worker uses host task checkpoints, request admission and actual aggregate usage", { timeout: 15_000 }, async () => {
+	let toolRuns = 0;
+	const accounted: number[] = [];
+	const store = createPluginTaskRecordStore(join(scratch, "plugin-workers"));
+	const service = createPluginWorkerService({ store, engineFor: () => engine,
+		onUsage: (_model, usage) => accounted.push(usage.totalTokens), runAcp: runFixture(`
+			await tool('ordinary',{},1);
+			await tool('submit_result',{result:{answer:'done'}},2);
+			await tool('ordinary',{},3);
+			reply(request.id,{stopReason:'cancelled',usage:{inputTokens:12,outputTokens:4,totalTokens:16}});
+		`) });
+	service.register({ id: "native-worker", instructions: "Fixture worker", resultSchema: Type.Object({ answer: Type.String() }), tools: () => [ordinaryTool(() => toolRuns++)] });
+	try {
+		const task = service.start("native-worker", { requestId: "native-task", input: {}, prompt: "Do the task", model: { provider: engine.model.provider, id: engine.model.id }, purpose: "background" });
+		const outcome = await service.wait(task.id);
+		assert.equal(outcome.status, "succeeded");
+		// A caller may immediately dispose after wait returns. Native success
+		// is durable early, but wait cannot truncate terminal accounting.
+		await service.dispose();
+		assert.deepEqual(accounted, [16]);
+		assert.equal(toolRuns, 1);
+		const usage = store.get(task.id)?.usage;
+		assert.equal(usage?.steps, 1, "one aggregate report, not one fabricated call per tool");
+		assert.equal(usage.inputTokens, 12);
+		assert.equal(usage.outputTokens, 4);
+	} finally { await service.dispose(); }
+});
+
+test("native side question is one fresh managed task, never assistant transcript replay", { timeout: 15_000 }, async () => {
+	const seen: string[] = [];
+	const params = { engine, instructions: "Answer this side question.", onText: (text: string) => seen.push(text), turns: [{ role: "user" as const, text: "Actual side learner task with quoted excerpt" }] };
+	const result = await streamSideAnswer({ ...params, runAcp: runFixture(`
+		if (server || resumed || !JSON.stringify(request.params.prompt).includes('Actual side learner task')) return reply(request.id,{stopReason:'refusal'});
+		send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Side answer'}}}});
+		reply(request.id,{stopReason:'end_turn',usage:{inputTokens:12,outputTokens:4,totalTokens:16}});
+	`) });
+	assert.equal(result.outcome, "done");
+	assert.equal(result.text, "Side answer");
+	assert.equal(result.usage?.totalTokens, 16);
+	assert.equal(seen.at(-1), "Side answer");
+	const followup = await streamSideAnswer({ ...params, turns: [...params.turns, { role: "assistant", text: "Old answer" }, { role: "user", text: "Followup" }], runAcp: () => { throw new Error("must not spawn"); } });
+	assert.equal(followup.outcome, "error");
+	assert.match(followup.errorMessage ?? "", /synchronized native side thread/);
 });
 
 test("native teacher validates the actual drained initial context and refuses before starting ACP", async () => {

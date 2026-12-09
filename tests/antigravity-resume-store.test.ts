@@ -35,6 +35,15 @@ test("native resume metadata is local-only, does not announce activity, survives
 	assert.equal(chatStore.getChat(chat.id)!.antigravityResume, undefined, "invalidation is durable before native operation");
 });
 
+test("versioned native config fingerprint retains the same three-field record", () => {
+	const chat = chatStore.createChat("Config update");
+	chatStore.saveMessages(chat.id, [userMessage("m1", "First input")]);
+	const versioned = { ...reference, fingerprint: `v3:${"a".repeat(64)}:${"b".repeat(64)}:${"c".repeat(64)}` };
+	chatStore.saveAntigravityResume(chat.id, versioned);
+	assert.deepEqual(chatStore.getChat(chat.id)?.antigravityResume, versioned);
+	assert.throws(() => chatStore.saveAntigravityResume(chat.id, { ...reference, fingerprint: `v3:${"a".repeat(64)}` }), /Invalid Antigravity resume/);
+});
+
 test("resume reference invalidates on prefix edits, compaction, settings changes, malformed metadata, and deletion", () => {
 	const chat = chatStore.createChat("Other lesson");
 	const input = userMessage("m1", "First input");

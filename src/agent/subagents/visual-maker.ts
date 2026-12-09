@@ -288,129 +288,100 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal);
 	const streamEngine = { ...engine, streamFn: backgroundCaptureStream(requests.streamFn, capture) };
 
+	// A single task-owned tool executor enforces placement, exact edits,
+	// crop replacement and render verification for both frontends. Each
+	// frontend decides only where the resulting preview is carried.
+	type Preview = Extract<ProcessImageResult, { ok: true }>;
+	type Crop = { image: Preview; width: number; height: number; discardedSvg: boolean };
+	type ToolOutcome = { kind: "text"; text: string } | { kind: "render"; image: Preview } | ({ kind: "crop" } & Crop);
+	const textResult = (text: string): ToolOutcome => ({ kind: "text", text });
+	const cropText = (crop: Crop, inline: boolean) =>
+		`Cropped: ${crop.width}×${crop.height} px — ${inline ? "it" : "the crop follows in the next message. It"} is now the picture you annotate: place it with <image href="${LEARNER_IMAGE_HREF}" … width="${crop.width}" height="${crop.height}"/>.`
+		+ (crop.discardedSvg ? " Your earlier SVG was discarded; write_svg again." : "");
+	const previewBlocks = (text: string, image: Preview) => [
+		{ type: "text" as const, text: [text, ...image.hints].join("\n") },
+		{ type: "image" as const, data: image.data, mimeType: image.mimeType },
+	];
+	const executeTool = async (name: string, args: Record<string, unknown>): Promise<ToolOutcome> => {
+		if (name === "write_svg") {
+			const svg = args.svg;
+			if (typeof svg !== "string" || !svg.includes("<svg")) return textResult("ERROR: expected a complete <svg>…</svg> document in the `svg` field.");
+			const problem = placementProblem(svg);
+			if (problem) return textResult(`ERROR: ${problem}.`);
+			currentSvg = svg;
+			opts.onActivity?.(`write_svg: ${(svg.length / 1024).toFixed(1)} KB`);
+			return textResult(`Saved (${svg.length} bytes). Call render_svg to look at it.`);
+		}
+		if (name === "edit_svg") {
+			if (!currentSvg) return textResult("ERROR: nothing to edit — call write_svg first.");
+			if (typeof args.old_text !== "string" || typeof args.new_text !== "string" || !args.old_text) return textResult("ERROR: expected old_text (non-empty) and new_text strings.");
+			const occurrences = currentSvg.split(args.old_text).length - 1;
+			if (occurrences === 0) return textResult(`ERROR: old_text not found. Closest line for reference:\n${snippetAround(currentSvg, args.old_text)}`);
+			if (occurrences > 1) return textResult(`ERROR: old_text appears ${occurrences} times — it must match EXACTLY ONCE. Include more surrounding context to make it unique.`);
+			const edited = currentSvg.replace(args.old_text, args.new_text);
+			const problem = placementProblem(edited);
+			if (problem) return textResult(`ERROR: edit not applied — ${problem}.`);
+			currentSvg = edited;
+			opts.onActivity?.("edit_svg: applied");
+			return textResult("OK — replaced 1 occurrence. Call render_svg to look at the edited SVG.");
+		}
+		if (name === "render_svg") {
+			if (!currentSvg) return textResult("ERROR: nothing to render — call write_svg first.");
+			try {
+				const png = await render(currentSvg);
+				const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
+				opts.abortSignal?.throwIfAborted();
+				if (!image.ok) throw new Error(image.message);
+				renderedSvg = currentSvg;
+				opts.onActivity?.("render_svg: inspecting render");
+				return { kind: "render", image };
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				opts.onActivity?.("render_svg: render error");
+				return textResult(`RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`);
+			}
+		}
+		if (name === "crop_page" && pdf) {
+			const { x, y, width, height } = args;
+			if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number") {
+				return textResult("ERROR: expected numbers x, y, width and height (page-image pixels).");
+			}
+			try {
+				const cropped = await pdf.crop({ x, y, width, height }, opts.abortSignal);
+				const shown = await processImage(Buffer.from(cropped.data, "base64"), cropped.mimeType, { resizeOptions: engine.model.inputLimits?.images?.resize });
+				opts.abortSignal?.throwIfAborted();
+				if (!shown.ok) throw new Error(shown.message);
+				const discardedSvg = currentSvg !== null;
+				learnerImage = cropped;
+				currentSvg = null;
+				renderedSvg = null;
+				opts.onActivity?.(`crop_page: ${cropped.width}×${cropped.height} px`);
+				return { kind: "crop", image: shown, width: cropped.width, height: cropped.height, discardedSvg };
+			} catch (err) {
+				opts.abortSignal?.throwIfAborted();
+				const msg = err instanceof Error ? err.message : String(err);
+				return textResult(`ERROR: crop failed — ${msg}.`);
+			}
+		}
+		const known = pdf ? "write_svg, edit_svg, render_svg, or crop_page" : "write_svg, edit_svg, or render_svg";
+		return textResult(`ERROR: unknown tool "${name}". Use ${known}.`);
+	};
+
 	try {
 		if (engine.model.provider === ANTIGRAVITY_PROVIDER) {
 			opts.abortSignal?.throwIfAborted();
 			const acpSessionKey = `visual-maker:${sessionId}`;
-			const agentTools: AgentTool<any, any>[] = [
-				{
-					...tools.write_svg!,
-					label: "Write SVG",
-					execute: async (_id, params: { svg?: unknown }) => {
-						const svg = params?.svg;
-						if (typeof svg !== "string" || !svg.includes("<svg")) {
-							throw new Error("ERROR: expected a complete <svg>…</svg> document in the `svg` field.");
-						}
-						const problem = placementProblem(svg);
-						if (problem) throw new Error(`ERROR: ${problem}.`);
-						currentSvg = svg;
-						opts.onActivity?.(`write_svg: ${(svg.length / 1024).toFixed(1)} KB`);
-						return {
-							content: [{ type: "text", text: `Saved (${svg.length} bytes). Call render_svg to look at it.` }],
-							details: null,
-						};
-					},
+			const labels = { write_svg: "Write SVG", edit_svg: "Edit SVG", render_svg: "Render SVG", ...(pdf ? { crop_page: "Crop Page" } : {}) };
+			const agentTools: AgentTool<any, any>[] = Object.entries(labels).map(([name, label]) => ({
+				...tools[name]!, label,
+				execute: async (_id, args: Record<string, unknown>) => {
+					const outcome = await executeTool(name, args ?? {});
+					opts.abortSignal?.throwIfAborted();
+					if (outcome.kind === "text") return { content: [{ type: "text", text: outcome.text }], details: null, isError: outcome.text.startsWith("ERROR:") || outcome.text.startsWith("RENDER ERROR") };
+					const text = outcome.kind === "render" ? LOOK_MESSAGE : [cropText(outcome, true), cropLookMessage(outcome.width, outcome.height)].join("\n");
+					return { content: previewBlocks(text, outcome.image), details: null };
 				},
-				{
-					...tools.edit_svg!,
-					label: "Edit SVG",
-					execute: async (_id, params: { old_text?: unknown; new_text?: unknown }) => {
-						if (!currentSvg) throw new Error("ERROR: nothing to edit — call write_svg first.");
-						if (typeof params?.old_text !== "string" || typeof params?.new_text !== "string" || !params.old_text) {
-							throw new Error("ERROR: expected old_text (non-empty) and new_text strings.");
-						}
-						const occurrences = currentSvg.split(params.old_text).length - 1;
-						if (occurrences === 0) {
-							throw new Error(`ERROR: old_text not found. Closest line for reference:\n${snippetAround(currentSvg, params.old_text)}`);
-						}
-						if (occurrences > 1) {
-							throw new Error(`ERROR: old_text appears ${occurrences} times — it must match EXACTLY ONCE. Include more surrounding context to make it unique.`);
-						}
-						const edited = currentSvg.replace(params.old_text, params.new_text);
-						const problem = placementProblem(edited);
-						if (problem) throw new Error(`ERROR: edit not applied — ${problem}.`);
-						currentSvg = edited;
-						opts.onActivity?.("edit_svg: applied");
-						return {
-							content: [{ type: "text", text: "OK — replaced 1 occurrence. Call render_svg to look at the edited SVG." }],
-							details: null,
-						};
-					},
-				},
-				{
-					...tools.render_svg!,
-					label: "Render SVG",
-					execute: async () => {
-						if (!currentSvg) throw new Error("ERROR: nothing to render — call write_svg first.");
-						try {
-							const png = await render(currentSvg);
-							const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
-							opts.abortSignal?.throwIfAborted();
-							if (!image.ok) throw new Error(image.message);
-							renderedSvg = currentSvg;
-							opts.onActivity?.("render_svg: inspecting render");
-							return {
-								content: [
-									{ type: "text", text: [LOOK_MESSAGE, ...image.hints].join("\n") },
-									{ type: "image", data: image.data, mimeType: image.mimeType },
-								],
-								details: null,
-							};
-						} catch (err) {
-							opts.abortSignal?.throwIfAborted();
-							const msg = err instanceof Error ? err.message : String(err);
-							opts.onActivity?.("render_svg: render error");
-							throw new Error(`RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`);
-						}
-					},
-				},
-				...(pdf && tools.crop_page
-					? [
-							{
-								...tools.crop_page,
-								label: "Crop Page",
-								execute: async (_id: string, params: Record<string, unknown>) => {
-									const [x, y, width, height] = [params?.x, params?.y, params?.width, params?.height];
-									if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number") {
-										throw new Error("ERROR: expected numbers x, y, width and height (page-image pixels).");
-									}
-									try {
-										const cropped = await pdf.crop({ x, y, width, height }, opts.abortSignal);
-										const shown = await processImage(Buffer.from(cropped.data, "base64"), cropped.mimeType, {
-											resizeOptions: engine.model.inputLimits?.images?.resize,
-										});
-										opts.abortSignal?.throwIfAborted();
-										if (!shown.ok) throw new Error(shown.message);
-										const discarded = currentSvg !== null;
-										learnerImage = cropped;
-										currentSvg = null;
-										renderedSvg = null;
-										opts.onActivity?.(`crop_page: ${cropped.width}×${cropped.height} px`);
-										return {
-											content: [
-												{
-													type: "text" as const,
-													text: [
-														`Cropped: ${cropped.width}×${cropped.height} px — it is now the picture you annotate: place it with <image href="${LEARNER_IMAGE_HREF}" … width="${cropped.width}" height="${cropped.height}"/>.`
-															+ (discarded ? " Your earlier SVG was discarded; write_svg again." : ""),
-														cropLookMessage(cropped.width, cropped.height),
-														...shown.hints,
-													].join("\n"),
-												},
-												{ type: "image" as const, data: shown.data, mimeType: shown.mimeType },
-											],
-											details: null,
-										};
-									} catch (err) {
-										opts.abortSignal?.throwIfAborted();
-										const msg = err instanceof Error ? err.message : String(err);
-										throw new Error(`ERROR: crop failed — ${msg}.`);
-									}
-								},
-							},
-						]
-					: []),
-			];
+			}));
 			let turns = 0;
 			const agent = createAppAgent({
 				identity: APP_IDENTITY,
@@ -570,131 +541,27 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			}
 
 			const toolResults: ToolResultMessage[] = [];
-			let renderImage: Extract<ProcessImageResult, { ok: true }> | null = null; // appended AFTER the tool results
-			let cropImage: {
-				image: Extract<ProcessImageResult, { ok: true }>;
-				width: number;
-				height: number;
-				resultIndex: number;
-				discardedSvg: boolean;
-			} | null = null;
+			let renderImage: Preview | null = null; // appended AFTER the tool results
+			let cropImage: (Crop & { resultIndex: number }) | null = null;
 			for (const call of toolCalls) {
-				if (call.name === "write_svg") {
-					const svg = (call.arguments as { svg?: unknown }).svg;
-					if (typeof svg !== "string" || !svg.includes("<svg")) {
-						toolResults.push(toolText(call.id, call.name, "ERROR: expected a complete <svg>…</svg> document in the `svg` field."));
-						continue;
-					}
-					const problem = placementProblem(svg);
-					if (problem) {
-						toolResults.push(toolText(call.id, call.name, `ERROR: ${problem}.`));
-						continue;
-					}
-					currentSvg = svg;
-					opts.onActivity?.(`write_svg: ${(svg.length / 1024).toFixed(1)} KB`);
-					toolResults.push(toolText(call.id, call.name, `Saved (${svg.length} bytes). Call render_svg to look at it.`));
-				} else if (call.name === "edit_svg") {
-					const edit = call.arguments as { old_text?: unknown; new_text?: unknown };
-					if (!currentSvg) {
-						toolResults.push(toolText(call.id, call.name, "ERROR: nothing to edit — call write_svg first."));
-						continue;
-					}
-					if (typeof edit.old_text !== "string" || typeof edit.new_text !== "string" || !edit.old_text) {
-						toolResults.push(toolText(call.id, call.name, "ERROR: expected old_text (non-empty) and new_text strings."));
-						continue;
-					}
-					const occurrences = currentSvg.split(edit.old_text).length - 1;
-					if (occurrences === 0) {
-						toolResults.push(
-							toolText(
-								call.id,
-								call.name,
-								`ERROR: old_text not found. Closest line for reference:\n${snippetAround(currentSvg, edit.old_text)}`,
-							),
-						);
-						continue;
-					}
-					if (occurrences > 1) {
-						toolResults.push(
-							toolText(call.id, call.name, `ERROR: old_text appears ${occurrences} times — it must match EXACTLY ONCE. Include more surrounding context to make it unique.`),
-						);
-						continue;
-					}
-					const edited: string = currentSvg.replace(edit.old_text, edit.new_text);
-					const problem = placementProblem(edited);
-					if (problem) {
-						toolResults.push(toolText(call.id, call.name, `ERROR: edit not applied — ${problem}.`));
-						continue;
-					}
-					currentSvg = edited;
-					opts.onActivity?.("edit_svg: applied");
-					toolResults.push(toolText(call.id, call.name, "OK — replaced 1 occurrence. Call render_svg to look at the edited SVG."));
-				} else if (call.name === "render_svg") {
-					if (!currentSvg) {
-						toolResults.push(toolText(call.id, call.name, "ERROR: nothing to render — call write_svg first."));
-						continue;
-					}
-					try {
-						const png = await render(currentSvg);
-						const image = await processImage(png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
-						opts.abortSignal?.throwIfAborted();
-						if (!image.ok) throw new Error(image.message);
-						renderImage = image;
-						renderedSvg = currentSvg;
-						opts.onActivity?.("render_svg: inspecting render");
-						toolResults.push(toolText(call.id, call.name, "Rendered — the PNG follows in the next message. Look at it."));
-					} catch (err) {
-						const msg = err instanceof Error ? err.message : String(err);
-						opts.onActivity?.("render_svg: render error");
-						toolResults.push(toolText(call.id, call.name, `RENDER ERROR (the SVG may be malformed): ${msg}. Fix it with write_svg and render again.`));
-					}
-				} else if (call.name === "crop_page" && pdf) {
-					const box = call.arguments as Record<string, unknown>;
-					const [x, y, width, height] = [box.x, box.y, box.width, box.height];
-					if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number") {
-						toolResults.push(toolText(call.id, call.name, "ERROR: expected numbers x, y, width and height (page-image pixels)."));
-						continue;
-					}
-					try {
-						const cropped = await pdf.crop({ x, y, width, height }, opts.abortSignal);
-						const shown = await processImage(Buffer.from(cropped.data, "base64"), cropped.mimeType, {
-							resizeOptions: engine.model.inputLimits?.images?.resize,
-						});
-						opts.abortSignal?.throwIfAborted();
-						if (!shown.ok) throw new Error(shown.message);
-						const discarded = currentSvg !== null;
-						learnerImage = cropped;
-						currentSvg = null;
-						renderedSvg = null;
-						renderImage = null; // a render from earlier in this batch shows a discarded SVG
-						if (cropImage) {
-							const { width, height, resultIndex, discardedSvg } = cropImage;
-							const prior = toolResults[resultIndex]!;
-							toolResults[resultIndex] = toolText(
-								prior.toolCallId,
-								prior.toolName,
-								`Cropped: ${width}×${height} px — superseded by a later successful crop in this reply. This preview is not shown; do not annotate it.` +
-									(discardedSvg ? " This crop discarded the SVG that preceded it." : ""),
-							);
-						}
-						cropImage = { image: shown, width: cropped.width, height: cropped.height, resultIndex: toolResults.length, discardedSvg: discarded };
-						opts.onActivity?.(`crop_page: ${cropped.width}×${cropped.height} px`);
-						toolResults.push(
-							toolText(
-								call.id,
-								call.name,
-								`Cropped: ${cropped.width}×${cropped.height} px — the crop follows in the next message. It is now the picture you annotate: place it with <image href="${LEARNER_IMAGE_HREF}" … width="${cropped.width}" height="${cropped.height}"/>.` +
-									(discarded ? " Your earlier SVG was discarded; write_svg again." : ""),
-							),
-						);
-					} catch (err) {
-						opts.abortSignal?.throwIfAborted();
-						const msg = err instanceof Error ? err.message : String(err);
-						toolResults.push(toolText(call.id, call.name, `ERROR: crop failed — ${msg}.`));
-					}
+				const outcome = await executeTool(call.name, (call.arguments ?? {}) as Record<string, unknown>);
+				if (outcome.kind === "text") toolResults.push(toolText(call.id, call.name, outcome.text));
+				else if (outcome.kind === "render") {
+					renderImage = outcome.image;
+					toolResults.push(toolText(call.id, call.name, "Rendered — the PNG follows in the next message. Look at it."));
 				} else {
-					const known = pdf ? "write_svg, edit_svg, render_svg, or crop_page" : "write_svg, edit_svg, or render_svg";
-					toolResults.push(toolText(call.id, call.name, `ERROR: unknown tool "${call.name}". Use ${known}.`));
+					renderImage = null; // a render from earlier in this batch shows a discarded SVG
+					if (cropImage) {
+						const { width, height, resultIndex, discardedSvg } = cropImage;
+						const prior = toolResults[resultIndex]!;
+						toolResults[resultIndex] = toolText(
+							prior.toolCallId, prior.toolName,
+							`Cropped: ${width}×${height} px — superseded by a later successful crop in this reply. This preview is not shown; do not annotate it.`
+							+ (discardedSvg ? " This crop discarded the SVG that preceded it." : ""),
+						);
+					}
+					cropImage = { ...outcome, resultIndex: toolResults.length };
+					toolResults.push(toolText(call.id, call.name, cropText(outcome, false)));
 				}
 			}
 			// Message order: assistant tool-calls → tool results → render image.
@@ -705,10 +572,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					...messages,
 					{
 						role: "user",
-						content: [
-							{ type: "text", text: [cropLookMessage(cropImage.width, cropImage.height), ...cropImage.image.hints].join("\n") },
-							{ type: "image", data: cropImage.image.data, mimeType: cropImage.image.mimeType },
-						],
+						content: previewBlocks(cropLookMessage(cropImage.width, cropImage.height), cropImage.image),
 						timestamp: Date.now(),
 					},
 				];
@@ -718,10 +582,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					...messages,
 					{
 						role: "user",
-						content: [
-							{ type: "text", text: [LOOK_MESSAGE, ...renderImage.hints].join("\n") },
-							{ type: "image", data: renderImage.data, mimeType: renderImage.mimeType },
-						],
+						content: previewBlocks(LOOK_MESSAGE, renderImage),
 						timestamp: Date.now(),
 					},
 				];

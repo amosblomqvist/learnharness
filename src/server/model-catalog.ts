@@ -33,7 +33,7 @@ export async function refreshConnectionCatalog(provider?: string, { notifyCatalo
 		!provider || nativeSubscriptionId(provider) ? refreshSubscriptionModels() : Promise.resolve(),
 		// AGY discovery can cold-start slowly. Only an explicit native admission
 		// or its dedicated status route waits for it, never the shared picker.
-		provider === ANTIGRAVITY_PROVIDER && ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED ? refreshAntigravityCatalog() : Promise.resolve(),
+		provider === ANTIGRAVITY_PROVIDER ? refreshAntigravityCatalog() : Promise.resolve(),
 	]);
 }
 function connectionModel(provider: string, id: string): Model<Api> | undefined {
@@ -61,7 +61,7 @@ import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { antigravityAvailable, antigravityCatalogError, antigravityDiscoveryNeeded, refreshAntigravityCatalog } from "./antigravity-config.ts";
 import { antigravityModel, antigravityModels } from "../agent/antigravity/catalog.ts";
-import { ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED, ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
+import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	MODEL_SLOTS,

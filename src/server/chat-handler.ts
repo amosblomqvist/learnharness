@@ -55,7 +55,7 @@ import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts"
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
-import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
+import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
@@ -364,7 +364,7 @@ export async function handleChatInput(
 	let compactionEngine: PiEngine;
 	try {
 		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
-		compactionEngine = piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
+		compactionEngine = conversation.provider === ANTIGRAVITY_PROVIDER ? conversationEngine : piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
@@ -393,7 +393,11 @@ export async function handleChatInput(
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
 	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
+	const nativeConversation = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
+	let nativePromptAdmitted = false;
+	const nativeBudget = (messages: readonly LhMessage[]) => nativeSideBudget(messages.filter(message => (message as { role: string }).role !== "system"), conversationEngine.model.id, record.antigravityResume?.messageCount ?? 0, nativePromptAdmitted);
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
+		if (nativeConversation) return nativeBudget(messages) === "fits";
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
 		// Hard admission is not the compaction trigger. CLI capacity comes from
 		// this request's latest matching session report, never catalog placeholders.
@@ -408,7 +412,7 @@ export async function handleChatInput(
 		const budget = window === undefined ? thresholdTokens : Math.max(1, window - Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens));
 		return projectedContextTokens(live, systemPromptTokens, estimateModel) <= budget;
 	};
-	const sideBudgetError = () => new Error(SIDE_CONTEXT_BUDGET_ERROR);
+	const sideBudgetError = () => new Error(nativeConversation ? ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR : SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
 	await ensureCompacted(
 		{
@@ -628,9 +632,10 @@ export async function handleChatInput(
 	const stagedAutomatic = isSubscriptionProvider(conversation.provider) && input.type === "steers";
 	let persistBaseCount = stagedAutomatic ? record.messages.length : agentMessages.length;
 	try {
-		// Retry's temporary prefix is intentionally different from durable
-		// history. A non-AGY turn must also retire the prior CLI session.
-		if (!buildAgent && (conversation.provider !== ANTIGRAVITY_PROVIDER || input.type === "retry")) {
+		// A non-AGY turn retires the native reference. Native Retry instead
+		// lets the runtime verify the synchronized prefix after dropping only
+		// the unsent failure tail; an incompatible reference is refused.
+		if (!buildAgent && conversation.provider !== ANTIGRAVITY_PROVIDER) {
 			stores.chatStore.saveAntigravityResume(chatId);
 			void closeLiveAcpSession(chatId);
 		}
@@ -705,7 +710,7 @@ export async function handleChatInput(
 		restoreAutomatic: (automaticIds, retainedIds) => restoreUncommittedAutomatic(chatId, constructed, automaticIds, retainedIds),
 	});
 	let pendingSideBudgetError: Error | undefined;
-	const nativeAcp = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
+	const nativeAcp = nativeConversation;
 	const nativeInputs = nativeAcp ? new NativeConfirmedInputs(agentMessages) : undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
@@ -721,6 +726,7 @@ export async function handleChatInput(
 				// Each actual ACP prompt admits its own snapshot, including
 				// overlapping native steering prompts. A failed setup or local
 				// context refusal must leave undelivered references pending.
+				nativePromptAdmitted = true;
 				nativeInputs?.notePrompt(messages);
 				for (const message of messages) {
 					const id = (message as LhMessage).id;
@@ -762,6 +768,10 @@ export async function handleChatInput(
 			const pending = live.filter((message) => message.role === "custom" && message.customType === "side-question" && !saved.has(message.id));
 			const history = [...current.messages, ...pending];
 			const updates = sideConversationEntries({ messages: history, sideChats: sideContext.snapshot(chatId) });
+			// No genuine matching native report yet: defer optional exchanges,
+			// without blocking the learner's own native task or inventing a
+			// catalogue capacity/host compaction target.
+			if (updates.length && nativeAcp && nativeBudget([...live, ...updates]) === "unknown") return [];
 			if (updates.length && !fitsSideContext([...live, ...updates])) {
 				pendingSideBudgetError = sideBudgetError();
 				return []; // no delivery watermark for exchanges the model cannot receive
@@ -969,10 +979,13 @@ export async function handleChatInput(
 					try {
 						if (isAborted || !saved) {
 							void closeLiveAcpSession(chatId);
-							stores.chatStore.saveAntigravityResume(chatId);
 						} else {
 							const reference = commitLiveAcpSession(chatId, asAgentMessages(saved.messages));
-							stores.chatStore.saveAntigravityResume(chatId, reference);
+							// The runtime clears old authority before any native mutation.
+							// A local refusal/abort before that barrier has not changed
+								// native history: keep the old reference if the canonical
+								// append-only save preserved it. Never recreate it here.
+							if (reference) stores.chatStore.saveAntigravityResume(chatId, reference);
 						}
 					} catch (cacheError) {
 						// A cache-write failure can't undo a durable learner turn.
@@ -1010,7 +1023,7 @@ export async function handleChatInput(
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
-						if (!spec || !connectionBackgroundAllowed(spec.provider)) return null;
+						if (!spec || spec.provider === ANTIGRAVITY_PROVIDER || !connectionBackgroundAllowed(spec.provider)) return null;
 						let kickEngine: PiEngine;
 						try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;

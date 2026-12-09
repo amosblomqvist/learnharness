@@ -34,11 +34,15 @@ export class AcpClient {
 	private closed = false;
 	private exited = false;
 	private readonly exitedPromise: Promise<void>;
+	private readonly ownedGroup: number | undefined;
+	private groupGone = false;
 
 	constructor(
 		private readonly child: ChildProcessWithoutNullStreams,
 		private allowPermission: AcpPermissionHandler = () => false,
+		ownsProcessGroup = false,
 	) {
+		this.ownedGroup = ownsProcessGroup && process.platform !== "win32" ? child.pid : undefined;
 		this.exitedPromise = new Promise(resolve => {
 			const exited = () => { this.exited = true; resolve(); };
 			child.once("close", exited);
@@ -110,19 +114,39 @@ export class AcpClient {
 
 	close(): void { this.handleClose(null); }
 
-	/** Retire a native session writer before another process may resume it. */
+	private groupAbsent(): boolean {
+		if (this.ownedGroup === undefined || this.groupGone) return true;
+		try { process.kill(-this.ownedGroup, 0); }
+		catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") this.groupGone = true; }
+		return this.groupGone;
+	}
+
+	private signalProcess(signal: NodeJS.Signals): void {
+		try {
+			if (this.ownedGroup !== undefined) {
+				if (!this.groupAbsent()) process.kill(-this.ownedGroup, signal);
+			} else if (!this.exited) this.child.kill(signal);
+		} catch { /* Retirement checks actual exit/absence; signaling alone proves nothing. */ }
+	}
+
+	/** Retire the launched writer and its owned POSIX process group. On
+	 * Windows the child close is the only available proof; escaped processes
+	 * are not attested by either check. */
 	async closeAndWait(): Promise<boolean> {
 		this.close();
 		const wait = async (milliseconds: number) => {
-			// Wait for the child's close event, not just exitCode: the
-			// stdio streams must have closed before retiring this writer.
-			if (this.exited) return true;
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			try { return await Promise.race([this.exitedPromise.then(() => true), new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), milliseconds); })]); }
-			finally { clearTimeout(timer); }
+			const deadline = Date.now() + milliseconds;
+			while (Date.now() < deadline) {
+				if (this.exited && this.groupAbsent()) return true;
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				const delay = new Promise<void>(resolve => { timer = setTimeout(resolve, 50); });
+				try { await (this.exited ? delay : Promise.race([delay, this.exitedPromise])); }
+				finally { clearTimeout(timer); }
+			}
+			return this.exited && this.groupAbsent();
 		};
 		if (await wait(2_000)) return true;
-		try { this.child.kill("SIGKILL"); } catch { /* already exited */ }
+		this.signalProcess("SIGKILL");
 		return wait(2_000);
 	}
 
@@ -178,7 +202,7 @@ export class AcpClient {
 		this.closed = true;
 		this.rl.close();
 		try { this.child.stdin.end(); } catch { /* already closed */ }
-		try { this.child.kill(); } catch { /* already exited */ }
+		this.signalProcess("SIGTERM");
 		for (const entry of this.pending.values()) entry.reject(error ?? new Error("agy acp connection closed"));
 		for (const listener of this.closeListeners) listener(error);
 		this.closeListeners.clear();

@@ -17,7 +17,8 @@ import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpUsage } from "./acp-client.ts";
 import { getAntigravityBinary } from "./binary.ts";
-import { ANTIGRAVITY_CONFINEMENT_UNVERIFIED, ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED, AntigravityError } from "./constants.ts";
+import { antigravityRuntimeAllowed } from "./catalog.ts";
+import { AntigravityError } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { selectAntigravityModel } from "./model-selection.ts";
@@ -38,10 +39,13 @@ export function acpStopReason(reason: string | undefined): Exclude<StopReason, "
 	}
 }
 
+const RUNTIME_UNAVAILABLE = "Antigravity is not enabled or the native model catalog is unavailable";
 export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
-	if (!ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED) throw new Error(ANTIGRAVITY_CONFINEMENT_UNVERIFIED);
+	if (!antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
 	const binary = getAntigravityBinary();
-	return binary ? spawn(binary, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }) : null;
+	// On POSIX the owned group includes AGY's per-session worker. Never send
+	// group signals to an injected runner or an arbitrary existing process.
+	return binary ? spawn(binary, args, { cwd: options.cwd, env: { ...options.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true }) : null;
 }
 
 export function createAssistantSnapshot(model: Model<Api>): AssistantMessage & Pick<LhMessage, "cliContextWindow" | "cliContextUsed"> {
@@ -85,11 +89,14 @@ interface LiveAcpChatSession {
 }
 
 type PendingQuestion = { toolCallId: string; tool: string };
+/** Host-only proof for the managed plugin input tool contract. */
+export type AcpPendingExternalInput = { toolCallId: string; toolName: string };
 type ResumeConfig = Pick<LiveAcpChatSession, "modelId" | "thinkingLevel" | "systemPrompt" | "toolSignature"> & { cwd: string };
 interface ResumeCandidate extends ResumeConfig {
 	sessionId: string;
 	expected: AgentMessage[];
 	ephemeral: boolean;
+	externalAck?: AcpPendingExternalInput;
 }
 
 const LIVE_SESSIONS_KEY = Symbol.for("lh.antigravity.live-acp-sessions");
@@ -105,24 +112,84 @@ const ephemeralReferences = globalSessions[EPHEMERAL_KEY] ??= new Map();
 function canonicalMessages(messages: readonly AgentMessage[]): AgentMessage[] {
 	return messages.filter(message => message.role !== "system");
 }
+function withoutFailedAssistants(messages: readonly AgentMessage[]): AgentMessage[] {
+	// Pi's model layer excludes failed generations. Native refusal before
+	// mutation may leave a durable error snapshot which a Retry omits from
+	// its temporary transcript. Never omit resulting toolResult messages.
+	return messages.filter(message => message.role !== "assistant" || (message.stopReason !== "error" && message.stopReason !== "aborted"));
+}
+function nativeProjection(messages: readonly AgentMessage[]) {
+	// Native aggregate usage can arrive after the host has durably committed
+	// a tool-only assistant snapshot. It is accounting, not model history.
+	return toLlmMessages(withoutFailedAssistants(canonicalMessages(messages))).map(message => {
+		if (message.role !== "assistant") return message;
+		const { usage: _usage, ...projection } = message;
+		return projection;
+	});
+}
 function equalProjection(a: readonly AgentMessage[], b: readonly AgentMessage[]): boolean {
-	return isDeepStrictEqual(toLlmMessages(canonicalMessages(a)), toLlmMessages(canonicalMessages(b)));
+	return isDeepStrictEqual(nativeProjection(a), nativeProjection(b));
 }
 
-function projectionFingerprint(chatId: string, sessionId: string, session: ResumeConfig, messages: readonly AgentMessage[]): string {
-	const encoded = JSON.stringify({ version: 2, chatId, sessionId, cwd: session.cwd, model: session.modelId, thinking: session.thinkingLevel, prompt: session.systemPrompt, tools: session.toolSignature, messages: toLlmMessages(canonicalMessages(messages)) }, (_key, value) => {
-		if (value && typeof value === "object" && !Array.isArray(value)) return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
-		return value;
+function hash(value: unknown): string {
+	const encoded = JSON.stringify(value, (_key, entry) => {
+		if (entry && typeof entry === "object" && !Array.isArray(entry)) return Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]]));
+		return entry;
 	});
 	return createHash("sha256").update(encoded).digest("hex");
 }
+function legacyFingerprint(chatId: string, sessionId: string, config: ResumeConfig, messages: readonly AgentMessage[]): string {
+	return hash({ version: 2, chatId, sessionId, cwd: config.cwd, model: config.modelId, thinking: config.thinkingLevel, prompt: config.systemPrompt, tools: config.toolSignature, messages: toLlmMessages(canonicalMessages(messages)) });
+}
+function resumeBinding(chatId: string, sessionId: string, config: ResumeConfig, messages: readonly AgentMessage[], promptHash: string, toolsHash: string): string {
+	return hash({ version: 3, chatId, sessionId, cwd: config.cwd, model: config.modelId, thinking: config.thinkingLevel, promptHash, toolsHash, messageCount: canonicalMessages(messages).length, messages: nativeProjection(messages) });
+}
+function projectionFingerprint(chatId: string, sessionId: string, config: ResumeConfig, messages: readonly AgentMessage[]): string {
+	const promptHash = hash(config.systemPrompt), toolsHash = hash(config.toolSignature);
+	return `v3:${promptHash}:${toolsHash}:${resumeBinding(chatId, sessionId, config, messages, promptHash, toolsHash)}`;
+}
+function fingerprintMatches(chatId: string, ref: AntigravityResumeReference, config: ResumeConfig, prefix: readonly AgentMessage[]): boolean {
+	if (/^[a-f0-9]{64}$/.test(ref.fingerprint)) return legacyFingerprint(chatId, ref.sessionId, config, prefix) === ref.fingerprint;
+	const match = /^v3:([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64})$/.exec(ref.fingerprint);
+	// The old append and registry digests are themselves bound into the
+	// verified projection. ACP permits changing these on native resume, but
+	// cwd, model, effort, chat identity and synchronized history stay fixed.
+	// An absent append is not a documented way to clear previously stored
+	// native system instructions. Only a supplied/new nonempty append may
+	// change the old prompt digest.
+	return !!match && (config.systemPrompt.length > 0 || match[1] === hash(config.systemPrompt)) && resumeBinding(chatId, ref.sessionId, config, prefix, match[1]!, match[2]!) === match[3];
+}
 
-export function commitLiveAcpSession(chatId: string, messages: readonly AgentMessage[]): AntigravityResumeReference | undefined {
+function sameExternalInput(a: AcpPendingExternalInput | undefined, b: AcpPendingExternalInput | undefined): boolean {
+	return !!a && !!b && a.toolCallId === b.toolCallId && a.toolName === b.toolName;
+}
+function finalExternalCall(prefix: readonly AgentMessage[], names: readonly string[]): AcpPendingExternalInput | undefined {
+	const last = withoutFailedAssistants(prefix).at(-1);
+	if (last?.role !== "assistant" || last.stopReason !== "toolUse") return;
+	const calls = last.content.filter(block => block.type === "toolCall");
+	const call = calls[0];
+	if (calls.length !== 1 || !call || !names.includes(call.name) || call.argumentsError) return;
+	// Never equate a duplicated call id or an already present result with
+	// the external input occurrence at the end of this synchronized prefix.
+	if (prefix.flatMap(message => message.role === "assistant" ? message.content.filter(block => block.type === "toolCall" && block.id === call.id) : []).length !== 1 || prefix.some(message => message.role === "toolResult" && message.toolCallId === call.id)) return;
+	return { toolCallId: call.id, toolName: call.name };
+}
+function isEmptyExternalAck(message: AgentMessage | undefined, pending: AcpPendingExternalInput): boolean {
+	return message?.role === "toolResult" && sameExternalInput(message, pending) && !message.isError && message.content.length === 0 && message.details === null;
+}
+
+export function commitLiveAcpSession(chatId: string, messages: readonly AgentMessage[], pendingExternalInput?: AcpPendingExternalInput): AntigravityResumeReference | undefined {
 	const session = candidates.get(chatId);
 	candidates.delete(chatId);
 	if (!session) return;
 	const canonical = canonicalMessages(messages);
-	if (!equalProjection(session.expected, canonical)) return;
+	let expected = session.expected;
+	if (session.externalAck || pendingExternalInput) {
+		if (!pendingExternalInput || !sameExternalInput(session.externalAck, pendingExternalInput) || !isEmptyExternalAck(expected.at(-1), pendingExternalInput)) return;
+		expected = expected.slice(0, -1);
+		if (!sameExternalInput(finalExternalCall(expected, [pendingExternalInput.toolName]), pendingExternalInput) || !sameExternalInput(finalExternalCall(canonical, [pendingExternalInput.toolName]), pendingExternalInput)) return;
+	}
+	if (!equalProjection(expected, canonical)) return;
 	const reference = { sessionId: session.sessionId, messageCount: canonical.length, fingerprint: projectionFingerprint(chatId, session.sessionId, session, canonical) };
 	if (session.ephemeral) ephemeralReferences.set(chatId, reference);
 	return reference;
@@ -155,16 +222,26 @@ function validResumeResponse(value: unknown, sessionId: string): value is Record
 	return true;
 }
 
-function synchronizedDelta(prefix: AgentMessage[], delta: AgentMessage[], pendingQuestion: PendingQuestion | undefined): AgentMessage[] | null {
+function synchronizedDelta(prefix: AgentMessage[], delta: AgentMessage[], pendingQuestion: PendingQuestion | undefined, externalNames: readonly string[], pendingExternalInput?: AcpPendingExternalInput): AgentMessage[] | null {
+	// A still-valid reference survived only local refusals. Failed assistant
+	// snapshots after its prefix are UI history, not forwarded native turns.
+	delta = withoutFailedAssistants(delta);
 	if (delta.some(message => message.role === "assistant" || (message.role === "custom" && (message as LhMessage & { customType?: string }).customType === "compaction"))) return null;
 	const results = delta.filter(message => message.role === "toolResult");
+	const last = withoutFailedAssistants(prefix).at(-1);
+	const declaresExternalCall = last?.role === "assistant" && last.content.some(block => block.type === "toolCall" && externalNames.includes(block.name));
+	if (pendingExternalInput || declaresExternalCall) {
+		const answer = results[0];
+		if (!pendingExternalInput || pendingQuestion || !sameExternalInput(finalExternalCall(prefix, externalNames), pendingExternalInput) || delta.length !== 1 || !answer || !sameExternalInput(answer, pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) return null;
+		return delta;
+	}
 	// A question's acknowledged MCP call was already delivered to AGY; only
 	// the actual, occurrence-bound learner result may enter its next prompt.
 	if (pendingQuestion) {
-		const pending = danglingQuestionOf(prefix as LhMessage[]);
+		const pending = danglingQuestionOf(withoutFailedAssistants(prefix) as LhMessage[]);
 		if (!pending || pending.toolCallId !== pendingQuestion.toolCallId || pending.tool !== pendingQuestion.tool) return null;
 		if (results.length !== 1 || !results.some(message => message.toolCallId === pending.toolCallId && message.toolName === pending.tool && !message.isError && message.details != null)) return null;
-	} else if (results.length) return null;
+	} else if (results.length || (last?.role === "assistant" && last.stopReason === "toolUse" && last.content.some(block => block.type === "toolCall"))) return null;
 	return hasAcpPromptContent(buildAcpPromptBlocks(delta)) ? delta : null;
 }
 
@@ -178,6 +255,10 @@ export interface AcpFrontendOptions {
 	invalidateResume?: () => void;
 	normalizeAssistant?: (message: AssistantMessage) => AssistantMessage;
 	onPromptDispatched?: (messages: readonly AgentMessage[]) => void;
+	/** Managed plugin host's declared input tools, not plugin-supplied predicates. */
+	externalInputToolNames?: readonly string[];
+	/** Supplied only by the host's explicit answer operation. */
+	pendingExternalInput?: AcpPendingExternalInput;
 }
 
 type Listener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>;
@@ -223,6 +304,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let contextUsed: number | undefined;
 		let toolAssistant: AssistantMessage | undefined;
 		let pendingQuestion: PendingQuestion | undefined;
+		let externalAck: AcpPendingExternalInput | undefined;
 		let appStopped = false;
 		let lateWork = false;
 		let turnOpen = false;
@@ -360,18 +442,18 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			await emit({ type: "agent_start" });
 			for (const message of [...input, ...drain(steering, base.steeringMode)]) await append(message);
 			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);
-			resumeReference = undefined;
-			// Invalidate before preparation or native mutation. A local refusal
-			// cannot leave an old reference available to a later run.
-			opts.invalidateResume?.();
-			if (chatId) {
-				await closeLiveAcpSession(chatId);
-			}
-			// Explicit injected runners exercise the native protocol in fixtures.
-			// Production has no setting or environment escape hatch for this gate.
-			if (!opts.runAcp && !ANTIGRAVITY_NATIVE_CONFINEMENT_VERIFIED) throw new Error(ANTIGRAVITY_CONFINEMENT_UNVERIFIED);
+			const invalidate = async () => {
+				// Durable invalidation must succeed before any native mutation.
+				opts.invalidateResume?.();
+				resumeReference = undefined;
+				if (chatId) await closeLiveAcpSession(chatId);
+			};
+			// Local preparation/refusal does not modify native history. Preserve
+			// the old reference until we prove a mismatch or begin native setup.
+			if (runAcp === defaultRunAcp && !antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
 			await applyPreparation();
 			const tools = state.tools;
+			const externalNames = (opts.externalInputToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name));
 			const toolSignature = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, outputSchema: t.outputSchema })));
 			const systemPrompt = state.systemPrompt;
 			// The native session's workspace is stable across resumes but never
@@ -382,17 +464,21 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const config = { modelId: model.id, thinkingLevel: level, systemPrompt, toolSignature, cwd: tempDir };
 			const canonical = canonicalMessages(state.messages);
 			let persistedDelta: AgentMessage[] | null = null;
-			if (resumeRef && chatId) {
+			if (resumeRef && chatId && Number.isSafeInteger(resumeRef.messageCount) && resumeRef.messageCount > 0) {
 				const prefix = canonical.slice(0, resumeRef.messageCount);
-				if (prefix.length === resumeRef.messageCount && projectionFingerprint(chatId, resumeRef.sessionId, config, prefix) === resumeRef.fingerprint) {
-					persistedDelta = synchronizedDelta(prefix, canonical.slice(prefix.length), danglingQuestionOf(prefix as LhMessage[]) ?? undefined);
+				if (prefix.length === resumeRef.messageCount && fingerprintMatches(chatId, resumeRef, config, prefix)) {
+					persistedDelta = synchronizedDelta(prefix, canonical.slice(prefix.length), danglingQuestionOf(withoutFailedAssistants(prefix) as LhMessage[]) ?? undefined, externalNames, opts.pendingExternalInput);
 				}
 			}
-			if (resumeRef && !persistedDelta) throw new Error("Antigravity saved session does not match this chat or its current context");
+			if (resumeRef && !persistedDelta) {
+				await invalidate();
+				throw new Error("Antigravity saved session does not match this chat or its current context");
+			}
+			if (opts.pendingExternalInput && !persistedDelta) throw new Error("Antigravity cannot answer an external input without a synchronized native session");
 			if (!persistedDelta && canonical.some(message => message.role === "assistant" || message.role === "toolResult" || (message.role === "custom" && (message as LhMessage & { customType?: string }).customType === "compaction"))) throw new Error("Antigravity cannot continue this history without a synchronized native session");
 			const blocks = buildAcpPromptBlocks(persistedDelta ?? state.messages);
 			{
-				if (chatId && await retiringSessions.get(chatId) === false) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
+				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
 				await mkdir(tempDir, { mode: 0o700 });
 				let client: AcpClient | undefined;
 				let mcp: DirectMcpServer | null = null;
@@ -415,9 +501,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				try {
 					if (tools.length) mcp = await createDirectMcpServer(tools);
 					signal.throwIfAborted();
+					await invalidate();
+					signal.throwIfAborted();
 					const child = runAcp([...ACP_ARGS], { cwd: tempDir, env: externalCliEnv() });
 					if (!child) throw new Error(AntigravityError.NotInstalled);
-					client = new AcpClient(child);
+					client = new AcpClient(child, undefined, runAcp === defaultRunAcp && process.platform !== "win32");
 					const initialized = await client.request<{ agentCapabilities?: { mcpCapabilities?: { http?: boolean }; sessionCapabilities?: { resume?: object } } }>("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: packageMetadata.name, version: packageMetadata.version } }, { signal, timeoutMs: 90_000 });
 					assertAntigravityRuntime(initialized);
 					if (mcp && initialized.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error("Antigravity does not advertise HTTP MCP support");
@@ -441,6 +529,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 					if (typeof created?.sessionId !== "string" || !created.sessionId) throw new Error("agy acp returned no session id");
 					await selectAntigravityModel(client, created, model.id, level, { signal });
+					// A fresh native setup must complete authenticated discovery of
+					// this run's exact registry before any prompt can be admitted.
+					await mcp?.waitForToolList(signal);
 					live = { client, sessionId: created.sessionId, mcp, ...config, cleanup };
 					client.onClose(() => { void cleanup(); });
 				} catch (error) { await cleanup(); throw error; }
@@ -522,6 +613,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						if (bufferedUpdates.length) lateWork = true;
 						bufferedUpdates.length = 0;
 						if (!isError && (QUESTION_TOOLS as readonly string[]).includes(toolCall.name)) pendingQuestion = { toolCallId: toolCall.id, tool: toolCall.name };
+						if (externalNames.includes(toolCall.name)) {
+							const pending = { toolCallId: toolCall.id, toolName: toolCall.name };
+							if (result.terminate === true && isEmptyExternalAck(message, pending) && sameExternalInput(finalExternalCall(canonicalMessages(state.messages).slice(0, -1), externalNames), pending)) externalAck = pending;
+							else lateWork = true; // No unproven external-input resume.
+						}
 						return true;
 					}
 					if (!signal.aborted && !uncertain) {
@@ -603,7 +699,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				}
 			}
 			if (chatId && !signal.aborted && !uncertain && !lateWork && !live.client.isClosed && reason === "stop" && (!appStopped || result?.stopReason === "cancelled" || result?.stopReason === "end_turn")) {
-				candidate = { ...config, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, expected: structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool))) };
+				candidate = { ...config, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, externalAck, expected: structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool))) };
 			}
 		} catch (error) {
 			terminal = true;

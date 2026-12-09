@@ -10,7 +10,7 @@ export type ReadAntigravityVersion = (binary: string) => Promise<string>;
 export const readAntigravityVersion: ReadAntigravityVersion = (binary) => new Promise((resolve, reject) => {
 	execFile(binary, ["--version"], {
 		cwd: tmpdir(),
-		env: externalCliEnv(),
+		env: { ...externalCliEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
 		windowsHide: true,
 		timeout: 5_000,
 		killSignal: "SIGKILL",

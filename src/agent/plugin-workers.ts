@@ -11,6 +11,8 @@ import { accumulateJobUsage, piUsageToStep } from "../core/contracts/jobs.ts";
 import type { PiEngine } from "./models.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { runSubagent } from "./subagents/pi-run.ts";
+import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
+import type { RunAcpBinary } from "./antigravity/acp-agent.ts";
 
 /** Host observability only: never project prompts, inputs, transcripts or results. */
 export type PluginWorkerActivityMetadata = Pick<PluginTaskRecord,
@@ -18,6 +20,8 @@ export type PluginWorkerActivityMetadata = Pick<PluginTaskRecord,
 
 export interface PluginWorkerServiceDeps {
 	store: PluginTaskRecordStore;
+	/** Host-only offline transport fixture. */
+	runAcp?: RunAcpBinary;
 	engineFor(model: PluginModelSpec, purpose: PluginCallPurpose, options?: PluginInferenceOptions): PiEngine | Promise<PiEngine>;
 	onUsage?: (model: PluginModelSpec, usage: Usage) => void;
 	signal?: AbortSignal;
@@ -75,6 +79,9 @@ interface Task {
 	notifying?: boolean;
 	poisoned?: Error;
 	closed?: boolean;
+	/** A native accepted result is already durable, but its aggregate usage
+	 * may arrive while the prompt is still retiring. */
+	nativeRunning?: boolean;
 	activityRecord?: PluginTaskRecord;
 }
 
@@ -186,6 +193,17 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 					return { content: [{ type: "text", text: "Task result accepted" }], details: null, terminate: true };
 				},
 			});
+			const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
+			t.nativeRunning = nativeAcp;
+			const accountUsage = (usage: Usage) => {
+				try { deps.onUsage?.(clone(t.record.model), clone(usage)); }
+				catch (error) { // Accounting writes are host persistence, never a model-correctable error.
+					const failure = new Error(`Plugin task accounting storage failed: ${text(error)}`);
+					try { finish(t, "failed", { code: "storage_error", message: failure.message }); }
+					finally { t.poisoned ??= failure; t.controller.abort(); notify(t); }
+					throw failure;
+				}
+			};
 			let batchStart = t.record.messages.length;
 			const saveResult = (message: ToolResultMessage) => {
 				const messages = [...t.record.messages];
@@ -200,7 +218,21 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 				commit(t, { ...t.record, messages });
 			};
 			await runSubagent(tools, { engine, systemPrompt: d.instructions, messages: clone(t.record.messages), maxTurns: t.record.maxTurns, abortSignal: t.controller.signal,
-				beforeRequest: active, shouldStop: () => terminal(t.record),
+				runAcp: deps.runAcp,
+				beforeRequest: nativeAcp ? async () => {
+					active();
+					const current = await abortable(deps.engineFor(clone(t.record.model), t.record.purpose, clone(t.record.options)), t.controller.signal);
+					active();
+					if (current.model.provider !== engine.model.provider || current.model.id !== engine.model.id || current.level !== engine.level) throw new Error("Native worker model selection changed during the task");
+				} : active,
+				shouldStop: () => terminal(t.record),
+				...(nativeAcp ? { onUsage: (usage: Usage) => {
+					// ACP reports the aggregate after tool checkpoints, not once
+					// per assistant snapshot. The successful result remains durable.
+					if (disposed || t.closed || t.poisoned) return;
+					commit(t, { ...t.record, usage: accumulateJobUsage(t.record.usage, `${engine.model.provider}:${engine.model.id}`, piUsageToStep(usage)) });
+					accountUsage(usage);
+				} } : {}),
 				onEvent: (event: AgentEvent) => {
 					if (disposed || t.closed || t.poisoned || t.controller.signal.aborted) throw t.poisoned ?? new Error("Task writer is closed");
 					if (event.type === "message_update" && event.message.role === "assistant") {
@@ -209,18 +241,10 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 					} else if (event.type === "message_end" && event.message.role === "assistant") {
 						const m = event.message; t.partial = undefined; batchStart = t.record.messages.length;
 						const called = m.content.filter(c => c.type === "toolCall").map(c => c.id);
-						const usage = m.stopReason !== "aborted" && usageWasAdmitted(m.usage);
+						const usage = !nativeAcp && m.stopReason !== "aborted" && usageWasAdmitted(m.usage);
 						commit(t, { ...t.record, messages: [...t.record.messages, m], turns: t.record.turns + 1,
 							...(usage ? { usage: accumulateJobUsage(t.record.usage, `${m.provider}:${m.model}`, piUsageToStep(m.usage)) } : {}) });
-						if (usage) {
-							try { deps.onUsage?.(clone(t.record.model), clone(m.usage)); }
-							catch (error) { // Accounting writes are also host persistence, never a model-correctable error.
-								const failure = new Error(`Plugin task accounting storage failed: ${text(error)}`);
-								try { finish(t, "failed", { code: "storage_error", message: failure.message }); }
-								finally { t.poisoned ??= failure; t.controller.abort(); notify(t); }
-								throw failure;
-							}
-						}
+						if (usage) accountUsage(m.usage);
 						if (new Set(called).size !== called.length) {
 							const message = "Duplicate tool call IDs in response";
 							finish(t, "failed", { code: "run_error", message }); throw new Error(message);
@@ -295,7 +319,15 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 			const t = task(key);
 			return new Promise((resolve, reject) => {
 				const aborted = () => { cleanup(); reject(Object.assign(new Error("Task wait aborted"), { name: "AbortError" })); };
-				const changed = () => { if (terminal(t.record)) { cleanup(); resolve(outcome(t)); } else if (t.poisoned) { cleanup(); reject(t.poisoned); } };
+				const changed = () => {
+					// Native submit_result checkpoints success before the terminal
+					// ACP usage arrives. A waiter that immediately disposes the
+					// service must not truncate that final accounting.
+					if (terminal(t.record)) {
+						if (t.nativeRunning && t.record.status === "succeeded" && !t.closed) return;
+						cleanup(); resolve(outcome(t));
+					} else if (t.poisoned) { cleanup(); reject(t.poisoned); }
+				};
 				const cleanup = () => { t.waiters.delete(changed); signal?.removeEventListener("abort", aborted); };
 				if (signal?.aborted) { aborted(); return; }
 				t.waiters.add(changed); signal?.addEventListener("abort", aborted, { once: true }); changed();
