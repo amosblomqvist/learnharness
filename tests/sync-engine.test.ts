@@ -571,3 +571,53 @@ describe("SyncEngine & Two-Phase Restore", () => {
 		assert.equal(isRestoreSwapping(), true);
 	});
 });
+
+describe("SyncEngine file watcher lifecycle", () => {
+	function makeEngine(settings: { enabled: boolean; autoSync: boolean }) {
+		fs.mkdirSync(scratch, { recursive: true });
+		const dir = fs.mkdtempSync(path.join(scratch, "watch-"));
+		const engine = new SyncEngine({
+			dataDir: dir,
+			authFile: path.join(dir, "auth.json"),
+			appVersion: "0.7.1",
+			getProvider: () => new MockSyncProvider(),
+			readSettings: () => ({ version: 1, sync: { provider: "google-drive", ...settings } }),
+			hasActiveWork,
+			refreshAdmission: () => {},
+			resetWakePipeline: () => {},
+			reloadPlugins: async () => ({ restartRequired: false }),
+		});
+		return { engine, settings };
+	}
+
+	it("does not watch the data dir while sync is disabled", async () => {
+		const { engine } = makeEngine({ enabled: false, autoSync: true });
+		await engine.start();
+		assert.equal(engine.isWatching(), false);
+		await engine.stop();
+	});
+
+	it("starts watching when sync is enabled at runtime and stops when disabled", async () => {
+		const { engine, settings } = makeEngine({ enabled: false, autoSync: true });
+		await engine.start();
+		settings.enabled = true;
+		engine.reconcileWatcher();
+		assert.equal(engine.isWatching(), true);
+		settings.enabled = false;
+		engine.reconcileWatcher();
+		assert.equal(engine.isWatching(), false);
+		await engine.stop();
+	});
+
+	it("watches from start when sync is enabled with autoSync", async () => {
+		const { engine } = makeEngine({ enabled: true, autoSync: true });
+		await engine.start();
+		assert.equal(engine.isWatching(), true);
+		await engine.stop();
+		assert.equal(engine.isWatching(), false);
+	});
+});
+
+after(() => {
+	fs.rmSync(scratch, { recursive: true, force: true });
+});

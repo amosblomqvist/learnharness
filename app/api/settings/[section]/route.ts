@@ -39,6 +39,7 @@ import {
 	clampModelsLevels,
 	effectiveSettings,
 	fileAccessConfigurationError,
+	getSyncEngine,
 	promptOverrides,
 	readSettingsRecord,
 	refreshWorkerRequestAdmission,
@@ -155,6 +156,7 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// Only a successful durable write changes admission. Increasing the
 	// limit immediately drains queued requests; decreasing never cancels active work.
 	refreshWorkerRequestAdmission();
+	if (section === "sync") getSyncEngine().reconcileWatcher();
 	const fileAccessError = fileAccessConfigurationError();
 	return Response.json({ settings: stored, ...(fileAccessError ? { fileAccessError } : {}) });
 	} finally {
