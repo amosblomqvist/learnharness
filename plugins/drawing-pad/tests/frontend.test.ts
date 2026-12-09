@@ -8,6 +8,7 @@ import { activate } from "../src/main.ts";
 import type { SessionSheet, Sheets } from "../src/state.ts";
 import type { Stroke } from "../src/strokes.ts";
 import { appPalette } from "../src/theme.ts";
+import { recallCapture, rememberCapture } from "../src/recent.ts";
 function fixture() {
   const signal = new AbortController(), notifications = new Set<(event: PluginNotification) => void>(), events = new Set<(event: unknown) => void>(), resyncs = new Set<() => void>();
   const actions = new Map<string, PluginAction>(); let schema: PluginSettingsSchema | undefined, surface: PluginSurfaceProps | undefined;
@@ -99,6 +100,12 @@ it("disposal removes registrations/listeners exactly once", async () => {
   const f = fixture(), off = await activate(f.ctx); off(); off();
   assert.equal(f.actions.size, 0); assert.equal(f.notifications.size, 0); assert.equal(f.events.size, 0); assert.equal(f.resyncs.size, 0);
   assert.equal(f.disposedSettings(), 1);
+});
+it("disposal forgets the recent question pictures", async () => {
+  const f = fixture(), off = await activate(f.ctx);
+  rememberCapture("question", { background: "data:image/png;base64,question", backgroundColor: "#141414", width: 10, height: 10, pixelRatio: 1 });
+  assert.ok(recallCapture("question")); off();
+  assert.equal(recallCapture("question"), undefined, "a later activation would otherwise recall a picture from before disposal");
 });
 it("late initial settings after activation cancellation cannot create UI registrations", async () => {
   const f = fixture(); let finish!: (value: unknown) => void;

@@ -80,7 +80,10 @@ export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
 /** THE mapping: resolved appearance + active theme → the CSS variables to
  *  set on <html>. Colors: the theme with every override applied
  *  (core/themes.ts effectiveColors → themeVars). Type knobs: absent
- *  entries leave the stylesheet value in place. Pure — exported for tests. */
+ *  entries leave the stylesheet value in place. Pure — exported for tests.
+ *  Drawing Pad reuses question pictures keyed on the reading variables set
+ *  here (`reading` in plugins/drawing-pad/src/recent.ts): add a new variable
+ *  that changes how markdown looks to that list too. */
 export function appearanceVars(
 	a: ReturnType<typeof resolveAppearance>,
 	theme: Theme,

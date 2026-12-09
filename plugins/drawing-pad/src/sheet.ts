@@ -1,5 +1,5 @@
 import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, PluginWidgetHandle } from "learnharness-plugin-api";
-import { captureBackground } from "./capture.ts";
+import { assertVisible, captureBackground } from "./capture.ts";
 import { captureKey, recallCapture, rememberCapture, type Captured } from "./recent.ts";
 import { frame } from "./abort.ts";
 import { PEN, ERASER, HAND, UNDO } from "./icons.ts";
@@ -302,6 +302,8 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       await frame(signal);
       signal.throwIfAborted();
       const width = viewport.clientWidth, height = viewport.clientHeight;
+      // A recalled picture skips the capture, so check here that the sheet can be seen.
+      assertVisible(width, height);
       const content = referenceFor(input);
       let slots: HTMLElement[] = [];
       // A recalled picture needs no reference: mount it only for a capture.

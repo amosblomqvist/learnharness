@@ -21,6 +21,8 @@ export function recallCapture(key: string): Captured | undefined {
   if (captured) { recent.delete(key); recent.set(key, captured); }
   return captured;
 }
+/** Drop every picture: the plugin is going away, and a later activation may reuse this module. */
+export function forgetCaptures(): void { recent.clear(); }
 export function rememberCapture(key: string, captured: Captured): void {
   recent.delete(key); recent.set(key, captured);
   for (const old of recent.keys()) { if (recent.size <= RECENT) break; recent.delete(old); }

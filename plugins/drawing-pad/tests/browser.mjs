@@ -1182,7 +1182,14 @@ try {
   const larger = await openCounting(); await close();
   await run(() => document.documentElement.style.removeProperty("--lh-prose-size"));
   assert.equal(larger.captured, 1, "a reading size change serializes again"); assert.notEqual(larger.picture, first.picture);
-  group("reopening an unchanged question in the same session reuses its picture; another session, question, theme or reading size serializes again");
+  // The dark picture is still recent, yet a sheet that cannot be seen fails as it did before the cache.
+  await run(() => { const style = document.createElement("style"); style.id = "hidden-viewport";
+    style.textContent = ".drawing-pad-viewport{inset:auto;width:0;height:0}"; document.head.append(style); });
+  await page.click("#draw"); await page.waitForFunction(() => document.querySelector('.drawing-pad-status[role="alert"]'));
+  assert.match(await run(() => document.querySelector(".drawing-pad-status").textContent), /The drawing sheet is not visible/);
+  await close(); await run(() => document.getElementById("hidden-viewport").remove());
+  assert.equal((await openCounting()).captured, 0, "once visible, the sheet recalls its picture"); await close();
+  group("reopening an unchanged question in the same session reuses its picture; another session, question, theme or reading size serializes again, and a hidden sheet still fails");
   assert.deepEqual(await run(() => window.fixture.errors), []); assert.deepEqual(denied, []); assert.deepEqual(errors, []);
   await call("dispose"); assert.equal(await page.$("#pad"), null);
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady); await open(); assert.equal(await ink(), 0);
