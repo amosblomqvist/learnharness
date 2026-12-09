@@ -175,6 +175,9 @@ export function browserServiceBinary(): string | null {
 }
 
 const BROWSER_SERVICE_TIMEOUT_MS = 15_000;
+export const BROWSER_SERVICE_IDLE_MS = 10 * 60_000;
+/** Injectable for tests. */
+export const browserServiceIdleMs = { current: BROWSER_SERVICE_IDLE_MS };
 let browserServiceProc: import("node:child_process").ChildProcess | null = null;
 
 type ConnectedBrowserService = {
@@ -259,6 +262,8 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
  * ONE page target. Queued jobs must acquire after the previous job retires or
  * discards its helper, never capture a Browser while a handshake is pending. */
 let helperPageChain: Promise<unknown> = Promise.resolve();
+let helperJobs = 0;
+let browserServiceIdleTimer: NodeJS.Timeout | null = null;
 
 async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => Promise<T>): Promise<T> {
 	// Helper first (owner ruling 2026-10-10: the app's own Chromium primary,
@@ -284,9 +289,22 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 			await page.goto("about:blank").catch(() => {});
 		}
 	};
+	if (browserServiceIdleTimer) clearTimeout(browserServiceIdleTimer);
+	browserServiceIdleTimer = null;
+	helperJobs++;
 	const next = helperPageChain.then(run, run);
 	helperPageChain = next.catch(() => {});
-	const result = await next;
+	const result = await next.finally(() => {
+		// The helper dies only when the whole queue is idle, never mid-request.
+		if (--helperJobs > 0 || !browserServiceProc) return;
+		const proc = browserServiceProc;
+		browserServiceIdleTimer = setTimeout(() => {
+			browserServiceIdleTimer = null;
+			proc.kill();
+			if (browserServiceProc === proc) browserServiceProc = null;
+		}, browserServiceIdleMs.current);
+		browserServiceIdleTimer.unref();
+	});
 	if (result) return result.value;
 
 	// Chrome fallback: per-job launch, close on the way out (old semantics).

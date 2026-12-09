@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { setImmediate } from "node:timers/promises";
 import { it, mock } from "node:test";
 import puppeteer, { type Browser } from "puppeteer-core";
-import { realHeadless } from "../src/agent/subagents/headless.ts";
+import { browserServiceIdleMs, realHeadless } from "../src/agent/subagents/headless.ts";
 
 function deferred() {
 	let resolve!: () => void;
@@ -139,4 +139,36 @@ it("concurrent cold-start production demos cannot replace the helper whose retir
 		assert.equal(fixture.helpers[1]!.guarded(), false);
 		assert.equal(fixture.helpers[1]!.page.listenerCount("request"), 0);
 	} finally { fixture.dispose(); }
+});
+
+const sleep = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
+
+it("the helper shuts down after the idle timeout, never mid-request, and restarts lazily", { timeout: 5_000 }, async () => {
+	const fixture = lifecycleFixture();
+	const previous = browserServiceIdleMs.current;
+	browserServiceIdleMs.current = 60;
+	try {
+		assert.equal((await realHeadless.runDemo("<p>one</p>", { settleMs: 0 })).ok, true);
+		await sleep(35);
+		assert.deepEqual(fixture.killed, [], "not yet idle long enough");
+		// Use resets the timer: a second job at +35ms keeps the first helper past +60ms.
+		assert.equal((await realHeadless.runDemo("<p>two</p>", { settleMs: 0 })).ok, true);
+		await sleep(35);
+		assert.deepEqual(fixture.killed, [], "timer was reset by the second use");
+		await sleep(80);
+		assert.deepEqual(fixture.killed, [1], "idle helper is shut down");
+		assert.equal(fixture.helpers.length, 1);
+		assert.equal((await realHeadless.runDemo("<p>three</p>", { settleMs: 0 })).ok, true);
+		assert.equal(fixture.helpers.length, 2, "next use lazily restarts the helper");
+		// In flight past the timeout: must not be killed.
+		fixture.helpers[1]!.owner.holdNextLoad = true;
+		const held = realHeadless.runDemo("<p>held</p>", { settleMs: 0 });
+		await fixture.heldLoad.promise;
+		await sleep(150);
+		assert.deepEqual(fixture.killed, [1], "never killed while a request is in flight");
+		fixture.releaseLoad.resolve();
+		assert.equal((await held).ok, true);
+		await sleep(150);
+		assert.deepEqual(fixture.killed, [1, 2], "idle again after the request finishes");
+	} finally { browserServiceIdleMs.current = previous; fixture.dispose(); }
 });

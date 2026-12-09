@@ -108,6 +108,11 @@ extraResources:
     to: server
     filter:
       - "standalone/**/*"
+      # Trim payload (2026-12): source maps (~11 MB, stack-trace-only) and
+      # test/docs dirs inside node_modules. Last match wins (gitignore order).
+      - "!standalone/**/*.map"
+      - "!standalone/**/node_modules/*/{test,tests,__tests__,docs,example,examples}/**"
+      - "!standalone/**/node_modules/@*/*/{test,tests,__tests__,docs,example,examples}/**"
 mac:
   # The backend's --require runs before Next loads. Keep this resource
   # outside app.asar so early Node-mode loading needs no ASAR support.

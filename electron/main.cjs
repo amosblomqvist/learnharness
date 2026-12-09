@@ -202,6 +202,9 @@ function freePort() {
  *  effect on the next model call — no restart. Real environment variables
  *  still win over the file inside the child (its documented rule). */
 
+// Lines batch into one append per ~100 ms; the exit flush keeps the tail.
+let logBuffer = "";
+let logFlushTimer = null;
 function log(line) {
 	const stamp = new Date().toISOString();
 	// The stdout write is guarded (EPIPE hardening, 2026-10-10): a packaged
@@ -216,13 +219,28 @@ function log(line) {
 	// Belt and braces: also append to userData/logs so a misbehaving child
 	// can be diagnosed after the window is gone. Best effort only.
 	try {
-		const dir = path.join(app.getPath("userData"), "logs");
-		fs.mkdirSync(dir, { recursive: true });
-		fs.appendFileSync(path.join(dir, "main.log"), `[${stamp}] ${line}\n`);
+		logBuffer += `[${stamp}] ${line}\n`;
+		logFlushTimer ??= setTimeout(flushLog, 100);
 	} catch {
 		/* best effort */
 	}
 }
+
+function flushLog() {
+	if (logFlushTimer) clearTimeout(logFlushTimer);
+	logFlushTimer = null;
+	if (!logBuffer) return;
+	const text = logBuffer;
+	logBuffer = "";
+	try {
+		const dir = path.join(app.getPath("userData"), "logs");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.appendFileSync(path.join(dir, "main.log"), text);
+	} catch {
+		/* best effort */
+	}
+}
+process.on("exit", flushLog);
 
 function startServer(port) {
 	return new Promise((resolve, reject) => {
@@ -239,6 +257,7 @@ function startServer(port) {
 					...process.env,
 					ELECTRON_RUN_AS_NODE: "1",
 					NODE_ENV: "production",
+					NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? path.join(app.getPath("userData"), "node-compile-cache"),
 					PORT: String(port),
 					HOSTNAME: "127.0.0.1", // the server defaults to 0.0.0.0 — never
 					LH_DATA_DIR: DATA_DIR(),
@@ -273,7 +292,7 @@ function startServer(port) {
 }
 
 /** No "ready" event exists — poll until the server answers (docs-confirmed). */
-function waitUntilUp(url, tries = 150) {
+function waitUntilUp(url, tries = 1200) {
 	return new Promise((resolve, reject) => {
 		const attempt = (n) => {
 			const req = http.get(url, (res) => {
@@ -282,7 +301,7 @@ function waitUntilUp(url, tries = 150) {
 			});
 			req.on("error", () => {
 				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 200);
+				else setTimeout(() => attempt(n - 1), 25);
 			});
 		};
 		attempt(tries);
@@ -815,13 +834,13 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
-		await subscriptions.ready;
-		// Before the spawn: the child inherits PATH (plugin installs run npm).
-		await applyShellPath({ log });
+		// Overlaps the subscription SDK load (neither spawns nor reads PATH). The
+		// server spawn below still waits: the child inherits PATH (plugin installs run npm).
+		await Promise.all([subscriptions.ready, applyShellPath({ log })]);
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
 		await startServer(new URL(url).port);
-		await waitUntilUp(url);
+		await waitUntilUp(new URL("/healthz", url).href);
 		log(`server up: ${url}`);
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
