@@ -46,6 +46,18 @@ Use the paperclip to choose **Photos or camera** or **Files**. Upload up to 32 f
 
 Uploads preserve the configured file-access restrictions. If file access is restricted, allow the attachments directory in **Settings → Agent → Tools → File access** before uploading. File decoding and image formats supported by the configured tools/models still apply. Phone uploads do not provide a browser for the PC filesystem.
 
+## Low-resource idle mode
+
+**Settings → General → Low-resource idle mode** is on by default with a 5-minute timeout (whole minutes, 1–120). One timer covers the app: input in the desktop window (click, key, wheel, scroll, touch, focusing the window) and input in the phone interface (including scrolling and opening the link) restart it. Status polls, stream keepalives and stream data do not.
+
+When the timer expires:
+
+- The desktop window closes its `/api/events` channel and pauses its 1-second activity ticker, the 2-second extraction-coverage polls and CSS animations. Desktop input reopens the channel, and every consumer refetches through the existing resync path, so no state is lost.
+- Mobile Access pauses its 15-second Tailscale check while no phone connection is open. The gateway listeners, the saved link and pairing stay as they are. A phone connection after a long idle first re-checks Tailscale (when the last check is older than 25 seconds, today's worst case), then the usual identity checks apply. While any phone connection is open, the 15-second check and pruning of revoked devices continue.
+- Phone activity ends idle for the app but does not wake the desktop window; only desktop input does.
+
+Turns, background jobs, writes and open streams keep running. Idle mode never suspends the computer, freezes a process, or closes the server. Turning it off, explicit Quit, Mobile Access on/off and the update checks behave as before. After the computer sleeps, the timer resumes from wall-clock time and Mobile Access re-checks Tailscale once. Browser-only servers (no desktop app) have no idle mode.
+
 ## Open a local phone viewport
 
 In **Settings → General → Mobile Access**, choose Compact (320 × 568), Phone (390 × 844), or Large (430 × 932), then select **Open phone viewport**. This opens a separate, resizable window connected to the current workspace. Tailscale and Mobile Access can stay off for this window. Changes in it are real changes to the shared workspace.

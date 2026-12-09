@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActivity } from "@/components/activity-dock";
+import { useDesktopQuiescent } from "@/components/idle-mode";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useSettingsSaved } from "@/components/settings-signal";
@@ -114,6 +115,8 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
 	const [extracting, setExtracting] = useState(false); // optimistic until the server says running
 	const lastUncoveredRef = useRef<number | null>(null);
+	const quiescent = useDesktopQuiescent();
+	const wasQuiescentRef = useRef(quiescent);
 
 	const load = useCallback(async () => {
 		const next = await fetchCoverage(chatId);
@@ -144,11 +147,17 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 	// ACCEPTED BY DESIGN (owner, 2026-10-02): the ring drains per fold,
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
+	// Idle mode pauses the poll; waking reads once at once.
 	useEffect(() => {
-		if (coverage?.running !== true && !extracting) return;
+		const woke = wasQuiescentRef.current && !quiescent;
+		wasQuiescentRef.current = quiescent;
+		if (woke) void load();
+	}, [load, quiescent]);
+	useEffect(() => {
+		if (quiescent || (coverage?.running !== true && !extracting)) return;
 		const timer = setInterval(() => void load(), 2000);
 		return () => clearInterval(timer);
-	}, [load, coverage?.running, extracting]);
+	}, [load, coverage?.running, extracting, quiescent]);
 
 	if (coverage === null) return null;
 
@@ -248,6 +257,8 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	const [nonce, setNonce] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
+	const quiescent = useDesktopQuiescent();
+	const wasQuiescentRef = useRef(quiescent);
 	const popupLayer = usePopoverDismiss(rootRef, open && graph !== null && graph.enabled && coverage !== null, () => setOpen(false), { layerRootRef: panelRef });
 
 	// The activity/refresh chain (the dispatch's seam): runs can fire from
@@ -284,15 +295,26 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	// ACCEPTED BY DESIGN (owner, 2026-10-02): the ring drains per fold,
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
+	// Idle mode pauses the poll; waking reads once at once.
 	useEffect(() => {
-		if (coverage?.running !== true) return;
+		const woke = wasQuiescentRef.current && !quiescent;
+		wasQuiescentRef.current = quiescent;
+		if (!woke) return;
+		let alive = true;
+		void fetchCoverage(chatId).then((c) => alive && c !== null && setCoverage(c));
+		return () => {
+			alive = false;
+		};
+	}, [chatId, quiescent]);
+	useEffect(() => {
+		if (quiescent || coverage?.running !== true) return;
 		const timer = setInterval(() => {
 			void fetchCoverage(chatId).then((c) => {
 				if (c !== null) setCoverage(c);
 			});
 		}, 2000);
 		return () => clearInterval(timer);
-	}, [chatId, coverage?.running]);
+	}, [chatId, coverage?.running, quiescent]);
 
 	// Vanishes entirely when the graph is off, or before the first honest
 	// read (no fake zeros — the doctrine).

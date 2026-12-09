@@ -171,7 +171,7 @@ Chats and graph-family files have separate version guards; absent stamps read as
 
 ## Host and providers
 
-Packaged Electron launches a private standalone Next child on loopback, sets data/auth paths, and loads a sandboxed renderer. Its navigation/permission and credential transport guards are desktop boundaries, not web multi-user authentication. [Desktop releases](desktop-release.md) covers tracing/packaging checks.
+Packaged Electron launches a private standalone Next child on loopback, sets data/auth paths, and loads a sandboxed renderer. Its navigation/permission and credential transport guards are desktop boundaries, not web multi-user authentication. Low-resource idle mode (`electron/idle-mode.cjs`, renderer half `components/idle-mode.ts`) is one main-process timer over desktop and phone activity; it quiets desktop-window polling and rendering and Mobile Access's periodic Tailscale check, never the server, gateway, turns or jobs ([details](mobile-access.md#low-resource-idle-mode)). [Desktop releases](desktop-release.md) covers tracing/packaging checks.
 
 [`models.ts`](../src/agent/models.ts) composes Pi providers and app bridges. Strong/Cheap/Vision slots have no factory model pins. Sessions retain explicit choices; background roles resolve independently. Missing configuration/readiness refuses rather than silently choosing another provider.
 

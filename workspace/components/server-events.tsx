@@ -26,6 +26,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { SERVER_EVENT_TYPES, type ServerEventType, type ServerEvents } from "@/src/core";
+import { useDesktopQuiescent } from "@/components/idle-mode";
 
 /** The minimal source surface the provider consumes — EventSource behind
  *  this in production, fakes in tests. */
@@ -121,7 +122,11 @@ export function useNotifyHub() { return useContext(EventsContext); }
 
 export function ServerEventsProvider({ children, connect }: { children: ReactNode; connect?: () => NotifySource }) {
 	const hub = useMemo(() => createNotifyHub(), []);
-	useEffect(() => wireSource((connect ?? openEventsChannel)(), hub), [hub, connect]);
+	// Idle mode: a quiescent desktop window holds no channel (no keepalives,
+	// no server fan-out). Desktop input reopens it, and the open fires every
+	// resync consumer, so nothing missed while idle is lost.
+	const quiescent = useDesktopQuiescent();
+	useEffect(() => quiescent ? undefined : wireSource((connect ?? openEventsChannel)(), hub), [hub, connect, quiescent]);
 	return <EventsContext.Provider value={hub}>{children}</EventsContext.Provider>;
 }
 

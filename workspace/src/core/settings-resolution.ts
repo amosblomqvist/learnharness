@@ -37,7 +37,6 @@ import {
 	type BackgroundModelRole,
 	type DisclosureKind,
 	type FactorySettings,
-	type GeneralSettings,
 	type CompactionSettings,
 	type CustomModel,
 	type CustomModelOverride,
@@ -79,7 +78,7 @@ export function resolveExpandByDefault(stored: AppearanceSettings["expandByDefau
 
 /** The concrete view: every knob resolved, no absent fields. */
 export interface EffectiveSettings {
-	general: Required<GeneralSettings>;
+	general: FactorySettings["general"];
 	agent: {
 		workerRequestConcurrency: number;
 		models: Record<BackgroundModelRole, EffectiveModelSpec | undefined>;
@@ -203,6 +202,10 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
+			idleMode: {
+				enabled: record?.general?.idleMode?.enabled ?? FACTORY_SETTINGS.general.idleMode.enabled,
+				timeoutMinutes: record?.general?.idleMode?.timeoutMinutes ?? FACTORY_SETTINGS.general.idleMode.timeoutMinutes,
+			},
 		},
 		agent: {
 			workerRequestConcurrency: agent.workerRequestConcurrency ?? FACTORY_SETTINGS.agent.workerRequestConcurrency,

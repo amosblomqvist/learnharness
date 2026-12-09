@@ -24,11 +24,12 @@ import type {
 	DisclosureKind,
 	GeneralSettings,
 	GraphSettings,
+	IdleModeSettings,
 	ModelsSettings,
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, IDLE_TIMEOUT_MINUTES_MAX, IDLE_TIMEOUT_MINUTES_MIN, isIdleTimeoutMinutes, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
@@ -82,7 +83,7 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean } */
+/** general: { autoUpdate?: boolean, idleMode?: { enabled?: boolean, timeoutMinutes?: 1..120 } } */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -92,6 +93,22 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 			return { ok: false, error: "autoUpdate must be a boolean" };
 		}
 		settings.autoUpdate = raw.autoUpdate;
+	}
+	if (raw.idleMode !== undefined) {
+		const idle = asRecord(raw.idleMode);
+		if (!idle) return { ok: false, error: "idleMode must be an object" };
+		const idleMode: IdleModeSettings = {};
+		if (idle.enabled !== undefined) {
+			if (typeof idle.enabled !== "boolean") return { ok: false, error: "idleMode.enabled must be a boolean" };
+			idleMode.enabled = idle.enabled;
+		}
+		if (idle.timeoutMinutes !== undefined) {
+			if (!isIdleTimeoutMinutes(idle.timeoutMinutes)) {
+				return { ok: false, error: `idleMode.timeoutMinutes must be a whole number of minutes from ${IDLE_TIMEOUT_MINUTES_MIN} to ${IDLE_TIMEOUT_MINUTES_MAX}` };
+			}
+			idleMode.timeoutMinutes = idle.timeoutMinutes;
+		}
+		settings.idleMode = idleMode;
 	}
 	return { ok: true, settings };
 }

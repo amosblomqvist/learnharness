@@ -31,6 +31,9 @@
  *   (theme wave, 2026-11-04): main sets nativeTheme.themeSource and
  *   repaints the native window background / control overlay to match.
  *
+ *   window.lh.idle — low-resource idle mode: quiescence state/changes
+ *   ("lh:idle"), throttled desktop activity reports, and settings saves.
+ *
  * Channel names are mirrored in electron/main.cjs — keep them in sync.
  */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
@@ -106,6 +109,17 @@ contextBridge.exposeInMainWorld("lh", {
 	installUpdate: () => ipcRenderer.send("lh:update-install"),
 	getUpdateState: () => ipcRenderer.invoke("lh:update:get"),
 	checkForUpdates: () => ipcRenderer.invoke("lh:update:check"),
+	// Low-resource idle mode (electron/idle-mode.cjs).
+	idle: {
+		state: () => ipcRenderer.invoke("lh:idle:get"),
+		onChange: (cb) => {
+			const listener = (_event, state) => cb(state);
+			ipcRenderer.on("lh:idle", listener);
+			return () => ipcRenderer.removeListener("lh:idle", listener);
+		},
+		activity: () => ipcRenderer.send("lh:idle:activity"),
+		settingsChanged: () => ipcRenderer.send("lh:idle:settings"),
+	},
 	onOpenSettings: (cb) => {
 		openSettingsListener = cb;
 		if (pendingOpenSettings !== null) {

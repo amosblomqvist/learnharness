@@ -873,3 +873,12 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* Low-resource idle mode (components/idle-mode.ts): a quiescent desktop
+   window composites no animation frames. Desktop input removes the
+   attribute and every animation resumes where it paused. */
+html[data-lh-idle] *,
+html[data-lh-idle] *::before,
+html[data-lh-idle] *::after {
+	animation-play-state: paused !important;
+}

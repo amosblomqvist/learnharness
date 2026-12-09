@@ -24,7 +24,7 @@
  *     would shadow every settings-page key change until restart.
  */
 
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, nativeTheme, powerMonitor, session, shell, dialog } = require("electron");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
@@ -33,6 +33,7 @@ const { attachSubscriptionChild, subscriptionControl } = require("./subscription
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
 const { createMobileAccess } = require("./mobile-access.cjs");
+const { createIdleMode, readIdleSettings } = require("./idle-mode.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -182,6 +183,8 @@ let subscriptionChild = null;
 let desktopAPISecret = null;
 let reopenWindow = null;
 const trustedAppWindows = new Set();
+// Low-resource idle mode (electron/idle-mode.cjs): created once the data dir is known.
+let idleMode = null;
 
 // A GUI shell must never die to a stray exception (EPIPE dialogs, a race
 // in an event handler): the window + child server are the product, and
@@ -303,6 +306,8 @@ function waitUntilUp(url, tries = 150) {
 }
 
 function killServer() {
+	// Explicit Quit: the idle timer stops with the server (no extra quit listener).
+	idleMode?.close();
 	chatgpt?.close();
 	subscriptions?.close();
 	if (!serverProcess) return;
@@ -408,6 +413,8 @@ function createWindow(url, beforeLoad, onLoadError) {
 
 	trustedAppWindows.add(win);
 	win.once("closed", () => trustedAppWindows.delete(win));
+	// Bringing the app window forward is desktop activity (wakes idle mode).
+	win.webContents.on("focus", () => idleMode?.activity("desktop"));
 	const allowedOrigin = () => new URL(url).origin;
 	// Deny by default. Allow clipboard-sanitized-write — the copy affordances in the transcript
 	// (md-blocks copy corners) call navigator.clipboard.writeText(), which
@@ -862,10 +869,13 @@ async function main() {
 	// interval fire after it below. setupAutoUpdater's contract: failures
 	// are log lines — this can never block boot.
 	setupAutoUpdater();
+	const profileDir = serverDataDir({ devUrl, env: process.env, packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, "..") });
 	const mobile = createMobileAccess({
 		app, BrowserWindow, session, origin: url, desktopSecret: desktopAPISecret,
 		openExternal: openExternalLink,
-		directory: serverDataDir({ devUrl, env: process.env, packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, "..") }),
+		// Meaningful phone input or a page load restarts the shared idle timer.
+		onActivity: () => idleMode?.activity("phone"),
+		directory: profileDir,
 		appearance: () => chromeColors(appearance).color,
 		openWebBrowser: action => openWebSubscriptionBrowser(action, new URL(url).origin, { openExternal: target => shell.openExternal(target) }),
 		nativeControl: async command => {
@@ -881,6 +891,31 @@ async function main() {
 		},
 	});
 	await mobile.initialize();
+	// One shared timer over desktop and phone activity. Idle quiets the desktop
+	// windows and pauses Mobile Access's periodic check while no phone is
+	// connected; the server, gateway listeners, turns, jobs and streams run on.
+	idleMode = createIdleMode({
+		readSettings: () => readIdleSettings(profileDir),
+		log,
+		onChange: (state) => {
+			mobile.setIdle(state.appIdle);
+			for (const win of trustedAppWindows) {
+				try { if (!win.isDestroyed()) win.webContents.send("lh:idle", { quiescent: state.desktopQuiescent }); } catch { /* window mid-teardown */ }
+			}
+		},
+	});
+	powerMonitor?.on("resume", () => {
+		idleMode?.systemResumed();
+		// The network may have changed while asleep: re-check the phone link once.
+		if (mobile.status().enabled) void mobile.refresh();
+	});
+	const trustedIdleSender = (event) => trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) && trustedSender(event, new URL(url).origin, BrowserWindow);
+	ipcMain.handle("lh:idle:get", (event) => {
+		if (!trustedIdleSender(event)) throw new Error("Untrusted desktop request.");
+		return { quiescent: idleMode.state().desktopQuiescent };
+	});
+	ipcMain.on("lh:idle:activity", (event) => { if (trustedIdleSender(event)) idleMode.activity("desktop"); });
+	ipcMain.on("lh:idle:settings", (event) => { if (trustedIdleSender(event)) idleMode.settingsChanged(); });
 	ipcMain.handle("lh:mobile:control", async (event, command) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
 		if (command?.op === "status") return mobile.status();
