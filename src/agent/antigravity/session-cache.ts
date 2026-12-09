@@ -97,8 +97,13 @@ function writeCheckpointRing(directory: string, entries: readonly AntigravityChe
 	writeFileAtomicSync(file, JSON.stringify(store), { mode: 0o600 });
 }
 
-function removeUnreferencedRunDirs(candidates: readonly string[], remaining: readonly AntigravityCheckpoint[]): void {
+function removeUnreferencedRunDirs(
+	candidates: readonly string[],
+	remaining: readonly AntigravityCheckpoint[],
+	keepRunDirs?: readonly string[],
+): void {
 	const referenced = new Set(remaining.map((entry) => entry.runDir));
+	for (const runDir of keepRunDirs ?? []) referenced.add(runDir);
 	for (const runDir of new Set(candidates)) {
 		if (referenced.has(runDir)) continue;
 		try {
@@ -157,7 +162,12 @@ export function recordAntigravityCheckpoint(profileDir: string, sessionId: strin
 	removeUnreferencedRunDirs(evictedDirs, retained);
 }
 
-export function pruneAntigravityCheckpoint(profileDir: string, sessionId: string, target: AntigravityCheckpoint): void {
+export function pruneAntigravityCheckpoint(
+	profileDir: string,
+	sessionId: string,
+	target: AntigravityCheckpoint,
+	options?: { keepRunDir?: string },
+): void {
 	let directory: string;
 	try {
 		directory = sessionDirectory(profileDir, sessionId);
@@ -170,7 +180,7 @@ export function pruneAntigravityCheckpoint(profileDir: string, sessionId: string
 	);
 	if (remaining.length === existing.length) return;
 	writeCheckpointRing(directory, remaining);
-	removeUnreferencedRunDirs([target.runDir], remaining);
+	removeUnreferencedRunDirs([target.runDir], remaining, options?.keepRunDir ? [options.keepRunDir] : undefined);
 }
 
 /** Claim a checkpoint synchronously before dispatch. The desktop has one writer per chat. */

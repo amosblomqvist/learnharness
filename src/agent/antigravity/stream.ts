@@ -636,6 +636,9 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				workerCurrent = false;
 			};
 
+			fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
+			fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 });
+
 			const workerClient = spawnAcpClient({
 				cwd,
 				env,
@@ -805,7 +808,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 						break;
 					} catch {
 						// Stale/rejected checkpoint: prune only this entry and try the next older matching checkpoint.
-						pruneAntigravityCheckpoint(input.profileDir, this.sessionId!, candidate);
+						pruneAntigravityCheckpoint(input.profileDir, this.sessionId!, candidate, { keepRunDir: runDir });
 						this.sharedRunDir =
 							this.persistSession && !!this.sessionId && isAntigravityRunDirReferenced(input.profileDir, this.sessionId, runDir);
 					}

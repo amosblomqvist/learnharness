@@ -26,7 +26,7 @@ import { planAntigravityPromptTransfer } from "../src/agent/antigravity/prompt-t
 import { antigravityParkedToolMaxWaitMs } from "../src/agent/antigravity/live-processes.ts";
 import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
 import { configurationForReuse } from "../src/agent/antigravity/reuse-context.ts";
-import { antigravityStateHash, deleteAntigravityChatSession, readAntigravityCheckpoint, readAntigravityCheckpoints, writeAntigravityCheckpoint } from "../src/agent/antigravity/session-cache.ts";
+import { antigravityStateHash, createAntigravitySessionRunDir, deleteAntigravityChatSession, pruneAntigravityCheckpoint, readAntigravityCheckpoint, readAntigravityCheckpoints, recordAntigravityCheckpoint, writeAntigravityCheckpoint } from "../src/agent/antigravity/session-cache.ts";
 import { createAntigravityStream, shutdownAntigravityProcesses } from "../src/agent/antigravity/stream.ts";
 import { toAntigravityPromptBlocks } from "../src/agent/antigravity/transcript.ts";
 
@@ -891,4 +891,43 @@ test("default overflow uses inline MCP context store without ACK turns (cold sta
 		assert.ok(fallbackAnswer.content.filter((b) => b.type === "text").map((b) => b.text).join("").includes(sentinel));
 		assert.deepEqual(agy.sessions().slice(-2).map((s) => s.method), ["session/fork", "session/new"]);
 	});
+});
+
+test("pruneAntigravityCheckpoint preserves keepRunDir while removing the checkpoint entry", () => {
+	const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-prune-"));
+	try {
+		const sessionId = "prune-keep-rundir";
+		const runDir = createAntigravitySessionRunDir(profileDir, sessionId);
+		const otherRunDir = createAntigravitySessionRunDir(profileDir, sessionId);
+		const configHash = antigravityStateHash({ cfg: 1 });
+		const cpActive = {
+			schema: 1 as const,
+			acpSessionId: "acp-active",
+			configurationHash: configHash,
+			prefixHash: antigravityStateHash(["a"]),
+			prefixLength: 1,
+			runDir,
+		};
+		const cpOther = {
+			schema: 1 as const,
+			acpSessionId: "acp-other",
+			configurationHash: configHash,
+			prefixHash: antigravityStateHash(["b"]),
+			prefixLength: 2,
+			runDir: otherRunDir,
+		};
+		recordAntigravityCheckpoint(profileDir, sessionId, cpActive);
+		recordAntigravityCheckpoint(profileDir, sessionId, cpOther);
+
+		pruneAntigravityCheckpoint(profileDir, sessionId, cpActive, { keepRunDir: runDir });
+		assert.deepEqual(readAntigravityCheckpoints(profileDir, sessionId).map((entry) => entry.acpSessionId), ["acp-other"]);
+		assert.equal(fs.existsSync(runDir), true);
+		assert.equal(fs.existsSync(path.join(runDir, "cwd")), true);
+
+		pruneAntigravityCheckpoint(profileDir, sessionId, cpOther);
+		assert.deepEqual(readAntigravityCheckpoints(profileDir, sessionId), []);
+		assert.equal(fs.existsSync(otherRunDir), false);
+	} finally {
+		fs.rmSync(profileDir, { recursive: true, force: true });
+	}
 });

@@ -234,7 +234,7 @@ test("process leases share identity across parent links, separate install vs upd
 	}
 
 	// H3a: Install lease created before realBase/agy/bin exists matches path after creation.
-	const linkedBin = path.join(linkedBase, "agy", "bin", "agy.exe");
+	const linkedBin = officialAntigravityCliPath(process.platform, linkedBase, { LOCALAPPDATA: linkedBase })!;
 	const installLease = tryAcquireAntigravityMaintenanceLease(linkedBin, coord, "install");
 	assert.ok(installLease);
 	try {
