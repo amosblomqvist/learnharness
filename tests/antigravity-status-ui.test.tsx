@@ -14,6 +14,7 @@ import {
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import type { AntigravityStatus } from "../src/core/contracts/antigravity.ts";
+import { installModalDom } from "./modal-dom.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.defineProperty(dom.document, "oninput", { configurable: true, value: null });
@@ -27,6 +28,7 @@ Object.assign(globalThis, {
 	CustomEvent: dom.window.CustomEvent,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+installModalDom(dom);
 const { createRoot } = await import("react-dom/client");
 
 const originalFetch = globalThis.fetch;
@@ -60,6 +62,8 @@ const ackContextPreloadingToggle = () =>
 	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="ACK context preloading"]');
 const allowBackgroundUseToggle = () =>
 	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Allow background use"]');
+const allowPluginInferenceToggle = () =>
+	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Allow plugin inference"]');
 const termsNotice = () => document.querySelector('[data-testid="antigravity-terms-notice"]');
 const updateBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-update"]');
 const statusLabel = () => document.querySelector('[data-testid="antigravity-installation"] [role="status"]')?.textContent;
@@ -76,6 +80,10 @@ const pathInput = () => document.querySelector<HTMLInputElement>('[data-testid="
 const pathSaveBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-binary-save"]');
 const pathClearBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-binary-clear"]');
 const signInBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-sign-in"]');
+const signInDialog = () => document.querySelector('[data-testid="antigravity-sign-in-dialog"]');
+const signInTermsNotice = () => document.querySelector('[data-testid="antigravity-sign-in-terms-notice"]');
+const signInCancelBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-sign-in-cancel"]');
+const signInContinueBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-sign-in-continue"]');
 const signOutBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-sign-out"]');
 const authStatusText = () => document.querySelector('[data-testid="antigravity-auth-status"]')?.textContent;
 const modelsSummary = () => document.querySelector('[data-testid="antigravity-models-summary"]')?.textContent;
@@ -100,6 +108,7 @@ function fixture(
 		disableTelemetry?: boolean;
 		ackContextPreloading?: boolean;
 		allowBackgroundUse?: boolean;
+		allowPluginInference?: boolean;
 	} = { enabled: true },
 ) {
 	const calls: string[] = [];
@@ -109,6 +118,7 @@ function fixture(
 	let disableTelemetry = initial.disableTelemetry;
 	let ackContextPreloading = initial.ackContextPreloading;
 	let allowBackgroundUse = initial.allowBackgroundUse;
+	let allowPluginInference = initial.allowPluginInference;
 
 	globalThis.fetch = (async (url, init) => {
 		const method = init?.method ?? "GET";
@@ -124,6 +134,7 @@ function fixture(
 						disableTelemetry,
 						ackContextPreloading,
 						allowBackgroundUse,
+						allowPluginInference,
 					},
 				},
 			});
@@ -137,6 +148,7 @@ function fixture(
 			disableTelemetry = body.disableTelemetry;
 			ackContextPreloading = body.ackContextPreloading;
 			allowBackgroundUse = body.allowBackgroundUse;
+			allowPluginInference = body.allowPluginInference;
 			return Response.json({
 				settings: {
 					version: 1,
@@ -147,6 +159,7 @@ function fixture(
 						disableTelemetry,
 						ackContextPreloading,
 						allowBackgroundUse,
+						allowPluginInference,
 					},
 				},
 			});
@@ -204,7 +217,13 @@ function fixture(
 	return calls;
 }
 
-async function mount(node: React.ReactNode = <AntigravityInstallationStatus />) {
+async function mount(
+	node: React.ReactNode = (
+		<InteractionLayersProvider>
+			<AntigravityInstallationStatus />
+		</InteractionLayersProvider>
+	),
+) {
 	host = document.createElement("div");
 	document.body.append(host);
 	root = createRoot(host);
@@ -225,7 +244,7 @@ test("initial SSR render is collapsed and off with no status probe or install co
 	assert.match(html, /aria-checked="false"/);
 	assert.equal((html.match(/<button/g) ?? []).length, 1);
 	assert(!html.includes("Install CLI"));
-	assert(!html.includes("Check again"));
+	assert(!html.includes("Check CLI status"));
 });
 
 test("enabling persists before probing, and disabling collapses details without extra probes", async () => {
@@ -258,7 +277,7 @@ test("source and status labels format all runtime sources accurately", () => {
 	assert.equal(antigravitySourceLabel("custom"), "Custom path");
 	assert.equal(antigravitySourceLabel("env"), "Env override");
 
-	assert.equal(antigravityStatusLabel(makeStatus({ state: "ready", version: "1.4.5" })), "CLI installed · v1.4.5");
+	assert.equal(antigravityStatusLabel(makeStatus({ state: "ready", version: "1.4.5" })), "CLI installed v1.4.5");
 	assert.equal(
 		antigravityStatusLabel(makeStatus({ state: "update-required", version: "1.4.0" })),
 		"Version 1.4.0 · update required (v1.5.0+)",
@@ -281,7 +300,7 @@ test("the system CLI offers Google sign-in without another install or a removal 
 	await mount();
 	assert.equal(source()?.textContent, "System CLI");
 	assert.equal(source()?.closest("details"), advanced());
-	assert.equal(statusLabel(), "CLI installed · v1.5.20");
+	assert.equal(statusLabel(), "CLI installed v1.5.20");
 	assert(signInBtn());
 	assert.equal(installBtn(), null);
 	assert.equal(removeBtn(), null);
@@ -361,11 +380,11 @@ test("Install CLI shows install progress and polls until Google sign-in is avail
 	const validatingText = document.querySelector('[data-testid="antigravity-install-progress"]')?.textContent ?? "";
 	assert.match(validatingText, /Validating ACP runtime…/);
 	await act(async () => delay(350));
-	assert.equal(statusLabel(), "CLI installed · v1.5.20");
+	assert.equal(statusLabel(), "CLI installed v1.5.20");
 	assert(signInBtn());
 });
 
-test("an outdated official CLI offers Update now even when automatic updates are turned off", async () => {
+test("an outdated official CLI offers Update CLI even when automatic updates are turned off", async () => {
 	let updated = false;
 	const updatedAt = "2026-11-15T00:00:00.000Z";
 	const updates = { busy: false, eligible: true, lastAttemptAt: null, lastSuccessAt: null, error: null };
@@ -393,16 +412,16 @@ test("an outdated official CLI offers Update now even when automatic updates are
 	await act(async () => autoUpdateToggle()!.click());
 	assert.equal(autoUpdateToggle()?.getAttribute("aria-checked"), "false");
 	assert(calls.includes("PUT /api/settings/antigravity"));
-	assert.equal(updateBtn()?.textContent, "Update now");
+	assert.equal(updateBtn()?.textContent, "Update CLI");
 	await act(async () => updateBtn()!.click());
 	assert(calls.includes("POST /api/antigravity/update"));
 	assert.equal(statusLabel(), "Checking for CLI updates…");
 	assert.equal(updateBtn()?.disabled, true);
 	await act(async () => delay(350));
-	assert.equal(statusLabel(), "CLI installed · v1.5.21");
+	assert.equal(statusLabel(), "CLI installed v1.5.21");
 	assert.equal(updateBtn()?.disabled, false);
 	assert.equal(updateBtn()?.closest("details"), advanced());
-	assert.equal(advanced().querySelector("time")?.getAttribute("dateTime"), updatedAt);
+	assert.equal(advanced().querySelector("time")?.getAttribute("datetime"), updatedAt);
 });
 
 test("an eligible official CLI update takes precedence over installation while the legacy runtime is active", async () => {
@@ -417,7 +436,7 @@ test("an eligible official CLI update takes precedence over installation while t
 	});
 	await mount();
 	assert.equal(installBtn(), null);
-	assert.equal(updateBtn()?.textContent, "Update now");
+	assert.equal(updateBtn()?.textContent, "Update CLI");
 	assert.equal(updateBtn()?.closest("details"), advanced());
 	assert.equal(removeBtn()?.textContent, "Remove legacy runtime");
 });
@@ -546,8 +565,27 @@ test("Google sign-in supports the remote redirect and waits for models before re
 		await mount();
 		assert(signInBtn());
 		assert.equal(authStatusText(), "Not signed in");
+		assert.equal(signInDialog(), null);
 
 		await act(async () => signInBtn()!.click());
+		assert.equal(authPayloads.length, 0);
+		assert(signInDialog());
+		const signInNotice = signInTermsNotice()!;
+		assert(signInNotice);
+		assert.equal(signInNotice.closest("details"), null);
+		assert(signInNotice.querySelector('a[href="https://antigravity.google/terms"]'));
+		assert(signInNotice.querySelector('a[href="https://www.anthropic.com/legal/commercial-terms"]'));
+		assert.match(signInNotice.textContent ?? "", /single-user/i);
+		assert.match(signInNotice.textContent ?? "", /Interactions/i);
+
+		await act(async () => signInCancelBtn()!.click());
+		assert.equal(signInDialog(), null);
+		assert.equal(authPayloads.length, 0);
+
+		await act(async () => signInBtn()!.click());
+		assert(signInDialog());
+		await act(async () => signInContinueBtn()!.click());
+		assert.equal(signInDialog(), null);
 		assert.deepEqual(authPayloads[0], { action: "start" });
 		assert.deepEqual(opened, [authUrl]);
 		assert.equal(authStatusText(), "Waiting for Google sign-in…");
@@ -578,10 +616,10 @@ test("Google sign-in supports the remote redirect and waits for models before re
 		assert(signOutBtn());
 		assert.equal(modelsSummary(), "Loading Antigravity models…");
 		assert.equal(refreshModelsBtn()?.closest("details"), null);
-		assert.equal(statusLabel(), "CLI installed · v1.5.20");
+		assert.equal(statusLabel(), "CLI installed v1.5.20");
 		await act(async () => delay(350));
 		assert.equal(modelsSummary(), "2 models available");
-		assert.equal(statusLabel(), "Ready · v1.5.20");
+		assert.equal(statusLabel(), "Ready v1.5.20");
 
 		assert.equal(advanced().getAttribute("open"), null);
 		assert.equal(signOutBtn()?.closest("details"), advanced());
@@ -591,6 +629,12 @@ test("Google sign-in supports the remote redirect and waits for models before re
 		assert.deepEqual(authPayloads[2], { action: "logout" });
 		assert.equal(authStatusText(), "Not signed in");
 		assert(signInBtn());
+
+		await act(async () => signInBtn()!.click());
+		assert(signInDialog());
+		assert.equal(authPayloads.length, 3);
+		await act(async () => signInCancelBtn()!.click());
+		assert.equal(signInDialog(), null);
 	} finally {
 		(window as unknown as { open: typeof window.open }).open = originalOpen;
 		Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
@@ -641,7 +685,7 @@ test("Cancel button sends cancel action during active Google sign-in", async () 
 	assert(signInBtn());
 });
 
-test("Refresh models button posts to /api/antigravity/models when signed in and updates model summary", async () => {
+test("Refresh model list button posts to /api/antigravity/models when signed in and updates model summary", async () => {
 	let modelCount = 1;
 	const calls = fixture({
 		getStatus: async () =>
@@ -774,10 +818,10 @@ test("transient poll errors preserve active status and schedule backoff retry wi
 	await act(async () => delay(350)); // poll 2 fails transiently -> must keep "Installing CLI…"
 	assert.equal(statusLabel(), "Installing CLI…");
 	await act(async () => delay(700)); // backoff retry succeeds on poll 3
-	assert.equal(statusLabel(), "CLI installed · v1.5.20");
+	assert.equal(statusLabel(), "CLI installed v1.5.20");
 });
 
-test("Disable CLI telemetry defaults on, persists toggle changes, and compliance links stay inside Advanced", async () => {
+test("Advanced keeps usage settings and terms together and saves each switch", async () => {
 	const savedPayloads: Array<Record<string, unknown>> = [];
 	fixture({
 		getStatus: async () =>
@@ -801,21 +845,25 @@ test("Disable CLI telemetry defaults on, persists toggle changes, and compliance
 
 	const riskSummary = () => document.querySelector('[data-testid="antigravity-risk-summary"]');
 	const telemetryWarning = () => document.querySelector('[data-testid="antigravity-telemetry-warning"]');
-	const ackWarning = () => document.querySelector('[data-testid="antigravity-ack-warning"]');
-	const backgroundWarning = () => document.querySelector('[data-testid="antigravity-background-warning"]');
 
 	await mount();
 	assert.equal(advanced().getAttribute("open"), null);
+	assert.equal(signInDialog(), null);
 	assert.equal(disableTelemetryToggle()?.closest("details"), advanced());
 	assert.equal(disableTelemetryToggle()?.getAttribute("aria-checked"), "true");
 	assert.equal(termsNotice()?.closest("details"), advanced());
 	assert.equal(riskSummary(), null);
 	assert.equal(telemetryWarning(), null);
-	assert.equal(ackWarning(), null);
-	assert.equal(backgroundWarning(), null);
 
 	openAdvanced();
 	const notice = termsNotice()!;
+	assert.equal(document.querySelector('[data-testid="antigravity-advanced-options"]')?.firstElementChild, notice);
+	const usageNotices = advanced().querySelectorAll('[data-testid="antigravity-usage-notice"]');
+	assert.equal(usageNotices.length, 1);
+	assert.match(usageNotices[0]?.textContent ?? "", /off by default/);
+	assert.match(usageNotices[0]?.textContent ?? "", /interpretation and enforcement may change/);
+	assert.match(usageNotices[0]?.textContent ?? "", /without affecting your broader Google account/);
+	assert(usageNotices[0]?.querySelector('a[href="https://antigravity.google/terms/"]'));
 	assert(notice.querySelector('a[href="https://antigravity.google/terms"]'));
 	assert(notice.querySelector('a[href="https://www.anthropic.com/legal/commercial-terms"]'));
 	assert.match(notice.textContent ?? "", /single-user/i);
@@ -825,8 +873,8 @@ test("Disable CLI telemetry defaults on, persists toggle changes, and compliance
 	assert.equal(savedPayloads.at(-1)?.disableTelemetry, false);
 	assert.equal(savedPayloads.at(-1)?.allowBackgroundUse, false);
 	assert.equal(telemetryWarning()?.closest("details"), advanced());
-	assert.match(telemetryWarning()?.textContent ?? "", /Privacy notice/i);
-	assert.equal(riskSummary(), null, "telemetry toggle must not trigger the outside-Advanced ToS risk notice");
+	assert.match(telemetryWarning()?.textContent ?? "", /telemetry may be sent to Google/i);
+	assert.equal(riskSummary(), null, "telemetry toggle must not trigger the usage reminder");
 
 	assert.equal(allowBackgroundUseToggle()?.closest("details"), advanced());
 	assert.equal(allowBackgroundUseToggle()?.getAttribute("aria-checked"), "false");
@@ -834,37 +882,49 @@ test("Disable CLI telemetry defaults on, persists toggle changes, and compliance
 	await act(async () => allowBackgroundUseToggle()!.click());
 	assert.equal(allowBackgroundUseToggle()?.getAttribute("aria-checked"), "true");
 	assert.equal(savedPayloads.at(-1)?.allowBackgroundUse, true);
-	assert.equal(backgroundWarning()?.closest("details"), advanced());
-	assert.match(backgroundWarning()?.textContent ?? "", /Moderate ToS risk/i);
-	assert.match(backgroundWarning()?.textContent ?? "", /Antigravity access \(not your Google account\)/i);
-	assert.doesNotMatch(backgroundWarning()?.textContent ?? "", /quota/i);
-	assert.equal(riskSummary()?.closest("details"), null);
-	assert.match(riskSummary()?.textContent ?? "", /Increased Antigravity Terms of Service risk \(moderate\): Allow background use is enabled\./);
+	assert.match(riskSummary()?.textContent ?? "", /Current risk of violating the Antigravity Terms of Service: Moderate to high\./);
+	assert.equal(riskSummary()?.closest("summary"), advanced().querySelector("summary"));
+	assert.match(riskSummary()?.textContent ?? "", /Usage options enabled/);
 
 	assert.equal(ackContextPreloadingToggle()?.closest("details"), advanced());
 	assert.equal(ackContextPreloadingToggle()?.getAttribute("aria-checked"), "false");
 	await act(async () => ackContextPreloadingToggle()!.click());
 	assert.equal(ackContextPreloadingToggle()?.getAttribute("aria-checked"), "true");
 	assert.equal(savedPayloads.at(-1)?.ackContextPreloading, true);
-	assert.equal(ackWarning()?.closest("details"), advanced());
-	assert.match(ackWarning()?.textContent ?? "", /Low ToS risk/i);
-	assert.doesNotMatch(ackWarning()?.textContent ?? "", /quota/i);
-	assert.equal(riskSummary()?.closest("details"), null);
-	assert.match(
-		riskSummary()?.textContent ?? "",
-		/Increased Antigravity Terms of Service risk \(moderate\): Allow background use and ACK context preloading are enabled\./,
-	);
+	assert.equal(riskSummary()?.closest("summary"), advanced().querySelector("summary"));
+	assert(riskSummary(), "show a reminder while a usage option is enabled");
 
 	await act(async () => allowBackgroundUseToggle()!.click());
 	assert.equal(allowBackgroundUseToggle()?.getAttribute("aria-checked"), "false");
 	assert.equal(savedPayloads.at(-1)?.allowBackgroundUse, false);
-	assert.equal(backgroundWarning(), null);
-	assert.match(riskSummary()?.textContent ?? "", /Increased Antigravity Terms of Service risk \(low\): ACK context preloading is enabled\./);
+	assert.match(riskSummary()?.textContent ?? "", /Usage options enabled/);
+	assert.match(riskSummary()?.textContent ?? "", /Moderate\./);
 
 	await act(async () => ackContextPreloadingToggle()!.click());
 	assert.equal(ackContextPreloadingToggle()?.getAttribute("aria-checked"), "false");
 	assert.equal(savedPayloads.at(-1)?.ackContextPreloading, false);
-	assert.equal(ackWarning(), null);
+	assert.equal(riskSummary(), null);
+
+	assert.equal(allowPluginInferenceToggle()?.closest("details"), advanced());
+	assert.equal(allowPluginInferenceToggle()?.getAttribute("aria-checked"), "false");
+	await act(async () => allowPluginInferenceToggle()!.click());
+	assert.equal(allowPluginInferenceToggle()?.getAttribute("aria-checked"), "true");
+	assert.equal(savedPayloads.at(-1)?.allowPluginInference, true);
+	assert.match(riskSummary()?.textContent ?? "", /Moderate\./);
+	assert.equal(riskSummary()?.closest("summary"), advanced().querySelector("summary"));
+	assert(riskSummary(), "show a reminder while a usage option is enabled");
+
+	await act(async () => allowBackgroundUseToggle()!.click());
+	assert(riskSummary(), "show a reminder while a usage option is enabled");
+
+	await act(async () => ackContextPreloadingToggle()!.click());
+	assert(riskSummary(), "show a reminder while a usage option is enabled");
+
+	await act(async () => allowBackgroundUseToggle()!.click());
+	await act(async () => ackContextPreloadingToggle()!.click());
+	await act(async () => allowPluginInferenceToggle()!.click());
+	assert.equal(allowPluginInferenceToggle()?.getAttribute("aria-checked"), "false");
+	assert.equal(savedPayloads.at(-1)?.allowPluginInference, false);
 	assert.equal(riskSummary(), null);
 
 	await act(async () => disableTelemetryToggle()!.click());

@@ -12,6 +12,7 @@
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "@/src/core";
 import {
 	extraction,
+	ExtractionBackgroundDisabledError,
 	ExtractionStageUnavailableError,
 	formatExtractionError,
 	getChat,
@@ -63,6 +64,9 @@ export async function POST(request: Request) {
 		}
 		if (err instanceof ProviderKeyMissingError) {
 			return Response.json(err.envelope, { status: 503 });
+		}
+		if (err instanceof ExtractionBackgroundDisabledError) {
+			return Response.json({ error: err.message }, { status: 503 });
 		}
 		if (err instanceof ExtractionStageUnavailableError) {
 			return Response.json({ error: err.message, code: "model_unavailable" }, { status: 503 });

@@ -131,6 +131,10 @@ export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<
 		if (typeof raw.allowBackgroundUse !== "boolean") return { ok: false, error: "allowBackgroundUse must be a boolean" };
 		settings.allowBackgroundUse = raw.allowBackgroundUse;
 	}
+	if (raw.allowPluginInference !== undefined) {
+		if (typeof raw.allowPluginInference !== "boolean") return { ok: false, error: "allowPluginInference must be a boolean" };
+		settings.allowPluginInference = raw.allowPluginInference;
+	}
 	if (raw.enabled !== undefined) {
 		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 		settings.enabled = raw.enabled;

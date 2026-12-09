@@ -8,7 +8,34 @@ import {
 } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { Button } from "@/components/ui/button";
-import { Toggle } from "./controls";
+import { ConnectionDialog, ConnectionFooter } from "./connection-controls";
+import { SettingsRow, Toggle } from "./controls";
+
+function AntigravityTermsNotice({ className, testId }: { className: string; testId: string }) {
+	return (
+		<p data-testid={testId} className={className}>
+			For personal single-user use (no multi-user account sharing). Subject to the{" "}
+			<a
+				href="https://antigravity.google/terms"
+				target="_blank"
+				rel="noreferrer"
+				className="underline underline-offset-2 hover:text-foreground"
+			>
+				Google Antigravity Terms of Service
+			</a>{" "}
+			(including Interactions data handling) and, when selecting Claude models, the{" "}
+			<a
+				href="https://www.anthropic.com/legal/commercial-terms"
+				target="_blank"
+				rel="noreferrer"
+				className="underline underline-offset-2 hover:text-foreground"
+			>
+				Anthropic Commercial Terms
+			</a>
+			.
+		</p>
+	);
+}
 
 export function antigravitySourceLabel(source: AntigravityRuntimeSource): string {
 	switch (source) {
@@ -46,7 +73,7 @@ export function antigravityStatusLabel(status: AntigravityStatus | null): string
 		case "ready": {
 			const ready = status.auth.signedIn && !status.models?.discovering && (status.models?.count ?? 0) > 0;
 			const label = ready ? "Ready" : "CLI installed";
-			return status.version ? `${label} · v${status.version}` : label;
+			return status.version ? `${label} v${status.version}` : label;
 		}
 		case "update-required":
 			return status.version
@@ -98,6 +125,7 @@ export function AntigravityInstallationStatus() {
 	const [disableTelemetry, setDisableTelemetry] = useState(true);
 	const [ackContextPreloading, setAckContextPreloading] = useState(false);
 	const [allowBackgroundUse, setAllowBackgroundUse] = useState(false);
+	const [allowPluginInference, setAllowPluginInference] = useState(false);
 	const [binaryPath, setBinaryPath] = useState("");
 	const [draftPath, setDraftPath] = useState("");
 	const [loaded, setLoaded] = useState(false);
@@ -110,6 +138,7 @@ export function AntigravityInstallationStatus() {
 	const [modelsRefreshing, setModelsRefreshing] = useState(false);
 	const [callbackDraft, setCallbackDraft] = useState("");
 	const [copied, setCopied] = useState(false);
+	const [signInTermsOpen, setSignInTermsOpen] = useState(false);
 
 	const request = useRef<AbortController | null>(null);
 	const settingsRead = useRef<AbortController | null>(null);
@@ -176,6 +205,7 @@ export function AntigravityInstallationStatus() {
 				setDisableTelemetry(body.settings?.antigravity?.disableTelemetry !== false);
 				setAckContextPreloading(body.settings?.antigravity?.ackContextPreloading === true);
 				setAllowBackgroundUse(body.settings?.antigravity?.allowBackgroundUse === true);
+				setAllowPluginInference(body.settings?.antigravity?.allowPluginInference === true);
 				setBinaryPath(nextBinaryPath);
 				setDraftPath((prev) => (markUnloaded || prev === prevBinaryPath ? nextBinaryPath : prev));
 				setLoaded(true);
@@ -297,6 +327,7 @@ export function AntigravityInstallationStatus() {
 		nextDisableTelemetry = disableTelemetry,
 		nextAllowBackgroundUse = allowBackgroundUse,
 		nextAckContextPreloading = ackContextPreloading,
+		nextAllowPluginInference = allowPluginInference,
 	): Promise<boolean> => {
 		const controller = new AbortController();
 		settingsWrite.current = controller;
@@ -310,6 +341,7 @@ export function AntigravityInstallationStatus() {
 			disableTelemetry: nextDisableTelemetry,
 			ackContextPreloading: nextAckContextPreloading,
 			allowBackgroundUse: nextAllowBackgroundUse,
+			allowPluginInference: nextAllowPluginInference,
 			...(trimmedPath ? { binaryPath: trimmedPath } : {}),
 		};
 		try {
@@ -332,6 +364,7 @@ export function AntigravityInstallationStatus() {
 				setDisableTelemetry(body.settings.antigravity.disableTelemetry !== false);
 				setAckContextPreloading(body.settings.antigravity.ackContextPreloading === true);
 				setAllowBackgroundUse(body.settings.antigravity.allowBackgroundUse === true);
+				setAllowPluginInference(body.settings.antigravity.allowPluginInference === true);
 				setBinaryPath(savedPath);
 				setDraftPath(savedPath);
 				notifySettingsSaved("antigravity");
@@ -464,10 +497,18 @@ export function AntigravityInstallationStatus() {
 		["downloading", "validating"].includes(status.install.phase);
 	const showSignIn =
 		status !== null && !status.auth.signedIn && ((status.state === "ready" && !canInstall) || authInFlight);
+
+	useEffect(() => {
+		if (!enabled || !showSignIn || authInFlight) {
+			setSignInTermsOpen(false);
+		}
+	}, [enabled, showSignIn, authInFlight]);
 	const showStatusRetry = !status || status.state === "error" || (needsInstall && !canInstall);
 	const showUpdateAction = status?.state === "update-required" || Boolean(status?.updates?.error);
 	const showMissingModelsRetry =
 		status?.auth.signedIn && status.state === "ready" && ((status.models?.count ?? 0) === 0 || Boolean(status.models?.error));
+
+	const hasUsageOptions = ackContextPreloading || allowBackgroundUse || allowPluginInference;
 
 	const checkAgainButton = (
 		<Button
@@ -479,7 +520,7 @@ export function AntigravityInstallationStatus() {
 			onClick={() => void refresh()}
 			data-testid="antigravity-check-again"
 		>
-			Check again
+			Check CLI status
 		</Button>
 	);
 	const updateButton = status?.updates?.eligible && (
@@ -492,7 +533,7 @@ export function AntigravityInstallationStatus() {
 			onClick={() => void changeCli("update", "POST", "Could not start the Antigravity CLI update.")}
 			data-testid="antigravity-update"
 		>
-			Update now
+			Update CLI
 		</Button>
 	);
 	const refreshModelsButton = status?.auth.signedIn && (
@@ -509,8 +550,8 @@ export function AntigravityInstallationStatus() {
 			data-testid="antigravity-refresh-models"
 		>
 			{modelsRefreshing || status.models?.discovering
-				? "Refreshing models…"
-				: "Refresh models"}
+				? "Refreshing model list…"
+				: "Refresh model list"}
 		</Button>
 	);
 
@@ -681,9 +722,7 @@ export function AntigravityInstallationStatus() {
 										variant="default"
 										className="cursor-pointer disabled:cursor-not-allowed"
 										disabled={authMutating || busy}
-										onClick={() =>
-											void sendAuthAction({ action: "start" }, "Could not start Google sign-in.")
-										}
+										onClick={() => setSignInTermsOpen(true)}
 										data-testid="antigravity-sign-in"
 									>
 										Sign in with Google
@@ -719,215 +758,243 @@ export function AntigravityInstallationStatus() {
 						<p role="alert" className="text-xs text-error">{status.updates.error}</p>
 					)}
 
-					{(allowBackgroundUse || ackContextPreloading) && (
-						<p data-testid="antigravity-risk-summary" className="text-xs text-warning">
-							{allowBackgroundUse && ackContextPreloading
-								? "Increased Antigravity Terms of Service risk (moderate): Allow background use and ACK context preloading are enabled."
-								: allowBackgroundUse
-									? "Increased Antigravity Terms of Service risk (moderate): Allow background use is enabled."
-									: "Increased Antigravity Terms of Service risk (low): ACK context preloading is enabled."}
-						</p>
-					)}
-
-					<details className="space-y-2">
-						<summary className="cursor-pointer text-xs text-muted-foreground">Advanced</summary>
-						<div className="flex flex-wrap items-center gap-2">
-							{!showStatusRetry && checkAgainButton}
-							{!showMissingModelsRetry && refreshModelsButton}
-							{!showUpdateAction && updateButton}
-							{status?.auth.signedIn && (
-								<Button
-									type="button"
-									size="xs"
-									variant="ghost"
-									className="cursor-pointer text-muted-foreground hover:text-error disabled:cursor-not-allowed"
-									disabled={authMutating || modelsRefreshing || busy}
-									onClick={() => void sendAuthAction({ action: "logout" }, "Could not sign out of Antigravity.")}
-									data-testid="antigravity-sign-out"
-								>
-									Sign out
-								</Button>
+					<details className="group/antigravity space-y-3">
+						<summary className="cursor-pointer text-xs text-muted-foreground">
+							Advanced
+							{hasUsageOptions && (
+								<span data-testid="antigravity-risk-summary" className="ml-2 text-warning group-open/antigravity:hidden">
+									Usage options enabled. Current risk of violating the Antigravity Terms of Service: {allowBackgroundUse ? "Moderate to high" : "Moderate"}.
+								</span>
 							)}
-							{status?.managedInstalled && (
-								<Button
-									type="button"
-									size="xs"
-									variant="ghost"
-									className="cursor-pointer text-muted-foreground hover:text-error disabled:cursor-not-allowed"
-									disabled={cliActionsDisabled}
-									onClick={() => void changeCli("install", "DELETE", "Could not remove the legacy Antigravity runtime.")}
-									data-testid="antigravity-remove"
-								>
-									Remove legacy runtime
-								</Button>
-							)}
-						</div>
-						{showUpdateSettings && (
-							<div className="space-y-1">
-								<div className="flex flex-wrap items-center gap-2">
-									<span className="text-xs text-foreground">Automatic CLI updates</span>
-									<Toggle
-										label="Automatic CLI updates"
-										checked={autoUpdate}
-										disabled={!loaded || saving}
-										onChange={(next) => void saveSettings(enabled, binaryPath, next)}
-									/>
-								</div>
-								{autoUpdate && (
-									<p className="text-xs text-muted-foreground">Checks daily while LearnHarness is running.</p>
-								)}
-							</div>
-						)}
-						<div className="space-y-1">
-							<div className="flex flex-wrap items-center gap-2">
-								<span className="text-xs text-foreground">Disable CLI telemetry</span>
-								<Toggle
-									label="Disable CLI telemetry"
-									checked={disableTelemetry}
-									disabled={!loaded || saving}
-									onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, next)}
-								/>
-							</div>
-							<p className="text-xs text-muted-foreground">
-								Passes <code className="font-mono">--disable-telemetry</code> to <code className="font-mono">agy acp</code>{" "}
-								(CLI). Manage Google Interactions preferences in Antigravity settings.
-							</p>
-							{!disableTelemetry && (
-								<p data-testid="antigravity-telemetry-warning" className="text-xs text-warning">
-									Privacy notice: <code className="font-mono">agy acp</code> runs without{" "}
-									<code className="font-mono">--disable-telemetry</code> and may send CLI telemetry to Google.
-								</p>
-							)}
-						</div>
-						<div className="space-y-1">
-							<div className="flex flex-wrap items-center gap-2">
-								<span className="text-xs text-foreground">ACK context preloading</span>
-								<Toggle
-									label="ACK context preloading"
-									checked={ackContextPreloading}
-									disabled={!loaded || saving}
-									onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, disableTelemetry, allowBackgroundUse, next)}
-								/>
-							</div>
-							<p className="text-xs text-muted-foreground">
-								Preload &gt;190 KB prompts with hidden ACK turns instead of the local read-only MCP context store. Off by
-								default (low ToS risk).
-							</p>
-							{ackContextPreloading && (
-								<p data-testid="antigravity-ack-warning" className="text-xs text-warning">
-									Low ToS risk: sends non-standard hidden ACK turns to work around the 190 KB limit. Only Antigravity
-									access would be affected if flagged (not your Google account).
-								</p>
-							)}
-						</div>
-						<div className="space-y-1">
-							<div className="flex flex-wrap items-center gap-2">
-								<span className="text-xs text-foreground">Allow background use</span>
-								<Toggle
-									label="Allow background use"
-									checked={allowBackgroundUse}
-									disabled={!loaded || saving}
-									onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, disableTelemetry, next)}
-								/>
-							</div>
-							<p className="text-xs text-muted-foreground">
-								Use Antigravity for automatic compaction, follow-ups, background jobs, graph extraction, and background
-								plugins. Off by default (moderate ToS risk).
-							</p>
-							{allowBackgroundUse && (
-								<p data-testid="antigravity-background-warning" className="text-xs text-warning">
-									Moderate ToS risk: unattended background inference may conflict with Google&apos;s Antigravity terms and
-									suspend your Antigravity access (not your Google account).
-								</p>
-							)}
-						</div>
-						{status?.updates?.lastSuccessAt && !status.updates.busy && !status.updates.error && (
-							<p className="text-xs text-muted-foreground">
-								Last successful update check{" "}
-								<time dateTime={status.updates.lastSuccessAt}>
-									{new Date(status.updates.lastSuccessAt).toLocaleString()}
-								</time>
-							</p>
-						)}
-						{status?.source && (
-							<p className="text-xs text-muted-foreground">
-								Runtime source: <span data-testid="antigravity-source">{antigravitySourceLabel(status.source)}</span>
-							</p>
-						)}
-						<form
-							className="flex flex-wrap items-center gap-2"
-							onSubmit={(e) => {
-								e.preventDefault();
-								if (cliActionsDisabled || draftPath.trim() === binaryPath) return;
-								void saveSettings(true, draftPath).then((ok) => {
-									if (ok) void refresh();
-								});
-							}}
-						>
-							<input
-								type="text"
-								value={draftPath}
-								onChange={(e) => setDraftPath(e.target.value)}
-								placeholder="Optional custom binary path (e.g. /usr/local/bin/agy)"
-								aria-label="Antigravity custom binary path"
-								data-testid="antigravity-binary-path"
-								disabled={cliActionsDisabled}
-								className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
+						</summary>
+						<div data-testid="antigravity-advanced-options" className="ml-4 space-y-4">
+							<AntigravityTermsNotice
+								testId="antigravity-terms-notice"
+								className="text-xs leading-relaxed text-muted-foreground"
 							/>
-							<Button
-								type="submit"
-								size="xs"
-								variant="outline"
-								className="cursor-pointer disabled:cursor-not-allowed"
-								disabled={cliActionsDisabled || draftPath.trim() === binaryPath}
-								data-testid="antigravity-binary-save"
-							>
-								Save path
-							</Button>
-							{(binaryPath || draftPath) && (
-								<Button
-									type="button"
-									size="xs"
-									variant="ghost"
-									className="cursor-pointer disabled:cursor-not-allowed"
-									disabled={cliActionsDisabled}
-									onClick={() => {
-										setDraftPath("");
-										if (binaryPath) {
-											void saveSettings(true, "").then((ok) => {
-												if (ok) void refresh();
-											});
+							<section className="space-y-2">
+								<h3 className="text-xs uppercase tracking-widest text-muted-foreground">CLI and connection</h3>
+								<div className="flex flex-wrap items-center gap-2">
+									{!showStatusRetry && checkAgainButton}
+									{!showMissingModelsRetry && refreshModelsButton}
+									{!showUpdateAction && updateButton}
+									{status?.auth.signedIn && (
+										<Button
+											type="button"
+											size="xs"
+											variant="ghost"
+											className="cursor-pointer text-muted-foreground hover:text-error disabled:cursor-not-allowed"
+											disabled={authMutating || modelsRefreshing || busy}
+											onClick={() => void sendAuthAction({ action: "logout" }, "Could not sign out of Antigravity.")}
+											data-testid="antigravity-sign-out"
+										>
+											Sign out of Antigravity
+										</Button>
+									)}
+									{status?.managedInstalled && (
+										<Button
+											type="button"
+											size="xs"
+											variant="ghost"
+											className="cursor-pointer text-muted-foreground hover:text-error disabled:cursor-not-allowed"
+											disabled={cliActionsDisabled}
+											onClick={() => void changeCli("install", "DELETE", "Could not remove the legacy Antigravity runtime.")}
+											data-testid="antigravity-remove"
+										>
+											Remove legacy runtime
+										</Button>
+									)}
+								</div>
+								{showUpdateSettings && (
+									<SettingsRow
+										label="Automatic CLI updates"
+										hint={
+											<>
+												{autoUpdate && "Checks daily while LearnHarness is running."}
+												{status?.updates?.lastSuccessAt && !status.updates.busy && !status.updates.error && (
+													<span className="block">
+														Last successful update check{" "}
+														<time dateTime={status.updates.lastSuccessAt}>
+															{new Date(status.updates.lastSuccessAt).toLocaleString()}
+														</time>
+													</span>
+												)}
+											</>
 										}
-									}}
-									data-testid="antigravity-binary-clear"
+									>
+										<Toggle
+											label="Automatic CLI updates"
+											checked={autoUpdate}
+											disabled={!loaded || saving}
+											onChange={(next) => void saveSettings(enabled, binaryPath, next)}
+										/>
+									</SettingsRow>
+								)}
+								<SettingsRow
+									label="Disable CLI telemetry"
+									hint={
+										<>
+											Manage Google Interactions separately in Antigravity settings.
+											{!disableTelemetry && (
+												<span data-testid="antigravity-telemetry-warning" className="block text-warning">
+													CLI telemetry may be sent to Google.
+												</span>
+											)}
+										</>
+									}
 								>
-									Clear
-								</Button>
-							)}
-						</form>
-						<p data-testid="antigravity-terms-notice" className="text-xs leading-relaxed text-muted-foreground">
-							For personal single-user use (no multi-user account sharing). Subject to the{" "}
-							<a
-								href="https://antigravity.google/terms"
-								target="_blank"
-								rel="noreferrer"
-								className="underline underline-offset-2 hover:text-foreground"
-							>
-								Google Antigravity Terms of Service
-							</a>{" "}
-							(including Interactions data handling) and, when selecting Claude models, the{" "}
-							<a
-								href="https://www.anthropic.com/legal/commercial-terms"
-								target="_blank"
-								rel="noreferrer"
-								className="underline underline-offset-2 hover:text-foreground"
-							>
-								Anthropic Commercial Terms
-							</a>
-							.
-						</p>
+									<Toggle
+										label="Disable CLI telemetry"
+										checked={disableTelemetry}
+										disabled={!loaded || saving}
+										onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, next)}
+									/>
+								</SettingsRow>
+								{status?.source && (
+									<p className="text-xs text-muted-foreground">
+										Runtime source: <span data-testid="antigravity-source">{antigravitySourceLabel(status.source)}</span>
+									</p>
+								)}
+								<form
+									className="flex flex-wrap items-center gap-2"
+									onSubmit={(e) => {
+										e.preventDefault();
+										if (cliActionsDisabled || draftPath.trim() === binaryPath) return;
+										void saveSettings(true, draftPath).then((ok) => {
+											if (ok) void refresh();
+										});
+									}}
+								>
+									<input
+										type="text"
+										value={draftPath}
+										onChange={(e) => setDraftPath(e.target.value)}
+										placeholder="Optional custom binary path (e.g. /usr/local/bin/agy)"
+										aria-label="Antigravity custom binary path"
+										data-testid="antigravity-binary-path"
+										disabled={cliActionsDisabled}
+										className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
+									/>
+									<Button
+										type="submit"
+										size="xs"
+										variant="outline"
+										className="cursor-pointer disabled:cursor-not-allowed"
+										disabled={cliActionsDisabled || draftPath.trim() === binaryPath}
+										data-testid="antigravity-binary-save"
+									>
+										Save path
+									</Button>
+									{(binaryPath || draftPath) && (
+										<Button
+											type="button"
+											size="xs"
+											variant="ghost"
+											className="cursor-pointer disabled:cursor-not-allowed"
+											disabled={cliActionsDisabled}
+											onClick={() => {
+												setDraftPath("");
+												if (binaryPath) {
+													void saveSettings(true, "").then((ok) => {
+														if (ok) void refresh();
+													});
+												}
+											}}
+											data-testid="antigravity-binary-clear"
+										>
+											Clear
+										</Button>
+									)}
+								</form>
+							</section>
+							<section className="space-y-2">
+								<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Model usage</h3>
+								<p data-testid="antigravity-usage-notice" className="text-xs text-warning">
+									These options are off by default. They may conflict with{" "}
+									<a href="https://antigravity.google/terms/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">Section 6(b) of Google’s Antigravity Terms</a>, whose wording leaves room for interpretation. Google’s interpretation and enforcement may change at any time. Violations may lead to suspension of your Antigravity access, without affecting your broader Google account.
+								</p>
+								<SettingsRow label="ACK context preloading" hint={"Use more of the model’s context window by splitting prompts over 190 KB across hidden ACK turns. With this off, older context stays in the local read-only MCP store. Moderate risk."}>
+									<Toggle
+										label="ACK context preloading"
+										checked={ackContextPreloading}
+										disabled={!loaded || saving}
+										onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, disableTelemetry, allowBackgroundUse, next)}
+									/>
+								</SettingsRow>
+								<SettingsRow label="Allow background use" hint={"Use Antigravity for automatic compaction, follow-ups, background jobs and graph extraction. Moderate to high risk."}>
+									<Toggle
+										label="Allow background use"
+										checked={allowBackgroundUse}
+										disabled={!loaded || saving}
+										onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, disableTelemetry, next)}
+									/>
+								</SettingsRow>
+								<SettingsRow label="Allow plugin inference" hint={"Let LearnHarness plugins call Antigravity directly. Background plugin calls also require Allow background use. Moderate risk depending on plugin implementation."}>
+									<Toggle
+										label="Allow plugin inference"
+										checked={allowPluginInference}
+										disabled={!loaded || saving}
+										onChange={(next) =>
+											void saveSettings(
+												enabled,
+												binaryPath,
+												autoUpdate,
+												disableTelemetry,
+												allowBackgroundUse,
+												ackContextPreloading,
+												next,
+											)
+										}
+									/>
+								</SettingsRow>
+							</section>
+						</div>
 					</details>
 				</>
+			)}
+			{enabled && showSignIn && !authInFlight && signInTermsOpen && (
+				<ConnectionDialog
+					label="Antigravity sign-in terms"
+					testid="antigravity-sign-in-dialog"
+					backdropTestid="antigravity-sign-in-dialog-backdrop"
+					busy={false}
+					onClose={() => {
+						setSignInTermsOpen(false);
+						return "closed";
+					}}
+				>
+					<h2 className="text-sm font-semibold text-foreground">Sign in with Google</h2>
+					<AntigravityTermsNotice
+						testId="antigravity-sign-in-terms-notice"
+						className="mt-3 text-xs leading-relaxed text-muted-foreground"
+					/>
+					<ConnectionFooter testid="antigravity-sign-in-dialog-footer">
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							className="cursor-pointer"
+							onClick={() => setSignInTermsOpen(false)}
+							data-testid="antigravity-sign-in-cancel"
+						>
+							Cancel
+						</Button>
+						<Button
+							type="button"
+							variant="default"
+							size="sm"
+							className="cursor-pointer disabled:cursor-not-allowed"
+							disabled={authMutating || busy}
+							onClick={() => {
+								setSignInTermsOpen(false);
+								void sendAuthAction({ action: "start" }, "Could not start Google sign-in.");
+							}}
+							data-testid="antigravity-sign-in-continue"
+						>
+							Continue
+						</Button>
+					</ConnectionFooter>
+				</ConnectionDialog>
 			)}
 		</div>
 	);

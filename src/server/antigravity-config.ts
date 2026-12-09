@@ -35,6 +35,11 @@ export function antigravityBackgroundAllowed(): boolean {
 	return antigravity?.enabled === true && antigravity.allowBackgroundUse === true;
 }
 
+export function antigravityPluginInferenceAllowed(): boolean {
+	const antigravity = settingsStore.readSettings()?.antigravity;
+	return antigravity?.enabled === true && antigravity.allowPluginInference === true;
+}
+
 const KEYRING_CACHE_TTL_MS = 3_000;
 let keyringCache: { systemRoot: string; signedIn: boolean; expiresAt: number } | null = null;
 

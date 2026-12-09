@@ -982,6 +982,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 			if (typeof rec.disableTelemetry === "boolean") antigravity.disableTelemetry = rec.disableTelemetry;
 			if (typeof rec.ackContextPreloading === "boolean") antigravity.ackContextPreloading = rec.ackContextPreloading;
 			if (typeof rec.allowBackgroundUse === "boolean") antigravity.allowBackgroundUse = rec.allowBackgroundUse;
+			if (typeof rec.allowPluginInference === "boolean") antigravity.allowPluginInference = rec.allowPluginInference;
 			if (typeof rec.binaryPath === "string" && !rec.binaryPath.includes("\0") && rec.binaryPath.trim()) {
 				antigravity.binaryPath = rec.binaryPath.trim();
 			}

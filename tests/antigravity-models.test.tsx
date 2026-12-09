@@ -297,7 +297,7 @@ test("model catalog surfaces Antigravity only when all 4 readiness gates hold, n
 
 		const statsHtml = renderToStaticMarkup(<StatsBar turns={[turn]} pricing={pricing} />);
 		assert(!statsHtml.includes("$0"));
-		assert.match(statsHtml, /data-testid="stats-cost">CLI<\/span>/);
+		assert.match(statsHtml, /data-testid="stats-cost">Antigravity<\/span>/);
 	} finally {
 		delete process.env.LH_ANTIGRAVITY_BIN;
 		writeSettings({ version: 1 });

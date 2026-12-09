@@ -24,6 +24,7 @@ import {
 	antigravityBinaryPath,
 	antigravityDisableTelemetry,
 	antigravityEnabled,
+	antigravityPluginInferenceAllowed,
 	antigravityProviderSignedIn,
 } from "./antigravity-config.ts";
 
@@ -36,6 +37,7 @@ export function antigravityNativeContextLimits(): Map<string, number> {
 export interface AntigravityAvailabilityDeps {
 	enabled?: () => boolean;
 	allowBackgroundUse?: () => boolean;
+	allowPluginInference?: () => boolean;
 	isSignedIn?: () => boolean;
 	readCache?: () => AntigravityModelsCache | null;
 	binaryPath?: () => string | undefined;
@@ -74,12 +76,14 @@ export function installAntigravityProviderSource(deps: AntigravityAvailabilityDe
 	const getDisableTelemetry = deps.disableTelemetry ?? antigravityDisableTelemetry;
 	const getAckContextPreloading = deps.ackContextPreloading ?? antigravityAckContextPreloading;
 	const getAllowBackgroundUse = deps.allowBackgroundUse ?? antigravityBackgroundAllowed;
+	const getAllowPluginInference = deps.allowPluginInference ?? antigravityPluginInferenceAllowed;
 	const resolveSync =
 		deps.resolveRuntimeSync ?? ((bin?: string) => resolveAntigravityRuntimeSync({ binaryPath: bin }));
 
 	const streamSimple = createAntigravityStream({
 		isEnabled: enabled,
 		allowBackgroundUse: getAllowBackgroundUse,
+		allowPluginInference: getAllowPluginInference,
 		binaryPath: getBinaryPath,
 		disableTelemetry: getDisableTelemetry,
 		ackContextPreloading: getAckContextPreloading,

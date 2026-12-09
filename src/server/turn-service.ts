@@ -23,7 +23,7 @@ import { QUESTION_TOOLS } from "../core/pending.ts";
 import { planBlocksFor } from "../core/plan-blocks.ts";
 import { coverageOf } from "../core/coverage.ts";
 import type { ChatStore, GraphStore } from "../core/ports.ts";
-import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
+import { ExtractionBackgroundDisabledError, type ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 
 /** Distinguish a failed canonical save from later bookkeeping failures. */
@@ -129,6 +129,10 @@ export function triggerExtraction(
 			}
 			if (err instanceof ProviderKeyMissingError) {
 				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (provider: ${err.envelope.provider})`);
+				return;
+			}
+			if (err instanceof ExtractionBackgroundDisabledError) {
+				console.info(`[chat ${chatId}] extraction skipped — ${err.message} (provider: ${err.provider ?? "unknown"})`);
 				return;
 			}
 			console.error(`[chat ${chatId}] extraction pipeline failed:`, err);

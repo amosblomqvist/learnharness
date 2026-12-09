@@ -14,6 +14,8 @@ export interface AntigravitySettings {
 	/** Opt-in: absent defaults to `false` (local read-only MCP context store); `true` uses sequential ACK chunk preloading > 190 KB. */
 	ackContextPreloading?: boolean;
 	allowBackgroundUse?: boolean;
+	/** Opt-in: absent defaults to `false`; hides Antigravity from plugin catalogs and blocks plugin inference. */
+	allowPluginInference?: boolean;
 }
 
 export type AntigravityRuntimeSource = "env" | "custom" | "managed" | "cli";

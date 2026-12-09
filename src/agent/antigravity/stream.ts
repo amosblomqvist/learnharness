@@ -1249,6 +1249,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 export interface AntigravityStreamDeps {
 	isEnabled?: () => boolean;
 	allowBackgroundUse?: () => boolean;
+	allowPluginInference?: () => boolean;
 	binaryPath?: () => string | undefined;
 	disableTelemetry?: () => boolean;
 	ackContextPreloading?: () => boolean;
@@ -1350,6 +1351,16 @@ export function createAntigravityStream(
 			if (match) void match.existing.kill();
 			turn.fail(
 				"Antigravity background use is off in this app. Enable Allow background use in Settings → Providers to run this work.",
+				"error",
+			);
+			return stream;
+		}
+
+		if (options?.metadata?.lhPluginInference === true && deps.allowPluginInference && !deps.allowPluginInference()) {
+			const match = findMatchingParked(context, options);
+			if (match) void match.existing.kill();
+			turn.fail(
+				"Antigravity plugin inference is off in this app. Enable Allow plugin inference in Settings → Providers → Antigravity → Advanced to run this work.",
 				"error",
 			);
 			return stream;

@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type Usage } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { PiEngine } from "../agent/models.ts";
+import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { markUnadmittedUsage, usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.ts";
@@ -19,6 +20,7 @@ export interface PluginInferenceDeps {
 	catalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>;
 	providerKeyPresent(provider: string): boolean | Promise<boolean>;
 	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle): PiEngine | Promise<PiEngine>;
+	antigravityPluginInferenceAllowed?: () => boolean | Promise<boolean>;
 }
 export interface PluginInferenceAdapter {
 	inference: PluginInference;
@@ -71,6 +73,30 @@ class PluginStream extends AssistantMessageEventStream {
 	}
 }
 
+const ANTIGRAVITY_PLUGIN_INFERENCE_DISABLED_ERROR =
+	"Antigravity plugin inference is off in this app. Enable Allow plugin inference in Settings → Providers → Antigravity → Advanced to run this work.";
+
+function filterPluginCatalog(raw: ModelCatalogResponse, allowAntigravity: boolean): ModelCatalogResponse {
+	const cloned = structuredClone(raw);
+	if (allowAntigravity) return cloned;
+	const slots = { ...cloned.slots };
+	for (const key of Object.keys(slots) as Array<keyof typeof slots>) {
+		if (slots[key]?.model.provider === ANTIGRAVITY_PROVIDER) slots[key] = null;
+	}
+	const rolePins = { ...cloned.rolePins };
+	for (const key of Object.keys(rolePins) as Array<keyof typeof rolePins>) {
+		if (rolePins[key]?.model.provider === ANTIGRAVITY_PROVIDER) rolePins[key] = null;
+	}
+	return {
+		...cloned,
+		models: cloned.models.filter((m) => m.provider !== ANTIGRAVITY_PROVIDER),
+		providers: cloned.providers.filter((p) => p.id !== ANTIGRAVITY_PROVIDER),
+		defaults: cloned.defaults?.model.provider === ANTIGRAVITY_PROVIDER ? null : cloned.defaults,
+		slots,
+		rolePins,
+	};
+}
+
 /** Last-known host catalog only: this does not refresh accounts behind the
  * plugin's back. Connection refresh remains owned by existing Providers flows.
  * All inference uses existing transports (including consent, quota and scope
@@ -84,16 +110,32 @@ export function createPluginInference(
 	const dependencies = (): Promise<PluginInferenceDeps> => {
 		check(signal);
 		if (injected) return Promise.resolve(injected);
-		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
-			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
+		return defaults ??= Promise.all([
+			import("./model-catalog.ts"),
+			import("../agent/models.ts"),
+			import("./keys.ts"),
+			import("./antigravity-config.ts"),
+		]).then(([catalog, models, keys, antigravityConfig]) => ({
+			catalog: catalog.modelCatalog,
+			providerKeyPresent: keys.providerKeyPresent,
+			engineForSpec: models.piEngineForSpec,
+			antigravityPluginInferenceAllowed: antigravityConfig.antigravityPluginInferenceAllowed,
 		}));
 	};
+	const antigravityAllowed = async (deps: PluginInferenceDeps, caller: AbortSignal): Promise<boolean> =>
+		deps.antigravityPluginInferenceAllowed
+			? Boolean(await bounded(deps.antigravityPluginInferenceAllowed(), caller))
+			: false;
 	const catalog = async (caller = signal) => {
 		const deps = await bounded(dependencies(), caller);
-		return structuredClone(await bounded(deps.catalog(), caller));
+		const allowAntigravity = await antigravityAllowed(deps, caller);
+		return filterPluginCatalog(await bounded(deps.catalog(), caller), allowAntigravity);
 	};
 	const available = async (spec: PluginModelSpec, caller: AbortSignal) => {
 		const deps = await bounded(dependencies(), caller);
+		if (spec.provider === ANTIGRAVITY_PROVIDER && !(await antigravityAllowed(deps, caller))) {
+			throw new Error(ANTIGRAVITY_PLUGIN_INFERENCE_DISABLED_ERROR);
+		}
 		const listing = await bounded(deps.catalog(), caller);
 		if (!listing.providers.some((p) => p.id === spec.provider)) throw new Error(`Unknown model provider: ${spec.provider}`);
 		if (!await bounded(deps.providerKeyPresent(spec.provider), caller)) {
@@ -157,7 +199,15 @@ export function createPluginInference(
 					const current = await available(spec, combined);
 					const engine = await bounded(current.engineForSpec(spec, classified === "background", lifecycle), combined);
 					if (engine.model.provider !== spec.provider || engine.model.id !== spec.id) throw new Error("Inference engine changed the explicitly selected model");
-					const providerOptions: SimpleStreamOptions = { ...safe, signal: combined, reasoning: engine.level === "off" ? undefined : engine.level, ...(typeof sessionId === "string" && sessionId.length > 0 ? { sessionId } : {}) };
+					const providerOptions: SimpleStreamOptions = {
+						...safe,
+						signal: combined,
+						reasoning: engine.level === "off" ? undefined : engine.level,
+						...(typeof sessionId === "string" && sessionId.length > 0 ? { sessionId } : {}),
+						...(spec.provider === ANTIGRAVITY_PROVIDER
+							? { metadata: { ...safe.metadata, lhPluginInference: true } }
+							: {}),
+					};
 					source = engine.streamFn(engine.model, context, providerOptions);
 					combined.addEventListener("abort", stopSource, { once: true });
 					if (combined.aborted) stopSource();
@@ -201,8 +251,8 @@ export function createPluginInference(
 		if (options.reasoning !== undefined && options.reasoning !== engine.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
 		// One-shot calls have no saved conversation. Own one routing identity per
 		// invocation (also stable across transport retries), never a plugin option.
-		// Claude Code must not retain/reuse a live process for a one-shot request.
-		const sessionId = model.provider === CLAUDE_CODE_PROVIDER ? undefined : randomUUID();
+		// Claude Code and Antigravity must not retain/reuse a live process for a one-shot request.
+		const sessionId = model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? undefined : randomUUID();
 		const source = engine.streamFn(engine.model, normalizeContext(request.context), { ...options, signal: combined, ...(sessionId ? { sessionId } : {}) });
 		for await (const event of source) {
 			if (event.type === "done" || event.type === "error") {

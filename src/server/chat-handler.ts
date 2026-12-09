@@ -113,6 +113,21 @@ function connectionBackgroundAllowed(provider: string): boolean {
 	);
 }
 
+function backgroundUseRefusal(provider: string): string | null {
+	if (provider === ANTIGRAVITY_PROVIDER) {
+		return antigravityBackgroundAllowed()
+			? null
+			: "Antigravity background use is off in this app. Enable Allow background use in Settings → Providers to run this work.";
+	}
+	if (provider === "chatgpt") {
+		return subscriptionBackgroundAllowed(provider) ? null : chatGPTStreamError("background use disabled");
+	}
+	if (isSubscriptionProvider(provider)) {
+		return subscriptionBackgroundAllowed(provider) ? null : nativeSubscriptionError(provider, "background use disabled");
+	}
+	return null;
+}
+
 /** Antigravity's auto threshold uses its discovered session capacity. */
 function configuredCompactionThreshold(provider: string, defaultThreshold: number): number | undefined {
 	return provider === ANTIGRAVITY_PROVIDER ? stores.settingsStore.readSettings()?.compaction?.thresholdTokens : defaultThreshold;
@@ -138,6 +153,7 @@ const jobRunner = createJobRunner({
 	// with the 503-envelope family instead of dying mid-run.
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+	backgroundUseDisallowed: backgroundUseRefusal,
 	// Search port wave (2026-09-20): the researcher's web_search runs on the
 	// injected port — resolved FRESH per job (key rotations land immediately).
 	// null = honestly unavailable; the dispatch-level drop (below) uses the
@@ -173,6 +189,7 @@ export const extraction = createExtractionPipeline({
 	// refuses BEFORE any batch runs (the typed throw), never mid-run.
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+	backgroundUseDisallowed: backgroundUseRefusal,
 });
 
 

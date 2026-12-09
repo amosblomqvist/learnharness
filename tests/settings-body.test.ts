@@ -374,3 +374,32 @@ describe("parseAntigravitySettingsBody & sanitizeUserSettings (allowBackgroundUs
 		assert.equal(valid?.antigravity?.allowBackgroundUse, true);
 	});
 });
+
+describe("parseAntigravitySettingsBody & sanitizeUserSettings (allowPluginInference)", () => {
+	it("parses boolean allowPluginInference and rejects non-booleans", () => {
+		const enabled = parseAntigravitySettingsBody({ enabled: true, allowPluginInference: true });
+		assert.ok(enabled.ok);
+		assert.deepEqual(enabled.settings, { enabled: true, allowPluginInference: true });
+
+		const disabled = parseAntigravitySettingsBody({ enabled: true, allowPluginInference: false });
+		assert.ok(disabled.ok);
+		assert.deepEqual(disabled.settings, { enabled: true, allowPluginInference: false });
+
+		for (const bad of ["true", 1, 0, null, {}, []]) {
+			const rejected = parseAntigravitySettingsBody({ enabled: true, allowPluginInference: bad });
+			assert.equal(rejected.ok, false);
+			if (!rejected.ok) assert.match(rejected.error, /allowPluginInference must be a boolean/);
+		}
+	});
+
+	it("sanitizes antigravity.allowPluginInference strictly as boolean, defaulting to absent (off)", () => {
+		const missing = sanitizeUserSettings({ version: 1, antigravity: { enabled: true } });
+		assert.equal(missing?.antigravity?.allowPluginInference, undefined);
+
+		const invalid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, allowPluginInference: "yes" } });
+		assert.equal(invalid?.antigravity?.allowPluginInference, undefined);
+
+		const valid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, allowPluginInference: true } });
+		assert.equal(valid?.antigravity?.allowPluginInference, true);
+	});
+});
