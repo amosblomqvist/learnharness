@@ -140,6 +140,7 @@ export function AntigravityInstallationStatus() {
 	const [callbackDraft, setCallbackDraft] = useState("");
 	const [copied, setCopied] = useState(false);
 	const [signInTermsOpen, setSignInTermsOpen] = useState(false);
+	const [riskInfoOpen, setRiskInfoOpen] = useState(false);
 
 	const request = useRef<AbortController | null>(null);
 	const settingsRead = useRef<AbortController | null>(null);
@@ -301,6 +302,7 @@ export function AntigravityInstallationStatus() {
 			setMutating(false);
 			setAuthMutating(false);
 			setModelsRefreshing(false);
+			setRiskInfoOpen(false);
 			previousStatus.current = null;
 		}
 		return () => {
@@ -837,12 +839,24 @@ export function AntigravityInstallationStatus() {
 							Advanced
 							<span
 								data-testid="antigravity-risk-summary"
-								className={`ml-2 ${hasUsageOptions ? "text-warning" : "text-muted-foreground"}`}
+								className="ml-2 text-warning"
 							>
-								{hasUsageOptions ? "Usage options enabled. " : ""}
+								{hasUsageOptions ? "Risky usage options enabled. " : ""}
 								Current risk of violating the Antigravity Terms of Service:{" "}
 								{allowBackgroundUse ? "Moderate to high" : hasUsageOptions ? "Moderate" : "Low"}.
 							</span>
+							<button
+								type="button"
+								data-testid="antigravity-risk-why"
+								className="ml-1.5 cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+								onClick={(e) => {
+									e.preventDefault();
+									e.stopPropagation();
+									setRiskInfoOpen(true);
+								}}
+							>
+								Why?
+							</button>
 						</summary>
 						<div data-testid="antigravity-advanced-options" className="ml-4 space-y-4">
 							<AntigravityTermsNotice
@@ -1071,6 +1085,73 @@ export function AntigravityInstallationStatus() {
 							data-testid="antigravity-sign-in-continue"
 						>
 							Continue
+						</Button>
+					</ConnectionFooter>
+				</ConnectionDialog>
+			)}
+			{enabled && riskInfoOpen && (
+				<ConnectionDialog
+					label="Why Antigravity risk is not zero"
+					testid="antigravity-risk-dialog"
+					backdropTestid="antigravity-risk-dialog-backdrop"
+					busy={false}
+					onClose={() => {
+						setRiskInfoOpen(false);
+						return "closed";
+					}}
+				>
+					<h2 className="text-sm font-semibold text-foreground">Why isn’t the risk zero?</h2>
+					<div className="mt-3 space-y-2.5 text-xs leading-relaxed text-muted-foreground">
+						<p>
+							Antigravity support in LearnHarness is currently in beta—proceed with caution. Even with all optional switches
+							turned off, LearnHarness is a third-party client driving Google’s unmodified{" "}
+							<code className="font-mono text-foreground">agy</code> CLI over ACP and MCP. While Google’s revised{" "}
+							<a
+								href="https://antigravity.google/terms/"
+								target="_blank"
+								rel="noopener noreferrer"
+								className="underline underline-offset-2 hover:text-foreground"
+							>
+								Antigravity Additional Terms of Service
+							</a>{" "}
+							permit this kind of integration, the wording leaves room for interpretation and Google’s enforcement can change
+							at any time.
+						</p>
+						<p>
+							The risk levels shown here (Low, Moderate, Moderate to high) are LearnHarness’s own estimates, not official
+							ratings from Google:
+						</p>
+						<ul className="list-disc space-y-1 pl-4">
+							<li>
+								<strong className="font-medium text-foreground">Low (default):</strong> Interactive chat and side questions
+								over <code className="font-mono text-foreground">agy acp</code> with declared LearnHarness MCP tools only.
+							</li>
+							<li>
+								<strong className="font-medium text-foreground">Moderate:</strong> Enabling{" "}
+								<strong className="font-medium text-foreground">ACK context preloading</strong> or{" "}
+								<strong className="font-medium text-foreground">Allow plugin inference</strong> under Advanced.
+							</li>
+							<li>
+								<strong className="font-medium text-foreground">Moderate to high:</strong> Enabling{" "}
+								<strong className="font-medium text-foreground">Allow background use</strong> (automatic compaction,
+								follow-up wakes, background jobs, or graph extraction without a direct user turn).
+							</li>
+						</ul>
+						<p>
+							If Google flags an Antigravity Terms violation, enforcement is currently scoped to Antigravity access without
+							suspending the rest of your Google account, and Google offers an appeal process.
+						</p>
+					</div>
+					<ConnectionFooter testid="antigravity-risk-dialog-footer">
+						<Button
+							type="button"
+							variant="default"
+							size="sm"
+							className="cursor-pointer"
+							onClick={() => setRiskInfoOpen(false)}
+							data-testid="antigravity-risk-dialog-close"
+						>
+							Close
 						</Button>
 					</ConnectionFooter>
 				</ConnectionDialog>
