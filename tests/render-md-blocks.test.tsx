@@ -7,12 +7,13 @@
  * transform — the React global shim below provides React.
  */
 
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 const renderToStaticMarkup = (node: React.ReactNode) => renderMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
@@ -22,7 +23,7 @@ import { ThinkingBlock } from "@/components/thinking-block";
 import { MermaidOverlay, SessionMermaidContext, chartSize } from "../components/session-overlay.tsx";
 import { renderMermaid, resolvedChartFont } from "../components/mermaid-render.ts";
 import { PlanPopup } from "../components/plan-block.tsx";
-import { MarkdownCode, codeSource } from "../components/md-blocks.tsx";
+import { MarkdownCode, MarkdownTable, codeSource, serializeTableToMarkdown } from "../components/md-blocks.tsx";
 
 function render(md: string): string {
 	return renderToStaticMarkup(<MessageResponse mode="static">{md}</MessageResponse>);
@@ -200,6 +201,207 @@ describe("md-blocks — tables", () => {
 		// Table text runs at the session prose size — no text-sm pin (the
 		// cells' own text-sm is overridden to inherit via globals.css).
 		assert.ok(!/border-collapse text-sm/.test(html), "the table itself pins no smaller text size");
+	});
+
+	async function copyRenderedTable(node: React.ReactNode): Promise<string> {
+		const dom = parseHTML("<!doctype html><html><body><div id='root'></div></body></html>");
+		const win = dom.window as unknown as Record<string, unknown>;
+		win.setTimeout = globalThis.setTimeout;
+		win.clearTimeout = globalThis.clearTimeout;
+		let copied = "";
+		const globals: Record<string, unknown> = {
+			window: dom.window,
+			document: dom.document,
+			HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element,
+			Node: dom.window.Node,
+			navigator: {
+				clipboard: {
+					writeText: async (text: string) => {
+						copied = text;
+					},
+				},
+			},
+			IS_REACT_ACT_ENVIRONMENT: true,
+		};
+		const saved = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		for (const [key, value] of Object.entries(globals)) {
+			Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+		}
+		const container = dom.document.querySelector("#root")!;
+		const root = createRoot(container);
+		try {
+			await act(async () => {
+				root.render(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
+			});
+			const button = container.querySelector('button[aria-label="Copy table"]') as HTMLButtonElement | null;
+			assert.ok(button !== null, "Copy table button mounts");
+			await act(async () => {
+				button.click();
+				await Promise.resolve();
+			});
+			return copied;
+		} finally {
+			await act(async () => {
+				root.unmount();
+			});
+			for (const [key, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	}
+
+	it("copies rendered Markdown tables with intact inline KaTeX TeX instead of rendered DOM glyphs", async () => {
+		const md = "| Name | Formula |\n| --- | --- |\n| Water | $H_2O$ |\n| Carbon dioxide | $\\text{CO}_2$ |";
+		const copied = await copyRenderedTable(<MessageResponse mode="static">{md}</MessageResponse>);
+		assert.equal(
+			copied,
+			"| Name | Formula |\n| --- | --- |\n| Water | $H_2O$ |\n| Carbon dioxide | $\\text{CO}_2$ |",
+		);
+		assert.ok(!copied.includes("\u200b"), "zero-width KaTeX spacing artifacts never leak into copied Markdown");
+		assert.ok(!copied.includes("\\\\text"), "TeX backslashes are never doubled");
+	});
+
+	it("copies synthetic mhchem phantom glyphs, legacy MathML annotations, pipe variants, multiline pmatrix, and escaped prose", async () => {
+		const copied = await copyRenderedTable(
+			<MarkdownTable>
+				<thead>
+					<tr>
+						<th style={{ textAlign: "left" }}>Case</th>
+						<th style={{ textAlign: "center" }}>Value</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr>
+						<td>mhchem</td>
+						<td>
+							<span className="katex" data-tex={"\\ce{H2O}"}>
+								<span className="katex-html" aria-hidden="true">
+									H<span style={{ color: "transparent" }}>X</span>2{"\u200b"}O
+								</span>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td>legacy</td>
+						<td>
+							<span className="katex">
+								<span className="katex-mathml">
+									{React.createElement(
+										"math",
+										null,
+										React.createElement(
+											"semantics",
+											null,
+											React.createElement("annotation", { encoding: "application/x-tex" }, "\\alpha + \\beta"),
+										),
+									)}
+								</span>
+								<span className="katex-html" aria-hidden="true">α+β</span>
+							</span>
+						</td>
+					</tr>
+					<tr>
+						<td>pipes</td>
+						<td>
+							<span className="katex" data-tex="|x|" />{" "}
+							<span className="katex" data-tex={"\\|x\\|"} />{" "}
+							<span className="katex" data-tex={"\\\\|x\\|"} />{" "}
+							<span className="katex" data-tex="||v||" />{" "}
+							<span className="katex" data-tex="a||b" />
+						</td>
+					</tr>
+					<tr>
+						<td>matrix</td>
+						<td>
+							<span className="katex" data-tex={"\\begin{pmatrix}\n1 & 0 \\\\\n0 & 1\n\\end{pmatrix}"} />
+						</td>
+					</tr>
+					<tr>
+						<td>prose</td>
+						<td>
+							{"a | b"}
+							<br />
+							{"c \\ d"}
+						</td>
+					</tr>
+				</tbody>
+			</MarkdownTable>,
+		);
+		const lines = copied.split("\n");
+		assert.equal(lines.length, 7, "multiline data-tex and <br> flatten to single-line GFM rows");
+		assert.equal(lines[0], "| Case | Value |");
+		assert.equal(lines[1], "| :--- | :---: |");
+		assert.equal(lines[2], "| mhchem | $\\ce{H2O}$ |");
+		assert.ok(!copied.includes("HX2\u200bO"), "transparent phantom glyph never leaks");
+		assert.ok(!copied.includes("\\\\ce"), "mhchem backslash is never doubled");
+		assert.equal(lines[3], "| legacy | $\\alpha + \\beta$ |");
+		assert.equal(lines[4], "| pipes | $\\|x\\|$ $\\|x\\|$ $\\\\\\|x\\|$ $\\|\\|v\\|\\|$ $a\\|\\|b$ |");
+		assert.equal(lines[5], "| matrix | $\\begin{pmatrix} 1 & 0 \\\\ 0 & 1 \\end{pmatrix}$ |");
+		assert.equal(lines[6], "| prose | a \\| b c \\\\ d |");
+	});
+
+	it("serializeTableToMarkdown handles ragged rows, nested tables, headerless fallback, align attributes, and empty tables", () => {
+		const parseTable = (html: string): HTMLTableElement => {
+			const { document } = parseHTML(`<!doctype html><html><body>${html}</body></html>`);
+			const table = document.querySelector("table");
+			assert.ok(table !== null, "fixture table mounts");
+			return table as unknown as HTMLTableElement;
+		};
+
+		// Ragged rows (shorter and longer than header) + nested table + alignments
+		const complex = parseTable(`
+			<table>
+				<thead>
+					<tr>
+						<th style="text-align: right">Num</th>
+						<th align="center">Detail</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr>
+						<td>1</td>
+						<td>Outer<table><thead><tr><th>InnerH</th></tr></thead><tbody><tr><td>InnerCell</td></tr></tbody></table></td>
+						<td>Extra</td>
+					</tr>
+					<tr>
+						<td>2</td>
+					</tr>
+				</tbody>
+			</table>
+		`);
+		assert.equal(
+			serializeTableToMarkdown(complex),
+			[
+				"| Num | Detail |  |",
+				"| ---: | :---: | --- |",
+				"| 1 | Outer InnerH InnerCell | Extra |",
+				"| 2 |  |  |",
+			].join("\n"),
+		);
+
+		// Headerless table falls back to first direct row as GFM header
+		const headerless = parseTable(`
+			<table>
+				<tbody>
+					<tr><td>A | B</td><td><span class="katex" data-tex="\\frac{1}{2}">1/2</span></td></tr>
+					<tr><td>C \\ D</td><td><span class="katex-display"><span class="katex" data-tex="a\r\nb">ab</span></span></td></tr>
+				</tbody>
+			</table>
+		`);
+		assert.equal(
+			serializeTableToMarkdown(headerless),
+			[
+				"| A \\| B | $\\frac{1}{2}$ |",
+				"| --- | --- |",
+				"| C \\\\ D | $$a b$$ |",
+			].join("\n"),
+		);
+
+		// Empty table returns empty string
+		assert.equal(serializeTableToMarkdown(parseTable("<table></table>")), "");
+		assert.equal(serializeTableToMarkdown(parseTable("<table><thead><tr></tr></thead></table>")), "");
 	});
 });
 

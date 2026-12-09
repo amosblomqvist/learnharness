@@ -32,14 +32,13 @@ import { CheckIcon, CopyIcon, MaximizeIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
 	CodeBlock,
-	extractTableDataFromElement,
-	tableDataToMarkdown,
 	useIsCodeFenceIncomplete,
 } from "streamdown";
 import type { ExtraProps } from "streamdown";
 import { MERMAID_FONT_SIZE, renderMermaid } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { readSourceText } from "@/components/selection-text";
 import { chartSize, useChartFont, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
 import { BUILTIN_MERMAID_LANGUAGE, PluginCodeBlock } from "@/components/plugin-renderers";
@@ -359,11 +358,79 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 
 // ─── Tables (the Streamdown `table` override) ────────────────────────────────
 
+function escapeTableProseSlice(slice: string): string {
+	return slice.replace(/\s*[\r\n]+\s*/g, " ").replace(/[\\|]/g, "\\$&");
+}
+
+function escapeTableMathSlice(slice: string): string {
+	return slice
+		.replace(/\s*[\r\n]+\s*/g, " ")
+		.replace(/(\\*)\|/g, (match, backslashes: string) => (backslashes.length % 2 === 1 ? match : `${backslashes}\\|`));
+}
+
+function serializeTableCell(cell: HTMLTableCellElement): string {
+	const { text, chunks } = readSourceText([cell]);
+	if (!text) return "";
+	let out = "";
+	let cursor = 0;
+	for (const chunk of chunks) {
+		if (!chunk.atomic) continue;
+		if (chunk.start > cursor) out += escapeTableProseSlice(text.slice(cursor, chunk.start));
+		out += escapeTableMathSlice(text.slice(chunk.start, chunk.end));
+		cursor = chunk.end;
+	}
+	if (cursor < text.length) out += escapeTableProseSlice(text.slice(cursor));
+	return out.trim();
+}
+
+function tableRowCells(row: HTMLTableRowElement): HTMLTableCellElement[] {
+	return Array.from(row.children).filter(
+		(el): el is HTMLTableCellElement => el.tagName === "TH" || el.tagName === "TD",
+	);
+}
+
+function tableColumnSeparator(cell: HTMLTableCellElement | undefined): string {
+	const align = (cell?.style?.textAlign || cell?.getAttribute("align") || "").trim().toLowerCase();
+	if (align === "left") return ":---";
+	if (align === "center") return ":---:";
+	if (align === "right") return "---:";
+	return "---";
+}
+
+/** Serialize a rendered HTML table to GFM Markdown while preserving KaTeX TeX
+ *  source (`$...$` / `$$...$$`) via `readSourceText` instead of DOM glyphs. */
+export function serializeTableToMarkdown(table: HTMLTableElement): string {
+	const directRows = Array.from(table.querySelectorAll("tr")).filter((row) => row.closest("table") === table);
+	const theadRows = directRows.filter((row) => row.parentElement?.tagName === "THEAD");
+	const bodyRows = directRows.filter((row) => row.parentElement?.tagName !== "THEAD");
+	const headerRow = theadRows[0] ?? directRows[0];
+	if (!headerRow) return "";
+	const dataRows = theadRows.length > 0 ? [...theadRows.slice(1), ...bodyRows] : directRows.slice(1);
+	const headerCells = tableRowCells(headerRow);
+	const dataCells = dataRows.map(tableRowCells);
+	const colCount = Math.max(headerCells.length, ...dataCells.map((cells) => cells.length));
+	if (colCount === 0) return "";
+	const formatRow = (cells: readonly HTMLTableCellElement[]): string => {
+		const values: string[] = [];
+		for (let i = 0; i < colCount; i++) {
+			const cell = cells[i];
+			values.push(cell ? serializeTableCell(cell) : "");
+		}
+		return `| ${values.join(" | ")} |`;
+	};
+	const separators = Array.from({ length: colCount }, (_, i) => tableColumnSeparator(headerCells[i]));
+	return [
+		formatRow(headerCells),
+		`| ${separators.join(" | ")} |`,
+		...dataCells.map(formatRow),
+	].join("\n");
+}
+
 /** A plain PROSE table: no wrapper box, no button rows — just the table
  *  (streamdown's inner cells keep their padding/typography; the hairline
  *  rules live in globals.css on the data-streamdown attributes) inside a
  *  horizontal-scroller for wide ones, with the corner copy. The copy
- *  serializes the REAL DOM table (the library's own extractor → Markdown). */
+ *  serializes the REAL DOM table via `serializeTableToMarkdown`. */
 export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const { children, node, ...rest } = props;
@@ -378,7 +445,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 				// corner is fixed to the wrapper, not the scrolling table).
 				className="absolute top-1 right-1 z-10"
 				label="Copy table"
-				getText={() => (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
+				getText={() => (ref.current ? serializeTableToMarkdown(ref.current) : "")}
 			/>}
 			<div className="overflow-x-auto">
 				<table
