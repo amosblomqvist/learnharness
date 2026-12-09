@@ -51,6 +51,22 @@ test("plugin poses supersede dismissed-problem markers without depending on a li
   assert.equal(activeProblemOf([...pose(), marker]), null);
 });
 
+test("repeated call ids in one assistant message pair with results in order", () => {
+  const first = { ...snapshot, problemId: "first" };
+  const second = { ...snapshot, problemId: "second" };
+  const messages = [
+    { id: "assistant", role: "assistant", content: [
+      { type: "toolCall", id: "call_0", name: "coding_problem", arguments: input },
+      { type: "toolCall", id: "call_0", name: "coding_problem", arguments: input },
+    ] },
+    { id: "r1", role: "toolResult", toolCallId: "call_0", toolName: "coding_problem", content: [], isError: false, details: { pluginProblem: first } },
+    { id: "r2", role: "toolResult", toolCallId: "call_0", toolName: "coding_problem", content: [], isError: false, details: { pluginProblem: second } },
+  ] as unknown as LhMessage[];
+  const base = { messageId: "assistant", toolCallId: "call_0", toolName: "coding_problem" };
+  assert.equal(pluginProblemForCall(messages, { ...base, contentIndex: 0 })?.problemId, "first");
+  assert.equal(pluginProblemForCall(messages, { ...base, contentIndex: 1 })?.problemId, "second");
+});
+
 test("pose details cannot bind to another call occurrence or an old repeated call id", () => {
   const messages = pose(), occurrence = { messageId: "assistant-call-p", contentIndex: 0, toolCallId: "call-p", toolName: "coding_problem" };
   assert.ok(pluginProblemForCall(messages, occurrence));

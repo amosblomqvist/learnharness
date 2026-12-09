@@ -125,10 +125,14 @@ export function readContentSpans(text: string): ContentSpan[] {
 			display = size >= 2 && /^[ \t]{0,3}$/.test(before) && !text.slice(i + size, eol < 0 ? text.length : eol).includes("$");
 			if (display) {
 				let start = eol;
-				while (start >= 0 && start < text.length) {
+				while (start >= 0 && start < barrier) {
 					start++;
+					if (start >= barrier) break;
 					const next = text.indexOf("\n", start);
-					const match = /^([ \t]{0,3})(\$+)[ \t]*\r?$/.exec(text.slice(start, next < 0 ? text.length : next));
+					const lineEnd = next < 0 ? text.length : next;
+					// Same barrier as inline `$` and `\(`: a `$$` inside a fence must not end the math.
+					if (lineEnd > barrier) break;
+					const match = /^([ \t]{0,3})(\$+)[ \t]*\r?$/.exec(text.slice(start, lineEnd));
 					if (match && match[2]!.length >= size) { at = start + match[1]!.length; close = match[2]!; after = at + close.length; break; }
 					start = next;
 				}
