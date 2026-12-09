@@ -674,14 +674,20 @@ describe("PracticeDock DOM persistence and worst-case statement boundaries", () 
 			);
 			const bar = env.host.querySelector<HTMLButtonElement>('[data-testid="practice-dock-bar"]')!;
 			assert.match(bar.className, /\bmin-w-0\b/);
-			const spans = bar.querySelectorAll("span");
-			assert.equal(spans.length, 2);
-			assert.match(spans[0]!.className, /\bshrink-0\b/);
-			assert.equal(spans[0]!.textContent, "Problem");
-			assert.match(spans[1]!.className, /\bmin-w-0\b/);
-			assert.match(spans[1]!.className, /\bflex-1\b/);
-			assert.match(spans[1]!.className, /\btruncate\b/);
-			assert.equal(spans[1]!.textContent, String(statement));
+			const directSpans = [...bar.children].filter((el): el is HTMLSpanElement => el.tagName.toLowerCase() === "span");
+			assert.equal(directSpans.length, 2);
+			assert.match(directSpans[0]!.className, /\bshrink-0\b/);
+			assert.equal(directSpans[0]!.textContent, "Problem");
+			assert.match(directSpans[1]!.className, /\bmin-w-0\b/);
+			assert.match(directSpans[1]!.className, /\bflex-1\b/);
+			const preview = directSpans[1]!.querySelector<HTMLElement>("[data-question-preview]");
+			assert.ok(preview);
+			assert.equal(preview.querySelectorAll("ol, li, p, pre, button, a").length, 0);
+			if (statement === giantSevenPoint) {
+				assert.match(preview.textContent ?? "", /Carefully analyze step 1/);
+			} else {
+				assert.equal((preview.textContent ?? "").trim(), String(statement));
+			}
 			assert.ok(env.host.querySelector('[data-testid="practice-thinking-field"]'));
 		}
 
@@ -701,6 +707,50 @@ describe("PracticeDock DOM persistence and worst-case statement boundaries", () 
 		assert.equal(scrollArea.querySelectorAll("li").length, 7);
 		assert.match(scrollArea.textContent ?? "", /Carefully analyze step 7/);
 		assert.ok(env.host.querySelector('[data-testid="practice-dock-collapse"]'));
+	});
+
+	it("renders inline LaTeX and Markdown in the collapsed bar via QuestionPreview without raw delimiters", async () => {
+		const env = await mountPracticeDom();
+		const statement = String.raw`Explain how $CO_2$ and the $H^+$-pump drive **bold** transport across $\frac{1}{2}$ of the gradient.`;
+		await env.render(
+			<PracticeDock
+				problemCallId="call_p1"
+				input={{ statement }}
+				expanded={false}
+				onExpand={() => {}}
+				onCollapse={() => {}}
+				onSubmit={() => {}}
+			/>,
+		);
+		const bar = env.host.querySelector<HTMLButtonElement>('[data-testid="practice-dock-bar"]')!;
+		assert.ok(bar.classList.contains("active:bg-accent/60"));
+		const preview = bar.querySelector<HTMLElement>("[data-question-preview]");
+		assert.ok(preview, "collapsed practice bar renders QuestionPreview");
+		const katexSpans = [...preview.querySelectorAll<HTMLElement>("span.katex")];
+		assert.deepEqual(
+			katexSpans.map((node) => node.getAttribute("data-tex")),
+			["CO_2", "H^+", String.raw`\frac{1}{2}`],
+		);
+		assert.equal(preview.querySelectorAll(".katex-error").length, 0);
+		assert.equal(preview.querySelector("strong")?.textContent, "bold");
+		const text = bar.textContent ?? "";
+		assert.ok(!text.includes("$CO_2$"));
+		assert.ok(!text.includes("$H^+$"));
+		assert.ok(!text.includes("**bold**"));
+
+		// Expanded view preserves Hide button active press styling.
+		await env.render(
+			<PracticeDock
+				problemCallId="call_p1"
+				input={{ statement }}
+				expanded={true}
+				onExpand={() => {}}
+				onCollapse={() => {}}
+				onSubmit={() => {}}
+			/>,
+		);
+		const collapseBtn = env.host.querySelector<HTMLButtonElement>('[data-testid="practice-dock-collapse"]')!;
+		assert.ok(collapseBtn.classList.contains("active:scale-[0.97]"));
 	});
 });
 
