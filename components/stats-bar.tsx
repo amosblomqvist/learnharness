@@ -3,16 +3,11 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ANTIGRAVITY_PROVIDER, contextWindowForModel, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
-import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
+import { formatTokens, formatUsd, planCostLabel, prettyModel, cliUsageLabel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
-
-function cliUsageLabel(model: string): "Antigravity" | "CLI" | undefined {
-	if (model.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) return "Antigravity";
-	if (model.startsWith(`${CLAUDE_CODE_PROVIDER}:`)) return "CLI";
-}
 
 export function formatContextMeasurement(tokens: number | null, limit: number | null): string {
 	const numerator = tokens === null ? "?" : formatTokens(tokens);
@@ -25,7 +20,7 @@ export function contextLimitForModel(model: string | undefined, limits: Readonly
 	cliWindow: ReturnType<typeof cliContextWindowOf> = null): number | null {
 	if (!model) return null;
 	if (model.startsWith(`${CLAUDE_CODE_PROVIDER}:`)) return cliWindow?.model === model ? cliWindow.tokens : null;
-	return contextWindowForModel(model, limits?.get(model), null) ?? null;
+	return contextWindowForModel(model, limits?.get(model), cliWindow) ?? null;
 }
 
 /**
@@ -167,8 +162,11 @@ export function StatsBar({
 							{selectedModel?.startsWith(`${CLAUDE_CODE_PROVIDER}:`) && (
 								<p>Window reported by Claude Code; may be lower for auto-compaction.</p>
 							)}
+							{selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`) && (
+								<p>Window reported by Antigravity.</p>
+							)}
 							<div className="flex justify-between gap-2">
-								<span>{subscription ? "Usage" : "Total cost"}</span>
+								<span>{subscription > 0 || (pricedCount === 0 && (providers.length > 0 || cliProviders.length > 0)) ? "Usage" : "Total cost"}</span>
 								<span className="tabular-nums text-card-foreground">{costLabel}</span>
 							</div>
 							{cacheHitRate !== null && (

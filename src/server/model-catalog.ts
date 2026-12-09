@@ -56,6 +56,7 @@ import type { ModelCatalogHttpResponse } from "../core/contracts/model-catalog-h
 import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolution.ts";
 import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { antigravityAvailable, antigravityNativeContextLimits } from "./antigravity-provider.ts";
+import { antigravityPluginInferenceAllowed } from "./antigravity-config.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
@@ -265,11 +266,18 @@ export function modelCatalog(): ModelCatalogResponse {
 export function modelCatalogHttp(): ModelCatalogHttpResponse {
 	const catalog = modelCatalog();
 	const catalogError = chatGPTStatus().catalogError;
+	const antigravityPluginAllowed = antigravityPluginInferenceAllowed();
 	return {
 		...catalog,
-		providers: catalog.providers.map((provider) => provider.id === "chatgpt" && catalogError
-			? { ...provider, catalogError }
-			: provider),
+		providers: catalog.providers.map((provider) => {
+			if (provider.id === "chatgpt" && catalogError) {
+				return { ...provider, catalogError };
+			}
+			if (provider.id === ANTIGRAVITY_PROVIDER && !antigravityPluginAllowed) {
+				return { ...provider, pluginInferenceAllowed: false };
+			}
+			return provider;
+		}),
 	};
 }
 

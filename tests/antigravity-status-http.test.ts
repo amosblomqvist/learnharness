@@ -240,3 +240,26 @@ test("POST /install during an active installation stays idempotent 202 and DELET
 	releaseInstall();
 	await installer.waitForIdle();
 });
+
+test("GET /api/antigravity passes forceRefresh on ?refresh=1 query or refresh header", async () => {
+	const seen: Array<boolean | undefined> = [];
+	const inspect = async (forceRefresh?: boolean) => {
+		seen.push(forceRefresh);
+		return sampleStatus;
+	};
+	const normal = await antigravityStatusResponse(statusReq(), inspect);
+	assert.equal(normal.status, 200);
+	const byQuery = await antigravityStatusResponse(
+		new Request("http://localhost:3000/api/antigravity?refresh=1", {
+			headers: { "x-learnharness-antigravity": "1" },
+		}),
+		inspect,
+	);
+	assert.equal(byQuery.status, 200);
+	const byHeader = await antigravityStatusResponse(
+		statusReq({ "x-learnharness-antigravity-refresh": "1" }),
+		inspect,
+	);
+	assert.equal(byHeader.status, 200);
+	assert.deepEqual(seen, [false, true, true]);
+});

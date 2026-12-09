@@ -87,17 +87,23 @@ test("official bootstrap supports the published desktop platforms and architectu
 	assert.equal(getOfficialAntigravityInstallerUrl("win32", "ia32"), null);
 });
 
-test("CLI version comparison handles the minimum compatible version", () => {
+test("CLI version comparison handles the minimum compatible version and prereleases", () => {
 
 	assert.equal(parseAntigravityCliVersion("1.5.0"), "1.5.0");
 	assert.equal(parseAntigravityCliVersion("agy 1.5.2 (abcdef)"), "1.5.2");
-	assert.equal(parseAntigravityCliVersion("antigravity v1.6.0-beta.1\nextra"), "1.6.0");
+	assert.equal(parseAntigravityCliVersion("antigravity v1.6.0-beta.1\nextra"), "1.6.0-beta.1");
+	assert.equal(parseAntigravityCliVersion("agy 1.5.22-rc.1"), "1.5.22-rc.1");
+	assert.equal(parseAntigravityCliVersion("1.5.22+build.7"), "1.5.22");
 	assert.equal(parseAntigravityCliVersion("invalid version output"), null);
 
 	assert.equal(compareSemver("1.5.0", "1.5.0"), 0);
 	assert.equal(compareSemver("1.5.1", "1.5.0"), 1);
 	assert.equal(compareSemver("1.4.9", "1.5.0"), -1);
 	assert.equal(compareSemver("2.0.0", "1.9.9"), 1);
+	assert.equal(compareSemver("1.5.0-beta.1", "1.5.0"), -1);
+	assert.equal(compareSemver("1.6.0-beta.1", "1.5.0"), 1);
+	assert.equal(compareSemver("1.5.0-alpha.2", "1.5.0-alpha.10"), -1);
+	assert.throws(() => compareSemver("1.5.abc", "1.5.0"), /Invalid semantic version/);
 });
 
 test("runtime resolution respects explicit paths, a supported CLI, and legacy managed install in that order", async (t) => {
@@ -642,4 +648,42 @@ test("readAntigravityCliVersionSyncCached does not permanently cache a transient
 	// On Windows `.cmd` isn't executed directly by execFileSync without shell, so first test guarantees non-caching of thrown errors;
 	// verify additionally that valid version string caches positively and malformed stdout does not poison next fixed binary.
 	assert.equal(parseAntigravityCliVersion(fastContent.includes("1.5.25") ? "agy 1.5.25" : ""), "1.5.25");
+});
+
+test("installOfficialAntigravityCli rejects HTML pages, oversized (>1 MiB) responses, and redacts Bearer tokens in failures", async (t) => {
+	const root = makeTempDir(t);
+	const homeDir = join(root, "home");
+	const env = { ...process.env, LOCALAPPDATA: join(homeDir, "Local") };
+	await assert.rejects(
+		installOfficialAntigravityCli({
+			homeDir,
+			env,
+			fetchFn: async () => new Response("<html>error</html>", { headers: { "content-type": "text/html; charset=utf-8" } }),
+		}),
+		/HTML page/,
+	);
+	await assert.rejects(
+		installOfficialAntigravityCli({
+			homeDir,
+			env,
+			fetchFn: async () => new Response("x".repeat(1024 * 1024 + 16), { headers: { "content-type": "text/plain" } }),
+		}),
+		/1 MiB/,
+	);
+	const leakScript = process.platform === "win32"
+		? '[Console]::Error.WriteLine("Authorization: Bearer secret-tok-123"); exit 1'
+		: 'echo "Authorization: Bearer secret-tok-123" >&2; exit 1';
+	await assert.rejects(
+		installOfficialAntigravityCli({
+			homeDir,
+			env,
+			fetchFn: async () => new Response(leakScript),
+		}),
+		(err: unknown) => {
+			assert(err instanceof Error);
+			assert.equal(err.message.includes("secret-tok-123"), false, "Bearer token must be redacted");
+			assert.match(err.message, /\[redacted\]/);
+			return true;
+		},
+	);
 });

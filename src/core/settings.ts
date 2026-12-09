@@ -185,12 +185,15 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
 		slots,
 	};
 }
+export function isExternalCliUnavailableRefusal(error: string | undefined): boolean {
+	return error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE;
+}
 /** The refusal error text (same discipline as isModelsRefusal): UI
  * consumers detect key-refused work by the wording (info tone, not
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE);
+	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || isExternalCliUnavailableRefusal(error));
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch

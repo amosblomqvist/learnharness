@@ -14,9 +14,8 @@ export function sideContextWindow(messages: readonly LhMessage[], selected: { pr
 	const model = `${selected.provider}:${selected.id}`;
 	if (selected.provider !== CLAUDE_CODE_PROVIDER && selected.provider !== ANTIGRAVITY_PROVIDER) return contextWindowForModel(model, catalogWindow);
 	const history = retry
-		? messages.filter((message) => selected.provider === CLAUDE_CODE_PROVIDER
-			? !isLocalSideBudgetFailure(message, selected.id)
-			: !(isLocalAntigravityPromptBudgetFailure(message) && message.model === selected.id))
+		? messages.filter((message) => !isLocalSideBudgetFailure(message, selected.provider, selected.id) &&
+			!(selected.provider === ANTIGRAVITY_PROVIDER && isLocalAntigravityPromptBudgetFailure(message) && message.model === selected.id))
 		: messages;
 	return contextWindowForModel(model, catalogWindow, cliContextWindowOf(history));
 }
@@ -24,9 +23,12 @@ export function sideContextWindow(messages: readonly LhMessage[], selected: { pr
 /** Historical local failures have no new persisted discriminator. Require the
  * exact SDK failure shape, identity, empty output and ALL zero usage; a matching
  * error string alone must not erase a potentially real provider response. */
-function isLocalSideBudgetFailure(message: LhMessage, model: string): boolean {
-	return message.role === "assistant" && message.provider === CLAUDE_CODE_PROVIDER && message.api === CLAUDE_CODE_API && message.model === model &&
-		message.errorMessage === SIDE_CONTEXT_BUDGET_ERROR && hasLocalFailureShape(message);
+function isLocalSideBudgetFailure(message: LhMessage, provider: string, model: string): boolean {
+	if (message.role !== "assistant" || message.provider !== provider || message.model !== model ||
+		message.errorMessage !== SIDE_CONTEXT_BUDGET_ERROR || !hasLocalFailureShape(message)) return false;
+	if (provider === CLAUDE_CODE_PROVIDER) return message.api === CLAUDE_CODE_API;
+	if (provider === ANTIGRAVITY_PROVIDER) return message.api === ANTIGRAVITY_API;
+	return false;
 }
 
 export function isLocalAntigravityPromptBudgetFailure(message: LhMessage | undefined): message is Extract<LhMessage, { role: "assistant" }> {

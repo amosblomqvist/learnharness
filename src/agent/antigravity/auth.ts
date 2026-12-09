@@ -90,10 +90,14 @@ export function parseAndValidateAntigravityOAuthUrl(rawUrl: string): ValidatedAn
 
 	if (parsed.protocol !== "https:") return null;
 	if (parsed.hostname !== "accounts.google.com") return null;
+	if (parsed.port !== "") return null;
 	const isLegacyV2 = parsed.pathname === "/o/oauth2/v2/auth";
 	const isCliV1 = parsed.pathname === "/o/oauth2/auth";
 	if (!isLegacyV2 && !isCliV1) return null;
 	if (parsed.username || parsed.password) return null;
+	for (const key of ["response_type", "state", "redirect_uri"]) {
+		if (parsed.searchParams.getAll(key).length !== 1) return null;
+	}
 	if (parsed.searchParams.get("response_type") !== "code") return null;
 
 	const state = parsed.searchParams.get("state");
@@ -190,6 +194,15 @@ export function validateManualCallbackUrl(
 		};
 	}
 
+	if (parsed.searchParams.getAll("state").length !== 1) {
+		const missing = parsed.searchParams.getAll("state").length === 0;
+		return {
+			ok: false,
+			error: missing
+				? "Redirect URL is missing the OAuth state parameter."
+				: "Redirect URL contains duplicate OAuth state parameters.",
+		};
+	}
 	const actualState = parsed.searchParams.get("state");
 	if (typeof actualState !== "string" || actualState.length === 0) {
 		return { ok: false, error: "Redirect URL is missing the OAuth state parameter." };
@@ -200,58 +213,134 @@ export function validateManualCallbackUrl(
 		return { ok: false, error: "Redirect URL state does not match the active sign-in attempt." };
 	}
 
+	if (parsed.searchParams.getAll("code").length > 1 || parsed.searchParams.getAll("error").length > 1) {
+		return { ok: false, error: "Redirect URL contains duplicate OAuth callback parameters." };
+	}
 	const code = parsed.searchParams.get("code")?.trim() ?? "";
 	const oauthError = parsed.searchParams.get("error")?.trim() ?? "";
 	if (!code && !oauthError) {
 		return { ok: false, error: "Redirect URL is missing an authorization code or error parameter." };
 	}
 
+	const sanitizedSearch = new URLSearchParams();
+	for (const [key, value] of parsed.searchParams.entries()) {
+		sanitizedSearch.append(key, value);
+	}
+	const query = sanitizedSearch.toString();
+
 	return {
 		ok: true,
-		forwardUrl: `http://127.0.0.1:${expected.port}${expectedPath}${parsed.search}`,
+		forwardUrl: `http://127.0.0.1:${expected.port}${expectedPath}${query ? `?${query}` : ""}`,
 	};
+}
+
+function forwardLoopbackOnce(
+	targetHost: "127.0.0.1" | "::1",
+	hostHeader: string,
+	port: number,
+	requestPath: string,
+	timeoutMs: number,
+): Promise<{ statusCode: number; retryable: boolean }> {
+	let receivedResponse = false;
+	return new Promise<{ statusCode: number }>((resolve, reject) => {
+		let settled = false;
+		let req: http.ClientRequest | null = null;
+		const timer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			req?.destroy(new Error("Timed out forwarding callback to local OAuth listener."));
+			reject(new Error("Timed out forwarding callback to local OAuth listener."));
+		}, Math.max(1, timeoutMs));
+		timer.unref();
+
+		const finishResolve = (statusCode: number) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve({ statusCode });
+		};
+		const finishReject = (err: Error) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			reject(err);
+		};
+
+		req = http.get(
+			{
+				hostname: targetHost,
+				port,
+				path: requestPath,
+				headers: { Host: hostHeader },
+			},
+			(res) => {
+				receivedResponse = true;
+				res.resume();
+				const statusCode = res.statusCode ?? 0;
+				let responseCompleted = false;
+				res.on("end", () => {
+					responseCompleted = true;
+					if (statusCode >= 400 || statusCode === 0) {
+						finishReject(new Error(`Local OAuth callback listener returned HTTP ${statusCode}.`));
+						return;
+					}
+					finishResolve(statusCode);
+				});
+				res.on("close", () => {
+					if (!responseCompleted) {
+						finishReject(new Error("Local OAuth callback listener closed connection early."));
+					}
+				});
+				res.on("error", (err) => {
+					finishReject(new Error(`Local OAuth callback listener response error: ${err.message}`));
+				});
+			},
+		);
+		req.on("error", (err) => {
+			finishReject(new Error(`Could not reach local OAuth callback listener: ${err.message}`));
+		});
+	}).then(
+		(res) => ({ statusCode: res.statusCode, retryable: false }),
+		(err) => Promise.reject(Object.assign(err instanceof Error ? err : new Error(String(err)), { retryable: !receivedResponse })),
+	);
+}
+
+export interface ForwardLoopbackOptions {
+	timeoutMs?: number;
+	hostHeader?: string;
 }
 
 export async function forwardLoopbackCallback(
 	forwardUrl: string,
-	timeoutMs = 10_000,
+	timeoutOrOptions: number | ForwardLoopbackOptions = 10_000,
 ): Promise<{ statusCode: number }> {
+	const timeoutMs = typeof timeoutOrOptions === "number" ? timeoutOrOptions : (timeoutOrOptions.timeoutMs ?? 10_000);
+	const explicitHostHeader = typeof timeoutOrOptions === "number" ? undefined : timeoutOrOptions.hostHeader;
 	const parsed = new URL(forwardUrl);
-	if (parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1") {
-		throw new Error("Refusing to forward callback outside 127.0.0.1.");
+	if (parsed.protocol !== "http:" || (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost")) {
+		throw new Error("Refusing to forward callback outside 127.0.0.1/localhost.");
 	}
 	const port = Number(parsed.port);
 	if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) {
 		throw new Error("Refusing to forward callback to invalid port.");
 	}
 
-	return new Promise<{ statusCode: number }>((resolve, reject) => {
-		const req = http.get(
-			{
-				hostname: "127.0.0.1",
-				port,
-				path: `${parsed.pathname}${parsed.search}`,
-				timeout: timeoutMs,
-			},
-			(res) => {
-				res.resume();
-				const statusCode = res.statusCode ?? 0;
-				res.on("end", () => {
-					if (statusCode >= 400 || statusCode === 0) {
-						reject(new Error(`Local OAuth callback listener returned HTTP ${statusCode}.`));
-						return;
-					}
-					resolve({ statusCode });
-				});
-			},
-		);
-		req.on("timeout", () => {
-			req.destroy(new Error("Timed out forwarding callback to local OAuth listener."));
-		});
-		req.on("error", (err) => {
-			reject(new Error(`Could not reach local OAuth callback listener: ${err.message}`));
-		});
-	});
+	const hostHeader = explicitHostHeader ?? `${parsed.hostname}:${port}`;
+	const requestPath = `${parsed.pathname}${parsed.search}`;
+	const deadline = Date.now() + timeoutMs;
+
+	try {
+		const res = await forwardLoopbackOnce("127.0.0.1", hostHeader, port, requestPath, timeoutMs);
+		return { statusCode: res.statusCode };
+	} catch (firstErr) {
+		const remaining = deadline - Date.now();
+		const retryable = Boolean((firstErr as { retryable?: boolean })?.retryable);
+		if (!retryable || remaining <= 0) {
+			throw firstErr;
+		}
+		const fallback = await forwardLoopbackOnce("::1", hostHeader, port, requestPath, remaining);
+		return { statusCode: fallback.statusCode };
+	}
 }
 
 export interface AntigravityAuthManagerDeps {
@@ -268,7 +357,7 @@ export interface AntigravityAuthManagerDeps {
 	clearTokenFile?: () => boolean;
 	createBrowserWrapper?: () => BrowserWrapper;
 	verifyBrowserWrapper?: (scriptPath: string) => Promise<void>;
-	forwardCallback?: (forwardUrl: string) => Promise<{ statusCode: number }>;
+	forwardCallback?: (forwardUrl: string, options?: ForwardLoopbackOptions) => Promise<{ statusCode: number }>;
 	onSignedIn?: (runtime: ResolvedAntigravityRuntime) => Promise<void> | void;
 	onAuthStateChanged?: () => void;
 	authUrlWaitMs?: number;
@@ -466,7 +555,11 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			};
 
 			try {
-				lease = acquireAntigravityProcessLease(runtime.executablePath);
+				lease = acquireAntigravityProcessLease(runtime.executablePath, undefined, {
+					env: deps.env,
+					homeDir: deps.homeDir,
+					platform,
+				});
 				const profileDir = ensureProfile();
 				await shutdownAntigravityProcesses();
 				if (attempt.cancelled) {
@@ -511,11 +604,11 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				let oauthTimedOut = false;
 				let oauthTimeoutReject: ((err: Error) => void) | null = null;
 
-				const acceptCandidateUrl = (rawUrl: string) => {
+				const acceptCandidateUrl = (rawUrl: string, source: "browser" | "stderr" | "poll") => {
 					if (attempt.cancelled || attempt.authSettled) return;
 					const validated = parseAndValidateAntigravityOAuthUrl(rawUrl);
 					if (!validated) {
-						if (!attempt.authUrl) {
+						if (source !== "poll" && !attempt.authUrl) {
 							oauthTimeoutReject?.(new Error("Antigravity emitted an invalid OAuth authorization URL."));
 						}
 						return;
@@ -549,7 +642,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 					onStderrLine: (line) => {
 						if (attempt.cancelled || attempt.authSettled) return;
 						const extracted = extractAntigravityOAuthUrlFromLine(line);
-						if (extracted) acceptCandidateUrl(extracted.rawUrl);
+						if (extracted) acceptCandidateUrl(extracted.rawUrl, extracted.source);
 					},
 				});
 				attempt.client = client;
@@ -565,11 +658,10 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 							return;
 						}
 						try {
-							const raw = fs.readFileSync(capturedUrlPath, "utf8").trim();
-							if (raw) {
-								const firstLine = raw.split(/\r?\n/, 1)[0]?.trim() ?? "";
-								if (firstLine) acceptCandidateUrl(firstLine);
-							}
+							const rawText = fs.readFileSync(capturedUrlPath, "utf8");
+							if (!rawText.endsWith("\n")) return;
+							const firstLine = rawText.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
+							if (firstLine) acceptCandidateUrl(firstLine, "poll");
 						} catch {
 							// file not written yet
 						}
@@ -681,8 +773,22 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		current.phase = "verifying";
 		syncSnapshotFromAttempt(current);
 
+		let redirectHostHeader: string | undefined;
+		if (current.redirectUri) {
+			try {
+				if (new URL(current.redirectUri).hostname === "localhost") {
+					redirectHostHeader = `localhost:${current.callbackPort}`;
+				}
+			} catch {
+				// Ignore malformed internal redirectUri
+			}
+		}
+
 		try {
-			await forwardCallback(validated.forwardUrl);
+			await forwardCallback(
+				validated.forwardUrl,
+				redirectHostHeader ? { hostHeader: redirectHostHeader } : undefined,
+			);
 		} catch (err) {
 			if (active === current && !current.cancelled && !current.authSettled) {
 				current.phase = "waiting";
@@ -692,11 +798,20 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			throw new AntigravityAuthError(msg, 502);
 		}
 
+		let settleTimer: ReturnType<typeof setTimeout> | null = null;
 		const settleTimeout = new Promise<void>((resolve) => {
-			const t = setTimeout(resolve, 10_000);
-			t.unref();
+			settleTimer = setTimeout(resolve, 10_000);
+			settleTimer.unref();
 		});
-		await Promise.race([current.completionPromise, settleTimeout]);
+		try {
+			await Promise.race([current.completionPromise, settleTimeout]);
+		} finally {
+			if (settleTimer) clearTimeout(settleTimer);
+		}
+		if (active === current && !current.cancelled && !current.authSettled && current.phase === "verifying") {
+			current.phase = "waiting";
+			syncSnapshotFromAttempt(current);
+		}
 		return getState();
 	}
 
@@ -745,7 +860,13 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			if (active) await cancelAuth();
 			await shutdownAntigravityProcesses();
 			const runtime = typeof runtimeOrResolver === "function" ? await runtimeOrResolver() : runtimeOrResolver;
-			if (runtime) lease = acquireAntigravityProcessLease(runtime.executablePath);
+			if (runtime) {
+				lease = acquireAntigravityProcessLease(runtime.executablePath, undefined, {
+					env: deps.env,
+					homeDir: deps.homeDir,
+					platform,
+				});
+			}
 			const profileDir = runtime || deps.ensureProfile
 				? ensureProfile()
 				: resolveAntigravityProfileDir({ authFile: deps.authFile, env: deps.env });

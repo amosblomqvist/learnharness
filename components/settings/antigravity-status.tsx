@@ -144,6 +144,7 @@ export function AntigravityInstallationStatus() {
 	const request = useRef<AbortController | null>(null);
 	const settingsRead = useRef<AbortController | null>(null);
 	const settingsWrite = useRef<AbortController | null>(null);
+	const actionControllerRef = useRef<AbortController | null>(null);
 	const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const openedAttemptRef = useRef<string | null>(null);
@@ -151,6 +152,8 @@ export function AntigravityInstallationStatus() {
 	const binaryPathRef = useRef("");
 	const pollFailuresRef = useRef(0);
 	const statusRef = useRef<AntigravityStatus | null>(null);
+	const mountedRef = useRef(true);
+	const generationRef = useRef(0);
 
 	const applyStatus = useCallback((nextStatus: AntigravityStatus) => {
 		pollFailuresRef.current = 0;
@@ -218,10 +221,14 @@ export function AntigravityInstallationStatus() {
 	}, []);
 
 	useEffect(() => {
+		mountedRef.current = true;
 		void read(true);
 		return () => {
+			mountedRef.current = false;
+			generationRef.current += 1;
 			settingsRead.current?.abort();
 			settingsWrite.current?.abort();
+			actionControllerRef.current?.abort();
 			clearPoll();
 			if (copiedTimer.current !== null) clearTimeout(copiedTimer.current);
 		};
@@ -232,8 +239,9 @@ export function AntigravityInstallationStatus() {
 	});
 
 	const refresh = useCallback(
-		async (silent = false) => {
+		async (silent = false, forceRefresh = false) => {
 			if (!enabled) return;
+			if (!silent) pollFailuresRef.current = 0;
 			request.current?.abort();
 			const controller = new AbortController();
 			request.current = controller;
@@ -242,17 +250,20 @@ export function AntigravityInstallationStatus() {
 				const response = await fetch("/api/antigravity", {
 					cache: "no-store",
 					signal: controller.signal,
-					headers: { "x-learnharness-antigravity": "1" },
+					headers: {
+						"x-learnharness-antigravity": "1",
+						...(forceRefresh ? { "x-learnharness-antigravity-refresh": "1" } : {}),
+					},
 				});
 				if (!response.ok) throw new Error("status unavailable");
 				const value: unknown = await response.json();
 				if (!isValidAntigravityStatus(value)) throw new Error("invalid status");
-				if (!controller.signal.aborted) {
+				if (!controller.signal.aborted && mountedRef.current) {
 					applyStatus(value);
 					setError(null);
 				}
 			} catch {
-				if (controller.signal.aborted) return;
+				if (controller.signal.aborted || !mountedRef.current) return;
 				if (!silent || statusRef.current === null) {
 					statusRef.current = null;
 					setStatus(null);
@@ -269,22 +280,27 @@ export function AntigravityInstallationStatus() {
 					void refresh(true);
 				}, 600 * failures);
 			} finally {
-				if (!controller.signal.aborted && !silent) setChecking(false);
+				if (!controller.signal.aborted && !silent && mountedRef.current) setChecking(false);
 			}
 		},
-		[enabled, applyStatus],
+		[enabled, applyStatus, clearPoll],
 	);
 
 	useEffect(() => {
 		if (enabled) {
 			void refresh();
 		} else {
+			generationRef.current += 1;
 			clearPoll();
 			request.current?.abort();
+			actionControllerRef.current?.abort();
 			pollFailuresRef.current = 0;
 			statusRef.current = null;
 			setStatus(null);
 			setChecking(false);
+			setMutating(false);
+			setAuthMutating(false);
+			setModelsRefreshing(false);
 			previousStatus.current = null;
 		}
 		return () => {
@@ -333,6 +349,12 @@ export function AntigravityInstallationStatus() {
 		const controller = new AbortController();
 		settingsWrite.current = controller;
 		settingsRead.current?.abort();
+		if (!nextEnabled) {
+			generationRef.current += 1;
+			clearPoll();
+			request.current?.abort();
+			actionControllerRef.current?.abort();
+		}
 		setSaving(true);
 		setError(null);
 		const trimmedPath = nextBinaryPath.trim();
@@ -383,11 +405,16 @@ export function AntigravityInstallationStatus() {
 		if (!enabled || cliActionsDisabled) return;
 		clearPoll();
 		request.current?.abort();
+		actionControllerRef.current?.abort();
+		const controller = new AbortController();
+		actionControllerRef.current = controller;
+		const gen = generationRef.current;
 		setMutating(true);
 		setError(null);
 		try {
 			const response = await fetch(`/api/antigravity/${path}`, {
 				method,
+				signal: controller.signal,
 				headers: { "x-learnharness-antigravity": "1" },
 			});
 			if (!response.ok) {
@@ -395,12 +422,14 @@ export function AntigravityInstallationStatus() {
 				throw new Error(errBody.error ?? fallbackError);
 			}
 			const value: unknown = await response.json();
+			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
 			if (isValidAntigravityStatus(value)) applyStatus(value);
-			else await refresh();
+			else await refresh(false, true);
 		} catch (err) {
+			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
 			setError(err instanceof Error ? err.message : fallbackError);
 		} finally {
-			setMutating(false);
+			if (mountedRef.current && gen === generationRef.current) setMutating(false);
 		}
 	};
 
@@ -408,11 +437,16 @@ export function AntigravityInstallationStatus() {
 		if (!enabled || authMutating) return;
 		clearPoll();
 		request.current?.abort();
+		actionControllerRef.current?.abort();
+		const controller = new AbortController();
+		actionControllerRef.current = controller;
+		const gen = generationRef.current;
 		setAuthMutating(true);
 		setError(null);
 		try {
 			const response = await fetch("/api/antigravity/auth", {
 				method: "POST",
+				signal: controller.signal,
 				headers: {
 					"Content-Type": "application/json",
 					"x-learnharness-antigravity": "1",
@@ -424,18 +458,20 @@ export function AntigravityInstallationStatus() {
 				throw new Error(errBody.error ?? fallbackError);
 			}
 			const value: unknown = await response.json();
+			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
 			if (isValidAntigravityStatus(value)) {
 				applyStatus(value);
 				if (value.auth.phase === "waiting" && value.auth.authUrl) {
 					openAuthBrowser(value.auth.attemptId, value.auth.authUrl);
 				}
 			} else {
-				await refresh();
+				await refresh(false, true);
 			}
 		} catch (err) {
+			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
 			setError(err instanceof Error ? err.message : fallbackError);
 		} finally {
-			setAuthMutating(false);
+			if (mountedRef.current && gen === generationRef.current) setAuthMutating(false);
 		}
 	};
 
@@ -443,15 +479,21 @@ export function AntigravityInstallationStatus() {
 		if (!enabled || modelsRefreshing || authMutating) return;
 		clearPoll();
 		request.current?.abort();
+		actionControllerRef.current?.abort();
+		const controller = new AbortController();
+		actionControllerRef.current = controller;
+		const gen = generationRef.current;
 		setModelsRefreshing(true);
 		setError(null);
 		try {
 			const response = await fetch("/api/antigravity/models", {
 				method: "POST",
+				signal: controller.signal,
 				headers: { "x-learnharness-antigravity": "1" },
 			});
 			if (!response.ok) {
 				const errBody = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+				if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
 				if (isValidAntigravityStatus(errBody)) {
 					applyStatus(errBody);
 				}
@@ -460,26 +502,34 @@ export function AntigravityInstallationStatus() {
 				);
 			}
 			const value: unknown = await response.json();
+			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
 			if (isValidAntigravityStatus(value)) {
 				applyStatus(value);
 			} else {
-				await refresh();
+				await refresh(false, true);
 			}
 		} catch (err) {
+			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
 			setError(err instanceof Error ? err.message : "Could not refresh Antigravity models.");
 		} finally {
-			setModelsRefreshing(false);
+			if (mountedRef.current && gen === generationRef.current) setModelsRefreshing(false);
 		}
 	};
 
 	const copyAuthLink = async (authUrl: string) => {
 		try {
-			await navigator.clipboard?.writeText(authUrl);
+			if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+				throw new Error("Clipboard unavailable");
+			}
+			await navigator.clipboard.writeText(authUrl);
+			if (!mountedRef.current) return;
 			setCopied(true);
 			if (copiedTimer.current !== null) clearTimeout(copiedTimer.current);
-			copiedTimer.current = setTimeout(() => setCopied(false), 2000);
+			copiedTimer.current = setTimeout(() => {
+				if (mountedRef.current) setCopied(false);
+			}, 2000);
 		} catch {
-			setError("Could not copy sign-in link to clipboard.");
+			if (mountedRef.current) setError("Could not copy sign-in link to clipboard.");
 		}
 	};
 
@@ -488,6 +538,7 @@ export function AntigravityInstallationStatus() {
 		busy || saving || authInFlight || authMutating || modelsRefreshing || status?.models?.discovering === true;
 	const needsInstall =
 		status !== null &&
+		status.state !== "error" &&
 		!status.updates?.eligible &&
 		!binaryPath &&
 		(status.source === null || status.source === "managed");
@@ -497,7 +548,7 @@ export function AntigravityInstallationStatus() {
 		status !== null &&
 		["downloading", "validating"].includes(status.install.phase);
 	const showSignIn =
-		status !== null && !status.auth.signedIn && ((status.state === "ready" && !canInstall) || authInFlight);
+		status !== null && !status.auth.signedIn && (status.state === "ready" || authInFlight);
 
 	useEffect(() => {
 		if (!enabled || !showSignIn || authInFlight) {
@@ -518,7 +569,7 @@ export function AntigravityInstallationStatus() {
 			variant="outline"
 			className="cursor-pointer disabled:cursor-not-allowed"
 			disabled={busy}
-			onClick={() => void refresh()}
+			onClick={() => void refresh(false, true)}
 			data-testid="antigravity-check-again"
 		>
 			Check CLI status
@@ -644,7 +695,7 @@ export function AntigravityInstallationStatus() {
 						authInFlight ? (
 							<div className="space-y-2">
 								<div className="flex flex-wrap items-center gap-2">
-									<span data-testid="antigravity-auth-status" className="text-xs text-muted-foreground">
+									<span role="status" data-testid="antigravity-auth-status" className="text-xs text-muted-foreground">
 										{status.auth.phase === "starting"
 											? "Starting Google sign-in…"
 											: status.auth.phase === "verifying"
@@ -715,7 +766,7 @@ export function AntigravityInstallationStatus() {
 											type="text"
 											value={callbackDraft}
 											onChange={(e) => setCallbackDraft(e.target.value)}
-											placeholder="Paste redirect URL (http://127.0.0.1:.../)"
+											placeholder="Paste redirect URL (http://localhost:.../auth/callback)"
 											aria-label="Paste redirect URL"
 											data-testid="antigravity-auth-callback-input"
 											disabled={authMutating}
@@ -729,7 +780,7 @@ export function AntigravityInstallationStatus() {
 											disabled={authMutating || !callbackDraft.trim()}
 											data-testid="antigravity-auth-callback-submit"
 										>
-											Submit redirect
+											{authMutating ? "Submitting…" : "Submit redirect"}
 										</Button>
 									</form>
 								)}
@@ -746,9 +797,9 @@ export function AntigravityInstallationStatus() {
 										onClick={() => setSignInTermsOpen(true)}
 										data-testid="antigravity-sign-in"
 									>
-										Sign in with Google
+										{authMutating ? "Starting…" : "Sign in with Google"}
 									</Button>
-									<span data-testid="antigravity-auth-status" className="text-xs text-muted-foreground">
+									<span role="status" data-testid="antigravity-auth-status" className="text-xs text-muted-foreground">
 										Not signed in
 									</span>
 								</div>
@@ -763,7 +814,7 @@ export function AntigravityInstallationStatus() {
 
 					{showInstallProgress && status && (
 						<div className="space-y-1" data-testid="antigravity-install-progress">
-							<p className="text-xs text-muted-foreground">
+							<p role="status" className="text-xs text-muted-foreground">
 								{antigravityInstallPhaseLabel(status.install)}
 							</p>
 						</div>
@@ -809,7 +860,7 @@ export function AntigravityInstallationStatus() {
 											onClick={() => void sendAuthAction({ action: "logout" }, "Could not sign out of Antigravity.")}
 											data-testid="antigravity-sign-out"
 										>
-											Sign out of Antigravity
+											{authMutating ? "Signing out…" : "Sign out of Antigravity"}
 										</Button>
 									)}
 									{status?.managedInstalled && (
@@ -914,10 +965,12 @@ export function AntigravityInstallationStatus() {
 											className="cursor-pointer disabled:cursor-not-allowed"
 											disabled={cliActionsDisabled}
 											onClick={() => {
+												const previousDraft = draftPath;
 												setDraftPath("");
 												if (binaryPath) {
 													void saveSettings(true, "").then((ok) => {
-														if (ok) void refresh();
+														if (ok) void refresh(false, true);
+														else if (mountedRef.current) setDraftPath(previousDraft);
 													});
 												}
 											}}
@@ -1018,5 +1071,83 @@ export function AntigravityInstallationStatus() {
 				</ConnectionDialog>
 			)}
 		</div>
+	);
+}
+
+/** Contextual background-use opt-in rendered beside non-strong model pickers only when enabled and off. */
+export function AntigravityBackgroundAccess({ provider }: { provider: string | undefined }) {
+	const [state, setState] = useState<{ enabled: boolean; allowBackgroundUse: boolean } | null>(null);
+	const [saving, setSaving] = useState(false);
+
+	const load = useCallback(async (signal?: AbortSignal) => {
+		try {
+			const response = await fetch("/api/settings", { cache: "no-store", signal });
+			if (!response.ok) return;
+			const body = (await response.json()) as { settings: UserSettings | null };
+			if (!signal?.aborted) {
+				setState({
+					enabled: body.settings?.antigravity?.enabled === true,
+					allowBackgroundUse: body.settings?.antigravity?.allowBackgroundUse === true,
+				});
+			}
+		} catch {
+			// Best-effort read
+		}
+	}, []);
+
+	useEffect(() => {
+		if (provider !== "antigravity") return;
+		const controller = new AbortController();
+		void load(controller.signal);
+		return () => controller.abort();
+	}, [provider, load]);
+
+	useSettingsSaved((section) => {
+		if (section === "antigravity" && provider === "antigravity") void load();
+	});
+
+	if (provider !== "antigravity" || !state?.enabled || state.allowBackgroundUse) return null;
+
+	const enable = async () => {
+		setSaving(true);
+		try {
+			const currentRes = await fetch("/api/settings", { cache: "no-store" });
+			const currentBody = currentRes.ok ? ((await currentRes.json()) as { settings: UserSettings | null }) : null;
+			const current = currentBody?.settings?.antigravity;
+			const payload = {
+				enabled: true,
+				autoUpdate: current?.autoUpdate !== false,
+				disableTelemetry: current?.disableTelemetry !== false,
+				ackContextPreloading: current?.ackContextPreloading === true,
+				allowBackgroundUse: true,
+				allowPluginInference: current?.allowPluginInference === true,
+				...(current?.binaryPath ? { binaryPath: current.binaryPath } : {}),
+			};
+			const response = await fetch("/api/settings/antigravity", {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(payload),
+			});
+			if (response.ok) {
+				setState({ enabled: true, allowBackgroundUse: true });
+				notifySettingsSaved("antigravity");
+			}
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	return (
+		<Button
+			type="button"
+			size="xs"
+			variant="ghost"
+			className="cursor-pointer"
+			disabled={saving}
+			onClick={() => void enable()}
+			data-testid="antigravity-enable-background"
+		>
+			Enable background use
+		</Button>
 	);
 }

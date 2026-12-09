@@ -1225,11 +1225,6 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			const ephemeralDir = this.ephemeralProfileDir;
 			this.ephemeralProfileDir = null;
 			// The bridge credentials expire with this worker; a resumed worker gets a new profile.
-			releaseEphemeralGeminiDir(ephemeralDir);
-		}
-		if (this.ephemeralProfileDir) {
-			const ephemeralDir = this.ephemeralProfileDir;
-			this.ephemeralProfileDir = null;
 			releaseEphemeralGeminiDir(ephemeralDir, true);
 		}
 		if (

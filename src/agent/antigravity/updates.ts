@@ -103,6 +103,16 @@ function normalizedPath(value: string): string {
 	return process.platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 
+function realNormalizedPath(value: string): string {
+	let resolved: string;
+	try {
+		resolved = fs.realpathSync.native(value);
+	} catch {
+		resolved = path.resolve(/* turbopackIgnore: true */ value);
+	}
+	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 function hasDirectNativeFile(bin: string): boolean {
 	try {
 		if (!fs.lstatSync(bin).isFile()) return false;
@@ -151,6 +161,7 @@ function runNativeCommand(
 			finish(`${label} timed out.`);
 			child.kill("SIGKILL");
 		}, timeoutMs);
+		timer.unref();
 		child.on("error", () => finish(`${label} could not run.`));
 		child.once("close", (code, signal) => {
 			finish(code === 0 ? null : `${label} exited with ${signal ? `signal ${signal}` : `code ${code ?? "unknown"}`}.`);
@@ -178,7 +189,7 @@ export function createAntigravityUpdateManager(deps: AntigravityUpdateManagerDep
 		const runtime = deps.currentRuntime();
 		if (runtime && runtime.source !== "managed") {
 			return runtime.kind === "cli" && runtime.source === "cli" && Boolean(runtime.version)
-				&& normalizedPath(runtime.executablePath) === normalizedPath(bin);
+				&& realNormalizedPath(runtime.executablePath) === realNormalizedPath(bin);
 		}
 		// A native CLI below the ACP minimum is hidden by the regular resolver.
 		const version = (deps.readVersionSync ?? readAntigravityCliVersionSyncCached)(bin);

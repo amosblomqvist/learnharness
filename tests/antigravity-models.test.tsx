@@ -38,6 +38,7 @@ const {
 	hasCachedAntigravityModels,
 	readAntigravityModelsCache,
 	readAntigravityNativeContextLimits,
+	sameAntigravityRuntime,
 	writeAntigravityModelsCache,
 } = await import("../src/agent/antigravity/models-discovery.ts");
 const { toPiAntigravityModel } = await import("../src/agent/antigravity/provider.ts");
@@ -1360,5 +1361,38 @@ test("unsupported gemini-pro-orchestrator* models are hidden during discovery an
 	assert.deepEqual(
 		piModels().getModels(ANTIGRAVITY_PROVIDER).map((m) => m.id),
 		["gemini-4-neon"],
+	);
+	assert.deepEqual(
+		readAntigravityModelsCache({ dataDir: testData })?.models.map((m) => m.id),
+		["gemini-4-neon"],
+	);
+	assert.equal(
+		sameAntigravityRuntime(
+			{ source: "cli", kind: "cli", version: "1.5.20", executablePath: "C:\\Tools\\agy.exe" },
+			{ source: "cli", kind: "cli", version: "1.5.20", executablePath: "c:\\tools\\agy.exe" },
+			"win32",
+		),
+		true,
+	);
+});
+
+test("discoverAntigravityModels rejects mid-discovery ACP exit instead of writing incomplete catalog", async () => {
+	const profileDir = ensureAntigravityProfile({ authFile: testAuthFile });
+	fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ token: "tok" }), { mode: 0o600 });
+	const modelsJson = JSON.stringify([
+		{ value: "model-first", name: "First Model", thoughtValues: ["low"] },
+		{ value: "model-second", name: "Second Model", thoughtValues: ["low"] },
+	]);
+	await assert.rejects(
+		discoverAntigravityModels(fakeRuntime(), {
+			authFile: testAuthFile,
+			dataDir: testData,
+			env: {
+				...process.env,
+				FAKE_ACP_MODELS_JSON: modelsJson,
+				FAKE_ACP_EXIT_AFTER_CONFIG_VALUE: "model-first",
+			},
+		}),
+		/exited unexpectedly/,
 	);
 });

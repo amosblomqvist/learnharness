@@ -187,3 +187,33 @@ for (const [description, byteOverflow, tokenOverflow, lateByteFailure] of [
 		}
 	});
 }
+
+test("sideContextWindow skips local Antigravity SIDE_CONTEXT_BUDGET_ERROR failures on retry", async () => {
+	const { sideContextWindow } = await import("../src/server/side-context-budget.ts");
+	const reported = {
+		role: "assistant" as const,
+		id: "msg-ok",
+		api: ANTIGRAVITY_API,
+		provider: "antigravity" as const,
+		model: model.id,
+		content: [{ type: "text" as const, text: "ok" }],
+		usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		stopReason: "stop" as const,
+		cliContextWindow: 256_000,
+		timestamp: 1,
+	};
+	const failed = {
+		role: "assistant" as const,
+		id: "msg-side-fail",
+		api: ANTIGRAVITY_API,
+		provider: "antigravity" as const,
+		model: model.id,
+		content: [],
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		stopReason: "error" as const,
+		errorMessage: SIDE_CONTEXT_BUDGET_ERROR,
+		timestamp: 2,
+	};
+	assert.equal(sideContextWindow([reported, failed], model, undefined, false), undefined);
+	assert.equal(sideContextWindow([reported, failed], model, undefined, true), 256_000);
+});

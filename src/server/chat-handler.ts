@@ -362,7 +362,8 @@ export async function handleChatInput(
 		return Response.json(envelope, { status: 503 });
 	}
 
-	if (input.type === "steers" && conversation.provider === ANTIGRAVITY_PROVIDER && !antigravityBackgroundAllowed()) {
+	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
+	if (callPurpose.background && conversation.provider === ANTIGRAVITY_PROVIDER && !antigravityBackgroundAllowed()) {
 		return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 	}
 
@@ -375,7 +376,6 @@ export async function handleChatInput(
 	// placement mirrors the BYOK/key gates — BEFORE appends and
 	// beginTurn, no liveness effects — and the record re-reads after
 	// because compaction appends the marker.
-	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
 	let requestCycle: SubscriptionRequestCycle | undefined;
 	const tentativeSideIds = new Set<string>();
 	const admittedSideIds = new Set<string>();

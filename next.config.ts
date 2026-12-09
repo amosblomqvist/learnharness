@@ -53,7 +53,7 @@ const nextConfig: NextConfig = {
 		"*": [
 			"**/data/**/*",
 			"**/antigravity-profile/**/*",
-			"auth.json",
+			"auth.json*",
 			"chatgpt-credentials.json*",
 			"github-copilot-credentials.json*",
 			"xai-credentials.json*",

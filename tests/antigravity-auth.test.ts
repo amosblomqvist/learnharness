@@ -41,7 +41,7 @@ import {
 	type AntigravityCheckpoint,
 } from "../src/agent/antigravity/session-cache.ts";
 import { isSensitivePath, resolveSourcePath } from "../src/agent/tools/fs-shared.ts";
-import { authEnvRecord } from "../src/core/auth-env.ts";
+import { authEnvRecord, externalCliEnv } from "../src/core/auth-env.ts";
 import type { AntigravityStatus } from "../src/core/contracts/antigravity.ts";
 import { antigravityAuthResponse } from "../src/server/antigravity.ts";
 
@@ -232,11 +232,16 @@ test("createBrowserWrapper + verifyBrowserWrapper preflight passes and emits mar
 		await verifyBrowserWrapper(wrapper.scriptPath);
 
 		const url = "https://accounts.google.com/o/oauth2/v2/auth?x=1";
-		const res = spawnSync(windows ? `"${wrapper.scriptPath}"` : wrapper.scriptPath, [windows ? `"${url}"` : url], {
-			encoding: "utf8",
-			env: process.env,
-			shell: windows,
-		});
+		const res = spawnSync(
+			windows ? (process.env.ComSpec || "cmd.exe") : wrapper.scriptPath,
+			windows ? ["/d", "/s", "/c", `""${wrapper.scriptPath}" "${url}""`] : [url],
+			{
+				encoding: "utf8",
+				env: process.env,
+				windowsHide: true,
+				windowsVerbatimArguments: windows,
+			},
+		);
 		assert.equal(res.status, 0, res.stderr || res.error?.message);
 		assert.match(res.stderr, new RegExp(ANTIGRAVITY_AUTH_URL_MARKER));
 		const extracted = extractAntigravityOAuthUrlFromLine(res.stderr.trim());
@@ -935,6 +940,83 @@ test("duplicate submitCallback during verifying fails cleanly without reverting 
 		assert.equal(fs.existsSync(modelsPath), true);
 	} finally {
 		releaseSignedIn?.();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("OAuth/callback validation rejects ports and duplicate parameters, and forwardLoopbackCallback supports localhost Host header + ::1 fallback", async () => {
+	assert.equal(
+		parseAndValidateAntigravityOAuthUrl(
+			"https://accounts.google.com:8443/o/oauth2/auth?response_type=code&state=s&redirect_uri=http%3A%2F%2F127.0.0.1%3A43210%2F",
+		),
+		null,
+	);
+	assert.equal(
+		parseAndValidateAntigravityOAuthUrl(
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&state=s1&state=s2&redirect_uri=http%3A%2F%2F127.0.0.1%3A43210%2F",
+		),
+		null,
+	);
+	assert.equal(
+		validateManualCallbackUrl(
+			"http://127.0.0.1:43210/?state=s&state=s&code=abc",
+			{ port: 43210, state: "s" },
+		).ok,
+		false,
+	);
+	assert.equal(
+		validateManualCallbackUrl(
+			"http://127.0.0.1:43210/?state=s&code=c1&code=c2",
+			{ port: 43210, state: "s" },
+		).ok,
+		false,
+	);
+
+	const localhostValid = validateManualCallbackUrl(
+		"http://localhost:43210/auth/callback?state=s&code=c1",
+		{ port: 43210, state: "s", redirectUri: "http://localhost:43210/auth/callback" },
+	);
+	assert.equal(localhostValid.ok, true);
+	if (localhostValid.ok) {
+		assert.equal(localhostValid.forwardUrl, "http://127.0.0.1:43210/auth/callback?state=s&code=c1");
+	}
+
+	let seenHost = "";
+	const srv = http.createServer((req, res) => {
+		seenHost = req.headers.host ?? "";
+		res.writeHead(200);
+		res.end("ok");
+	});
+	await new Promise<void>((resolve) => srv.listen(0, "::1", resolve));
+	try {
+		const addr = srv.address();
+		const port = typeof addr === "object" && addr ? addr.port : 0;
+		const res = await forwardLoopbackCallback(`http://localhost:${port}/auth/callback?state=s&code=c1`, 2_000);
+		assert.equal(res.statusCode, 200);
+		assert.equal(seenHost, `localhost:${port}`);
+	} finally {
+		srv.close();
+	}
+});
+
+test("isAntigravityProfileSignedIn requires real token fields and externalCliEnv strips win32 case variants", () => {
+	const root = makeTempRoot("lh-agy-token-");
+	try {
+		const authFile = path.join(root, "auth.json");
+		const profileDir = ensureAntigravityProfile({ authFile });
+		fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ email: "only-metadata@example.com" }), { mode: 0o600 });
+		assert.equal(isAntigravityProfileSignedIn({ authFile }), false);
+
+		const cliFallback = path.join(profileDir, "antigravity-cli", "antigravity-oauth-token");
+		fs.mkdirSync(path.dirname(cliFallback), { recursive: true, mode: 0o700 });
+		fs.writeFileSync(cliFallback, JSON.stringify({ refresh_token: "rt-1" }), { mode: 0o600 });
+		assert.equal(isAntigravityProfileSignedIn({ authFile }), true);
+
+		const scrubbed = externalCliEnv({ lh_desktop_api_secret: "sec", LH_DESKTOP_SERVER: "srv", KEEP: "1", NODE_ENV: "test" }, "win32");
+		assert.equal(scrubbed.lh_desktop_api_secret, undefined);
+		assert.equal(scrubbed.LH_DESKTOP_SERVER, undefined);
+		assert.equal(scrubbed.KEEP, "1");
+	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });

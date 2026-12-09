@@ -31,6 +31,19 @@ import { resolveAntigravityProfileDir } from "../agent/antigravity/profile.ts";
 export { shutdownAntigravityProcesses };
 
 const accountReads = new Map<string, Promise<{ accountEmail: string | null; usage: AntigravityStatus["usage"] }>>();
+const ACCOUNT_CACHE_KEY = Symbol.for("lh.antigravityAccountCache");
+const ACCOUNT_CACHE_TTL_MS = 60_000;
+
+interface AntigravityAccountCacheEntry {
+	key: string;
+	expiresAt: number;
+	accountEmail: string | null;
+	usage: AntigravityStatus["usage"];
+}
+
+export function invalidateAntigravityAccountCache(): void {
+	(globalThis as Record<symbol, AntigravityAccountCacheEntry | null | undefined>)[ACCOUNT_CACHE_KEY] = null;
+}
 
 const INSTALLER_KEY = Symbol.for("lh.antigravityInstaller");
 const MODELS_KEY = Symbol.for("lh.antigravityModels");
@@ -143,9 +156,13 @@ export function antigravityAuth(): AntigravityAuthManager {
 		g[ANTIGRAVITY_AUTH_KEY] = createAntigravityAuthManager({
 			isSignedIn: antigravitySignedIn,
 			disableTelemetry: antigravityDisableTelemetry,
-			onAuthStateChanged: invalidateAntigravityKeyringCache,
+			onAuthStateChanged: () => {
+				invalidateAntigravityKeyringCache();
+				invalidateAntigravityAccountCache();
+			},
 			onSignedIn: async (runtime) => {
 				invalidateAntigravityKeyringCache();
+				invalidateAntigravityAccountCache();
 				if (antigravityEnabled() && !g[ANTIGRAVITY_AUTH_KEY]?.isSigningOut()) await models.refresh(runtime);
 			},
 		});
@@ -170,8 +187,14 @@ export async function antigravitySettingsChanged(
 		reconcileBackgroundFollowUps();
 	}
 	if (previous?.enabled !== true ||
-		(current?.enabled === true && previous.binaryPath === current.binaryPath)) return;
+		(current?.enabled === true && previous.binaryPath === current.binaryPath)) {
+		if ((previous?.disableTelemetry !== false) !== (current?.disableTelemetry !== false)) {
+			invalidateAntigravityAccountCache();
+		}
+		return;
+	}
 
+	invalidateAntigravityAccountCache();
 	antigravityInstaller().abortInstall();
 	const models = antigravityModels();
 	const cancelled = models.cancelRefresh();
@@ -180,6 +203,8 @@ export async function antigravitySettingsChanged(
 	const { phase } = auth.getState();
 	if (phase === "starting" || phase === "waiting" || phase === "verifying") await auth.cancelAuth();
 	await cancelled;
+	await shutdownAntigravityProcesses();
+	piModels();
 }
 
 const HEADERS = {
@@ -238,6 +263,7 @@ export async function antigravityStatus(
 	installer: AntigravityInstallerManager = antigravityInstaller(),
 	auth: AntigravityAuthManager = antigravityAuth(),
 	models: AntigravityModelsManager = antigravityModels(),
+	options: { forceRefresh?: boolean } = {},
 ): Promise<AntigravityStatus> {
 	initAuthEnv();
 	invalidateAntigravityKeyringCache();
@@ -249,27 +275,46 @@ export async function antigravityStatus(
 		binaryPath: binaryPath ?? null,
 		auth: authState,
 	});
+	const modelsStatus = modelsStatusWithPending(models, enabled, authState.signedIn);
 	let accountEmail: string | null = null;
 	let usage: AntigravityStatus["usage"] = null;
 	if (enabled && authState.signedIn && base.state === "ready" && !base.busy &&
-		!auth.isSigningOut() && !antigravityUpdates().getStatus().busy &&
+		!modelsStatus.discovering && !auth.isSigningOut() && !antigravityUpdates().getStatus().busy &&
 		(authState.phase === "idle" || authState.phase === "succeeded")) {
 		const runtime = resolveAntigravityRuntimeSync({ binaryPath });
 		if (runtime) {
 			const profileDir = resolveAntigravityProfileDir();
-			const key = JSON.stringify([runtime, profileDir, authState.attemptId]);
-			let pending = accountReads.get(key);
-			if (!pending) {
-				pending = readAntigravityAccountEmail(runtime, {
-					profileDir,
-					disableTelemetry: antigravityDisableTelemetry(),
-				}).then(async (accountEmail) => ({
-					accountEmail,
-					usage: accountEmail ? await readAntigravityUsage(runtime, accountEmail) : null,
-				})).finally(() => { accountReads.delete(key); });
-				accountReads.set(key, pending);
+			const disableTelemetry = antigravityDisableTelemetry();
+			const key = JSON.stringify([runtime, profileDir, authState.attemptId, disableTelemetry]);
+			const cacheStore = globalThis as Record<symbol, AntigravityAccountCacheEntry | null | undefined>;
+			const cached = !options.forceRefresh ? cacheStore[ACCOUNT_CACHE_KEY] : null;
+			if (cached && cached.key === key && Date.now() < cached.expiresAt) {
+				accountEmail = cached.accountEmail;
+				usage = cached.usage;
+			} else {
+				let pending = accountReads.get(key);
+				if (!pending) {
+					pending = readAntigravityAccountEmail(runtime, {
+						profileDir,
+						disableTelemetry,
+					}).then(async (email) => ({
+						accountEmail: email,
+						usage: email ? await readAntigravityUsage(runtime, email, { profileDir, disableTelemetry }) : null,
+					})).finally(() => { accountReads.delete(key); });
+					accountReads.set(key, pending);
+				}
+				({ accountEmail, usage } = await pending);
+				const postAuth = auth.getState();
+				if (antigravityEnabled() && binaryPath === antigravityBinaryPath() &&
+					postAuth.signedIn && !auth.isSigningOut() && postAuth.attemptId === authState.attemptId) {
+					cacheStore[ACCOUNT_CACHE_KEY] = {
+						key,
+						expiresAt: Date.now() + ACCOUNT_CACHE_TTL_MS,
+						accountEmail,
+						usage,
+					};
+				}
 			}
-			({ accountEmail, usage } = await pending);
 		}
 	}
 	const currentAuth = auth.getState();
@@ -311,7 +356,8 @@ export async function antigravityUpdateResponse(
 
 export async function antigravityStatusResponse(
 	request: Request,
-	inspect: () => Promise<AntigravityStatus> = () => antigravityStatus(),
+	inspect: (forceRefresh?: boolean) => Promise<AntigravityStatus> = (forceRefresh) =>
+		antigravityStatus(undefined, undefined, undefined, { forceRefresh }),
 	enabled: () => boolean = antigravityEnabled,
 ): Promise<Response> {
 	if (request.method !== "GET") {
@@ -326,7 +372,10 @@ export async function antigravityStatusResponse(
 	if (!enabled()) {
 		return Response.json({ error: "Antigravity is disabled." }, { status: 403, headers: HEADERS });
 	}
-	return Response.json(await inspect(), { headers: HEADERS });
+	const url = new URL(request.url, "http://localhost");
+	const forceRefresh = url.searchParams.get("refresh") === "1" ||
+		request.headers.get("x-learnharness-antigravity-refresh") === "1";
+	return Response.json(await inspect(forceRefresh), { headers: HEADERS });
 }
 
 export async function antigravityInstallResponse(
@@ -363,6 +412,7 @@ export async function antigravityInstallResponse(
 		if (!installer.isBusy() && antigravityUpdates().getStatus().busy) {
 			return Response.json({ error: "Antigravity CLI update is in progress." }, { status: 409, headers: HEADERS });
 		}
+		invalidateAntigravityAccountCache();
 		const install = installer.startInstall(getBinaryPath());
 		if (!install.started && !installer.isBusy()) return Response.json({ error: "Clear the explicit binary path before installing the official CLI." }, { status: 409, headers: HEADERS });
 		if (install.started && !deps.installer) {
@@ -391,6 +441,7 @@ export async function antigravityInstallResponse(
 	if (antigravityUpdates().getStatus().busy) {
 		return Response.json({ error: "Antigravity CLI update is in progress." }, { status: 409, headers: HEADERS });
 	}
+	invalidateAntigravityAccountCache();
 	piModels();
 	const status = await installer.getStatus({
 		enabled: true,
@@ -443,6 +494,7 @@ export async function antigravityAuthResponse(
 
 	const performLogout = async () => {
 		try {
+			invalidateAntigravityAccountCache();
 			if (antigravityUpdates().getStatus().busy) throw new AntigravityUpdateInProgressError();
 			const binaryPath = getBinaryPath();
 			const cancelled = models.cancelRefresh();
@@ -455,6 +507,7 @@ export async function antigravityAuthResponse(
 			const msg = err instanceof Error ? err.message : "Could not sign out of Antigravity.";
 			return Response.json({ error: msg }, { status: err instanceof AntigravityUpdateInProgressError ? 409 : 502, headers: HEADERS });
 		} finally {
+			invalidateAntigravityAccountCache();
 			models.clearError();
 			piModels();
 		}

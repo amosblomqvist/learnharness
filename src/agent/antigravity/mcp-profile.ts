@@ -15,7 +15,15 @@ function linkDirectory(source: string, destination: string, platform: NodeJS.Pla
 		fs.symlinkSync(target, destination, platform === "win32" ? "junction" : "dir");
 		return;
 	}
-	if (!existing.isSymbolicLink() || fs.realpathSync.native(destination) !== target) {
+	let resolvedDestination: string | null = null;
+	if (existing.isSymbolicLink()) {
+		try {
+			resolvedDestination = fs.realpathSync.native(destination);
+		} catch {
+			resolvedDestination = null;
+		}
+	}
+	if (!existing.isSymbolicLink() || resolvedDestination !== target) {
 		throw new Error(`Invalid Antigravity profile link: ${destination}`);
 	}
 }
@@ -35,12 +43,20 @@ export function prepareAntigravityMcpProfile(
 	linkDirectory(path.join(profileDir, "antigravity-acp"), path.join(privateRoot, "antigravity-acp"), platform);
 
 	const settings = path.join(profileDir, "config", "config.json");
-	if (fs.statSync(settings, { throwIfNoEntry: false })?.isFile()) {
-		writeFileAtomicSync(path.join(configDir, "config.json"), fs.readFileSync(settings), { mode: 0o600 });
+	try {
+		const bytes = fs.readFileSync(settings);
+		writeFileAtomicSync(path.join(configDir, "config.json"), bytes, { mode: 0o600 });
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException)?.code;
+		if (code !== "ENOENT" && code !== "EISDIR") throw error;
 	}
 	for (const segments of [["config", "skills"], ["skills"], ["antigravity-cli", "skills"]]) {
 		const source = path.join(profileDir, ...segments);
-		if (!fs.statSync(source, { throwIfNoEntry: false })?.isDirectory()) continue;
+		try {
+			if (!fs.statSync(source).isDirectory()) continue;
+		} catch {
+			continue;
+		}
 		const destination = path.join(privateRoot, ...segments);
 		ensureDirectory(path.dirname(destination));
 		linkDirectory(source, destination, platform);

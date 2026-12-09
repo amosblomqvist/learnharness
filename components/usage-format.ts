@@ -13,6 +13,13 @@ export function planCostLabel(dollars: number | null, subscription: boolean | st
 	return [...(dollars === null ? [] : [format(dollars)]), ...labels].join(" + ") || "—";
 }
 
+export function cliUsageLabel(model: string | undefined): "Antigravity" | "CLI" | undefined {
+	if (!model) return undefined;
+	if (model.startsWith("antigravity:")) return "Antigravity";
+	if (model.startsWith("claude-code:")) return "CLI";
+	return undefined;
+}
+
 /** 38000 → "38k", 1234567 → "1.2M" — trimmed, never "38.0k". */
 export function formatTokens(n: number): string {
 	if (n >= 1e6) return `${+(n / 1e6).toFixed(1)}M`;

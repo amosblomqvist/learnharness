@@ -58,8 +58,8 @@ export interface AntigravityProcessLease {
 const UNMANAGED_LEASE: AntigravityProcessLease = { track() {}, release() {} };
 
 // The executable is shared by installed and development copies of LearnHarness.
-export function antigravityCoordinationDir(): string {
-	return path.join(/* turbopackIgnore: true */ os.homedir(), ".learnharness", "antigravity");
+export function antigravityCoordinationDir(homeDir: string = os.homedir()): string {
+	return path.join(/* turbopackIgnore: true */ homeDir, ".learnharness", "antigravity");
 }
 
 function resolveDeepestRealpath(targetPath: string): string {
@@ -78,9 +78,9 @@ function resolveDeepestRealpath(targetPath: string): string {
 	}
 }
 
-function executableIdentity(executablePath: string): string {
+function executableIdentity(executablePath: string, platform: NodeJS.Platform = process.platform): string {
 	const identity = resolveDeepestRealpath(executablePath);
-	return process.platform === "win32" ? identity.toLowerCase() : identity;
+	return platform === "win32" ? identity.toLowerCase() : identity;
 }
 
 function leaseDirectory(identity: string, coordinationDir: string): string {
@@ -230,12 +230,20 @@ function tryAcquireLease(directory: string, kind: "use" | "install" | "update"):
 	};
 	const writeRecord = () => {
 		record.updatedAt = Date.now();
-		fs.writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
+		const payload = Buffer.from(JSON.stringify(record), "utf8");
+		// Open with "r+" so a heartbeat never recreates a lease file after reaping or release.
+		const fd = fs.openSync(file, "r+");
+		try {
+			fs.writeSync(fd, payload, 0, payload.length, 0);
+			fs.ftruncateSync(fd, payload.length);
+		} finally {
+			fs.closeSync(fd);
+		}
 	};
 	fs.writeFileSync(file, JSON.stringify(record), { flag: "wx", mode: 0o600 });
 
 	let released = false;
-	let childOpen = false;
+	const openChildren = new Set<ChildProcess>();
 	let releaseRequested = false;
 	let heartbeat: ReturnType<typeof setInterval> | null = null;
 	const stopHeartbeat = () => {
@@ -246,7 +254,7 @@ function tryAcquireLease(directory: string, kind: "use" | "install" | "update"):
 	};
 	function release(): void {
 		releaseRequested = true;
-		if (childOpen || released) return;
+		if (openChildren.size > 0 || released) return;
 		released = true;
 		stopHeartbeat();
 		try {
@@ -271,22 +279,37 @@ function tryAcquireLease(directory: string, kind: "use" | "install" | "update"):
 			}
 			try {
 				writeRecord();
-			} catch {
-				// Best effort heartbeat; if file vanished, release stops soon.
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+					released = true;
+					stopHeartbeat();
+				}
+				// Best effort heartbeat for transient errors; if file vanished, lease is gone.
 			}
 		}, intervalMs);
 		heartbeat.unref();
 
 		return {
 			track(child, releaseOnClose = true) {
-				childOpen = true;
-				child.once("close", () => {
-					childOpen = false;
-					if (releaseOnClose || releaseRequested) release();
-				});
+				openChildren.add(child);
+				const finish = () => {
+					if (!openChildren.delete(child)) return;
+					if (releaseOnClose) releaseRequested = true;
+					if (openChildren.size === 0 && releaseRequested) release();
+				};
+				child.once("close", finish);
+				child.once("exit", finish);
+				child.once("error", finish);
 				if (child.pid !== undefined) {
 					record.childPid = child.pid;
-					writeRecord();
+					try {
+						writeRecord();
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+							released = true;
+							stopHeartbeat();
+						}
+					}
 				}
 			},
 			release,
@@ -297,17 +320,27 @@ function tryAcquireLease(directory: string, kind: "use" | "install" | "update"):
 	}
 }
 
+export interface AntigravityLeaseEnvOptions {
+	env?: Record<string, string | undefined>;
+	homeDir?: string;
+	platform?: NodeJS.Platform;
+}
+
 export function acquireAntigravityProcessLease(
 	executablePath: string,
 	coordinationDir?: string,
+	options?: AntigravityLeaseEnvOptions,
 ): AntigravityProcessLease {
-	const identity = executableIdentity(executablePath);
+	const platform = options?.platform ?? process.platform;
+	const homeDir = options?.homeDir ?? os.homedir();
+	const env = options?.env ?? process.env;
+	const identity = executableIdentity(executablePath, platform);
 	if (coordinationDir === undefined) {
-		const official = officialAntigravityCliPath();
+		const official = officialAntigravityCliPath(platform, homeDir, env);
 		// Other executables are never replaced by LearnHarness's updater.
-		if (official === null || identity !== executableIdentity(official)) return UNMANAGED_LEASE;
+		if (official === null || identity !== executableIdentity(official, platform)) return UNMANAGED_LEASE;
 	}
-	const lease = tryAcquireLease(leaseDirectory(identity, coordinationDir ?? antigravityCoordinationDir()), "use");
+	const lease = tryAcquireLease(leaseDirectory(identity, coordinationDir ?? antigravityCoordinationDir(homeDir)), "use");
 	if (!lease) throw new AntigravityUpdateInProgressError();
 	return lease;
 }
@@ -349,7 +382,7 @@ export function spawnAntigravityProcess(
 	options: SpawnOptions,
 	spawnProcess: typeof spawn = spawn,
 ): ChildProcess {
-	const lease = acquireAntigravityProcessLease(executablePath);
+	const lease = acquireAntigravityProcessLease(executablePath, undefined, { env: options.env });
 	let child: ChildProcess | undefined;
 	try {
 		const env: Record<string, string | undefined> = { ...(options.env ?? process.env) };

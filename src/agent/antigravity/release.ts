@@ -12,13 +12,26 @@ export function getOfficialAntigravityInstallerUrl(
 	return null;
 }
 
+function getEnvValue(
+	env: Record<string, string | undefined>,
+	key: string,
+	platform: NodeJS.Platform,
+): string | undefined {
+	if (platform !== "win32") return env[key];
+	const upper = key.toUpperCase();
+	for (const [existingKey, val] of Object.entries(env)) {
+		if (existingKey.toUpperCase() === upper) return val;
+	}
+	return undefined;
+}
+
 export function officialAntigravityCliPath(
 	platform: NodeJS.Platform = process.platform,
 	homeDir: string = os.homedir(),
 	env: Record<string, string | undefined> = process.env,
 ): string | null {
 	if (platform === "win32") {
-		const localAppData = env.LOCALAPPDATA || path.win32.join(homeDir, "AppData", "Local");
+		const localAppData = getEnvValue(env, "LOCALAPPDATA", platform) || path.win32.join(homeDir, "AppData", "Local");
 		return path.win32.join(localAppData, "agy", "bin", "agy.exe");
 	}
 	if (platform === "darwin" || platform === "linux") {

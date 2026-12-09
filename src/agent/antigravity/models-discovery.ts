@@ -72,9 +72,19 @@ export interface AntigravityModelsCacheRuntime {
 export function sameAntigravityRuntime(
 	a: AntigravityModelsCacheRuntime | null | undefined,
 	b: AntigravityModelsCacheRuntime | null | undefined,
+	platform: NodeJS.Platform = process.platform,
 ): boolean {
-	return Boolean(a && b && a.source === b.source && a.kind === b.kind &&
-		a.version === b.version && a.executablePath === b.executablePath);
+	if (!a || !b) return false;
+	const normalizeExec = (value: string): string => {
+		const normalized = platform === "win32" ? path.win32.normalize(value) : path.normalize(value);
+		return platform === "win32" ? normalized.toLowerCase() : normalized;
+	};
+	return (
+		a.source === b.source &&
+		a.kind === b.kind &&
+		a.version === b.version &&
+		normalizeExec(a.executablePath) === normalizeExec(b.executablePath)
+	);
 }
 
 export interface AntigravityModelsCache {
@@ -100,7 +110,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isPositiveInteger(value: unknown): value is number {
-	return typeof value === "number" && Number.isInteger(value) && value > 0;
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 function normalizeThinkingLevelKey(raw: string): ThinkingLevel | null {
@@ -375,7 +385,7 @@ function sanitizeCachedRuntime(raw: unknown): AntigravityModelsCacheRuntime | un
 function sanitizeCachedModel(raw: unknown): DiscoveredAntigravityModel | null {
 	if (!isPlainObject(raw)) return null;
 	const id = typeof raw.id === "string" ? raw.id.trim() : "";
-	if (!id) return null;
+	if (!id || isUnsupportedAntigravityModelId(id)) return null;
 	const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : id;
 	const reasoning = raw.reasoning === true;
 
@@ -522,9 +532,13 @@ export async function discoverAntigravityModels(
 	options: DiscoverAntigravityModelsOptions = {},
 ): Promise<AntigravityModelsCache> {
 	options.signal?.throwIfAborted();
-	const lease = acquireAntigravityProcessLease(runtime.executablePath);
+	const lease = acquireAntigravityProcessLease(runtime.executablePath, undefined, {
+		env: options.env,
+		homeDir: options.homeDir,
+		platform: options.platform,
+	});
 	try {
-		return await readAntigravityModelsFromAcp(runtime, options);
+		return await readAntigravityModelsFromAcp(runtime, options, lease);
 	} finally {
 		lease.release();
 	}
@@ -533,6 +547,7 @@ export async function discoverAntigravityModels(
 async function readAntigravityModelsFromAcp(
 	runtime: ResolvedAntigravityRuntime,
 	options: DiscoverAntigravityModelsOptions,
+	lease: ReturnType<typeof acquireAntigravityProcessLease>,
 ): Promise<AntigravityModelsCache> {
 	const { signal } = options;
 	signal?.throwIfAborted();
@@ -619,6 +634,7 @@ async function readAntigravityModelsFromAcp(
 		disableTelemetry: options.disableTelemetry,
 		platform,
 		spawnProcess: options.spawnProcess,
+		lease,
 		onRpcSettled: (method) => {
 			if (method === "session/set_config_option") {
 				inModelProbe = false;
@@ -791,8 +807,7 @@ async function readAntigravityModelsFromAcp(
 		for (const choice of supportedChoices) {
 			signal?.throwIfAborted();
 			if (client.isClosed()) {
-				discovered.push(buildDiscoveredModel(choice, fallbackThoughtValues));
-				continue;
+				throw new Error("Antigravity ACP server exited unexpectedly during model discovery.");
 			}
 
 			const genBefore = configUpdateGeneration;
@@ -826,8 +841,12 @@ async function readAntigravityModelsFromAcp(
 					backfillCandidates.push({ index: idx, choice });
 				}
 			} catch (err) {
-				// Graceful fallback per model on bounded timeout or per-model error.
+				// Graceful fallback per model on bounded timeout or per-model error,
+				// but fail discovery if the ACP process died mid-probe.
 				handleProbeFailure(err);
+				if (client.isClosed()) {
+					throw new Error("Antigravity ACP server exited unexpectedly during model discovery.");
+				}
 				discovered.push(buildDiscoveredModel(choice, fallbackThoughtValues));
 			}
 		}

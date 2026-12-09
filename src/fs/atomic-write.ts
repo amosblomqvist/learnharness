@@ -52,13 +52,15 @@ export function writeFileAtomicSync(file: string, text: string | Uint8Array, opt
 		}
 		// `file` goes to renameSync exactly as given: test fault hooks match on it.
 		if (renameRetryingSync(tmp, file, options?.allowInPlaceFallback ?? false)) return;
-		target = fs.openSync(file, "w"); // held past the retry: save in place, as before #403
+		target = fs.openSync(file, "w", options?.mode ?? 0o666); // held past the retry: save in place, as before #403
 	} catch (error) {
 		removeTemp(tmp); // the target was not touched
 		throw error;
 	}
 	try {
+		if (options?.mode !== undefined) fs.fchmodSync(target, options.mode);
 		fs.writeFileSync(target, text, "utf-8"); // if this fails, the temp is kept: it is the only complete copy
+		fs.fsyncSync(target);
 	} finally {
 		fs.closeSync(target);
 	}

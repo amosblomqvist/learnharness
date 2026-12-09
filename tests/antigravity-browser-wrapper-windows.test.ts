@@ -13,10 +13,10 @@ test("Windows browser wrapper works in a directory with spaces", { skip: process
 	try {
 		await verifyBrowserWrapper(wrapper.scriptPath);
 		const url = "https://example.com/callback?first=1&second=2";
-		const result = spawnSync(`"${wrapper.scriptPath}"`, [`"${url}"`], {
-			shell: true,
+		const result = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `""${wrapper.scriptPath}" "${url}""`], {
 			encoding: "utf8",
 			windowsHide: true,
+			windowsVerbatimArguments: true,
 		});
 		assert.equal(result.status, 0, result.stderr);
 		assert.ok(result.stderr.includes(`${ANTIGRAVITY_AUTH_URL_MARKER}${JSON.stringify(url)}`));

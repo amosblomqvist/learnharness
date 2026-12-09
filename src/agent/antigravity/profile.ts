@@ -4,14 +4,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { AUTH_FILE, PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
-import { writeFileAtomicSync } from "../../fs/atomic-write.ts";
+import { writeFileAtomicSync, removeLeftoverTemps } from "../../fs/atomic-write.ts";
 import {
 	ANTIGRAVITY_AUTH_URL_MARKER,
 	ANTIGRAVITY_ENV_STRIP_KEYS,
 	ANTIGRAVITY_PROFILE_DIRNAME,
 	LINUX_CA_BUNDLE_PATHS,
 } from "./constants.ts";
-import { deleteEnvKeys } from "./process-gate.ts";
+import { deleteEnvKeys, setEnvKey } from "./process-gate.ts";
 
 function defaultFileExists(filePath: string): boolean {
 	try {
@@ -65,6 +65,12 @@ export function antigravityKeyringUnavailablePath(profileDir: string): string {
 	return path.join(profileDir, "antigravity-acp", "cache", "antigravity-keyring-unavailable");
 }
 
+function assertSafeDirectory(dirPath: string): void {
+	if (!fs.lstatSync(dirPath).isDirectory()) {
+		throw new Error(`Expected directory at ${dirPath}`);
+	}
+}
+
 /** Keeps `antigravity-acp/cache/antigravity-keyring-unavailable` fresh so `agy`
  *  1.5+ uses profile-local file token storage rather than the host OS keyring. */
 export function touchAntigravityKeyringUnavailable(
@@ -74,6 +80,7 @@ export function touchAntigravityKeyringUnavailable(
 	const markerPath = antigravityKeyringUnavailablePath(profileDir);
 	const cacheDir = path.dirname(markerPath);
 	fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+	assertSafeDirectory(cacheDir);
 	if (platform !== "win32") {
 		fs.chmodSync(cacheDir, 0o700);
 	}
@@ -121,6 +128,14 @@ function hasNonEmptyCliTokenField(parsed: Record<string, unknown>): boolean {
 	return false;
 }
 
+function antigravityTokenCandidatePaths(profileDir: string): string[] {
+	return [
+		antigravityTokenFilePath(profileDir),
+		antigravityCliTokenFilePath(profileDir),
+		path.join(profileDir, "antigravity-cli", "antigravity-oauth-token"),
+	];
+}
+
 /** Checks whether the isolated Antigravity profile holds a persisted OAuth token blob. */
 export function isAntigravityProfileSignedIn(options: {
 	profileDir?: string;
@@ -128,16 +143,11 @@ export function isAntigravityProfileSignedIn(options: {
 	env?: Record<string, string | undefined>;
 } = {}): boolean {
 	const profileDir = options.profileDir ?? resolveAntigravityProfileDir(options);
-	const acpToken = readJsonTokenObject(antigravityTokenFilePath(profileDir));
-	if (
-		acpToken &&
-		Object.values(acpToken).some((val) => typeof val === "string" && val.trim().length > 0)
-	) {
-		return true;
-	}
-	const cliToken = readJsonTokenObject(antigravityCliTokenFilePath(profileDir));
-	if (cliToken && hasNonEmptyCliTokenField(cliToken)) {
-		return true;
+	for (const tokenPath of antigravityTokenCandidatePaths(profileDir)) {
+		const parsed = readJsonTokenObject(tokenPath);
+		if (parsed && hasNonEmptyCliTokenField(parsed)) {
+			return true;
+		}
 	}
 	return false;
 }
@@ -156,7 +166,9 @@ export function ensureAntigravityProfile(options: {
 	const acpDir = path.join(profileDir, "antigravity-acp");
 
 	fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+	assertSafeDirectory(profileDir);
 	fs.mkdirSync(acpDir, { recursive: true, mode: 0o700 });
+	assertSafeDirectory(acpDir);
 	if (platform !== "win32") {
 		fs.chmodSync(profileDir, 0o700);
 		fs.chmodSync(acpDir, 0o700);
@@ -220,6 +232,7 @@ export function deleteAntigravityModelsCache(options: {
 	try {
 		const existed = fs.existsSync(cachePath);
 		fs.rmSync(cachePath, { force: true });
+		removeLeftoverTemps(cachePath);
 		return existed;
 	} catch {
 		return false;
@@ -232,16 +245,12 @@ export function deleteAntigravityTokenFile(options: {
 	env?: Record<string, string | undefined>;
 } = {}): boolean {
 	const profileDir = options.profileDir ?? resolveAntigravityProfileDir(options);
-	const candidates = [
-		antigravityTokenFilePath(profileDir),
-		antigravityCliTokenFilePath(profileDir),
-		path.join(profileDir, "antigravity-cli", "antigravity-oauth-token"),
-	];
 	let anyExisted = false;
-	for (const tokenPath of candidates) {
+	for (const tokenPath of antigravityTokenCandidatePaths(profileDir)) {
 		try {
-			if (fs.existsSync(tokenPath)) anyExisted = true;
-			fs.rmSync(tokenPath, { force: true });
+			if (fs.existsSync(/* turbopackIgnore: true */ tokenPath)) anyExisted = true;
+			fs.rmSync(/* turbopackIgnore: true */ tokenPath, { force: true });
+			removeLeftoverTemps(tokenPath);
 		} catch {
 			// continue clearing remaining candidate paths
 		}
@@ -270,10 +279,14 @@ export function buildAntigravityEnvironment({
 	platform = process.platform,
 	fileExists = defaultFileExists,
 }: BuildAntigravityEnvOptions): NodeJS.ProcessEnv {
-	const env = externalCliEnv(baseEnv as NodeJS.ProcessEnv);
+	const env = externalCliEnv(baseEnv as NodeJS.ProcessEnv, platform);
 	deleteEnvKeys(env, ANTIGRAVITY_ENV_STRIP_KEYS, platform);
-	env.GEMINI_HOME = geminiHome;
-	env.TMPDIR = tempDir;
+	setEnvKey(env, "GEMINI_HOME", geminiHome, platform);
+	setEnvKey(env, "TMPDIR", tempDir, platform);
+	if (platform === "win32") {
+		setEnvKey(env, "TEMP", tempDir, platform);
+		setEnvKey(env, "TMP", tempDir, platform);
+	}
 	env.AGY_ACP_FORCE_FILE_STORAGE = "1";
 	env.PYTHONUNBUFFERED = "1";
 	env.ELECTRON_RUN_AS_NODE = "1";
@@ -297,6 +310,12 @@ export function buildAntigravityEnvironment({
 
 function shellQuotePosix(value: string): string {
 	return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function assertSafeWindowsBatchPath(value: string, label: string): void {
+	if (/["%\r\n]/.test(value)) {
+		throw new Error(`${label} contains characters unsafe for Windows batch invocation.`);
+	}
 }
 
 export interface BrowserWrapper {
@@ -328,9 +347,13 @@ export function createBrowserWrapper(options: {
 		helperPath,
 		[
 			"import * as fs from 'node:fs';",
-			"const url = (process.argv[2] ?? '').trim();",
+			"const url = process.argv.slice(2).map((arg) => arg.trim()).find((arg) => arg.startsWith('https://')) ?? '';",
 			"if (url) {",
-			`  if (!url.startsWith('https://learnharness.invalid/')) fs.writeFileSync(${JSON.stringify(capturedUrlPath)}, url + '\\n', { encoding: 'utf8', mode: 0o600 });`,
+			`  if (!url.startsWith('https://learnharness.invalid/')) {`,
+			`    const tmp = ${JSON.stringify(capturedUrlPath)} + '.tmp-' + process.pid + '-' + Date.now();`,
+			`    fs.writeFileSync(tmp, url + '\\n', { encoding: 'utf8', mode: 0o600 });`,
+			`    fs.renameSync(tmp, ${JSON.stringify(capturedUrlPath)});`,
+			`  }`,
 			`  process.stderr.write(${JSON.stringify(ANTIGRAVITY_AUTH_URL_MARKER)} + JSON.stringify(url) + '\\n');`,
 			"}",
 			"",
@@ -340,6 +363,8 @@ export function createBrowserWrapper(options: {
 
 	let scriptPath: string;
 	if (platform === "win32") {
+		assertSafeWindowsBatchPath(nodePath, "Node executable path");
+		assertSafeWindowsBatchPath(helperPath, "Browser helper path");
 		scriptPath = path.join(dir, "open-url.cmd");
 		fs.writeFileSync(
 			scriptPath,
@@ -411,12 +436,19 @@ export async function verifyBrowserWrapper(
 
 	await new Promise<void>((resolve, reject) => {
 		const windows = platform === "win32";
-		const child = spawn(windows ? `"${scriptPath}"` : scriptPath, [windows ? `"${probeUrl}"` : probeUrl], {
+		const baseEnv = options.env ?? process.env;
+		if (windows) {
+			assertSafeWindowsBatchPath(scriptPath, "BROWSER wrapper path");
+			assertSafeWindowsBatchPath(probeUrl, "BROWSER probe URL");
+		}
+		const command = windows ? (baseEnv.ComSpec || baseEnv.COMSPEC || "cmd.exe") : scriptPath;
+		const args = windows ? ["/d", "/s", "/c", `""${scriptPath}" "${probeUrl}""`] : [probeUrl];
+		const child = spawn(command, args, {
 			cwd: path.dirname(scriptPath),
-			env: { ...(options.env ?? process.env), ELECTRON_RUN_AS_NODE: "1" },
+			env: { ...baseEnv, ELECTRON_RUN_AS_NODE: "1" },
 			stdio: ["ignore", "pipe", "pipe"],
 			windowsHide: true,
-			shell: windows,
+			windowsVerbatimArguments: windows,
 		});
 		let stderr = "";
 		let settled = false;

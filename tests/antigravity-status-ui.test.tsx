@@ -100,6 +100,7 @@ function fixture(
 		deleteInstall?: (init?: RequestInit) => Promise<Response>;
 		postAuth?: (body: Record<string, unknown>, init?: RequestInit) => Promise<Response>;
 		postModels?: (init?: RequestInit) => Promise<Response>;
+		putSettings?: (init?: RequestInit) => Promise<Response>;
 	} = {},
 	initial: {
 		enabled?: boolean;
@@ -141,6 +142,7 @@ function fixture(
 		}
 		if (url === "/api/settings/antigravity") {
 			assert.equal(method, "PUT");
+			if (handlers.putSettings) return handlers.putSettings(init);
 			const body = JSON.parse(String(init?.body)) as typeof initial;
 			on = body.enabled === true;
 			binaryPath = body.binaryPath;
@@ -335,7 +337,7 @@ test("managed runtime enables Remove and sends DELETE to /api/antigravity/instal
 	await mount();
 	assert.equal(source()?.textContent, "Legacy runtime");
 	assert.equal(installBtn()?.textContent, "Install CLI");
-	assert.equal(signInBtn(), null);
+	assert(signInBtn(), "ready legacy runtime must remain usable for Google sign-in");
 	assert.equal(removeBtn()!.disabled, false);
 
 	openAdvanced();
@@ -560,7 +562,7 @@ test("Google sign-in supports the remote redirect and waits for models before re
 				}
 				return Response.json(makeStatus());
 			},
-		});
+		}, { enabled: true, binaryPath: "/custom/agy" });
 
 		await mount();
 		assert(signInBtn());
@@ -968,4 +970,57 @@ test("account usage shows windows and available resets, and disappears without v
 	await act(async () => checkAgainBtn()!.click());
 	assert.equal(authStatusText(), "Signed in with Google account");
 	assert.equal(usage(), null);
+});
+
+
+test("UI handles missing navigator.clipboard, rolls back failed path Clear, suppresses needsInstall on error, and sends refresh header on manual check", async () => {
+	const refreshHeaders: Array<string | null> = [];
+	const origClipboard = navigator.clipboard;
+	Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+	try {
+		let failNextPut = false;
+		fixture({
+			getStatus: async (init) => {
+				refreshHeaders.push(new Headers(init?.headers).get("x-learnharness-antigravity-refresh"));
+				return Response.json(
+					makeStatus({
+						state: "error",
+						source: null,
+						error: "Configured custom binary path was not found.",
+						auth: {
+							signedIn: false,
+							phase: "waiting",
+							attemptId: "att-clip",
+							authUrl: "https://accounts.google.com/o/oauth2/auth?response_type=code&state=s&redirect_uri=http%3A%2F%2Flocalhost%3A43210%2Fauth%2Fcallback",
+							error: null,
+						},
+					}),
+				);
+			},
+			putSettings: async () => {
+				if (failNextPut) return new Response(null, { status: 500 });
+				return Response.json({
+					settings: { version: 1, antigravity: { enabled: true, binaryPath: "/custom/agy" } },
+				});
+			},
+		}, { enabled: true, binaryPath: "/custom/agy" });
+		await mount();
+		assert.equal(
+			(document.body.textContent ?? "").includes("Install the Antigravity CLI on the machine"),
+			false,
+		);
+		await act(async () => checkAgainBtn()!.click());
+		assert.equal(refreshHeaders.at(-1), "1");
+		const copyBtn = document.querySelector<HTMLButtonElement>('[data-testid="antigravity-auth-copy"]');
+		assert(copyBtn);
+		await act(async () => copyBtn.click());
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /clipboard/i);
+
+		openAdvanced();
+		failNextPut = true;
+		await act(async () => pathClearBtn()!.click());
+		assert.equal(pathInput()?.value, "/custom/agy", "Clear must roll back draftPath when save fails");
+	} finally {
+		Object.defineProperty(navigator, "clipboard", { value: origClipboard, configurable: true });
+	}
 });
