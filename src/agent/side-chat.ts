@@ -26,10 +26,11 @@ import { backgroundCaptureStream, createBackgroundCapture } from "./background-c
 import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { createAppAgent } from "./app-agent.ts";
-import type { RunAcpBinary } from "./antigravity/acp-agent.ts";
+import type { AcpFrontendOptions, RunAcpBinary } from "./antigravity/acp-agent.ts";
+import type { SideChatMessage } from "../core/contracts/chat.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
-import type { SideModelTurn } from "../core/side-chat.ts";
+import { sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
 import { readPromptOverride } from "./prompt-segments.ts";
 
@@ -71,6 +72,25 @@ export interface SideAnswerResult {
 	outcome: "done" | "aborted" | "error";
 	/** The provider's failure text (outcome "error"). */
 	errorMessage?: string;
+	/** Internal canonical answer timestamp, chosen during native settlement. */
+	nativeAnswerAt?: string;
+}
+
+/** Deterministic native side-thread authority. The native provider owns
+ * its hidden historical context; this projection binds the saved user
+ * questions, quotes and textual answers, not transient lesson/prompt data.
+ * Side IDs/citations are internal hash inputs, never ACP prompt blocks. */
+export function sideNativeMessages(messages: readonly SideChatMessage[], engine: PiEngine): Message[] {
+	return messages.map(message => {
+		const identity = { sideMessageId: message.id, sideAt: message.at, timestamp: Date.parse(message.at) || 0 };
+		if (message.role === "user") return { ...identity, role: "user", content: sideQuestionText(message), sideQuoteCitations: message.quoteCitations ?? [] };
+		return {
+			...identity, role: "assistant", content: [{ type: "text", text: message.text }],
+			api: engine.model.api, provider: engine.model.provider, model: engine.model.id, sideModel: message.model,
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: message.error !== undefined ? "error" : message.stopped ? "aborted" : "stop",
+		} satisfies AssistantMessage & { sideMessageId: string; sideAt: string; sideModel?: string };
+	});
 }
 
 function textOf(message: AssistantMessage): string {
@@ -97,6 +117,13 @@ export async function streamSideAnswer(opts: {
 	runId?: string;
 	/** Internal offline fixture, not a route or plugin option. */
 	runAcp?: RunAcpBinary;
+	/** Host-only durable native side-thread request. */
+	nativeThread?: {
+		messages: readonly SideChatMessage[];
+		answerId: string;
+		options: Pick<AcpFrontendOptions, "chatId" | "resumeOwner" | "resume" | "invalidateResume" | "sidePromptContext">;
+		prepare: () => Promise<void>;
+	};
 }): Promise<SideAnswerResult> {
 	const now = Date.now();
 	const messages: Message[] = opts.turns.map((turn) =>
@@ -126,17 +153,26 @@ export async function streamSideAnswer(opts: {
 			// A side answer is a single learner task, not a general raw stream or
 			// a replay of prior assistant turns. Continuation needs its own
 			// synchronized native side-thread identity (not the main chat's).
-			if (messages.length !== 1 || messages[0]?.role !== "user") throw new Error("Antigravity side-question follow-ups require a synchronized native side thread.");
+			if (!opts.nativeThread && (messages.length !== 1 || messages[0]?.role !== "user")) throw new Error("Antigravity side-question follow-ups require a synchronized native side thread.");
+			const nativeMessages = opts.nativeThread ? sideNativeMessages(opts.nativeThread.messages, opts.engine) : messages;
+			let nativeAnswerAt: string | undefined;
 			opts.signal?.throwIfAborted();
 			let usage: Usage | undefined;
 			let final: AssistantMessage | undefined;
 			const agent = createAppAgent({
-				initialState: { systemPrompt: opts.instructions, model: opts.engine.model, thinkingLevel: opts.engine.level, messages, tools: [] },
+				initialState: { systemPrompt: opts.instructions, model: opts.engine.model, thinkingLevel: opts.engine.level, messages: nativeMessages, tools: [] },
 				streamFn: opts.engine.streamFn,
-				prepareRequest: request => { opts.signal?.throwIfAborted(); capture?.begin(request.model, request.context, request.thinkingLevel); },
+				prepareRequest: async request => { opts.signal?.throwIfAborted(); await opts.nativeThread?.prepare(); capture?.begin(request.model, request.context, request.thinkingLevel); },
 				...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 				finishTurn: () => ({ action: "end" }),
-			}, { runAcp: opts.runAcp, onUsage: value => { usage = value; } });
+			}, { ...opts.nativeThread?.options, runAcp: opts.runAcp, onUsage: value => { usage = value; },
+				normalizeAssistant: opts.nativeThread && (message => {
+					if (message.stopReason !== "stop") return message;
+					nativeAnswerAt = new Date().toISOString();
+					const saved = sideNativeMessages([{ id: opts.nativeThread!.answerId, at: nativeAnswerAt, role: "assistant", text: textOf(message), model: `${opts.engine.model.provider}:${opts.engine.model.id}` }], opts.engine)[0] as AssistantMessage;
+					return { ...saved, usage: message.usage };
+				}),
+			});
 			agent.subscribe(event => {
 				if ((event.type === "message_update" || event.type === "message_end") && event.message.role === "assistant") {
 					const next = textOf(event.message);
@@ -154,7 +190,7 @@ export async function streamSideAnswer(opts: {
 				failure = new Error(errorMessage);
 				return { text, usage, outcome: "error", errorMessage };
 			}
-			return { text, usage, outcome: "done" };
+			return { text, usage, outcome: "done", nativeAnswerAt };
 		}
 		const stream = backgroundCaptureStream(opts.engine.streamFn, capture)(opts.engine.model, normalizeContext({ systemPrompt: opts.instructions, messages, tools: [] }), {
 			signal: opts.signal,

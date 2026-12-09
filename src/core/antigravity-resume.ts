@@ -1,4 +1,5 @@
-import type { ChatRecord } from "./contracts/chat.ts";
+import type { ChatRecord, SideChatThread } from "./contracts/chat.ts";
+import type { PluginAgentRecord } from "./plugin-agents.ts";
 
 /** Local-only reference to a native AGY session. The fingerprint covers the
  * exact synchronized model projection and config, not a transcript copy.
@@ -11,6 +12,18 @@ export interface AntigravityResumeReference {
 
 export interface StoredChatRecord extends ChatRecord {
 	antigravityResume?: AntigravityResumeReference;
+}
+
+export interface StoredPluginAgentRecord extends PluginAgentRecord {
+	antigravityResume?: AntigravityResumeReference;
+}
+
+export interface StoredSideChatThread extends SideChatThread {
+	antigravityResume?: AntigravityResumeReference;
+}
+
+export function sameAntigravityResume(a: AntigravityResumeReference | undefined, b: AntigravityResumeReference | undefined): boolean {
+	return a === undefined ? b === undefined : !!b && a.sessionId === b.sessionId && a.fingerprint === b.fingerprint && a.messageCount === b.messageCount;
 }
 
 /** Malformed or stale references are ignored; they do not invalidate learning

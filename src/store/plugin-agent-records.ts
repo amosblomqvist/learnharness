@@ -1,14 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { PluginAgentRecord } from "../core/plugin-agents.ts";
+import { sameAntigravityResume, validAntigravityResume, type StoredPluginAgentRecord } from "../core/antigravity-resume.ts";
 import type { PluginAgentRecordStore } from "../core/ports.ts";
 
 function safeId(id: string): void {
 	if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error("Invalid plugin agent identifier");
 }
-function validate(value: unknown, id: string): PluginAgentRecord {
-	const r = value as PluginAgentRecord | null;
+function validate(value: unknown, id: string): StoredPluginAgentRecord {
+	const r = value as StoredPluginAgentRecord | null;
 	if (!r || r.version !== 1 || r.id !== id || typeof r.definitionId !== "string"
 		|| !Array.isArray(r.messages) || !Array.isArray(r.pending) || !Array.isArray(r.acceptedInputs)
 		|| typeof r.createdAt !== "string" || typeof r.updatedAt !== "string"
@@ -19,6 +19,7 @@ function validate(value: unknown, id: string): PluginAgentRecord {
 		throw new Error(`Invalid plugin agent record: ${id}`);
 	}
 	safeId(r.definitionId);
+	if (!validAntigravityResume(r.antigravityResume, r.messages.length)) delete r.antigravityResume;
 	return r;
 }
 
@@ -33,7 +34,7 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 	const root = path.resolve(/* turbopackIgnore: true */ directory);
 	fs.mkdirSync(root, { recursive: true });
 	const filename = (id: string) => { safeId(id); return path.join(/* turbopackIgnore: true */ root, `${id}.json`); };
-	const get = (id: string): PluginAgentRecord | null => {
+	const get = (id: string): StoredPluginAgentRecord | null => {
 		const file = filename(id);
 		let text: string;
 		try { text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8"); }
@@ -45,6 +46,7 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 		catch (error) { throw new Error(`Unable to read plugin agent record ${id}`, { cause: error }); }
 	};
 	return {
+		resumeNamespace: fs.realpathSync(root),
 		get,
 		list() {
 			return fs.readdirSync(/* turbopackIgnore: true */ root).filter((name) => name.endsWith(".json")).sort().map((name) => {
@@ -58,7 +60,14 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 			const file = filename(record.id);
 			// Round-trip and validate before touching disk. Circular/non-JSON values
 			// fail the acceptance barrier rather than corrupting an existing record.
-			const body = `${JSON.stringify(record, null, "\t")}\n`;
+			const previous = get(record.id);
+			const next = structuredClone(record);
+			if (next.antigravityResume) {
+				if (!validAntigravityResume(next.antigravityResume, next.messages.length)) throw new Error("Invalid Antigravity resume reference");
+				const count = next.antigravityResume.messageCount;
+				if (previous && sameAntigravityResume(previous.antigravityResume, next.antigravityResume) && (previous.definitionId !== next.definitionId || JSON.stringify(previous.messages.slice(0, count)) !== JSON.stringify(next.messages.slice(0, count)))) delete next.antigravityResume;
+			}
+			const body = `${JSON.stringify(next, null, "\t")}\n`;
 			validate(JSON.parse(body), record.id);
 			const temporary = path.join(root, `.${record.id}.${randomUUID()}.tmp`);
 			let fd: number | undefined;

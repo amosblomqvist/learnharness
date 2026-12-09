@@ -15,7 +15,7 @@ import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
-import { validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord } from "../core/antigravity-resume.ts";
+import { sameAntigravityResume, validAntigravityResume, type AntigravityResumeReference, type StoredChatRecord, type StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
@@ -57,11 +57,16 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
  *  record persist goes through here and carries the CURRENT version stamp —
  *  lazy migration means existing files only get stamped on their next write.
  *  A future-version guard lives on the read side (getChat). */
-function writeChat(record: StoredChatRecord, requireAtomic = false): void {
+interface StoredChatWithSideResume extends StoredChatRecord { sideChats?: StoredSideChatThread[] }
+const publicSide = ({ antigravityResume: _native, ...thread }: StoredSideChatThread): SideChatThread => thread;
+function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
+	return { ...record, ...(record.sideChats ? { sideChats: record.sideChats.map(publicSide) } : {}) };
+}
+function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
 	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
 }
 
-function getChat(id: string): StoredChatRecord | null {
+function getStoredChat(id: string): StoredChatWithSideResume | null {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ chatFile(id), "utf-8"));
@@ -76,9 +81,15 @@ function getChat(id: string): StoredChatRecord | null {
 		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
 		return null;
 	}
-	const record = parsed as StoredChatRecord;
+	const record = parsed as StoredChatWithSideResume;
 	if (!validAntigravityResume(record.antigravityResume, record.messages?.length ?? 0)) delete record.antigravityResume;
+	for (const thread of record.sideChats ?? []) if (!validAntigravityResume(thread.antigravityResume, thread.messages?.length ?? 0)) delete thread.antigravityResume;
 	return record;
+}
+
+function getChat(id: string): StoredChatRecord | null {
+	const record = getStoredChat(id);
+	return record && publicChat(record);
 }
 
 function listChats(): ChatSummary[] {
@@ -133,7 +144,7 @@ function listChats(): ChatSummary[] {
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
 function saveMessages(id: string, messages: LhMessage[]): void {
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Invalidate a synchronized prefix on rewrite/truncation or compaction.
 	// Ordinary write-ahead append keeps it eligible until runtime verifies
@@ -146,16 +157,20 @@ function saveMessages(id: string, messages: LhMessage[]): void {
 	}
 	// Side-delivery watermarks are part of the appended native entries,
 	// so input + updates commit together without mutating thread history.
+	const hasSideResume = record.sideChats?.some(thread => thread.antigravityResume) ?? false;
+	if (hasSideResume && (messages.length < record.messages.length || JSON.stringify(messages.slice(0, record.messages.length)) !== JSON.stringify(record.messages) || messages.slice(record.messages.length).some(m => m.role === "custom" && m.customType === "compaction"))) {
+		for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
+	}
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
-	writeChat(record);
+	writeChat(record, hasSideResume);
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.
  * Silent and not conversation activity. Invalidating is a synchronous write
  * barrier before the native runtime can mutate its session. */
 function saveAntigravityResume(id: string, reference?: AntigravityResumeReference): void {
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	if (reference) {
 		if (!validAntigravityResume(reference, record.messages.length)) throw new Error("Invalid Antigravity resume reference");
@@ -174,7 +189,7 @@ function saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot)
 	if (!/^[a-f0-9]{64}$/.test(snapshotId) || createHash("sha256").update(Buffer.from(image.data, "base64")).digest("hex") !== snapshotId) {
 		throw new Error("Invalid image snapshot identity");
 	}
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	if (record.imageSnapshots?.[snapshotId]) return;
 	record.imageSnapshots = { ...record.imageSnapshots, [snapshotId]: {
@@ -188,7 +203,7 @@ function saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot)
  * persist appends once, while continuation turns (which share a response
  *  message id) each keep their usage. */
 function appendTurnUsage(id: string, entry: TurnUsage): void {
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.turns = record.turns?.some((t) => t.id === entry.id)
 		? record.turns
@@ -200,7 +215,7 @@ function appendTurnUsage(id: string, entry: TurnUsage): void {
  * log — idempotent per startedAt: a retry that reaches the append twice
  * (abort replays) does not double-count spend. */
 function appendExtractionUsage(id: string, entry: ExtractionRunUsage): void {
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.extractions = record.extractions?.some((r) => r.startedAt === entry.startedAt)
 		? record.extractions
@@ -211,13 +226,17 @@ function appendExtractionUsage(id: string, entry: ExtractionRunUsage): void {
 /** Persist the per-chat model/thinking settings — replace-whole (the
  * picker sends the complete object; absent = config defaults). */
 function saveSettings(id: string, settings: ChatSettings): void {
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Like saveTree: a settings tweak is not conversation activity, so it
 	// deliberately does NOT bump updatedAt (sidebar order must not churn).
-	if (JSON.stringify(record.settings) !== JSON.stringify(settings)) delete record.antigravityResume;
+	const hasSideResume = record.sideChats?.some(thread => thread.antigravityResume) ?? false;
+	if (JSON.stringify(record.settings) !== JSON.stringify(settings)) {
+		delete record.antigravityResume;
+		for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
+	}
 	record.settings = settings;
-	writeChat(record);
+	writeChat(record, hasSideResume);
 }
 
 /** Rename a session (the header's click-to-edit title, 2026-09-17). Like
@@ -226,12 +245,12 @@ function saveSettings(id: string, settings: ChatSettings): void {
  * string becomes "Untitled session" (the API gate rejects it first; this
  * is the honest floor for any other caller). */
 function renameChat(id: string, title: string): ChatRecord {
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.title = title.trim() || "Untitled session";
 	writeChat(record);
 	emit("chats-changed", {});
-	return record;
+	return publicChat(record);
 }
 
 /** Delete the session record file entirely (session-deletion wave 6,
@@ -251,7 +270,7 @@ function deleteChat(id: string): boolean {
 
 /** Persist the session plan tree (plan tools call this in execute). */
 function saveTree(id: string, tree: PlanTree): void {
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	record.tree = tree;
 	// Deliberately does NOT bump updatedAt: tree mutations piggyback on the
@@ -265,13 +284,35 @@ function saveTree(id: string, tree: PlanTree): void {
  *  chat is gone (a side answer finishing after session deletion). Silent
  *  and not conversation activity, like saveSettings. */
 function updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null {
-	const record = getChat(id);
+	const record = getStoredChat(id);
 	if (!record) return null;
-	const next = update(record.sideChats ?? []);
-	if (next.length > 0) record.sideChats = next;
+	const previous = record.sideChats ?? [];
+	const next = update(previous.map(thread => structuredClone(publicSide(thread)))).map(publicSide);
+	const stored = next.map(thread => {
+		const old = previous.find(entry => entry.id === thread.id);
+		const ref = old?.antigravityResume;
+		return ref && JSON.stringify(thread.anchor) === JSON.stringify(old!.anchor) && thread.createdAt === old!.createdAt && JSON.stringify(thread.messages.slice(0, ref.messageCount)) === JSON.stringify(old!.messages.slice(0, ref.messageCount))
+			? { ...thread, antigravityResume: ref } : thread;
+	});
+	if (stored.length > 0) record.sideChats = stored;
 	else delete record.sideChats;
-	writeChat(record);
+	writeChat(record, previous.some(thread => thread.antigravityResume));
 	return next;
+}
+
+function getSideAntigravityResume(id: string, threadId: string): AntigravityResumeReference | undefined {
+	return getStoredChat(id)?.sideChats?.find(thread => thread.id === threadId)?.antigravityResume;
+}
+
+function saveSideAntigravityResume(id: string, thread: SideChatThread, expected: AntigravityResumeReference | undefined, reference?: AntigravityResumeReference): void {
+	const record = getStoredChat(id);
+	const stored = record?.sideChats?.find(entry => entry.id === thread.id);
+	if (!record || !stored || stored.createdAt !== thread.createdAt || JSON.stringify(stored.anchor) !== JSON.stringify(thread.anchor) || JSON.stringify(stored.messages) !== JSON.stringify(thread.messages) || !sameAntigravityResume(stored.antigravityResume, expected)) throw new Error("Native side thread or reference changed or was removed");
+	if (reference) {
+		if (!validAntigravityResume(reference, stored.messages.length)) throw new Error("Invalid Antigravity resume reference");
+		stored.antigravityResume = { sessionId: reference.sessionId, messageCount: reference.messageCount, fingerprint: reference.fingerprint };
+	} else delete stored.antigravityResume;
+	writeChat(record, true);
 }
 
 export const chatStore: ChatStore = {
@@ -288,4 +329,6 @@ export const chatStore: ChatStore = {
 	appendTurnUsage,
 	appendExtractionUsage,
 	updateSideChats,
+	getSideAntigravityResume,
+	saveSideAntigravityResume,
 };

@@ -203,6 +203,63 @@ test("native session resume requires a durable, exact synchronized projection an
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
+test("stable durable owner resumes across new runtime map scope without sharing candidate authority", { timeout: 5000 }, async () => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/resume") respond(offer);
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	});
+	const owner = "plugin:stable-namespace:record";
+	const firstScope = "plugin-runtime-instance-1", secondScope = "plugin-runtime-instance-2";
+	try {
+		const first = agent({ chatId: firstScope, resumeOwner: owner, runAcp: fixture.run, invalidateResume() {} });
+		await first.prompt("one");
+		const saved = transcript(first.state.messages);
+		assert.equal(commitLiveAcpSession(secondScope, saved), undefined, "stable owner does not share map authority");
+		const reference = commitLiveAcpSession(firstScope, saved);
+		assert.ok(reference);
+		await closeLiveAcpSession(firstScope);
+		const wrong = agent({ chatId: secondScope, resumeOwner: "plugin:other-namespace:record", runAcp: fixture.run, resume: reference, invalidateResume() {} }, [...saved, user("two")]);
+		await wrong.continue();
+		assert.equal(fixture.processes(), 1);
+		const restored = agent({ chatId: secondScope, resumeOwner: owner, runAcp: fixture.run, resume: reference, invalidateResume() {} }, [...saved, user("two")]);
+		await restored.continue();
+		assert.equal(fixture.processes(), 2);
+		assert.deepEqual(prompts(fixture).at(-1)?.params?.prompt, [{ type: "text", text: "two" }]);
+		assert.equal(fixture.workdirs[0], fixture.workdirs[1]);
+		assert.ok(commitLiveAcpSession(secondScope, restored.state.messages));
+	} finally { await closeLiveAcpSession(firstScope); await closeLiveAcpSession(secondScope); }
+});
+
+test("side-thread context is native prompt-only and initial lesson context is never replayed", { timeout: 5000 }, async () => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/resume") respond(offer);
+		if (message.method === "session/prompt") { update(text("side answer")); respond({ stopReason: "end_turn" }); }
+	});
+	const owner = "side:main-chat:thread";
+	const firstScope = "side-runtime-1", secondScope = "side-runtime-2";
+	try {
+		const first = agent({ chatId: firstScope, resumeOwner: owner, runAcp: fixture.run, invalidateResume() {}, sidePromptContext: { before: "quoted lesson and anchor", after: "working one" } });
+		await first.prompt("actual first question");
+		const saved = transcript(first.state.messages);
+		assert.match(JSON.stringify(prompts(fixture)[0]?.params?.prompt), /quoted lesson and anchor.*actual first question.*working one/);
+		assert.doesNotMatch(JSON.stringify(saved), /quoted lesson and anchor|working one/);
+		const reference = commitLiveAcpSession(firstScope, saved);
+		assert.ok(reference);
+		await closeLiveAcpSession(firstScope);
+		let invalidated = 0;
+		const rejected = agent({ chatId: secondScope, resumeOwner: owner, runAcp: fixture.run, resume: reference, invalidateResume() { invalidated++; }, sidePromptContext: { before: "old lesson replay" } }, [...saved, user("actual next question")]);
+		await rejected.continue();
+		assert.equal(fixture.processes(), 1);
+		assert.equal(invalidated, 0, "pure side-context refusal preserves old ref");
+		const restored = agent({ chatId: secondScope, resumeOwner: owner, runAcp: fixture.run, resume: reference, invalidateResume() { invalidated++; }, sidePromptContext: { after: "working two" } }, [...saved, user("actual next question")]);
+		await restored.continue();
+		assert.equal(invalidated, 1);
+		assert.deepEqual(prompts(fixture).at(-1)?.params?.prompt, [{ type: "text", text: "actual next question" }, { type: "text", text: "working two" }]);
+		assert.doesNotMatch(JSON.stringify(restored.state.messages), /working one|working two|quoted lesson/);
+		assert.ok(commitLiveAcpSession(secondScope, restored.state.messages));
+	} finally { await closeLiveAcpSession(firstScope); await closeLiveAcpSession(secondScope); }
+});
+
 test("legacy v2 resume accepts exactly its old config, never a phase change", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/resume") respond(offer);
@@ -457,8 +514,10 @@ test("managed plugin input resumes only with host-attested terminated ACK and ex
 		} else { update(text("answer accepted")); respond({ stopReason: "end_turn" }); }
 	});
 	const chatId = "runtime-host-external-input";
+	const restoredScope = "runtime-host-external-input-restored";
+	const owner = "plugin:external-namespace:record";
 	const inputTool = { name: "external_input", label: "Input", description: "Input", parameters: Type.Object({}), execute: async () => ({ content: [], details: null, terminate: true }) };
-	const build = (options: AcpFrontendOptions, messages: AgentMessage[] = []) => createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", messages, tools: [inputTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId, runAcp: fixture.run, externalInputToolNames: [inputTool.name], ...options });
+	const build = (options: AcpFrontendOptions, messages: AgentMessage[] = []) => createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", messages, tools: [inputTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId, resumeOwner: owner, runAcp: fixture.run, externalInputToolNames: [inputTool.name], ...options });
 	try {
 		const first = build({});
 		await first.prompt("request input");
@@ -491,13 +550,29 @@ test("managed plugin input resumes only with host-attested terminated ACK and ex
 			assert.equal(prompts(fixture).length, 1);
 			assert.equal((resumed.state.messages.at(-1) as { stopReason?: string }).stopReason, "error");
 		}
-		const second = build({ resume: ref, pendingExternalInput: pending, invalidateResume() {} }, [...canonical, answer]);
+		await closeLiveAcpSession(chatId);
+		let durable: typeof ref | undefined = ref;
+		let durableInvalidations = 0;
+		const durableOpts = { chatId: restoredScope, resume: ref, pendingExternalInput: pending, invalidateResume() { durableInvalidations++; durable = undefined; } };
+		const durableRefusal = build({ ...durableOpts, beforeExternalInputMutation(expected) { assert.equal(expected, durable); throw new Error("durable acceptance refused"); } }, [...canonical, answer]);
+		await durableRefusal.continue();
+		assert.equal(fixture.processes(), 1);
+		assert.equal(durable, ref);
+		assert.equal(durableInvalidations, 0);
+		const second = build({ ...durableOpts, beforeExternalInputMutation(expected) {
+			// Simulate the host's single atomic write accepting the learner's
+			// result and clearing exactly the verified durable reference.
+			assert.equal(expected, durable);
+			durable = undefined;
+		} }, [...canonical, answer]);
 		await second.continue();
+		assert.equal(durable, undefined);
+		assert.equal(durableInvalidations, 0, "no second durable invalidation after atomic acceptance");
 		assert.equal(prompts(fixture).length, 2);
 		assert.match(JSON.stringify(prompts(fixture).at(-1)?.params?.prompt), /explicit external answer/);
 		assert.doesNotMatch(JSON.stringify(prompts(fixture).at(-1)?.params?.prompt), /request input|Interrupted|Tool call/);
-		assert.ok(commitLiveAcpSession(chatId, second.state.messages));
-	} finally { await closeLiveAcpSession(chatId); }
+		assert.ok(commitLiveAcpSession(restoredScope, second.state.messages));
+	} finally { await closeLiveAcpSession(chatId); await closeLiveAcpSession(restoredScope); }
 });
 
 test("native resume rejects a response naming another session or a malformed result", { timeout: 5000 }, async () => {

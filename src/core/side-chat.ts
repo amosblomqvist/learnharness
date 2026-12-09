@@ -582,6 +582,18 @@ function quoteBlocks(quotes: readonly string[] | undefined): string {
 	return (quotes ?? []).map((q) => `<quote>\n${q}\n</quote>`).join("\n\n");
 }
 
+export function sideQuestionText(message: SideChatMessage): string {
+	const quotes = quoteBlocks(message.quotes);
+	return [quotes ? `The learner highlighted:\n\n${quotes}` : "", `Side question: ${message.text}`].filter(Boolean).join("\n\n");
+}
+
+export function sideInitialContext(thread: SideChatThread, lessonDocument: string): string {
+	return [
+		`<lesson>\n${lessonDocument || "(The session has no teaching content yet.)"}\n</lesson>`,
+		`The learner opened this side question on the following passage of the lesson:\n\n<passage>\n${thread.anchor.blockText}\n</passage>`,
+	].join("\n\n");
+}
+
 /**
  * The full turn list for answering the thread's LAST (unanswered) user
  * message. The lesson document and the anchor passage ride the first
@@ -593,15 +605,8 @@ export function sideChatModelTurns(thread: SideChatThread, lessonDocument: strin
 	thread.messages.forEach((message, i) => {
 		if (message.role === "user") {
 			const parts: string[] = [];
-			if (i === 0) {
-				parts.push(
-					`<lesson>\n${lessonDocument || "(The session has no teaching content yet.)"}\n</lesson>`,
-					`The learner opened this side question on the following passage of the lesson:\n\n<passage>\n${thread.anchor.blockText}\n</passage>`,
-				);
-			}
-			const quotes = quoteBlocks(message.quotes);
-			if (quotes) parts.push(`The learner highlighted:\n\n${quotes}`);
-			parts.push(`Side question: ${message.text}`);
+			if (i === 0) parts.push(sideInitialContext(thread, lessonDocument));
+			parts.push(sideQuestionText(message));
 			turns.push({ role: "user", text: parts.join("\n\n") });
 		} else {
 			const notes: string[] = [];

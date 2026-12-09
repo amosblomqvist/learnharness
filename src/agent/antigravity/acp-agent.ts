@@ -99,6 +99,8 @@ type PendingQuestion = { toolCallId: string; tool: string };
 export type AcpPendingExternalInput = { toolCallId: string; toolName: string };
 type ResumeConfig = Pick<LiveAcpChatSession, "modelId" | "thinkingLevel" | "systemPrompt" | "toolSignature"> & { cwd: string };
 interface ResumeCandidate extends ResumeConfig {
+	/** Stable host resume identity; in-memory ownership is still the map key. */
+	resumeOwner?: string;
 	sessionId: string;
 	expected: AgentMessage[];
 	ephemeral: boolean;
@@ -196,7 +198,7 @@ export function commitLiveAcpSession(chatId: string, messages: readonly AgentMes
 		if (!sameExternalInput(finalExternalCall(expected, [pendingExternalInput.toolName]), pendingExternalInput) || !sameExternalInput(finalExternalCall(canonical, [pendingExternalInput.toolName]), pendingExternalInput)) return;
 	}
 	if (!equalProjection(expected, canonical)) return;
-	const reference = { sessionId: session.sessionId, messageCount: canonical.length, fingerprint: projectionFingerprint(chatId, session.sessionId, session, canonical) };
+	const reference = { sessionId: session.sessionId, messageCount: canonical.length, fingerprint: projectionFingerprint(session.resumeOwner ?? chatId, session.sessionId, session, canonical) };
 	if (session.ephemeral) ephemeralReferences.set(chatId, reference);
 	return reference;
 }
@@ -257,7 +259,11 @@ function synchronizedDelta(prefix: AgentMessage[], delta: AgentMessage[], pendin
 }
 
 export interface AcpFrontendOptions {
+	/** Unique live/candidate ownership key (service instance + record, for managed agents). */
 	chatId?: string;
+	/** Host-only durable binding identity. Must name the same actual record across
+	 * service restarts; never used as an in-memory authority or map key. */
+	resumeOwner?: string;
 	onUsage?: (usage: AssistantMessage["usage"], model: string) => void;
 	runAcp?: RunAcpBinary;
 	/** Permit for each native inference span. Local MCP execution does not hold it. */
@@ -270,8 +276,13 @@ export interface AcpFrontendOptions {
 	externalInputToolNames?: readonly string[];
 	/** Supplied only by the host's explicit answer operation. */
 	pendingExternalInput?: AcpPendingExternalInput;
-	/** Synchronous host acceptance of a staged, locally verified external answer. */
-	beforeExternalInputMutation?: () => void;
+	/** Synchronous host acceptance of a staged, locally verified external answer.
+	 * For a durable reference, atomically accept the answer AND invalidate this
+	 * exact reference; a thrown refusal must leave both unchanged. */
+	beforeExternalInputMutation?: (reference: AntigravityResumeReference) => void;
+	/** Side-thread host only: quote the lesson/anchor on first dispatch and
+	 * current working context on each dispatch, without inventing saved turns. */
+	sidePromptContext?: { before?: string; after?: string };
 }
 
 type Listener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>;
@@ -455,9 +466,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			await emit({ type: "agent_start" });
 			for (const message of [...input, ...drain(steering, base.steeringMode)]) await append(message);
 			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);
-			const invalidate = () => {
+			const invalidate = (durableAlreadyInvalidated = false) => {
 				// Durable invalidation must succeed before any native mutation.
-				opts.invalidateResume?.();
+				// A staged durable answer consumes that reference atomically with
+				// the accepted occurrence, never in a second store write.
+				if (!durableAlreadyInvalidated) opts.invalidateResume?.();
 				resumeReference = undefined;
 				if (chatId) {
 					candidates.delete(chatId);
@@ -467,6 +480,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// Local preparation/refusal does not modify native history. Preserve
 			// the old reference until we prove a mismatch or begin native setup.
 			if (runAcp === defaultRunAcp && !antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
+			if (opts.resumeOwner !== undefined && (!chatId || !opts.resumeOwner)) throw new Error("Antigravity durable resume requires a scoped host owner");
+			const resumeOwner = opts.resumeOwner ?? chatId;
 			await applyPreparation();
 			const tools = state.tools;
 			const externalNames = (opts.externalInputToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name));
@@ -475,14 +490,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// The native session's workspace is stable across resumes but never
 			// reused from disk: an existing directory (including a symlink or
 			// crash remnant) causes exclusive mkdir to fail closed.
-			const scratchId = createHash("sha256").update(JSON.stringify([PATHS.data, chatId ?? randomUUID()])).digest("hex");
+			const scratchId = createHash("sha256").update(JSON.stringify([PATHS.data, resumeOwner ?? randomUUID()])).digest("hex");
 			const tempDir = join(tmpdir(), `lh-agy-acp-${scratchId}`);
 			const config = { modelId: model.id, thinkingLevel: level, systemPrompt, toolSignature, cwd: tempDir };
 			const canonical = canonicalMessages(state.messages);
 			let persistedDelta: AgentMessage[] | null = null;
-			if (resumeRef && chatId && Number.isSafeInteger(resumeRef.messageCount) && resumeRef.messageCount > 0) {
+			if (resumeRef && resumeOwner && Number.isSafeInteger(resumeRef.messageCount) && resumeRef.messageCount > 0) {
 				const prefix = canonical.slice(0, resumeRef.messageCount);
-				if (prefix.length === resumeRef.messageCount && fingerprintMatches(chatId, resumeRef, config, prefix)) {
+				if (prefix.length === resumeRef.messageCount && fingerprintMatches(resumeOwner, resumeRef, config, prefix)) {
 					persistedDelta = synchronizedDelta(prefix, canonical.slice(prefix.length), danglingQuestionOf(withoutFailedAssistants(prefix) as LhMessage[]) ?? undefined, externalNames, opts.pendingExternalInput);
 				}
 			}
@@ -492,7 +507,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			}
 			if (opts.pendingExternalInput && !persistedDelta) throw new Error("Antigravity cannot answer an external input without a synchronized native session");
 			if (!persistedDelta && canonical.some(message => message.role === "assistant" || message.role === "toolResult" || (message.role === "custom" && (message as LhMessage & { customType?: string }).customType === "compaction"))) throw new Error("Antigravity cannot continue this history without a synchronized native session");
-			const blocks = buildAcpPromptBlocks(persistedDelta ?? state.messages);
+			const promptMessages = persistedDelta ?? state.messages;
+			let blocks = buildAcpPromptBlocks(promptMessages);
+			if (opts.sidePromptContext) {
+				const delta = canonicalMessages(promptMessages);
+				const { before, after } = opts.sidePromptContext;
+				if (!chatId || !opts.resumeOwner || !opts.invalidateResume || tools.length || opts.pendingExternalInput || opts.beforeExternalInputMutation || delta.length !== 1 || delta[0]?.role !== "user" || !hasAcpPromptContent(blocks) || (persistedDelta && before)) throw new Error("Antigravity side context requires one new side-thread question and an exact native owner");
+				blocks = [...(before ? [{ type: "text" as const, text: before }] : []), ...blocks, ...(after ? [{ type: "text" as const, text: after }] : [])];
+			}
 			{
 				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
 				await mkdir(tempDir, { mode: 0o700 });
@@ -522,11 +544,18 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					const env = externalCliEnv();
 					// Registration/occurrence and current reference checks immediately
 					// precede the host acceptance. No await through consumption and spawn.
+					let durableAnswerAccepted = false;
 					if (opts.beforeExternalInputMutation) {
-						if (!opts.pendingExternalInput || !persistedDelta || !chatId || opts.invalidateResume || !resumeRef || ephemeralReferences.get(chatId) !== resumeRef) throw new Error("Antigravity external input authority is no longer current");
-						opts.beforeExternalInputMutation();
+						if (!opts.pendingExternalInput || !persistedDelta || !chatId || !resumeRef) throw new Error("Antigravity external input authority is no longer current");
+						const durable = !!opts.invalidateResume;
+						if (durable ? !opts.resumeOwner || resumeReference !== resumeRef : ephemeralReferences.get(chatId) !== resumeRef) throw new Error("Antigravity external input authority is no longer current");
+						// The durable host callback rechecks current storage authority
+						// and commits answer+invalidation in one transaction. The
+						// ephemeral callback uses the current in-memory proof above.
+						opts.beforeExternalInputMutation(resumeRef);
+						durableAnswerAccepted = durable;
 					}
-					invalidate();
+					invalidate(durableAnswerAccepted);
 					const child = runAcp([...ACP_ARGS], { cwd: tempDir, env });
 					if (!child) throw new Error(AntigravityError.NotInstalled);
 					client = new AcpClient(child, undefined, runAcp === defaultRunAcp && process.platform !== "win32");
@@ -737,7 +766,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				}
 			}
 			if (chatId && !signal.aborted && cleanNativeEnd && !uncertain && !lateWork) {
-				candidate = { ...config, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, externalAck, expected: structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool))) };
+				candidate = { ...config, resumeOwner, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, externalAck, expected: structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool))) };
 			}
 		} catch (error) {
 			terminal = true;
