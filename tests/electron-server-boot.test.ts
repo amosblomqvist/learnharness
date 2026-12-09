@@ -16,7 +16,9 @@ const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
 const userData = "/tmp/learnharness-server-boot/LearnHarness-forked";
 
-function boot(existingCompileCache?: string) {
+function boot({ existingCompileCache, modules = {}, events = [], singleInstance = false }: {
+	existingCompileCache?: string; modules?: Record<string, unknown>; events?: string[]; singleInstance?: boolean;
+} = {}) {
 	const appended: string[] = [];
 	const timers: { fn: () => void; ms: number }[] = [];
 	const spawns: { env: Record<string, string> }[] = [];
@@ -26,12 +28,12 @@ function boot(existingCompileCache?: string) {
 	});
 	const app = Object.assign(new EventEmitter(), {
 		isPackaged: true, name: "LearnHarness", setName() {}, setAppLogsPath() {},
-		getPath: () => userData, setPath() {}, requestSingleInstanceLock: () => false, quit() {}, whenReady: async () => {},
+		getPath: () => userData, setPath() {}, requestSingleInstanceLock: () => singleInstance, quit() {}, whenReady: async () => {},
 	});
 	const electron = {
 		app, BrowserWindow: class {}, Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
 		ipcMain: { on() {}, handle() {} }, nativeTheme: {}, dialog: {}, shell: {},
-		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
+		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, webRequest: { onBeforeSendHeaders() {} } } },
 	};
 	const fs = { ...mainRequire("node:fs"), mkdirSync() {}, appendFileSync: (_: string, text: string) => appended.push(text) };
 	const child = () => Object.assign(new EventEmitter(), {
@@ -46,10 +48,11 @@ function boot(existingCompileCache?: string) {
 	};
 	const context = createContext({
 		require: (id: string) => {
+			if (id in modules) return modules[id];
 			if (id === "electron") return electron;
 			if (id === "node:fs") return fs;
 			if (id === "node:http") return http;
-			if (id === "node:child_process") return { spawn: (_cmd: string, _args: string[], options: { env: Record<string, string> }) => { spawns.push(options); return child(); } };
+			if (id === "node:child_process") return { spawn: (_cmd: string, _args: string[], options: { env: Record<string, string> }) => { spawns.push(options); events.push("spawn"); return child(); } };
 			return mainRequire(id);
 		},
 		process: proc, __dirname: path.dirname(mainFile), URL,
@@ -94,7 +97,7 @@ describe("electron server boot", () => {
 	});
 
 	it("keeps a NODE_COMPILE_CACHE the environment already defines", () => {
-		const f = boot("/custom/cache");
+		const f = boot({ existingCompileCache: "/custom/cache" });
 		runInContext("startServer(4321)", f.context);
 		assert.equal(f.spawns[0]!.env.NODE_COMPILE_CACHE, "/custom/cache");
 	});
@@ -116,5 +119,44 @@ describe("electron server boot", () => {
 		assert.match(String((rejected as { message?: string })?.message), /never answered/, "gives up once the budget is spent");
 		assert.deepEqual([...intervals], [25]);
 		assert.equal(waited, 30_000);
+	});
+});
+
+describe("electron startup ordering", () => {
+	it("applies the shell PATH while subscriptions load, and spawns the server only after it", async () => {
+		const events: string[] = [];
+		let releaseSdk!: () => void;
+		let releaseShell!: () => void;
+		const sdkLoaded = new Promise<void>((resolve) => { releaseSdk = resolve; });
+		const shellApplied = new Promise<void>((resolve) => { releaseShell = resolve; });
+		const modules = {
+			"./subscriptions.cjs": {
+				loadSubscriptionSDK: () => undefined,
+				createSubscriptions: () => {
+					events.push("subscriptions");
+					return { ready: sdkLoaded.then(() => { events.push("sdk loaded"); }), close() {} };
+				},
+			},
+			"./shell-path.cjs": {
+				applyShellPath: async () => {
+					events.push("shell start");
+					await shellApplied;
+					events.push("shell applied");
+				},
+			},
+		};
+		boot({ modules, events, singleInstance: true });
+		const waitFor = async (condition: () => boolean) => {
+			for (let i = 0; i < 1000 && !condition(); i++) await new Promise((resolve) => setTimeout(resolve, 1));
+		};
+		await waitFor(() => events.includes("shell start"));
+		assert.ok(events.includes("shell start"), `shell PATH starts while the SDK is still loading: ${events}`);
+		releaseSdk();
+		await waitFor(() => events.includes("sdk loaded"));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.deepEqual(events, ["subscriptions", "shell start", "sdk loaded"], "no spawn before the shell PATH is applied");
+		releaseShell();
+		await waitFor(() => events.includes("spawn"));
+		assert.deepEqual(events, ["subscriptions", "shell start", "sdk loaded", "shell applied", "spawn"]);
 	});
 });

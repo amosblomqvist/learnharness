@@ -816,9 +816,11 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
+		// Overlaps the subscription SDK load (neither spawns nor reads PATH). The
+		// server spawn below still waits: the child inherits PATH (plugin installs run npm).
+		const shellPath = applyShellPath({ log });
 		await subscriptions.ready;
-		// Before the spawn: the child inherits PATH (plugin installs run npm).
-		await applyShellPath({ log });
+		await shellPath;
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
 		await startServer(new URL(url).port);
