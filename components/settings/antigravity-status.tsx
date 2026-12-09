@@ -109,6 +109,7 @@ function isValidAntigravityStatus(value: unknown): value is AntigravityStatus {
 	if (!v.auth || typeof v.auth !== "object" || Array.isArray(v.auth)) return false;
 	const auth = v.auth as Record<string, unknown>;
 	if (typeof auth.signedIn !== "boolean") return false;
+	if (auth.accountEmail != null && typeof auth.accountEmail !== "string") return false;
 	if (
 		!["idle", "starting", "waiting", "verifying", "succeeded", "failed", "cancelled"].includes(
 			String(auth.phase),
@@ -579,7 +580,9 @@ export function AntigravityInstallationStatus() {
 						</span>
 						{status?.auth.signedIn && (
 							<>
-								<span data-testid="antigravity-auth-status">Signed in with Google</span>
+								<span data-testid="antigravity-auth-status" className="min-w-0 break-all">
+									Signed in with Google account{status.auth.accountEmail ? ` ${status.auth.accountEmail}` : ""}
+								</span>
 								<span data-testid="antigravity-models-summary" aria-live="polite">
 									{status.models?.discovering || modelsRefreshing
 										? "Loading Antigravity models…"
@@ -606,6 +609,24 @@ export function AntigravityInstallationStatus() {
 							</Button>
 						)}
 					</div>
+					{status?.auth.signedIn && status.auth.accountEmail && !!status.usage?.length && (
+						<div data-testid="antigravity-usage" className="space-y-1 text-xs text-muted-foreground">
+							<p>Remaining usage</p>
+							<dl className="space-y-1">
+								{status.usage.map((group) => (
+									<div key={group.name} className="flex flex-wrap gap-x-3 gap-y-1">
+										<dt className="text-foreground">{group.name}</dt>
+										{group.buckets.map((bucket) => (
+											<dd key={bucket.id} className="min-w-0">
+												{bucket.window === "weekly" ? "Weekly" : bucket.window === "5h" ? "5 hours" : bucket.window || bucket.name}: <span className="text-foreground tabular-nums">{Math.round(bucket.remainingFraction * 100)}%</span>
+												{bucket.resetAt && <> · Resets <time dateTime={bucket.resetAt}>{new Date(bucket.resetAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time></>}
+											</dd>
+										))}
+									</div>
+								))}
+							</dl>
+						</div>
+					)}
 					{needsInstall && !status?.busy && (
 						<p className="text-xs text-muted-foreground">
 							{canInstall

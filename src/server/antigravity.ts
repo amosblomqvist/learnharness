@@ -25,7 +25,12 @@ import { readAntigravityModelsCache, sameAntigravityRuntime } from "../agent/ant
 import { settingsStore } from "../store/settings.ts";
 import { AntigravityUpdateInProgressError } from "../agent/antigravity/process-gate.ts";
 
+import { readAntigravityAccountEmail, readAntigravityUsage } from "../agent/antigravity/account.ts";
+import { resolveAntigravityProfileDir } from "../agent/antigravity/profile.ts";
+
 export { shutdownAntigravityProcesses };
+
+const accountReads = new Map<string, Promise<{ accountEmail: string | null; usage: AntigravityStatus["usage"] }>>();
 
 const INSTALLER_KEY = Symbol.for("lh.antigravityInstaller");
 const MODELS_KEY = Symbol.for("lh.antigravityModels");
@@ -238,14 +243,46 @@ export async function antigravityStatus(
 	invalidateAntigravityKeyringCache();
 	const enabled = antigravityEnabled();
 	const authState = auth.getState();
+	const binaryPath = antigravityBinaryPath();
 	const base = await installer.getStatus({
 		enabled,
-		binaryPath: antigravityBinaryPath() ?? null,
+		binaryPath: binaryPath ?? null,
 		auth: authState,
 	});
+	let accountEmail: string | null = null;
+	let usage: AntigravityStatus["usage"] = null;
+	if (enabled && authState.signedIn && base.state === "ready" && !base.busy &&
+		!auth.isSigningOut() && !antigravityUpdates().getStatus().busy &&
+		(authState.phase === "idle" || authState.phase === "succeeded")) {
+		const runtime = resolveAntigravityRuntimeSync({ binaryPath });
+		if (runtime) {
+			const profileDir = resolveAntigravityProfileDir();
+			const key = JSON.stringify([runtime, profileDir, authState.attemptId]);
+			let pending = accountReads.get(key);
+			if (!pending) {
+				pending = readAntigravityAccountEmail(runtime, {
+					profileDir,
+					disableTelemetry: antigravityDisableTelemetry(),
+				}).then(async (accountEmail) => ({
+					accountEmail,
+					usage: accountEmail ? await readAntigravityUsage(runtime, accountEmail) : null,
+				})).finally(() => { accountReads.delete(key); });
+				accountReads.set(key, pending);
+			}
+			({ accountEmail, usage } = await pending);
+		}
+	}
+	const currentAuth = auth.getState();
+	if (!antigravityEnabled() || binaryPath !== antigravityBinaryPath() ||
+		!currentAuth.signedIn || auth.isSigningOut() || currentAuth.attemptId !== authState.attemptId) {
+		accountEmail = null;
+		usage = null;
+	}
 	return {
 		...base,
-		models: modelsStatusWithPending(models, enabled, authState.signedIn),
+		auth: { ...currentAuth, accountEmail },
+		usage,
+		models: modelsStatusWithPending(models, enabled, currentAuth.signedIn),
 		updates: antigravityUpdates().getStatus(),
 	};
 }

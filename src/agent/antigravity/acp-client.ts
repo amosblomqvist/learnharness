@@ -27,7 +27,7 @@ export function antigravityRuntimeArgs(
 ): string[] {
 	const args = [...runtime.args];
 	if (runtime.kind !== "cli") return args;
-	if (!args.includes("--process-per-session")) {
+	if (!args.some((arg) => arg === "--process-per-session" || arg.startsWith("--process-per-session="))) {
 		args.push("--process-per-session");
 	}
 	if (
@@ -335,6 +335,7 @@ export interface AcpClient {
 	initialize(timeoutMs?: number): Promise<AcpInitializeResult>;
 	authenticate(methodId?: string, timeoutMs?: number): Promise<Record<string, unknown>>;
 	logout(timeoutMs?: number): Promise<Record<string, unknown>>;
+	sessionList(cwd: string, timeoutMs?: number): Promise<{ sessions: unknown[] }>;
 	sessionNew(params: AcpSessionNewParams, timeoutMs?: number): Promise<AcpSessionNewResult>;
 	sessionLoad(params: AcpSessionLoadParams, timeoutMs?: number): Promise<AcpSessionNewResult>;
 	sessionResume(params: AcpSessionResumeParams, timeoutMs?: number): Promise<AcpSessionNewResult>;
@@ -749,7 +750,9 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 			request<Record<string, unknown>>("authenticate", { methodId }, timeoutMs),
 		logout: (timeoutMs = ANTIGRAVITY_LOGOUT_TIMEOUT_MS) =>
 			request<Record<string, unknown>>("logout", {}, timeoutMs),
-		sessionNew: (params, timeoutMs = ANTIGRAVITY_SESSION_NEW_TIMEOUT_MS) =>
+		sessionList: (cwd, timeoutMs = ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS) =>
+			request<{ sessions: unknown[] }>("session/list", { cwd }, timeoutMs),
+	sessionNew: (params, timeoutMs = ANTIGRAVITY_SESSION_NEW_TIMEOUT_MS) =>
 			request<AcpSessionNewResult>(
 				"session/new",
 				{

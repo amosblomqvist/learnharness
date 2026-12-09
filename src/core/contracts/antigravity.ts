@@ -43,6 +43,7 @@ export type AntigravityAuthPhase =
 
 export interface AntigravityAuthState {
 	signedIn: boolean;
+	accountEmail?: string | null;
 	phase: AntigravityAuthPhase;
 	attemptId: string | null;
 	authUrl: string | null;
@@ -65,6 +66,19 @@ export interface AntigravityUpdateStatus {
 	error: string | null;
 }
 
+export interface AntigravityUsageBucket {
+	id: string;
+	name: string;
+	window: string;
+	remainingFraction: number;
+	resetAt: string | null;
+}
+
+export interface AntigravityUsageGroup {
+	name: string;
+	buckets: AntigravityUsageBucket[];
+}
+
 export interface AntigravityStatus {
 	enabled: boolean;
 	binaryPath: string | null;
@@ -79,5 +93,6 @@ export interface AntigravityStatus {
 	auth: AntigravityAuthState;
 	models?: AntigravityModelsStatus;
 	updates?: AntigravityUpdateStatus;
+	usage?: AntigravityUsageGroup[] | null;
 	error: string | null;
 }

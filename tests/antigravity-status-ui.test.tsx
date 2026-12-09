@@ -612,7 +612,7 @@ test("Google sign-in supports the remote redirect and waits for models before re
 			callbackUrl: pasted,
 			attemptId: "att-1",
 		});
-		assert.equal(authStatusText(), "Signed in with Google");
+		assert.equal(authStatusText(), "Signed in with Google account");
 		assert(signOutBtn());
 		assert.equal(modelsSummary(), "Loading Antigravity models…");
 		assert.equal(refreshModelsBtn()?.closest("details"), null);
@@ -620,6 +620,9 @@ test("Google sign-in supports the remote redirect and waits for models before re
 		await act(async () => delay(350));
 		assert.equal(modelsSummary(), "2 models available");
 		assert.equal(statusLabel(), "Ready v1.5.20");
+		authState.accountEmail = "learner@example.com";
+		await act(async () => checkAgainBtn()!.click());
+		assert.equal(authStatusText(), "Signed in with Google account learner@example.com");
 
 		assert.equal(advanced().getAttribute("open"), null);
 		assert.equal(signOutBtn()?.closest("details"), advanced());
@@ -929,4 +932,40 @@ test("Advanced keeps usage settings and terms together and saves each switch", a
 
 	await act(async () => disableTelemetryToggle()!.click());
 	assert.equal(telemetryWarning(), null);
+});
+
+
+test("account usage shows windows and available resets, and disappears without verified account metadata", async () => {
+	let current = makeStatus({
+		state: "ready", source: "cli", version: "1.5.27",
+		auth: { signedIn: true, phase: "idle", attemptId: null, authUrl: null, error: null, accountEmail: "learner@example.com" },
+		models: { count: 5, updatedAt: null, discovering: false, error: null },
+		usage: [
+			{ name: "Gemini", buckets: [
+				{ id: "gemini-week", name: "Weekly", window: "Weekly", remainingFraction: 0.38, resetAt: "2026-12-10T12:00:00Z" },
+				{ id: "gemini-short", name: "5 hours", window: "5 hours", remainingFraction: 0.99, resetAt: null },
+			] },
+			{ name: "Claude / GPT", buckets: [
+				{ id: "claude-week", name: "Weekly", window: "Weekly", remainingFraction: 0, resetAt: null },
+			] },
+		],
+	});
+	fixture({ getStatus: async () => Response.json(current) });
+	await mount();
+	const usage = () => document.querySelector('[data-testid="antigravity-usage"]');
+	assert.equal(authStatusText(), "Signed in with Google account learner@example.com");
+	assert.match(usage()!.textContent ?? "", /GeminiWeekly: 38%/);
+	assert.match(usage()!.textContent ?? "", /5 hours: 99%/);
+	assert.match(usage()!.textContent ?? "", /Claude \/ GPTWeekly: 0%/);
+	assert.equal(usage()!.querySelectorAll("time").length, 1);
+ assert.equal(usage()!.closest("details"), null);
+ assert.equal(advanced().hasAttribute("open"), false);
+	assert.equal(usage()!.querySelector("time")!.getAttribute("datetime"), "2026-12-10T12:00:00Z");
+	current = { ...current, usage: null };
+	await act(async () => checkAgainBtn()!.click());
+	assert.equal(usage(), null);
+	current = { ...current, auth: { ...current.auth, accountEmail: null } };
+	await act(async () => checkAgainBtn()!.click());
+	assert.equal(authStatusText(), "Signed in with Google account");
+	assert.equal(usage(), null);
 });

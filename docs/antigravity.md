@@ -9,6 +9,8 @@ LearnHarness can use **Antigravity** as an **External CLI** provider backed by G
 3. Once the runtime status is **CLI installed**, click **Sign in with Google**, review the single-user and terms confirmation dialog (**Continue** / **Cancel**), and complete the Google OAuth flow.
 4. Wait for model discovery to finish. Available models and supported thinking levels appear in the model picker. If discovery fails, the error and **Refresh model list** action remain available; signing in alone does not mean the provider is ready.
 
+Settings shows the Google account email when the CLI confirms it. Below it, **Remaining usage** shows the available quota for each model group and time window, with reset times when reported. LearnHarness shows these figures only when the quota command confirms the same account. **Check CLI status** refreshes both the account and quotas.
+
 ### Runtime discovery precedence
 
 When Antigravity is enabled, LearnHarness resolves the runtime in strict priority order:
