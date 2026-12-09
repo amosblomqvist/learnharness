@@ -20,7 +20,7 @@ import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" });
 const offer = { configOptions: [{ id: "model", type: "select", currentValue: model.id, options: [{ value: model.id, name: model.name }] }] };
 type Request = { id?: number; method: string; params?: Record<string, unknown> };
-function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.25", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; eofAfterPrompt?: boolean; stubborn?: boolean } = {}) {
+function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.25", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; eofAfterPrompt?: boolean; stubborn?: boolean } = {}) {
 	const observed: Request[] = [];
 	const events = new EventEmitter();
 	let processes = 0;
@@ -40,6 +40,7 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 			rl.close(); stdout.end(); stderr.end(); child.emit("close", 0, null); return true;
 		} });
 		const send = (message: unknown) => { if (!stdout.destroyed && !stdout.writableEnded) stdout.write(`${JSON.stringify(message)}\n`); };
+		let latestPromptId: number | undefined;
 		const exit = () => {
 			child.exitCode = 0 as never;
 			rl.close(); stdout.end(); stderr.end(); child.emit("close", 0, null);
@@ -47,6 +48,7 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 		};
 		rl.on("line", line => {
 			const message = JSON.parse(line) as Request;
+			if (message.method === "session/prompt") latestPromptId = message.id;
 			observed.push(message);
 			events.emit(message.method, message);
 			const respond = (result: unknown, id = message.id) => {
@@ -74,6 +76,8 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 					else if (faults.closeFault === "error") send({ jsonrpc: "2.0", id: message.id, error: { code: -32603 } });
 					else if (faults.closeFault !== "timeout") respond(Object.hasOwn(faults, "closeResponse") ? faults.closeResponse : {});
 				}
+				else if (message.method === "session/cancel" && faults.cancelFault === "eof") exit();
+				else if (message.method === "session/cancel" && faults.cancelFault === "error") send({ jsonrpc: "2.0", id: latestPromptId, error: { code: -32603 } });
 				else await handle(message, respond, update);
 			})().catch(error => send({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: String(error) } }));
 		});
@@ -578,6 +582,55 @@ test("a builtin posed question resumes with only its actual learner answer, not 
 		assert.doesNotMatch(prompt, /Ask me a question|Question posed|Interrupted/);
 		assert.equal(fixture.observed.filter(request => request.method === "session/cancel").length, 1);
 	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("a successful app stop tool requires a confirmed allowed native terminal response for resume", { timeout: 10_000 }, async () => {
+	const cases: Array<{ name: string; cancelFault?: "eof" | "error"; reason?: string; accepted?: boolean; oneShot?: boolean }> = [
+		{ name: "eof", cancelFault: "eof" },
+		{ name: "prompt-rejection", cancelFault: "error" },
+		{ name: "cancel-timeout" },
+		{ name: "native-refusal", reason: "refusal" },
+		{ name: "unknown-stop", reason: "new-unknown-reason" },
+		{ name: "unconfirmed-stop-sequence", reason: "stop_sequence" },
+		{ name: "confirmed-cancel", reason: "cancelled", accepted: true },
+		{ name: "confirmed-end", reason: "end_turn", accepted: true },
+		{ name: "one-shot-eof", cancelFault: "eof", oneShot: true },
+	];
+	for (const item of cases) {
+		let promptId: number | undefined;
+		const fixture = fakeAgy(async (message, respond) => {
+			if (message.method === "session/cancel" && item.reason) { respond({ stopReason: item.reason }, promptId); return; }
+			if (message.method !== "session/prompt") return;
+			promptId = message.id;
+			const server = (fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>)[0]!;
+			await fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask_user_question", arguments: { question: "A durable question" } } }) });
+		}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.25", { cancelFault: item.cancelFault });
+		const chatId = `runtime-stop-tool-${item.name}`;
+		try {
+			const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { ...(item.oneShot ? {} : { chatId }), runAcp: fixture.run });
+			await wrapped.prompt("Ask a question");
+			const messages = transcript(wrapped.state.messages);
+			const posed = messages.find(message => message.role === "assistant" && message.stopReason === "toolUse");
+			const ack = messages.find(message => message.role === "toolResult");
+			assert.ok(posed, `${item.name}: original durable pose remains`);
+			assert.ok(ack?.role === "toolResult" && !ack.isError, `${item.name}: tool execution already succeeded`);
+			assert.equal(fixture.observed.filter(request => request.method === "session/cancel").length, 1);
+			const final = messages.at(-1);
+			const canonical = messages.filter(message => message.role !== "toolResult");
+			if (item.accepted) {
+				assert.equal(final, ack);
+				assert.deepEqual(fixture.settlement, ["close-request", "close-ack", "retire"]);
+				assert.ok(commitLiveAcpSession(chatId, canonical));
+			} else if (item.oneShot) {
+				assert.equal(final, ack, "non-resumable worker acceptance remains its result contract");
+			} else {
+				assert.ok(final?.role === "assistant" && final.stopReason === "error", `${item.name}: terminal failure must be visible`);
+				assert.match(final.errorMessage ?? "", /did not confirm the application-ended native turn/);
+				assert.equal(fixture.observed.filter(request => request.method === "session/close").length, 0);
+				assert.equal(commitLiveAcpSession(chatId, canonical), undefined);
+			}
+		} finally { await closeLiveAcpSession(chatId); }
+	}
 });
 
 test("managed plugin input resumes only with host-attested terminated ACK and explicit matching answer", { timeout: 5000 }, async () => {

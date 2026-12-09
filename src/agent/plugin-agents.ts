@@ -307,17 +307,22 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 					throw new Error(failure?.role === "assistant" ? failure.errorMessage ?? "Native external input admission failed" : "Native external input admission failed");
 				}
 				const last = [...s.record.messages].reverse().find((m) => m.role === "assistant");
-				commit(s, { ...s.record, status: last?.role === "assistant" && last.stopReason === "error" ? "error"
+				const status = last?.role === "assistant" && last.stopReason === "error" ? "error"
 					: last?.role === "assistant" && last.stopReason === "aborted" ? "interrupted"
-					: s.record.pending.length ? "waiting" : "idle" });
-				if (nativeAcp && (s.record.status === "idle" || s.record.status === "waiting" && s.record.pending.length === 1)) {
+					: s.record.pending.length ? "waiting" : "idle";
+				if (nativeAcp && (status === "idle" || status === "waiting")) {
 					const pending = s.record.pending[0];
 					const proof = pending && { toolCallId: pending.toolCallId, toolName: pending.toolName };
-					const synchronized = commitLiveAcpSession(nativeSessionKey(s), s.record.messages, proof);
 					assertCurrentRecord(s);
-					if (synchronized) commit(s, { ...s.record, antigravityResume: synchronized }, false);
-					else if (proof) commit(s, { ...s.record, status: "error", error: "Native session could not synchronize the pending input; the input occurrence remains saved." });
-				}
+					const synchronized = s.record.pending.length <= 1 ? commitLiveAcpSession(nativeSessionKey(s), s.record.messages, proof) : undefined;
+					// Publish success/waiting and its native continuation authority
+					// together. A saved answer or tool effect is not proof that
+					// the native session synchronized successfully.
+					if (synchronized) commit(s, { ...s.record, status, antigravityResume: synchronized });
+					else commit(s, { ...s.record, antigravityResume: undefined, status: "error", error: proof
+						? "Native session could not synchronize the pending input; the input occurrence remains saved."
+						: "Native session could not synchronize this run for continuation; its completed output remains saved." });
+				} else commit(s, { ...s.record, status });
 			} catch (error) {
 				if (staged && !staged.committed) {
 					// A local refusal preserves the canonical pending input and

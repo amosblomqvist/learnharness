@@ -41,6 +41,7 @@ export function acpStopReason(reason: string | undefined): Exclude<StopReason, "
 
 const RUNTIME_UNAVAILABLE = "Antigravity is not enabled or the native model catalog is unavailable";
 const RETIREMENT_FAILED = "Antigravity process retirement could not be confirmed; its native session cannot be safely resumed";
+const APP_STOP_UNCONFIRMED = "Antigravity did not confirm the application-ended native turn; its session cannot be safely resumed";
 export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
 	if (!antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
 	const binary = getAntigravityBinary();
@@ -718,7 +719,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			for (;;) {
 				const request = latest!;
 				try { result = await request; }
-				catch (error) { if (!appStopped) throw error; result = {}; lateWork = true; }
+				catch (error) {
+					if (!appStopped) throw error;
+					// A host stop tool may already have durably committed its effect.
+					// That is not proof AGY confirmed the terminal prompt response.
+					if (chatId) { uncertain = true; throw new Error(APP_STOP_UNCONFIRMED); }
+					// One-shot workers keep their already accepted result contract.
+					result = {}; lateWork = true;
+				}
 				await steeringTask;
 				if (request !== latest) continue;
 				await updateTail;
@@ -734,6 +742,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				break;
 			}
 			terminal = true;
+			if (chatId && appStopped && result?.stopReason !== "cancelled" && result?.stopReason !== "end_turn") {
+				uncertain = true;
+				throw new Error(APP_STOP_UNCONFIRMED);
+			}
 			if (inTool && !signal.aborted) {
 				uncertain = true;
 				bufferedUpdates.length = 0;

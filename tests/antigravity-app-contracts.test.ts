@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { Type } from "typebox";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import type { PluginAgentSnapshot } from "../src/core/plugin-agents.ts";
+import type { PluginHostDependencies } from "../src/server/plugin-host.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-app-contracts-"));
 process.env.LH_DATA_DIR = scratch;
 process.env.LH_AUTH_FILE = join(scratch, "auth.json");
 after(() => rmSync(scratch, { recursive: true, force: true }));
-const { createProberAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
+const { createProberAgent, createPracticeAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { runSubagent } = await import("../src/agent/subagents/pi-run.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts");
@@ -22,10 +24,11 @@ const { createPluginAgentRecordStore } = await import("../src/store/plugin-agent
 const { createPluginTaskRecordStore } = await import("../src/store/plugin-task-records.ts");
 const { streamSideAnswer } = await import("../src/agent/side-chat.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
+const { createPluginHost } = await import("../src/server/plugin-host.ts");
 const { ensureCompacted, kickCompaction } = await import("../src/server/compaction.ts");
 const { modelFromAntigravityOffer } = await import("../src/agent/antigravity/catalog.ts");
 const { closeLiveAcpSession, commitLiveAcpSession, createAssistantSnapshot } = await import("../src/agent/antigravity/acp-agent.ts");
-const { newUserMessage, pendingPluginQuestionOf } = await import("../src/core/native-messages.ts");
+const { danglingQuestionOf, newUserMessage, pendingPluginQuestionOf } = await import("../src/core/native-messages.ts");
 const { preparePluginQuestionType } = await import("../src/core/plugin-questions.ts");
 const { runPiTurn } = await import("../src/server/pi/ui-stream.ts");
 const { pluginQuestionLedgerFor } = await import("../src/agent/plugin-question-tools.ts");
@@ -430,6 +433,124 @@ test("native managed input-tool pause retains only the exact canonical occurrenc
 	} finally { await service.dispose(); }
 });
 
+test("real plugin host disposal keeps a synchronized native pending input across host restart", { timeout: 15_000 }, async () => {
+	const directory = join(scratch, "native-host-plugins");
+	const plugin = "fixture-agy-host";
+	const packageDirectory = join(directory, plugin, "dist");
+	mkdirSync(packageDirectory, { recursive: true });
+	writeFileSync(join(packageDirectory, "manifest.json"), JSON.stringify({ apiVersion: 1, id: plugin, name: "Native host fixture", version: "1.0.0", minAppVersion: "0.3.0", backend: "backend.cjs" }));
+	writeFileSync(join(packageDirectory, "backend.cjs"), `exports.activate = ctx => {
+		ctx.cleanup(ctx.agents.register({ id: 'managed', instructions: 'Native host fixture', model: ${JSON.stringify({ provider: engine.model.provider, id: engine.model.id })}, tools: [{name:'ask',kind:'input',description:'Ask',parameters:{type:'object',properties:{},additionalProperties:false},resultSchema:{type:'string'}}] }));
+		ctx.handle('create', () => ctx.agents.create('managed'));
+		ctx.handle('get', input => ctx.agents.get(input.id));
+		ctx.handle('send', input => ctx.agents.send(input.id,'Host start',{requestId:'first'}));
+		ctx.handle('answer', input => ctx.agents.answer(input.id,input.toolCallId,'Host reply',{requestId:'answer'}));
+	};`);
+	let spawned = 0;
+	const run = runFixture(`
+		if(!resumed) { await tool('ask',{},1); return reply(request.id,{stopReason:'cancelled'}); }
+		const payload=JSON.stringify(request.params.prompt);
+		if(!payload.includes('Host reply')||payload.includes('Host start')) return reply(request.id,{stopReason:'refusal'});
+		send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Host resumed'}}}});
+		reply(request.id,{stopReason:'end_turn'});
+	`);
+	const activationSignals: AbortSignal[] = [];
+	let recordStore: ReturnType<typeof createPluginAgentRecordStore>;
+	const createServices: PluginHostDependencies["createServices"] = ({ dataDirectory, signal }) => {
+		activationSignals.push(signal);
+		recordStore = createPluginAgentRecordStore(join(dataDirectory, "agents"));
+		const agents = createPluginAgentService({ store: recordStore, engineFor: () => engine, signal, runAcp: (...args) => { spawned++; return run(...args); } });
+		return { agents, workers: createPluginWorkerService({ store: createPluginTaskRecordStore(join(dataDirectory, "tasks")), engineFor: () => engine, signal }),
+			learning: {} as ReturnType<PluginHostDependencies["createServices"]>["learning"], inference: {} as ReturnType<PluginHostDependencies["createServices"]>["inference"],
+			createBackgroundTool() { throw new Error("Unexpected background tool"); } };
+	};
+	const makeHost = () => createPluginHost({ directory, appVersion: "0.3.7", createServices });
+	let host = makeHost();
+	const get = async (id: string) => await host.call(plugin, "get", { id }) as PluginAgentSnapshot;
+	const settle = async (id: string) => {
+		for (let i = 0; i < 300; i++) {
+			const snapshot = await get(id);
+			if (snapshot.status !== "running") return snapshot;
+			await new Promise(resolve => setTimeout(resolve, 10));
+		}
+		throw new Error("Native host fixture did not settle");
+	};
+	try {
+		await host.setCommunityEnabled(true);
+		await host.setEnabled(plugin, true);
+		const created = await host.call(plugin, "create") as PluginAgentSnapshot;
+		await host.call(plugin, "send", { id: created.id });
+		const paused = await settle(created.id);
+		assert.equal(paused.status, "waiting", paused.error);
+		assert.equal(paused.pending.length, 1);
+		const durable = recordStore!.get(created.id)!;
+		assert(durable.antigravityResume);
+		await host.dispose();
+		assert.equal(activationSignals[0]?.aborted, true);
+		assert.deepEqual(recordStore!.get(created.id), durable, "actual host signal + reverse registered cleanups retain idle native reference");
+		host = makeHost();
+		await host.initialize();
+		assert.equal(host.list()[0]?.status, "active", host.list()[0]?.error);
+		assert.equal(activationSignals.length, 2);
+		assert.equal(spawned, 1, "activation itself never replays native history");
+		assert.deepEqual(JSON.parse(JSON.stringify(await get(created.id))), JSON.parse(JSON.stringify(paused)));
+		await host.call(plugin, "answer", { id: created.id, toolCallId: paused.pending[0]!.toolCallId });
+		const done = await settle(created.id);
+		assert.equal(done.status, "idle", done.error);
+		assert.equal(done.pending.length, 0);
+		assert.equal(spawned, 2);
+		assert(!JSON.stringify(done).includes("antigravityResume"));
+		const last = done.messages.at(-1);
+		assert(last?.role === "assistant" && last.content.some(block => block.type === "text" && block.text === "Host resumed"));
+	} finally { await host.dispose(); }
+});
+
+test("native plugin output without a continuation candidate retains partial output and reports error", { timeout: 15_000 }, async () => {
+	const store = createPluginAgentRecordStore(join(scratch, "plugin-length"));
+	const service = createPluginAgentService({ store, engineFor: () => engine, runAcp: runFixture(`
+		send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Partial plugin output'}}}});
+		reply(request.id,{stopReason:'max_tokens'});
+	`) });
+	service.register({ id: "managed", instructions: "Native length fixture", model: { provider: engine.model.provider, id: engine.model.id } });
+	const session = service.create("managed");
+	try {
+		await service.send(session.id, "Start", { requestId: "one" });
+		const settled = await new Promise<PluginAgentSnapshot>(resolve => {
+			const unsubscribe = service.subscribe(session.id, snapshot => { if (snapshot.status !== "running") queueMicrotask(() => { unsubscribe(); resolve(snapshot); }); });
+		});
+		assert.equal(settled.status, "error");
+		assert.match(settled.error ?? "", /could not synchronize.*continuation/);
+		assert.match(JSON.stringify(settled.messages), /Partial plugin output/);
+		assert.equal(store.get(session.id)?.antigravityResume, undefined);
+	} finally { await service.dispose(); }
+});
+
+test("native managed posed input survives EOF as durable non-answerable occurrence and visible error", { timeout: 15_000 }, async () => {
+	const store = createPluginAgentRecordStore(join(scratch, "plugin-stop-eof"));
+	const service = createPluginAgentService({ store, engineFor: () => engine, runAcp: runFixture(`
+		await tool('ask',{},1);
+		process.exit(0);
+	`) });
+	service.register({ id: "managed", instructions: "Native stop failure fixture", model: { provider: engine.model.provider, id: engine.model.id }, tools: [
+		{ name: "ask", kind: "input", description: "Ask", parameters: Type.Object({}), resultSchema: Type.String() },
+	] });
+	const session = service.create("managed");
+	try {
+		await service.send(session.id, "Start", { requestId: "one" });
+		const settled = await new Promise<PluginAgentSnapshot>(resolve => {
+			const unsubscribe = service.subscribe(session.id, snapshot => { if (snapshot.status !== "running") queueMicrotask(() => { unsubscribe(); resolve(snapshot); }); });
+		});
+		assert.equal(settled.status, "error");
+		assert.match(settled.error ?? "", /did not confirm.*cannot be safely resumed/);
+		assert.equal(settled.pending.length, 1);
+		assert(settled.messages.some(message => message.role === "assistant" && message.content.some(block => block.type === "toolCall" && block.name === "ask")));
+		assert.equal(settled.messages.filter(message => message.role === "toolResult").length, 0);
+		assert.equal(store.get(session.id)?.antigravityResume, undefined);
+		await assert.rejects(service.answer(session.id, settled.pending[0]!.toolCallId, "Answer", { requestId: "answer" }), /no synchronized reference/);
+		assert.deepEqual(service.get(session.id), settled);
+	} finally { await service.dispose(); }
+});
+
 test("native plugin worker uses host task checkpoints, request admission and actual aggregate usage", { timeout: 15_000 }, async () => {
 	let toolRuns = 0;
 	const accounted: number[] = [];
@@ -473,6 +594,29 @@ test("native side question is one fresh managed task, never assistant transcript
 	const followup = await streamSideAnswer({ ...params, turns: [...params.turns, { role: "assistant", text: "Old answer" }, { role: "user", text: "Followup" }], runAcp: () => { throw new Error("must not spawn"); } });
 	assert.equal(followup.outcome, "error");
 	assert.match(followup.errorMessage ?? "", /synchronized native side thread/);
+});
+
+test("native side output limit saves the partial answer with an explicit continuation failure", { timeout: 15_000 }, async () => {
+	let spawned = 0;
+	const run = runFixture(`
+		send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Partial side output'}}}});
+		reply(request.id,{stopReason:'max_tokens',usage:{inputTokens:12,outputTokens:4,totalTokens:16}});
+	`);
+	const service = createSideChatService({ chatStore, engineFor: async () => engine, instructions: () => "Native side length fixture", runAcp: (...args) => { spawned++; return run(...args); } });
+	const chat = chatStore.createChat("Native side length");
+	const prose = { ...createAssistantSnapshot(engine.model), id: "length-lesson-prose", stopReason: "stop" as const, content: [{ type: "text" as const, text: "A teaching passage" }] };
+	chatStore.saveMessages(chat.id, [newUserMessage("Teach me"), prose]);
+	const anchor = { messageId: prose.id, partId: `${prose.id}-t0`, blockIndex: 0, blockText: "A teaching passage" };
+	const wire = await (await service.ask(chat.id, { anchor, text: "Side question", quotes: [] })).text();
+	assert.match(wire, /Partial side output/);
+	assert.match(wire, /output limit.*cannot synchronize for follow-ups/);
+	const thread = chatStore.getChat(chat.id)!.sideChats![0]!;
+	assert.equal(thread.messages.at(-1)?.text, "Partial side output");
+	assert.match(thread.messages.at(-1)?.error ?? "", /output limit.*cannot synchronize/);
+	assert.equal(chatStore.getSideAntigravityResume(chat.id, thread.id), undefined);
+	assert.equal((await service.ask(chat.id, { threadId: thread.id, text: "Continue", quotes: [] })).status, 409);
+	assert.equal(spawned, 1);
+	assert.equal(chatStore.getChat(chat.id)?.turns?.length, 1, "provider-reported usage stays recorded on a partial answer");
 });
 
 test("native side-thread reference survives service restart, binds owner and sends only the new question", { timeout: 15_000 }, async () => {
@@ -543,6 +687,29 @@ test("native side-thread reference survives service restart, binds owner and sen
 	assert.equal((await service.ask(chat.id, { threadId: first.id, text: "Cannot replay", quotes: [] })).status, 409);
 	assert(chatStore.deleteChat(chat.id));
 	assert.equal(chatStore.getSideAntigravityResume(chat.id, first.id), undefined);
+});
+
+test("native teacher stop-tool EOF preserves historical pose and streams terminal error without answerable dock", { timeout: 15_000 }, async () => {
+	const chat = chatStore.createChat("Native teacher unconfirmed question");
+	const initial = newUserMessage("Start");
+	const agent = createTeacherAgent(undefined, { chatId: chat.id, engine, messages: [initial], runAcp: runFixture(`
+		await tool('ask_user_question',{question:'What next?'},1);
+		process.exit(0);
+	`) });
+	try {
+		const handle = runPiTurn({ agent, onFinish: (messages, aborted) => { persistTurn(chatStore, chat.id, 0, messages, aborted); } });
+		const wire = await new Response(handle.subscribe()).text();
+		await agent.waitForIdle();
+		assert.match(wire, /did not confirm.*cannot be safely resumed/);
+		const saved = chatStore.getChat(chat.id)!;
+		assert(saved.messages.some(message => message.role === "assistant" && message.content.some(block => block.type === "toolCall" && block.name === "ask_user_question")));
+		assert.equal(saved.messages.filter(message => message.role === "toolResult").length, 0, "synthetic successful acknowledgement remains absent");
+		const last = saved.messages.at(-1);
+		assert(last?.role === "assistant" && last.stopReason === "error");
+		assert.match(last.errorMessage ?? "", /cannot be safely resumed/);
+		assert.equal(danglingQuestionOf(saved.messages), null, "historical question is not misleadingly answerable after uncertain native close");
+		assert.equal(commitLiveAcpSession(chat.id, saved.messages), undefined);
+	} finally { await closeLiveAcpSession(chat.id); }
 });
 
 test("native teacher validates the actual drained initial context and refuses before starting ACP", async () => {

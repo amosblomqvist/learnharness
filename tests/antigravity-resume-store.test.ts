@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import type { LhMessage } from "../src/core/native-messages.ts";
+import type { SideChatThread } from "../src/core/contracts/chat.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-resume-store-"));
 process.env.LH_DATA_DIR = scratch;
@@ -42,6 +43,27 @@ test("versioned native config fingerprint retains the same three-field record", 
 	chatStore.saveAntigravityResume(chat.id, versioned);
 	assert.deepEqual(chatStore.getChat(chat.id)?.antigravityResume, versioned);
 	assert.throws(() => chatStore.saveAntigravityResume(chat.id, { ...reference, fingerprint: `v3:${"a".repeat(64)}` }), /Invalid Antigravity resume/);
+});
+
+test("parent chat settings or compaction atomically retire private side-thread references", () => {
+	const chat = chatStore.createChat("Side parent invalidation");
+	const input = userMessage("m1", "Lesson input");
+	chatStore.saveMessages(chat.id, [input]);
+	const thread: SideChatThread = { id: "side1", open: true, createdAt: chat.createdAt,
+		anchor: { messageId: "m1", partId: "m1-t0", blockIndex: 0, blockText: "Lesson input" },
+		messages: [{ id: "q1", role: "user", text: "Side question", at: chat.createdAt }],
+	};
+	chatStore.updateSideChats(chat.id, () => [thread]);
+	chatStore.saveSideAntigravityResume(chat.id, thread, undefined, reference);
+	chatStore.saveMessages(chat.id, [input, userMessage("m2", "Ordinary append")]);
+	assert.deepEqual(chatStore.getSideAntigravityResume(chat.id, thread.id), reference);
+	chatStore.saveSettings(chat.id, { model: { provider: "other", id: "model" } });
+	assert.equal(chatStore.getSideAntigravityResume(chat.id, thread.id), undefined);
+	assert.deepEqual(chatStore.getChat(chat.id)?.sideChats, [thread]);
+	chatStore.saveSideAntigravityResume(chat.id, thread, undefined, reference);
+	chatStore.saveMessages(chat.id, [...chatStore.getChat(chat.id)!.messages, { id: "compact", role: "custom", customType: "compaction", content: "Summary", timestamp: 2 }] as LhMessage[]);
+	assert.equal(chatStore.getSideAntigravityResume(chat.id, thread.id), undefined);
+	assert.deepEqual(chatStore.getChat(chat.id)?.sideChats, [thread]);
 });
 
 test("resume reference invalidates on prefix edits, compaction, settings changes, malformed metadata, and deletion", () => {

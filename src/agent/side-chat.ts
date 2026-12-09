@@ -185,8 +185,10 @@ export async function streamSideAnswer(opts: {
 			try { await agent.continue(); }
 			finally { opts.signal?.removeEventListener("abort", abort); }
 			if (opts.signal?.aborted || final?.stopReason === "aborted") return { text, usage, outcome: "aborted" };
-			if (!final || final.stopReason === "error") {
-				const errorMessage = final?.errorMessage ?? "The native task ended without a result.";
+			if (!final || final.stopReason !== "stop") {
+				const errorMessage = final?.stopReason === "length"
+					? "Antigravity reached its output limit. The partial answer is saved, but the native side conversation cannot synchronize for follow-ups. Select another model to continue."
+					: final?.errorMessage ?? "The native task ended without a complete result.";
 				failure = new Error(errorMessage);
 				return { text, usage, outcome: "error", errorMessage };
 			}
