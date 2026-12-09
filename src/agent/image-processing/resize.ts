@@ -1,11 +1,11 @@
 // Ported from @earendil-works/pi-coding-agent 1.1.0, dist/utils/image-resize.js (MIT).
 import path from "node:path";
-import { Worker } from "node:worker_threads";
 import {
 	IMAGE_RESIZE_WORKER_RESPONSE_TYPE,
 	resizeImageInProcess,
 	type ResizeImageWorkerResponse,
 } from "./resize-core.mjs";
+import { sharedWorkerPool } from "./worker-pool.ts";
 import type { ModelImageResizeOptions, ResizedImage } from "./types.ts";
 
 function isResizeImageWorkerResponse(value: unknown): value is ResizeImageWorkerResponse {
@@ -13,37 +13,14 @@ function isResizeImageWorkerResponse(value: unknown): value is ResizeImageWorker
 }
 
 async function resizeImageInWorker(workerPath: string, inputBytes: Uint8Array, mimeType: string, options?: ModelImageResizeOptions): Promise<ResizedImage | null> {
-	const worker = new Worker(workerPath);
-	try {
-		// Transfer a worker-owned copy so the caller's bytes remain intact.
-		const inputBytesForWorker = new Uint8Array(inputBytes);
-		return await new Promise((resolve, reject) => {
-			let settled = false;
-			const settle = (result: ResizedImage | null) => {
-				if (settled) return;
-				settled = true;
-				resolve(result);
-			};
-			const fail = (error: Error) => {
-				if (settled) return;
-				settled = true;
-				reject(error);
-			};
-			worker.on("message", (message: unknown) => {
-				// Ignore Node's own worker-channel messages (e.g. node --watch).
-				if (!isResizeImageWorkerResponse(message)) return;
-				if ("error" in message) fail(new Error(message.error));
-				else settle(message.result);
-			});
-			worker.once("error", fail);
-			worker.once("exit", (code) => {
-				if (!settled) fail(new Error(`Image resize worker exited with code ${code}`));
-			});
-			worker.postMessage({ inputBytes: inputBytesForWorker, mimeType, options }, [inputBytesForWorker.buffer]);
-		});
-	} finally {
-		void worker.terminate().catch(() => undefined);
-	}
+	// Transfer a worker-owned copy so the caller's bytes remain intact.
+	const inputBytesForWorker = new Uint8Array(inputBytes);
+	const message = (await sharedWorkerPool(workerPath, { isReply: isResizeImageWorkerResponse }).run(
+		{ inputBytes: inputBytesForWorker, mimeType, options },
+		{ transfer: [inputBytesForWorker.buffer as ArrayBuffer] },
+	)) as ResizeImageWorkerResponse;
+	if ("error" in message) throw new Error(message.error);
+	return message.result;
 }
 
 export async function resizeImage(inputBytes: Uint8Array, mimeType: string, options?: ModelImageResizeOptions): Promise<ResizedImage | null> {

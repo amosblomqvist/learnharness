@@ -4,7 +4,7 @@ import { parentPort } from "node:worker_threads";
 import { convertImageBytesToPng } from "./convert.mjs";
 import { resizeImageInProcess } from "./resize-core.mjs";
 
-parentPort.once("message", async ({ bytes }) => {
+parentPort.on("message", async ({ bytes }) => {
 	try {
 		const png = await convertImageBytesToPng(bytes);
 		if (!png) throw new Error("Could not decode image");
