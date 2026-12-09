@@ -34,6 +34,7 @@ import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { StartupMessage, type StartupMessageOffer } from "@/components/startup-message";
 import { MobileRuntime, useMobileLayout } from "@/components/mobile-runtime";
+import type { DesktopIdleBridge } from "@/components/idle-mode";
 import type { MobileAccessBridge } from "@/lib/mobile-access";
 import { HostDialog } from "@/components/host-dialog";
 import { canMoveFolder } from "@/src/core";
@@ -106,6 +107,8 @@ declare global {
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
 			takeStartupMessage?: () => Promise<StartupMessageOffer | null>;
 			dismissStartupMessage?: (id: string) => Promise<boolean>;
+			/** Low-resource idle mode (electron/idle-mode.cjs): desktop only. */
+			idle?: DesktopIdleBridge;
 		};
 	}
 }

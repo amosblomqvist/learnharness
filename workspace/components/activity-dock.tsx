@@ -7,6 +7,7 @@ import type { CallUsage, JobKind, JobRecord } from "@/src/core";
 import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
 import { formatTokens, planCostLabel } from "@/components/usage-format";
 import { useServerEvent, useServerResync } from "@/components/server-events";
+import { useDesktopQuiescent } from "@/components/idle-mode";
 
 /**
  * THE BACKGROUND-AGENTS SECTION (owner, sidebar round — the successor of
@@ -299,14 +300,16 @@ export function formatElapsed(ms: number): string {
 
 // ─── The section (the sidebar's bottom strip) ─────────────────────────────────
 
-/** A 1s heartbeat while the section is populated — elapsed lines tick. */
+/** A 1s heartbeat while the section is populated — elapsed lines tick.
+ *  Idle mode stops it until the window wakes. */
 function useNow(active: boolean): number {
 	const [now, setNow] = useState(() => Date.now());
+	const quiescent = useDesktopQuiescent();
 	useEffect(() => {
-		if (!active) return;
+		if (!active || quiescent) return;
 		const t = setInterval(() => setNow(Date.now()), 1000);
 		return () => clearInterval(t);
-	}, [active]);
+	}, [active, quiescent]);
 	return now;
 }
 

@@ -1,5 +1,6 @@
 "use client";
 import { MobileAccessSettings } from "./mobile-access-settings";
+import { IdleModeSettings, useIdleModeAvailable } from "./idle-mode-settings";
 /**
  * THE SETTINGS DIALOG (settings-app wave, 2026-09-20): the thin settings
  * page graduated into the designed surface — a centered modal over
@@ -304,6 +305,7 @@ export function SettingsDialogBody({
 		return () => { alive = false; };
 	}, [writeOrder]);
 
+	const idleModeAvailable = useIdleModeAvailable();
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
 	 *  record mirror in sync, surface route errors inline (a 400 is a
 	 *  schema mistake caught by the validation surface). */
@@ -350,6 +352,8 @@ export function SettingsDialogBody({
 					onAppearanceChange(stored.appearance);
 				}
 				notifySettingsSaved(section);
+				// The desktop shell re-reads idle mode from the saved record at once.
+				if (section === "general") window.lh?.idle?.settingsChanged();
 				return confirms?.(stored) ?? true;
 			} catch (error) {
 				if (ticket === writeOrder.current.issued) setError(`${section}: ${error instanceof Error ? error.message : String(error)}`);
@@ -510,6 +514,12 @@ export function SettingsDialogBody({
 											void write("general", { ...record.general, autoUpdate: on })
 										}
 									/>
+									{idleModeAvailable && (
+										<IdleModeSettings
+											general={record.general}
+											onChange={(next) => write("general", next)}
+										/>
+									)}
 									<MobileAccessSettings />
 								</SettingsSection>
 							)}

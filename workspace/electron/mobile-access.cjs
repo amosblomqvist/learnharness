@@ -15,6 +15,13 @@ const exec = promisify(execFile);
 const DIRECT_LOCAL_PORT = 4398;
 const DIRECT_PORT = 9081;
 const DIRECT_TARGET = `127.0.0.1:${DIRECT_LOCAL_PORT}`;
+/** The existing 15 s Tailscale trust refresh. Idle mode pauses it while no
+ * phone connection is open; a new connection then re-checks on demand when
+ * the last result is older than this, so trust is never staler than today. */
+const REFRESH_MS = 15000;
+/** Today's worst-case trust age: one interval plus the two 5 s CLI timeouts.
+ * An active app never reaches it, so on-demand checks only happen after idle. */
+const STALE_MS = REFRESH_MS + 10000;
 const HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"]);
 
 function isTailnetIPv4(address) {
@@ -49,7 +56,7 @@ function tailnetFrom(status, serve) {
 /** Accept only tailscaled's loopback forwarder: the first line must be a PROXY v1
  * header from a same-account tailnet address to this PC. Anything else is dropped
  * before a single HTTP byte is parsed. */
-function startDirect(getRoute, handoff) {
+function startDirect(getRoute, handoff, freshen = async () => {}) {
 	const sockets = new Set();
 	const server = net.createServer(socket => {
 		sockets.add(socket);
@@ -64,15 +71,20 @@ function startDirect(getRoute, handoff) {
 			if (end < 0 && chunk.length <= 107) { input = chunk; return; }
 			if (end < 0 || end > 105) return close();
 			const header = /^PROXY TCP4 ([\d.]+) ([\d.]+) ([1-9]\d{0,4}) (\d+)$/.exec(chunk.toString("latin1", 0, end));
-			const route = getRoute();
-			if (!header || !route || header[2] !== route.address || !route.owners.has(header[1]) || Number(header[3]) > 65535 || Number(header[4]) !== socket.localPort) return close();
+			if (!header) return close();
 			socket.pause();
 			socket.off("data", read);
-			socket.off("timeout", close);
-			socket.setTimeout(0);
-			socket.unshift(chunk.subarray(end + 2));
-			handoff(socket, header[1]);
-			socket.resume();
+			// Idle mode may have paused the periodic check: re-check first when stale.
+			// The route is evaluated only after that, never from a stale result.
+			void freshen().catch(() => {}).then(() => {
+				const route = getRoute();
+				if (socket.destroyed || !route || header[2] !== route.address || !route.owners.has(header[1]) || Number(header[3]) > 65535 || Number(header[4]) !== socket.localPort) return close();
+				socket.off("timeout", close);
+				socket.setTimeout(0);
+				socket.unshift(chunk.subarray(end + 2));
+				handoff(socket, header[1]);
+				socket.resume();
+			});
 		};
 		socket.on("data", read);
 	});
@@ -127,10 +139,17 @@ async function commandBody(request) {
 	return value;
 }
 
-function createMobileAccess({ app, BrowserWindow, session, origin, directory, desktopSecret, appearance, nativeControl, updateControl, openWebBrowser, openExternal = () => {}, readTailnet: read = readTailnet, directPort = DIRECT_LOCAL_PORT }) {
+/** A top-level page load from the phone: opening or reloading the saved link. */
+function isNavigation(request) {
+	return request.method === "GET" && (request.headers["sec-fetch-mode"] === "navigate" || request.headers["sec-fetch-dest"] === "document");
+}
+
+function createMobileAccess({ app, BrowserWindow, session, origin, directory, desktopSecret, appearance, nativeControl, updateControl, openWebBrowser, openExternal = () => {}, readTailnet: read = readTailnet, directPort = DIRECT_LOCAL_PORT, onActivity = () => {}, now = Date.now }) {
 	const upstream = new URL(origin);
 	const setting = path.join(directory, "mobile-access.json");
 	let enabled = false, tailnet = null, issue = "", directIssue = "", remoteServer, direct, previewServer, previewWindow, localOrigin, refreshing, timer;
+	/** Idle mode (electron/idle-mode.cjs) and the last completed trust check. */
+	let idle = false, lastRefresh = -Infinity, refreshCount = 0;
 	let queue = Promise.resolve();
 	const sockets = new Set();
 	/** Sockets that arrived through the PROXY-protocol listener, keyed to the visiting tailnet address. */
@@ -146,8 +165,29 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 	const disconnect = keep => { for (const socket of sockets) if (socket !== keep) socket.destroy(); sockets.clear(); if (direct) { for (const socket of direct.sockets) if (socket !== keep) socket.destroy(); } };
 	/** Open streams follow their own link: a removed device closes them, not just new requests. */
 	const prune = () => { for (const socket of sockets) { const source = directSources.get(socket); if (!source || !tailnet?.direct?.owners.has(source)) socket.destroy(); } };
+	/** The periodic check runs while Mobile Access is on and the app is active,
+	 * or while any phone connection is open (so open streams keep being pruned). */
+	function updatePolling() {
+		const wanted = enabled && !!remoteServer && (!idle || sockets.size > 0);
+		if (wanted && !timer) { timer = setInterval(() => { void refresh(); }, REFRESH_MS); timer.unref(); }
+		else if (!wanted && timer) { clearInterval(timer); timer = undefined; }
+	}
+	/** Before trusting a new phone connection while the periodic check is
+	 * paused, re-check when the last result is stale. */
+	async function freshen(socket) {
+		if (!enabled || now() - lastRefresh <= STALE_MS) return;
+		// A changed identity disconnects every open socket. The one asking is
+		// answered by the normal checks instead (403 or dropped), not reset.
+		const held = socket && sockets.delete(socket);
+		try { await refresh(); }
+		finally { if (held && !socket.destroyed) sockets.add(socket); }
+	}
+	function setIdle(next) {
+		idle = next === true;
+		updatePolling();
+	}
 	async function startDirectListener() {
-		const listener = startDirect(() => tailnet?.direct, (socket, source) => { directSources.set(socket, source); remoteServer?.emit("connection", socket); });
+		const listener = startDirect(() => tailnet?.direct, (socket, source) => { directSources.set(socket, source); remoteServer?.emit("connection", socket); }, freshen);
 		try { await listen(listener.server, directPort); }
 		catch { directIssue = `The direct link could not open local port ${directPort}. Close its other listener, then turn Mobile Access off and on.`; return; }
 		directIssue = ""; direct = listener;
@@ -166,7 +206,7 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 				prune();
 				issue = next ? "" : "Connect this PC to Tailscale with your personal account, then check again.";
 			} catch { tailnet = null; issue = "Could not check Tailscale. Open Tailscale on the PC and connect, then check again."; disconnect(); }
-		})().finally(() => { refreshing = undefined; });
+		})().finally(() => { refreshing = undefined; lastRefresh = now(); refreshCount += 1; });
 		await refreshing;
 		return status();
 	}
@@ -189,6 +229,8 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 		if (pathname === "/api/mobile-host") {
 			if (request.method !== "POST") return json(response, { error: "Unsupported method." }, 405);
 			const command = await commandBody(request);
+			// The phone UI's own input report (components/idle-mode.ts).
+			if (command.kind === "activity") { onActivity(); return json(response, { value: null }); }
 			if (command.kind === "browser" && openWebBrowser) { await openWebBrowser(command.action); return json(response, { value: null }); }
 			if (command.kind === "update" && updateControl) return json(response, { value: await updateControl(command.op) });
 			return json(response, { error: "Unsupported host operation." }, 400);
@@ -204,11 +246,13 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 	function createGateway(local = false) {
 		const server = http.createServer({ requestTimeout: 60000, headersTimeout: 15000, maxHeaderSize: 16384 }, (request, response) => {
 			void (async () => {
+				if (!local) await freshen(request.socket).catch(() => {});
 				const accepted = requestOrigin(request, tailnet, local ? localOrigin : undefined, previewToken, local ? undefined : directSources.get(request.socket));
 				if (!accepted) return json(response, { error: "Connect to Tailscale with the same account as this PC." }, 403);
 				if (!sameOrigin(request, accepted)) return json(response, { error: "Cross-site requests are not allowed." }, 403);
 				if (!request.url?.startsWith("/") || request.url.startsWith("//") || request.url.includes("\\")) return json(response, { error: "Invalid path." }, 400);
 				const pathname = new URL(request.url, accepted).pathname;
+				if (!local && isNavigation(request)) onActivity();
 				if (["/api/mobile-access", "/api/mobile-host"].includes(pathname) || pathname === "/api/subscriptions" && desktopSecret) {
 					await gatewayControl(request, response, pathname); return;
 				}
@@ -228,8 +272,11 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 				request.pipe(proxy);
 			})().catch(() => { if (!response.headersSent) json(response, { error: "The operation could not be completed. Try again." }, 400); else response.destroy(); });
 		});
-		server.on("connection", socket => { if (!local) { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); } });
-		server.on("upgrade", (request, socket, head) => {
+		server.on("connection", socket => { if (!local) { sockets.add(socket); updatePolling(); socket.on("close", () => { sockets.delete(socket); updatePolling(); }); } });
+		server.on("upgrade", (request, socket, head) => void (async () => {
+			// Hold any early frames until the socket is piped (pipe resumes it).
+			socket.pause();
+			if (!local) await freshen(socket).catch(() => {});
 			const accepted = requestOrigin(request, tailnet, local ? localOrigin : undefined, previewToken, local ? undefined : directSources.get(socket));
 			if (!accepted || !sameOrigin(request, accepted) || !request.url?.startsWith("/") || request.url.startsWith("//") || request.url.includes("\\")) return socket.destroy();
 			const headers = forwardHeaders(request.headers, upstream, desktopSecret);
@@ -244,7 +291,7 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 			});
 			proxy.on("response", () => socket.destroy()); proxy.on("error", () => socket.destroy());
 			socket.on("error", () => proxy.destroy()); proxy.end();
-		});
+		})().catch(() => socket.destroy()));
 		return server;
 	}
 	async function listen(server, listenPort) {
@@ -262,8 +309,7 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 			catch (error) { if (!enabled && remoteServer) { stopDirectListener(); remoteServer.close(); disconnect(); remoteServer = undefined; } throw error; }
 			enabled = next;
 			if (!next && remoteServer) { stopDirectListener(keep); remoteServer.close(); if (!deferDisconnect) disconnect(keep); remoteServer = undefined; }
-			if (timer) clearInterval(timer);
-			if (next) { timer = setInterval(() => { void refresh(); }, 15000); timer.unref(); }
+			updatePolling();
 			return status();
 		});
 		queue = change.catch(() => {});
@@ -297,10 +343,11 @@ function createMobileAccess({ app, BrowserWindow, session, origin, directory, de
 	}
 	function close() {
 		if (timer) clearInterval(timer);
+		timer = undefined;
 		stopDirectListener(); remoteServer?.close(); previewServer?.close(); disconnect();
 		previewServer?.closeAllConnections();
 	}
 	app.once("before-quit", close);
-	return { initialize, status, refresh, setEnabled, openPreview, close, directAddress: () => direct?.server.address() };
+	return { initialize, status, refresh, setEnabled, setIdle, openPreview, close, polling: () => !!timer, refreshCount: () => refreshCount, directAddress: () => direct?.server.address() };
 }
 module.exports = { createMobileAccess, tailnetFrom, requestOrigin, sameOrigin, forwardHeaders, readTailnet, DIRECT_LOCAL_PORT, DIRECT_PORT };

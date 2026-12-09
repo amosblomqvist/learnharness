@@ -342,6 +342,27 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** Low-resource idle mode (desktop app only). Absent fields take the
+	 *  factory value; the desktop shell reads this record directly. */
+	idleMode?: IdleModeSettings;
+}
+
+/** After `timeoutMinutes` without meaningful desktop or phone activity, the
+ *  desktop shell quiesces its periodic work. Never suspends the computer,
+ *  freezes a process, or stops the server and Mobile Access gateway. */
+export interface IdleModeSettings {
+	enabled?: boolean;
+	/** Whole minutes, IDLE_TIMEOUT_MINUTES_MIN..IDLE_TIMEOUT_MINUTES_MAX. */
+	timeoutMinutes?: number;
+}
+
+export const IDLE_TIMEOUT_MINUTES_MIN = 1;
+export const IDLE_TIMEOUT_MINUTES_MAX = 120;
+
+/** Whole minutes within the accepted range. Out-of-range is invalid, never clamped. */
+export function isIdleTimeoutMinutes(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) &&
+		value >= IDLE_TIMEOUT_MINUTES_MIN && value <= IDLE_TIMEOUT_MINUTES_MAX;
 }
 
 /** Agent settings — everything about the non-conversation machinery. */
@@ -555,7 +576,7 @@ export interface UserSettings {
 export interface FactorySettings {
 	version: number;
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
-	general: Required<GeneralSettings>;
+	general: { autoUpdate: boolean; idleMode: Required<IdleModeSettings> };
 	appearance: {
 		theme: string;
 		background: string | null;
@@ -582,7 +603,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, idleMode: { enabled: true, timeoutMinutes: 5 } },
 	appearance: {
 		theme: "default",
 		background: null, // null = the active theme's background
@@ -635,6 +656,15 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	const idle = raw.idleMode;
+	if (idle !== null && typeof idle === "object" && !Array.isArray(idle)) {
+		const fields = idle as Record<string, unknown>;
+		const idleMode: IdleModeSettings = {};
+		const enabled = boolOrDrop(fields.enabled);
+		if (enabled !== undefined) idleMode.enabled = enabled;
+		if (isIdleTimeoutMinutes(fields.timeoutMinutes)) idleMode.timeoutMinutes = fields.timeoutMinutes;
+		out.idleMode = idleMode;
+	}
 	return out;
 }
 
