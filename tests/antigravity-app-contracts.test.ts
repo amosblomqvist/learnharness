@@ -53,13 +53,14 @@ async function tool(name,args,id) {
 }
 rl.on('line', async line => {
   const request = JSON.parse(line);
-  if (request.method === 'initialize') reply(request.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.25'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{}}}});
+  if (request.method === 'initialize') reply(request.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.25'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
   else if (request.method === 'session/new' || request.method === 'session/resume') {
     resumed=request.method==='session/resume';
     server=request.params.mcpServers[0];
     if (server) await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:0,method:'tools/list',params:{}})});
     reply(request.id,{sessionId,configOptions:[{id:'model',type:'select',currentValue:'gemini-4-neon',options:[{value:'gemini-4-neon',name:'Gemini Neon'}]}]});
-  } else if (request.method === 'session/prompt') {
+  } else if (request.method === 'session/close') reply(request.id,{});
+  else if (request.method === 'session/prompt') {
     ${promptProgram}
   }
 });`;

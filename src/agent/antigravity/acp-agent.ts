@@ -563,6 +563,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					assertAntigravityRuntime(initialized);
 					if (mcp && initialized.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error("Antigravity does not advertise HTTP MCP support");
 					if (chatId && !isRecord(initialized.agentCapabilities?.sessionCapabilities?.resume)) throw new Error("Antigravity does not advertise native session resume");
+					const canCloseSession = isRecord(initialized.agentCapabilities?.sessionCapabilities?.close);
+					if (chatId && !canCloseSession) throw new Error("Antigravity does not advertise native session close required for resume");
 					const setup = { cwd: tempDir, mcpServers: mcp ? [mcp.mcpServer] : [], ...(systemPrompt ? { _meta: { antigravity: { systemPrompt: { append: systemPrompt } } } } : {}) };
 					let created: { sessionId?: string };
 					if (persistedDelta && resumeRef) {
@@ -585,7 +587,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					// A fresh native setup must complete authenticated discovery of
 					// this run's exact registry before any prompt can be admitted.
 					await mcp?.waitForToolList(signal);
-					live = { client, sessionId: created.sessionId, mcp, canCloseSession: isRecord(initialized.agentCapabilities?.sessionCapabilities?.close), ...config, cleanup };
+					live = { client, sessionId: created.sessionId, mcp, canCloseSession, ...config, cleanup };
 					client.onClose(() => { void cleanup(); });
 				} catch (error) {
 					if (!await cleanup()) throw new Error(RETIREMENT_FAILED);
@@ -743,11 +745,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// A runtime that violates that contract cannot be safely resumed.
 			if (outstanding.size) { lateWork = true; live.client.close(); await Promise.allSettled(outstanding); }
 			let reason = signal.aborted ? "aborted" : appStopped ? "stop" : acpStopReason(result?.stopReason);
-			const cleanNativeEnd = reason === "stop" && !uncertain && !lateWork && !live.client.isClosed && (!appStopped || result?.stopReason === "cancelled" || result?.stopReason === "end_turn");
+			// Native prompt success is independent of transport liveness. EOF
+			// after the response cannot silently skip the required close ACK.
+			const successfulNativeEnd = !signal.aborted && (acpStopReason(result?.stopReason) === "stop" || (appStopped && result?.stopReason === "cancelled"));
 			clearTimeout(cancelTimer);
 			release();
-			if (cleanNativeEnd && live.canCloseSession) {
-				try { await live.client.closeSession(live.sessionId); }
+			let closeAcknowledged = false;
+			if (successfulNativeEnd && live.canCloseSession) {
+				try { await live.client.closeSession(live.sessionId); closeAcknowledged = true; }
 				catch { uncertain = true; throw new Error("Antigravity did not acknowledge native session close"); }
 			}
 			// Retire before reporting successful settlement, even for one-shot
@@ -765,7 +770,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (contextUsed !== undefined) assistant.cliContextUsed = contextUsed;
 				}
 			}
-			if (chatId && !signal.aborted && cleanNativeEnd && !uncertain && !lateWork) {
+			if (chatId && !signal.aborted && successfulNativeEnd && closeAcknowledged && !uncertain && !lateWork && (!appStopped || result?.stopReason === "cancelled" || result?.stopReason === "end_turn")) {
 				candidate = { ...config, resumeOwner, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, externalAck, expected: structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool))) };
 			}
 		} catch (error) {

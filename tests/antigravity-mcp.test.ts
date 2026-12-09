@@ -243,15 +243,33 @@ test("authenticated oversized MCP bodies are rejected before tool execution", { 
 		assert.equal(first.statusCode, 413);
 		first.resume();
 		declared.destroy();
+		await assert.rejects(server.waitForToolList(new AbortController().signal), /MCP setup failed.*request body too large/);
 		// The same limit applies to actual bytes, not only Content-Length.
-		const chunked = request(server.mcpServer.url, { method: "POST", headers: { ...headers, "Transfer-Encoding": "chunked" } });
-		const chunkedResponse = once(chunked, "response");
-		chunked.end(Buffer.alloc(oversized, 0x20));
-		const [second] = await chunkedResponse;
-		assert.equal(second.statusCode, 413);
-		second.resume();
-		assert.equal(executions, 0);
-		await assert.rejects(server.waitForToolList(new AbortController().signal), /MCP setup failed/);
+		// Use a fresh server so the declared-length failure cannot satisfy
+		// the chunked-upload assertion. The server may close its socket while
+		// the client is still writing; either a 413 or expected write reset
+		// is acceptable only with the specific body-limit failure latched.
+		const chunkedServer = await createDirectMcpServer([fixture]);
+		try {
+			const chunkedHeaders = Object.fromEntries(chunkedServer.mcpServer.headers.map(({ name, value }) => [name, value]));
+			const chunked = request(chunkedServer.mcpServer.url, { method: "POST", headers: { ...chunkedHeaders, "Transfer-Encoding": "chunked" } });
+			let status: number | undefined;
+			let writeError: NodeJS.ErrnoException | undefined;
+			chunked.on("response", response => { status = response.statusCode; response.resume(); });
+			chunked.on("error", error => { writeError = error; });
+			// Unlike events.once(), this does not reject on the expected socket
+			// write error; inspect both events after the request has closed.
+			const closed = new Promise<void>(resolve => chunked.once("close", resolve));
+			chunked.end(Buffer.alloc(oversized, 0x20));
+			await closed;
+			if (writeError) assert.ok(writeError.code === "EPIPE" || writeError.code === "ECONNRESET", String(writeError));
+			if (status !== undefined) assert.equal(status, 413);
+			else assert.ok(writeError, "Expected either HTTP 413 or an over-limit socket teardown");
+			await assert.rejects(chunkedServer.waitForToolList(new AbortController().signal), /MCP setup failed.*request body too large/);
+			assert.equal(executions, 0);
+		} finally {
+			await chunkedServer.close();
+		}
 		const activeServer = await createDirectMcpServer([fixture]);
 		try {
 			const errors: Error[] = [];
