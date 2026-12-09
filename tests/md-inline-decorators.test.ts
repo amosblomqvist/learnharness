@@ -460,4 +460,94 @@ describe("md-inline-decorators HAST transformer", () => {
 		]);
 		assert.equal(collectText(spans[1]!), "α-helix");
 	});
+
+	it("preserves GFM alert markers at the start of a blockquote's first paragraph while decorating body text, inline math, later paragraphs, and nested callouts", () => {
+		const alertAndTermDec = entry("alerts", (text) => {
+			const out: Array<{ start: number; end: number; key: string }> = [];
+			const re = /\b(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION|ATP|H2O)\b/gi;
+			let match: RegExpExecArray | null;
+			while ((match = re.exec(text)) !== null) {
+				out.push({ start: match.index, end: match.index + match[0].length, key: match[0].toLowerCase() });
+			}
+			return out;
+		});
+
+		// 1. Hard <br> break after marker
+		const brTree = root(
+			el("blockquote", {}, [
+				textNode("\n"),
+				el("p", {}, [textNode("[!IMPORTANT]"), el("br", {}, []), textNode("\nATP is important.")]),
+				textNode("\n"),
+			]),
+		);
+		applyInlineDecoratorsToTree(brTree, "teaching:settled", [alertAndTermDec]);
+		const brPara = (brTree.children[0] as Element).children[1] as Element;
+		assert.equal((brPara.children[0] as Text).type, "text");
+		assert.equal((brPara.children[0] as Text).value, "[!IMPORTANT]");
+		assert.deepEqual(
+			findSpans(brTree).map((s) => [s.properties?.dataDecoratorKey, collectText(s)]),
+			[
+				["atp", "ATP"],
+				["important", "important"],
+			],
+		);
+
+		// 2. Same-line inline KaTeX after marker (matches parseAlertMarker lead string "[!IMPORTANT] ")
+		const h2o = katexSpan("\\ce{H2O}", [textNode("H2O")]);
+		const sameLineTree = root(
+			el("blockquote", {}, [el("p", {}, [textNode("[!IMPORTANT] "), h2o])]),
+		);
+		applyInlineDecoratorsToTree(sameLineTree, "teaching:settled", [alertAndTermDec]);
+		const sameLinePara = (sameLineTree.children[0] as Element).children[0] as Element;
+		assert.equal((sameLinePara.children[0] as Text).type, "text");
+		assert.equal((sameLinePara.children[0] as Text).value, "[!IMPORTANT] ");
+		const sameLineSpans = findSpans(sameLineTree);
+		assert.equal(sameLineSpans.length, 1);
+		assert.equal(sameLineSpans[0]!.properties?.dataDecoratorKey, "h2o");
+		assert.equal(sameLineSpans[0]!.children[0] === h2o, true);
+
+		// 3. Soft newline with trailing spaces and lowercase marker
+		const softTree = root(
+			el("blockquote", {}, [el("p", {}, [textNode("[!note]  \nATP note")])]),
+		);
+		applyInlineDecoratorsToTree(softTree, "teaching:settled", [alertAndTermDec]);
+		const softPara = (softTree.children[0] as Element).children[0] as Element;
+		assert.equal((softPara.children[0] as Text).type, "text");
+		assert.equal((softPara.children[0] as Text).value, "[!note]  \n");
+		assert.deepEqual(
+			findSpans(softTree).map((s) => s.properties?.dataDecoratorKey),
+			["atp", "note"],
+		);
+
+		// 4. Standalone alert paragraph followed by a second paragraph
+		const twoParaTree = root(
+			el("blockquote", {}, [
+				el("p", {}, [textNode("[!WARNING]")]),
+				el("p", {}, [textNode("Important ATP")]),
+			]),
+		);
+		applyInlineDecoratorsToTree(twoParaTree, "teaching:settled", [alertAndTermDec]);
+		const firstPara = (twoParaTree.children[0] as Element).children[0] as Element;
+		assert.equal((firstPara.children[0] as Text).type, "text");
+		assert.equal((firstPara.children[0] as Text).value, "[!WARNING]");
+		assert.deepEqual(
+			findSpans(twoParaTree).map((s) => s.properties?.dataDecoratorKey),
+			["important", "atp"],
+		);
+
+		// 5. Nested blockquote alert marker
+		const nestedTree = root(
+			el("blockquote", {}, [
+				el("blockquote", {}, [el("p", {}, [textNode("[!CAUTION]\nATP")])]),
+			]),
+		);
+		applyInlineDecoratorsToTree(nestedTree, "teaching:settled", [alertAndTermDec]);
+		const innerPara = ((nestedTree.children[0] as Element).children[0] as Element).children[0] as Element;
+		assert.equal((innerPara.children[0] as Text).type, "text");
+		assert.equal((innerPara.children[0] as Text).value, "[!CAUTION]\n");
+		assert.deepEqual(
+			findSpans(nestedTree).map((s) => s.properties?.dataDecoratorKey),
+			["atp"],
+		);
+	});
 });

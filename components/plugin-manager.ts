@@ -9,7 +9,7 @@ import type {
 import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
 import { orderSubmissionInterceptors, type SubmissionInterceptorRegistration } from "./plugin-submission-runner.ts";
 import { DEFAULT_INLINE_DECORATOR_SCOPES, isInlineDecoratorScope, type InlineDecoratorEntry } from "./md-inline-decorators.ts";
-import { isValidPluginSvgIcon } from "./selection-actions.ts";
+import { isValidPluginSvgIcon } from "./plugin-svg-icon.ts";
 import type { CapturedSelection } from "./selection-text.ts";
 import type { SelectionAction } from "./selection-toolbar.tsx";
 
@@ -335,7 +335,7 @@ export class PluginFrontendManager {
 			if (typeof handler !== "function") throw new Error(`Plugin registration ${callback} must be a function`);
 			if (callback === "run") {
 				const action = item as PluginAction;
-				if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin action icon must be SVG markup");
+				if (action.icon !== undefined && !isValidPluginSvgIcon(action.icon)) throw new Error("Plugin action icon must be safe inline SVG markup");
 				if (action.disabled !== undefined && typeof action.disabled !== "boolean" && typeof action.disabled !== "function") throw new Error("Plugin action disabled must be boolean or a predicate");
 			}
 			if (map.has(item.id)) throw new Error(`Duplicate plugin registration: ${item.id}`);

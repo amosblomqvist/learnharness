@@ -6,6 +6,8 @@ export const INLINE_DECORATOR_CLASS = "lh-plugin-inline-decorator";
 export const MAX_INLINE_DECORATIONS_PER_NODE = 200;
 const MAX_DECORATOR_KEY_LENGTH = 256;
 const TRANSPARENT_COLOR_STYLE_RE = /(?:^|;)\s*color\s*:\s*transparent(?:\s*!important)?\s*(?:;|$)/i;
+// Mirrors ALERT_MARKER_RE in md-blocks.tsx so decorators never split GFM callout markers.
+const GFM_ALERT_MARKER_RE = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\n|$)/i;
 
 /** Detect inline `color: transparent` (e.g. KaTeX `\vphantom` / mhchem struts) without
  * matching `background-color: transparent` or `border-color: transparent`. */
@@ -190,8 +192,9 @@ function decorateRun(
 	segments: readonly RunSegment[],
 	scope: PluginInlineDecoratorScope,
 	decorators: readonly InlineDecoratorEntry[],
+	protectedPrefixLength = 0,
 ): ElementContent[] | null {
-	if (!text || segments.length === 0 || decorators.length === 0) return null;
+	if (!text || segments.length === 0 || decorators.length === 0 || protectedPrefixLength >= text.length) return null;
 
 	const katexSegments = segments.filter((seg) => seg.kind === "katex");
 	const candidates: CandidateRange[] = [];
@@ -218,7 +221,7 @@ function decorateRun(
 				typeof end !== "number" ||
 				!Number.isSafeInteger(start) ||
 				!Number.isSafeInteger(end) ||
-				start < 0 ||
+				start < protectedPrefixLength ||
 				end <= start ||
 				end > text.length
 			) {
@@ -323,6 +326,21 @@ function decorateRun(
 	return out;
 }
 
+function firstSignificantAlertParagraph(node: Root | Element): Element | null {
+	if (node.type !== "element" || node.tagName.toLowerCase() !== "blockquote") return null;
+	for (const child of node.children) {
+		if (child.type === "comment") continue;
+		if (child.type === "text") {
+			if (child.value.trim() === "") continue;
+			return null;
+		}
+		if (child.type === "element") {
+			return child.tagName.toLowerCase() === "p" ? child : null;
+		}
+	}
+	return null;
+}
+
 /** Pure HAST walker used by both the rehype plugin and unit tests. */
 export function applyInlineDecoratorsToTree(
 	tree: Root | Element,
@@ -331,9 +349,11 @@ export function applyInlineDecoratorsToTree(
 ): void {
 	if (decorators.length === 0) return;
 
-	const walk = (node: Root | Element) => {
+	const walk = (node: Root | Element, protectAlertMarker = false) => {
 		if (node.type === "element" && shouldSkipElement(node)) return;
 		const children = node.children as ElementContent[];
+		const alertParagraph = firstSignificantAlertParagraph(node);
+		let checkAlertMarker = protectAlertMarker;
 		let changed = false;
 		const nextChildren: ElementContent[] = [];
 		let runText = "";
@@ -342,7 +362,23 @@ export function applyInlineDecoratorsToTree(
 
 		const flushRun = () => {
 			if (rawNodes.length === 0) return;
-			const replaced = runSegments.length > 0 ? decorateRun(runText, runSegments, scope, decorators) : null;
+			let protectedPrefixLength = 0;
+			if (checkAlertMarker && runSegments.length > 0) {
+				const firstSignificant = runSegments.find(
+					(seg) => seg.kind !== "text" || seg.node.value.trim() !== "",
+				);
+				if (firstSignificant) {
+					checkAlertMarker = false;
+					if (firstSignificant.kind === "text") {
+						const match = GFM_ALERT_MARKER_RE.exec(firstSignificant.node.value);
+						if (match) protectedPrefixLength = firstSignificant.start + match[0].length;
+					}
+				}
+			}
+			const replaced =
+				runSegments.length > 0 && protectedPrefixLength < runText.length
+					? decorateRun(runText, runSegments, scope, decorators, protectedPrefixLength)
+					: null;
 			if (replaced) {
 				changed = true;
 				for (const piece of replaced) nextChildren.push(piece);
@@ -371,11 +407,15 @@ export function applyInlineDecoratorsToTree(
 					runSegments.push({ kind: "katex", node: child, start, end: runText.length });
 				} else {
 					flushRun();
+					checkAlertMarker = false;
 					nextChildren.push(child);
 				}
 			} else {
 				flushRun();
-				if (child.type === "element") walk(child);
+				if (child.type === "element") {
+					checkAlertMarker = false;
+					walk(child, child === alertParagraph);
+				}
 				nextChildren.push(child);
 			}
 		}

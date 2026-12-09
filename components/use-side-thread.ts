@@ -71,7 +71,7 @@ export function buildPluginSideChatOpenArgs(
 	};
 }
 export type SideThreadAction =
-	| { type: "open"; segmentId: string; anchor: SideThreadAnchor; passage?: SidePassage; thread?: SideChatThread }
+	| { type: "open"; segmentId: string; anchor: SideThreadAnchor; passage?: SidePassage; thread?: SideChatThread; resetAnswering?: boolean }
 	| { type: "snapshot"; thread: SideChatThread; answering?: boolean; text?: string }
 	| { type: "start"; threadId: string }
 	| { type: "accepted"; threadId: string }
@@ -85,7 +85,14 @@ export function sideThreadReducer(state: SideThreadState | null, action: SideThr
 	if (action.type === "open") {
 		const threadId = action.thread?.id ?? `side_${action.segmentId}`;
 		const focusNonce = (state?.focusNonce ?? 0) + 1;
-		if (state?.threadId === threadId) return { ...state, ...(action.passage ? { pendingPassage: action.passage } : {}), focusNonce };
+		if (state?.threadId === threadId) {
+			return {
+				...state,
+				...(action.passage ? { pendingPassage: action.passage } : {}),
+				...(action.resetAnswering ? { answering: false, streamText: "" } : {}),
+				focusNonce,
+			};
+		}
 		return { threadId, segmentId: action.segmentId, messages: action.thread?.messages ?? [], answering: false, streamText: "",
 			mode: state?.mode ?? "popover", anchor: action.anchor, pendingPassage: action.passage, focusNonce };
 	}
@@ -114,7 +121,10 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 	const messagesRef = useRef(messages); messagesRef.current = messages;
 	const threadsRef = useRef(threads); threadsRef.current = threads;
 	const workingRef = useRef(getWorking); workingRef.current = getWorking;
-	const connection = useRef<{ controller: AbortController; token: number } | null>(null);
+	const connection = useRef<{ controller: AbortController; token: number; threadId: string } | null>(null);
+	const releaseConnection = useCallback((token: number) => {
+		if (connection.current?.token === token) connection.current = null;
+	}, []);
 	const serial = useRef(0);
 	const revision = useRef(0);
 	const refreshSerial = useRef(0);
@@ -146,7 +156,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 				answering: Object.hasOwn(payload.answering, thread.id), text: payload.answering[thread.id] ?? "" });
 		} catch { /* a later change/resync retries a detached view's read */ }
 	}, [chatId]);
-	useEffect(() => { void refresh(); return () => { refreshSerial.current++; connection.current?.controller.abort(); }; }, [refresh]);
+	useEffect(() => { void refresh(); return () => { refreshSerial.current++; connection.current?.controller.abort(); connection.current = null; }; }, [refresh]);
 	useServerEvent("side-chats-changed", (event) => { if (event.chatId === chatId) void refresh(); });
 	useServerEvent("record-changed", (event) => { if (event.chatId === chatId) void refresh(); });
 	useServerResync(() => { void refresh(); });
@@ -189,11 +199,12 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 	const attach = useCallback((thread: SideChatThread) => {
 		connection.current?.controller.abort();
 		const controller = new AbortController(); const token = ++serial.current;
-		connection.current = { controller, token };
+		connection.current = { controller, token, threadId: thread.id };
 		void fetch(`/api/chats/${chatId}/side-chats/${thread.id}`, { cache: "no-store", signal: controller.signal })
 			.then((response) => consume(response, thread.id, token))
-			.catch((error) => { if (!controller.signal.aborted && token === connection.current?.token) dispatch({ type: "error", threadId: thread.id, error: String(error.message ?? error) }); });
-	}, [chatId, consume]);
+			.catch((error) => { if (!controller.signal.aborted && token === connection.current?.token) dispatch({ type: "error", threadId: thread.id, error: String(error.message ?? error) }); })
+			.finally(() => releaseConnection(token));
+	}, [chatId, consume, releaseConnection]);
 	const open = useCallback(({ anchor, passage, draft, sourceMessageId, questionCallId }: SideThreadOpenArgs): boolean => {
 		const source = sourceMessageId ?? passage?.sourceMessageId ?? (questionCallId ? messagesRef.current.find((message) => message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === questionCallId))?.id : undefined);
@@ -202,7 +213,9 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		const thread = threadsRef.current.find((entry) => entry.anchor.messageId === segmentId);
 		const threadId = thread?.id ?? `side_${segmentId}`;
 		if (draft !== undefined) saveDraft(threadId, draft.slice(0, SIDE_QUESTION_MAX_CHARS), true);
-		dispatch({ type: "open", segmentId, anchor, passage, thread });
+		const keepLiveStream = stateRef.current?.threadId === threadId && connection.current?.threadId === threadId;
+		dispatch({ type: "open", segmentId, anchor, passage, thread, ...(!keepLiveStream && !thread ? { resetAnswering: true } : {}) });
+		if (keepLiveStream) return true;
 		if (thread) attach(thread);
 		else { connection.current?.controller.abort(); connection.current = null; }
 		return true;
@@ -224,7 +237,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 		uncertain.current = { segmentId: current.segmentId, text, quote, requestId };
 		connection.current?.controller.abort();
 		const controller = new AbortController(); const token = ++serial.current;
-		connection.current = { controller, token };
+		connection.current = { controller, token, threadId: current.threadId };
 		revision.current++;
 		dispatch({ type: "start", threadId: current.threadId });
 		try {
@@ -236,20 +249,22 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 					messageId: current.segmentId, partId: `${current.segmentId}-t0`, blockIndex: 0, blockText: "This teaching segment and its question.",
 				} }), text, quotes: passage ? [passage.text] : [], ...(quote ? { quoteCitations: [quote] } : {}), requestId, ...(retry ? { retry: true, threadId: current.threadId } : {}), ...(working ? { working } : {}) }),
 			});
-			if (!response.ok) { await consume(response, current.threadId, token); return false; }
+			if (!response.ok) { await consume(response, current.threadId, token); releaseConnection(token); return false; }
 			// Accepted and durable before streaming: the UI can clear its draft.
 			dispatch({ type: "accepted", threadId: current.threadId });
 			void consume(response, current.threadId, token).catch((error) => {
 				if (!controller.signal.aborted && token === connection.current?.token) {
 					dispatch({ type: "error", threadId: current.threadId, error: String(error.message ?? error) }); void refresh();
 				}
-			});
+			}).finally(() => releaseConnection(token));
 			return true;
 		} catch (error) {
-			if (!controller.signal.aborted && token === connection.current?.token) dispatch({ type: "error", threadId: current.threadId, error: String((error as Error).message ?? error), question: text });
+			const isCurrent = token === connection.current?.token;
+			releaseConnection(token);
+			if (!controller.signal.aborted && isCurrent) dispatch({ type: "error", threadId: current.threadId, error: String((error as Error).message ?? error), question: text });
 			return false;
 		}
-	}, [chatId, consume, refresh]);
+	}, [chatId, consume, refresh, releaseConnection]);
 	const stop = useCallback(() => {
 		const current = stateRef.current;
 		if (current) void fetch(`/api/chats/${chatId}/side-chats/${current.threadId}/stop`, { method: "POST" }).catch(() => {});

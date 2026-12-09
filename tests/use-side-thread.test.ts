@@ -81,6 +81,18 @@ describe("one durable side companion", () => {
 		assert.equal(reopened.focusNonce, 2);
 		assert.equal(reopened.mode, "panel");
 	});
+	it("resets answering and streamText on same-thread open only when resetAnswering is requested", () => {
+		const started = reduce(reduce(null, { type: "open", segmentId: "fresh", anchor })!, { type: "start", threadId: "side_fresh" })!;
+		const streaming = reduce(started, { type: "text", threadId: "side_fresh", text: "Partial answer" })!;
+		const preserved = reduce(streaming, { type: "open", segmentId: "fresh", anchor, passage: { text: "Quote", sourceMessageId: "fresh" } })!;
+		assert.equal(preserved.answering, true);
+		assert.equal(preserved.streamText, "Partial answer");
+		assert.equal(preserved.pendingPassage?.text, "Quote");
+		const reset = reduce(streaming, { type: "open", segmentId: "fresh", anchor, resetAnswering: true })!;
+		assert.equal(reset.answering, false);
+		assert.equal(reset.streamText, "");
+		assert.equal(reset.focusNonce, streaming.focusNonce! + 1);
+	});
 	it("prepares plugin side-chat open args with trim-before-clamp quote, blank quote drop, draft clamp, and detached anchor fallback", () => {
 		const settled: LhMessage = {
 			id: "lesson",

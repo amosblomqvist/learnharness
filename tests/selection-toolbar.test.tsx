@@ -95,14 +95,17 @@ describe("plugin selection action SVG hardening", () => {
 				actions={[
 					action({ id: "svg-ok", label: "Safe", icon: undefined, iconSvg: safeSvg }),
 					action({ id: "svg-bad", label: "Unsafe", icon: undefined, iconSvg: "<svg><script>x</script></svg>" }),
+					action({ id: "svg-style", label: "Style", icon: undefined, iconSvg: "<svg><style>body{display:none}</style><path d=\"M0 0\"/></svg>" }),
 				]}
 				onDone={() => {}}
 			/>,
 		);
 		const buttons = [...doc.querySelectorAll("button")];
-		assert.equal(buttons.length, 2);
+		assert.equal(buttons.length, 3);
 		assert.ok(buttons[0]!.querySelector("svg"));
-		assert.equal(buttons[1]!.querySelector("svg"), null);
-		assert.equal(buttons[1]!.querySelector("script"), null);
+		assert.equal(buttons[1]!.querySelector("svg") === null, true);
+		assert.equal(buttons[1]!.querySelector("script") === null, true);
+		assert.equal(buttons[2]!.querySelector("svg") === null, true);
+		assert.equal(buttons[2]!.querySelector("style") === null, true);
 	});
 });

@@ -23,6 +23,7 @@ function findDecoratorSpan(target: EventTarget | null, root: HTMLElement): HTMLE
 	const element = targetElement(target);
 	const span = element?.closest<HTMLElement>("[data-plugin-decorator]") ?? null;
 	if (!span || !root.contains(span)) return null;
+	if (span.closest("button, a, summary")) return null;
 	return span;
 }
 
@@ -57,13 +58,17 @@ function extractDecoratorMatchedText(span: HTMLElement): string {
 function buildDecoratorEvent(
 	span: HTMLElement,
 	inputType: PluginInlineDecoratorEvent["inputType"],
+	fallbackSourceMessageId?: string,
 ): { qualifiedId: string; detail: PluginInlineDecoratorEvent } | null {
 	const qualifiedId = span.getAttribute("data-plugin-decorator");
 	const key = span.getAttribute("data-decorator-key");
 	const scopeRaw = span.getAttribute("data-decorator-scope");
 	if (!qualifiedId || !key || !isInlineDecoratorScope(scopeRaw)) return null;
 	const scope: PluginInlineDecoratorScope = scopeRaw;
-	const sourceMessageId = span.closest("[data-source-message-id]")?.getAttribute("data-source-message-id") ?? undefined;
+	const sourceMessageId =
+		span.closest("[data-source-message-id]")?.getAttribute("data-source-message-id") ??
+		fallbackSourceMessageId ??
+		undefined;
 	return {
 		qualifiedId,
 		detail: {
@@ -90,36 +95,78 @@ export function attachInlineDecoratorEvents({
 	now?: () => number;
 }): () => void {
 	const doc = root.ownerDocument;
+	const view = doc.defaultView;
+	const ObserverCtor = view?.MutationObserver ?? globalThis.MutationObserver;
 	let hoveredSpan: HTMLElement | null = null;
 	let hoveredInput: PluginInlineDecoratorEvent["inputType"] = "mouse";
+	let hoveredSourceMessageId: string | undefined;
 	let focusedSpan: HTMLElement | null = null;
+	let focusedSourceMessageId: string | undefined;
 	let pointerDownActive = false;
 	let lastPointerInteractionAt = -Infinity;
 	let lastPointerType: "mouse" | "pen" | "touch" = "mouse";
+	let observer: MutationObserver | null = null;
+	let observing = false;
+
+	const isLive = (span: HTMLElement | null): boolean =>
+		Boolean(span && span.isConnected && root.contains(span));
 
 	const emit = (
 		span: HTMLElement,
 		kind: "enter" | "leave" | "activate",
 		inputType: PluginInlineDecoratorEvent["inputType"],
+		fallbackSourceMessageId?: string,
 	) => {
-		const payload = buildDecoratorEvent(span, inputType);
+		const payload = buildDecoratorEvent(span, inputType, fallbackSourceMessageId);
 		if (!payload) return;
 		manager.dispatchInlineDecoratorEvent(payload.qualifiedId, kind, payload.detail);
+	};
+
+	const syncObserver = () => {
+		const needsObserver = Boolean(hoveredSpan || focusedSpan);
+		if (needsObserver && !observing) {
+			if (typeof ObserverCtor === "function") {
+				if (!observer) observer = new ObserverCtor(() => pruneDetached());
+				observer.observe(root, { childList: true, subtree: true });
+				observing = true;
+			}
+		} else if (!needsObserver && observing) {
+			observer?.disconnect();
+			observing = false;
+		}
 	};
 
 	const clearHover = () => {
 		if (!hoveredSpan) return;
 		const span = hoveredSpan;
 		const input = hoveredInput;
+		const sourceMessageId = hoveredSourceMessageId;
 		hoveredSpan = null;
-		emit(span, "leave", input);
+		hoveredSourceMessageId = undefined;
+		syncObserver();
+		emit(span, "leave", input, sourceMessageId);
 	};
 
 	const clearFocus = () => {
 		if (!focusedSpan) return;
 		const span = focusedSpan;
+		const sourceMessageId = focusedSourceMessageId;
 		focusedSpan = null;
-		emit(span, "leave", "keyboard");
+		focusedSourceMessageId = undefined;
+		syncObserver();
+		emit(span, "leave", "keyboard", sourceMessageId);
+	};
+
+	const pruneDetached = () => {
+		if (hoveredSpan && !isLive(hoveredSpan)) clearHover();
+		if (focusedSpan && !isLive(focusedSpan)) clearFocus();
+	};
+
+	const recoverReleasedPointer = (pointerEvent: PointerEvent) => {
+		if (pointerDownActive && typeof pointerEvent.buttons === "number" && pointerEvent.buttons === 0) {
+			pointerDownActive = false;
+			lastPointerInteractionAt = now();
+		}
 	};
 
 	const isKeyboardFocusVisible = (element: HTMLElement): boolean => {
@@ -149,6 +196,17 @@ export function attachInlineDecoratorEvents({
 		lastPointerInteractionAt = now();
 	};
 
+	const onDocPointerMove = (event: Event) => {
+		recoverReleasedPointer(event as PointerEvent);
+		pruneDetached();
+	};
+
+	const onWindowBlur = () => {
+		pointerDownActive = false;
+		clearHover();
+		if (focusedSpan && !isLive(focusedSpan)) clearFocus();
+	};
+
 	const onDocKeyDown = (event: Event) => {
 		if ((event as KeyboardEvent).repeat) return;
 		pointerDownActive = false;
@@ -157,6 +215,8 @@ export function attachInlineDecoratorEvents({
 
 	const onPointerOver = (event: Event) => {
 		const pointerEvent = event as PointerEvent;
+		recoverReleasedPointer(pointerEvent);
+		pruneDetached();
 		if (pointerDownActive || (typeof pointerEvent.buttons === "number" && pointerEvent.buttons !== 0)) return;
 		const span = findDecoratorSpan(event.target, root);
 		if (!span || span === hoveredSpan) return;
@@ -166,7 +226,9 @@ export function attachInlineDecoratorEvents({
 		if (hoveredSpan && hoveredSpan !== span) clearHover();
 		hoveredSpan = span;
 		hoveredInput = normalizePointerType(pointerEvent.pointerType);
-		emit(span, "enter", hoveredInput);
+		hoveredSourceMessageId = span.closest("[data-source-message-id]")?.getAttribute("data-source-message-id") ?? undefined;
+		syncObserver();
+		emit(span, "enter", hoveredInput, hoveredSourceMessageId);
 	};
 
 	const onPointerOut = (event: Event) => {
@@ -179,13 +241,16 @@ export function attachInlineDecoratorEvents({
 	};
 
 	const onFocusIn = (event: Event) => {
+		pruneDetached();
 		const span = findDecoratorSpan(event.target, root);
 		if (!span) return;
 		if (!isInteractionScopeEligible(span, controller)) return;
 		if (!isKeyboardFocusVisible(span)) return;
 		if (focusedSpan && focusedSpan !== span) clearFocus();
 		focusedSpan = span;
-		emit(span, "enter", "keyboard");
+		focusedSourceMessageId = span.closest("[data-source-message-id]")?.getAttribute("data-source-message-id") ?? undefined;
+		syncObserver();
+		emit(span, "enter", "keyboard", focusedSourceMessageId);
 	};
 
 	const onFocusOut = (event: Event) => {
@@ -224,14 +289,16 @@ export function attachInlineDecoratorEvents({
 	};
 
 	const unsubscribeLayers = controller?.subscribe(() => {
-		if (hoveredSpan && !isInteractionScopeEligible(hoveredSpan, controller)) clearHover();
-		if (focusedSpan && !isInteractionScopeEligible(focusedSpan, controller)) clearFocus();
+		if (hoveredSpan && (!isLive(hoveredSpan) || !isInteractionScopeEligible(hoveredSpan, controller))) clearHover();
+		if (focusedSpan && (!isLive(focusedSpan) || !isInteractionScopeEligible(focusedSpan, controller))) clearFocus();
 	});
 
 	doc.addEventListener("pointerdown", onDocPointerDown, true);
 	doc.addEventListener("pointerup", onDocPointerEnd, true);
 	doc.addEventListener("pointercancel", onDocPointerEnd, true);
+	doc.addEventListener("pointermove", onDocPointerMove, true);
 	doc.addEventListener("keydown", onDocKeyDown, true);
+	view?.addEventListener("blur", onWindowBlur);
 	root.addEventListener("pointerover", onPointerOver);
 	root.addEventListener("pointerout", onPointerOut);
 	root.addEventListener("focusin", onFocusIn);
@@ -242,11 +309,15 @@ export function attachInlineDecoratorEvents({
 	return () => {
 		clearHover();
 		clearFocus();
+		observer?.disconnect();
+		observing = false;
 		unsubscribeLayers?.();
 		doc.removeEventListener("pointerdown", onDocPointerDown, true);
 		doc.removeEventListener("pointerup", onDocPointerEnd, true);
 		doc.removeEventListener("pointercancel", onDocPointerEnd, true);
+		doc.removeEventListener("pointermove", onDocPointerMove, true);
 		doc.removeEventListener("keydown", onDocKeyDown, true);
+		view?.removeEventListener("blur", onWindowBlur);
 		root.removeEventListener("pointerover", onPointerOver);
 		root.removeEventListener("pointerout", onPointerOut);
 		root.removeEventListener("focusin", onFocusIn);

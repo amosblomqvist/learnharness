@@ -21,6 +21,7 @@ import { getActiveInlineDecoratorSource, setActiveInlineDecoratorSource } from "
 import { CatalogReadmeMarkdown, PassiveMarkdown } from "../components/passive-markdown.tsx";
 import { PluginFrontendManager, type PluginHost } from "../components/plugin-manager.ts";
 import { PluginManagerContext, PluginsProvider } from "../components/plugins.tsx";
+import { QuestionDock } from "../components/question-dock.tsx";
 import { QuestionPreview } from "../components/question-preview.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surfaces.tsx";
@@ -29,7 +30,7 @@ import { SelectionToolbar } from "../components/selection-toolbar.tsx";
 import { captureSelection, readSourceText, selectorFromBoundaries } from "../components/selection-text.ts";
 import { SideThreadBody } from "../components/side-thread.tsx";
 import { buildPluginSideChatOpenArgs, sideThreadReducer, type SideThreadState } from "../components/use-side-thread.ts";
-import { parseSideAskInput, serializeCitation, SIDE_QUESTION_MAX_CHARS, SIDE_QUOTE_MAX_CHARS, type LhMessage, type PluginFrontendContext, type PluginFrontendModule, type PluginInfo, type PluginInlineDecoratorEvent, type PluginInlineDecoratorScope, type PluginSurfaceTarget } from "../src/core/index.ts";
+import { parseSideAskInput, serializeCitation, SIDE_QUESTION_MAX_CHARS, SIDE_QUOTE_MAX_CHARS, type AskToolInput, type LhMessage, type PluginFrontendContext, type PluginFrontendModule, type PluginInfo, type PluginInlineDecoratorEvent, type PluginInlineDecoratorScope, type PluginSurfaceTarget, type QuizToolInput } from "../src/core/index.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 const tick = async () => {
@@ -473,6 +474,156 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 				assert.equal(leaves.length, leavesBeforeDetach + 2, "cleanup must emit onLeave for active hover and focus");
 			} finally {
 				detach();
+				await manager.dispose();
+			}
+		});
+	});
+
+	it("recovers from stranded pointerdown via window.blur and pointermove(buttons:0), preserves keyboard focus after idle moves, and prunes detached spans with original sourceMessageId", async () => {
+		await withDom(async (dom) => {
+			const enters: PluginInlineDecoratorEvent[] = [];
+			const leaves: PluginInlineDecoratorEvent[] = [];
+
+			const { manager } = makeManager({
+				activate(ctx) {
+					ctx.registerInlineDecorator({
+						id: "terms",
+						match: () => [],
+						onEnter: (e) => enters.push(e),
+						onLeave: (e) => leaves.push(e),
+					});
+				},
+			});
+			manager.reconcile([pluginInfo()]);
+			await tick();
+
+			let clock = 10_000;
+			const scopeEl = dom.document.createElement("div");
+			scopeEl.innerHTML =
+				'<div data-source-message-id="msg-p03"><p><span id="t1" class="lh-plugin-inline-decorator" data-plugin-decorator="glossary-fixture/terms" data-decorator-key="atp" data-decorator-scope="teaching:settled" tabindex="0">ATP</span> <span id="t2" class="lh-plugin-inline-decorator" data-plugin-decorator="glossary-fixture/terms" data-decorator-key="gtp" data-decorator-scope="teaching:settled" tabindex="0">GTP</span> <em id="plain">prose</em></p></div>';
+			dom.document.body.appendChild(scopeEl);
+			const t1 = scopeEl.querySelector("#t1") as HTMLElement;
+			const t2 = scopeEl.querySelector("#t2") as HTMLElement;
+			const plain = scopeEl.querySelector("#plain") as HTMLElement;
+
+			// Track real MutationObserver connect/disconnect cycles on linkedom's native prototype
+			const observerProto = dom.window.MutationObserver.prototype;
+			const origObserve = observerProto.observe;
+			const origDisconnect = observerProto.disconnect;
+			const connectedInstances = new Set<object>();
+			let activeObservers = 0;
+			let observeCalls = 0;
+			let disconnectCalls = 0;
+			observerProto.observe = function (this: MutationObserver, target: Node, options?: MutationObserverInit) {
+				if (!connectedInstances.has(this)) {
+					connectedInstances.add(this);
+					activeObservers++;
+				}
+				observeCalls++;
+				return origObserve.call(this, target, options);
+			};
+			observerProto.disconnect = function (this: MutationObserver) {
+				if (connectedInstances.delete(this)) {
+					activeObservers--;
+				}
+				disconnectCalls++;
+				return origDisconnect.call(this);
+			};
+
+			const detach = attachInlineDecoratorEvents({
+				root: scopeEl,
+				manager,
+				controller: null,
+				now: () => clock,
+			});
+
+			try {
+				assert.equal(observeCalls, 0, "observer must stay disconnected while no hover or focus is active");
+
+				// 1. Hover -> pointerdown without pointerup -> window.blur resets pointerDownActive and clears hover
+				t1.dispatchEvent(Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 }));
+				assert.equal(enters.length, 1);
+				assert.equal(activeObservers, 1);
+				t1.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+				dom.window.dispatchEvent(new dom.window.Event("blur"));
+				assert.equal(leaves.length, 1, "window.blur must clear active hover");
+				assert.equal(leaves[0]!.sourceMessageId, "msg-p03");
+				assert.equal(activeObservers, 0, "observer must disconnect once hover and focus clear");
+
+				// Hover immediately works again (pointerDownActive was cleared by blur)
+				t2.dispatchEvent(Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 }));
+				assert.equal(enters.length, 2, "hover must recover after pointerdown + window.blur");
+				t2.dispatchEvent(Object.assign(new dom.window.Event("pointerout", { bubbles: true }), { pointerType: "mouse" }));
+				assert.equal(leaves.length, 2);
+
+				// 2. Stranded pointerdown (released outside window) recovers on pointermove(buttons: 0)
+				t1.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+				clock += 100;
+				dom.document.dispatchEvent(Object.assign(new dom.window.Event("pointermove", { bubbles: true }), { pointerType: "mouse", buttons: 0 }));
+				t1.dispatchEvent(Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 }));
+				assert.equal(enters.length, 3, "hover must recover after pointermove(buttons: 0)");
+				t1.dispatchEvent(Object.assign(new dom.window.Event("pointerout", { bubbles: true }), { pointerType: "mouse" }));
+				assert.equal(leaves.length, 3);
+
+				// 3. Ordinary idle pointermove(buttons: 0) without pointerdown MUST NOT bump lastPointerInteractionAt or suppress Tab focusin
+				clock += 1_000;
+				dom.document.dispatchEvent(Object.assign(new dom.window.Event("pointermove", { bubbles: true }), { pointerType: "mouse", buttons: 0 }));
+				clock += 20;
+				t1.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+				assert.equal(enters.length, 4, "idle pointermove must not suppress subsequent keyboard focusin");
+				assert.equal(enters[3]!.inputType, "keyboard");
+
+				// 4. DOM removal of hovered AND focused spans emits leave with original sourceMessageId without pointer move
+				t2.dispatchEvent(Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 }));
+				assert.equal(enters.length, 5);
+				assert.equal(activeObservers, 1);
+				t1.remove();
+				t2.remove();
+				await tick();
+				assert.equal(leaves.length, 5, "MutationObserver must prune both detached hovered and focused spans");
+				const detachLeaves = leaves.slice(3).map((e) => [e.key, e.inputType, e.sourceMessageId]).sort();
+				assert.deepEqual(detachLeaves, [
+					["atp", "keyboard", "msg-p03"],
+					["gtp", "mouse", "msg-p03"],
+				]);
+				assert.equal(activeObservers, 0, "observer must disconnect after detached spans clear");
+				assert.ok(disconnectCalls >= 2);
+			} finally {
+				detach();
+				observerProto.observe = origObserve;
+				observerProto.disconnect = origDisconnect;
+			}
+
+			// 5. Fallback without MutationObserver: event-driven pruneDetached on non-decorator pointerover
+			const savedDefaultView = Object.getOwnPropertyDescriptor(dom.document, "defaultView");
+			Object.defineProperty(dom.document, "defaultView", { configurable: true, value: null });
+			const fallbackSpan = dom.document.createElement("span");
+			fallbackSpan.className = "lh-plugin-inline-decorator";
+			fallbackSpan.setAttribute("data-plugin-decorator", "glossary-fixture/terms");
+			fallbackSpan.setAttribute("data-decorator-key", "nad");
+			fallbackSpan.setAttribute("data-decorator-scope", "teaching:settled");
+			fallbackSpan.setAttribute("tabindex", "0");
+			fallbackSpan.textContent = "NAD";
+			scopeEl.querySelector("p")!.appendChild(fallbackSpan);
+
+			const detachFallback = attachInlineDecoratorEvents({
+				root: scopeEl,
+				manager,
+				controller: null,
+				now: () => clock,
+			});
+			try {
+				const leavesBefore = leaves.length;
+				fallbackSpan.dispatchEvent(Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 }));
+				fallbackSpan.remove();
+				plain.dispatchEvent(Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 }));
+				assert.equal(leaves.length, leavesBefore + 1, "pointerover on non-decorator must prune detached hover");
+				assert.equal(leaves.at(-1)!.key, "nad");
+				assert.equal(leaves.at(-1)!.sourceMessageId, "msg-p03");
+			} finally {
+				detachFallback();
+				if (savedDefaultView) Object.defineProperty(dom.document, "defaultView", savedDefaultView);
+				else Reflect.deleteProperty(dom.document, "defaultView");
 				await manager.dispose();
 			}
 		});
@@ -1279,6 +1430,209 @@ describe("Slice 1A core inline decorator hooks (Streamdown 2.5.0 E2E)", () => {
 			assert.equal(reasoningDoc.querySelectorAll(".katex .katex").length, 0);
 			assert.equal(reasoningDoc.querySelectorAll(".lh-nobreak").length, 1);
 			assert.equal(reasoningDoc.querySelectorAll(".lh-plugin-inline-decorator").length, 0);
+		} finally {
+			release();
+		}
+	});
+
+	it("omits inline decorators inside QuestionDock option buttons while keeping question/context decorated, and ignores spans inside button/a/summary in attachInlineDecoratorEvents", async () => {
+		const release = setActiveInlineDecoratorSource({
+			getDecorators: (scope) =>
+				scope === "teaching:prompt"
+					? [
+							{
+								qualifiedId: "glossary/terms",
+								pluginId: "glossary",
+								scopes: ["teaching:prompt"],
+								decorator: {
+									id: "terms",
+									match(text) {
+										const out: Array<{ start: number; end: number; key: string }> = [];
+										for (const term of ["H+-pump", "ATP"]) {
+											let from = 0;
+											while (true) {
+												const idx = text.indexOf(term, from);
+												if (idx < 0) break;
+												out.push({ start: idx, end: idx + term.length, key: term });
+												from = idx + term.length;
+											}
+										}
+										return out;
+									},
+								},
+								reportError: () => {},
+							},
+						]
+					: [],
+		});
+
+		try {
+			const quizInput = {
+				question: "How does ATP drive the $H^+$-pump?",
+				details: "Consider ATP hydrolysis across membranes.",
+				options: [
+					{ label: "ATP", value: "atp" },
+					{ label: "$H^+$-pump", value: "pump" },
+				],
+				correctAnswer: "atp",
+				explanation: "ATP powers it.",
+			} as unknown as QuizToolInput;
+			const quizDoc = parseHTML(
+				`<div id="r">${renderToStaticMarkup(
+					<QuestionDock
+						toolName="quiz"
+						toolCallId="q-p05"
+						input={quizInput}
+						expanded
+						onExpand={() => {}}
+						onSubmit={() => {}}
+						dictationClaim={false}
+					/>,
+				)}</div>`,
+			).document;
+			const quizQuestionPart = quizDoc.querySelector("[data-question-part]")!;
+			assert.deepEqual(
+				[...quizQuestionPart.querySelectorAll("[data-plugin-decorator]")].map((el) => el.getAttribute("data-decorator-key")),
+				["ATP", "H+-pump", "ATP"],
+				"question and context must remain decorated under teaching:prompt",
+			);
+			const quizButtons = [...quizDoc.querySelectorAll('[data-question-options] button[role="radio"]')];
+			assert.equal(quizButtons.length, 2);
+			for (const btn of quizButtons) {
+				assert.equal(btn.querySelectorAll("[data-plugin-decorator]").length, 0, "option button must have 0 decorator descendants");
+				assert.equal(btn.querySelectorAll('[tabindex="0"]').length, 0, "option button must have 0 focusable descendants");
+			}
+
+			const askInput = {
+				question: "Which ATP mechanism?",
+				details: "Compare ATP options.",
+				options: [
+					{ label: "ATP", description: "Uses ATP and $H^+$-pump" },
+					{ label: "$H^+$-pump", description: "Transports ions with ATP" },
+				],
+			} as unknown as AskToolInput;
+			const askDoc = parseHTML(
+				`<div id="r">${renderToStaticMarkup(
+					<QuestionDock
+						toolName="ask_user_question"
+						toolCallId="a-p05"
+						input={askInput}
+						expanded
+						onExpand={() => {}}
+						onSubmit={() => {}}
+						dictationClaim={false}
+					/>,
+				)}</div>`,
+			).document;
+			assert.equal(askDoc.querySelectorAll("[data-question-part] [data-plugin-decorator]").length, 2);
+			const askButtons = [...askDoc.querySelectorAll('[data-question-options] button[role="radio"]')];
+			assert.equal(askButtons.length, 2);
+			for (const askBtn of askButtons) {
+				assert.equal(askBtn.querySelectorAll("[data-plugin-decorator]").length, 0, "ask option label/description must have 0 decorator descendants");
+				assert.equal(askBtn.querySelectorAll('[tabindex="0"]').length, 0);
+			}
+		} finally {
+			release();
+		}
+
+		// Defense-in-depth: attachInlineDecoratorEvents ignores spans nested inside button, a, or summary
+		await withDom(async (dom) => {
+			const events: string[] = [];
+			const { manager } = makeManager({
+				activate(ctx) {
+					ctx.registerInlineDecorator({
+						id: "terms",
+						match: () => [],
+						onEnter: () => events.push("enter"),
+						onLeave: () => events.push("leave"),
+						onActivate: () => events.push("activate"),
+					});
+				},
+			});
+			manager.reconcile([pluginInfo()]);
+			await tick();
+
+			const scopeEl = dom.document.createElement("div");
+			scopeEl.innerHTML = [
+				'<button type="button"><span id="in-btn" class="lh-plugin-inline-decorator" data-plugin-decorator="glossary-fixture/terms" data-decorator-key="atp" data-decorator-scope="teaching:prompt" tabindex="0">ATP</span></button>',
+				'<a href="#x"><span id="in-a" class="lh-plugin-inline-decorator" data-plugin-decorator="glossary-fixture/terms" data-decorator-key="atp" data-decorator-scope="teaching:prompt" tabindex="0">ATP</span></a>',
+				'<details><summary><span id="in-sum" class="lh-plugin-inline-decorator" data-plugin-decorator="glossary-fixture/terms" data-decorator-key="atp" data-decorator-scope="teaching:prompt" tabindex="0">ATP</span></summary></details>',
+			].join("");
+			dom.document.body.appendChild(scopeEl);
+			(dom.window as unknown as Record<string, unknown>).getSelection = () => ({ isCollapsed: true });
+
+			const detach = attachInlineDecoratorEvents({ root: scopeEl, manager, controller: null, now: () => 5_000 });
+			try {
+				for (const id of ["#in-btn", "#in-a", "#in-sum"]) {
+					const span = scopeEl.querySelector(id) as HTMLElement;
+					span.dispatchEvent(Object.assign(new dom.window.Event("pointerover", { bubbles: true }), { pointerType: "mouse", buttons: 0 }));
+					span.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+					span.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+					span.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" }));
+					span.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: " " }));
+				}
+				assert.deepEqual(events, [], "spans inside button, a, or summary must never emit decorator events");
+			} finally {
+				detach();
+				await manager.dispose();
+			}
+		});
+	});
+
+	it("preserves GFM alert callouts when decorators match alert keywords across hard breaks, soft newlines, same-line inline math, and nested blockquotes", () => {
+		const release = setActiveInlineDecoratorSource({
+			getDecorators: (scope) =>
+				scope === "teaching:settled"
+					? [
+							{
+								qualifiedId: "glossary/alerts",
+								pluginId: "glossary",
+								scopes: ["teaching:settled"],
+								decorator: {
+									id: "alerts",
+									match(text) {
+										const out: Array<{ start: number; end: number; key: string }> = [];
+										const re = /\b(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION|ATP|H2O)\b/gi;
+										let m: RegExpExecArray | null;
+										while ((m = re.exec(text)) !== null) {
+											out.push({ start: m.index, end: m.index + m[0].length, key: m[0].toLowerCase() });
+										}
+										return out;
+									},
+								},
+								reportError: () => {},
+							},
+						]
+					: [],
+		});
+
+		try {
+			const cases: Array<{ name: string; markdown: string; kind: string; expectedKeys: string[] }> = [
+				{ name: "important with body", markdown: "> [!IMPORTANT]\n> ATP is important.", kind: "important", expectedKeys: ["atp", "important"] },
+				{ name: "same-line inline math", markdown: "> [!IMPORTANT] $H_2O$", kind: "important", expectedKeys: ["h2o"] },
+				{ name: "same-line mhchem math callout", markdown: "> [!IMPORTANT] $\\ce{H2O}$", kind: "important", expectedKeys: [] },
+				{ name: "lowercase note with trailing spaces and math", markdown: "> [!note]  \n> $H_2O$", kind: "note", expectedKeys: ["h2o"] },
+				{ name: "standalone warning paragraph + second paragraph", markdown: "> [!WARNING]\n>\n> Important", kind: "warning", expectedKeys: ["important"] },
+				{ name: "nested caution blockquote", markdown: "> > [!CAUTION]\n> > ATP", kind: "caution", expectedKeys: ["atp"] },
+				{ name: "tip callout", markdown: "> [!TIP]\n> ATP tip", kind: "tip", expectedKeys: ["atp", "tip"] },
+			];
+
+			for (const tc of cases) {
+				const html = renderToStaticMarkup(
+					<MessageResponse mode="static" decorationScope="teaching:settled">
+						{tc.markdown}
+					</MessageResponse>,
+				);
+				const doc = parseHTML(`<div id="r">${html}</div>`).document;
+				const callout = doc.querySelector(`[data-testid="md-callout"][data-alert-kind="${tc.kind}"]`);
+				assert.ok(callout, `${tc.name}: expected md-callout with data-alert-kind="${tc.kind}"`);
+				assert.equal(callout.textContent?.includes("[!"), false, `${tc.name}: literal alert marker must not leak`);
+				assert.deepEqual(
+					[...callout.querySelectorAll(".lh-plugin-inline-decorator")].map((el) => el.getAttribute("data-decorator-key")),
+					tc.expectedKeys,
+					`${tc.name}: body terms must stay decorated`,
+				);
+			}
 		} finally {
 			release();
 		}
