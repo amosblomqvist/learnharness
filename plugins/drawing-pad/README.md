@@ -54,7 +54,9 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 - Clear hides all ink but keeps the displayed background, and Undo brings the ink back
   while the pad stays open. Clear is unavailable right after a Clear. Closing/reopening
   an untouched or explicitly cleared sheet captures a fresh reference and drops its
-  history. An erased sheet with undo history retains its original background until
+  history. The window keeps its 8 most recent reference pictures, keyed by session,
+  reference content, palette, sheet color, root font size and pixel ratio, so reopening
+  an unchanged question reuses its picture instead of laying it out again. An erased sheet with undo history retains its original background until
   cleared/reset.
 - Existing work retains its original reference content and geometry when reopened/resized.
   Live app theme/palette changes re-rasterize that same saved learner-visible reference,

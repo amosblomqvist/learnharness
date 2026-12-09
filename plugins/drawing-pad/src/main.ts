@@ -152,7 +152,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         for (const state of sheets.sessions.values()) {
           const draft = state.draft;
           if (draft && draft.palette !== palette.key) backgrounds.set(state,
-            { id: draft.id, ...await recolorReference(draft, ctx, paletteController.signal) });
+            { id: draft.id, ...await recolorReference(draft, ctx, paletteController.signal, state.id) });
         }
         if (disposed || ctx.signal.aborted) return;
         if (palette.key !== appPalette().key) continue;

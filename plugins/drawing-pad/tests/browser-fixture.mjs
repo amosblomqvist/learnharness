@@ -50,6 +50,7 @@ setTheme("dark");
 const histories = new Map(), attempts = [], markdownLog = [], errors = [], calls = [], heldMarkdown = [], heldDecodes = [], heldPoseReads = [];
 const nativeDecode = HTMLImageElement.prototype.decode;
 HTMLImageElement.prototype.decode = function () {
+  if (window.fixture && this.src.startsWith("data:image/svg+xml")) window.fixture.captures++;
   const decode = nativeDecode.call(this);
   return window.fixture?.holdDecode ? decode.then(() => new Promise(resolve => heldDecodes.push(resolve))) : decode;
 };
@@ -219,6 +220,7 @@ window.fixture = {
   replayContent() { surface?.replay(); },
   holdDecode: false, coldFonts: false, coldFontFetches: 0,
   pendingDecodes() { return heldDecodes.length; },
+  captures: 0,
   releaseDecodes() { for (const finish of heldDecodes.splice(0)) finish(); },
   async ready() {
     const info = { id: "drawing-pad", enabled: true, status: "active", revision: "fixture", manifest: { apiVersion: 1, id: "drawing-pad", name: "Drawing Pad", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" } };

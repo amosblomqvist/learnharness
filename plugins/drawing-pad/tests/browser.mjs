@@ -1080,9 +1080,12 @@ try {
   await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
   const sentences = { ...question, question: { ...question.question, id: "sentences", question: "What changes in the second sentence?",
     options: [{ value: "a", label: "The word order changes; Bharata now sees Rāma." }, { value: "b", label: "The word order changes; Rāma still sees Bharata." }] } };
-  await call("navigate", "cold-fonts", "teaching", sentences);
-  await open(); await close(); await open(); const cachedReference = await bg(); await close();
-  await run(() => { window.fixture.coldFonts = true; }); await open(); const coldReference = await bg(); await close();
+  // The second open uses fonts the renderer has loaded. A reopen in the same
+  // session recalls its picture, so each capture compared here has its own session.
+  await call("navigate", "warm-fonts", "teaching", sentences);
+  await open(); await close(); await call("navigate", "cached-fonts", "teaching", sentences); await open(); const cachedReference = await bg(); await close();
+  await run(() => { window.fixture.coldFonts = true; }); await call("navigate", "cold-fonts", "teaching", sentences);
+  await open(); const coldReference = await bg(); await close();
   await run(() => { window.fixture.coldFonts = false; });
   assert.ok(await run(() => window.fixture.coldFontFetches) > 0, "the uncached-font reference fetched its font under a fresh URL");
   assert.equal(await rasterDiff(coldReference, cachedReference), 0, "pixels differing between the uncached-font and cached-font references");
@@ -1151,6 +1154,31 @@ try {
   await close(); await run(() => document.querySelector("[data-session-surface-region]").removeAttribute("data-session-surface"));
   assert.ok(unmatchedRows <= 2, `${unmatchedRows} rows hold ink in only one of the dark (${darkRows.size} rows) and light (${lightRows.size} rows) references`);
   group("a theme change re-renders the reference under the session page's reading rules, so the recolored reference keeps the original layout");
+
+  // Each open counts the question pictures it serialized; a recalled picture serializes none.
+  const openCounting = async () => {
+    const before = await run(() => window.fixture.captures); await open();
+    return { captured: await run(() => window.fixture.captures) - before, picture: await bg() };
+  };
+  const reopened = { ...question, question: { ...question.question, id: "reopen", question: "Reopen $\\frac{a}{b}$ quickly." } };
+  // A fresh page: dark theme, and no inked sheet repainting in the background.
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("navigate", "reopen-first", "teaching", reopened);
+  const first = await openCounting(); await close();
+  assert.equal(first.captured, 1, "the first open serializes the question");
+  const again = await openCounting(); await close();
+  assert.equal(again.captured, 0, "a reopen in the same session serializes nothing"); assert.equal(again.picture, first.picture);
+  await call("navigate", "reopen-other", "teaching", reopened);
+  assert.equal((await openCounting()).captured, 1, "another session serializes its own picture"); await close();
+  await call("navigate", "reopen-first", "teaching", { ...reopened, question: { ...reopened.question, question: "Reopen $\\frac{b}{a}$ quickly." } });
+  assert.equal((await openCounting()).captured, 1, "another question in the session serializes again"); await close();
+  await call("navigate", "reopen-first", "teaching", reopened); await call("setTheme", "light");
+  const light = await openCounting(); await close();
+  assert.equal(light.captured, 1, "a theme change serializes again"); assert.notEqual(light.picture, first.picture);
+  await call("setTheme", "dark");
+  const dark = await openCounting(); await close();
+  assert.equal(dark.captured, 0, "returning to the earlier theme recalls its picture"); assert.equal(dark.picture, first.picture);
+  group("reopening an unchanged question in the same session reuses its picture; another session, question or theme serializes again");
   assert.deepEqual(await run(() => window.fixture.errors), []); assert.deepEqual(denied, []); assert.deepEqual(errors, []);
   await call("dispose"); assert.equal(await page.$("#pad"), null);
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady); await open(); assert.equal(await ink(), 0);
