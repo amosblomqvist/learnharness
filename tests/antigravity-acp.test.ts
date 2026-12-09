@@ -68,6 +68,8 @@ test("permission requires the exact registered MCP tool name, never the displaye
 	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { title: "Run mcp_learnharness_ask_user_question" } }, tools), false);
 	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "ls" } }, tools), false);
 	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "run_command", title: "Run mcp_learnharness_ask_user_question" } }, tools), false);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "mcp_learnharness_ask_user_question", title: "Run mcp_learnharness_other" } }, [...tools, { name: "other" }]), false);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "mcp_learnharness_ask_user_question", title: "Run mcp_learnharness_ask_user_question" } }, tools), true);
 });
 
 test("AcpClient replies to session/request_permission for both string and numeric JSON-RPC ids", async () => {

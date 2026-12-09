@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { externalCliEnv } from "../../core/auth-env.ts";
+import { parseAntigravityVersion } from "../../core/antigravity-version.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../../core/contracts/antigravity.ts";
 import { getAntigravityBinary } from "./binary.ts";
 
@@ -18,17 +19,12 @@ export const readAntigravityVersion: ReadAntigravityVersion = (binary) => new Pr
 	}, (error, stdout) => (error ? reject(error) : resolve(stdout)));
 });
 
-function parseVersion(output: string): number[] | undefined {
-	const match = /(\d+)\.(\d+)\.(\d+)/.exec(output.trim());
-	if (!match) return;
-	const parts = match.slice(1).map(Number);
-	return parts.every(Number.isSafeInteger) ? parts : undefined;
-}
-
-function versionMeetsMinimum(parts: readonly number[]): boolean {
+function versionMeetsMinimum({ parts, prerelease }: NonNullable<ReturnType<typeof parseAntigravityVersion>>): boolean {
 	const minimum = ANTIGRAVITY_MINIMUM_VERSION.split(".").map(Number);
 	const differing = parts.findIndex((part, index) => part !== minimum[index]);
-	return differing === -1 || parts[differing]! > minimum[differing]!;
+	// The supported minimum is a stable release. A matching prerelease
+	// precedes it, even though all three numeric components are equal.
+	return differing === -1 ? !prerelease : parts[differing]! > minimum[differing]!;
 }
 
 /** The version printed by `agy --version` is installation evidence only.
@@ -38,8 +34,8 @@ export function assertAntigravityRuntime(initialized: unknown): void {
 	if (info?.protocolVersion !== 1 || info.agentInfo?.name !== "Antigravity ACP Server") {
 		throw new Error("The installed agy did not identify as the native Antigravity ACP server.");
 	}
-	const parts = typeof info.agentInfo.version === "string" ? parseVersion(info.agentInfo.version) : undefined;
-	if (!parts || !versionMeetsMinimum(parts)) throw new Error(`Antigravity ACP requires agy v${ANTIGRAVITY_MINIMUM_VERSION} or later.`);
+	const version = parseAntigravityVersion(info.agentInfo.version);
+	if (!version || !versionMeetsMinimum(version)) throw new Error(`Antigravity ACP requires agy v${ANTIGRAVITY_MINIMUM_VERSION} or later.`);
 }
 
 export async function inspectAntigravityInstallation(
@@ -51,10 +47,13 @@ export async function inspectAntigravityInstallation(
 	if (!binary) return { ...base, state: "not-found" };
 	try {
 		const output = await readVersion(binary);
-		const parts = parseVersion(output);
-		if (!parts) return { ...base, state: "version-unchecked" };
-		const meetsMinimum = versionMeetsMinimum(parts);
-		return { ...base, version: parts.join("."), state: meetsMinimum ? "meets-minimum" : "update-required" };
+		// The observed official `agy --version` output is a bare version
+		// line. Trim CLI output whitespace, unlike the raw ACP field.
+		const version = output.trim();
+		const parsed = parseAntigravityVersion(version);
+		if (!parsed) return { ...base, state: "version-unchecked" };
+		const meetsMinimum = versionMeetsMinimum(parsed);
+		return { ...base, version, state: meetsMinimum ? "meets-minimum" : "update-required" };
 	} catch {
 		return { ...base, state: "version-unchecked" };
 	}

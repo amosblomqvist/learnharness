@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
 import { acpModelOption, selectAntigravityModel, type AcpSelectionClient } from "../src/agent/antigravity/model-selection.ts";
-import { surveyAntigravityModels, antigravityModels } from "../src/agent/antigravity/catalog.ts";
-import { assertAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
+import { surveyAntigravityModels, antigravityModels, probeAntigravityModels, AntigravityCatalogRetirementError } from "../src/agent/antigravity/catalog.ts";
+import { assertAntigravityRuntime, inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 
 const offered = [
@@ -98,14 +101,59 @@ test("unsupported effort leaves a fixed model at its advertised default", async 
 });
 
 test("native runtime needs an advertised ACP identity and minimum version before session/new", () => {
-	for (const version of ["1.5.25", "1.5.26", "1.6.0", "2.0.0"]) {
+	for (const version of ["1.5.25", "1.5.25+build.01", "1.5.26", "1.5.26-rc.1", "1.6.0", "2.0.0"]) {
 		assert.doesNotThrow(() => assertAntigravityRuntime({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version } }));
 	}
-	for (const version of ["1.5.24", "1.5.16", "1.4.99", "unknown"]) {
+	for (const version of ["1.5.24", "1.5.16", "1.4.99", "1.5.25-rc.1", "1.5.25-rc.1+build", "unknown", "agy 1.5.25", "v1.5.25", "1.5.25.1", "1.5.25!", "01.5.25", "1.05.25", "1.5.025", "1.5.26-rc.01", "1.5.26+", "1.5.25\n", " 1.5.25", null, 1.5]) {
 		assert.throws(() => assertAntigravityRuntime({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version } }), /requires/);
 	}
 	assert.throws(() => assertAntigravityRuntime({ protocolVersion: 1, agentInfo: { name: "antigravity-acp", version: "1.5.25" } }), /native/);
 	assert.throws(() => assertAntigravityRuntime({ protocolVersion: 2, agentInfo: { name: "Antigravity ACP Server", version: "1.5.25" } }), /native/);
+});
+
+test("installation output accepts the official bare version line, not substring matches", async () => {
+	for (const [output, state, version] of [
+		["1.5.25\n", "meets-minimum", "1.5.25"],
+		["1.5.25+build.01\r\n", "meets-minimum", "1.5.25+build.01"],
+		["1.5.25-rc.1\n", "update-required", "1.5.25-rc.1"],
+		["1.5.26-rc.1\n", "meets-minimum", "1.5.26-rc.1"],
+		["1.5.24\n", "update-required", "1.5.24"],
+		["unparseable 1.5.25\n", "version-unchecked", null],
+		["1.5.25.1\n", "version-unchecked", null],
+		["1.5.26-rc.01\n", "version-unchecked", null],
+	] as const) {
+		const status = await inspectAntigravityInstallation(() => "/synthetic/agy", async () => output);
+		assert.equal(status.state, state, output);
+		assert.equal(status.version, version, output);
+	}
+});
+
+test("metadata discovery refuses offers and preserves scratch cwd on unconfirmed retirement", { timeout: 8_000 }, async () => {
+	const child = Object.assign(new EventEmitter(), {
+		stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+		// This inert test double has no process and never emits a close event.
+		kill: () => true,
+	});
+	child.stdin.on("data", (data: Buffer) => {
+		const { id, method } = JSON.parse(data.toString());
+		const result = method === "initialize"
+			? { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.25" } }
+			: method === "session/new"
+				? { sessionId: "fixture", configOptions: [{ id: "model", type: "select", currentValue: "fixed", options: [{ value: "fixed", name: "Fixture" }] }] }
+				: assert.fail(`Unexpected metadata RPC ${method}`);
+		queueMicrotask(() => child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n"));
+	});
+	let cwd: string | undefined;
+	try {
+		await assert.rejects(probeAntigravityModels("fixture", (_binary, _args, options) => {
+			cwd = options.cwd;
+			return child as unknown as ChildProcessWithoutNullStreams;
+		}), AntigravityCatalogRetirementError);
+		assert(cwd && (await stat(cwd)).isDirectory(), "possible writer's scratch directory must remain");
+	} finally {
+		child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
+		if (cwd) await rm(cwd, { recursive: true, force: true });
+	}
 });
 
 // A synthetic CLI, never the installed command. Its log proves exactly
@@ -116,6 +164,11 @@ test("opt-in catalog hydrates the provider once, refreshes explicitly, and remov
 	const log = join(dir, "rpc.log");
 	const binary = join(dir, "agy");
 	const script = join(dir, "fixture.cjs");
+	const workerStopped = join(dir, "worker-stopped.log");
+	const workerSource = `const fs = require('node:fs');
+process.on('SIGTERM', () => { fs.appendFileSync(${JSON.stringify(workerStopped)}, 'stopped\\n'); process.exit(0); });
+console.log('ready');
+setInterval(() => { if (process.ppid === 1) process.exit(1); }, 100);`;
 	const fixture = `
 const fs = require('node:fs');
 const rl = require('node:readline');
@@ -123,14 +176,20 @@ const append = (method) => fs.appendFileSync(${JSON.stringify(log)}, method + '\
 if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== 'true') process.exit(1);
 if (process.argv[2] === '--version') { append('--version'); console.log(process.env.TEST_AGY_VERSION || '1.5.25'); process.exit(); }
 append(process.argv[2]);
-rl.createInterface({input:process.stdin}).on('line', line => {
+// Simulate the CLI's owned worker. Its supervisor does not respond to
+// SIGTERM until its worker stops; a child-only signal cannot retire both.
+const worker = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(workerSource)}], {stdio:['ignore','pipe','ignore']});
+process.on('SIGTERM', () => {});
+worker.on('close', code => process.exit(code ?? 1));
+worker.stdout.once('data', () => rl.createInterface({input:process.stdin}).on('line', line => {
   const {id,method,params} = JSON.parse(line); append(method);
-  const result = method === 'initialize' ? { protocolVersion:1, agentInfo:{ name:'Antigravity ACP Server', version:process.env.TEST_AGY_RUNTIME_VERSION || '1.5.25' }, agentCapabilities:{promptCapabilities:{image:true}} }
+  const result = method === 'initialize' ? { protocolVersion:1, agentInfo:{ name:'Antigravity ACP Server', version:process.env.TEST_AGY_RUNTIME_VERSION || '1.5.25' }, agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities: process.env.TEST_AGY_NO_CLOSE ? {} : {close:{}}} }
     : method === 'session/new' ? ${JSON.stringify(initial)}
-    : method === 'session/set_config_option' ? {configOptions: [ { id:'model',type:'select',currentValue:params.value,options:${JSON.stringify(offered)} } ]} : null;
+    : method === 'session/set_config_option' ? {configOptions: [ { id:'model',type:'select',currentValue:params.value,options:${JSON.stringify(offered)} } ]}
+    : method === 'session/close' && params.sessionId === 'discovery' ? process.env.TEST_AGY_CLOSE_FAIL ? {status:'invalid-ack'} : {} : null;
   const error = !result || (method === 'session/new' && process.env.TEST_AGY_FAIL) ? {code:-1,message:'private sign-in URL: https://example.invalid/code?SECRET'} : undefined;
   console.log(JSON.stringify({jsonrpc:'2.0',id,result:error?undefined:result,error}));
-});`;
+}));`;
 	try {
 		await writeFile(script, fixture);
 		await writeFile(binary, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`, { mode: 0o700 });
@@ -168,6 +227,7 @@ rl.createInterface({input:process.stdin}).on('line', line => {
 		]);
 		assert.deepEqual(first, second);
 		assert.equal(first.modelCount, 3);
+		assert.equal(await readFile(workerStopped, "utf8"), "stopped\n", "catalog group includes its worker and waits for retirement");
 		assert.equal(first.minimumVersion, "1.5.25");
 		assert.equal(first.catalogError, undefined);
 		assert.equal(antigravityAvailable(), true);
@@ -188,7 +248,7 @@ rl.createInterface({input:process.stdin}).on('line', line => {
 		assert.match(refused.errorMessage!, /managed native ACP tasks/);
 		const unregistered = await piModels().streamSimple(engine.model, { messages: [] }).result();
 		assert.equal(unregistered.stopReason, "error");
-		assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["--version", "acp", "initialize", "session/new", "session/set_config_option", "session/set_config_option"]);
+		assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["--version", "acp", "initialize", "session/new", "session/set_config_option", "session/set_config_option", "session/close"]);
 		await refreshAntigravityCatalog();
 		assert.equal((await readFile(log, "utf8")).match(/--version/g)?.length, 1);
 		process.env.TEST_AGY_FAIL = "1";
@@ -213,6 +273,18 @@ rl.createInterface({input:process.stdin}).on('line', line => {
 		process.env.TEST_AGY_RUNTIME_VERSION = "1.5.26";
 		assert.equal((await refreshAntigravityCatalog({ force: true })).modelCount, 3);
 		assert.equal(antigravityAvailable(), true);
+		const stoppedBefore = await readFile(workerStopped, "utf8");
+		process.env.TEST_AGY_CLOSE_FAIL = "1";
+		assert.ok((await refreshAntigravityCatalog({ force: true })).catalogError, "invalid advertised close acknowledgement invalidates metadata");
+		assert.equal(antigravityAvailable(), false);
+		assert.equal(picker().length, 0);
+		assert.equal(await readFile(workerStopped, "utf8"), stoppedBefore + "stopped\n", "failed close still retires owned worker");
+		delete process.env.TEST_AGY_CLOSE_FAIL;
+		process.env.TEST_AGY_NO_CLOSE = "1";
+		const closes = (await readFile(log, "utf8")).match(/session\/close/g)?.length;
+		assert.equal((await refreshAntigravityCatalog({ force: true })).modelCount, 3);
+		assert.equal((await readFile(log, "utf8")).match(/session\/close/g)?.length, closes, "unadvertised close must not be called");
+		assert.equal(antigravityAvailable(), true);
 		settingsStore.writeSettings({ version: 1, antigravity: { enabled: false } });
 		assert.equal(antigravityAvailable(), false);
 		assert.equal(antigravityRuntimeAllowed(), false, "cached metadata cannot re-enable a revoked opt-in");
@@ -220,7 +292,7 @@ rl.createInterface({input:process.stdin}).on('line', line => {
 		assert.equal(picker().length, 0);
 		await refreshConnectionCatalog("antigravity");
 		assert.equal(antigravityModels().length, 0);
-		assert.equal((await readFile(log, "utf8")).match(/--version/g)?.length, 5);
+		assert.equal((await readFile(log, "utf8")).match(/--version/g)?.length, 7);
 	} finally {
 		for (const key of Object.keys(process.env)) if (!(key in old)) delete process.env[key];
 		Object.assign(process.env, old);

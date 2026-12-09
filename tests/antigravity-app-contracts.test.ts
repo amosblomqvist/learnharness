@@ -255,6 +255,48 @@ test("ordinary managed plugin agent resumes exact native prefix with only new in
 	} finally { await service.dispose(); }
 });
 
+test("native plugin authority belongs to its service even for identical loaded record IDs and history", { timeout: 15_000 }, async () => {
+	const storeA = createPluginAgentRecordStore(join(scratch, "plugin-scope-a"));
+	const storeB = createPluginAgentRecordStore(join(scratch, "plugin-scope-b"));
+	const definition = { id: "scope", instructions: "Same instructions", model: { provider: engine.model.provider, id: engine.model.id } };
+	const seed = createPluginAgentService({ store: storeA, engineFor: () => engine });
+	seed.register(definition);
+	const { id } = seed.create(definition.id);
+	await seed.dispose();
+	const run = runFixture(`
+		send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:resumed?'Own resumed answer':'Initial answer'}}}});
+		reply(request.id,{stopReason:'end_turn'});
+	`);
+	const a = createPluginAgentService({ store: storeA, engineFor: () => engine, runAcp: run });
+	a.register(definition);
+	const settle = (service: typeof a) => new Promise<ReturnType<typeof a.get>>(resolve => {
+		const unsubscribe = service.subscribe(id, snapshot => {
+			if (snapshot.status !== "running") queueMicrotask(() => { unsubscribe(); resolve(snapshot); });
+		});
+	});
+	try {
+		await a.send(id, "Initial task", { requestId: "one" });
+		assert.equal((await settle(a)).status, "idle");
+		storeB.save(storeA.get(id)!); // exact durable copy, including local ID
+		let spawnsB = 0;
+		const b = createPluginAgentService({ store: storeB, engineFor: () => engine, runAcp: (...args) => { spawnsB++; return run(...args); } });
+		const unregisterB = b.register(definition);
+		try {
+			await b.send(id, "Cannot use A's native history", { requestId: "other" });
+			const refused = await settle(b);
+			assert.equal(refused.status, "error");
+			assert.match(refused.error ?? "", /without a synchronized native session/);
+			assert.equal(spawnsB, 0);
+			unregisterB();
+		} finally { await b.dispose(); }
+		await a.send(id, "Only A can resume", { requestId: "two" });
+		const resumed = await settle(a);
+		assert.equal(resumed.status, "idle", resumed.error);
+		const last = resumed.messages.at(-1);
+		assert(last?.role === "assistant" && last.content.some(block => block.type === "text" && block.text === "Own resumed answer"));
+	} finally { await a.dispose(); }
+});
+
 test("native managed input-tool pause retains only the exact canonical occurrence and resumes validated learner answer", { timeout: 15_000 }, async () => {
 	let siblingRuns = 0;
 	const run = runFixture(`
@@ -269,13 +311,22 @@ test("native managed input-tool pause retains only the exact canonical occurrenc
 		reply(request.id,{stopReason:'end_turn',usage:{inputTokens:8,outputTokens:2,totalTokens:10}});
 	`);
 	const store = createPluginAgentRecordStore(join(scratch, "plugin-input"));
-	const service = createPluginAgentService({ store, engineFor: () => engine, runAcp: run });
+	let enabled = true;
+	let denyPrepared = false;
+	let selections = 0;
+	let spawns = 0;
+	const service = createPluginAgentService({ store, engineFor: () => {
+		selections++;
+		if (!enabled || denyPrepared && selections % 2 === 0) throw new Error("Native opt-in disabled");
+		return engine;
+	}, runAcp: (...args) => { spawns++; return run(...args); } });
 	const model = { provider: engine.model.provider, id: engine.model.id };
 	const definition = { id: "native-input", instructions: "Fixture input agent", model, tools: [
-		{ name: "ask", kind: "input" as const, description: "Ask", parameters: Type.Object({ label: Type.String() }), resultSchema: Type.String() },
+		{ name: "ask", kind: "input" as const, description: "Ask", parameters: Type.Object({ label: Type.String() }), resultSchema: Type.String(),
+			formatResult: (value: unknown) => ({ content: value === "empty image" ? [{ type: "image" as const, data: "", mimeType: "image/png" }] : [{ type: "text" as const, text: String(value) }], details: null }) },
 		ordinaryTool(() => siblingRuns++),
 	] };
-	service.register(definition);
+	const unregister = service.register(definition);
 	const session = service.create(definition.id);
 	const settle = () => new Promise<ReturnType<typeof service.get>>(resolve => {
 		const unsubscribe = service.subscribe(session.id, snapshot => {
@@ -292,7 +343,19 @@ test("native managed input-tool pause retains only the exact canonical occurrenc
 		const pending = paused.pending[0]!;
 		await assert.rejects(service.answer(session.id, "wrong-id", "Approved", { requestId: "wrong" }), /Pending input not found/);
 		await assert.rejects(service.answer(session.id, pending.toolCallId, 42, { requestId: "bad" }), /Invalid answer/);
-		assert.deepEqual(service.get(session.id).pending, paused.pending);
+		await assert.rejects(service.answer(session.id, pending.toolCallId, "empty image", { requestId: "empty" }), /explicit learner answer/);
+		enabled = false;
+		await assert.rejects(service.answer(session.id, pending.toolCallId, "Approved", { requestId: "two" }), /opt-in disabled/);
+		assert.deepEqual(service.get(session.id), paused, "disabled admission does not consume occurrence or request ID");
+		enabled = true;
+		// First selection succeeds but runtime preparation refuses before any
+		// native mutation. This must preserve the same answer authority too.
+		selections = 0;
+		denyPrepared = true;
+		await assert.rejects(service.answer(session.id, pending.toolCallId, "Approved", { requestId: "two" }), /opt-in disabled/);
+		assert.deepEqual(service.get(session.id), paused);
+		assert.equal(spawns, 1);
+		denyPrepared = false;
 		await service.answer(session.id, pending.toolCallId, "Approved", { requestId: "two" });
 		const done = await settle();
 		assert.equal(done.status, "idle", done.error);
@@ -300,6 +363,18 @@ test("native managed input-tool pause retains only the exact canonical occurrenc
 		assert.equal(done.messages.filter(message => message.role === "toolResult").length, 1, "only the validated actual answer persists");
 		const last = done.messages.at(-1);
 		assert(last?.role === "assistant" && last.content.some(block => block.type === "text" && block.text === "Validated choice received"));
+		const stale = service.create(definition.id);
+		await service.send(stale.id, "Start input task", { requestId: "one" });
+		const stalePaused = await new Promise<ReturnType<typeof service.get>>(resolve => {
+			const unsubscribe = service.subscribe(stale.id, snapshot => {
+				if (snapshot.status !== "running") queueMicrotask(() => { unsubscribe(); resolve(snapshot); });
+			});
+		});
+		assert.equal(stalePaused.status, "waiting");
+		unregister();
+		service.register(definition);
+		await assert.rejects(service.answer(stale.id, stalePaused.pending[0]!.toolCallId, "Approved", { requestId: "stale" }), /no synchronized reference/);
+		assert.deepEqual(service.get(stale.id), stalePaused);
 	} finally { await service.dispose(); }
 });
 

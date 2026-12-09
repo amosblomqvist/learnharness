@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
 import { createHash } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
@@ -10,7 +11,7 @@ import { Type } from "typebox";
 import { askUserQuestionTool } from "../src/agent/tools.ts";
 import { newAnswerResult, toLlmMessages } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
-import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
@@ -19,17 +20,20 @@ import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" });
 const offer = { configOptions: [{ id: "model", type: "select", currentValue: model.id, options: [{ value: model.id, name: model.name }] }] };
 type Request = { id?: number; method: string; params?: Record<string, unknown> };
-function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } }, list = true, version = "1.5.25") {
+function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.25", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; stubborn?: boolean } = {}) {
 	const observed: Request[] = [];
 	const events = new EventEmitter();
 	let processes = 0;
 	let killed = 0;
-	const run: RunAcpBinary = () => {
+	const workdirs: string[] = [];
+	const run: RunAcpBinary = (_args, options) => {
 		processes++;
+		workdirs.push(options.cwd);
 		const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
 		const rl = createInterface({ input: stdin, crlfDelay: Infinity });
 		const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr, exitCode: null, signalCode: null, kill: () => {
 			killed++;
+			if (faults.stubborn) return true; // synthetic unconfirmed retirement, no OS process
 			child.exitCode = 0 as never;
 			rl.close(); stdout.end(); stderr.end(); child.emit("close", 0, null); return true;
 		} });
@@ -44,17 +48,22 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 			else void (async () => {
 				if (list && (message.method === "session/new" || message.method === "session/resume")) {
 					for (const server of message.params?.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>) {
-						const response = await fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: "list", method: "tools/list" }) });
+						const headers = { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) };
+						if (faults.earlyCall) {
+							await fetch(server.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", ...(faults.earlyCall === "valid" ? { id: "early" } : {}), method: "tools/call", params: { name: "ask_user_question", arguments: { question: "Early" } } }) });
+						}
+						const response = await fetch(server.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: "list", method: "tools/list" }) });
 						assert.ok(Array.isArray((await response.json()).result?.tools));
 					}
 				}
 				if (message.method === "session/new") respond({ sessionId, ...offer });
+				else if (message.method === "session/close") respond(Object.hasOwn(faults, "closeResponse") ? faults.closeResponse : {});
 				else await handle(message, respond, update);
 			})().catch(error => send({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: String(error) } }));
 		});
 		return child as unknown as ChildProcessWithoutNullStreams;
 	};
-	return { run, observed, events, processes: () => processes, killed: () => killed };
+	return { run, observed, events, workdirs, processes: () => processes, killed: () => killed };
 }
 function agent(options: AcpFrontendOptions, messages: AgentMessage[] = [], systemPrompt = "Tutor") {
 	return createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt, messages, thinkingLevel: "off" }, streamFn: rejectAntigravityStream, steeringMode: "all" }), options);
@@ -111,6 +120,8 @@ test("native steering uses a second ACP prompt and settles on its own response",
 	await wrapped.waitForIdle();
 	assert.equal(wrapped.state.isStreaming, false);
 	assert.equal(events.filter(event => event === "agent_end").length, 1);
+	assert.deepEqual(fixture.observed.at(-1), { jsonrpc: "2.0", id: fixture.observed.at(-1)?.id, method: "session/close", params: { sessionId: "native-session" } });
+	assert.equal(fixture.killed(), 1);
 	assert.deepEqual(usage, [4, 6]);
 	assert.equal(dispatches.length, 2);
 	assert.doesNotMatch(JSON.stringify(dispatches[0]), /correction/);
@@ -269,6 +280,58 @@ test("native readiness requires a fresh authenticated list of every registered t
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
+test("an authenticated setup tool call permanently prevents native prompt despite a later tool list", { timeout: 5000 }, async () => {
+	for (const earlyCall of ["valid", "missing-id"] as const) {
+		const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.25", { earlyCall });
+		const chatId = `runtime-early-call-${earlyCall}`;
+		try {
+			const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId, runAcp: fixture.run });
+			await wrapped.prompt("task");
+			const final = wrapped.state.messages.at(-1);
+			assert.ok(final?.role === "assistant" && final.stopReason === "error");
+			assert.match(final.errorMessage ?? "", /MCP setup failed/);
+			assert.equal(prompts(fixture).length, 0);
+			assert.equal(fixture.killed(), 1);
+			assert.equal(commitLiveAcpSession(chatId, wrapped.state.messages), undefined);
+		} finally { await closeLiveAcpSession(chatId); }
+	}
+});
+
+test("advertised native session close must acknowledge clean settlement before publishing a reference", { timeout: 5000 }, async () => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	}, "native-session", true, { sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.25", { closeResponse: null });
+	const chatId = "runtime-close-refusal";
+	try {
+		const wrapped = agent({ chatId, runAcp: fixture.run });
+		await wrapped.prompt("task");
+		const final = wrapped.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "error");
+		assert.match(final.errorMessage ?? "", /did not acknowledge native session close/);
+		assert.equal(fixture.observed.at(-1)?.method, "session/close");
+		assert.equal(fixture.killed(), 1);
+		assert.equal(commitLiveAcpSession(chatId, wrapped.state.messages), undefined);
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("unconfirmed native writer retirement is a visible error even for a one-shot run", { timeout: 7000 }, async () => {
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	}, "native-session", true, { sessionCapabilities: { close: {} } }, true, "1.5.25", { stubborn: true });
+	try {
+		const wrapped = agent({ runAcp: fixture.run });
+		await wrapped.prompt("task");
+		const final = wrapped.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "error");
+		assert.match(final.errorMessage ?? "", /retirement could not be confirmed/);
+		assert.equal(fixture.observed.at(-1)?.method, "session/close");
+		assert.equal(fixture.killed(), 2);
+	} finally {
+		// The stubborn process is a PassThrough fixture, not an OS writer.
+		await Promise.all(fixture.workdirs.map(path => rm(path, { recursive: true, force: true })));
+	}
+});
+
 test("native phase handoff changes both append and registered MCP tools via resume", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/resume") respond(offer);
@@ -315,14 +378,16 @@ test("owned POSIX ACP group retirement waits for its worker", { skip: process.pl
 	} finally { await client.closeAndWait(); }
 });
 
-test("native runtime rejects an older binary even when other capabilities match", async () => {
-	const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } }, true, "1.5.24");
-	const wrapped = agent({ runAcp: fixture.run });
-	await wrapped.prompt("task");
-	assert.deepEqual(fixture.observed.map(request => request.method), ["initialize"]);
-	assert.equal(fixture.killed(), 1);
-	const final = wrapped.state.messages.at(-1);
-	assert.ok(final?.role === "assistant" && final.stopReason === "error");
+test("native runtime rejects older, malformed and minimum-prerelease identity versions even when capabilities match", async () => {
+	for (const version of ["1.5.24", "1.5.25-rc.1", "unknown but 1.5.25", "1.5.25oops"]) {
+		const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } }, true, version);
+		const wrapped = agent({ runAcp: fixture.run });
+		await wrapped.prompt("task");
+		assert.deepEqual(fixture.observed.map(request => request.method), ["initialize"]);
+		assert.equal(fixture.killed(), 1);
+		const final = wrapped.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "error");
+	}
 });
 
 test("a builtin posed question resumes with only its actual learner answer, not a second tool response", { timeout: 5000 }, async () => {
@@ -406,6 +471,13 @@ test("managed plugin input resumes only with host-attested terminated ACK and ex
 		const ref = commitLiveAcpSession(chatId, canonical, pending);
 		assert.ok(ref);
 		const answer = { role: "toolResult" as const, ...pending, content: [{ type: "text" as const, text: "explicit external answer" }], details: null, isError: false, timestamp: Date.now() };
+		let acceptCalls = 0;
+		const localRefusal = build({ pendingExternalInput: pending, beforeExternalInputMutation() { acceptCalls++; throw new Error("host registration lost"); } }, [...canonical, answer]);
+		await localRefusal.continue();
+		assert.equal(acceptCalls, 1);
+		assert.equal(fixture.processes(), 1);
+		assert.ok(hasEphemeralAcpResume(chatId), "failed synchronous acceptance cannot consume the verified reference");
+		assert.match((localRefusal.state.messages.at(-1) as { errorMessage?: string }).errorMessage ?? "", /host registration lost/);
 		const rejected: Array<{ proof?: typeof pending; messages: AgentMessage[] }> = [
 			{ messages: [...canonical, answer] },
 			{ proof: { ...pending, toolCallId: "wrong" }, messages: [...canonical, answer] },

@@ -40,6 +40,7 @@ export function acpStopReason(reason: string | undefined): Exclude<StopReason, "
 }
 
 const RUNTIME_UNAVAILABLE = "Antigravity is not enabled or the native model catalog is unavailable";
+const RETIREMENT_FAILED = "Antigravity process retirement could not be confirmed; its native session cannot be safely resumed";
 export function defaultRunAcp(args: string[], options: RunAcpBinaryOptions): ChildProcessWithoutNullStreams | null {
 	if (!antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
 	const binary = getAntigravityBinary();
@@ -70,16 +71,21 @@ export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpCont
 
 /** Only explicitly identified LearnHarness MCP tools may receive permission. */
 export function isLearnHarnessPermissionRequest(params: Record<string, unknown>, activeTools: readonly { name: string }[]): boolean {
-	const toolCall = params.toolCall as { name?: unknown } | undefined;
+	const toolCall = params.toolCall as { name?: unknown; title?: unknown } | undefined;
 	// A display title is not an identity. Native AGY may omit the name;
 	// such a permission request cannot be safely approved by this host.
-	return typeof toolCall?.name === "string" && activeTools.some(tool => toolCall.name === `mcp_${ACP_MCP_SERVER_NAME}_${tool.name}`);
+	const names = activeTools.map(tool => `mcp_${ACP_MCP_SERVER_NAME}_${tool.name}`);
+	if (typeof toolCall?.name !== "string" || !names.includes(toolCall.name)) return false;
+	// The observed native "Run <exact name>" title cannot authorize a
+	// call, but an explicit conflicting registered identity is a refusal.
+	return !names.some(name => name !== toolCall.name && toolCall.title === `Run ${name}`);
 }
 
 interface LiveAcpChatSession {
 	client: AcpClient;
 	sessionId: string;
 	mcp: DirectMcpServer | null;
+	canCloseSession: boolean;
 	modelId: string;
 	thinkingLevel: ThinkingLevel;
 	systemPrompt: string;
@@ -195,6 +201,11 @@ export function commitLiveAcpSession(chatId: string, messages: readonly AgentMes
 	return reference;
 }
 
+/** Host callers must supply their service-scoped native session key. */
+export function hasEphemeralAcpResume(chatId: string): boolean {
+	return ephemeralReferences.has(chatId) && !liveChatSessions.has(chatId) && !retiringSessions.has(chatId);
+}
+
 export async function closeLiveAcpSession(chatId: string): Promise<void> {
 	candidates.delete(chatId);
 	ephemeralReferences.delete(chatId);
@@ -259,6 +270,8 @@ export interface AcpFrontendOptions {
 	externalInputToolNames?: readonly string[];
 	/** Supplied only by the host's explicit answer operation. */
 	pendingExternalInput?: AcpPendingExternalInput;
+	/** Synchronous host acceptance of a staged, locally verified external answer. */
+	beforeExternalInputMutation?: () => void;
 }
 
 type Listener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>;
@@ -442,11 +455,14 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			await emit({ type: "agent_start" });
 			for (const message of [...input, ...drain(steering, base.steeringMode)]) await append(message);
 			const resumeRef = resumeReference ?? (chatId && !opts.invalidateResume ? ephemeralReferences.get(chatId) : undefined);
-			const invalidate = async () => {
+			const invalidate = () => {
 				// Durable invalidation must succeed before any native mutation.
 				opts.invalidateResume?.();
 				resumeReference = undefined;
-				if (chatId) await closeLiveAcpSession(chatId);
+				if (chatId) {
+					candidates.delete(chatId);
+					ephemeralReferences.delete(chatId);
+				}
 			};
 			// Local preparation/refusal does not modify native history. Preserve
 			// the old reference until we prove a mismatch or begin native setup.
@@ -471,7 +487,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				}
 			}
 			if (resumeRef && !persistedDelta) {
-				await invalidate();
+				invalidate();
 				throw new Error("Antigravity saved session does not match this chat or its current context");
 			}
 			if (opts.pendingExternalInput && !persistedDelta) throw new Error("Antigravity cannot answer an external input without a synchronized native session");
@@ -501,12 +517,20 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				try {
 					if (tools.length) mcp = await createDirectMcpServer(tools);
 					signal.throwIfAborted();
-					await invalidate();
-					signal.throwIfAborted();
-					const child = runAcp([...ACP_ARGS], { cwd: tempDir, env: externalCliEnv() });
+					if (runAcp === defaultRunAcp && !antigravityRuntimeAllowed()) throw new Error(RUNTIME_UNAVAILABLE);
+					if (chatId && (liveChatSessions.has(chatId) || retiringSessions.has(chatId))) throw new Error(RETIREMENT_FAILED);
+					const env = externalCliEnv();
+					// Registration/occurrence and current reference checks immediately
+					// precede the host acceptance. No await through consumption and spawn.
+					if (opts.beforeExternalInputMutation) {
+						if (!opts.pendingExternalInput || !persistedDelta || !chatId || opts.invalidateResume || !resumeRef || ephemeralReferences.get(chatId) !== resumeRef) throw new Error("Antigravity external input authority is no longer current");
+						opts.beforeExternalInputMutation();
+					}
+					invalidate();
+					const child = runAcp([...ACP_ARGS], { cwd: tempDir, env });
 					if (!child) throw new Error(AntigravityError.NotInstalled);
 					client = new AcpClient(child, undefined, runAcp === defaultRunAcp && process.platform !== "win32");
-					const initialized = await client.request<{ agentCapabilities?: { mcpCapabilities?: { http?: boolean }; sessionCapabilities?: { resume?: object } } }>("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: packageMetadata.name, version: packageMetadata.version } }, { signal, timeoutMs: 90_000 });
+					const initialized = await client.request<{ agentCapabilities?: { mcpCapabilities?: { http?: boolean }; sessionCapabilities?: { resume?: object; close?: object } } }>("initialize", { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: packageMetadata.name, version: packageMetadata.version } }, { signal, timeoutMs: 90_000 });
 					assertAntigravityRuntime(initialized);
 					if (mcp && initialized.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error("Antigravity does not advertise HTTP MCP support");
 					if (chatId && !isRecord(initialized.agentCapabilities?.sessionCapabilities?.resume)) throw new Error("Antigravity does not advertise native session resume");
@@ -532,9 +556,12 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					// A fresh native setup must complete authenticated discovery of
 					// this run's exact registry before any prompt can be admitted.
 					await mcp?.waitForToolList(signal);
-					live = { client, sessionId: created.sessionId, mcp, ...config, cleanup };
+					live = { client, sessionId: created.sessionId, mcp, canCloseSession: isRecord(initialized.agentCapabilities?.sessionCapabilities?.close), ...config, cleanup };
 					client.onClose(() => { void cleanup(); });
-				} catch (error) { await cleanup(); throw error; }
+				} catch (error) {
+					if (!await cleanup()) throw new Error(RETIREMENT_FAILED);
+					throw error;
+				}
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
 			detachClose = live.client.onClose(() => connection.abort());
@@ -686,7 +713,18 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// AGY ends the replaced prompt before the current steer completes.
 			// A runtime that violates that contract cannot be safely resumed.
 			if (outstanding.size) { lateWork = true; live.client.close(); await Promise.allSettled(outstanding); }
-			const reason = signal.aborted ? "aborted" : appStopped ? "stop" : acpStopReason(result?.stopReason);
+			let reason = signal.aborted ? "aborted" : appStopped ? "stop" : acpStopReason(result?.stopReason);
+			const cleanNativeEnd = reason === "stop" && !uncertain && !lateWork && !live.client.isClosed && (!appStopped || result?.stopReason === "cancelled" || result?.stopReason === "end_turn");
+			clearTimeout(cancelTimer);
+			release();
+			if (cleanNativeEnd && live.canCloseSession) {
+				try { await live.client.closeSession(live.sessionId); }
+				catch { uncertain = true; throw new Error("Antigravity did not acknowledge native session close"); }
+			}
+			// Retire before reporting successful settlement, even for one-shot
+			// runs. Do not publish history from an unresolved writer.
+			if (!await live.cleanup()) { uncertain = true; throw new Error(RETIREMENT_FAILED); }
+			if (signal.aborted) reason = "aborted";
 			if (current || !state.messages.slice(initialCount).some(message => message.role === "assistant") || (!appStopped && (reason === "error" || reason === "aborted" || reason === "length"))) {
 				await finishTurn(await flushAssistant(reason, reason === "error" ? "Antigravity did not complete the request" : reason === "aborted" ? "Request was aborted" : undefined, result?.usage));
 			} else {
@@ -698,7 +736,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (contextUsed !== undefined) assistant.cliContextUsed = contextUsed;
 				}
 			}
-			if (chatId && !signal.aborted && !uncertain && !lateWork && !live.client.isClosed && reason === "stop" && (!appStopped || result?.stopReason === "cancelled" || result?.stopReason === "end_turn")) {
+			if (chatId && !signal.aborted && cleanNativeEnd && !uncertain && !lateWork) {
 				candidate = { ...config, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, externalAck, expected: structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool))) };
 			}
 		} catch (error) {
@@ -706,7 +744,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			connection.abort();
 			await live?.mcp?.endTurn();
 			await updateTail;
-			const failure = updateError ?? error;
+			const stopped = await live?.cleanup();
+			if (stopped === false) uncertain = true;
+			const failure = stopped === false ? new Error(RETIREMENT_FAILED) : updateError ?? error;
 			if (!appStopped || signal.aborted || uncertain) await finishTurn(await flushAssistant(signal.aborted ? "aborted" : "error", failure instanceof Error ? failure.message : String(failure)));
 		} finally {
 			release();

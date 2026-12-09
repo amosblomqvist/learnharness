@@ -114,6 +114,13 @@ export class AcpClient {
 
 	close(): void { this.handleClose(null); }
 
+	/** Only use when agentCapabilities.sessionCapabilities.close was
+	 * advertised. A clean JSON-RPC acknowledgement precedes writer retirement. */
+	async closeSession(sessionId: string): Promise<void> {
+		const result = await this.request<unknown>("session/close", { sessionId }, { timeoutMs: 5_000 });
+		if (!result || typeof result !== "object" || Array.isArray(result) || Object.entries(result).some(([key, value]) => key !== "_meta" || !value || typeof value !== "object" || Array.isArray(value))) throw new Error("Antigravity did not acknowledge native session close");
+	}
+
 	private groupAbsent(): boolean {
 		if (this.ownedGroup === undefined || this.groupGone) return true;
 		try { process.kill(-this.ownedGroup, 0); }

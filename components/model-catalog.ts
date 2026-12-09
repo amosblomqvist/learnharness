@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus, type ModelCatalogHttpRefreshResponse, type ModelCatalogHttpResponse } from "@/src/core";
+import { ANTIGRAVITY_MINIMUM_VERSION, parseAntigravityVersion, type AntigravityStatus, type ModelCatalogHttpRefreshResponse, type ModelCatalogHttpResponse } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
 
 export const MODEL_CATALOG_LOAD_ERROR = "Model catalog could not be loaded. Check the connection and retry.";
@@ -29,7 +29,7 @@ export function checkAntigravityStatus(force = true): Promise<AntigravityStatus>
 		const value = await response.json() as AntigravityStatus;
 		if (!["not-found", "meets-minimum", "update-required", "version-unchecked"].includes(value.state)
 			|| value.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION
-			|| (value.version !== null && (typeof value.version !== "string" || !/^\d+\.\d+\.\d+$/.test(value.version)))
+			|| (value.version !== null && !parseAntigravityVersion(value.version))
 			|| (value.modelCount !== undefined && (!Number.isSafeInteger(value.modelCount) || value.modelCount <= 0))
 			|| (value.catalogError !== undefined && typeof value.catalogError !== "string")) throw new Error("Invalid Antigravity status");
 		return value;

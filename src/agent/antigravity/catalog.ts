@@ -85,39 +85,42 @@ export async function surveyAntigravityModels(client: AcpSelectionClient, sessio
 }
 
 export type RunCatalogCli = (binary: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcessWithoutNullStreams;
-const runCatalogCli: RunCatalogCli = (binary, args, options) => spawn(binary, args, { ...options, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+const runCatalogCli: RunCatalogCli = (binary, args, options) => spawn(binary, args, {
+	...options, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+});
+
+export class AntigravityCatalogRetirementError extends Error {
+	constructor() { super("Could not confirm that the Antigravity metadata process stopped."); }
+}
 
 /** Use the user's installed, unmodified CLI and its native sign-in. No
  * authenticate, session/prompt, MCP tools, or credential-file inspection. */
 export async function probeAntigravityModels(binary: string, run: RunCatalogCli = runCatalogCli, signal?: AbortSignal): Promise<Model<Api>[]> {
 	const cwd = await mkdtemp(join(tmpdir(), "lh-agy-catalog-"));
 	let client: AcpClient | undefined;
-	let child: ChildProcessWithoutNullStreams | undefined;
-	let exited: Promise<void> | undefined;
 	try {
 		signal?.throwIfAborted();
-		child = run(binary, ["acp", "--stdio", "--include-default-customizations=false", "--sandbox"], { cwd, env: { ...externalCliEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
-		exited = new Promise<void>((resolve) => child!.once("close", () => resolve()));
-		client = new AcpClient(child, () => false);
-		const initialized = await client.request<{ agentCapabilities?: { promptCapabilities?: { image?: boolean } } }>("initialize", {
+		const child = run(binary, ["acp", "--stdio", "--include-default-customizations=false", "--sandbox"], { cwd, env: { ...externalCliEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
+		// Group ownership follows only our own detached spawn, not an injected
+		// runner. Retire its worker(s), not just the ACP supervisor.
+		client = new AcpClient(child, () => false, run === runCatalogCli);
+		const initialized = await client.request<{ agentCapabilities?: { promptCapabilities?: { image?: boolean }; sessionCapabilities?: { close?: unknown } } }>("initialize", {
 			protocolVersion: 1,
 			clientCapabilities: {},
 			clientInfo: { name: packageMetadata.name, version: packageMetadata.version },
 		}, { timeoutMs: 90_000, signal });
 		assertAntigravityRuntime(initialized);
 		const session = await client.request("session/new", { cwd, mcpServers: [] }, { timeoutMs: 90_000, signal });
-		return await surveyAntigravityModels(client, session, initialized.agentCapabilities?.promptCapabilities?.image === true, 15_000, signal);
+		const models = await surveyAntigravityModels(client, session, initialized.agentCapabilities?.promptCapabilities?.image === true, 15_000, signal);
+		signal?.throwIfAborted();
+		const close = initialized.agentCapabilities?.sessionCapabilities?.close;
+		if (close && typeof close === "object" && !Array.isArray(close)) await client.closeSession(acpSessionId(session));
+		signal?.throwIfAborted();
+		return models;
 	} finally {
-		client?.close();
-		if (child && exited) {
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			await Promise.race([exited, new Promise<void>((resolve) => {
-				timer = setTimeout(() => {
-					try { child?.kill("SIGKILL"); } catch { /* already exited */ }
-					resolve();
-				}, 1_000);
-			})]).finally(() => clearTimeout(timer));
-		}
+		// Failure to establish retirement invalidates the discovered offers.
+		// Do not remove the scratch cwd while an owned writer may remain.
+		if (client && !await client.closeAndWait()) throw new AntigravityCatalogRetirementError();
 		await rm(cwd, { recursive: true, force: true }).catch(() => {});
 	}
 }

@@ -283,24 +283,40 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 	}
 	const serverController = new AbortController();
 	let listed = false;
-	let markListed!: () => void;
-	const listedPromise = new Promise<void>(resolve => { markListed = resolve; });
+	let setupFailure: Error | undefined;
+	let pendingSetupRequests = 0;
+	const setupWaiters = new Set<() => void>();
 	let currentTurn: Turn | undefined;
 	let admitted = false;
 	let closed = false;
 
-	const waitForToolList = async (signal: AbortSignal, timeoutMs = TOOL_LIST_SETUP_TIMEOUT_MS) => {
-		if (signal.aborted) throw new Error("Operation aborted");
-		if (closed) throw new Error("LearnHarness MCP server closed during setup");
-		if (listed) return;
-		try {
-			await untilAborted(listedPromise, AbortSignal.any([signal, serverController.signal, AbortSignal.timeout(timeoutMs)]));
-		} catch {
-			if (signal.aborted) throw new Error("Operation aborted");
-			if (closed) throw new Error("LearnHarness MCP server closed during setup");
-			throw new Error("Antigravity did not fetch the current LearnHarness MCP tool list during session setup");
-		}
+	const notifySetup = () => { for (const check of setupWaiters) check(); };
+	const failSetup = (message: string) => {
+		setupFailure ??= new Error(`Antigravity MCP setup failed: ${message}`);
+		notifySetup();
 	};
+
+	const waitForToolList = (signal: AbortSignal, timeoutMs = TOOL_LIST_SETUP_TIMEOUT_MS): Promise<void> => new Promise((resolve, reject) => {
+		const settle = (error?: Error) => {
+			clearTimeout(timer);
+			setupWaiters.delete(check);
+			signal.removeEventListener("abort", check);
+			if (error) reject(error);
+			else resolve();
+		};
+		const check = () => {
+			if (signal.aborted) settle(new Error("Operation aborted"));
+			else if (closed) settle(new Error("LearnHarness MCP server closed during setup"));
+			else if (setupFailure) settle(setupFailure);
+			else if (listed && pendingSetupRequests === 0) settle();
+		};
+		const timer = setTimeout(() => settle(new Error(listed
+			? "Antigravity MCP setup requests did not finish before admission"
+			: "Antigravity did not fetch the current LearnHarness MCP tool list during session setup")), timeoutMs);
+		setupWaiters.add(check);
+		signal.addEventListener("abort", check, { once: true });
+		check();
+	});
 
 	const endTurn = async () => {
 		const turn = currentTurn;
@@ -332,40 +348,63 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			return;
 		}
 
+		// A setup request whose body is still arriving could contain an early
+		// tools/call. Don't admit on an unrelated successful list until every
+		// authenticated setup POST has been classified and handled.
+		const beforeAdmission = !admitted;
+		if (beforeAdmission) pendingSetupRequests++;
+		try {
+			await handleRpc(req, res, beforeAdmission);
+		} catch (error) {
+			if (beforeAdmission) failSetup("MCP setup request could not be handled");
+			throw error;
+		} finally {
+			if (beforeAdmission) {
+				pendingSetupRequests--;
+				notifySetup();
+			}
+		}
+	}
+
+	async function handleRpc(req: http.IncomingMessage, res: http.ServerResponse, beforeAdmission: boolean): Promise<void> {
 		// Bind to the turn at request arrival, not after reading the body or
 		// waiting behind another call. A replaced handler must never receive it.
 		const turn = currentTurn;
 		const isActive = () => turn !== undefined && currentTurn === turn && turn.accepting && !turn.controller.signal.aborted;
-		const failActive = (message: string) => {
-			if (turn && isActive()) failTurn(turn, new Error(message));
+		const failTransport = (message: string) => {
+			if (beforeAdmission) failSetup(message);
+			else if (turn && isActive()) failTurn(turn, new Error(message));
 		};
 		let rpc: unknown;
 		try {
 			rpc = JSON.parse(await readBody(req));
 		} catch (error) {
 			if (error instanceof RequestBodyTooLarge) {
-				failActive("Antigravity MCP request body too large");
+				failTransport("Antigravity MCP request body too large");
 				res.setHeader("Connection", "close");
 				sendJson(res, 413, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request body too large" } });
 				return;
 			}
-			failActive("Antigravity MCP request could not be parsed");
+			failTransport("Antigravity MCP request could not be parsed");
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
 			return;
 		}
 
 		if (!isObject(rpc) || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string" ||
 			(rpc.id !== undefined && (!isRpcId(rpc.id) || rpc.id === null))) {
-			if (!isObject(rpc) || rpc.method === "tools/call" || typeof rpc.method !== "string") failActive("Invalid Antigravity MCP request envelope");
+			if (!isObject(rpc) || rpc.method === "tools/call" || typeof rpc.method !== "string") failTransport("Invalid Antigravity MCP request envelope");
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 			return;
 		}
 		const { id, method } = rpc;
 		const params = isObject(rpc.params) ? rpc.params : undefined;
+		if (method === "tools/call" && beforeAdmission) {
+			failSetup("Antigravity sent an MCP tool call before prompt admission");
+		}
 
 		// Notifications (no id) get 202 Accepted immediately.
 		if (id === undefined) {
-			if (method === "tools/call") failActive("Antigravity sent an MCP tool call without a request id");
+			if (method === "tools/call") failTransport("Antigravity sent an MCP tool call without a request id");
 			if (method === "notifications/cancelled" && isActive() && isRpcId(params?.requestId)) {
 				turn?.requests.get(params.requestId)?.abort();
 			}
@@ -393,7 +432,6 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			}
 			if (reply({ tools: mcpTools }) && await responseFinished(res, serverController.signal)) {
 				listed = true;
-				markListed();
 			}
 			return;
 		}
@@ -408,7 +446,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		// These are broken MCP transport calls, not normal tool/schema
 		// errors that the model can fix through Pi's execution pipeline.
 		const invalidCall = (message: string) => {
-			failActive(message);
+			failTransport(message);
 			invalidParams(message);
 		};
 		const name = typeof params?.name === "string" ? params.name : "";
@@ -500,7 +538,9 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		waitForToolList,
 		beginTurn: (nextTools, callbacks) => {
 			if (closed || admitted) throw new Error("LearnHarness MCP server is single-turn; create a new server for the next turn");
+			if (setupFailure) throw setupFailure;
 			if (!listed) throw new Error("LearnHarness MCP tool list was not fetched during session setup");
+			if (pendingSetupRequests !== 0) throw new Error("LearnHarness MCP setup requests still pending");
 			if (JSON.stringify(nextTools.map(toMcpTool)) !== registryJson) throw new Error("LearnHarness MCP tool registry changed after session setup");
 			admitted = true;
 			currentTurn = {
@@ -513,6 +553,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			if (closed) return;
 			closed = true;
 			serverController.abort();
+			notifySetup();
 			await endTurn();
 			httpServer.closeAllConnections();
 			await new Promise<void>((resolve, reject) => {

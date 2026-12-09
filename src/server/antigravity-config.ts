@@ -1,5 +1,5 @@
 import { getAntigravityBinary } from "../agent/antigravity/binary.ts";
-import { antigravityModels, probeAntigravityModels, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
+import { AntigravityCatalogRetirementError, antigravityModels, probeAntigravityModels, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../core/contracts/antigravity.ts";
 import { settingsStore } from "../store/settings.ts";
@@ -87,8 +87,8 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 				models = await probeAntigravityModels(binary, undefined, controller.signal);
 				if (!models.length) throw new Error("No models");
 				status = { ...status, modelCount: models.length };
-			} catch {
-				status = { ...status, catalogError: DISCOVERY_ERROR };
+			} catch (error) {
+				status = { ...status, catalogError: error instanceof AntigravityCatalogRetirementError ? error.message : DISCOVERY_ERROR };
 			}
 		}
 		// A disabled or changed installation must not publish a late result.

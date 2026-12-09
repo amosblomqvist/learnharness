@@ -31,7 +31,7 @@ function fixture(failSave = false) {
 		assert(on, "disabled Antigravity must not probe");
 		assert.equal(new Headers(init?.headers).get("x-learnharness-antigravity"), "1");
 		assert.equal(init?.cache, "no-store");
-		if (url === "/api/antigravity?refresh=cached") return Response.json({ state: "update-required", version: "1.5.24", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
+		if (url === "/api/antigravity?refresh=cached") return Response.json({ state: "update-required", version: "1.5.25-rc.1", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
 		assert.equal(url, "/api/antigravity");
 		return Response.json({ state: "meets-minimum", version: "1.5.25", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, modelCount: 2 });
 	}) as typeof fetch;
@@ -59,7 +59,7 @@ test("missing opt-in is off, persisted enable precedes version check, explicit r
 	assert.deepEqual(calls, ["GET /api/settings"]);
 	await act(async () => toggle().click());
 	assert.equal(toggle().getAttribute("aria-checked"), "true");
-	assert.equal(label(), "Version 1.5.24 · update required");
+	assert.equal(label(), "Version 1.5.25-rc.1 · update required");
 	assert(calls.indexOf("PUT /api/settings/antigravity") < calls.indexOf("GET /api/antigravity?refresh=cached"));
 	assert.match(document.body.textContent ?? "", /Requires v1\.5\.25\+/);
 	await act(async () => button()!.click());
