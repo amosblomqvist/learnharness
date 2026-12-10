@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { createSideQuestionActions, SideThreadBody, sideThreadPlaceholder, type SideThreadHandlers } from "../components/side-thread.tsx";
 import type { SideThreadState } from "../components/use-side-thread.ts";
+import { ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE, ANTIGRAVITY_SIDE_UNSYNCHRONIZED } from "../src/core/contracts/antigravity.ts";
 
 const state: SideThreadState = { threadId: "side_lesson", segmentId: "lesson", messages: [
 	{ id: "question", role: "user", text: "Why?", quotes: ["Selected words"], at: "2026-11-05T00:00:01Z" },
@@ -72,6 +73,17 @@ describe("floating/docked raw side conversation", () => {
 		assert.match(doc.body.textContent!, /Partial…/);
 		assert.match(doc.querySelector('[role="alert"]')!.textContent!, /Request failed/);
 		assert.ok(Array.from(doc.querySelectorAll("button")).some((button) => button.textContent === "Retry answer"));
+	});
+	it("shows continuation availability guidance instead of Retry for a saved native answer", () => {
+		for (const error of [ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE, ANTIGRAVITY_SIDE_UNSYNCHRONIZED]) {
+			const unavailable = { id: "native-answer", role: "assistant" as const, text: "Completed native answer", model: "antigravity:fixture", error, at: "" };
+			for (const extra of [[], [{ id: "local-question", role: "user" as const, text: "Pending local question", at: "" }]]) {
+				const doc = render({ ...state, messages: [...state.messages, unavailable, ...extra] });
+				assert.match(doc.body.textContent!, /Completed native answer/);
+				assert.match(doc.body.textContent!, /Refresh the model catalog and reload this side conversation, or switch to another model/);
+				assert.equal(Array.from(doc.querySelectorAll("button")).some(button => button.textContent === "Retry answer"), false);
+			}
+		}
 	});
 	it("uses short contextual placeholders without a create-new-thread limit", () => {
 		assert.equal(sideThreadPlaceholder({ ...state, messages: [] }), "Ask a side question…");

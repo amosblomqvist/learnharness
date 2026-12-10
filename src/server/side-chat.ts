@@ -17,7 +17,7 @@ import { resolveSideQuestionSpec } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope } from "../core/settings.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
-import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
+import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_SIDE_UNSYNCHRONIZED, ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE } from "../core/contracts/antigravity.ts";
 import { usageWasAdmitted } from "../agent/subscription-request-cycle.ts";
 import { composeSideChatInstructions, sideNativeMessages, streamSideAnswer } from "../agent/side-chat.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix, type RunAcpBinary } from "../agent/antigravity/acp-agent.ts";
@@ -34,8 +34,7 @@ export type SideStreamEvent =
 	| { type: "error"; error: string };
 type SideEngine = PiEngine & { sideUsageAdmitted?: () => boolean };
 type CachedSideEngine = SideEngine | "metadata-unavailable" | null;
-const NATIVE_SIDE_UNSYNCHRONIZED = "This Antigravity side answer is saved, but its native continuation is not synchronized. This thread cannot be continued with Antigravity.";
-const NATIVE_SIDE_METADATA_UNAVAILABLE = "Antigravity model metadata is not available yet. Refresh the model catalog and reload this side conversation to check whether it can be resumed.";
+
 export interface SideChatDeps {
 	chatStore: ChatStore;
 	engineFor: (record: ChatRecord) => Promise<SideEngine | Response>;
@@ -61,8 +60,9 @@ export interface SideChatService {
 	projectThreads(record: ChatRecord): SideChatThread[];
 	ask(chatId: string, input: SideAskInput): Promise<Response>;
 	watch(chatId: string, threadId: string): Response;
-	/** Pure snapshot, including current streamed text. The caller publishes
-	 * new deltas at model-request boundaries, without waiting for a helper. */
+	/** Canonical delivery snapshot, including current streamed text. Never
+	 * includes UI-only continuation availability: the caller publishes raw
+	 * answer status and new deltas into the main transcript/model context. */
 	snapshot(chatId: string): SideChatThread[];
 	setOpen(chatId: string, threadId: string, open: boolean): SideChatThread | "unknown-chat" | "unknown-thread";
 	stop(chatId: string, threadId: string): boolean;
@@ -93,9 +93,9 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		if (!engine || engine !== "metadata-unavailable" && engine.model.provider !== ANTIGRAVITY_PROVIDER) return thread; // another selected provider may read historical text
 		const reference = deps.chatStore.getSideAntigravityResume(record.id, thread.id);
 		const completePrefix = reference && reference.messageCount > index && reference.messageCount <= thread.messages.length;
-		const error = !completePrefix ? NATIVE_SIDE_UNSYNCHRONIZED : engine === "metadata-unavailable" ? NATIVE_SIDE_METADATA_UNAVAILABLE
+		const error = !completePrefix ? ANTIGRAVITY_SIDE_UNSYNCHRONIZED : engine === "metadata-unavailable" ? ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE
 			: last.model !== `${engine.model.provider}:${engine.model.id}` || !verifyAcpResumePrefix({ owner: nativeSideOwner(record.id, thread), reference,
-				messages: sideNativeMessages(thread.messages.slice(0, reference.messageCount), engine), modelId: engine.model.id, thinkingLevel: engine.level ?? "off" }) ? NATIVE_SIDE_UNSYNCHRONIZED : undefined;
+				messages: sideNativeMessages(thread.messages.slice(0, reference.messageCount), engine), modelId: engine.model.id, thinkingLevel: engine.level ?? "off" }) ? ANTIGRAVITY_SIDE_UNSYNCHRONIZED : undefined;
 		return error ? { ...thread, messages: thread.messages.map((message, at) => at === index ? { ...message, error } : message) } : thread;
 	}
 	function projectThreads(record: ChatRecord): SideChatThread[] {
@@ -107,7 +107,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		return !!selected && selected !== "metadata-unavailable" && selected.model.provider === ANTIGRAVITY_PROVIDER && selected.model.id === engine.model.id && selected.level === engine.level;
 	}
 	function markNativeSideUnsynchronized(chatId: string, thread: SideChatThread, answerId: string): SideChatThread {
-		const unavailable = { ...thread, messages: thread.messages.map(message => message.id === answerId ? { ...message, error: NATIVE_SIDE_UNSYNCHRONIZED } : message) };
+		const unavailable = { ...thread, messages: thread.messages.map(message => message.id === answerId ? { ...message, error: ANTIGRAVITY_SIDE_UNSYNCHRONIZED } : message) };
 		try { deps.chatStore.saveSideAntigravityResume(chatId, thread, deps.chatStore.getSideAntigravityResume(chatId, thread.id), undefined, unavailable.messages); }
 		catch (error) { console.error(`[chat ${chatId}] could not save native side continuation error`, error); }
 		// The live terminal view must fail even if the write failed; the
@@ -236,7 +236,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				messages: sideNativeMessages(modelThread.messages.slice(0, reference.messageCount), engine), modelId: engine.model.id, thinkingLevel: engine.level ?? "off" });
 			if (!reference ? modelThread.messages.length !== 1 || modelThread.messages[0]?.role !== "user" :
 				!referenceMatches || delta.filter(message => message.role === "user").length !== 1 || delta.some(message => message.role === "assistant" && message.error === undefined && !message.stopped)) {
-				return Response.json({ error: "Antigravity needs one new question and a synchronized native side thread for follow-ups. Retry a pending question or select another model." }, { status: 409 });
+				return Response.json({ error: "Antigravity needs one new question and a synchronized native side thread for follow-ups. Refresh the model catalog and reload this side conversation, or select another model." }, { status: 409 });
 			}
 		}
 		if (!native && input.working?.trim()) turns[turns.length - 1]!.text += `\n\nLearner's current working (not submitted):\n${input.working.trim()}`;
@@ -355,7 +355,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 
 	function snapshot(chatId: string): SideChatThread[] {
 		const record = deps.chatStore.getChat(chatId);
-		return (record ? projectThreads(record) : []).map((thread) => {
+		return (record?.sideChats ?? []).map((thread) => {
 			const run = runs.get(runKey(chatId, thread.id));
 			const messages = run ? [...thread.messages, {
 				id: run.answerId, role: "assistant" as const, text: run.text, at: run.updatedAt, model: run.model, pending: true,

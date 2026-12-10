@@ -6,6 +6,14 @@ export const ANTIGRAVITY_POSE_UNSYNCHRONIZED = "This Antigravity question or pro
 export const ANTIGRAVITY_POSE_METADATA_UNAVAILABLE = "Antigravity model metadata is not available yet. Refresh the model catalog and reload this session to check whether the saved question or problem can be resumed.";
 export const antigravityPoseErrorId = (messageId: string) => `agy-unsynchronized-${messageId}`;
 
+/** Side answers retain their text when native continuation is unavailable.
+ * These host messages are not ordinary provider failures offering Retry. */
+export const ANTIGRAVITY_SIDE_UNSYNCHRONIZED = "This Antigravity side answer is saved, but its native continuation is not synchronized. This thread cannot be continued with Antigravity.";
+export const ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE = "Antigravity model metadata is not available yet. Refresh the model catalog and reload this side conversation to check whether it can be resumed.";
+export function isAntigravitySideContinuationUnavailable(error: string | undefined): boolean {
+	return error === ANTIGRAVITY_SIDE_UNSYNCHRONIZED || error === ANTIGRAVITY_SIDE_METADATA_UNAVAILABLE;
+}
+
 /** Installation/version and optional metadata discovery. Never a quota,
  * billing, or successful-inference verdict. */
 export interface AntigravityStatus {
