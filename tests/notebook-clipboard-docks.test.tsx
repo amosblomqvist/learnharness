@@ -255,6 +255,7 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 		await submit();
 		assert.equal(posts.length, 1);
 		const first = posts[0];
+		assert.ok(first);
 		assert.equal(first.type, busy ? "steer" : "text");
 		if (first.type !== "text" && first.type !== "steer") assert.fail("expected native message");
 		assert.equal(first.text, "");
