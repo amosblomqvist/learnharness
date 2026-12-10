@@ -35,8 +35,9 @@ function segments(root: HTMLElement): Segment[] {
 			return;
 		}
 		if (element.tagName === "BR") {
-			// Chromium's lone BR is an empty editor/paragraph placeholder.
-			if (node.parentNode?.childNodes.length === 1) return;
+			// Chromium may leave empty text nodes beside its empty editor/paragraph placeholder.
+			if (node.parentNode && Array.from(node.parentNode.childNodes).every(child =>
+				child === node || (child.nodeType === 3 && (child as Text).length === 0))) return;
 			const index = childIndex(node);
 			result.push({ text: "\n", start: { node: node.parentNode!, offset: index }, end: { node: node.parentNode!, offset: index + 1 } });
 			return;

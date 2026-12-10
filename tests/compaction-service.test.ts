@@ -811,4 +811,23 @@ describe("learner writes while compaction runs", () => {
 		assert.ok(activeCompactionOf(messages), "compaction landed");
 		assert.equal(saved.details.ui?.inverted, true, "the switch survived compaction");
 	});
+
+	it("a delayed invert request preserves the compaction that finishes while its body is arriving", async (t) => {
+		const steer = buildSubagentSteer({ id: "j-late-invert", kind: "demo", toolCallId: "c-late-invert" }, { title: "T", html: "<p>x</p>", tested: true });
+		const { id, finish } = await compactingChat(t, "delayed invert", steer);
+		const bodyRequested = Promise.withResolvers<void>();
+		const body = Promise.withResolvers<{ input: { messageId: string; inverted: boolean } }>();
+		const request = new Request(`http://localhost/api/chats/${id}/artifact-ui`, { method: "POST" });
+		request.json = () => { bodyRequested.resolve(); return body.promise; };
+		const response = artifactUiRoute.POST(request, { params: Promise.resolve({ id }) });
+		try { await bodyRequested.promise; await finish(); }
+		finally { body.resolve({ input: { messageId: steer.id, inverted: true } }); }
+		assert.equal((await response).status, 200);
+		const saved = chatStore.getChat(id)!;
+		const checkpoint = activeCompactionOf(saved.messages);
+		const updatedSteer = saved.messages.find((message) => message.id === steer.id) as { details: { ui?: { inverted?: boolean } } };
+		assert.ok(checkpoint);
+		assert.equal(saved.turns?.at(-1)?.messageId, checkpoint.id);
+		assert.equal(updatedSteer.details.ui?.inverted, true);
+	});
 });
