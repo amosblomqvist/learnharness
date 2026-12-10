@@ -74,6 +74,8 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 	// covered disposal and a departing page have no return authority.
 	useLayoutEffect(() => () => {
 		if (boundary.signal.aborted || controller.getTopLayer()?.id !== layerId) return;
+		// Closing a main-only cover must not pull focus out of its independent companion.
+		if (boundary.rightPanel?.region.contains(boundary.body.ownerDocument.activeElement)) return;
 		const generation = controller.getGeneration() + 1;
 		const revision = controller.getFocusRevision();
 		queueMicrotask(() => {

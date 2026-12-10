@@ -38,7 +38,7 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Canonical question/problem submission | `src/server/plugin-questions.ts`, `plugin-problems.ts` |
 | Frontend submission preparation | `components/plugin-submission-runner.ts`, `plugin-submission-adapters.ts` |
 | Chrome/controlled UI/settings | `components/plugin-chrome.tsx`, `plugin-ui-host.tsx`, `plugin-settings-rows.tsx` |
-| Surface identity and body coverage | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx` |
+| Surface identity, body coverage and nonmodal panel | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx`, `right-panel-state.ts`, `right-panel.tsx` |
 | View-local snapshot readers | `components/chat.tsx`, `session-view-readers.ts`, native/custom dock owners |
 | Authoring payload/types | `scripts/build-server.mjs`, `build-plugin-types.mjs` |
 
@@ -207,6 +207,14 @@ ordinary stack siblings do not acquire each other's lifetimes. Navigation expire
 boundaries; tokens never revive on return. Dialogs/Settings remain in front regardless
 of opening order. Titles are accessible names, not forced visible headings. See the
 [surface contract](plugin-session-extension-contract.md#8-public-surface-contract).
+
+Right-panel entries share the same live page boundary but are not interaction layers.
+Actual sibling layout reflows the page body. Each entry is an independent controlled
+mount, with inactive content retained but hidden/inert; native Side Questions use the
+same region without moving thread state outside Chat. The shared layout width is a
+browser preference, not a plugin prop or learning-data record. Page departure disposes
+entries; no persistent panel restoration occurs. See the
+[right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract).
 
 ## Agent contributions and native input authority
 

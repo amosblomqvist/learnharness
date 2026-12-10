@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
+import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
@@ -41,7 +42,9 @@ export function Home({
 	const router = useRouter();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/", viewKey: "/", bodyRef });
+	const frameRef = useRef<HTMLDivElement>(null);
+	const panelRef = useRef<HTMLElement>(null);
+	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/", viewKey: "/", bodyRef, frameRef, panelRef });
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
 	const [folderFilterSlot, setFolderFilterSlot] = useState<HTMLElement | null>(null);
 	const [topic, setTopic] = useState("");
@@ -168,7 +171,8 @@ export function Home({
 	};
 
 	return (
-		<div className="relative h-dvh">
+		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
+			<div className="relative min-w-0 flex-1">
 			{/* Window-drag strip (merged chrome, owner 2026-09-17): a dedicated
 			    mask element, deliberately FIRST in the DOM. Electron's app-region
 			    mask resolves by DOM order — a no-drag element subtracts only drag
@@ -187,7 +191,8 @@ export function Home({
 			    MINIMAL HOME — a quiet knowledge-base summary + the graph
 			    chrome's survivors; data, extraction, and the pick flow are
 			    untouched, and the chain table stays behind its button. */}
-			<div ref={bodyRef} className="absolute inset-0">
+			<div ref={bodyRef} data-page-main-body="" className="absolute inset-0 flex">
+			<div className="relative min-w-0 flex-1">
 			<main className="absolute inset-0">
 				{rendering ? (
 					<GraphView
@@ -326,6 +331,7 @@ export function Home({
 				</div>
 			</div>
 
+			</div>
 			<SurfaceRegion target={surfaceTarget} />
 			</div>
 			{/* Floating host chrome stays outside page-content coverage, after
@@ -341,7 +347,10 @@ export function Home({
 				{/* The graph's folder filter portals here (view only; graph
 				    rendering on). Empty when GraphView renders no control. */}
 				<div ref={setFolderFilterSlot} data-testid="graph-folder-filter-slot" className="pointer-events-auto empty:hidden" />
+				<RightPanelRevealButton target={surfaceTarget} floating />
 			</header>
+			</div>
+			<RightPanelRegion regionRef={panelRef} />
 
 			{/* First-run setup (unconfigured): the CTA's target and the send
 			    interception's landing surface — stage 1 is the self-contained

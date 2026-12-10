@@ -23,10 +23,12 @@ test("activation explicitly registers gallery sidebar and teaching/practice-only
   try {
     const f = registrationContext(fixture.ui), dispose = activate(f.context);
     assert.deepEqual(f.views.map(view => view.id), ["gallery"]);
-    assert.deepEqual(f.actions.map(action => action.id), ["open-gallery", "open-surface"]);
+    assert.deepEqual(f.actions.map(action => action.id), ["open-gallery", "open-surface", "open-panel"]);
     assert.deepEqual(f.placements, [
       { id: "gallery-sidebar", actionId: "open-gallery", location: "sidebar" },
       { id: "surface-topbar", actionId: "open-surface", location: "top-bar", sessions: ["teaching", "practice"] },
+      { id: "panel-topbar", actionId: "open-panel", location: "top-bar", sessions: ["teaching", "practice"], views: ["gallery"] },
+      { id: "panel-graph", actionId: "open-panel", location: "graph" },
     ]);
     await f.actions[0]!.run({ placement: "sidebar", surface: "sidebar" });
     assert.deepEqual(f.opened, ["gallery"]);
@@ -46,8 +48,16 @@ test("activation explicitly registers gallery sidebar and teaching/practice-only
       assert.equal(fixture.records.findLast(record => record.method === "openSurface")!.target, target);
     }
     assert.equal(fixture.records.filter(record => record.method === "openSurface").length, 2);
+    const panel = f.actions[2]!;
+    const native = sessionContext();
+    await panel.run(native);
+    assert.equal(fixture.records.findLast(record => record.method === "openSidePanel")!.target, native.surfaceTarget);
+    await panel.run({ placement: "graph", surface: "graph" });
+    assert.equal(fixture.records.findLast(record => record.method === "openSidePanel")!.target, undefined);
+    await panel.run({ placement: "top-bar", surface: "plugin-view", pluginId: "ui-showcase", viewId: "gallery" });
+    assert.equal(fixture.records.filter(record => record.method === "openSidePanel").length, 3);
     f.controller.abort(); dispose(); dispose();
-    assert.equal(f.disposed.length, 5); assert.equal(new Set(f.disposed).size, 5);
+    assert.equal(f.disposed.length, 8); assert.equal(new Set(f.disposed).size, 8);
     assert.ok(fixture.records.every(record => record.disposed === 1));
   } finally { fixture.restore(); }
 });
@@ -61,6 +71,23 @@ function sessionContext() {
       contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "unavailable", expanded: false, revealed: false } },
   } satisfies Parameters<PluginAction["run"]>[0];
 }
+
+test("real panel demo mounts controlled reader widgets and resets/disposes their scoped state", async () => {
+  const fixture = createFixture();
+  try {
+    const f = registrationContext(fixture.ui), dispose = activate(f.context);
+    await f.actions.find(action => action.id === "open-panel")!.run(sessionContext());
+    const toggle = fixture.find("panel-toggle"), options = fixture.find("panel-options"), confidence = fixture.find("panel-confidence");
+    toggle.props.onChange(true); options.props.onChange(["b"]); confidence.props.onChange(70);
+    assert.deepEqual(fixture.state("panel-controls"), { checked: true, selected: ["b"], confidence: 70 });
+    assert.equal(toggle.props.checked, true); assert.deepEqual(options.props.selected, ["b"]); assert.equal(confidence.props.value, 70);
+    fixture.find("panel-focus").props.onClick(); assert.equal(options.focuses, 1);
+    fixture.find("reset-panel-controls").props.onClick();
+    assert.deepEqual(fixture.state("panel-controls"), { checked: false, selected: ["a"], confidence: 50 });
+    assert.ok([toggle, options, confidence].every(record => record.signal.aborted && record.disposed === 1));
+    dispose(); assert.ok(fixture.records.every(record => record.disposed === 1));
+  } finally { fixture.restore(); }
+});
 
 test("top-bar surface toggles without stacking and closes its explicit nested examples", async () => {
   const fixture = createFixture();
@@ -123,7 +150,7 @@ test("every required capability fails closed with no partial registrations or fa
 });
 
 test("Tree and Badge are required current-feature capabilities, never optional fallbacks", () => {
-  assert.equal(REQUIRED_UI_METHODS.length, 27);
+  assert.equal(REQUIRED_UI_METHODS.length, 28);
   assert.ok(REQUIRED_UI_METHODS.includes("mountBadge"));
   assert.ok(REQUIRED_UI_METHODS.includes("mountTree"));
   const ui = Object.fromEntries(REQUIRED_UI_METHODS.filter(method => method !== "mountTree").map(method => [method, () => {}])) as unknown as PluginUi;

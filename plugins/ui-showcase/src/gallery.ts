@@ -4,7 +4,7 @@ import type {
   PluginThinkingPickerProps as ThinkingProps, PluginButtonProps,
 } from "learnharness-plugin-api";
 import { Scope, button, element, example, family, note, readout, row } from "./dom.ts";
-import { mountOverlayExamples, openPageSurfaceDemo } from "./surfaces.ts";
+import { mountOverlayExamples, openPageSurfaceDemo, openPanelDemo } from "./surfaces.ts";
 import { mountTreeDemo } from "./tree.ts";
 import { mountControls, mountChoices } from "./controls.ts";
 
@@ -212,6 +212,9 @@ export function mountGallery(container: HTMLElement, ctx: PluginFrontendContext,
         closed++; lastCallback = "surface.onClose"; render();
       }));
     } });
+    note(body, "Right panels reflow beside the current page instead of covering it. Open two to try switching retained tabs; navigation closes both.");
+    button(ui, body, life, "open-panel", { label: "Open reader panel", variant: "outline", onClick() { life.widget(openPanelDemo(ui, life.signal)); } });
+    button(ui, body, life, "open-second-panel", { label: "Open notes panel", variant: "outline", onClick() { life.widget(openPanelDemo(ui, life.signal, undefined, "Showcase notes")); } });
     render();
   });
   return scope.dispose;

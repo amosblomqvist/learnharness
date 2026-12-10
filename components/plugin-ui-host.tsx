@@ -2,7 +2,7 @@
 
 import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
 	PluginOptionList, PluginAnsweredOptions, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
 	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateDisclosure,
@@ -21,6 +21,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { HostDialog } from "@/components/host-dialog";
 import { findCurrentSurfaceBoundary, requireSurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
+import { onRightPanelEntryHidden, type RightPanelState } from "./right-panel-state";
 import { isInteractionElementVisible, useInteractionLayers, type CloseOutcome, type CloseReason } from "@/components/interaction-layers";
 export { PluginSettingsRows } from "@/components/plugin-settings-rows";
 
@@ -30,6 +31,7 @@ interface Runtime {
 	signal: AbortSignal;
 	report(error: unknown): void;
 	dispose(): void;
+	closePanel?(): void;
 }
 interface WidgetEntry {
 	id: number;
@@ -115,7 +117,7 @@ export function createPluginUiStore() {
 			};
 			// Identity is this UI owner's exact element, not a plugin id or selector.
 			const menus = new WeakMap<HTMLElement, { close(): boolean }>();
-			function mount<Props>(container: HTMLElement, props: Props, options: PluginWidgetOptions, render: (props: Props, runtime: Runtime) => ReactNode, nativeSignal?: AbortSignal, surface = false, validate?: (props: Props) => void, contentRecords: readonly string[] = [], onMount?: (runtime: Runtime, current: () => Props) => void, admitChange?: (props: Props, value: unknown) => boolean): PluginWidgetHandle<Props> {
+			function mount<Props>(container: HTMLElement, props: Props, options: PluginWidgetOptions, render: (props: Props, runtime: Runtime) => ReactNode, nativeSignal?: AbortSignal, surface = false, validate?: (props: Props) => void, contentRecords: readonly string[] = [], onMount?: (runtime: Runtime, current: () => Props) => void, admitChange?: (props: Props, value: unknown) => boolean, panel?: { state: RightPanelState; title: (props: Props) => string; onClose: (props: Props) => PluginSidePanelProps["onClose"]; signal: AbortSignal }): PluginWidgetHandle<Props> {
 				const scope = new AbortController();
 				const target = container.ownerDocument.createElement("div");
 				target.dataset.pluginUiWidget = "";
@@ -124,18 +126,29 @@ export function createPluginUiStore() {
 				let current = props;
 				let disposed = false;
 				const id = ++serial;
+				const panelId = `plugin-panel-${id}`;
 				const dispose = () => {
 					if (disposed) return;
 					disposed = true;
 					lifetime.removeEventListener("abort", dispose);
 					options.signal.removeEventListener("abort", dispose);
 					nativeSignal?.removeEventListener("abort", dispose);
+					panel?.state.remove(panelId, !panel.signal.aborted);
 					scope.abort();
 					snapshot = snapshot.filter((entry) => entry.id !== id);
 					target.remove();
 					publish();
 				};
 				const runtime: Runtime = { target, signal: scope.signal, report, dispose };
+				if (panel) {
+					let closing = false;
+					runtime.closePanel = () => {
+						if (closing || disposed) return;
+						closing = true;
+						invoke(panel.onClose(current), report);
+						dispose();
+					};
+				}
 				// Resolve callbacks from the latest controlled props, even when update()
 				// happens inside an async transcript callback before React's next render.
 				type CallbackPathPart = string | number | { key: string };
@@ -180,6 +193,13 @@ export function createPluginUiStore() {
 					options.signal.addEventListener("abort", dispose, { once: true });
 					nativeSignal?.addEventListener("abort", dispose, { once: true });
 					snapshot = [...snapshot, entry()];
+					if (panel) {
+						target.className = "relative flex min-h-0 min-w-0 flex-1 flex-col outline-none";
+						target.tabIndex = -1;
+						target.dataset.rightPanelEntry = "";
+						const opener = container.ownerDocument.activeElement;
+						panel.state.add({ id: panelId, title: panel.title(current), root: target, opener: opener instanceof HTMLElement ? opener : null, close: runtime.closePanel! });
+					}
 					publish();
 				}
 				return {
@@ -188,6 +208,7 @@ export function createPluginUiStore() {
 						const updated = { ...current, ...next };
 						validate?.(updated);
 						current = updated;
+						panel?.state.update(panelId, panel.title(current));
 						snapshot = snapshot.map((item) => item.id === id ? entry() : item);
 						publish();
 					},
@@ -225,7 +246,7 @@ export function createPluginUiStore() {
 					const actions: { current: Dictation | null } = { current: null };
 					const handle = mount(target, props, options, (props, runtime) => <PluginDictation {...props} actionRef={actions} signal={runtime.signal} onError={runtime.report} />);
 					return { ...handle,
-						toggle: () => { if (!lifetime.aborted && !options.signal.aborted) actions.current?.toggle(); },
+						toggle: () => { if (!lifetime.aborted && !options.signal.aborted && !target.closest("[data-right-panel][hidden], [data-right-panel-entry][hidden]")) actions.current?.toggle(); },
 						cancel: () => actions.current?.cancel(),
 						finish: () => actions.current?.finish() ?? Promise.resolve(),
 						dispose: () => { actions.current?.cancel(); actions.current = null; handle.dispose(); },
@@ -264,10 +285,10 @@ export function createPluginUiStore() {
 				openMenu: (anchor, props, options) => {
 					// A menu is an anchored interactive child, not another visual stack
 					// sibling. It cannot outlive its surface and reportal to the body.
-					if (lifetime.aborted || options.signal.aborted || !anchor.isConnected) return { update() {}, dispose() {} };
+					if (lifetime.aborted || options.signal.aborted || !anchor.isConnected || anchor.closest("[data-right-panel][hidden], [data-right-panel-entry][hidden]")) return { update() {}, dispose() {} };
 					const existing = menus.get(anchor);
 					if (existing) { existing.close(); return { update() {}, dispose() {} }; }
-					const owner = [...snapshot].reverse().find(entry => entry.surface && entry.target.contains(anchor));
+					const owner = [...snapshot].reverse().find(entry => (entry.surface || entry.target.hasAttribute("data-right-panel-entry")) && entry.target.contains(anchor));
 					let closeMenu = () => false;
 					return mount(anchor.ownerDocument.body, props, options, (props, runtime) => <PluginMenu anchor={anchor} {...props} runtime={runtime} closeMenu={closeMenu} />, owner?.runtime.signal, false, undefined, [], (runtime, current) => {
 						let closing = false;
@@ -284,7 +305,8 @@ export function createPluginUiStore() {
 						} };
 						closeMenu = menu.close;
 						menus.set(anchor, menu); // Before publish, including synchronous subscribers.
-						runtime.signal.addEventListener("abort", forget, { once: true });
+						const detachPanel = onRightPanelEntryHidden(anchor, runtime.dispose);
+						runtime.signal.addEventListener("abort", () => { forget(); detachPanel?.(); }, { once: true });
 					});
 				},
 				openDialog: (props, options) => {
@@ -304,6 +326,21 @@ export function createPluginUiStore() {
 							<PluginContent content={props.content} runtime={runtime} className="h-full w-full" />
 						</PluginSurface>, boundary.signal, true, validateSurfaceBackground);
 					return handle;
+				},
+				openSidePanel: (targetOrProps: PluginSurfaceTarget | PluginSidePanelProps, propsOrOptions: PluginSidePanelProps | PluginWidgetOptions, explicitOptions?: PluginWidgetOptions) => {
+					const options = explicitOptions ?? propsOrOptions as PluginWidgetOptions;
+					if (lifetime.aborted || options.signal.aborted) return { update() {}, dispose() {} };
+					const props = (explicitOptions ? propsOrOptions : targetOrProps) as PluginSidePanelProps;
+					const boundary = requireSurfaceBoundary(explicitOptions ? targetOrProps as PluginSurfaceTarget : findCurrentSurfaceBoundary(document)?.target);
+					const panel = boundary.rightPanel;
+					const slot = panel?.region.querySelector<HTMLElement>("[data-right-panel-mounts]");
+					if (!panel || !slot?.isConnected) throw new Error("Right panel target is no longer active");
+					return mount(slot, props, options, (props, runtime) => <div role="region" aria-label={props.title} data-plugin-shortcut-owner={pluginId}
+						className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+						<div className="min-h-0 flex-1 overflow-auto"><PluginContent content={props.content} runtime={runtime} className="h-full w-full" /></div>
+					</div>, boundary.signal, false, props => {
+						if (typeof props.title !== "string" || !props.title.trim()) throw new TypeError("Side panel title must be nonblank.");
+					}, [], undefined, undefined, { state: panel, title: props => props.title, onClose: props => props.onClose, signal: boundary.signal });
 				},
 			};
 		},

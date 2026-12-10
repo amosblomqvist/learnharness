@@ -1,4 +1,4 @@
-import type { PluginUi, PluginSurfaceTarget, PluginSurfaceProps, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { PluginUi, PluginSurfaceTarget, PluginSurfaceProps, PluginSidePanelProps, PluginWidgetHandle, PluginConfidenceValue } from "learnharness-plugin-api";
 import { Scope, button, element, example, family, note, readout, row } from "./dom.ts";
 
 /** Shared ordinary overlays, always using the real host stack and keyboard policy. */
@@ -97,6 +97,43 @@ function knowledgeExample(ui: PluginUi, root: HTMLElement, life: Scope, id: stri
     },
   }, { signal: life.signal }));
   show({ value });
+}
+
+function panelControls(ui: PluginUi, root: HTMLElement, life: Scope): void {
+  note(root, "These standalone widgets keep Space and arrow keys local. Tab stays within the active companion's same-document controls. Ctrl+Tab switches companion tabs when delivered to the app; in a browser, click a tab or use Left/Right/Home/End on the focused tab instead. All choices are local examples.");
+  const options = { signal: life.signal };
+  let checked = false, selected: readonly string[] = ["a"], confidence: PluginConfidenceValue = 50;
+  const show = readout(root, "panel-controls");
+  const toggle = life.widget(ui.mountToggle(example(root, "panel-toggle"), { label: "Reader switch", checked, onChange(value) { checked = value; render(); } }, options));
+  const choices = life.widget(ui.mountOptionList(example(root, "panel-options", "Reader choices"), {
+    label: "Reader choices", mode: "single", options: [{ key: "a", letter: "A", label: "First" }, { key: "b", letter: "B", label: "Second" }], selected,
+    onChange(value) { selected = value; render(); },
+  }, options));
+  const picker = life.widget(ui.mountConfidencePicker(example(root, "panel-confidence"), { label: "Reader confidence", value: confidence, onChange(value) { confidence = value; render(); } }, options));
+  button(ui, root, life, "panel-focus", { label: "Focus reader choices", variant: "outline", onClick() { choices.focus(); } });
+  function render() { toggle.update({ checked }); choices.update({ selected }); picker.update({ value: confidence }); show({ checked, selected, confidence }); }
+  render();
+}
+
+/** Real shared right-panel entries; no product data, DOM bridge or custom resize. */
+export function openPanelDemo(ui: PluginUi, signal: AbortSignal, target?: PluginSurfaceTarget, title = "Showcase reader"): PluginWidgetHandle<PluginSidePanelProps> {
+  const props: PluginSidePanelProps = {
+    title,
+    content(container, mountSignal) {
+      const life = new Scope(mountSignal);
+      const root = element("div", undefined, "ui-showcase ui-showcase-overlay");
+      root.dataset.showcase = "right-panel";
+      container.append(root); life.own(() => root.remove());
+      root.append(element("h2", title));
+      note(root, "Resize the host split or switch tabs without losing this draft. The page beside this panel stays usable.");
+      retainedField(ui, root, life, "panel-draft");
+      family(ui, root, life, "panel-controls", "Panel controls", (body, scope) => panelControls(ui, body, scope));
+      family(ui, root, life, "menus", "Panel menus", (body, scope) => mountOverlayExamples(ui, body, scope, "menus"));
+      knowledgeExample(ui, root, life, "panel-knowledge");
+      return life.dispose;
+    },
+  };
+  return target ? ui.openSidePanel(target, props, { signal }) : ui.openSidePanel(props, { signal });
 }
 
 /** The target is passed through unchanged from the native action context. */

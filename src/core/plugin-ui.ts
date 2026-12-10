@@ -239,6 +239,15 @@ export interface PluginSurfaceProps {
 	content: PluginUiContent;
 	onClose?: () => void | Promise<void>;
 }
+/** Nonmodal right-panel content. The host owns the shared split, active tab,
+ * width and close affordance. No native/session state or sizing authority. */
+export interface PluginSidePanelProps {
+	/** Accessible name and tab label when multiple entries are open. */
+	title: string;
+	content: PluginUiContent;
+	/** User close only, not an asynchronous veto. */
+	onClose?: () => void | Promise<void>;
+}
 /** Modal content with host close/focus handling and no visible host title row.
  * User close notifies onClose, not an async veto; disposal/abort only cleans up. */
 export interface PluginDialogProps {
@@ -367,4 +376,10 @@ export interface PluginUi {
 	 * not revive on re-entry. Missing/expired targets throw unless already aborted;
 	 * covered bodies stay mounted, with host-owned stacking/interaction/focus. */
 	openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSurfaceProps>;
+	/** Open a nonmodal entry in the current page's shared right panel. Its body
+	 * reflows beside the page; inactive tabs retain mounted content. Page departure,
+	 * abort and disposal remove this entry without a user-close callback. */
+	openSidePanel(props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+	/** Bind to an exact live page target; stale targets never retarget on return. */
+	openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
 }

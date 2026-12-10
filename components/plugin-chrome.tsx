@@ -146,13 +146,18 @@ export function PluginTopBarActions({ context, captureContext }: { context: Extr
 		const host = root.current;
 		const header = host?.closest("header");
 		if (!host || !header || !probes.current) return;
+		const flow = host.parentElement?.hasAttribute("data-top-bar-flow") ? host.parentElement : null;
+		const reveal = header.querySelector<HTMLElement>(":scope > [data-right-panel-reveal]");
 		let active = true;
 		const measure = () => {
 			if (!active || !probes.current) return;
-			const style = getComputedStyle(header);
-			const siblings = Array.from(header.children).filter(child => child !== host) as HTMLElement[];
+			// The companion's visible reveal reserves its own slot outside a
+			// bounded chrome rail. Otherwise that rail is display:contents.
+			const layout = flow && reveal && !reveal.hidden ? flow : header;
+			const style = getComputedStyle(layout);
+			const siblings = Array.from((flow ?? header).children).filter(child => child !== host && !(child as HTMLElement).hidden) as HTMLElement[];
 			const gap = parseFloat(style.columnGap) || 0;
-			let available = header.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0) - gap * siblings.length;
+			let available = layout.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0) - gap * siblings.length;
 			let title: HTMLElement | undefined;
 			for (const sibling of siblings) {
 				if (sibling.hasAttribute("data-plugin-chrome-title")) { title = sibling; continue; }
@@ -168,7 +173,9 @@ export function PluginTopBarActions({ context, captureContext }: { context: Extr
 		measure();
 		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
 		observer?.observe(header);
-		for (const sibling of Array.from(header.children)) if (sibling !== host) observer?.observe(sibling);
+		if (flow) observer?.observe(flow);
+		if (reveal) observer?.observe(reveal);
+		for (const sibling of Array.from((flow ?? header).children)) if (sibling !== host) observer?.observe(sibling);
 		window.addEventListener("resize", measure);
 		void document.fonts?.ready.then(measure);
 		return () => { active = false; observer?.disconnect(); window.removeEventListener("resize", measure); };

@@ -131,6 +131,12 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 
 		// 1. Initial state: plan-chip rendered with aria-expanded="false", popup absent.
 		assert.ok(chip(), "plan-chip should render when planTree exists");
+		const chrome = chip()!.closest<HTMLElement>('header'); assert.ok(chrome);
+		const flow = chip()!.closest<HTMLElement>('[data-top-bar-flow]'); assert.ok(flow);
+		assert.equal(flow.parentElement, chrome);
+		assert.ok(chrome.classList.contains('min-w-0') && chrome.classList.contains('w-full'));
+		assert.equal(chrome.querySelector('[data-right-panel-reveal]')?.parentElement, chrome);
+		assert.ok(flow.querySelector('[data-testid="phase-chip"]'), "phase and plan share the bounded rail, not the reveal slot");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 		assert.equal(popup(), null, "plan-popup should be absent initially");
 

@@ -72,9 +72,10 @@ export function createFixture() {
     get(_object, key: string) {
       if (!key.startsWith("mount") && !key.startsWith("open")) throw new Error(`Unexpected UI API: ${key}`);
       return (...args: any[]) => {
-        const overlay = key === "openDialog" || key === "openSurface";
-        if (key === "openSurface") assert.ok(args.length === 2 || args.length === 3, "Surface opening uses a public overload");
-        const explicitSurface = key === "openSurface" && args.length === 3;
+        const pageWidget = key === "openSurface" || key === "openSidePanel";
+        const overlay = key === "openDialog" || pageWidget;
+        if (pageWidget) assert.ok(args.length === 2 || args.length === 3, "Page opening uses a public overload");
+        const explicitSurface = pageWidget && args.length === 3;
         const props: AnyProps = overlay ? args[explicitSurface ? 1 : 0] : args[1];
         const options = args.at(-1) as { signal: AbortSignal };
         assert.ok(options.signal instanceof AbortSignal, `${key} must receive a real lifetime signal`);

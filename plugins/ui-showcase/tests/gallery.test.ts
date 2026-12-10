@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FAMILY_IDS, mountGallery } from "../src/gallery.ts";
+import { REQUIRED_UI_METHODS } from "../src/main.ts";
 import { openSurfaceDemo } from "../src/surfaces.ts";
 import { Scope } from "../src/dom.ts";
 import { createFixture } from "./fixture.ts";
@@ -12,7 +13,7 @@ function mounted() {
   return { ...f, dispose };
 }
 
-test("single gallery, fourteen families cover twenty-seven public APIs without backend/app/storage calls", () => {
+test("single gallery, fourteen families cover all twenty-eight public UI methods without backend/app/storage calls", () => {
   const f = mounted();
   try {
     assert.deepEqual([...FAMILY_IDS], families);
@@ -24,6 +25,15 @@ test("single gallery, fourteen families cover twenty-seven public APIs without b
     assert.equal(f.records.filter(entry => entry.method === "openSurface").length, 0, "Gallery surfaces open only after an explicit click");
     assert.equal(f.find("open-surface").props.label, "Open surface");
     assert.deepEqual(f.state("surfaces"), { target: "current page", opens: 0, closed: 0, lastCallback: "none" });
+    assert.equal(f.records.filter(entry => entry.method === "openSidePanel").length, 0, "Gallery panels open only after an explicit click");
+    f.find("open-panel").props.onClick();
+    f.find("open-second-panel").props.onClick();
+    assert.deepEqual(f.records.filter(entry => entry.method === "openSidePanel").map(entry => entry.props.title), ["Showcase reader", "Showcase notes"]);
+    f.find("open-surface").props.onClick();
+    f.find("dialog-ordinary").props.onClick();
+    f.find("menu-down").props.onClick();
+    assert.deepEqual(new Set(f.records.map(entry => entry.method)), new Set(REQUIRED_UI_METHODS));
+    assert.deepEqual(f.calls, []);
     f.dispose(); f.dispose();
     assert.equal(f.root.childElementCount, 0);
     assert.ok(f.records.every(entry => entry.disposed === 1));

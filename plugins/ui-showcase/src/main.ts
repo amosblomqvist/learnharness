@@ -1,14 +1,14 @@
 import type { PluginFrontendContext, PluginSurfaceTarget, PluginUi } from "learnharness-plugin-api";
 import { Scope } from "./dom.ts";
 import { mountGallery } from "./gallery.ts";
-import { openSurfaceDemo } from "./surfaces.ts";
+import { openPanelDemo, openSurfaceDemo } from "./surfaces.ts";
 
 export const REQUIRED_UI_METHODS = [
   "mountModelPicker", "mountThinkingPicker", "mountKnowledgePicker", "mountComposer",
   "mountDictation", "mountStandardComposer", "mountButton", "mountBadge", "mountSettingsRows",
   "mountToggle", "mountSelect", "mountSlider", "mountSegmentedControl", "mountCheckbox", "mountInput", "mountTextarea", "mountDisclosure",
   "mountOptionList", "mountAnsweredOptions", "mountConfidencePicker", "mountConfidenceReadout",
-  "mountMarkdown", "mountTree", "mountWorkerResult", "openMenu", "openDialog", "openSurface",
+  "mountMarkdown", "mountTree", "mountWorkerResult", "openMenu", "openDialog", "openSurface", "openSidePanel",
 ] as const satisfies readonly (keyof PluginUi)[];
 
 export function activate(ctx: PluginFrontendContext): () => void {
@@ -46,6 +46,11 @@ export function activate(ctx: PluginFrontendContext): () => void {
     },
   }));
   scope.own(ctx.placeAction({ id: "surface-topbar", actionId: "open-surface", location: "top-bar", sessions: ["teaching", "practice"] }));
+  scope.own(ctx.registerAction({ id: "open-panel", name: "UI Showcase panel", run(context) {
+    if (!scope.signal.aborted) openPanelDemo(ctx.ui, scope.signal, context.surface === "session" ? context.surfaceTarget : undefined);
+  } }));
+  scope.own(ctx.placeAction({ id: "panel-topbar", actionId: "open-panel", location: "top-bar", sessions: ["teaching", "practice"], views: ["gallery"] }));
+  scope.own(ctx.placeAction({ id: "panel-graph", actionId: "open-panel", location: "graph" }));
   return scope.dispose;
 }
 

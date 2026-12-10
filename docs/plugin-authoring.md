@@ -88,6 +88,7 @@ a plugin.
 | Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
+| Show a companion beside the current page | `ctx.ui.openSidePanel`; [right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract) |
 | Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
 | Display a controlled hierarchy | `ctx.ui.mountTree`; [tree contract](plugin-tree-contract.md) |
 | Convert an uploaded PDF/text file | Frontend `ctx.documents.toMarkdown` below |
@@ -394,6 +395,7 @@ plugin owns values and persistence; feed accepted values back through `update`.
 | `openMenu` | `items: [{key,label,onSelect,disabled?}]`; optional `label`, `preferredSide`, `onClose` |
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
 | `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit native-view target |
+| `openSidePanel` | Accessible `title` (tab label if multiple entries), `content`, optional `onClose`; optional explicit native-view target |
 
 Mount methods take a container before props; `openMenu` takes an anchor. See the types
 for complete signatures. Callbacks may be async; errors surface rather than count as success.
@@ -579,6 +581,14 @@ then fields/headings/frame. No async autofocus retry or focus-on-update is promi
 Shared modal/menu/Escape/focus ownership follows the [interaction contract](dialog-overlay-contract.md);
 Tab/Shift+Tab do not become browser focus navigation. See the [surface contract](plugin-session-extension-contract.md#8-public-surface-contract)
 for lifetime, stacking, close and return-focus rules.
+
+**Right panel.** `openSidePanel(props, {signal})` or `openSidePanel(surfaceTarget, props, {signal})`
+opens an entry in the same nonmodal right-hand split as docked native Side Questions.
+The page reflows beside it; the learner controls the width. Multiple entries have tabs;
+only the active one is interactive, and inactive contents remain mounted. A plugin can
+open from its existing actions or view/content mounts; no registration or saved panel
+state is required. Leaving the page disposes its entries, even if it later returns.
+Use the content's own signal for nested UI and cleanup. See the [right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract).
 
 ### Dedicated settings
 

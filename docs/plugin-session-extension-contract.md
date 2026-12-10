@@ -264,7 +264,72 @@ Dialogs share headerless/X presentation within their modal bounds. `onClose` is 
 not an async veto. Abort/programmatic disposal follows normal handle cleanup. Shared
 Escape/focus ownership follows the [interaction contract](dialog-overlay-contract.md).
 
-## 9. Testing
+## 9. Public right-panel contract
+
+```ts
+interface PluginSidePanelProps {
+  title: string;
+  content: PluginUiContent;
+  onClose?: () => void | Promise<void>;
+}
+openSidePanel(props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+openSidePanel(target: PluginSurfaceTarget, props: PluginSidePanelProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginSidePanelProps>;
+```
+
+The shared right-hand pane is a full-height sibling of the entire active main column,
+including its chrome, not an absolute overlay, modal, second session dock, or reserved
+area injected by a plugin. Main-only covering surfaces occupy the main column's body
+and leave the companion independently interactive.
+Home/graph, new session, native teaching/practice and plugin views all offer it. Native
+docked Side Questions occupy the same pane; floating Side Questions retain their own
+current behavior. A native thread is owned by its chat, not a plugin or global panel.
+
+Target capture/expiry, controlled shallow updates, content mount signals and late cleanup
+match `openSurface`. Open calls create independent entries, select the newest and return
+an exact-entry handle. Titles must be nonblank; they name the entry and label its tab
+when there are multiple entries. Single entries have no reserved title/tab bar or automatic
+content padding; compact host controls remain in the corner (native Side Questions retain
+native controls). Multiple entries use a native-height tab bar and exact-entry close buttons.
+The host hide control keeps every entry mounted, including its draft and content signals;
+show restores the active entry, and the main chrome exposes show only while hidden entries
+exist. Explicit new opens select and request visible presentation. Desktop frames too narrow
+for the panel minimum and a 320 CSS-pixel main column temporarily suppress the pane,
+using the same hide eligibility and focus rules without changing the explicit open/hidden
+choice. It automatically returns when there is sufficient room if requested visible;
+a reveal click while suppressed requests a wider desktop window, and only actual room
+restores it. The reveal keeps its own native-gutter-safe slot when the main session's
+chrome overflows; the remaining controls can scroll horizontally. Plain browser tabs
+remain freely openable at narrow sizes. Switching tabs retains mounted content but hides
+and inactivates other entries. Closing/disposal removes only the exact entry; closing an
+inactive entry preserves selection, while closing the active entry selects the most recently
+active survivor. User close invokes the latest `onClose` once;
+disposal, caller abort, plugin unload and owning-page departure do not synthesize it.
+Nothing reopens automatically on returning to a page; stale tokens cannot retarget.
+
+Width belongs to the learner, initially 22rem across all entries. The host remembers an
+actual resize as a browser layout preference and temporarily clamps to available frame
+width; a narrower viewport/sidebar does not overwrite that preference. Native window
+controls can temporarily raise the minimum width so panel chrome remains reachable
+beside the real overlay gutter (that same minimum determines desktop suppression). No width option,
+programmatic tab selection, global panel lifetime or persisted open-intent API is provided.
+
+Opening a panel does not globally take focus or own Escape; the page remains interactive.
+Panel-focused keys cannot reach the main question/submit or field-cycle fallbacks. Tab and
+Shift+Tab wrap through the active entry's same-document controls and host panel controls
+(subject to the focused host input's own thinking shortcut); nested documents own their
+own key events. Ctrl+Tab/Ctrl+Shift+Tab switch entries only inside the panel when those
+chords reach the renderer; browser chrome can reserve them, so clicking a tab or using
+Left/Right/Home/End on focused tabs remains available. Neither host traversal can enter
+or exit the split. Eligible app/page-scoped plugin action shortcuts retain their existing
+scope even with panel focus. Escape in the active panel closes its entry after eligible
+leaf handlers and higher modal/popup layers. Native side-question actions retain their existing thread and dictation destinations.
+Owned menus and knowledge-picker origins expire on tab or whole-panel hide. Global
+Settings and whole-pane pickers retain foreground priority and do not dispose the panel.
+Main-only surfaces do not take ownership of panel-origin commands. A panel
+may not steal focus from a modal or revive a detached/hidden control. See the
+[interaction contract](dialog-overlay-contract.md).
+
+## 10. Testing
 
 Cover ordering/immutable transforms, readiness, final speech publication, stale occurrence/
 model/view/registration, cancellation retaining drafts, busy fallback once-only interception,

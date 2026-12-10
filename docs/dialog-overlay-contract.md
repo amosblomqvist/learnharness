@@ -46,6 +46,16 @@ Explicit application bindings still apply within their eligible scope:
 Modal focus scopes do not add boundary looping. Covered fields and thinking controls
 cannot receive these actions. Native-default prevention does not suppress target handlers.
 
+A focused nonmodal right panel is the explicit local exception: its host controls and
+active entry's eligible same-document controls form a wrapping Tab/Shift+Tab cycle,
+with a focused host input's thinking-level claim taking precedence. It does not enter
+or exit the split by Tab; inactive entries, the main page, and covered controls are
+excluded. Nested browsing contexts (such as iframes) have their own document key events.
+Ctrl+Tab/Ctrl+Shift+Tab cycle the panel entries only while focus is in that panel and the
+chords reach the renderer. Browser chrome may reserve them for browser-tab navigation;
+clicking or Left/Right/Home/End on focused panel tabs remains available. Native browser
+traversal remains disabled in the host document.
+
 ### Settings fields: Escape retains and commits
 
 Escape in a focused settings text/number field claims the event, leaves the field through
@@ -131,6 +141,7 @@ does not destroy Settings.
 | Modal dialogs | Settings, setup, confirmations, provider connections, plugin dialogs, keyboard cheat sheet | Modal focus/accessibility/scroll isolation and domain-specific close guards. |
 | Anchored menus/popups | Model/thinking/provider/font/language menus, context menus, plugin menus, graph/statistics panels | Owner-scoped interaction with each popup's geometry, search/arrows, outside-pointer, scroll-close and focus-return rules. |
 | Content-area views | Chains browser, expanded diagrams/figures, expanded full plan | Main-content bounds with sidebar interaction, not viewport-modal isolation. |
+| Nonmodal right panel | Docked Side Questions, plugin companion tabs | Full-height sibling split of main column and chrome; main-body views cover only main, not companion; global modal/picker precedence unchanged. Inactive tabs or hidden panel stay mounted but hidden/inert; focused panel commands do not fall through to main submit/field cycling; local Tab traversal wraps only within the active panel. |
 | Inline/noninteractive UI | Activity disclosures, notifications/update banners, drag previews | No modal interaction layer. |
 
 ### Plugin menu repeated-anchor toggle

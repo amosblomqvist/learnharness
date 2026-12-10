@@ -1,17 +1,17 @@
 # UI Showcase
 
 A runnable **Community developer gallery**, not a Core plugin. This frontend-only
-LearnHarness plugin demonstrates **all 27 public `ctx.ui` methods** across **14 families**
+LearnHarness plugin demonstrates **all 28 public `ctx.ui` methods** across **14 families**
 in one scrollable, host-themed view, including page-body and explicit native-target
 surfaces. It has no backend, runtime dependencies, storage, workers or model generation.
 
 ## Requirements
 
 - A matching LearnHarness host with the public Tree, Markdown, knowledge-picker,
-  standalone controls, option/confidence presentation and surface APIs, including
-  targetless `openSurface(surface, { signal })`.
+  standalone controls, option/confidence presentation, surface and right-panel APIs,
+  including targetless `openSurface(surface, { signal })` and `openSidePanel(panel, { signal })`.
 - Manifest API version **1** and the declared minimum app version are necessary but
-  do not prove individual capabilities exist. Activation checks all 27 UI methods and
+  do not prove individual capabilities exist. Activation checks all 28 UI methods and
   required registrations and fails with an explicit missing-capability error; there
   is no copied or hand-rolled fallback. The presence of `openSurface` alone does not
   establish support for its targetless overload.
@@ -71,6 +71,7 @@ synthetic learning profile for development, not real installed plugins or record
 - In an actual teaching or practice session, choose **UI Showcase surface** in its native top bar. It passes the actual opaque `context.surfaceTarget` to `openSurface(target, surface, { signal })`. The top-bar button toggles that page's showcase surface: click again to close it and its nested examples, rather than stacking another copy. X/Escape also close it; the next click opens fresh. Navigation retires the page target, so returning starts fresh. **Open nested surface** stacks intentionally, retaining parent text and menu/dialog examples. Dialog/surface titles are accessible names, not automatic visible heading rows. The quiet X floats above scrolling content without consuming layout space; plugins own headings and bottom actions. The host owns Escape routing and focus behavior.
 - Surfaces cover only the page body; native/plugin top bars and sidebar remain usable. Home/New Draft preserve only their floating sidebar toggle and window chrome; graph controls/composer remain mounted but covered/inactive. Dialogs and Settings always stay in front, even if a surface is requested while a dialog is open. The surface belongs to its page, not the modal opener, and cannot gain focus/Escape eligibility through that opener; it can be revealed after the dialog closes only if its caller signal stays live.
 - Switch **Dimmed background** / **Opaque background** in the surface example. These call the public `background: "dimmed" | "opaque"` option; Reset restores the dimmed, translucent/blurred default without remounting the surface. The example content does not paint an opaque layer over the chosen treatment.
+- **Open reader panel** and **Open notes panel** in Surfaces create separate companion tabs using `openSidePanel`. They retain local fields when switched away or hidden, share the full-height native docked Side Question split, and close on departure or Reset. A solitary panel has compact corner controls; a second entry adds native-height tabs with individual X buttons. Hide the whole panel and reopen it from the main chrome without disposing its entries. Inside each panel, try the Reader switch (Space), Reader choices (Up/Down and Space), and Reader confidence rail (arrows); the Focus reader choices button uses the widget's public focus handle. Tab wraps among the companion's same-document controls; Ctrl+Tab/Ctrl+Shift+Tab switch companion tabs when the chords reach the app renderer. Ordinary browser chrome may reserve them: click a tab or use Left/Right/Home/End on a focused tab instead. Drag the host separator to resize. **UI Showcase panel** is also available in the gallery and native session top bars and graph actions.
 - **Directory / tree** is a small synthetic fixture rendered by `mountTree`, not a source-management view. Both folders start expanded. The same **Shared item** has a distinct occurrence key in each folder; selection is independent, including parent rows, and never cascades. **Enable selection** shows host checkboxes; **Disable selection** hides them without clearing values. Click a row for the host's arrow/row navigation and use Space for an enabled host checkbox. The **Directory draft** input keeps its editing keys; its local value survives collapse/re-expand through a stable content factory. Reset clears selection and draft and expands both folders without changing siblings. The compact **Kind**/**State** columns are host-rendered; the caller owns the horizontal scroller and 36rem minimum width, not a responsive layout engine. Nothing is persisted.
 - Knowledge selection is also available inside an ordinary dialog and the parent surface. Page/surface origins use a main-pane view that leaves the sidebar visible and interactive; a dialog/Settings origin uses a full-viewport modal. Leaving an originating page closes its picker. A live modal's picker belongs to that modal, not an unrelated background route.
 
@@ -128,7 +129,7 @@ handlers or focus overrides are installed.
 | Worker results | `mountWorkerResult`; succeeded/failed/cancelled/interrupted × collapsed/card/plain, static examples with zero workers |
 | Menus | `openMenu`; enabled/disabled items, local selection, preferred up/down side |
 | Dialogs | `openDialog`; ordinary, long-scroll and nested, accessible names, floating X, retained local text and modal-origin knowledge selection |
-| Surfaces | `openSurface`; direct gallery and explicit native top-bar target, nested retained parent, background choices, pane-origin knowledge selection and menu/dialog layering |
+| Surfaces | `openSidePanel` (reader/notes tabs), `openSurface`; direct gallery and explicit native top-bar target, nested retained parent, background choices, pane-origin knowledge selection and menu/dialog layering |
 
 ## Tests and boundaries
 
@@ -158,7 +159,7 @@ installer or cross-platform acceptance.
 ## Source reading route
 
 - [`src/main.ts`](src/main.ts): capability checks and sidebar/native top-bar registrations.
-- [`src/gallery.ts`](src/gallery.ts): `mountGallery` and `FAMILY_IDS`; start here for the 27 UI methods.
+- [`src/gallery.ts`](src/gallery.ts): `mountGallery` and `FAMILY_IDS`; start here for the 28 UI methods.
 - [`src/controls.ts`](src/controls.ts): standalone controls, native option shells and confidence presentation.
 - [`src/surfaces.ts`](src/surfaces.ts): page-body/native-target surfaces, menus/dialogs and nested ownership.
 - [`src/tree.ts`](src/tree.ts): controlled synthetic directory, independent selection and rich drafts.

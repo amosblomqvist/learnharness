@@ -48,23 +48,27 @@ export function TopBar({
 	onMouseDown,
 	children,
 	sidebarToggle = true,
+	companionReveal,
 }: {
 	drag?: boolean;
 	onMouseDown?: React.MouseEventHandler<HTMLElement>;
 	children?: ReactNode;
-	/** Host picker chrome: native clearance without changing sidebar state. */
+	/** Picker/companion chrome: native clearance without another sidebar toggle. */
 	sidebarToggle?: boolean;
+	/** Optional host reveal, kept reachable ahead of overflowing main controls. */
+	companionReveal?: ReactNode;
 }) {
 	const header = useRef<HTMLElement>(null);
 	useLayoutEffect(() => {
-		if (sidebarToggle || !header.current) return;
+		if (!header.current) return;
 		const element = header.current;
-		let previous: number | undefined;
+		let previousLeft: number | undefined, previousRight: number | undefined;
 		const measure = () => {
-			const left = element.getBoundingClientRect().left;
-			if (left === previous) return;
-			previous = left;
+			const { left, right } = element.getBoundingClientRect();
+			if (left === previousLeft && right === previousRight) return;
+			previousLeft = left; previousRight = right;
 			element.style.setProperty("--lh-header-left", `${left}px`);
+			element.style.setProperty("--lh-header-right", `${right}px`);
 		};
 		measure();
 		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
@@ -82,10 +86,12 @@ export function TopBar({
 		<header
 			ref={header}
 			onMouseDown={onMouseDown}
-			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-15 select-none items-center gap-3 border-b border-border px-3`}
+			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
 		>
-			{sidebarToggle && <SidebarToggle />}
-			{children}
+			{companionReveal ? <>
+				<div data-top-bar-flow="" className="contents">{sidebarToggle && <SidebarToggle />}{children}</div>
+				{companionReveal}
+			</> : <>{sidebarToggle && <SidebarToggle />}{children}</>}
 		</header>
 	);
 }
