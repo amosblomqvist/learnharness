@@ -19,6 +19,119 @@ export interface PluginWidgetHandle<Props> {
 	 * a user close notification and does not call onClose. */
 	dispose(): void;
 }
+/** Interactive widget focus, suitable for a question/problem editor's focus hook.
+ * Does nothing before render, after disposal, or when disabled or covered. */
+export interface PluginFocusableWidgetHandle<Props> extends PluginWidgetHandle<Props> { focus(): void }
+
+export interface PluginToggleProps {
+	/** Accessible name; supply any visible label in your own layout. */
+	label: string;
+	checked: boolean;
+	onChange: PluginUiCallback<boolean>;
+	disabled?: boolean;
+	title?: string;
+}
+export interface PluginSelectOption { value: string; label: string; disabled?: boolean }
+export interface PluginSelectProps {
+	/** Accessible name; supply any visible label in your own layout. */
+	label: string;
+	value: string;
+	options: readonly PluginSelectOption[];
+	onChange: PluginUiCallback<string>;
+	disabled?: boolean;
+}
+export interface PluginSliderProps {
+	label: string;
+	value: number;
+	min: number;
+	max: number;
+	step?: number;
+	/** Override the visible numeric value, not the controlled range value. */
+	display?: string;
+	showLabel?: boolean;
+	onChange: PluginUiCallback<number>;
+	disabled?: boolean;
+}
+export interface PluginCheckboxProps {
+	/** Accessible name; supply any visible label in your own layout. */
+	label: string;
+	checked: boolean;
+	indeterminate?: boolean;
+	onChange: PluginUiCallback<boolean>;
+	disabled?: boolean;
+}
+export interface PluginTextFieldProps {
+	label: string;
+	/** Live browser string, including empty strings. No trimming or coercion. */
+	value: string;
+	onChange: PluginUiCallback<string>;
+	placeholder?: string;
+	disabled?: boolean;
+	readOnly?: boolean;
+}
+export interface PluginInputProps extends PluginTextFieldProps {
+	/** Number input uses the browser's number editor, still exposing string values. */
+	type?: "text" | "number";
+	min?: number;
+	max?: number;
+	step?: number;
+}
+export interface PluginTextareaProps extends PluginTextFieldProps { rows?: number }
+export interface PluginDisclosureProps {
+	label: string;
+	expanded: boolean;
+	onChange: PluginUiCallback<boolean>;
+	/** Collapsing unmounts content and aborts its signal. Retain drafts yourself. */
+	content: PluginUiContent;
+	disabled?: boolean;
+}
+export interface PluginChoiceContent {
+	/** Stable unique occurrence key. */
+	key: string;
+	/** Accessible name, also rendered as plain text unless overridden. */
+	label: string;
+	letter?: string;
+	/** Optional secondary Markdown. */
+	description?: string;
+	/** Built-in Markdown in place of the visible label. Mutually exclusive with content. */
+	markdown?: string;
+	/** Rich noninteractive presentation in place of the visible label. */
+	content?: PluginUiContent;
+}
+export interface PluginChoiceOption extends PluginChoiceContent { disabled?: boolean }
+export interface PluginOptionListProps {
+	/** Accessible group name, not a visible heading. */
+	label: string;
+	mode: "single" | "multiple";
+	options: readonly PluginChoiceOption[];
+	/** Explicit selection by key. Single mode permits zero or one key. */
+	selected: readonly string[];
+	onChange: PluginUiCallback<readonly string[]>;
+	disabled?: boolean;
+}
+export interface PluginAnsweredOption extends PluginChoiceContent {
+	selected: boolean;
+	/** Omit for ungraded presentation. Explicit paint only, not a host verdict. */
+	correct?: boolean;
+}
+export interface PluginAnsweredOptionsProps {
+	label: string;
+	options: readonly PluginAnsweredOption[];
+}
+export type PluginConfidenceValue = 0 | 30 | 50 | 70 | 90 | 100;
+export interface PluginConfidencePickerProps {
+	label: string;
+	value: PluginConfidenceValue;
+	onChange: PluginUiCallback<PluginConfidenceValue>;
+	disabled?: boolean;
+}
+export interface PluginConfidenceReadoutProps {
+	/** Accessible name. */
+	label: string;
+	/** Finite percentage from 0–100. */
+	value: number;
+}
+
 export interface PluginModelValue { provider: string; id: string }
 export interface PluginModelPickerProps {
 	value: PluginModelValue | undefined;
@@ -195,6 +308,31 @@ export interface PluginUi {
 	/** Mount a plain-text status badge, not grading or automatic placement. Returns
 	 * an update/dispose handle; invalid text/color props reject atomically. */
 	mountBadge(container: HTMLElement, props: PluginBadgeProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginBadgeProps>;
+	/** Standalone native settings-style switch. */
+	mountToggle(container: HTMLElement, props: PluginToggleProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginToggleProps>;
+	/** Standalone thin native dropdown. */
+	mountSelect(container: HTMLElement, props: PluginSelectProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginSelectProps>;
+	/** Standalone native range with optional visible value display. */
+	mountSlider(container: HTMLElement, props: PluginSliderProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginSliderProps>;
+	/** Standalone native segmented single-choice control; local arrow navigation. */
+	mountSegmentedControl(container: HTMLElement, props: PluginSelectProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginSelectProps>;
+	/** Native checkbox; indeterminate state is explicitly controlled. */
+	mountCheckbox(container: HTMLElement, props: PluginCheckboxProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginCheckboxProps>;
+	/** Live controlled native text/number input, not a settings commit field. */
+	mountInput(container: HTMLElement, props: PluginInputProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginInputProps>;
+	/** Live controlled native multiline input. */
+	mountTextarea(container: HTMLElement, props: PluginTextareaProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginTextareaProps>;
+	/** Controlled inline disclosure. No modal layer or persisted expansion. */
+	mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginDisclosureProps>;
+	/** Native question-option presentation and local selection mechanics only.
+	 * No assessment, native question submission, or inferred special options. */
+	mountOptionList(container: HTMLElement, props: PluginOptionListProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginOptionListProps>;
+	/** Native answered-option paint with caller-supplied selected/correct flags. */
+	mountAnsweredOptions(container: HTMLElement, props: PluginAnsweredOptionsProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnsweredOptionsProps>;
+	/** Native six-stop confidence control. No automatic submission/persistence. */
+	mountConfidencePicker(container: HTMLElement, props: PluginConfidencePickerProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginConfidencePickerProps>;
+	/** Static native confidence rail and percentage, not an assessment. */
+	mountConfidenceReadout(container: HTMLElement, props: PluginConfidenceReadoutProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginConfidenceReadoutProps>;
 	/** Mount controlled settings fields and return their handle; no automatic reads
 	 * or saves. Validation/range failures stay inline without onChange persistence;
 	 * pending async saves disable their row and failures are shown. */
