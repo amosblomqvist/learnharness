@@ -359,6 +359,12 @@ describe("teacher chat flow (scripted model)", () => {
 		assert.equal(res.status, 404);
 	});
 
+	it("refuses a JSON null body with a clean 400", async () => {
+		const req = new Request("http://test/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: "null" });
+		const res = await handleChatRequest(req);
+		assert.equal(res.status, 400);
+	});
+
 	it("refuses malformed inputs with a clean 400 — no liveness effects, no lockout", async () => {
 		const chat = createConfiguredChat("Test: malformed input");
 		createdChats.push(chat.id);
@@ -1608,6 +1614,16 @@ describe("composer steering: POST /api/chats/[id]/steer", () => {
 		assert.equal((await steerPost(chat.id, { input: { type: "text", text: "hi" } })).status, 400);
 		assert.equal((await steerPost(chat.id, { input: { type: "steer", id: "steer_1", text: "  " } })).status, 400);
 		assert.equal((await steerPost(chat.id, { input: { type: "steer", id: "steer_1", text: "hi" } })).status, 409);
+	});
+
+	it("an unparseable body is a 400, not a server error", async () => {
+		const chat = createConfiguredChat("Test: steer bad JSON");
+		createdChats.push(chat.id);
+		const res = await steerRoute.POST(
+			new Request(`http://test/api/chats/${chat.id}/steer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" }),
+			{ params: Promise.resolve({ id: chat.id }) },
+		);
+		assert.equal(res.status, 400);
 	});
 
 	it("200 + the live steering queue when a turn runs; the drain lands the card and the model sees it", async () => {
