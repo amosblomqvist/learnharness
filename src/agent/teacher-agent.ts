@@ -67,7 +67,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
-	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
+	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "conclude_session", "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
@@ -188,7 +188,8 @@ export interface AgentBuildOptions {
  * `details.ok !== false`), the turn ends immediately so the queued handoff
  * steer wakes the teacher without a redundant closing turn. A batch with
  * only refused or errored `probe_done` calls can still retry; any matching
- * clean result has already concluded the probe. maxTurns is gone
+ * clean result has already concluded the probe. Teacher conclude_session uses
+ * the same stop contract, so a saved conclusion ends the turn. maxTurns is gone
  * (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
  * turn).
  */
@@ -203,7 +204,7 @@ function makeQuestionStopper(kind: AgentKind) {
 			if (c.type !== "toolCall" || c.name === undefined || c.id === undefined) continue;
 			if ((QUESTION_TOOLS as readonly string[]).includes(c.name) || (kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)) {
 				questionCalled.add(c.id);
-			} else if (kind === "prober" && c.name === "probe_done") {
+			} else if ((kind === "prober" && c.name === "probe_done") || (kind === "teacher" && c.name === "conclude_session")) {
 				probeDoneCalled.add(c.id);
 			}
 		}

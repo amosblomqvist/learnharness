@@ -170,6 +170,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
 	pdf: "Reading a PDF…",
 	plan_init: "Drawing up the plan…",
 	probe_done: "Concluding the assessment…",
+	conclude_session: "Concluding the session…",
 };
 
 /** The activity label for ONE running tool (owner, streaming round
