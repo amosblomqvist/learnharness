@@ -327,10 +327,10 @@ test("a question answered after the idle timeout starts a fresh CLI process that
 	assert.ok(replay.includes(ANSWER_TEXT), replay);
 });
 
-function toolUseLines(index: number, id: string, name: string, input: object): string[] {
+function toolUseLines(index: number, id: string, name: string, input: object | string): string[] {
 	return [
 		streamEvent({ type: "content_block_start", index, content_block: { type: "tool_use", id, name, input: {} } }),
-		streamEvent({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } }),
+		streamEvent({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: typeof input === "string" ? input : JSON.stringify(input) } }),
 		streamEvent({ type: "content_block_stop", index }),
 	];
 }
@@ -344,21 +344,28 @@ function toolBatch(...blocks: string[][]): string[] {
 	];
 }
 
-test("a bare send_to_user beside a question holds the question until the message is resent through MCP (#791)", async (t) => {
+for (const rejection of ["bare-name", "invalid-json"] as const) test(`a send_to_user with ${rejection} rejection holds the question until the message is resent through MCP (#791)`, async (t) => {
 	const explanation = "A SYN carries the client's initial sequence number.";
 	const quiz = {
 		type: "check", nodeId: "tcp-syn", question: "What does a SYN carry?",
 		options: [{ label: "The client's initial sequence number" }, { label: "A port number" }],
 		correctAnswer: "The client's initial sequence number", explanation: "The SYN announces where the client's numbering starts.",
 	};
-	const bareId = "toolu_bare_send";
+	const rejectedId = "toolu_rejected_send";
 	const firstQuizId = "toolu_quiz_before_resend";
 	const resendId = "toolu_send_resent";
 	const quizId = "toolu_quiz_after_resend";
+	const bare = rejection === "bare-name";
+	const reasonText = bare ? "bare tool name" : "invalid JSON input";
+	const rejectedOutput = bare
+		? toolUseLines(0, rejectedId, "send_to_user", { message: explanation })
+		: toolUseLines(0, rejectedId, "mcp__learnharness__send_to_user", JSON.stringify({ message: explanation }).slice(0, -1));
+	const cliError = bare ? "Error: No such tool available: send_to_user"
+		: "InputValidationError: mcp__learnharness__send_to_user was called with input that could not be parsed as JSON.";
 	const scenario = [
-		// The model's first response: the message under its bare name, the question through MCP.
-		...toolBatch(toolUseLines(0, bareId, "send_to_user", { message: explanation }), toolUseLines(1, firstQuizId, "mcp__learnharness__quiz", quiz)),
-		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: bareId, is_error: true, content: "<tool_use_error>Error: No such tool available: send_to_user</tool_use_error>" }] } }),
+		// The CLI rejects the first message call itself; the valid question reaches MCP.
+		...toolBatch(rejectedOutput, toolUseLines(1, firstQuizId, "mcp__learnharness__quiz", quiz)),
+		JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: rejectedId, is_error: true, content: `<tool_use_error>${cliError}</tool_use_error>` }] } }),
 		JSON.stringify({ fake: "call", id: firstQuizId, name: "quiz", arguments: quiz }),
 		// Its correction once both errors are back: the message through MCP, then the question.
 		...toolBatch(toolUseLines(0, resendId, "mcp__learnharness__send_to_user", { message: explanation }), toolUseLines(1, quizId, "mcp__learnharness__quiz", quiz)),
@@ -376,18 +383,18 @@ test("a bare send_to_user beside a question holds the question until the message
 	assert.equal(danglingQuestionOf(messages)?.toolCallId, quizId, "the question waits only after the resent message");
 	const firstQuizResult = messages.find((message) => message.role === "toolResult" && message.toolCallId === firstQuizId);
 	assert.ok(firstQuizResult?.role === "toolResult" && firstQuizResult.isError, "the first question is rejected");
-	assert.match(JSON.stringify(firstQuizResult.content), /bare tool name/);
+	assert.ok(JSON.stringify(firstQuizResult.content).includes(reasonText));
 	const firstResponse = messages.find((message) => message.role === "assistant" && message.content.some((block) => block.type === "toolCall" && block.id === firstQuizId));
 	assert.ok(firstResponse?.role === "assistant");
 	assert.deepEqual(firstResponse.content.filter((block) => block.type === "toolCall").map((call) => call.id), [firstQuizId]);
 
 	// Inspect the actual outward carriers, not an isolated metadata stripper.
 	// The rejection result is ordinary model-facing feedback; the signal and
-	// skipped bare tool intent themselves never enter any message shape.
+	// skipped tool intent themselves never enter any message shape.
 	const disk = readFileSync(join(PATHS.chats, `${chatId}.json`), "utf8");
 	assert.ok(disk.includes(firstQuizId));
 	assert.ok(wire.includes(firstQuizId) && wire.includes(quizId), "subscribed to both responses");
-	assert.ok(modelInputs.some(input => input.includes(firstQuizId) && input.includes("bare tool name")), "retry sees the rejected quiz result");
+	assert.ok(modelInputs.some(input => input.includes(firstQuizId) && input.includes(reasonText)), "retry sees the rejected quiz result");
 	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore,
 		isBusy: isTurnRunning, isCompacting: () => false, readMetadata: () => null });
 	const pluginRecord = learning.getSession(chatId);
@@ -396,7 +403,7 @@ test("a bare send_to_user beside a question holds the question until the message
 	assert.equal(pluginHistory.length, messages.length);
 	for (const carrier of [disk, wire, ...modelInputs, JSON.stringify(pluginRecord), JSON.stringify(pluginHistory)]) {
 		assert.ok(!carrier.includes("cliRejectedBareCalls"), "private rejection metadata must not cross a message boundary");
-		assert.ok(!carrier.includes(bareId), "skipped bare call must not enter any outward carrier");
+		assert.ok(!carrier.includes(rejectedId), "skipped call must not enter any outward carrier");
 	}
 
 	const parts = projectView(messages).flatMap((message) => message.parts);

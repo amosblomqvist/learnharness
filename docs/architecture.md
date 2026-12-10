@@ -71,7 +71,7 @@ A side answer is **not an application turn**. [`server/side-chat.ts`](../src/ser
 | --- | --- | --- |
 | Prober | `probe` or `recall`, `ask_user_question`, `probe_done` | Read-only files, research/PDF dispatch; gated graph readers |
 | Teacher | `quiz` or `explain`, `ask_user_question`, `plan_init` | Read-only files, research/PDF/demo/visual dispatch; `show_image` |
-| Practitioner | `problem`, `conclude` | Read-only files, research/PDF dispatch; gated graph readers |
+| Practitioner | `problem`, `conclude` | Read-only files, research/PDF dispatch; `show_image`; gated graph readers |
 
 Mechanic choices, settings toggles, and readiness affect availability. Practice side tools are composed separately from teaching toggles. Claude-family agents can receive `send_to_user`. Argument healing precedes semantic validation; invalid calls return errors the model can correct.
 
@@ -179,9 +179,9 @@ API environment values override saved keys. Packaged subscription refresh creden
 
 Read-only file tools default to the server user's home, not a selected project or app data root. Walk exclusions reduce noise; they are not access authority. Session attachments carry local paths rather than uploads.
 
-The **sensitive-path guard** refuses known private home locations, `.env` files, configured auth/subscription files, and recognized credential temporary files. It checks named/canonical paths and aliases; walks skip protected locations. It is path-based defense in depth, not a content scanner, sandbox, or allowed-folders setting. Other sensitive files and learning records can remain readable. See [`fs-shared.ts`](../src/agent/tools/fs-shared.ts).
+The **sensitive-path guard** refuses known private home locations, `.env` files, configured auth/subscription files, recognized credential temporary files, and plugin credential files following the [plugin authoring convention](plugin-authoring.md#backend-and-data). It checks named/canonical paths; walks skip protected locations. It is path-based defense in depth, not a content scanner, sandbox, metadata-hiding guarantee, or allowed-folders setting. Other sensitive files and learning records can remain readable. See [`fs-shared.ts`](../src/agent/tools/fs-shared.ts).
 
-File/PDF/visual images share image postprocessing. Search supports Tavily, Brave, Exa, Firecrawl, and hosted Ollama adapters; page fetching is independent and does not need a search key. Dictation mints short-lived tokens server-side and streams audio browser → Deepgram. These external effects are not isolated by a scratch data directory alone.
+File/PDF/visual images share image postprocessing. Search supports Tavily, Brave, Exa, Firecrawl, and hosted Ollama adapters; page fetching is independent and does not need a search key. Dictation uses one browser recorder and a fixed per-recording engine and destination, reconfirming the selected engine against live server settings before mic capture. Deepgram mints short-lived tokens server-side and streams audio browser → Deepgram; other engines buffer bounded PCM and send it to the selected server route on Stop. OpenAI, Groq, and custom transcription servers receive WAV audio; managed Parakeet runs on the LearnHarness machine in an isolated native worker using an explicitly downloaded model. The batch route checks the confirmed settings snapshot before processing; there is no cross-engine fallback. On terminal Deepgram transport failure, finalized words are delivered to the original draft before Finish rejects; pending submit/navigation continuations stop rather than submit incomplete input. These external effects are not isolated by a scratch data directory alone.
 
 ## Trusted local plugins (API v1)
 
