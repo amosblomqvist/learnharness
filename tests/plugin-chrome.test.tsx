@@ -7,7 +7,7 @@ import { placedPluginActions, pluginActionDisabled, fitPluginTopBarActions, Plug
 import { TopBar } from "../components/top-bar.tsx";
 import { SidebarProvider, useSidebar } from "../components/sidebar.tsx";
 import type { FrontendPlugin } from "../components/plugin-manager.ts";
-import type { PluginActionContext, PluginFrontendContext } from "../src/core/plugins.ts";
+import type { PluginAction, PluginActionContext, PluginFrontendContext } from "../src/core/plugins.ts";
 import type { PluginSurfaceTarget } from "../src/core/plugin-ui.ts";
 import { createPluginSessionActionContext } from "../src/core/plugin-view-context.ts";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
@@ -156,6 +156,37 @@ describe("explicit plugin chrome", () => {
 			await act(async () => { release(); });
 			await f.resize(900);
 			assert.equal(f.document.querySelector('[aria-label="More plugin actions"]'), null, "wide header restores inline action");
+		} finally { await f.close(); }
+	});
+
+	it("rejects unsafe action icons at registration and falls back to PuzzleIcon if an unsafe icon reaches chrome", async () => {
+		let context!: PluginFrontendContext;
+		const safeAction: PluginAction = { id: "safe", name: "Safe action", run() {} };
+		const f = await mountPluginChrome({ activate(ctx) {
+			context = ctx;
+			ctx.registerAction(safeAction);
+			ctx.placeAction({ id: "safe-sidebar", actionId: "safe", location: "sidebar" });
+		} }, <PluginSidebarActions><button>Teaching</button></PluginSidebarActions>);
+		try {
+			for (const badIcon of [
+				'<svg><img srcset="https://evil/p.png 1x"/></svg>',
+				"<svg><style>body{display:none}</style></svg>",
+				'<svg><rect style="fill:u\\72 l(https://evil/x)"/></svg>',
+				"<svg><path href = https://evil/x/></svg>",
+			]) {
+				assert.throws(
+					() => context.registerAction({ id: "bad", name: "Bad", icon: badIcon, run() {} }),
+					/SVG/i,
+					`registerAction must reject unsafe icon: ${badIcon}`,
+				);
+			}
+			// Defense-in-depth: even if an action object is mutated post-registration, ActionIcon falls back to PuzzleIcon
+			safeAction.icon = '<svg><img srcset="https://evil/p.png 1x"/><path data-unsafe-chrome="true" d="M0 0"/></svg>';
+			await f.render(<PluginSidebarActions><button>Teaching</button></PluginSidebarActions>);
+			const pluginBtn = f.document.querySelector('[data-plugin-action="fixture/safe-sidebar"]')!;
+			assert.equal(pluginBtn.querySelector("img") === null, true, "unsafe icon markup must not be injected into chrome");
+			assert.equal(pluginBtn.querySelector("[data-unsafe-chrome]") === null, true);
+			assert.equal(pluginBtn.querySelector("svg") !== null, true, "chrome must render fallback PuzzleIcon");
 		} finally { await f.close(); }
 	});
 });

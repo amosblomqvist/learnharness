@@ -10,10 +10,12 @@ import type { Element, ElementContent, Root, RootContent, Text } from "hast";
  * a `span.lh-nobreak`; globals.css stops wrapping inside it on the session
  * page only (elsewhere the span is inert).
  *
- * Runs in Streamdown's rehype list, after sanitize/harden and BEFORE
- * rehype-katex (the math plugin is appended after the list), so inline math
- * is still a `code.math-inline` element here; KaTeX renders it in place,
- * inside the wrapper. Inline = any `code` not inside `pre`.
+ * Runs in Streamdown's rehype list after sanitize/harden, `rehypeTranscriptMath`,
+ * and `rehypePluginInlineDecorators`. Glues inline `code` (outside `pre`),
+ * inline `.katex` spans, and compact whitespace-free math decorator spans
+ * (`.lh-plugin-inline-decorator` holding inline `.katex` with no whitespace),
+ * while leaving `.katex-display`, `.katex-error`, pure-prose decorators, and
+ * multi-word math decorators unglued as whole `nowrap` boxes.
  *
  * A link or emphasis holding only such a span counts as the span itself.
  * The group, not the span, is then what scrolls when too wide (globals.css).
@@ -31,10 +33,45 @@ const TRAILING = /\p{P}+$/u;
  *  "**$x$**"): glued WHOLE, so no text ever moves into or out of a link. */
 const WRAPPERS = new Set(["a", "strong", "em", "b", "i", "del", "s"]);
 
-function isInlineCode(node: RootContent | ElementContent | undefined): node is Element {
+function hasClass(node: Element, name: string): boolean {
+	const cls: unknown = node.properties?.className;
+	if (Array.isArray(cls)) return cls.includes(name);
+	if (typeof cls === "string") return cls.trim().split(/\s+/).includes(name);
+	return false;
+}
+
+function isInlineKatex(node: Element): boolean {
+	return (
+		node.tagName === "span" &&
+		hasClass(node, "katex") &&
+		!hasClass(node, "katex-display") &&
+		!hasClass(node, "katex-error")
+	);
+}
+
+function isCompactMathDecorator(node: Element): boolean {
+	if (node.tagName !== "span") return false;
+	const props = node.properties;
+	if (!props || (props.dataPluginDecorator === undefined && props["data-plugin-decorator"] === undefined)) {
+		return false;
+	}
+	let hasKatex = false;
+	for (const child of node.children) {
+		if (child.type === "text") {
+			if (/\s/.test(child.value)) return false;
+		} else if (child.type === "element" && isInlineKatex(child)) {
+			hasKatex = true;
+		} else {
+			return false;
+		}
+	}
+	return hasKatex;
+}
+
+function isGluedUnit(node: RootContent | ElementContent | undefined): node is Element {
 	if (node?.type !== "element") return false;
-	if (node.tagName === "code") return true;
-	return WRAPPERS.has(node.tagName) && node.children.length === 1 && isInlineCode(node.children[0]);
+	if (node.tagName === "code" || isInlineKatex(node) || isCompactMathDecorator(node)) return true;
+	return WRAPPERS.has(node.tagName) && node.children.length === 1 && isGluedUnit(node.children[0]);
 }
 
 function glueChildren(parent: Root | Element) {
@@ -42,7 +79,7 @@ function glueChildren(parent: Root | Element) {
 	const out: ElementContent[] = [];
 	for (let i = 0; i < children.length; i++) {
 		const node = children[i]!;
-		if (!isInlineCode(node)) {
+		if (!isGluedUnit(node)) {
 			out.push(node);
 			continue;
 		}
@@ -65,7 +102,7 @@ function glueChildren(parent: Root | Element) {
 			if (next.type !== "text") break;
 			const tail = LEADING.exec(next.value)?.[0];
 			if (!tail) break;
-			if (tail.length === next.value.length && isInlineCode(children[i + 2])) {
+			if (tail.length === next.value.length && isGluedUnit(children[i + 2])) {
 				group.push(next, children[i + 2]!);
 				i += 2;
 				continue;
@@ -82,12 +119,21 @@ function glueChildren(parent: Root | Element) {
 }
 
 function isGlue(node: Element): boolean {
-	const cls = node.properties?.className;
-	return Array.isArray(cls) && cls.includes(NOBREAK_CLASS);
+	return hasClass(node, NOBREAK_CLASS);
 }
 
 function walk(node: Root | Element) {
-	if (node.type === "element" && (node.tagName === "pre" || node.tagName === "code" || isGlue(node))) return;
+	if (
+		node.type === "element" &&
+		(node.tagName === "pre" ||
+			node.tagName === "code" ||
+			isGlue(node) ||
+			hasClass(node, "katex") ||
+			hasClass(node, "katex-display") ||
+			hasClass(node, "katex-error"))
+	) {
+		return;
+	}
 	glueChildren(node);
 	for (const child of node.children) if (child.type === "element") walk(child);
 }

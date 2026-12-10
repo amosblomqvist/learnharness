@@ -8,27 +8,47 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { captureSelection, type CapturedSelection } from "./selection-text";
 import {
-	isSelectionRectVisible, observeSelectionActions, resolveSelectionActionPosition,
+	isSelectionRectVisible, isValidPluginSvgIcon, observeSelectionActions, resolveSelectionActionPosition,
 	type RectLike, type SelectionActionPoint,
 } from "./selection-actions";
 
-/** One button on the toolbar. Cite is the first; side questions adds more. */
+export { isValidPluginSvgIcon };
+
+/** One button on the toolbar. Cite is the first; side questions and plugins add more. */
 export interface SelectionAction {
 	id: string;
 	label: string;
 	ariaLabel: string;
-	icon: LucideIcon;
+	icon?: LucideIcon;
+	/** Validated inline `<svg>` markup supplied by a plugin selection action. */
+	iconSvg?: string;
 	/** A reason the action can't run for this selection (e.g. "Shorten
 	 *  selection"): shown instead of the label, button disabled. */
 	disabledLabel?: (capture: CapturedSelection) => string | null;
 	visible: (capture: CapturedSelection) => boolean;
 	/** Return true when handled: the selection clears and the toolbar closes. */
 	onSelect: (capture: CapturedSelection) => boolean;
+	/** Optional error reporter for isolated callback failures. */
+	onError?: (error: unknown) => void;
+}
+
+function isActionVisible(action: SelectionAction, capture: CapturedSelection): boolean {
+	try {
+		return action.visible(capture) === true;
+	} catch (error) {
+		action.onError?.(error);
+		return false;
+	}
 }
 
 export function runSelectionAction(action: SelectionAction, capture: CapturedSelection): boolean {
-	if (action.disabledLabel?.(capture)) return false;
-	return action.onSelect(capture);
+	try {
+		if (action.disabledLabel?.(capture)) return false;
+		return action.onSelect(capture) === true;
+	} catch (error) {
+		action.onError?.(error);
+		return false;
+	}
 }
 
 export function SelectionToolbarButtons({ capture, actions, onDone }: {
@@ -38,9 +58,16 @@ export function SelectionToolbarButtons({ capture, actions, onDone }: {
 }) {
 	return (
 		<>
-			{actions.filter((action) => action.visible(capture)).map((action) => {
-				const disabled = action.disabledLabel?.(capture) ?? null;
+			{actions.filter((action) => isActionVisible(action, capture)).map((action) => {
+				let disabled: string | null = null;
+				try {
+					disabled = action.disabledLabel?.(capture) ?? null;
+				} catch (error) {
+					action.onError?.(error);
+					return null;
+				}
 				const Icon = action.icon;
+				const validSvg = !Icon && action.iconSvg && isValidPluginSvgIcon(action.iconSvg) ? action.iconSvg : null;
 				return (
 					<Button
 						key={action.id}
@@ -54,7 +81,16 @@ export function SelectionToolbarButtons({ capture, actions, onDone }: {
 						onPointerDown={(event) => event.preventDefault()}
 						onClick={() => { if (runSelectionAction(action, capture)) onDone(); }}
 					>
-						<Icon aria-hidden="true" className="size-3.5" />
+						{Icon ? (
+							<Icon aria-hidden="true" className="size-3.5" />
+						) : validSvg ? (
+							<span
+								aria-hidden="true"
+								data-slot="selection-action-icon"
+								className="inline-flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-full"
+								dangerouslySetInnerHTML={{ __html: validSvg }}
+							/>
+						) : null}
 						{disabled ?? action.label}
 					</Button>
 				);
@@ -128,7 +164,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 		const update = (pointer: SelectionActionPoint | null) => {
 			if (!eligible()) { clear(); return; }
 			const capture = captureSelection(viewport, window.getSelection());
-			if (!capture || !actionsRef.current.some((action) => action.visible(capture))) { clear(); return; }
+			if (!capture || !actionsRef.current.some((action) => isActionVisible(action, capture))) { clear(); return; }
 			const viewportRect = viewport.getBoundingClientRect();
 			if (!isSelectionRectVisible(capture.range.getBoundingClientRect(), [viewportRect]) || !selectionVisible(capture.range, viewport)) { clear(); return; }
 			const lines = Array.from(capture.range.getClientRects());
@@ -186,7 +222,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 			role="toolbar"
 			aria-label="Selection actions"
 			data-testid="selection-toolbar"
-			className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
+			className="fixed z-[70] flex max-w-[calc(100vw-1rem)] gap-1"
 			style={{ left: state.position.x, top: state.position.y }}
 			onKeyDown={(event) => {
 				event.stopPropagation();

@@ -89,6 +89,9 @@ a plugin.
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
 | Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
+| Decorate inline session prose | `registerInlineDecorator`, `refreshInlineDecorators` below |
+| Add a text-selection toolbar action | `registerSelectionAction` below |
+| Open the current session's side chat | Frontend `ctx.app.openSideChat` below |
 | Display a controlled hierarchy | `ctx.ui.mountTree`; [tree contract](plugin-tree-contract.md) |
 | Convert an uploaded PDF/text file | Frontend `ctx.documents.toMarkdown` below |
 | Read saved learning records | Backend `ctx.learning` below |
@@ -268,9 +271,38 @@ the document, top bar or sidebar. Plugins may still provide their own bounded
 scrollers; content that fits does not create a second host scrollbar. Page-body
 surfaces are separate overlay siblings, not children of the background scroll viewport.
 
-`ctx.app` exposes `pathname()`, `openSession(id)`, `openHome()`, `openView(id)` and
-`openSettings()`; the latter two target this plugin. It exposes no private React context
-or graph-selection internals.
+`ctx.app` exposes `pathname()`, `openSession(id)`, `openHome()`, `openView(id)`,
+`openSettings()` and `openSideChat(options?)`; `openView`/`openSettings` target this
+plugin, while `openSideChat` opens the active session's side conversation (with optional
+`sourceMessageId`, `quote`, `draft` and `anchor`) without auto-sending and returns `false`
+outside a live session or when no matching settled segment exists. It exposes no private
+React context or graph-selection internals.
+
+### Inline prose decorators and selection actions
+
+`ctx.registerInlineDecorator({ id, scopes?, match, onEnter?, onLeave?, onActivate? })`
+decorates static session Markdown prose and atomic inline KaTeX formulas (standalone or
+contiguous with adjacent prose text, keeping `.katex` internals intact and rejecting partial
+slices inside an inline formula) with plain selectable `<span>` elements while skipping
+display math (`.katex-display`), `.katex-error`, inline/fenced code, links, buttons, form
+controls, `.lh-nobreak` groups and already-decorated spans. By default decorators target
+only settled scopes (`"teaching:settled"`, `"practice:settled"`) so pending questions and
+active practice problems stay spoiler-free. Call `ctx.refreshInlineDecorators()` after
+plugin data updates; disabling or unregistering clears highlights immediately.
+`onEnter`/`onLeave`/`onActivate` are delegated once on the session root, suppress
+hover/focus triggers during mouse drag-selection, and pass the live decorated `element`
+plus `key`, `matchedText`, `scope`, `sourceMessageId` and `inputType`. To customize the
+underline consistently across prose and inline KaTeX, override `--lh-decorator-underline-thickness`,
+`--lh-decorator-underline-style`, `--lh-decorator-underline-color` and
+`--lh-decorator-underline-hover-color` on `.lh-plugin-inline-decorator`; do not set
+`border-bottom` directly on `.lh-plugin-inline-decorator` (it draws a second underline
+beneath KaTeX).
+
+`ctx.registerSelectionAction({ id, label, ariaLabel?, icon?, when?, run })` appends a
+button to the session text-selection toolbar. Optional `icon` markup must be safe inline
+`<svg>` (scripts, event handlers, `javascript:`/`data:` URLs and embedded active elements
+are rejected). Throwing `when` or `run` callbacks fail closed and report through the plugin
+error surface.
 
 ### Actions
 

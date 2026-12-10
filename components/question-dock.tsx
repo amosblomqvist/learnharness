@@ -957,11 +957,11 @@ function QuestionDockForm({
 				{qd.mode === "multi-select" && " · select all that apply"}
 			</div>
 			<div className={QC_QUESTION}>
-				<ToolContentResponse>{qd.question}</ToolContentResponse>
+				<ToolContentResponse decorationScope="teaching:prompt">{qd.question}</ToolContentResponse>
 			</div>
 			{qd.context && (
 				<div className={QC_CONTEXT}>
-					<ToolContentResponse>{qd.context}</ToolContentResponse>
+					<ToolContentResponse decorationScope="teaching:prompt">{qd.context}</ToolContentResponse>
 				</div>
 			)}
 		</div>

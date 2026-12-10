@@ -217,12 +217,17 @@ describe("controlled plugin UI", () => {
 			{ ...props, icon: 42 as unknown as string }, { ...props, iconOnly: "yes" as unknown as boolean },
 			{ ...props, iconOnly: true }, { ...props, iconOnly: true, icon: "  " },
 			{ ...props, iconOnly: true, icon, label: "  " },
+			{ ...props, icon: '<svg><img srcset="https://evil/p.png 1x"/></svg>' },
+			{ ...props, icon: "<svg><style>body{display:none}</style></svg>" },
+			{ ...props, icon: '<svg><rect style="fill:u\\72 l(https://evil/x)"/></svg>' },
+			{ ...props, icon: "<svg><path href = https://evil/x/></svg>" },
 		];
 		try {
 			for (const value of invalid) assert.throws(() => ui.mountButton(target, value, { signal: scope.signal }), TypeError);
 			assert.equal(target.textContent, "caller-owned"); assert.equal(store.getSnapshot().length, 0);
 			const handle = ui.mountButton(target, props, { signal: scope.signal }), snapshot = store.getSnapshot();
 			assert.throws(() => handle.update({ label: "Not accepted", iconOnly: true }), TypeError);
+			assert.throws(() => handle.update({ icon: '<svg><animateTransform attributeName="transform"/></svg>' }), TypeError);
 			assert.equal(store.getSnapshot(), snapshot); assert.equal((snapshot[0]!.props as PluginButtonProps).label, "Run");
 			scope.abort(); handle.update({ iconOnly: true }); handle.dispose();
 			ui.mountButton(target, invalid[0]!, { signal: scope.signal });

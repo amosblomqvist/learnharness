@@ -1,6 +1,6 @@
 "use client";
 
-import { transcriptMath } from "@/components/transcript-math";
+import { rehypeTranscriptMath, transcriptMath, transcriptMathRemarkOnly } from "@/components/transcript-math";
 import { Button } from "@/components/ui/button";
 import {
   ButtonGroup,
@@ -18,7 +18,7 @@ import { code } from "@streamdown/code";
 
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
-import type { LhViewMessage } from "@/src/core";
+import type { LhViewMessage, PluginInlineDecoratorScope } from "@/src/core";
 import {
   createContext,
   memo,
@@ -27,6 +27,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
 } from "react";
 import remarkBreaks from "remark-breaks";
 import {
@@ -38,6 +39,12 @@ import {
 import { mdComponents } from "@/components/md-blocks";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
 import { rehypeGluePunctuation } from "@/components/md-nobreak";
+import {
+  getActiveInlineDecoratorSourceVersion,
+  rehypePluginInlineDecorators,
+  subscribeActiveInlineDecoratorSource,
+} from "@/components/md-inline-decorators";
+import { usePluginManager } from "@/components/plugins";
 import { gapBlanksHandlers } from "@/components/md-gap-blanks";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
@@ -335,6 +342,8 @@ export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
    * like $[n,\infty)$ as an unfinished link and appends
    * "](streamdown:incomplete-link)". */
   streaming?: boolean;
+  /** Optional inline plugin decorator scope (static mode only; omitted/undefined keeps decoration off). */
+  decorationScope?: PluginInlineDecoratorScope;
 };
 
 // Type-only version skew: @streamdown/code bundles shiki@3 types while
@@ -365,6 +374,15 @@ export const streamdownPlugins = {
   math: transcriptMath,
 } as unknown as PluginConfig;
 
+/** Streamdown plugins for MessageResponse and ReasoningMarkdown, where
+ * `rehypeTranscriptMath` runs explicitly inside `rehypePlugins` before
+ * inline decorators and punctuation glue instead of running a second time
+ * in Streamdown's trailing math slot. */
+export const messageStreamdownPlugins = {
+  ...streamdownPlugins,
+  math: transcriptMathRemarkOnly,
+} as unknown as PluginConfig;
+
 // Remend's incomplete-HTML heuristic mistakes `<b` in `$a<b$` for a
 // partial tag and deletes the remaining source before math can tokenize.
 // Preserve that text (unfinished prose HTML may show literally); Streamdown's
@@ -384,25 +402,77 @@ export const streamdownRemend = {
 // blocked by the sanitize step; the app's image and SVG cards don't render
 // through markdown. Links are unchanged.
 //
-// Punctuation glue (components/md-nobreak.ts) runs last in this list:
-// after sanitize/harden (its class survives) and before rehype-katex, which
-// Streamdown appends after the list.
+// Rehype order: raw → sanitize → harden → rehypeTranscriptMath →
+// [rehypePluginInlineDecorators] → rehypeGluePunctuation. Inline math is
+// rendered by KaTeX first so inline decorators can match atomic inline
+// formulas (including hybrid terms like `$H^+$-pump`), and punctuation glue
+// runs last over inline code, inline KaTeX, and compact math decorators.
 const [hardenPlugin, hardenOptions] = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
-export const streamdownRehypePlugins = [
+const baseRehypePlugins = [
   ...Object.values({
     ...defaultRehypePlugins,
     harden: [hardenPlugin, { ...hardenOptions, allowedImagePrefixes: [] }],
   }),
+  rehypeTranscriptMath,
+];
+export const streamdownRehypePlugins = [
+  ...baseRehypePlugins,
   rehypeGluePunctuation,
 ] as NonNullable<StreamdownProps["rehypePlugins"]>;
 
+/** Bounded (<= 4) scope-keyed rehype pipelines so Streamdown's ProcessorCache
+ * stays small while reading live decorators via the module-level active source. */
+export const scopedRehypePlugins: Record<
+  PluginInlineDecoratorScope,
+  NonNullable<StreamdownProps["rehypePlugins"]>
+> = {
+  "teaching:settled": [
+    ...baseRehypePlugins,
+    [rehypePluginInlineDecorators, { scope: "teaching:settled" }],
+    rehypeGluePunctuation,
+  ] as NonNullable<StreamdownProps["rehypePlugins"]>,
+  "teaching:prompt": [
+    ...baseRehypePlugins,
+    [rehypePluginInlineDecorators, { scope: "teaching:prompt" }],
+    rehypeGluePunctuation,
+  ] as NonNullable<StreamdownProps["rehypePlugins"]>,
+  "practice:settled": [
+    ...baseRehypePlugins,
+    [rehypePluginInlineDecorators, { scope: "practice:settled" }],
+    rehypeGluePunctuation,
+  ] as NonNullable<StreamdownProps["rehypePlugins"]>,
+  "practice:prompt": [
+    ...baseRehypePlugins,
+    [rehypePluginInlineDecorators, { scope: "practice:prompt" }],
+    rehypeGluePunctuation,
+  ] as NonNullable<StreamdownProps["rehypePlugins"]>,
+};
+
+const noopSubscribe = () => () => {};
+const zeroRevision = () => 0;
+
 export const MessageResponse = memo(
-  ({ className, children, streaming = false, mode, parseIncompleteMarkdown, ...props }: MessageResponseProps) => {
+  ({ className, children, streaming = false, mode, parseIncompleteMarkdown, decorationScope, ...props }: MessageResponseProps) => {
     const renderMode = mode ?? (streaming || props.isAnimating ? "streaming" : "static");
     const repair = parseIncompleteMarkdown ?? (renderMode === "streaming");
     // Streamdown's memo compares mode, but not parseIncompleteMarkdown.
     // Explicit repair overrides can change even with identical text/mode.
     const repairKey = parseIncompleteMarkdown === undefined ? "default" : String(parseIncompleteMarkdown);
+    const manager = usePluginManager();
+    const decorate = renderMode === "static" && decorationScope !== undefined;
+    const decoratorRevision = useSyncExternalStore(
+      decorate
+        ? (manager ? manager.subscribeInlineDecorators : subscribeActiveInlineDecoratorSource)
+        : noopSubscribe,
+      decorate
+        ? (manager ? manager.getInlineDecoratorRevision : getActiveInlineDecoratorSourceVersion)
+        : zeroRevision,
+      zeroRevision,
+    );
+    const streamdownKey =
+      renderMode === "static"
+        ? `${repairKey}:${decorationScope ?? "none"}:${manager ? "m" : "s"}:${decoratorRevision}`
+        : `${repairKey}:streaming`;
     // Legacy backslash delimiters are converted in a single linear scan;
     // native dollar math passes through to Streamdown unchanged. Incomplete
     // legacy spans are left for a later render when their closer arrives.
@@ -413,7 +483,7 @@ export const MessageResponse = memo(
 
     return (
       <Streamdown
-        key={repairKey}
+        key={streamdownKey}
         className={cn(
           // Source Sans 3 + emphasis-color tokens on every markdown surface
           // (labels stay JetBrains Mono). Unlayered plain CSS wins over text-sm.
@@ -421,8 +491,8 @@ export const MessageResponse = memo(
           className
         )}
         components={mdComponents}
-        plugins={streamdownPlugins}
-        rehypePlugins={streamdownRehypePlugins}
+        plugins={messageStreamdownPlugins}
+        rehypePlugins={decorate ? scopedRehypePlugins[decorationScope] : streamdownRehypePlugins}
         remend={streamdownRemend}
         mode={renderMode}
         parseIncompleteMarkdown={repair}

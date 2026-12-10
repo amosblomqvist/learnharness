@@ -2,10 +2,16 @@ import type {
 	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
 	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
 	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
+	PluginInlineDecorator, PluginInlineDecoratorEvent, PluginInlineDecoratorScope,
+	PluginOpenSideChatOptions, PluginSelectionAction, PluginSelectionContext,
 } from "@/src/core";
 
 import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
 import { orderSubmissionInterceptors, type SubmissionInterceptorRegistration } from "./plugin-submission-runner.ts";
+import { DEFAULT_INLINE_DECORATOR_SCOPES, isInlineDecoratorScope, type InlineDecoratorEntry } from "./md-inline-decorators.ts";
+import { isValidPluginSvgIcon } from "./plugin-svg-icon.ts";
+import type { CapturedSelection } from "./selection-text.ts";
+import type { SelectionAction } from "./selection-toolbar.tsx";
 
 export type PluginMount = (container: HTMLElement, signal: AbortSignal) => ReturnType<PluginView["mount"]>;
 export interface PluginRendererRegistration<T> {
@@ -16,6 +22,13 @@ export type CodeBlockRegistration = PluginRendererRegistration<PluginCodeBlockRe
 export type ToolRendererRegistration = PluginRendererRegistration<PluginToolRenderer>;
 export type QuestionRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginQuestionRenderer>;
 export type ProblemRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginProblemRenderer>;
+export interface SelectionActionRegistration {
+	readonly key: string;
+	readonly pluginId: string;
+	readonly action: PluginSelectionAction;
+	isCurrent(): boolean;
+	report(error: unknown): void;
+}
 export interface FrontendPlugin {
 	info: PluginInfo;
 	phase: "disabled" | "loading" | "active" | "error";
@@ -35,6 +48,7 @@ export interface PluginSnapshot {
 	readonly toolRenderers: readonly ToolRendererRegistration[];
 	readonly questionRenderers?: readonly QuestionRendererRegistration[];
 	readonly problemRenderers?: readonly ProblemRendererRegistration[];
+	readonly selectionActions?: readonly SelectionActionRegistration[];
 	directory: string;
 	conflicts: readonly { id: string; error: string }[];
 	loading: boolean;
@@ -65,6 +79,8 @@ interface Lifecycle {
 	questionRenderers: Map<string, QuestionRendererRegistration>;
 	problemRenderers: Map<string, ProblemRendererRegistration>;
 	submissionInterceptors: Map<string, SubmissionInterceptorRegistration>;
+	inlineDecorators: Map<string, InlineDecoratorEntry>;
+	selectionActions: Map<string, SelectionActionRegistration>;
 	settings?: PluginSettingsRegistration;
 	notifications: Set<(event: PluginNotification) => void>;
 	events: Set<(event: ServerEvent) => void>;
@@ -132,19 +148,34 @@ export class PluginFrontendManager {
 	private cleanupErrors = new Map<string, string>();
 	private rendererMounts = new WeakMap<object, Set<() => void>>();
 	private submissionPredicateErrors = new WeakMap<object, string>();
+	private decoratorMatchErrors = new WeakMap<object, string>();
+	private selectionPredicateErrors = new WeakMap<object, string>();
+	private inlineDecoratorRevision = 0;
+	private inlineDecoratorListeners = new Set<() => void>();
 	private requestGeneration = 0;
 	private communityOffEpoch = 0;
 	private mutations = 0;
 	private disposed = false;
 	private started = false;
 	private shortcutPages = new Map<string, { read: () => PluginPageActionContext | undefined }>();
-	private snapshot: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: true, refreshing: false };
+	private sessionSideChats = new Map<string, { open: (options?: PluginOpenSideChatOptions) => boolean }>();
+	private snapshot: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], selectionActions: [], directory: "", conflicts: [], loading: true, refreshing: false };
 	constructor(private host: PluginHost) {}
 	getSnapshot = () => this.snapshot;
 	subscribe = (listener: () => void) => {
 		this.listeners.add(listener);
 		return () => { this.listeners.delete(listener); };
 	};
+	getInlineDecoratorRevision = () => this.inlineDecoratorRevision;
+	subscribeInlineDecorators = (listener: () => void) => {
+		this.inlineDecoratorListeners.add(listener);
+		return () => { this.inlineDecoratorListeners.delete(listener); };
+	};
+	private bumpInlineDecoratorRevision() {
+		if (this.disposed) return;
+		this.inlineDecoratorRevision++;
+		for (const listener of [...this.inlineDecoratorListeners]) listener();
+	}
 	private publish(patch: Partial<PluginSnapshot> = {}) {
 		if (this.disposed) return;
 		this.snapshot = { ...this.snapshot, ...patch,
@@ -152,6 +183,7 @@ export class PluginFrontendManager {
 			toolRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.toolRenderers.values()])),
 			questionRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.questionRenderers.values()])),
 			problemRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.problemRenderers.values()])),
+			selectionActions: Object.freeze([...this.lives.values()].flatMap(life => [...life.selectionActions.values()])),
 			plugins: this.infos.map(info => {
 			const life = this.lives.get(info.id);
 			return {
@@ -208,9 +240,12 @@ export class PluginFrontendManager {
 		if (this.lives.get(life.id) === life) this.lives.delete(life.id);
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
+		const hadInlineDecorators = life.inlineDecorators.size > 0;
 		life.views.clear(); life.actions.clear(); life.placements.clear(); life.actionBusy.clear(); life.settings = undefined;
 		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
+		life.inlineDecorators.clear(); life.selectionActions.clear();
 		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
+		if (hadInlineDecorators) this.bumpInlineDecoratorRevision();
 		const cleanups = [...life.cleanups].reverse();
 		life.cleanups.clear();
 		for (const cleanup of cleanups) this.disposeCallback(life, cleanup);
@@ -272,7 +307,7 @@ export class PluginFrontendManager {
 			const life: Lifecycle = {
 				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 				activation: Promise.resolve(), tasks: new Set(),
-				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
+				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(), inlineDecorators: new Map(), selectionActions: new Map(),
 				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 			};
 			this.cleanupErrors.delete(info.id);
@@ -300,7 +335,7 @@ export class PluginFrontendManager {
 			if (typeof handler !== "function") throw new Error(`Plugin registration ${callback} must be a function`);
 			if (callback === "run") {
 				const action = item as PluginAction;
-				if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin action icon must be SVG markup");
+				if (action.icon !== undefined && !isValidPluginSvgIcon(action.icon)) throw new Error("Plugin action icon must be safe inline SVG markup");
 				if (action.disabled !== undefined && typeof action.disabled !== "boolean" && typeof action.disabled !== "function") throw new Error("Plugin action disabled must be boolean or a predicate");
 			}
 			if (map.has(item.id)) throw new Error(`Duplicate plugin registration: ${item.id}`);
@@ -450,6 +485,104 @@ export class PluginFrontendManager {
 				life.problemRenderers.set(owned.id, registration); this.publish();
 				return () => { if (life.problemRenderers.get(owned.id) === registration) { life.problemRenderers.delete(owned.id); this.publish(); } };
 			},
+			registerInlineDecorator: (decorator: PluginInlineDecorator) => {
+				if (!this.current(life)) return () => {};
+				if (!decorator || typeof decorator.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(decorator.id)) {
+					throw new Error("Plugin inline decorator id must be a route-safe string of 1–128 characters, starting with a letter or number");
+				}
+				if (typeof decorator.match !== "function") throw new Error("Plugin inline decorator match must be a function");
+				for (const hook of ["onEnter", "onLeave", "onActivate"] as const) {
+					if (decorator[hook] !== undefined && typeof decorator[hook] !== "function") {
+						throw new Error(`Plugin inline decorator ${hook} must be a function`);
+					}
+				}
+				let scopes: readonly PluginInlineDecoratorScope[] = DEFAULT_INLINE_DECORATOR_SCOPES;
+				if (decorator.scopes !== undefined) {
+					if (!Array.isArray(decorator.scopes) || decorator.scopes.length === 0 || decorator.scopes.some(scope => !isInlineDecoratorScope(scope))) {
+						throw new Error("Plugin inline decorator scopes must be a nonempty array of valid rendering scopes");
+					}
+					scopes = Object.freeze([...new Set(decorator.scopes)]);
+				}
+				if (life.inlineDecorators.has(decorator.id)) throw new Error(`Duplicate plugin inline decorator: ${decorator.id}`);
+				const ownedDecorator: PluginInlineDecorator = Object.freeze({
+					id: decorator.id,
+					scopes,
+					match: decorator.match.bind(decorator),
+					...(decorator.onEnter ? { onEnter: decorator.onEnter.bind(decorator) } : {}),
+					...(decorator.onLeave ? { onLeave: decorator.onLeave.bind(decorator) } : {}),
+					...(decorator.onActivate ? { onActivate: decorator.onActivate.bind(decorator) } : {}),
+				});
+				const entry: InlineDecoratorEntry = Object.freeze({
+					qualifiedId: `${life.id}/${decorator.id}`,
+					pluginId: life.id,
+					decorator: ownedDecorator,
+					scopes,
+					reportError: (error: unknown) => {
+						const text = message(error);
+						if (this.decoratorMatchErrors.get(entry) === text) return;
+						this.decoratorMatchErrors.set(entry, text);
+						queueMicrotask(() => {
+							if (this.current(life) && life.inlineDecorators.get(ownedDecorator.id) === entry) this.report(life, error);
+						});
+					},
+				});
+				life.inlineDecorators.set(ownedDecorator.id, entry);
+				this.bumpInlineDecoratorRevision();
+				let registered = true;
+				return () => {
+					if (!registered) return;
+					registered = false;
+					if (life.inlineDecorators.get(ownedDecorator.id) === entry) {
+						life.inlineDecorators.delete(ownedDecorator.id);
+						this.bumpInlineDecoratorRevision();
+					}
+				};
+			},
+			refreshInlineDecorators: () => {
+				if (this.current(life)) this.bumpInlineDecoratorRevision();
+			},
+			registerSelectionAction: (action: PluginSelectionAction) => {
+				if (!this.current(life)) return () => {};
+				if (!action || typeof action.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(action.id)) {
+					throw new Error("Plugin selection action id must be a route-safe string of 1–128 characters, starting with a letter or number");
+				}
+				if (typeof action.label !== "string" || !action.label.trim()) throw new Error("Plugin selection action label must be a nonempty string");
+				if (action.ariaLabel !== undefined && (typeof action.ariaLabel !== "string" || !action.ariaLabel.trim())) {
+					throw new Error("Plugin selection action ariaLabel must be a nonempty string");
+				}
+				if (action.icon !== undefined && !isValidPluginSvgIcon(action.icon)) {
+					throw new Error("Plugin selection action icon must be safe inline SVG markup");
+				}
+				if (action.when !== undefined && typeof action.when !== "function") throw new Error("Plugin selection action when must be a function");
+				if (typeof action.run !== "function") throw new Error("Plugin selection action run must be a function");
+				if (life.selectionActions.has(action.id)) throw new Error(`Duplicate plugin selection action: ${action.id}`);
+				const ownedAction: PluginSelectionAction = Object.freeze({
+					id: action.id,
+					label: action.label.trim(),
+					...(action.ariaLabel !== undefined ? { ariaLabel: action.ariaLabel.trim() } : {}),
+					...(action.icon !== undefined ? { icon: action.icon.trim() } : {}),
+					...(action.when ? { when: action.when.bind(action) } : {}),
+					run: action.run.bind(action),
+				});
+				const registration: SelectionActionRegistration = Object.freeze({
+					key: `${life.id}/${ownedAction.id}`,
+					pluginId: life.id,
+					action: ownedAction,
+					isCurrent: () => this.current(life) && life.selectionActions.get(ownedAction.id) === registration,
+					report: (error: unknown) => this.report(life, error),
+				});
+				life.selectionActions.set(ownedAction.id, registration);
+				this.publish();
+				let registered = true;
+				return () => {
+					if (!registered) return;
+					registered = false;
+					if (life.selectionActions.get(ownedAction.id) === registration) {
+						life.selectionActions.delete(ownedAction.id);
+						this.publish();
+					}
+				};
+			},
 			registerSettings,
 			call: async <T>(operation: string, input?: unknown) => {
 				if (!this.current(life)) throw new Error("Plugin is no longer active");
@@ -488,6 +621,13 @@ export class PluginFrontendManager {
 				openSession: id => { if (this.current(life)) this.host.navigate(`/chat/${encodeURIComponent(id)}`); },
 				openView: id => { if (this.current(life)) this.host.navigate(pluginViewPath(info.id, id)); },
 				openSettings: () => { if (this.current(life)) this.host.openSettings?.(info.id); },
+				openSideChat: (options?: PluginOpenSideChatOptions): boolean => {
+					if (!this.current(life)) return false;
+					const handler = this.sessionSideChats.get(this.host.pathname());
+					if (!handler) return false;
+					try { return handler.open(options) === true; }
+					catch { return false; }
+				},
 			},
 		};
 		try {
@@ -626,6 +766,98 @@ export class PluginFrontendManager {
 		this.shortcutPages.set(pathname, entry);
 		return () => { if (this.shortcutPages.get(pathname) === entry) this.shortcutPages.delete(pathname); };
 	}
+	/** Route-keyed side-chat opener bound strictly by an active session page. */
+	registerSessionSideChat(pathname: string, open: (options?: PluginOpenSideChatOptions) => boolean) {
+		const entry = { open };
+		this.sessionSideChats.set(pathname, entry);
+		return () => { if (this.sessionSideChats.get(pathname) === entry) this.sessionSideChats.delete(pathname); };
+	}
+	getInlineDecorators(scope: PluginInlineDecoratorScope): readonly InlineDecoratorEntry[] {
+		const out: InlineDecoratorEntry[] = [];
+		for (const life of this.lives.values()) {
+			if (!this.current(life)) continue;
+			for (const entry of life.inlineDecorators.values()) {
+				if (entry.scopes.includes(scope)) out.push(entry);
+			}
+		}
+		return out;
+	}
+	dispatchInlineDecoratorEvent(
+		qualifiedId: string,
+		kind: "enter" | "leave" | "activate",
+		detail: PluginInlineDecoratorEvent,
+	): void {
+		const slash = qualifiedId.indexOf("/");
+		if (slash <= 0) return;
+		const pluginId = qualifiedId.slice(0, slash);
+		const decoratorId = qualifiedId.slice(slash + 1);
+		const life = this.lives.get(pluginId);
+		if (!life || !this.current(life)) return;
+		const entry = life.inlineDecorators.get(decoratorId);
+		if (!entry) return;
+		const handler = kind === "enter" ? entry.decorator.onEnter : kind === "leave" ? entry.decorator.onLeave : entry.decorator.onActivate;
+		if (typeof handler !== "function") return;
+		try {
+			void Promise.resolve(handler(detail)).catch(error => this.report(life, error));
+		} catch (error) {
+			this.report(life, error);
+		}
+	}
+	buildSelectionActions({ sessionId, sessionKind }: { sessionId: string; sessionKind: "teaching" | "practice" }): SelectionAction[] {
+		const toContext = (capture: CapturedSelection): PluginSelectionContext => Object.freeze({
+			text: capture.selector.text,
+			sourceMessageId: capture.messageId,
+			sessionId,
+			sessionKind,
+			selector: Object.freeze({
+				text: capture.selector.text,
+				start: capture.selector.start,
+				end: capture.selector.end,
+				prefix: capture.selector.prefix,
+				suffix: capture.selector.suffix,
+			}),
+		});
+		const registrations = [...this.lives.values()]
+			.filter(life => this.current(life))
+			.flatMap(life => [...life.selectionActions.values()]);
+		return registrations.map((reg): SelectionAction => ({
+			id: `plugin:${reg.key}`,
+			label: reg.action.label,
+			ariaLabel: reg.action.ariaLabel ?? reg.action.label,
+			...(reg.action.icon ? { iconSvg: reg.action.icon } : {}),
+			visible: (capture) => {
+				if (!reg.isCurrent()) return false;
+				if (!reg.action.when) return true;
+				try {
+					const shown = reg.action.when(toContext(capture)) === true;
+					this.selectionPredicateErrors.delete(reg);
+					return shown;
+				} catch (error) {
+					const text = message(error);
+					if (this.selectionPredicateErrors.get(reg) !== text) {
+						this.selectionPredicateErrors.set(reg, text);
+						queueMicrotask(() => { if (reg.isCurrent()) reg.report(error); });
+					}
+					return false;
+				}
+			},
+			onSelect: (capture) => {
+				if (!reg.isCurrent()) return false;
+				try {
+					const outcome = reg.action.run(toContext(capture));
+					if (outcome && typeof (outcome as Promise<unknown>).then === "function") {
+						void Promise.resolve(outcome).catch(error => { if (reg.isCurrent()) reg.report(error); });
+						return true;
+					}
+					return outcome !== false;
+				} catch (error) {
+					reg.report(error);
+					return false;
+				}
+			},
+			onError: (error) => { if (reg.isCurrent()) reg.report(error); },
+		}));
+	}
 	shortcutPageContext(): PluginPageActionContext | undefined {
 		if (this.disposed) return;
 		const pathname = this.host.pathname(), page = this.shortcutPages.get(pathname);
@@ -736,8 +968,10 @@ export class PluginFrontendManager {
 		if (!this.disposed) {
 			this.disposed = true; this.requestGeneration++;
 			this.shortcutPages.clear();
+			this.sessionSideChats.clear();
 			for (const life of [...this.lives.values()]) this.stop(life);
 			this.listeners.clear();
+			this.inlineDecoratorListeners.clear();
 		}
 		return Promise.all([...this.teardowns.values()]).then(() => {});
 	}

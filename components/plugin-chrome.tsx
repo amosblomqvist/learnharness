@@ -8,6 +8,7 @@ import { usePlugins } from "@/components/plugins";
 import { useSidebar } from "@/components/sidebar";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { MenuShell } from "@/components/menu-shell";
+import { isValidPluginSvgIcon } from "@/components/plugin-svg-icon";
 import { Hint } from "@/components/ui/hint";
 
 export interface PlacedPluginAction {
@@ -41,7 +42,7 @@ export function pluginActionDisabled(action: PluginAction, context: PluginAction
 }
 
 function ActionIcon({ action }: { action: PluginAction }) {
-	return action.icon
+	return action.icon && isValidPluginSvgIcon(action.icon)
 		? <span aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: action.icon }} />
 		: <PuzzleIcon aria-hidden="true" className="size-4 shrink-0" />;
 }

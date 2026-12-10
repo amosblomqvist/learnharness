@@ -889,3 +889,69 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* Inline plugin prose decorators (components/md-inline-decorators.ts):
+   plain selectable spans with subtle underline affordance driven by shared
+   --lh-decorator-underline-* tokens across prose, inner .lh-nobreak groups,
+   and inline KaTeX formulas (.katex-html::after), explicit color/underline
+   transitions (never transition: all), keyboard-only focus ring, and
+   reduced-motion respect. */
+.lh-plugin-inline-decorator {
+	cursor: pointer;
+	text-decoration-line: underline;
+	text-decoration-style: var(--lh-decorator-underline-style, dotted);
+	text-decoration-thickness: var(--lh-decorator-underline-thickness, 1px);
+	text-underline-offset: 0.2em;
+	text-decoration-color: var(--lh-decorator-underline-color, color-mix(in oklab, currentColor 42%, transparent));
+	border-radius: 0.1875rem;
+	transition: color 120ms ease, text-decoration-color 120ms ease;
+}
+
+.lh-plugin-inline-decorator .lh-nobreak {
+	text-decoration-line: inherit;
+	text-decoration-style: inherit;
+	text-decoration-thickness: inherit;
+	text-decoration-color: inherit;
+	text-underline-offset: inherit;
+}
+
+.lh-plugin-inline-decorator .katex-html {
+	position: relative;
+}
+
+.lh-plugin-inline-decorator .katex-html::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0.08em;
+	border-bottom: var(--lh-decorator-underline-thickness, 1px) var(--lh-decorator-underline-style, dotted) var(--lh-decorator-underline-color, color-mix(in oklab, currentColor 42%, transparent));
+	pointer-events: none;
+	transition: border-bottom-color 120ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.lh-plugin-inline-decorator:hover {
+		text-decoration-color: var(--lh-decorator-underline-hover-color, var(--lh-accent, var(--primary)));
+	}
+
+	.lh-plugin-inline-decorator:hover .katex-html::after {
+		border-bottom-color: var(--lh-decorator-underline-hover-color, var(--lh-accent, var(--primary)));
+	}
+}
+
+.lh-plugin-inline-decorator:focus-visible {
+	box-shadow: 0 0 0 2px var(--ring);
+	text-decoration-color: var(--lh-decorator-underline-hover-color, var(--lh-accent, var(--primary)));
+}
+
+.lh-plugin-inline-decorator:focus-visible .katex-html::after {
+	border-bottom-color: var(--lh-decorator-underline-hover-color, var(--lh-accent, var(--primary)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-plugin-inline-decorator,
+	.lh-plugin-inline-decorator .katex-html::after {
+		transition: none;
+	}
+}

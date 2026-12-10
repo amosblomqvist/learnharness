@@ -89,7 +89,8 @@ import { CitationActionsContext, type CitationActions } from "@/components/citat
 import { CitationCommentPopover } from "@/components/citation-comment-popover";
 import { revealCitationSource } from "@/components/citation-source";
 import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadPopover } from "@/components/side-thread";
-import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import { useSideThread, buildPluginSideChatOpenArgs, type SideThreadOpenArgs } from "@/components/use-side-thread";
+import { useInlineDecoratorEvents } from "@/components/inline-decorator-events";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDock, type PluginProblemDockProps } from "./plugin-problem-dock";
@@ -101,7 +102,7 @@ import { GraphContextCard, type GraphContextData } from "@/components/graph-cont
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
-import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
+import { createPluginSessionActionContext, type PluginInlineDecoratorScope, type PluginOpenSideChatOptions, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
@@ -318,7 +319,8 @@ export function Chat({
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
 	const pathname = usePathname();
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef });
-	const { manager: pluginManager } = usePlugins();
+	const { manager: pluginManager, snapshot: pluginSnapshot } = usePlugins();
+	useInlineDecoratorEvents(sessionFindScopeRef, pluginManager, controller);
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
 	const [submissionRunner] = useState(() => new PluginSubmissionRunner(() => submissionChanged(n => n + 1)));
@@ -985,6 +987,7 @@ export function Chat({
 	 * is null, and the thinking field is left alone by design. */
 	const dictationWasActiveRef = useRef(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
+	const getComposerInput = useCallback(() => composerInputRef.current, []);
 
 	// CITE (2026-10-31): selected tutor text → a citation chip in the
 	// composer, then its comment popover. The transcript's scroll element
@@ -1027,17 +1030,30 @@ export function Chat({
 			if (navigation === sideNavigation.current) sideThread.close(id);
 		}, () => {}); // Keep the companion and its dictation error visible.
 	}, [recording.finishFor, sideThread.state?.threadId, sideThread.close]);
-	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
-		const navigation = ++sideNavigation.current;
-		const current = sideThread.state;
+	const openSideThread = useCallback((args: SideThreadOpenArgs): boolean => {
 		const source = args.sourceMessageId ?? args.passage?.sourceMessageId ?? (args.questionCallId ? nativeMessages.find((message) => message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
-		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
+		const targetSegmentId = sideSegmentId(nativeMessages, source);
+		if (!targetSegmentId) return false;
+		const navigation = ++sideNavigation.current;
+		const current = sideThread.state;
+		if (current && current.segmentId !== targetSegmentId && recording.active && recording.destinationId === `side:${current.threadId}`) {
 			void recording.finishFor(`side:${current.threadId}`).then(() => {
 				if (navigation === sideNavigation.current) sideThread.open(args);
 			}, () => {});
 		} else sideThread.open(args);
+		return true;
 	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state]);
+	const openPluginSideChatRef = useRef<(options?: PluginOpenSideChatOptions) => boolean>(() => false);
+	openPluginSideChatRef.current = (options?: PluginOpenSideChatOptions) => {
+		const args = buildPluginSideChatOpenArgs(nativeMessages, options);
+		if (!args) return false;
+		return openSideThread(args);
+	};
+	useLayoutEffect(
+		() => pluginManager?.registerSessionSideChat(`/chat/${encodeURIComponent(chatId)}`, (options) => openPluginSideChatRef.current(options)),
+		[pluginManager, chatId],
+	);
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
 		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
 	const sideDictationFor = (id: string) => {
@@ -1076,7 +1092,14 @@ export function Chat({
 	}, [toggleQuestionThread]);
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
-	const selectionActions = useMemo(() => [citeAction, ...sideActions], [citeAction, sideActions]);
+	const pluginSelectionActions = useMemo(
+		() => pluginManager?.buildSelectionActions({
+			sessionId: chatId,
+			sessionKind: kind === "practice" ? "practice" : "teaching",
+		}) ?? [],
+		[pluginManager, pluginSnapshot.selectionActions, chatId, kind],
+	);
+	const selectionActions = useMemo(() => [citeAction, ...sideActions, ...pluginSelectionActions], [citeAction, sideActions, pluginSelectionActions]);
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
@@ -1621,6 +1644,12 @@ export function Chat({
 	};
 
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
+	const transcriptDecorationScope: PluginInlineDecoratorScope = kind === "practice"
+		? (activeProblem ? "practice:prompt" : "practice:settled")
+		: "teaching:settled";
+	const sideThreadDecorationScope: PluginInlineDecoratorScope = kind === "practice"
+		? (activeProblem ? "practice:prompt" : "practice:settled")
+		: (pending || pluginOwnsDock ? "teaching:prompt" : "teaching:settled");
 
 	return (
 		<ChatActionsContext.Provider
@@ -1949,7 +1978,7 @@ export function Chat({
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														return (
 															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+																<MessageResponse streaming={streamingMarkdown} decorationScope={transcriptDecorationScope}>{part.text}</MessageResponse>
 															</div>
 														);
 													}
@@ -2193,6 +2222,7 @@ export function Chat({
 							key={sideThread.state.threadId}
 							state={sideThread.state}
 							chatId={chatId}
+							decorationScope={sideThreadDecorationScope}
 							draft={sideThread.draftFor(sideThread.state.threadId)}
 							readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
 							dictation={sideDictationFor(sideThread.state.threadId)}
@@ -2211,11 +2241,12 @@ export function Chat({
 					<SideThreadPopover
 						state={sideThread.state}
 						chatId={chatId}
+						decorationScope={sideThreadDecorationScope}
 						draft={sideThread.draftFor(sideThread.state.threadId)}
 						readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
 						dictation={sideDictationFor(sideThread.state.threadId)}
 						onDraftChange={sideThread.saveDraft.bind(null, sideThread.state.threadId)}
-						composer={() => composerInputRef.current}
+						composer={getComposerInput}
 						onAsk={(text, retry) => sideThread.ask(text, retry, sideThread.state!.threadId)}
 						onStop={sideThread.stop}
 						onExpand={sideThread.expand}

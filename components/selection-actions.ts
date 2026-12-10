@@ -8,6 +8,8 @@
  * toolbar comes back once scrolling settles.
  */
 
+export { isValidPluginSvgIcon } from "./plugin-svg-icon";
+
 export type SelectionActionPoint = { x: number; y: number };
 export type RectLike = { left: number; top: number; right: number; bottom: number };
 export type SelectionDismissReason = "interaction" | "cancel";

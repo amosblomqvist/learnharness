@@ -69,7 +69,7 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 		<div data-testid="problem-card" className="lh-card-enter my-1 rounded-xl border bg-card p-4">
 			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
 			<div className="lh-prose text-[15px]">
-				<ToolContentResponse>{statement}</ToolContentResponse>
+				<ToolContentResponse decorationScope="practice:prompt">{statement}</ToolContentResponse>
 			</div>
 		</div>
 	);
@@ -132,7 +132,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 			    (owner round 3): the same quiet 50% register as quiz explanations. */}
 			{verdict.length > 0 && (
 				<div className="text-sm text-foreground/50">
-					<ToolContentResponse>{verdict}</ToolContentResponse>
+					<ToolContentResponse decorationScope="practice:settled">{verdict}</ToolContentResponse>
 				</div>
 			)}
 			{/* Then the divider, then the labeled model solution (Slice G: the
@@ -143,7 +143,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 					<div>
 						<div className="mb-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Model solution</div>
 						<div className="lh-prose text-[15px]">
-							<ToolContentResponse>{reveal}</ToolContentResponse>
+							<ToolContentResponse decorationScope="practice:settled">{reveal}</ToolContentResponse>
 						</div>
 					</div>
 				</>
