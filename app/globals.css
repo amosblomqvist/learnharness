@@ -835,6 +835,11 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	overscroll-behavior-x: contain;
 	scrollbar-width: thin;
 }
+/* Scrollbar and nonbutton portions of the genuinely overflowing rail are
+   interactive in Electron too; the ordinary blank drag strip is unchanged. */
+.lh-electron .lh-drag:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow][data-top-bar-overflow] {
+	-webkit-app-region: no-drag;
+}
 .lh-wco-floating {
 	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
 	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px) - var(--lh-panel-reveal-offset, 0px)));

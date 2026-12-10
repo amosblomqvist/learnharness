@@ -296,8 +296,10 @@ exist. Explicit new opens select and request visible presentation. Desktop frame
 for the panel minimum and a 320 CSS-pixel main column temporarily suppress the pane,
 using the same hide eligibility and focus rules without changing the explicit open/hidden
 choice. It automatically returns when there is sufficient room if requested visible;
-a reveal click while suppressed requests a wider desktop window, and only actual room
-restores it. The reveal keeps its own native-gutter-safe slot when the main session's
+a reveal click while suppressed requests a wider desktop window (allowing for native
+frame insets and rounding drift), and only actual room restores it. If the work area
+cannot fit the minimum, entries remain mounted and the reveal remains available.
+The reveal keeps its own native-gutter-safe slot when the main session's
 chrome overflows; the remaining controls can scroll horizontally. Plain browser tabs
 remain freely openable at narrow sizes. Switching tabs retains mounted content but hides
 and inactivates other entries. Closing/disposal removes only the exact entry; closing an

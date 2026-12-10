@@ -288,6 +288,19 @@ export function panelMinimumFrame(chromeMinimum: number): number {
 	return 320 + Math.max(240, chromeMinimum);
 }
 
+/** Widening is a request, not a relaxation of the actual minimum. Native
+ * WCO/viewport lengths reround on resize (one native DIP is up to 1.34 CSS
+ * px at the supported .75 zoom); client/frame integer measurement can also
+ * differ by a CSS pixel. Reserve four CSS px so a one-shot reveal clears
+ * these errors. The desktop still caps the request at the actual work area. */
+export function panelExpansionTarget(minimumFrame: number, outsideFrame: number, sidebarRequested: boolean, sidebarWidth: number, sidebarThreshold: number): number {
+	const margin = 4;
+	let target = Math.ceil(minimumFrame + outsideFrame + margin);
+	// Native ceil may add up to two CSS pixels before the sidebar threshold.
+	if (sidebarRequested && target + 2 >= sidebarThreshold) target = Math.ceil(minimumFrame + Math.max(outsideFrame, sidebarWidth) + margin);
+	return target;
+}
+
 export function panelWidth(desired: number, total: number, chromeMinimum = 0): number {
 	const available = Math.max(0, total);
 	// Prefer both ordinary column minima. When WCO clearance cannot fit in

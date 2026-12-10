@@ -177,6 +177,7 @@ it("standard TopBar bounds overlay padding and gives the visible reveal a non-sc
 	assert.match(css, /header\.lh-wco-gutter:has\(> \[data-right-panel-reveal\]:not\(\[hidden\]\)\)\s*\{\s*padding-right: calc\(0\.75rem \+ var\(--lh-wco-right, 0px\)\);/);
 	const rail = /header:has\(> \[data-right-panel-reveal\]:not\(\[hidden\]\)\) > \[data-top-bar-flow\]\s*\{([^}]*)\}/.exec(css)?.[1];
 	assert.ok(rail); assert.match(rail, /min-width: 0;/); assert.match(rail, /overflow-x: auto;/);
+	assert.match(css, /\.lh-electron \.lh-drag:has\(> \[data-right-panel-reveal\]:not\(\[hidden\]\)\) > \[data-top-bar-flow\]\[data-top-bar-overflow\]\s*\{\s*-webkit-app-region: no-drag;/);
 });
 
 it("floating reveal and graph chrome reserve additive native overlay clearance", () => {

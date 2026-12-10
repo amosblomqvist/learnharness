@@ -9,7 +9,7 @@ import { useInteractionLayers } from "./interaction-layers";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { rootRem } from "./question-layout";
 import { SIDEBAR_AUTOCLOSE, useSidebar } from "./sidebar";
-import { NATIVE_SIDE_PANEL, panelChromeMinimum, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
+import { NATIVE_SIDE_PANEL, panelChromeMinimum, panelExpansionTarget, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
 
 const WIDTH_KEY = "lh:right-panel-width";
 const desiredByDocument = new WeakMap<Document, number>();
@@ -78,13 +78,7 @@ export function RightPanelRegion({ regionRef: region, native, onNativeClose }: {
 			const minimumFrame = panelMinimumFrame(chromeMinimum);
 			state.setNarrow(desktop && total < minimumFrame, () => {
 				const outside = Math.max(0, window.innerWidth - body.clientWidth);
-				let target = minimumFrame + outside;
-				// A suppressed sidebar can return at the wider viewport. Reserve
-				// its full rail if the expansion crosses that threshold.
-				// Native ceil at the lowest supported zoom (.75) may add up to
-				// two more CSS pixels; conservatively include the returning rail.
-				if (sidebarRequested && Math.ceil(target) + 2 >= SIDEBAR_AUTOCLOSE) target = minimumFrame + Math.max(outside, 18 * rem);
-				window.lh?.expandWindow(Math.ceil(target));
+				window.lh?.expandWindow(panelExpansionTarget(minimumFrame, outside, sidebarRequested, 18 * rem, SIDEBAR_AUTOCLOSE));
 			});
 			setGeometry(old => old.total === total && old.width === width && old.chromeMinimum === chromeMinimum ? old : { total, width, chromeMinimum });
 		};

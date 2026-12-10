@@ -311,15 +311,15 @@ try {
 	await syntheticWco(0); await check('Desktop overlay-only auto-restore');
 	assert.deepEqual(await requests(), []);
 	await syntheticWco(184); await waitHidden();
-	await click('[aria-label="Show right panel"]'); assert.deepEqual(await requests(), [968], 'expansion accounts for open sidebar plus WCO minimum');
-	await waitHidden(); await page.setViewport({ width: 968, height: 750 }); await check('Desktop minimum with sidebar');
+	await click('[aria-label="Show right panel"]'); assert.deepEqual(await requests(), [972], 'expansion accounts for open sidebar plus WCO minimum and rounding margin');
+	await waitHidden(); await page.setViewport({ width: 972, height: 750 }); await check('Desktop minimum with sidebar');
 	const minimum = await bounds(); assert.ok(minimum.main.width >= 319 && minimum.panel.width >= 359);
 	await assertPanelChromeClear(184, ['[aria-label="Hide right panel"]', '[aria-label="Close Showcase reader"]', '[aria-label="Close side conversation"]']);
 	await syntheticWco(69); await page.setViewport({ width: 320, height: 600 }); await waitHidden(); await delay(500);
 	assert.ok(await page.$eval('[data-page-frame]', e => Math.abs(e.clientWidth - 320) < 2), 'Electron sidebar auto-collapses');
 	assert.equal(await page.$eval('[data-right-panel-wco-probe]', e => e.getBoundingClientRect().width), 69, 'overlay stays measured even while hidden');
-	await click('[aria-label="Show right panel"]'); assert.deepEqual(await requests(), [968, 565]); await waitHidden();
-	await page.setViewport({ width: 565, height: 600 }); await check('Desktop zoomed minimum without sidebar');
+	await click('[aria-label="Show right panel"]'); assert.deepEqual(await requests(), [972, 569]); await waitHidden();
+	await page.setViewport({ width: 569, height: 600 }); await check('Desktop zoomed minimum without sidebar');
 	const narrow = await bounds(); assert.ok(narrow.main.width >= 319 && narrow.panel.width >= 244);
 	await selectOther(); await visible(helper);
 	assert.equal(await page.$eval(helper, e => e.value), 'Retained at narrow desktop');
@@ -327,7 +327,7 @@ try {
 	await page.setViewport({ width: 320, height: 600 }); await delay(350);
 	await page.setViewport({ width: 1440, height: 900 }); await delay(500); await waitHidden();
 	await click('[aria-label="Show right panel"]'); await check('Explicit reopen after resize');
-	assert.deepEqual(await requests(), [968, 565], 'no autoresize loop or expansion when already ample');
+	assert.deepEqual(await requests(), [972, 569], 'no autoresize loop or expansion when already ample');
 	console.log('Desktop suppression retains content, user intent, focus and actual width minima');
 	// At the same cramped geometry verify actual pointer hit priority, not
 	// merely the rail's parent rect: its nonwrapping children may overflow.
@@ -346,12 +346,12 @@ try {
 				const rail = button.closest('[data-top-bar-flow]');
 				button.scrollIntoView({ block: 'nearest', inline: 'center' });
 				const r = button.getBoundingClientRect();
-				return rail.scrollWidth > rail.clientWidth && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+				return rail.scrollWidth > rail.clientWidth && rail.hasAttribute('data-top-bar-overflow') && getComputedStyle(rail).webkitAppRegion === 'no-drag' && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
 			}), `${label}: overflow keeps plan reachable`);
 			await assertRevealClear(69, graph);
 		}
-		await click('[aria-label="Show right panel"]'); assert.deepEqual(await requests(), [565]); await waitHidden();
-		await page.setViewport({ width: 565, height: 600 }); await visible(panel);
+		await click('[aria-label="Show right panel"]'); assert.deepEqual(await requests(), [569]); await waitHidden();
+		await page.setViewport({ width: 569, height: 600 }); await visible(panel);
 		console.log(`${label} narrow reveal hit target passed`);
 	};
 	await narrowReveal('/', 'Graph', true);
@@ -368,7 +368,7 @@ try {
 	// Exercise the entire desktop zoom ladder at the smallest native window:
 	// the mock overlay scales inversely with zoom, just like the CSS env.
 	for (const zoom of [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]) {
-		const viewport = Math.floor(640 / zoom), overlay = 138 / zoom;
+		const viewport = Math.floor(640 / zoom), overlay = zoom === 1.5 ? 90.65625 : 137 / zoom;
 		await syntheticWco(overlay); await page.setViewport({ width: viewport, height: 600 }); await delay(350);
 		if (await page.$(panel)) await click('[aria-label="Hide right panel"]');
 		await waitHidden(); await assertRevealClear(overlay);
@@ -378,11 +378,28 @@ try {
 		if (after.length > count) {
 			assert.equal(after.length, count + 1);
 			const width = after.at(-1); assert.ok(width > viewport);
-			await waitHidden(); await page.setViewport({ width, height: 600 });
+			await waitHidden();
+			// WCO may reround by one native DIP when the outer width changes
+			// (real Windows at 1.5x: 90.65625 → 91.3229 CSS px).
+			// Simulate that plus a one-CSS-pixel viewport/frame shortfall.
+			await syntheticWco(overlay + 1 / zoom);
+			if (zoom === 2) {
+				await page.setViewport({ width: 512, height: 600 }); await delay(350); await waitHidden();
+				assert.equal((await requests()).length, after.length, 'impossible screen cap retains reveal without automatic retry');
+			}
+			await page.setViewport({ width: width - 1, height: 600 });
 		}
 		await visible(panel);
 	}
-	console.log('Reveal full hit target passes every synthetic desktop zoom');
+	console.log('Reveal full hit target and rerounding margin pass every synthetic desktop zoom');
+	// At ordinary width, a visible reveal must not turn the blank strip into
+	// a no-drag area, even after previously overflowing at high zoom.
+	await syntheticWco(138); await page.setViewport({ width: 1440, height: 900 }); await delay(500);
+	await click('[aria-label="Hide right panel"]'); await waitHidden();
+	await page.waitForFunction(() => {
+		const rail = document.querySelector('[data-top-bar-flow]');
+		return rail && rail.clientWidth > 0 && rail.scrollWidth === rail.clientWidth && !rail.hasAttribute('data-top-bar-overflow') && getComputedStyle(rail).webkitAppRegion === 'drag';
+	});
 	assert.deepEqual(forbidden, []); assert.deepEqual(errors, []);
 	console.log("Right-panel browser proof passed.");
 } catch (error) { console.error(logs.slice(-12_000)); throw error; }
