@@ -14,6 +14,18 @@ import { quoteFilePath } from "../src/core/file-paths.ts";
 import {
 	atSubscriptEnd, closeKeyboard, editableLatex, isMathToggle, mathModel, openKeyboard, revealBox, scriptTarget, setMathLiveLoader, storableLatex,
 } from "../components/math-chip.tsx";
+import { serializeCitation } from "../src/core/citations.ts";
+
+function installGlobals(entries: Record<string, unknown>) {
+	const previous = Object.keys(entries).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+	for (const [name, value] of Object.entries(entries)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+	return () => {
+		for (const [name, descriptor] of previous) {
+			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+			else delete (globalThis as Record<string, unknown>)[name];
+		}
+	};
+}
 
 /** Stands in for MathLive's field, which cannot mount under linkedom. It never fires `mount` by itself.
  *  `pending` is text typed in LaTeX mode: not in the value until switchMode commits it. */
@@ -33,7 +45,6 @@ function FakeField() {
 FakeField.fontsDirectory = null as string | null;
 FakeField.soundsDirectory = null as string | null;
 const fakeMathLive = () => setMathLiveLoader(async () => ({ MathfieldElement: FakeField }) as never);
-import { serializeCitation } from "../src/core/citations.ts";
 
 function editor() {
 	const { document } = parseHTML("<html><body><div id='editor'></div></body></html>");
@@ -192,11 +203,7 @@ async function fixture(initial: string, singleLine = false, fileInsertion = true
 	Object.assign(win, { getComputedStyle: () => ({ overflowY: "visible" }), mathVirtualKeyboard: { layouts: [], boundingRect: { height: 0 }, addEventListener() {}, show() {}, hide() {} } });
 	// MathLive cannot load under linkedom; a test that needs a working field calls fakeMathLive().
 	setMathLiveLoader(() => Promise.reject(new Error("MathLive does not load under linkedom")));
-	const previous = new Map<string, PropertyDescriptor | undefined>();
-	for (const [name, value] of Object.entries({ React, window: win, document: doc, HTMLElement: win.HTMLElement, Element: win.Element, Event: win.Event, CustomEvent: win.CustomEvent, requestAnimationFrame: (run: () => void) => run(), IS_REACT_ACT_ENVIRONMENT: true })) {
-		previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-		Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-	}
+	const restoreGlobals = installGlobals({ React, window: win, document: doc, HTMLElement: win.HTMLElement, Element: win.Element, Event: win.Event, CustomEvent: win.CustomEvent, requestAnimationFrame: (run: () => void) => run(), IS_REACT_ACT_ENVIRONMENT: true });
 	const { createRoot } = await import("react-dom/client");
 	const reactRoot = createRoot(doc.getElementById("root")!);
 	const ref = React.createRef<HTMLDivElement>();
@@ -211,10 +218,7 @@ async function fixture(initial: string, singleLine = false, fileInsertion = true
 		await act(async () => { reactRoot.unmount(); });
 		// A folding math keyboard removes itself on a timer that still needs these globals.
 		if (doc.querySelector(".lh-math-keyboard")) await new Promise((resolve) => setTimeout(resolve, 300));
-		for (const [name, descriptor] of previous) {
-			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-			else delete (globalThis as Record<string, unknown>)[name];
-		}
+		restoreGlobals();
 	};
 	const root = ref.current!;
 	root.focus();
@@ -892,8 +896,8 @@ test("reopened integrals, sums and products get their empty limit boxes back", (
 	const empty = "_{\\placeholder{}}^{\\placeholder{}}";
 	assert.equal(editableLatex("\\int\\sqrt{x}\\mathrm{d}x"), `\\int${empty}\\sqrt{x}\\mathrm{d}x`);
 	assert.equal(editableLatex("\\sum a+\\prod b"), `\\sum${empty} a+\\prod${empty} b`);
-	// Existing limits and longer commands are left alone.
-	for (const latex of ["\\int_0^1x", "\\sum^{n}a", "\\intop x", "\\iint f"]) assert.equal(editableLatex(latex), latex);
+	// Existing limits, spaced/\limits forms, and longer or escaped commands are left alone.
+	for (const latex of ["\\int_0^1x", "\\sum^{n}a", "\\intop x", "\\iint f", "\\int _0^1 x", "\\sum\\limits_{i=1}^n a_i", "\\int\\nolimits_0^1 x", "\\\\int"]) assert.equal(editableLatex(latex), latex);
 	for (const latex of ["\\int\\sqrt{x}\\mathrm{d}x", "\\sum a+\\prod b"]) assert.equal(storableLatex(editableLatex(latex)), latex);
 });
 
@@ -933,12 +937,16 @@ test("MathLive's private model is used only while it has the expected shape", ()
 	assert.equal(mathModel({ _mathfield: { model: { at() {} } } } as never), undefined);
 });
 
-test("only the end of a subscript counts for stepping out of it", () => {
-	assert.equal(atSubscriptEnd({ parentBranch: "subscript", isLastSibling: true } as never), true);
+test("only the end of a variable subscript counts for stepping out of it", () => {
+	const subsup = { type: "subsup" };
+	assert.equal(atSubscriptEnd({ parent: subsup, parentBranch: "subscript", isLastSibling: true } as never), true);
+	// Limits of \sum/\prod/\int/\lim stay in place so i=1 and a-1 work.
+	assert.equal(atSubscriptEnd({ parent: { type: "extensible-symbol" }, parentBranch: "subscript", isLastSibling: true } as never), false);
+	assert.equal(atSubscriptEnd({ parent: { type: "operator" }, parentBranch: "subscript", isLastSibling: true } as never), false);
 	// In the middle of a subscript, in a superscript, or in the body: type in place.
-	assert.equal(atSubscriptEnd({ parentBranch: "subscript", isLastSibling: false } as never), false);
-	assert.equal(atSubscriptEnd({ parentBranch: "superscript", isLastSibling: true } as never), false);
-	assert.equal(atSubscriptEnd({ parentBranch: "body", isLastSibling: true } as never), false);
+	assert.equal(atSubscriptEnd({ parent: subsup, parentBranch: "subscript", isLastSibling: false } as never), false);
+	assert.equal(atSubscriptEnd({ parent: subsup, parentBranch: "superscript", isLastSibling: true } as never), false);
+	assert.equal(atSubscriptEnd({ parent: subsup, parentBranch: "body", isLastSibling: true } as never), false);
 	assert.equal(atSubscriptEnd(undefined), false);
 });
 
@@ -973,14 +981,12 @@ test("the Σ button's toggle event inserts an equation at the saved caret and re
 
 test("the math keyboard unfolds in the typing box, above its anchor row, and lingers while it folds", () => {
 	const { window: win, document: doc } = parseHTML(`<html><body>
-		<div id="field"><div>YOUR THINKING</div><div id="input" data-file-path-input=""><span id="eq"></span></div></div>
-		<div id="card"><form id="row" data-math-keyboard-anchor=""><div data-file-path-input=""><span id="eq2"></span></div></form></div>
+		<div id="field"><div>YOUR THINKING</div><div id="input" data-path-input=""><span id="eq"></span></div></div>
+		<div id="card"><form id="row" data-math-keyboard-anchor=""><div data-path-input=""><span id="eq2"></span></div></form></div>
 	</body></html>`);
 	const calls: string[] = [];
 	const keyboard = { container: null as Element | null, show: () => calls.push("show"), hide: () => calls.push("hide") };
-	const globals = { document: doc, window: Object.assign(win, { mathVirtualKeyboard: keyboard, getComputedStyle: () => ({ overflowY: "visible" }) }), requestAnimationFrame: (run: () => void) => run() };
-	const previous = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
-	for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+	const restoreGlobals = installGlobals({ document: doc, window: Object.assign(win, { mathVirtualKeyboard: keyboard, getComputedStyle: () => ({ overflowY: "visible" }) }), requestAnimationFrame: (run: () => void) => run() });
 	mock.timers.enable({ apis: ["setTimeout"] });
 	try {
 		// Inner field: directly above the typing line, under the label.
@@ -1001,8 +1007,13 @@ test("the math keyboard unfolds in the typing box, above its anchor row, and lin
 		assert.equal(slot.isConnected, false);
 		const row = doc.getElementById("row")!;
 		assert.equal(row.previousElementSibling?.className, "lh-math-keyboard");
+		// A late unmount from the first box must not close the second box's keyboard.
+		closeKeyboard(doc.getElementById("eq")!);
+		mock.timers.tick(1000);
+		assert.equal((row.previousElementSibling as HTMLElement | null)?.dataset.open, "");
+		assert.deepEqual(calls, ["show", "hide", "show"]);
 		// Closing folds first and removes the keyboard only after the transition.
-		closeKeyboard();
+		closeKeyboard(doc.getElementById("eq2")!);
 		mock.timers.tick(199);
 		assert.equal(row.previousElementSibling?.className, "lh-math-keyboard");
 		mock.timers.tick(1);
@@ -1010,10 +1021,7 @@ test("the math keyboard unfolds in the typing box, above its anchor row, and lin
 		assert.deepEqual(calls, ["show", "hide", "show", "hide"]);
 	} finally {
 		mock.timers.reset();
-		for (const [name, descriptor] of previous) {
-			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-			else delete (globalThis as Record<string, unknown>)[name];
-		}
+		restoreGlobals();
 	}
 });
 
@@ -1152,7 +1160,7 @@ test("equations open and attach their keyboard when fileInsertion is false", asy
 	f.select(2);
 	await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
 	const field = await openField(f);
-	assert.ok(f.doc.activeElement === field, "clicked equation should be focused");
+	assert.ok(f.doc.activeElement === field, "opened equation should be focused");
 	assert.equal(f.root.previousElementSibling?.className, "lh-math-keyboard");
 	await edit(field, "x+1");
 	await key(field, { key: "Enter" });
@@ -1197,11 +1205,7 @@ test("Tab and Shift+Tab inside an equation navigate slots and accept LaTeX sugge
 
 test("MathToggleButton tracks its own editor's math state, prevents blur on mousedown, and dispatches toggle", async () => {
 	const { window: win, document: doc } = parseHTML("<html><body><div id='root'></div></body></html>");
-	const previous = new Map<string, PropertyDescriptor | undefined>();
-	for (const [name, value] of Object.entries({ React, window: win, document: doc, HTMLElement: win.HTMLElement, Element: win.Element, Event: win.Event, CustomEvent: win.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true })) {
-		previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-		Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-	}
+	const restoreGlobals = installGlobals({ React, window: win, document: doc, HTMLElement: win.HTMLElement, Element: win.Element, Event: win.Event, CustomEvent: win.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true });
 	const { createRoot } = await import("react-dom/client");
 	const reactRoot = createRoot(doc.getElementById("root")!);
 	const mine = React.createRef<HTMLDivElement>();
@@ -1245,10 +1249,7 @@ test("MathToggleButton tracks its own editor's math state, prevents blur on mous
 		assert.equal(toggles, 1);
 	} finally {
 		await act(async () => { reactRoot.unmount(); });
-		for (const [name, descriptor] of previous) {
-			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-			else delete (globalThis as Record<string, unknown>)[name];
-		}
+		restoreGlobals();
 	}
 });
 
@@ -1297,23 +1298,26 @@ test("an operator typed at the end of a subscript steps out of it first", async 
 	f.select(2);
 	await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
 	const field = await openField(f) as any;
-	let atom = { parentBranch: "subscript", isLastSibling: true };
+	let atom: any = { parent: { type: "subsup" }, parentBranch: "subscript", isLastSibling: true };
 	field._mathfield = { model: { at: () => atom, offsetOf() {}, setPositionHandlingPlaceholder() {} } };
 	const stepsOut = () => field.commands.filter((command: unknown) => command === "moveAfterParent").length;
-	for (const typed of ["=", "+", "-", "<", ">", ",", " "]) await key(field, { key: typed });
-	assert.equal(stepsOut(), 7);
-	// Letters and digits stay in the subscript (x_{n1}); so does a shortcut chord.
+	for (const typed of ["=", "+", "-", "<", ">", ","]) await key(field, { key: typed });
+	assert.equal(stepsOut(), 6);
+	// Space is handled natively by MathLive (avoid double moveAfterParent); letters, digits, chords and operator limits stay in place.
+	await key(field, { key: " " });
 	await key(field, { key: "n" });
 	await key(field, { key: "1" });
 	await key(field, { key: "=", metaKey: true });
-	assert.equal(stepsOut(), 7);
-	// Not at the end of a subscript, or in LaTeX mode: MathLive types the key in place.
-	atom = { parentBranch: "subscript", isLastSibling: false };
+	atom = { parent: { type: "extensible-symbol" }, parentBranch: "subscript", isLastSibling: true };
 	await key(field, { key: "=" });
-	atom = { parentBranch: "subscript", isLastSibling: true };
+	assert.equal(stepsOut(), 6);
+	// Not at the end of a subscript, or in LaTeX mode: MathLive types the key in place.
+	atom = { parent: { type: "subsup" }, parentBranch: "subscript", isLastSibling: false };
+	await key(field, { key: "=" });
+	atom = { parent: { type: "subsup" }, parentBranch: "subscript", isLastSibling: true };
 	field.mode = "latex";
 	await key(field, { key: "=" });
-	assert.equal(stepsOut(), 7);
+	assert.equal(stepsOut(), 6);
 });
 
 const citationLink = (text: string, comment?: string) => serializeCitation({ version: 1, chatId: "c", messageId: "m", text, start: 0, end: text.length, prefix: "", suffix: "", ...(comment ? { comment } : {}) });
@@ -1377,22 +1381,59 @@ test("Backspace after a citation chip deletes the whole link", async () => {
 
 test("move-out leaves only after MathLive's command returns, on the side it names", async () => {
 	for (const [direction, caret] of [["forward", 7], ["backward", 2]] as const) {
-		const f = await fixture("a ");
-		fakeMathLive();
-		f.select(2);
-		await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
-		const field = await openField(f);
-		await edit(field, "y");
-		const event = new f.doc.defaultView!.CustomEvent("move-out", { detail: { direction }, cancelable: true });
-		field.dispatchEvent(event);
-		assert.equal(event.defaultPrevented, true);
-		// MathLive's Tab (leap) still uses the field after a cancelled move-out.
-		assert.equal(field.isConnected, true, `${direction}: the field must outlive the event`);
-		await act(async () => { await Promise.resolve(); });
-		assert.equal(f.value, "a \\(y\\)");
-		assert.equal(f.root.querySelector(".lh-math-field"), null, direction);
-		assert.deepEqual(readPathSelection(f.root), { anchor: caret, focus: caret }, direction);
+		try {
+			const f = await fixture("a ");
+			fakeMathLive();
+			f.select(2);
+			await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
+			const field = await openField(f);
+			await edit(field, "y");
+			const event = new f.doc.defaultView!.CustomEvent("move-out", { detail: { direction }, cancelable: true });
+			field.dispatchEvent(event);
+			assert.equal(event.defaultPrevented, true);
+			// MathLive's Tab (leap) still uses the field after a cancelled move-out.
+			assert.equal(field.isConnected, true, `${direction}: the field must outlive the event`);
+			await act(async () => { await Promise.resolve(); });
+			assert.equal(f.value, "a \\(y\\)");
+			assert.equal(f.root.querySelector(".lh-math-field"), null, direction);
+			assert.deepEqual(readPathSelection(f.root), { anchor: caret, focus: caret }, direction);
+		} finally {
+			await cleanup?.(); cleanup = undefined;
+		}
 	}
+});
+
+test("upward/downward move-out crosses to the opposite script without closing the equation", async () => {
+	const f = await fixture("a \\(\\int_0^1 x\\)");
+	fakeMathLive();
+	f.select(2);
+	await f.event("keydown", { key: "ArrowRight" });
+	const field = await openField(f) as any;
+	const upper = { parentBranch: "superscript" };
+	const parent = { createBranch: (name: string) => (name === "superscript" ? [upper] : []) };
+	const moved: number[] = [];
+	let currentAtom: unknown = { parent, parentBranch: "subscript" };
+	field._mathfield = {
+		model: {
+			at: () => currentAtom,
+			offsetOf: (atom: unknown) => (atom === upper ? 7 : -1),
+			setPositionHandlingPlaceholder: (offset: number) => moved.push(offset),
+		},
+	};
+	await act(async () => {
+		field.dispatchEvent(new f.doc.defaultView!.CustomEvent("move-out", { detail: { direction: "upward" }, cancelable: true }));
+		await Promise.resolve();
+	});
+	assert.deepEqual(moved, [7]);
+	assert.ok(f.root.querySelector(".lh-math-field"), "crossing to the opposite script keeps the equation open");
+	// Without an opposite script target, upward move-out leaves before the equation.
+	currentAtom = { parent: {}, parentBranch: "body" };
+	await act(async () => {
+		field.dispatchEvent(new f.doc.defaultView!.CustomEvent("move-out", { detail: { direction: "upward" }, cancelable: true }));
+		await Promise.resolve();
+	});
+	assert.equal(f.root.querySelector(".lh-math-field"), null);
+	assert.deepEqual(readPathSelection(f.root), { anchor: 2, focus: 2 });
 });
 
 test("Shift+Tab in LaTeX mode commits the command before it jumps back", async () => {
@@ -1405,4 +1446,53 @@ test("Shift+Tab in LaTeX mode commits the command before it jumps back", async (
 	await key(field, { key: "Tab", shiftKey: true });
 	assert.deepEqual(field.commands, [["switchMode", "math"], "moveToPreviousPlaceholder"]);
 	assert.equal(f.value, "a \\(\\alpha\\)", "the committed command reaches the box's value");
+});
+
+test("exiting right after a math-mode edit keeps it before MathLive's deferred input fires, and no-op exits write nothing", async () => {
+	const f = await fixture("a ");
+	fakeMathLive();
+	f.select(2);
+	await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
+	const field = await openField(f) as any;
+	// MathLive dispatches `input` on setTimeout(0); exit before it runs.
+	field.value = "x";
+	await key(field, { key: "Enter" });
+	assert.equal(f.value, "a \\(x\\)");
+
+	// Reopening and leaving unchanged writes nothing and pushes no extra undo step.
+	const writesBefore = f.writes.length;
+	f.select(f.value.length);
+	await f.event("keydown", { key: "ArrowLeft" });
+	await key(await openField(f), { key: "Enter" });
+	assert.equal(f.writes.length, writesBefore);
+	await f.event("keydown", { key: "z", metaKey: true });
+	assert.equal(f.value, "a ");
+
+	// Deleting an existing equation's content without a prior `input` event notifies once (no transient empty \(\)).
+	await f.event("keydown", { key: "z", metaKey: true, shiftKey: true });
+	assert.equal(f.value, "a \\(x\\)");
+	const beforeDeleteWrites = f.writes.length;
+	f.select("a \\(x\\)".length);
+	await f.event("keydown", { key: "ArrowLeft" });
+	const opened = await openField(f) as any;
+	opened.value = "";
+	await key(opened, { key: "Enter" });
+	assert.equal(f.value, "a ");
+	assert.deepEqual(f.writes.slice(beforeDeleteWrites), ["a "]);
+});
+
+test("keys typed before MathLive mounts replay one character at a time so fractions and commands parse cleanly", async () => {
+	const f = await fixture("a ");
+	fakeMathLive();
+	f.select(2);
+	await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
+	for (const ch of "1/2") await f.event("keydown", { key: ch });
+	const field = await openField(f) as any;
+	assert.deepEqual(field.commands, [
+		["typedText", "1", { focus: true, feedback: false, simulateKeystroke: true }],
+		["typedText", "/", { focus: true, feedback: false, simulateKeystroke: true }],
+		["typedText", "2", { focus: true, feedback: false, simulateKeystroke: true }],
+	]);
+	await key(field, { key: "Enter" });
+	assert.equal(f.value, "a \\(1/2\\)");
 });

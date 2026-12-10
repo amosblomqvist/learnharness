@@ -28,10 +28,10 @@ const keepCommandBoundary = (slot: string, at: number, latex: string) =>
 /** Reopening: give limitless \int/\sum/\prod their empty limit boxes back (hidden until the caret
  * lands in one; see MathField). A single missing limit is not restored here: ArrowUp/Down recreates it (scriptTarget). */
 export const editableLatex = (latex: string) =>
-	latex.replace(/\\(int|sum|prod)(?![A-Za-z_^])/g, "\\$1_{\\placeholder{}}^{\\placeholder{}}");
+	latex.replace(/(?<!\\)\\(int|sum|prod)(?![A-Za-z]|\s*(?:[_^]|\\(?:no)?limits(?![A-Za-z])))/g, "\\$1_{\\placeholder{}}^{\\placeholder{}}");
 
 /** The slice of MathLive's internal atom tree that script navigation reads. */
-type ScriptAtom = { parent?: ScriptAtom; parentBranch?: unknown; isLastSibling?: boolean; createBranch(name: "subscript" | "superscript"): ScriptAtom[] };
+type ScriptAtom = { type?: string; parent?: ScriptAtom; parentBranch?: unknown; isLastSibling?: boolean; createBranch(name: "subscript" | "superscript"): ScriptAtom[] };
 type MathModel = { at(offset: number): ScriptAtom; offsetOf(atom: ScriptAtom): number; setPositionHandlingPlaceholder(offset: number): void };
 /** shortcut: reads MathLive's private model (mathlive is pinned to an exact version); undefined means
  *  MathLive changed it, and the callers fall back to MathLive's own behaviour. Recheck on a MathLive upgrade. */
@@ -51,10 +51,12 @@ export function scriptTarget(atom: ScriptAtom, direction: "upward" | "downward")
 		if (at.parentBranch === from) return at.parent.createBranch(to).at(-1);
 }
 
-/** Desmos-style: typing one of these at the end of a subscript first steps out of it, so
- * p_1=0.7 is p₁ = 0.7. Letters and digits stay in the subscript (x_{n1}). */
-export const LEAVES_SUBSCRIPT = new Set(["=", "+", "-", "<", ">", ",", " "]);
-export const atSubscriptEnd = (atom: ScriptAtom | undefined) => atom?.parentBranch === "subscript" && atom.isLastSibling === true;
+/** Desmos-style: typing one of these at the end of a variable subscript first steps out of it, so
+ * p_1=0.7 is p₁ = 0.7. Space is left to MathLive (which already runs moveAfterParent); operator
+ * limits (\sum_{i=1}) stay in place. */
+export const LEAVES_SUBSCRIPT = new Set(["=", "+", "-", "<", ">", ","]);
+export const atSubscriptEnd = (atom: ScriptAtom | undefined) =>
+	atom?.parentBranch === "subscript" && atom.isLastSibling === true && atom.parent?.type === "subsup";
 
 // Registry matching: non-Latin layouts (⌘+у on Russian) still hit the physical E key.
 export const isMathToggle = (event: KeyboardEvent) => eventBinding(event) === bindingForAction("equation-toggle");
@@ -105,10 +107,10 @@ export function preloadMathLive() {
  * PathInput, or before the [data-math-keyboard-anchor] row that holds it. One keyboard app-wide. */
 const KEYBOARD_CLOSE_MS = 200; // .lh-math-keyboard's closing transition (globals.css)
 const KEYBOARD_OPEN_MS = 250; // and its opening one
-type KeyboardDock = { slot: HTMLElement; anchor: Element; closing?: ReturnType<typeof setTimeout> };
+type KeyboardDock = { slot: HTMLElement; anchor: Element; owner: Element; closing?: ReturnType<typeof setTimeout> };
 let dock: KeyboardDock | null = null;
 
-const PATH_INPUT_ROOT = "[data-path-input], [data-file-path-input]";
+const PATH_INPUT_ROOT = "[data-path-input]";
 
 export function openKeyboard(from: Element) {
 	const anchor = from.closest("[data-math-keyboard-anchor]") ?? from.closest(PATH_INPUT_ROOT);
@@ -122,7 +124,7 @@ export function openKeyboard(from: Element) {
 		anchor.before(slot);
 		window.mathVirtualKeyboard.container = keys;
 		window.mathVirtualKeyboard.show();
-		const opening: KeyboardDock = dock = { slot, anchor };
+		const opening: KeyboardDock = dock = { slot, anchor, owner: from };
 		// Unfold after the built keyboard has painted: building it blocks the main thread for
 		// ~250ms, which would otherwise swallow the whole transition.
 		requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -134,6 +136,7 @@ export function openKeyboard(from: Element) {
 	}
 	clearTimeout(dock.closing);
 	dock.closing = undefined;
+	dock.owner = from;
 	dock.slot.dataset.open = "";
 }
 
@@ -151,8 +154,8 @@ export function revealBox(slot: Element) {
 	}
 }
 
-export function closeKeyboard() {
-	if (!dock) return;
+export function closeKeyboard(owner?: Element) {
+	if (!dock || (owner && dock.owner !== owner)) return;
 	delete dock.slot.dataset.open;
 	clearTimeout(dock.closing);
 	dock.closing = setTimeout(closeKeyboardNow, KEYBOARD_CLOSE_MS);
@@ -269,7 +272,7 @@ function MathField({ latex, caret, onChange, onExit, onReady }: Omit<MathChipPro
 		void Promise.resolve(mathlive ?? preloadMathLive()).then(mount).catch(() => exit("after", true));
 		return () => {
 			closed = true;
-			closeKeyboard();
+			closeKeyboard(wrap);
 			wrap.removeEventListener("keydown", intercept, true);
 			for (const type of ISOLATED) wrap.removeEventListener(type, stop);
 		};

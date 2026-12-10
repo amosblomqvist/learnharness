@@ -674,8 +674,8 @@ test("failed speech aborts unavailable plugin dismissal and releases its latch",
 	await act(async () => { dismiss().click(); }); assert.equal(f.state.dismissed, 1);
 });
 
-test("Tab inside an open equation in the thinking field stays with the equation", async () => {
-	await fixture({ choiceEditor: true, thinking: true });
+test("Tab and Mod+Enter inside an open equation in the thinking field stay with the equation", async () => {
+	const f = await fixture({ choiceEditor: true, thinking: true });
 	const box = document.querySelector('[data-testid="thinking-field"] [data-file-path-input]')!;
 	const wrap = document.createElement("span");
 	wrap.className = "lh-math-field";
@@ -686,4 +686,9 @@ test("Tab inside an open equation in the thinking field stays with the equation"
 	await act(async () => { capturePluginQuestionKey({ key: "Tab", target: field, preventDefault() { prevented++; } } as unknown as KeyboardEvent); });
 	assert.equal(prevented, 0, "the equation's own Tab moves between its slots");
 	assert.equal(pluginQuestionKeySuppressed({ key: "Tab", target: field } as unknown as KeyboardEvent), false);
+	for (const mod of [{ metaKey: true }, { ctrlKey: true }]) {
+		await act(async () => { capturePluginQuestionKey({ key: "Enter", ...mod, target: field, preventDefault() { prevented++; } } as unknown as KeyboardEvent); });
+	}
+	assert.equal(prevented, 0, "Mod+Enter leaves the equation first instead of submitting mid-edit");
+	assert.equal(f.state.sent.length, 0);
 });

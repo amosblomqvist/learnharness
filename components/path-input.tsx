@@ -178,7 +178,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		}
 		function toggleEvent() {
 			if (math) { mathExit("after", true); return; }
-			// The click moved focus to the button: return to the caret the box remembers.
+			// Focus may be elsewhere (e.g. clicking Σ on an unfocused box): return to the saved caret.
 			root.focus();
 			restorePathSelection(root, saved);
 			insertMath();
@@ -198,21 +198,22 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				openMath(target.token.start, "end");
 			}
 		}
-		function mathChange(latex: string) {
+		function mathChange(latex: string, notify = true) {
 			if (!math) return;
 			const source = `\\(${latex}\\)`;
 			if (source === math.source) return;
 			current = current.slice(0, math.start) + source + current.slice(math.start + math.source.length);
 			math.source = source;
 			math.host.setAttribute(PATH_SOURCE_ATTRIBUTE, source);
-			callbacks.current.onValueChange(current);
+			if (notify) callbacks.current.onValueChange(current);
 		}
 		function mathExit(side: MathExit, refocus: boolean): boolean {
 			if (!math) return false;
-			// Text typed in LaTeX mode (after \) is not in the value until committed, and a command fires no input event.
-			if (math.field?.mode === "latex") {
-				math.field.executeCommand(["switchMode", "math"]);
-				mathChange(storableLatex(math.field.getValue("latex-expanded")));
+			const previous = current;
+			if (math.field) {
+				// Text typed in LaTeX mode (after \) is uncommitted until switchMode, and MathLive fires `input` on setTimeout(0).
+				if (math.field.mode === "latex") math.field.executeCommand(["switchMode", "math"]);
+				mathChange(storableLatex(math.field.getValue("latex-expanded")), false);
 			}
 			const { start, source, before } = math;
 			const empty = source === EMPTY_MATH;
@@ -220,11 +221,10 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			const offset = empty || side === "before" ? start : start + source.length;
 			// One undo step per equation edit; an abandoned new equation leaves none.
 			if (value !== before.value) history.push(before);
-			const changed = value !== current;
 			current = value;
 			if (refocus) root.focus();
 			paint({ anchor: offset, focus: offset }, refocus);
-			if (changed) callbacks.current.onValueChange(current);
+			if (current !== previous) callbacks.current.onValueChange(current);
 			return empty;
 		}
 		function travel(direction: "undo" | "redo") {
@@ -429,7 +429,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			mathReady(field) {
 				if (!math) return;
 				math.field = field;
-				if (typed) typeInto(field, typed);
+				// MathLive's simulateKeystroke only short-circuits if every char in the call is a keybinding.
+				for (const ch of typed) typeInto(field, ch);
 				typed = "";
 			},
 			external(next) {
