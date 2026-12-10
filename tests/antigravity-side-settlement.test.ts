@@ -34,7 +34,7 @@ const rl = require('node:readline').createInterface({input:process.stdin});
 const send = obj => process.stdout.write(JSON.stringify(obj)+'\\n');
 rl.on('line', line => {
  const {id,method} = JSON.parse(line); const reply = result => send({jsonrpc:'2.0',id,result});
- if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.25'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
+ if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
  else if (method === 'session/new' || method === 'session/resume') reply({sessionId:'side-fixture-private-session',configOptions:[{id:'model',type:'select',currentValue:'side-fixture',options:[{value:'side-fixture',name:'Native side fixture'}]}]});
  else if (method === 'session/prompt') {
    send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'side-fixture-private-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Durable native side answer'}}}});

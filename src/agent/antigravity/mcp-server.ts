@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, JsonObject, TextContent, ToolCall } from "@earendil-works/pi-ai";
 import { ListToolsResultSchema, type CallToolResult, type Tool as McpTool } from "@modelcontextprotocol/sdk/types.js";
+import { agyDiagnostic, agyDiagnosticEnabled } from "./diagnostics.ts";
 
 export const ACP_MCP_SERVER_NAME = "learnharness";
 
@@ -281,6 +282,27 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 	if (new Set(mcpTools.map(tool => tool.name)).size !== mcpTools.length || !ListToolsResultSchema.safeParse({ tools: mcpTools }).success) {
 		throw new Error("LearnHarness cannot advertise an invalid MCP tool registry");
 	}
+	// Opt-in aggregate diagnostics, once per setup/admission/retirement. Never
+	// include tool names, wire data, arguments, messages, IDs, headers or URLs.
+	const diagnostics = agyDiagnosticEnabled();
+	type Rejection = "outsideEndpoint" | "foreignOrigin" | "unauthorized" | "wrongMethod" | "bodyLimit" | "parseError" | "invalidEnvelope" | "beforeAdmission" | "missingRequestId" | "invalidListParams" | "listDisconnected" | "inactive" | "unknownTool" | "nonObjectArguments" | "duplicateRequest" | "responseDisconnected" | "queuedAborted" | "observerOrResponseFailure" | "internalError";
+	const rejections: Partial<Record<Rejection, number>> = {};
+	const reject = (kind: Rejection) => { if (diagnostics) rejections[kind] = (rejections[kind] ?? 0) + 1; };
+	const log = (event: "mcp.setup" | "mcp.admission" | "mcp.summary", fields: Record<string, string | number | boolean | null>) => {
+		if (diagnostics) agyDiagnostic(event, fields);
+	};
+	const registryTools = mcpTools.length;
+	let listRequests = 0;
+	let listResponses = 0;
+	let callRequests = 0;
+	let callStarts = 0;
+	let callOutcomes = 0;
+	let callOk = 0;
+	let callErrors = 0;
+	let callPreExecutionErrors = 0;
+	let callAborted = 0;
+	let callResponses = 0;
+
 	const serverController = new AbortController();
 	let listed = false;
 	let setupFailure: Error | undefined;
@@ -301,6 +323,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			clearTimeout(timer);
 			setupWaiters.delete(check);
 			signal.removeEventListener("abort", check);
+			log("mcp.setup", { result: error ? "rejected" : "ready", registryTools, listRequests, listResponses, pendingSetupRequests });
 			if (error) reject(error);
 			else resolve();
 		};
@@ -329,6 +352,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 
 	async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
 		if (req.url !== "/mcp") {
+			reject("outsideEndpoint");
 			res.writeHead(404).end();
 			return;
 		}
@@ -336,14 +360,17 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		// present, refuse foreign browser origins in addition to requiring
 		// the private bearer token on every protocol request.
 		if (req.headers.origin !== undefined && req.headers.origin !== `http://${LOOPBACK_HOST}:${req.socket.localPort}`) {
+			reject("foreignOrigin");
 			res.writeHead(403).end();
 			return;
 		}
 		if (!isAuthorized(req.headers.authorization, expected)) {
+			reject("unauthorized");
 			res.writeHead(401).end();
 			return;
 		}
 		if (req.method !== "POST") {
+			reject("wrongMethod");
 			res.writeHead(405).end();
 			return;
 		}
@@ -380,18 +407,23 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			rpc = JSON.parse(await readBody(req));
 		} catch (error) {
 			if (error instanceof RequestBodyTooLarge) {
+				reject("bodyLimit");
 				failTransport("Antigravity MCP request body too large");
 				res.setHeader("Connection", "close");
 				sendJson(res, 413, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request body too large" } });
 				return;
 			}
+			reject("parseError");
 			failTransport("Antigravity MCP request could not be parsed");
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
 			return;
 		}
 
+		if (isObject(rpc) && rpc.method === "tools/list") listRequests++;
+		else if (isObject(rpc) && rpc.method === "tools/call") callRequests++;
 		if (!isObject(rpc) || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string" ||
 			(rpc.id !== undefined && (!isRpcId(rpc.id) || rpc.id === null))) {
+			reject("invalidEnvelope");
 			if (!isObject(rpc) || rpc.method === "tools/call" || typeof rpc.method !== "string") failTransport("Invalid Antigravity MCP request envelope");
 			sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 			return;
@@ -399,12 +431,16 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		const { id, method } = rpc;
 		const params = isObject(rpc.params) ? rpc.params : undefined;
 		if (method === "tools/call" && beforeAdmission) {
+			reject("beforeAdmission");
 			failSetup("Antigravity sent an MCP tool call before prompt admission");
 		}
 
 		// Notifications (no id) get 202 Accepted immediately.
 		if (id === undefined) {
-			if (method === "tools/call") failTransport("Antigravity sent an MCP tool call without a request id");
+			if (method === "tools/call") {
+				reject("missingRequestId");
+				failTransport("Antigravity sent an MCP tool call without a request id");
+			}
 			if (method === "notifications/cancelled" && isActive() && isRpcId(params?.requestId)) {
 				turn?.requests.get(params.requestId)?.abort();
 			}
@@ -427,12 +463,14 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		}
 		if (method === "tools/list") {
 			if ((rpc.params !== undefined && !params) || params?.cursor !== undefined) {
+				reject("invalidListParams");
 				invalidParams("Invalid MCP tools/list parameters");
 				return;
 			}
 			if (reply({ tools: mcpTools }) && await responseFinished(res, serverController.signal)) {
 				listed = true;
-			}
+				listResponses++;
+			} else reject("listDisconnected");
 			return;
 		}
 		if (method !== "tools/call") {
@@ -440,6 +478,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			return;
 		}
 		if (!turn || !isActive()) {
+			reject("inactive");
 			callError("No active LearnHarness turn");
 			return;
 		}
@@ -452,15 +491,18 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		const name = typeof params?.name === "string" ? params.name : "";
 		const tool = turn.tools.get(name);
 		if (!tool) {
+			reject("unknownTool");
 			invalidCall(`Unknown LearnHarness tool: ${name}`);
 			return;
 		}
 		const args = params?.arguments === undefined ? {} : params.arguments;
 		if (!isObject(args)) {
+			reject("nonObjectArguments");
 			invalidCall("MCP tool arguments must be an object");
 			return;
 		}
 		if (turn.requests.has(id)) {
+			reject("duplicateRequest");
 			invalidCall("Duplicate active MCP request id");
 			return;
 		}
@@ -470,6 +512,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		let started = false;
 		const onDisconnect = () => {
 			if (res.writableFinished) return;
+			reject("responseDisconnected");
 			controller.abort();
 			if (!turn.controller.signal.aborted && (started || turn.accepting)) failTurn(turn, new Error("Antigravity MCP tool response disconnected"));
 		};
@@ -479,22 +522,33 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 		const toolCall: ToolCall = { type: "toolCall", id: `agy_${randomUUID()}`, name, arguments: args as JsonObject };
 		const work = turn.tail.then(async () => {
 			if (!isActive() || signal.aborted) {
+				reject("queuedAborted");
 				callError("Operation aborted");
 				return;
 			}
 			started = true;
+			callStarts++;
 			let sent = false;
 			let shouldStop = false;
 			try {
 				const outcome = await executeToolCall(turn, tool, toolCall, signal);
+				callOutcomes++;
+				if (signal.aborted) callAborted++;
+				else if (!outcome.isError) callOk++;
+				else {
+					callErrors++;
+					if (outcome.durationMs === undefined) callPreExecutionErrors++;
+				}
 				const stop = await turn.callbacks.onToolEnd(outcome);
 				shouldStop = stop === true && !turn.controller.signal.aborted;
 				// A clean pose closes admission immediately, but don't abort
 				// the response that the native runtime still needs to receive.
 				if (shouldStop) turn.accepting = false;
 				sent = reply(toMcpResult(outcome)) && await responseFinished(res, turn.controller.signal);
+				if (sent) callResponses++;
 				if (!sent && !turn.controller.signal.aborted) failTurn(turn, new Error("Antigravity MCP tool response was not delivered"));
 			} catch (error) {
+				reject("observerOrResponseFailure");
 				failTurn(turn, error);
 				throw error;
 			} finally {
@@ -517,6 +571,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 
 	const httpServer = http.createServer((req, res) => {
 		void handleRequest(req, res).catch(() => {
+			reject("internalError");
 			// Invalid request/observer failures must not become unhandled promise
 			// rejections on Node's HTTP event emitter.
 			sendJson(res, 500, { jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error" } });
@@ -543,6 +598,7 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			if (pendingSetupRequests !== 0) throw new Error("LearnHarness MCP setup requests still pending");
 			if (JSON.stringify(nextTools.map(toMcpTool)) !== registryJson) throw new Error("LearnHarness MCP tool registry changed after session setup");
 			admitted = true;
+			log("mcp.admission", { registryTools, listRequests, listResponses });
 			currentTurn = {
 				tools: new Map(nextTools.map((tool) => [tool.name, tool])), callbacks,
 				controller: new AbortController(), accepting: true, failureReported: false, requests: new Map(), tail: Promise.resolve(),
@@ -558,6 +614,11 @@ export async function createDirectMcpServer(tools: readonly AgentTool<any, any>[
 			httpServer.closeAllConnections();
 			await new Promise<void>((resolve, reject) => {
 				httpServer.close((error) => (error ? reject(error) : resolve()));
+			});
+			log("mcp.summary", {
+				registryTools, admitted, setupFailed: !!setupFailure, listRequests, listResponses,
+				callRequests, callStarts, callOutcomes, callOk, callErrors, callPreExecutionErrors, callAborted,
+				callRejected: callRequests - callStarts, callResponses, ...rejections,
 			});
 		},
 	};

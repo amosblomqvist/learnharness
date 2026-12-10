@@ -29,10 +29,10 @@ test("inspectAntigravityInstallation classifies version states", async () => {
 
 	const ok = await inspectAntigravityInstallation(
 		() => "/usr/local/bin/agy",
-		async () => "1.5.25\n",
+		async () => "1.5.28\n",
 	);
 	assert.equal(ok.state, "meets-minimum");
-	assert.equal(ok.version, "1.5.25");
+	assert.equal(ok.version, "1.5.28");
 	assert.equal(ok.minimumVersion, ANTIGRAVITY_MINIMUM_VERSION);
 
 	const old = await inspectAntigravityInstallation(
@@ -72,7 +72,11 @@ test("permission requires the exact registered MCP tool name, never the displaye
 	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "mcp_learnharness_ask_user_question", title: "Run mcp_learnharness_ask_user_question" } }, tools), true);
 });
 
-test("AcpClient replies to session/request_permission for both string and numeric JSON-RPC ids", async () => {
+test("AcpClient replies to session/request_permission for both string and numeric JSON-RPC ids", async t => {
+	const previousEnv = process.env.LH_AGY_DIAGNOSTICS;
+	process.env.LH_AGY_DIAGNOSTICS = "1";
+	t.after(() => { if (previousEnv === undefined) delete process.env.LH_AGY_DIAGNOSTICS; else process.env.LH_AGY_DIAGNOSTICS = previousEnv; });
+	const logs = t.mock.method(console, "error", () => {});
 	const stdin = new PassThrough();
 	const stdout = new PassThrough();
 	const stderr = new PassThrough();
@@ -124,6 +128,7 @@ test("AcpClient replies to session/request_permission for both string and numeri
 	assert.strictEqual(replies[1]?.id, 2);
 	assert.deepEqual(replies[1]?.result.outcome, { outcome: "selected", optionId: "deny" });
 	assert.deepEqual(replies[2]?.result.outcome, { outcome: "cancelled" });
+	assert.deepEqual(logs.mock.calls.map(call => call.arguments), [[`[agy-diag] acp.permissions ${JSON.stringify({ callbacks: 3, allowed: 2, rejected: 1, selectedAllow: 1, selectedReject: 1, cancelled: 1 })}`]]);
 });
 
 test("buildAcpPromptBlocks converts custom subagent-steer markers and skips UI-only plan blocks", () => {
@@ -183,7 +188,7 @@ test("runVisualMaker routes Antigravity provider through ACP MCP tools instead o
 		rl.on("line", async (line) => {
 			const msg = JSON.parse(line);
 			if (msg.method === "initialize") {
-				send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.25" }, agentCapabilities: { promptCapabilities: { image: true }, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } } } });
+				send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" }, agentCapabilities: { promptCapabilities: { image: true }, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } } } });
 			} else if (msg.method === "session/new" || msg.method === "session/resume") {
 				const srv = msg.params.mcpServers[0];
 				mcpUrl = srv.url;

@@ -101,26 +101,27 @@ test("unsupported effort leaves a fixed model at its advertised default", async 
 });
 
 test("native runtime needs an advertised ACP identity and minimum version before session/new", () => {
-	for (const version of ["1.5.25", "1.5.25+build.01", "1.5.26", "1.5.26-rc.1", "1.6.0", "2.0.0"]) {
+	for (const version of ["1.5.28", "1.5.28+build.01", "1.5.29", "1.5.29-rc.1", "1.6.0", "2.0.0"]) {
 		assert.doesNotThrow(() => assertAntigravityRuntime({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version } }));
 	}
-	for (const version of ["1.5.24", "1.5.16", "1.4.99", "1.5.25-rc.1", "1.5.25-rc.1+build", "unknown", "agy 1.5.25", "v1.5.25", "1.5.25.1", "1.5.25!", "01.5.25", "1.05.25", "1.5.025", "1.5.26-rc.01", "1.5.26+", "1.5.25\n", " 1.5.25", null, 1.5]) {
+	for (const version of ["1.5.27", "1.5.25", "1.5.16", "1.4.99", "1.5.28-rc.1", "1.5.28-rc.1+build", "unknown", "agy 1.5.28", "v1.5.28", "1.5.28.1", "1.5.28!", "01.5.28", "1.05.28", "1.5.028", "1.5.29-rc.01", "1.5.29+", "1.5.28\n", " 1.5.28", null, 1.5]) {
 		assert.throws(() => assertAntigravityRuntime({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version } }), /requires/);
 	}
-	assert.throws(() => assertAntigravityRuntime({ protocolVersion: 1, agentInfo: { name: "antigravity-acp", version: "1.5.25" } }), /native/);
-	assert.throws(() => assertAntigravityRuntime({ protocolVersion: 2, agentInfo: { name: "Antigravity ACP Server", version: "1.5.25" } }), /native/);
+	assert.throws(() => assertAntigravityRuntime({ protocolVersion: 1, agentInfo: { name: "antigravity-acp", version: "1.5.28" } }), /native/);
+	assert.throws(() => assertAntigravityRuntime({ protocolVersion: 2, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" } }), /native/);
 });
 
 test("installation output accepts the official bare version line, not substring matches", async () => {
 	for (const [output, state, version] of [
-		["1.5.25\n", "meets-minimum", "1.5.25"],
-		["1.5.25+build.01\r\n", "meets-minimum", "1.5.25+build.01"],
-		["1.5.25-rc.1\n", "update-required", "1.5.25-rc.1"],
-		["1.5.26-rc.1\n", "meets-minimum", "1.5.26-rc.1"],
-		["1.5.24\n", "update-required", "1.5.24"],
-		["unparseable 1.5.25\n", "version-unchecked", null],
-		["1.5.25.1\n", "version-unchecked", null],
-		["1.5.26-rc.01\n", "version-unchecked", null],
+		["1.5.28\n", "meets-minimum", "1.5.28"],
+		["1.5.28+build.01\r\n", "meets-minimum", "1.5.28+build.01"],
+		["1.5.28-rc.1\n", "update-required", "1.5.28-rc.1"],
+		["1.5.29-rc.1\n", "meets-minimum", "1.5.29-rc.1"],
+		["1.5.27\n", "update-required", "1.5.27"],
+		["1.5.25\n", "update-required", "1.5.25"],
+		["unparseable 1.5.28\n", "version-unchecked", null],
+		["1.5.28.1\n", "version-unchecked", null],
+		["1.5.29-rc.01\n", "version-unchecked", null],
 	] as const) {
 		const status = await inspectAntigravityInstallation(() => "/synthetic/agy", async () => output);
 		assert.equal(status.state, state, output);
@@ -137,7 +138,7 @@ test("metadata discovery refuses offers and preserves scratch cwd on unconfirmed
 	child.stdin.on("data", (data: Buffer) => {
 		const { id, method } = JSON.parse(data.toString());
 		const result = method === "initialize"
-			? { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.25" } }
+			? { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" } }
 			: method === "session/new"
 				? { sessionId: "fixture", configOptions: [{ id: "model", type: "select", currentValue: "fixed", options: [{ value: "fixed", name: "Fixture" }] }] }
 				: assert.fail(`Unexpected metadata RPC ${method}`);
@@ -174,7 +175,7 @@ const fs = require('node:fs');
 const rl = require('node:readline');
 const append = (method) => fs.appendFileSync(${JSON.stringify(log)}, method + '\\n');
 if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== 'true') process.exit(1);
-if (process.argv[2] === '--version') { append('--version'); console.log(process.env.TEST_AGY_VERSION || '1.5.25'); process.exit(); }
+if (process.argv[2] === '--version') { append('--version'); console.log(process.env.TEST_AGY_VERSION || '1.5.28'); process.exit(); }
 append(process.argv[2]);
 // Simulate the CLI's owned worker. Its supervisor does not respond to
 // SIGTERM until its worker stops; a child-only signal cannot retire both.
@@ -183,7 +184,7 @@ process.on('SIGTERM', () => {});
 worker.on('close', code => process.exit(code ?? 1));
 worker.stdout.once('data', () => rl.createInterface({input:process.stdin}).on('line', line => {
   const {id,method,params} = JSON.parse(line); append(method);
-  const result = method === 'initialize' ? { protocolVersion:1, agentInfo:{ name:'Antigravity ACP Server', version:process.env.TEST_AGY_RUNTIME_VERSION || '1.5.25' }, agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities: process.env.TEST_AGY_NO_CLOSE ? {} : {close:{}}} }
+  const result = method === 'initialize' ? { protocolVersion:1, agentInfo:{ name:'Antigravity ACP Server', version:process.env.TEST_AGY_RUNTIME_VERSION || '1.5.28' }, agentCapabilities:{promptCapabilities:{image:true},sessionCapabilities: process.env.TEST_AGY_NO_CLOSE ? {} : {close:{}}} }
     : method === 'session/new' ? ${JSON.stringify(initial)}
     : method === 'session/set_config_option' ? {configOptions: [ { id:'model',type:'select',currentValue:params.value,options:${JSON.stringify(offered)} } ]}
     : method === 'session/close' && params.sessionId === 'discovery' ? process.env.TEST_AGY_CLOSE_FAIL ? {status:'invalid-ack'} : {} : null;
@@ -228,7 +229,7 @@ worker.stdout.once('data', () => rl.createInterface({input:process.stdin}).on('l
 		assert.deepEqual(first, second);
 		assert.equal(first.modelCount, 3);
 		assert.equal(await readFile(workerStopped, "utf8"), "stopped\n", "catalog group includes its worker and waits for retirement");
-		assert.equal(first.minimumVersion, "1.5.25");
+		assert.equal(first.minimumVersion, "1.5.28");
 		assert.equal(first.catalogError, undefined);
 		assert.equal(antigravityAvailable(), true);
 		assert.equal(antigravityRuntimeAllowed(), true);
@@ -261,16 +262,16 @@ worker.stdout.once('data', () => rl.createInterface({input:process.stdin}).on('l
 		assert.equal(modelCatalogHttp().antigravityDiscoveryNeeded, undefined, "failed probe must not trigger automatic loops");
 		assert.equal(validateChatSettings({ model: { provider: "antigravity", id: "account-only-next" } }).ok, false);
 		delete process.env.TEST_AGY_FAIL;
-		process.env.TEST_AGY_VERSION = "1.5.24";
+		process.env.TEST_AGY_VERSION = "1.5.27";
 		assert.equal((await refreshAntigravityCatalog({ force: true })).state, "update-required");
 		assert.equal((await readFile(log, "utf8")).match(/session\/new/g)?.length, 2);
 		assert.equal(antigravityAvailable(), false);
-		process.env.TEST_AGY_VERSION = "1.5.26";
-		process.env.TEST_AGY_RUNTIME_VERSION = "1.5.24";
+		process.env.TEST_AGY_VERSION = "1.5.29";
+		process.env.TEST_AGY_RUNTIME_VERSION = "1.5.27";
 		assert.ok((await refreshAntigravityCatalog({ force: true })).catalogError, "the actual ACP process must also meet minimum");
 		assert.equal((await readFile(log, "utf8")).match(/session\/new/g)?.length, 2);
 		assert.equal(antigravityAvailable(), false);
-		process.env.TEST_AGY_RUNTIME_VERSION = "1.5.26";
+		process.env.TEST_AGY_RUNTIME_VERSION = "1.5.29";
 		assert.equal((await refreshAntigravityCatalog({ force: true })).modelCount, 3);
 		assert.equal(antigravityAvailable(), true);
 		const stoppedBefore = await readFile(workerStopped, "utf8");

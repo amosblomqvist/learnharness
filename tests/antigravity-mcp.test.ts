@@ -73,6 +73,54 @@ function tool(name: string, execute: AgentTool<any>["execute"]): AgentTool<any> 
 
 const ok = { content: [{ type: "text" as const, text: "done" }], details: { saved: true } };
 
+test("opt-in MCP diagnostics aggregate admission and call outcomes without raw protocol data", async t => {
+	const previous = process.env.LH_AGY_DIAGNOSTICS;
+	const logs: string[] = [];
+	t.mock.method(console, "error", (line: string) => { logs.push(line); });
+	process.env.LH_AGY_DIAGNOSTICS = "1";
+	let server: DirectMcpServer | undefined;
+	try {
+		const fixture: AgentTool<any> = { ...tool("DO_NOT_LOG_REGISTERED_NAME", async () => ok), parameters: Type.Object({ count: Type.Number({ description: "DO_NOT_LOG_SCHEMA_DESCRIPTION" }) }) };
+		server = await createDirectMcpServer([fixture]);
+		await activate(server, [fixture], callbacks());
+		assert.equal((await rpc(server).call(fixture.name, { count: 1 })).isError, false);
+		assert.equal((await rpc(server).call(fixture.name, { count: "DO_NOT_LOG_ARGUMENT" })).isError, true);
+		const headers = Object.fromEntries(server.mcpServer.headers.map(({ name, value }) => [name, value]));
+		const unknown = await fetch(server.mcpServer.url, {
+			method: "POST", headers,
+			body: JSON.stringify({ jsonrpc: "2.0", id: "DO_NOT_LOG_REQUEST_ID", method: "tools/call", params: { name: "DO_NOT_LOG_UNREGISTERED_NAME" } }),
+		});
+		assert.equal((await unknown.json()).error.code, -32602);
+		await server.close();
+		const output = logs.join("\n");
+		assert.equal(logs.length, 3);
+		assert.match(logs[0]!, /mcp\.setup.*"result":"ready".*"registryTools":1.*"listResponses":1/);
+		assert.match(logs[1]!, /mcp\.admission.*"registryTools":1.*"listResponses":1/);
+		const summary = JSON.parse(logs[2]!.slice(logs[2]!.indexOf("{")));
+		assert.deepEqual(summary, {
+			registryTools: 1, admitted: true, setupFailed: false, listRequests: 1, listResponses: 1,
+			callRequests: 3, callStarts: 2, callOutcomes: 2, callOk: 1, callErrors: 1, callPreExecutionErrors: 1,
+			callAborted: 0, callRejected: 1, callResponses: 2, unknownTool: 1,
+		});
+		assert.ok(!output.includes("DO_NOT_LOG_"));
+		assert.ok(!output.includes(server.mcpServer.url));
+		assert.ok(!output.includes(server.mcpServer.headers[0]!.value));
+		delete process.env.LH_AGY_DIAGNOSTICS;
+		const quiet = await createDirectMcpServer([fixture]);
+		try {
+			await activate(quiet, [fixture], callbacks());
+			assert.equal((await rpc(quiet).call(fixture.name, { count: 1 })).isError, false);
+		} finally {
+			await quiet.close();
+		}
+		assert.equal(logs.length, 3, "diagnostics remain opt-in");
+	} finally {
+		await server?.close();
+		if (previous === undefined) delete process.env.LH_AGY_DIAGNOSTICS;
+		else process.env.LH_AGY_DIAGNOSTICS = previous;
+	}
+});
+
 test("only a completed valid tool-list response on the current server admits the exact advertised registry", async () => {
 	const fixture = tool("fixture", async () => ok);
 	const server = await createDirectMcpServer([fixture]);

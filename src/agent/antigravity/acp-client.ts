@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import { agyDiagnostic, agyDiagnosticEnabled } from "./diagnostics.ts";
 
 export type AcpContentBlock =
 	| { type: "text"; text: string }
@@ -32,6 +33,7 @@ export class AcpClient {
 	private readonly closeListeners = new Set<(error: Error | null) => void>();
 	private readonly rl: ReturnType<typeof createInterface>;
 	private closed = false;
+	private readonly permissionDiagnostics = agyDiagnosticEnabled() ? { callbacks: 0, allowed: 0, rejected: 0, selectedAllow: 0, selectedReject: 0, cancelled: 0 } : undefined;
 	private exited = false;
 	private readonly exitedPromise: Promise<void>;
 	private readonly ownedGroup: number | undefined;
@@ -196,6 +198,11 @@ export class AcpClient {
 			const options = Array.isArray(params.options) ? params.options as Array<{ optionId?: string; kind?: string }> : [];
 			const chosen = (allowed ? ["allow_once"] : ["reject_once"])
 				.map(kind => options.find(option => option?.kind === kind && typeof option.optionId === "string")).find(Boolean);
+			if (this.permissionDiagnostics) {
+				this.permissionDiagnostics.callbacks++;
+				this.permissionDiagnostics[allowed ? "allowed" : "rejected"]++;
+				this.permissionDiagnostics[!chosen?.optionId ? "cancelled" : allowed ? "selectedAllow" : "selectedReject"]++;
+			}
 			this.write({ jsonrpc: "2.0", id: msg.id, result: { outcome: chosen?.optionId
 				? { outcome: "selected", optionId: chosen.optionId }
 				: { outcome: "cancelled" } } });
@@ -207,6 +214,7 @@ export class AcpClient {
 	private handleClose(error: Error | null): void {
 		if (this.closed) return;
 		this.closed = true;
+		if (this.permissionDiagnostics) agyDiagnostic("acp.permissions", this.permissionDiagnostics);
 		this.rl.close();
 		try { this.child.stdin.end(); } catch { /* already closed */ }
 		this.signalProcess("SIGTERM");

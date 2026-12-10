@@ -60,7 +60,7 @@ async function tool(name,args,id) {
 }
 rl.on('line', async line => {
   const request = JSON.parse(line);
-  if (request.method === 'initialize') reply(request.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.25'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
+  if (request.method === 'initialize') reply(request.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
   else if (request.method === 'session/new' || request.method === 'session/resume') {
     resumed=request.method==='session/resume';
     server=request.params.mcpServers[0];

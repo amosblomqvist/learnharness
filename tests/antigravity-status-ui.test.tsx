@@ -31,9 +31,9 @@ function fixture(failSave = false) {
 		assert(on, "disabled Antigravity must not probe");
 		assert.equal(new Headers(init?.headers).get("x-learnharness-antigravity"), "1");
 		assert.equal(init?.cache, "no-store");
-		if (url === "/api/antigravity?refresh=cached") return Response.json({ state: "update-required", version: "1.5.25-rc.1", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
+		if (url === "/api/antigravity?refresh=cached") return Response.json({ state: "update-required", version: "1.5.28-rc.1", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
 		assert.equal(url, "/api/antigravity");
-		return Response.json({ state: "meets-minimum", version: "1.5.25", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, modelCount: 2 });
+		return Response.json({ state: "meets-minimum", version: "1.5.28", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, modelCount: 2 });
 	}) as typeof fetch;
 	return calls;
 }
@@ -59,9 +59,9 @@ test("missing opt-in is off, persisted enable precedes version check, explicit r
 	assert.deepEqual(calls, ["GET /api/settings"]);
 	await act(async () => toggle().click());
 	assert.equal(toggle().getAttribute("aria-checked"), "true");
-	assert.equal(label(), "Version 1.5.25-rc.1 · update required");
+	assert.equal(label(), "Version 1.5.28-rc.1 · update required");
 	assert(calls.indexOf("PUT /api/settings/antigravity") < calls.indexOf("GET /api/antigravity?refresh=cached"));
-	assert.match(document.body.textContent ?? "", /Requires v1\.5\.25\+/);
+	assert.match(document.body.textContent ?? "", /Requires v1\.5\.28\+/);
 	assert.match(document.body.textContent ?? "", /no background process required/);
 	assert.match(document.body.textContent ?? "", /not a guarantee of quota or successful inference/);
 	assert.match(document.body.textContent ?? "", /Antigravity controls billing/);
@@ -69,7 +69,7 @@ test("missing opt-in is off, persisted enable precedes version check, explicit r
 	assert(document.querySelector("strong")?.textContent?.includes("Install and sign in"));
 	assert.equal(document.querySelector("a")?.getAttribute("href"), "https://antigravity.google/docs/getting-started");
 	await act(async () => button()!.click());
-	assert.equal(label(), "Version 1.5.25 · 2 models discovered");
+	assert.equal(label(), "Version 1.5.28 · 2 models discovered");
 	await act(async () => toggle().click());
 	assert.equal(toggle().getAttribute("aria-checked"), "false"); assert(!button()); assert.equal(label(), undefined);
 	assert(!(document.body.textContent ?? "").includes("LearnHarness approval"));
@@ -85,5 +85,5 @@ test("failed opt-in stays off and never probes", async () => {
 });
 
 test("installation status does not claim model access merely from the minimum version", () => {
-	assert.equal(antigravityStatusLabel({ state: "meets-minimum", version: "1.5.25", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, catalogError: "Discovery failed" }), "Version 1.5.25 · meets minimum");
+	assert.equal(antigravityStatusLabel({ state: "meets-minimum", version: "1.5.28", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, catalogError: "Discovery failed" }), "Version 1.5.28 · meets minimum");
 });

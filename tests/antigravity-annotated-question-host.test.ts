@@ -25,7 +25,7 @@ const codingInput = { type: "check", nodeId: "node", question: "Write a function
 writeFileSync(script, `
 const fs = require('node:fs');
 const record = value => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({pid:process.pid,...value})+'\\n');
-if(process.argv.includes('--version')) {record({method:'--version'});console.log('1.5.25');process.exit();}
+if(process.argv.includes('--version')) {record({method:'--version'});console.log('1.5.28');process.exit();}
 const rl = require('node:readline').createInterface({input:process.stdin});
 const send = obj => process.stdout.write(JSON.stringify(obj)+'\\n');
 let server, resumed;
@@ -34,7 +34,7 @@ const tool = async (name,args) => (await (await fetch(server.url,{method:'POST',
 rl.on('line', async line => {
  const {id,method,params}=JSON.parse(line); record({method,...(method==='session/prompt'?{prompt:params.prompt}:{} )});
  const reply = result => send({jsonrpc:'2.0',id,result});
- if(method==='initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.25'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
+ if(method==='initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
  else if(method==='session/new'||method==='session/resume') {
   resumed=method==='session/resume';server=params.mcpServers?.[0];
   if(server) await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:0,method:'tools/list',params:{}})});
@@ -42,6 +42,11 @@ rl.on('line', async line => {
  } else if(method==='session/prompt') {
   const text=JSON.stringify(params.prompt);
   const graded=text.includes('Next: plan the full teaching arc');
+  if(resumed && text.includes('FIRST-OF-TWO-ANSWER')) {
+   const next=await tool('community_question',{question:'Second distinct question',payload:{privateReference:'PRIVATE-SECOND-REFERENCE'}});
+   record({method:'tool-result',result:next});
+   return reply({stopReason:next?.isError?'refusal':'cancelled',usage:{inputTokens:7,outputTokens:3,totalTokens:10}});
+  }
   if(resumed && !graded) {
    send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Native reaction to the learner'}}}});
    return reply({stopReason:'end_turn',usage:{inputTokens:7,outputTokens:3,totalTokens:10}});
@@ -199,6 +204,49 @@ for (const graded of [false, true]) test(`actual host cold ${graded ? "graded Co
 		if (graded) assert.match(prompt, /FIXED-GRADE-OBSERVATION/);
 		else assert.doesNotMatch(prompt, /grading/);
 		assert.equal((await get(id)).antigravityResume, undefined);
+	} finally { await closeLiveAcpSession(id); }
+});
+
+test("cold annotated resume advances from a first answer to a distinct second pose and sends only the second answer delta", { timeout: 20_000 }, async () => {
+	const id = fresh();
+	try {
+		await turn(id, { type: "text", text: "Start community" });
+		const firstPose = chatStore.getChat(id)!;
+		const first = pendingPluginQuestionOf(firstPose.messages);
+		assert(first && firstPose.antigravityResume);
+		await cool(id);
+		const beforeFirst = entries().length;
+		await turn(id, { type: "plugin-question-answer", questionId: first.questionId, occurrence: first.occurrence, answer: "FIRST-OF-TWO-ANSWER" });
+		assert.match(resumedPrompt(beforeFirst), /FIRST-OF-TWO-ANSWER/);
+		const secondPose = chatStore.getChat(id)!;
+		const second = pendingPluginQuestionOf(secondPose.messages);
+		assert(second && secondPose.antigravityResume);
+		assert.equal(second.input.question, "Second distinct question");
+		assert.notEqual(second.questionId, first.questionId);
+		assert.notDeepEqual(second.occurrence, first.occurrence);
+		assert.notDeepEqual(secondPose.antigravityResume, firstPose.antigravityResume);
+		assert(verifyAcpResumePrefix({ owner: id, reference: secondPose.antigravityResume, messages: secondPose.messages, modelId: "fixture-model", thinkingLevel: "off" }));
+		assert.equal(pendingPluginQuestionOf((await get(id)).messages)?.questionId, second.questionId);
+		const beforeStale = entries().length;
+		const stale = await handleChatInput(id, { type: "plugin-question-answer", questionId: first.questionId, occurrence: first.occurrence, answer: "Stale first answer" });
+		assert(!stale.ok, "the first occurrence cannot be answered again");
+		assert.equal(entries().length, beforeStale, "stale first occurrence never reaches native dispatch");
+		assert.deepEqual(chatStore.getChat(id), secondPose);
+		await cool(id);
+		const beforeSecond = entries().length;
+		assert.match(await turn(id, { type: "plugin-question-answer", questionId: second.questionId, occurrence: second.occurrence, answer: "SECOND-OF-TWO-ANSWER" }), /Native reaction to the learner/);
+		const final = chatStore.getChat(id)!;
+		assert.equal(pendingPluginQuestionOf(final.messages), undefined);
+		const boundResults = final.messages.filter(message => message.role === "toolResult" && message.toolName === "community_question");
+		assert.equal(boundResults.length, 2, "each actual answer is recorded once, never the private ACK");
+		const secondResult = boundResults[1]; assert(secondResult?.role === "toolResult");
+		assert.deepEqual(secondResult.lhQuestionOccurrence, second.occurrence);
+		const answer = readPluginQuestionAnswer(secondResult.details); assert(answer);
+		assert.equal(answer.answer, "SECOND-OF-TWO-ANSWER");
+		const prompt = resumedPrompt(beforeSecond);
+		assert.equal(prompt, `[Tool result for community_question]:\n${JSON.stringify(answer)}\n`);
+		assert.doesNotMatch(prompt, /FIRST-OF-TWO-ANSWER|Start community|PRIVATE-PROBE-REFERENCE|PRIVATE-SECOND-REFERENCE|Question posed/);
+		assert.match(final.antigravityResume?.fingerprint ?? "", /^v4:/);
 	} finally { await closeLiveAcpSession(id); }
 });
 

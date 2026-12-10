@@ -24,6 +24,7 @@ import { assertAntigravityRuntime } from "./installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { selectAntigravityModel } from "./model-selection.ts";
 import { ensureNonEmptyAcpPrompt, hasAcpPromptContent, toAcpPromptBlocks } from "./transcript.ts";
+import { agyDiagnostic, agyDiagnosticEnabled, createAgyActionDiagnostics } from "./diagnostics.ts";
 
 export type RunAcpBinaryOptions = { cwd: string; env: NodeJS.ProcessEnv };
 export type RunAcpBinary = (args: string[], options: RunAcpBinaryOptions) => ChildProcessWithoutNullStreams | null;
@@ -404,6 +405,9 @@ export interface AcpFrontendOptions {
 	onPromptDispatched?: (messages: readonly AgentMessage[]) => void;
 	/** Managed plugin host's declared input tools, not plugin-supplied predicates. */
 	externalInputToolNames?: readonly string[];
+	/** Main tutoring host only: a successful turn must have visible text or an
+	 * actual admitted LearnHarness tool call, not merely native actions. */
+	requireVisibleReply?: boolean;
 	/** Main teaching host's exact ledger-owned annotated question tools. */
 	annotatedQuestionToolNames?: readonly string[];
 	attestAnnotatedQuestionAck?: (assistant: AssistantMessage, call: ToolCall, result: unknown) => NativeAnnotatedQuestionAck | undefined;
@@ -480,6 +484,8 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let steeringTask: Promise<void> | undefined;
 		let inTool = false;
 		let terminal = false;
+		let toolStarts = 0;
+		let actionDiagnostics: ReturnType<typeof createAgyActionDiagnostics> | undefined;
 		const bufferedUpdates: Array<() => void> = [];
 		const connection = new AbortController();
 		let latest: Promise<AcpPromptResult> | undefined;
@@ -494,7 +500,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			switch (event.type) {
 				case "message_start": case "message_update": streamingMessage = event.message; break;
 				case "message_end": streamingMessage = undefined; state.messages.push(event.message); break;
-				case "tool_execution_start": pendingToolCalls.add(event.toolCallId); break;
+				case "tool_execution_start": toolStarts++; pendingToolCalls.add(event.toolCallId); break;
 				case "tool_execution_end": pendingToolCalls.delete(event.toolCallId); break;
 				case "turn_end": if (event.message.role === "assistant" && event.message.stopReason === "error") errorMessage = event.message.errorMessage; break;
 			}
@@ -700,7 +706,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (chatId && !isRecord(initialized.agentCapabilities?.sessionCapabilities?.resume)) throw new Error("Antigravity does not advertise native session resume");
 					const canCloseSession = isRecord(initialized.agentCapabilities?.sessionCapabilities?.close);
 					if (chatId && !canCloseSession) throw new Error("Antigravity does not advertise native session close required for resume");
-					const setup = { cwd: tempDir, mcpServers: mcp ? [mcp.mcpServer] : [], ...(systemPrompt ? { _meta: { antigravity: { systemPrompt: { append: systemPrompt } } } } : {}) };
+					// AGY defaults to lazy MCP discovery; request only our configured
+					// server eagerly on both new and resume, not global eager loading.
+					const setup = { cwd: tempDir, mcpServers: mcp ? [mcp.mcpServer] : [], ...(systemPrompt || mcp ? { _meta: { antigravity: { ...(systemPrompt ? { systemPrompt: { append: systemPrompt } } : {}), ...(mcp ? { eagerMcpServers: [ACP_MCP_SERVER_NAME] } : {}) } } } : {}) };
 					let created: { sessionId?: string };
 					if (persistedDelta && resumeRef) {
 						// ACP resume restores the requested ID and reconnects to the
@@ -732,10 +740,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
 			detachClose = live.client.onClose(() => connection.abort());
-			live.client.setPermissionHandler(params => !!live && dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === live.sessionId && isLearnHarnessPermissionRequest(params, tools));
+			if (agyDiagnosticEnabled()) actionDiagnostics = createAgyActionDiagnostics(tools.map(tool => `mcp_${ACP_MCP_SERVER_NAME}_${tool.name}`));
+			live.client.setPermissionHandler(params => {
+				if (dispatched && params.sessionId === live?.sessionId) actionDiagnostics?.observe(params.toolCall);
+				return !!live && dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === live.sessionId && isLearnHarnessPermissionRequest(params, tools);
+			});
 			signal.throwIfAborted();
 			unsubscribe = live.client.onUpdate((update, sessionId) => {
 				if (sessionId !== live?.sessionId || !dispatched || uncertain) return;
+				if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") actionDiagnostics?.observe(update);
 				if (terminal) {
 					if (["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)) lateWork = true;
 					return;
@@ -926,8 +939,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			// A successful close/retirement is necessary, not sufficient. Any
 			// known work outside the synchronized transcript forbids success.
 			if (reason === "stop") requireSynchronizedEnd();
-			if (current || !state.messages.slice(initialCount).some(message => message.role === "assistant") || (!appStopped && (reason === "error" || reason === "aborted" || reason === "length")) || (chatId && reason === "aborted")) {
-				await finishTurn(await flushAssistant(reason, reason === "error" ? "Antigravity did not complete the request" : reason === "aborted" ? "Request was aborted" : undefined, result?.usage));
+			const silentReply = reason === "stop" && opts.requireVisibleReply && !toolStarts && ![...state.messages.slice(initialCount), current].some(message => message?.role === "assistant" && message.content.some(block => block.type === "text" && !!block.text.trim()));
+			if (silentReply) reason = "error";
+			if (silentReply || current || !state.messages.slice(initialCount).some(message => message.role === "assistant") || (!appStopped && (reason === "error" || reason === "aborted" || reason === "length")) || (chatId && reason === "aborted")) {
+				await finishTurn(await flushAssistant(reason, silentReply ? "Antigravity ended the turn without a reply or question" : reason === "error" ? "Antigravity did not complete the request" : reason === "aborted" ? "Request was aborted" : undefined, result?.usage));
 			} else {
 				const assistant = state.messages.slice(initialCount).findLast((message): message is ReturnType<typeof createAssistantSnapshot> => message.role === "assistant");
 				if (assistant) {
@@ -976,6 +991,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				liveChatSessions.delete(chatId);
 				if (retired && candidate) candidates.set(chatId, candidate);
 			}
+			if (actionDiagnostics) agyDiagnostic("acp.turn", { ...actionDiagnostics.summary(), toolStarts, candidate: !!candidate, retired: retired ?? false });
 		}
 		await emit({ type: "agent_end", messages: state.messages.slice(initialCount) });
 	};

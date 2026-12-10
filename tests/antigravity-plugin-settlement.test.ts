@@ -28,7 +28,7 @@ const reply=(id,result)=>send({jsonrpc:'2.0',id,result});
 const mcp=async (method,params)=>fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
 rl.on('line',async line=>{
  const r=JSON.parse(line);
- if(r.method==='initialize') reply(r.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.25'},agentCapabilities:{mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
+ if(r.method==='initialize') reply(r.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
  else if(r.method==='session/new'||r.method==='session/resume'){
   resumed=r.method==='session/resume'; server=r.params.mcpServers[0]; await mcp('tools/list',{});
   reply(r.id,{sessionId,configOptions:[{id:'model',type:'select',currentValue:'fixture-managed',options:[{value:'fixture-managed',name:'Fixture managed'}]}]});

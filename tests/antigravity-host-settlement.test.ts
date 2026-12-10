@@ -18,20 +18,28 @@ writeFileSync(log, "");
 writeFileSync(script, `
 const fs = require('node:fs');
 const record = s => fs.appendFileSync(${JSON.stringify(log)}, s+'\\n');
-if (process.argv.includes('--version')) { record('--version'); console.log('1.5.25'); process.exit(); }
+if (process.argv.includes('--version')) { record('--version'); console.log('1.5.28'); process.exit(); }
 const rl = require('node:readline').createInterface({input:process.stdin});
 let server;
 const send = obj => process.stdout.write(JSON.stringify(obj)+'\\n');
 rl.on('line', async line => {
  const {id,method,params} = JSON.parse(line); record(method);
  const reply = result => send({jsonrpc:'2.0',id,result});
- if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.25'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
+ if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
  else if (method === 'session/new' || method === 'session/resume') {
    server = params.mcpServers?.[0];
    if (server) await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:0,method:'tools/list',params:{}})});
    reply({sessionId:'fixture-session',configOptions:[{id:'model',type:'select',currentValue:'fixture-model',options:[{value:'fixture-model',name:'Fixture model'}]}]});
  } else if (method === 'session/prompt') {
-   if (JSON.stringify(params.prompt).includes('Plain answer')) {
+   const prompt = JSON.stringify(params.prompt);
+   if (prompt.includes('Silent empty') || prompt.includes('Silent thinking') || prompt.includes('Silent whitespace')) {
+     // Vendor-native tool activity is not an actual authenticated LH call.
+     send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'tool_call',toolCallId:'native-read',title:'Native read attempt',kind:'read',status:'failed'}}});
+     if (prompt.includes('Silent thinking')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Thinking without a learner reply'}}}});
+     if (prompt.includes('Silent whitespace')) send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'   \\n  '}}}});
+     return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
+   }
+   if (prompt.includes('Plain answer')) {
      send({jsonrpc:'2.0',method:'session/update',params:{sessionId:'fixture-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Plain teacher output'}}}});
      return reply({stopReason:'end_turn',usage:{inputTokens:4,outputTokens:2,totalTokens:6}});
    }
@@ -65,8 +73,8 @@ const { GET: listChats } = await import("../app/api/chats/route.ts");
 const { projectNativePoseMessages } = await import("../src/server/antigravity-pose.ts");
 settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
 
-function newSession() {
- const chat = chatStore.createChat("Native host fixture");
+function newSession(kind?: "practice") {
+ const chat = chatStore.createChat("Native host fixture", kind);
  chatStore.saveSettings(chat.id, { model: { provider: "antigravity", id: "fixture-model" }, thinkingLevel: "off" });
  return chat;
 }
@@ -77,6 +85,43 @@ async function pose(id: string, text = "Start") {
  assert(handle, "actual server owns the turn");
  return new Response(handle.subscribe()).text();
 }
+
+for (const [text, kind] of [["Silent empty", undefined], ["Silent thinking", undefined], ["Silent whitespace", "practice"]] as const) test(`main native ${kind ?? "prober"} treats ${text} as a terminal reply error without native authority`, { timeout: 20_000 }, async () => {
+ const chat = newSession(kind);
+ try {
+   // Begin with a proven visible response, then exercise a silent resumed
+   // mutation. The old reference must not survive a dispatched native run.
+   assert.match(await pose(chat.id, "Plain answer"), /Plain teacher output/);
+   assert(chatStore.getChat(chat.id)!.antigravityResume);
+   const wire = await pose(chat.id, text);
+   assert.match(wire, /Antigravity ended the turn without a reply or question/);
+   const saved = chatStore.getChat(chat.id)!;
+   const latest = saved.messages.at(-1);
+   assert(latest?.role === "assistant" && latest.stopReason === "error");
+   assert.equal(latest.errorMessage, "Antigravity ended the turn without a reply or question");
+   assert.equal(saved.antigravityResume, undefined);
+   assert.equal(danglingQuestionOf(saved.messages), null);
+   assert.equal(latest.content.some(block => block.type === "toolCall"), false);
+   if (text === "Silent thinking") assert(latest.content.some(block => block.type === "thinking" && block.thinking.includes("Thinking without a learner reply")));
+   assert.equal(saved.turns?.length, 2, "native usage remains accounted despite reply error");
+   const publicChat = await (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json();
+   assert.equal(publicChat.messages.at(-1).errorMessage, latest.errorMessage);
+   assert.equal(publicChat.messages.at(-1).id, latest.id, "normal persisted error, not an unsynchronized pose marker");
+ } finally { await closeLiveAcpSession(chat.id); }
+});
+
+test("main native visible question and ordinary text still settle successfully", { timeout: 20_000 }, async () => {
+ for (const text of ["Start", "Plain answer"]) {
+   const chat = newSession();
+   try {
+     assert.doesNotMatch(await pose(chat.id, text), /Antigravity ended the turn without a reply or question/);
+     const saved = chatStore.getChat(chat.id)!;
+     assert(saved.antigravityResume);
+     if (text === "Start") assert(danglingQuestionOf(saved.messages));
+     else assert(saved.messages.some(message => message.role === "assistant" && message.content.some(block => block.type === "text" && block.text === "Plain teacher output")));
+   } finally { await closeLiveAcpSession(chat.id); }
+ }
+});
 
 for (const failTerminalWrite of [false, true]) test(`host settle fails after a real saved AGY question if its reference cannot be written${failTerminalWrite ? " (terminal save also fails)" : ""}`, { timeout: 20_000 }, async () => {
  const chat = newSession();

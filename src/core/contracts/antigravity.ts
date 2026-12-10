@@ -24,5 +24,5 @@ export interface AntigravityStatus {
 	catalogError?: string;
 }
 
-// First verified native default-agent ACP build with HTTP MCP and native resume.
-export const ANTIGRAVITY_MINIMUM_VERSION = "1.5.25";
+// Minimum supported native default-agent ACP build with HTTP MCP and native resume.
+export const ANTIGRAVITY_MINIMUM_VERSION = "1.5.28";

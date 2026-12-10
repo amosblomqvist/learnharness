@@ -21,7 +21,7 @@ import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neon" });
 const offer = { configOptions: [{ id: "model", type: "select", currentValue: model.id, options: [{ value: model.id, name: model.name }] }] };
 type Request = { id?: number; method: string; params?: Record<string, unknown> };
-function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.25", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean } = {}) {
+function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void) => void | Promise<void>, sessionId = "native-session", initialize = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean } = {}) {
 	const observed: Request[] = [];
 	const events = new EventEmitter();
 	let processes = 0;
@@ -358,6 +358,86 @@ test("local preparation failure preserves a verified reference; Retry commits fu
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
+test("aggregate ACP action diagnostics count distinct observed IDs, classify exact LH identity and redact values", async t => {
+	const previousEnv = process.env.LH_AGY_DIAGNOSTICS;
+	process.env.LH_AGY_DIAGNOSTICS = "1";
+	t.after(() => { if (previousEnv === undefined) delete process.env.LH_AGY_DIAGNOSTICS; else process.env.LH_AGY_DIAGNOSTICS = previousEnv; });
+	const logs = t.mock.method(console, "error", () => {});
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		for (const id of ["private-id-1", "private-id-2"]) {
+			update({ sessionUpdate: "tool_call", toolCallId: id, name: "private-native-name", kind: "read", status: "in_progress", rawInput: { secret: "PRIVATE" } });
+			update({ sessionUpdate: "tool_call_update", toolCallId: id, status: "completed" });
+		}
+		update({ sessionUpdate: "tool_call", toolCallId: "private-id-3", kind: "private-unknown-kind" });
+		update({ sessionUpdate: "tool_call", toolCallId: "private-id-4", kind: "execute" });
+		update({ sessionUpdate: "tool_call_update", toolCallId: "private-id-4", name: "mcp_learnharness_ask_user_question", status: "completed" });
+		update({ sessionUpdate: "tool_call_update", toolCallId: { private: "PRIVATE" }, kind: "read" });
+		update(text("reply")); respond({ stopReason: "end_turn" });
+	});
+	const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { runAcp: fixture.run, requireVisibleReply: true });
+	await wrapped.prompt("reply please");
+	const lines = logs.mock.calls.map(call => String(call.arguments[0]));
+	const summary = JSON.parse(lines.find(line => line.startsWith("[agy-diag] acp.turn "))!.slice("[agy-diag] acp.turn ".length));
+	assert.equal(summary.nativeActions, 3);
+	assert.equal(summary.native_read, 2);
+	assert.equal(summary.native_unknown, 1);
+	assert.equal(summary.nativeCompleted, 2);
+	assert.equal(summary.ownActions, 1);
+	assert.equal(summary.toolStarts, 0); // ACP notification is not real LH execution.
+	assert.equal(summary.unidentifiableEvents, 1);
+	assert.doesNotMatch(lines.join("\n"), /private-|PRIVATE|ask_user_question|mcp_learnharness/);
+});
+
+test("tool-free setup omits eager MCP metadata; MCP-only setup requests exactly LearnHarness", async () => {
+	for (const tools of [[], [askUserQuestionTool]]) {
+		const fixture = fakeAgy((message, respond, update) => {
+			if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+		});
+		const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "", tools, thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { runAcp: fixture.run });
+		await wrapped.prompt("hello");
+		const setup = fixture.observed.find(request => request.method === "session/new")?.params;
+		assert.ok(setup);
+		assert.deepEqual(setup._meta, tools.length ? { antigravity: { eagerMcpServers: ["learnharness"] } } : undefined);
+	}
+});
+
+test("main visible reply guard rejects empty, thinking-only, whitespace and native-action-only success after retirement", async () => {
+	for (const kind of ["empty", "thought", "whitespace", "native-action", "text"] as const) {
+		const chatId = `visible-reply-${kind}`;
+		const fixture = fakeAgy((message, respond, update) => {
+			if (message.method !== "session/prompt") return;
+			if (kind === "thought") update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } });
+			if (kind === "whitespace") update(text("  \n\t"));
+			if (kind === "native-action") {
+				update({ sessionUpdate: "tool_call", toolCallId: "private-id", name: "private-name", kind: "read", status: "in_progress" });
+				update({ sessionUpdate: "tool_call_update", toolCallId: "private-id", status: "completed" });
+			}
+			if (kind === "text") update(text("Actual reply"));
+			respond({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } });
+		});
+		try {
+			const wrapped = agent({ chatId, runAcp: fixture.run, requireVisibleReply: true });
+			await wrapped.prompt("please reply");
+			const assistant = wrapped.state.messages.at(-1);
+			assert.ok(assistant?.role === "assistant");
+			assert.equal(assistant.stopReason, kind === "text" ? "stop" : "error");
+			if (kind !== "text") assert.equal(assistant.errorMessage, "Antigravity ended the turn without a reply or question");
+			if (kind === "thought") assert.deepEqual(assistant.content, [{ type: "thinking", thinking: "thinking" }]);
+			assert.equal(assistant.usage.input, 10);
+			assert.equal(assistant.usage.output, 5);
+			assert.deepEqual(fixture.settlement, ["close-request", "close-ack", "retire"]);
+			assert.equal(!!commitLiveAcpSession(chatId, wrapped.state.messages), kind === "text");
+		} finally { await closeLiveAcpSession(chatId); }
+	}
+	const fixture = fakeAgy((message, respond) => { if (message.method === "session/prompt") respond({ stopReason: "end_turn" }); });
+	const worker = agent({ runAcp: fixture.run });
+	await worker.prompt("one-shot worker");
+	const assistant = worker.state.messages.at(-1);
+	assert.ok(assistant?.role === "assistant");
+	assert.equal(assistant.stopReason, "stop");
+});
+
 test("native readiness requires a fresh authenticated list of every registered tool before prompt", { timeout: 8000 }, async () => {
 	const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, false);
 	const chatId = "runtime-missing-list";
@@ -375,7 +455,7 @@ test("native readiness requires a fresh authenticated list of every registered t
 
 test("an authenticated setup tool call permanently prevents native prompt despite a later tool list", { timeout: 5000 }, async () => {
 	for (const earlyCall of ["valid", "missing-id"] as const) {
-		const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.25", { earlyCall });
+		const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.28", { earlyCall });
 		const chatId = `runtime-early-call-${earlyCall}`;
 		try {
 			const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId, runAcp: fixture.run });
@@ -393,7 +473,7 @@ test("an authenticated setup tool call permanently prevents native prompt despit
 test("advertised native session close must acknowledge clean settlement before publishing a reference", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
-	}, "native-session", true, { sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.25", { closeResponse: null });
+	}, "native-session", true, { sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.28", { closeResponse: null });
 	const chatId = "runtime-close-refusal";
 	try {
 		const wrapped = agent({ chatId, runAcp: fixture.run });
@@ -431,7 +511,7 @@ test("resumable native runs require advertised close capability; one-shot may om
 test("successful prompt followed by transport EOF before close cannot report success", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
-	}, "native-session", true, { sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.25", { eofAfterPrompt: true });
+	}, "native-session", true, { sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.28", { eofAfterPrompt: true });
 	const chatId = "runtime-prompt-then-eof";
 	let promptSucceeded = false;
 	try {
@@ -454,7 +534,7 @@ test("native close EOF, timeout and error ACK are current-turn errors with no re
 	for (const closeFault of ["eof", "timeout", "error"] as const) {
 		const fixture = fakeAgy((message, respond, update) => {
 			if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
-		}, "native-session", true, { sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.25", { closeFault });
+		}, "native-session", true, { sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.28", { closeFault });
 		const chatId = `runtime-close-${closeFault}`;
 		try {
 			const wrapped = agent({ chatId, runAcp: fixture.run });
@@ -473,7 +553,7 @@ test("native close EOF, timeout and error ACK are current-turn errors with no re
 test("unconfirmed native writer retirement is a visible error even for a one-shot run", { timeout: 7000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
-	}, "native-session", true, { sessionCapabilities: { close: {} } }, true, "1.5.25", { stubborn: true });
+	}, "native-session", true, { sessionCapabilities: { close: {} } }, true, "1.5.28", { stubborn: true });
 	try {
 		const wrapped = agent({ runAcp: fixture.run });
 		await wrapped.prompt("task");
@@ -510,6 +590,8 @@ test("native phase handoff changes both append and registered MCP tools via resu
 		assert.notDeepEqual(next.fingerprint.split(":").slice(1, 3), reference.fingerprint.split(":").slice(1, 3));
 		assert.equal(fixture.observed.filter(request => request.method === "session/new").length, 1);
 		assert.equal(fixture.observed.filter(request => request.method === "session/resume").length, 1);
+		assert.deepEqual(fixture.observed.find(request => request.method === "session/new")?.params?._meta, { antigravity: { systemPrompt: { append: "Tutor" }, eagerMcpServers: ["learnharness"] } });
+		assert.deepEqual(fixture.observed.find(request => request.method === "session/resume")?.params?._meta, { antigravity: { systemPrompt: { append: "Prober" }, eagerMcpServers: ["learnharness"] } });
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
@@ -535,7 +617,7 @@ test("owned POSIX ACP group retirement waits for its worker", { skip: process.pl
 });
 
 test("native runtime rejects older, malformed and minimum-prerelease identity versions even when capabilities match", async () => {
-	for (const version of ["1.5.24", "1.5.25-rc.1", "unknown but 1.5.25", "1.5.25oops"]) {
+	for (const version of ["1.5.27", "1.5.28-rc.1", "unknown but 1.5.28", "1.5.28oops"]) {
 		const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } }, true, version);
 		const wrapped = agent({ runAcp: fixture.run });
 		await wrapped.prompt("task");
@@ -635,7 +717,7 @@ test("a successful app stop tool requires a confirmed allowed native terminal re
 			promptId = message.id;
 			const server = (fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>)[0]!;
 			await fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask_user_question", arguments: { question: "A durable question" } } }) });
-		}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.25", { cancelFault: item.cancelFault, lateCloseUpdate: item.lateWork === "during-close" });
+		}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.28", { cancelFault: item.cancelFault, lateCloseUpdate: item.lateWork === "during-close" });
 		const chatId = `runtime-stop-tool-${item.name}`;
 		try {
 			const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { ...(item.oneShot ? {} : { chatId }), runAcp: fixture.run });
