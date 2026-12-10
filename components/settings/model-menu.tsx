@@ -20,6 +20,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import type { ModelCatalogEntry } from "@/src/core";
 import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
@@ -95,7 +96,7 @@ export function ModelMenuList({
 				loading="Loading models…"
 				empty="No models match."
 				emptyAction={(buttonRef, focusSearch) => <div className="mt-2 flex flex-col items-center gap-1">
-					<button ref={buttonRef} type="button" data-testid="model-catalog-refresh" aria-busy={pending} disabled={pending}
+					<button ref={buttonRef} type="button" data-testid="model-catalog-refresh" aria-label="Refresh model catalog" title="Refresh model catalog" aria-busy={pending} disabled={pending}
 						onClick={() => { focusSearch(); void refresh(); }}
 						onKeyDown={(event) => {
 							if (event.key !== "ArrowUp") return;
@@ -103,8 +104,9 @@ export function ModelMenuList({
 							event.stopPropagation();
 							focusSearch();
 						}}
-						className="rounded-md border px-2 py-1 text-xs text-card-foreground transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-60">
-						Check Pi for new models
+						className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent focus-visible:bg-accent disabled:opacity-60">
+						<RefreshCw aria-hidden="true" className={`size-3 ${pending ? "animate-spin" : ""}`} />
+						Refresh
 					</button>
 					{refreshState && <span role="status" className={`text-xs ${refreshState === "failed" ? "text-destructive" : ""}`}>{CATALOG_REFRESH_MESSAGES[refreshState]}</span>}
 				</div>}

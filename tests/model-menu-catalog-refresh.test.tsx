@@ -84,7 +84,10 @@ test("a no-match search offers an explicit keyboard-accessible refresh that surf
 	assert.equal(optionIds().length, 0);
 	assert.match(document.body.textContent!, /No models match\./);
 	const button = q<HTMLButtonElement>('[data-testid="model-catalog-refresh"]')!;
-	assert.equal(button.textContent!.trim(), "Check Pi for new models");
+	assert.equal(button.textContent!.trim(), "Refresh");
+	assert.equal(button.getAttribute("aria-label"), "Refresh model catalog");
+	assert.equal(button.getAttribute("title"), "Refresh model catalog");
+	assert.equal(button.querySelector("svg")?.getAttribute("aria-hidden"), "true");
 
 	const input = q<HTMLInputElement>('[data-testid="model-search"]')!;
 	assert.equal(document.activeElement, input);
@@ -104,6 +107,7 @@ test("a no-match search offers an explicit keyboard-accessible refresh that surf
 	assert.deepEqual(f.requests, ["GET /api/models", "POST /api/models"]);
 	assert.equal(button.disabled, true);
 	assert.equal(button.getAttribute("aria-busy"), "true");
+	assert.ok(button.querySelector("svg")?.classList.contains("animate-spin"));
 	assert.match(q('[role="status"]')!.textContent!, /Refreshing/);
 	await search("glm-5.3");
 	assert.equal(q('[data-testid="model-catalog-refresh"]'), null);
