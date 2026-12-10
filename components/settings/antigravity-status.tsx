@@ -7,6 +7,7 @@ import {
 	type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
+import { antigravityUsageParts } from "@/components/usage-format";
 import { Button } from "@/components/ui/button";
 import { AntigravityRiskDetails } from "./antigravity-risk-details";
 import { ConnectionDialog, ConnectionFooter } from "./connection-controls";
@@ -695,15 +696,12 @@ export function AntigravityInstallationStatus() {
 										<span key={group.name}>
 											{index > 0 && " | "}
 											{group.name}:{" "}
-											{[...group.buckets]
-												.sort((a, b) => Number(b.window === "5h") - Number(a.window === "5h"))
-												.map((bucket, bucketIndex) => (
-													<span key={bucket.id}>
-														{bucketIndex > 0 && " · "}
-														{bucket.window === "5h" ? "5h" : bucket.window === "weekly" ? "week" : bucket.window || bucket.name}{" "}
-														<span className="text-foreground tabular-nums">{Math.round(bucket.remainingFraction * 100)}%</span>
-													</span>
-												))}
+											{antigravityUsageParts(group.buckets).map((part, partIndex) => (
+												<span key={part.id}>
+													{partIndex > 0 && " · "}
+													{part.label} <span className="text-foreground tabular-nums">{part.percent}</span>
+												</span>
+											))}
 										</span>
 									))}
 								</span>

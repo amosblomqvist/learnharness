@@ -78,6 +78,8 @@ export interface AntigravityUsageBucket {
 
 export interface AntigravityUsageGroup {
 	name: string;
+	/** Model display names the CLI lists for this shared quota; empty when it lists none. */
+	models: string[];
 	buckets: AntigravityUsageBucket[];
 }
 

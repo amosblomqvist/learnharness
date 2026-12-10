@@ -1039,11 +1039,11 @@ test("account usage shows every window in one line beside Check usage, and disap
 		auth: { signedIn: true, phase: "idle", attemptId: null, authUrl: null, error: null, accountEmail: "learner@example.com" },
 		models: { count: 5, updatedAt: null, discovering: false, error: null },
 		usage: [
-			{ name: "Gemini", buckets: [
+			{ name: "Gemini", models: [], buckets: [
 				{ id: "gemini-week", name: "Weekly", window: "weekly", remainingFraction: 0.38, resetAt: "2026-12-10T12:00:00Z" },
 				{ id: "gemini-short", name: "5 hours", window: "5h", remainingFraction: 0.99, resetAt: null },
 			] },
-			{ name: "Claude / GPT", buckets: [
+			{ name: "Claude / GPT", models: [], buckets: [
 				{ id: "claude-week", name: "Weekly", window: "weekly", remainingFraction: 0, resetAt: null },
 			] },
 		],
@@ -1144,7 +1144,7 @@ test("Check usage button sits in the main row when signed in and ready, and init
 					models: { count: 2, updatedAt: null, discovering: false, error: null },
 					usage:
 						signedIn && fetched
-							? [{ name: "Gemini", buckets: [{ id: "g-5h", name: "5 hours", window: "5h", remainingFraction: 0.85, resetAt: null }] }]
+							? [{ name: "Gemini", models: [], buckets: [{ id: "g-5h", name: "5 hours", window: "5h", remainingFraction: 0.85, resetAt: null }] }]
 							: null,
 				}),
 			);

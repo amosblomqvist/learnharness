@@ -92,7 +92,7 @@ function quotaResponse(fraction = 0.3825, reset = "2026-12-14T14:41:26Z") {
 		status: "SUCCESS",
 		num_turns: 0,
 		command: { name: "usage", data: { groups: [
-			{ name: "Gemini Models", buckets: [{
+			{ name: "Gemini Models", description: "Models within this group: Gemini 4 Neon, Gemini 4 Carbon", buckets: [{
 				id: "gemini-weekly",
 				name: "Weekly Limit Remaining",
 				window: "weekly",
@@ -107,6 +107,7 @@ test("account quota keeps exact fractions", () => {
 	const stdout = JSON.stringify(quotaResponse());
 	assert.deepEqual(parseAntigravityUsage(stdout), [{
 		name: "Gemini Models",
+		models: ["Gemini 4 Neon", "Gemini 4 Carbon"],
 		buckets: [{
 			id: "gemini-weekly",
 			name: "Weekly Limit Remaining",

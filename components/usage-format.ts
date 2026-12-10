@@ -3,6 +3,17 @@
  * activity dock and the stats bar. Pure; exported for tests.
  */
 
+/** Antigravity quota windows in reading order: the 5-hour limit first, then the rest as reported. */
+export function antigravityUsageParts(buckets: readonly { id: string; name: string; window: string; remainingFraction: number }[]) {
+	return [...buckets]
+		.sort((a, b) => Number(b.window === "5h") - Number(a.window === "5h"))
+		.map((bucket) => ({
+			id: bucket.id,
+			label: bucket.window === "5h" ? "5h" : bucket.window === "weekly" ? "week" : bucket.window || bucket.name,
+			percent: `${Math.round(bucket.remainingFraction * 100)}%`,
+		}));
+}
+
 /** USD for cent-scale money: >= $1 keeps two decimals, smaller keeps four. */
 export function formatUsd(c: number): string {
 	return c >= 1 ? `$${c.toFixed(2)}` : `$${c.toFixed(4)}`;

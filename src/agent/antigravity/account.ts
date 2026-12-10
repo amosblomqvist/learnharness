@@ -80,6 +80,13 @@ function isObject(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+const GROUP_MODELS_PREFIX = "Models within this group: ";
+
+function parseGroupModels(description: unknown): string[] {
+	if (typeof description !== "string" || !description.startsWith(GROUP_MODELS_PREFIX)) return [];
+	return description.slice(GROUP_MODELS_PREFIX.length).split(",").map((name) => name.trim()).filter(Boolean);
+}
+
 function parseQuotaReset(value: unknown): string | null {
 	if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) return null;
 	const date = new Date(value);
@@ -110,7 +117,7 @@ export function parseAntigravityUsage(stdout: string): AntigravityUsageGroup[] |
 				typeof fraction !== "number" || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return null;
 			buckets.push({ id, name, window, remainingFraction: fraction, resetAt: parseQuotaReset(reset) });
 		}
-		groups.push({ name: group.name, buckets });
+		groups.push({ name: group.name, models: parseGroupModels(group.description), buckets });
 	}
 	return groups;
 }

@@ -307,6 +307,7 @@ test("antigravityStatus avoids cold CLI probes, caches manual refreshes for 15 m
 		const sampleUsage = [
 			{
 				name: "Gemini",
+				models: [],
 				buckets: [{ id: "g-5h", name: "5 hours", window: "5h", remainingFraction: 0.9, resetAt: null }],
 			},
 		];
@@ -492,6 +493,7 @@ test("DELETE /api/antigravity/install preserves account cache when active CLI ru
 		const sampleUsage = [
 			{
 				name: "Gemini",
+				models: [],
 				buckets: [{ id: "g-5h", name: "5 hours", window: "5h", remainingFraction: 0.85, resetAt: null }],
 			},
 		];
