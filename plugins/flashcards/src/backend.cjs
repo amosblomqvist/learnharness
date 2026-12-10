@@ -45,11 +45,13 @@ function validateResult(result, context) {
     if (!remaining.delete(row.propositionId)) fail(`Unknown or repeated target: ${row.propositionId}`);
     if (!Array.isArray(row.cards)) fail('Each target needs a cards array.');
     const known = input.cards.find(c => c.propositionId === row.propositionId);
-    const questions = new Set((known?.active ?? []).map(c => c.question.trim()));
+    const questions = new Set((known?.active ?? []).map(c => fileGeneration.normalizeCardKey(c.question)));
     for (const card of row.cards) {
       requiredText(card.question, 'Question'); requiredText(card.answer, 'Answer');
-      if (questions.has(card.question.trim())) fail(`Duplicate question for ${row.propositionId}; propose a distinct missing cue.`);
-      questions.add(card.question.trim());
+      fileGeneration.validateCardContent(card.question, card.answer);
+      const question = fileGeneration.normalizeCardKey(card.question);
+      if (questions.has(question)) fail(`Duplicate question for ${row.propositionId}; propose a distinct missing cue.`);
+      questions.add(question);
     }
   }
   if (remaining.size) fail(`Missing targets: ${[...remaining].join(', ')}`);

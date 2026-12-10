@@ -186,3 +186,44 @@ test('retry ranges reject invalid offsets, overlapping spans and surrogate-pair 
     assert.throws(() => chunks('😀abc', { ranges }), /range|offset|overlap/i);
   }
 });
+
+test('result validation rejects whitespace-normalized mirror cards and internal-whitespace duplicates while preserving case-distinct symbols and binary answers', () => {
+  assert.throws(() => validateResult({ facts: [{ name: 'ATP', statement: 'ATP stores transferable chemical energy.', cards: [{ question: ' What is ATP? ', answer: 'What  is\nATP?' }] }] }), /answer must not repeat the question/i);
+  assert.throws(() => validateResult({ facts: [{ name: 'ATP', statement: 'ATP stores transferable chemical energy.', cards: [{ question: 'What\tis\r\nATP?', answer: 'What is ATP?' }] }] }), /answer must not repeat the question/i);
+  assert.throws(() => validateResult({ facts: [fact('Water  freezes\nat 0 C.', 'Q1'), fact('Water freezes\tat 0 C.', 'Q2')] }), /Duplicate fact statement/);
+  assert.throws(() => validateResult({ facts: [fact('Fact one', 'What  is\tATP?'), fact('Fact two', 'What is\nATP?')] }), /Duplicate question/);
+  assert.throws(() => validateResult({ facts: [{ ...fact(), cards: [{ question: 'What is\nATP?', answer: 'Energy carrier.' }, { question: 'What  is\tATP?', answer: 'Nucleoside triphosphate.' }] }] }), /Duplicate question/);
+
+  const valid = {
+    facts: [
+      {
+        name: 'Case-distinct symbols',
+        statement: 'Distinguish $p$ from $P$, Co from CO, and AA from aa.',
+        cards: [
+          { question: 'What is $p$?', answer: 'Momentum.' },
+          { question: 'What is $P$?', answer: 'Power.' },
+          { question: 'Co', answer: 'Cobalt.' },
+          { question: 'CO', answer: 'Carbon monoxide.' },
+          { question: 'AA', answer: 'Homozygous dominant genotype.' },
+          { question: 'aa', answer: 'Homozygous recessive genotype.' },
+        ],
+      },
+      {
+        name: 'Binary answers and case-distinct Q/A',
+        statement: 'Binary answers and case-distinct symbols remain valid.',
+        cards: [
+          { question: 'Is water polar?', answer: 'true' },
+          { question: 'Is helium reactive under standard conditions?', answer: 'false' },
+          { question: 'Does ATP contain adenine?', answer: 'Yes' },
+          { question: 'Does ATP contain iron?', answer: 'No' },
+          { question: 'Symbol Co vs CO?', answer: 'Co' },
+          { question: 'Co vs CO?', answer: 'CO' },
+          { question: '$p$', answer: '$P$' },
+        ],
+      },
+    ],
+  };
+  const before = JSON.stringify(valid);
+  assert.doesNotThrow(() => validateResult(valid));
+  assert.equal(JSON.stringify(valid), before);
+});
