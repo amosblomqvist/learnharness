@@ -146,7 +146,7 @@ export interface ResolvedModelSpec {
 /** The first entry of the baked default order the model supports (owner,
  *  2026-09-22). A non-reasoning model reports exactly ["off"], so the
  *  order walk lands there naturally. */
-function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
+export function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 	const supported = getSupportedThinkingLevels(model);
 	for (const level of DEFAULT_THINKING_ORDER) {
 		if (supported.includes(level)) return level;

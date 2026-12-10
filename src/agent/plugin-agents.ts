@@ -2,14 +2,16 @@ import { randomUUID } from "node:crypto";
 import type { Agent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { createAppAgent } from "./app-agent.ts";
-import { closeLiveAcpSession, commitLiveAcpSession, type AcpPendingExternalInput, type RunAcpBinary } from "./antigravity/acp-agent.ts";
+import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix, verifyAcpExternalInputOccurrence, type AcpPendingExternalInput, type RunAcpBinary } from "./antigravity/acp-agent.ts";
+import { antigravityModel } from "./antigravity/catalog.ts";
+import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type { AssistantMessage, JsonValue, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import type {
 	PluginAgentDefinition, PluginAgentInputOptions, PluginAgentService,
 	PluginAgentSnapshot, PluginCallPurpose, PluginModelSpec,
 } from "../core/plugin-agents.ts";
-import type { PiEngine } from "./models.ts";
+import { defaultThinkingLevel, type PiEngine } from "./models.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 
 import { sameAntigravityResume, type AntigravityResumeReference, type StoredPluginAgentRecord } from "../core/antigravity-resume.ts";
@@ -92,7 +94,8 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const open = () => { if (disposed || deps.signal?.aborted) throw new Error("Plugin agent service unavailable: disposed or disabled"); };
 	const snapshot = (s: Session): PluginAgentSnapshot => {
 		const { antigravityResume: _native, ...record } = s.record;
-		return clone({ ...record, ...(s.partial ? { partial: s.partial } : {}) });
+		const error = (record.status === "idle" || record.status === "waiting") ? snapshotAuthorityError(s) : undefined;
+		return clone({ ...record, ...(error ? { status: "error" as const, error } : {}), ...(s.partial ? { partial: s.partial } : {}) });
 	};
 	const notify = (s: Session) => {
 		if (s.timer) clearTimeout(s.timer);
@@ -155,6 +158,56 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const nativeNamespace = randomUUID();
 	const nativeSessionKey = (s: Session) => `plugin-agent:${nativeNamespace}:${s.record.id}`;
 	const nativeOwner = (s: Session) => JSON.stringify(["plugin-agent", deps.store.resumeNamespace, s.record.definitionId, s.record.id]);
+	const nativeHistory = (s: Session) => !!s.record.antigravityResume || s.record.messages.some(message => message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER);
+	const nativePending = (s: Session) => {
+		if (!s.record.pending.length) return false;
+		const pose = s.record.messages.findLast(message => message.role === "assistant" && message.stopReason === "toolUse");
+		return !!s.record.antigravityResume || pose?.role === "assistant" && pose.provider === ANTIGRAVITY_PROVIDER;
+	};
+	const cachedSelection = (d: PluginAgentDefinition) => {
+		const model = antigravityModel(d.model.id);
+		return model && { modelId: model.id, thinkingLevel: d.model.thinkingLevel ? clampThinkingLevel(model, d.model.thinkingLevel) : defaultThinkingLevel(model) };
+	};
+	const currentRecordError = (s: Session): string | undefined => {
+		try { assertCurrentRecord(s); } catch { return "Plugin agent record changed or was removed"; }
+	};
+	const unsynchronized = "Native session has no synchronized reference for this history or external input occurrence.";
+	const coldMetadata = "Antigravity model metadata is not available yet; native continuation cannot be verified.";
+	const authorityError = (s: Session, d: PluginAgentDefinition, selection: ReturnType<typeof cachedSelection>, allowTail = false): string | undefined => {
+		const reference = s.record.antigravityResume;
+		const messages = s.record.messages.filter(message => message.role !== "system");
+		if (!reference && !s.record.pending.length && (messages.length === 0 || allowTail && messages.every(message => message.role === "user"))) return;
+		if (!reference || s.record.pending.length > 1) return unsynchronized;
+		const prefix = messages.slice(0, reference.messageCount);
+		const tail = messages.slice(reference.messageCount);
+		if (tail.length && (!allowTail || s.record.pending.length || tail.some(message => message.role !== "user" && !(message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted"))))) return unsynchronized;
+		if (!verifyAcpExternalInputOccurrence(prefix, (d.tools ?? []).filter(tool => tool.kind === "input").map(tool => tool.name), s.record.pending[0])) return unsynchronized;
+		if (!selection) return coldMetadata;
+		if (!verifyAcpResumePrefix({ owner: nativeOwner(s), reference, messages: prefix, ...selection })) return unsynchronized;
+	};
+	const snapshotAuthorityError = (s: Session): string | undefined => {
+		const d = definitions.get(s.record.definitionId);
+		if (d?.model.provider !== ANTIGRAVITY_PROVIDER && !(nativeHistory(s) && !d) && !nativePending(s)) return;
+		const stale = currentRecordError(s);
+		if (stale) return stale;
+		if (!d) return `Plugin agent definition unavailable: ${s.record.definitionId}`;
+		if (d.model.provider !== ANTIGRAVITY_PROVIDER) return unsynchronized;
+		if (s.record.status === "waiting" && !s.record.pending.length || s.record.status === "idle" && s.record.pending.length) return unsynchronized;
+		return authorityError(s, d, cachedSelection(d));
+	};
+	const requireNativeAuthority = (s: Session, d: PluginAgentDefinition, selection: ReturnType<typeof cachedSelection>, allowTail = false, allowCold = false) => {
+		assertCurrentRecord(s);
+		if (d.model.provider !== ANTIGRAVITY_PROVIDER) {
+			if (nativePending(s)) throw new Error(unsynchronized);
+			return;
+		}
+		const failure = authorityError(s, d, selection, allowTail);
+		if (failure && !(allowCold && failure === coldMetadata)) throw new Error(failure);
+	};
+	const actualSelection = (d: PluginAgentDefinition, engine: PiEngine) => {
+		if (engine.model.provider !== d.model.provider || engine.model.id !== d.model.id) throw new Error("Native plugin agent model selection changed");
+		return { modelId: engine.model.id, thinkingLevel: engine.level ?? d.model.thinkingLevel ?? "off" as const };
+	};
 	const retireNative = (s: Session) => { void closeLiveAcpSession(nativeSessionKey(s)); };
 	const clearResume = (s: Session, expected = s.record.antigravityResume) => {
 		assertCurrentRecord(s);
@@ -186,6 +239,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 				const engine = await deps.engineFor(clone(d.model), purpose);
 				active();
 				if (staged && engine.model.provider !== ANTIGRAVITY_PROVIDER) throw new Error("Native external input cannot change providers");
+				if (d.model.provider === ANTIGRAVITY_PROVIDER) requireNativeAuthority(s, d, actualSelection(d, engine), !staged);
 				let turns = 0;
 				let endedByTool = false;
 				let batchStart = s.record.messages.length;
@@ -227,6 +281,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 							const current = await deps.engineFor(clone(d.model), purpose);
 							active();
 							if (current.model.provider !== engine.model.provider || current.model.id !== engine.model.id || current.level !== engine.level) throw new Error("Native plugin agent model selection changed during the run");
+							assertCurrentRecord(s);
 						}
 					},
 					finishTurn: () => {
@@ -347,6 +402,20 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 		if (s.run) throw new Error("Plugin agent session is busy");
 		return true;
 	};
+	const preflightNativeContinuation = async (s: Session, d: PluginAgentDefinition, purpose: PluginCallPurpose) => {
+		// Only a previously refused/interrupted run can legitimately retain
+		// unsent input beyond its synchronized prefix. Idle is settled output.
+		const allowTail = s.record.status !== "idle" && s.record.status !== "waiting";
+		const cached = cachedSelection(d);
+		requireNativeAuthority(s, d, cached, allowTail, true);
+		if (s.record.antigravityResume && !cached) {
+			const base = s.record;
+			const engine = await deps.engineFor(clone(d.model), purpose);
+			open();
+			if (s.record !== base || definition(s) !== d) throw new Error("Native plugin agent changed before admission");
+			requireNativeAuthority(s, d, actualSelection(d, engine), allowTail);
+		}
+	};
 	const accepted = (s: Session, options: PluginAgentInputOptions, patch: Partial<StoredPluginAgentRecord>) => {
 		commit(s, { ...s.record, ...patch, error: undefined, acceptedInputs: [...s.record.acceptedInputs, options.requestId] });
 	};
@@ -371,10 +440,11 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			}
 			const d = { ...input, model: clone(input.model), tools: input.tools?.map((t) => ({ ...t, parameters: clone(t.parameters), resultSchema: t.resultSchema ? clone(t.resultSchema) : undefined })) };
 			definitions.set(d.id, d);
+			for (const s of sessions.values()) if (s.record.definitionId === d.id && (d.model.provider === ANTIGRAVITY_PROVIDER || nativeHistory(s))) notify(s);
 			return () => {
 				if (definitions.get(d.id) !== d) return;
 				definitions.delete(d.id);
-				for (const s of sessions.values()) if (s.record.definitionId === d.id) { cancel(s); retireNative(s); if (s.record.antigravityResume) clearResume(s); }
+				for (const s of sessions.values()) if (s.record.definitionId === d.id) { cancel(s); retireNative(s); if (s.record.antigravityResume && !currentRecordError(s)) clearResume(s); if (d.model.provider === ANTIGRAVITY_PROVIDER || nativeHistory(s)) notify(s); }
 			};
 		},
 		create(definitionId) {
@@ -394,8 +464,14 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			if (!accept(s, options)) return snapshot(s);
 			if (typeof text !== "string" || !text.trim()) throw new Error("Explicit nonempty prompt required");
 			if (s.record.pending.length) throw new Error("External inputs are pending; answer all pending calls before sending");
+			const d = definition(s);
+			if (d.model.provider === ANTIGRAVITY_PROVIDER) {
+				await preflightNativeContinuation(s, d, options.purpose ?? "user");
+				if (!accept(s, options)) return snapshot(s);
+				if (definition(s) !== d) throw new Error("Native plugin agent changed before admission");
+			}
 			accepted(s, options, { status: "running", messages: [...s.record.messages, { role: "user", content: text, timestamp: Date.now() }] });
-			launch(s, definition(s), options.purpose ?? "user");
+			launch(s, d, options.purpose ?? "user");
 			return snapshot(s);
 		},
 		async answer(id, toolCallId, value, options) {
@@ -407,9 +483,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			const tool = d.tools?.find((t) => t.name === pending.toolName && t.kind === "input");
 			if (!tool) throw new Error(`Input tool unavailable: ${pending.toolName}`);
 			const nativeInput = d.model.provider === ANTIGRAVITY_PROVIDER ? { toolCallId, toolName: pending.toolName } : undefined;
-			if (nativeInput && (s.record.pending.length !== 1 || !s.record.antigravityResume)) {
-				throw new Error("Native session has no synchronized reference for this external input occurrence.");
-			}
+			if (nativeInput || nativePending(s)) requireNativeAuthority(s, d, cachedSelection(d), false, true);
 			if (tool.resultSchema && !Value.Check(tool.resultSchema, value)) throw new Error(`Invalid answer for ${pending.toolName}`);
 			const serialized = JSON.stringify(value);
 			if (serialized === undefined) throw new Error("Answer must be JSON serializable");
@@ -433,6 +507,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 				// must leave the occurrence available for the learner to retry.
 				if (!accept(s, options)) return snapshot(s);
 				if (definition(s) !== d || !s.record.pending.includes(pending)) throw new Error("External input changed before admission");
+				requireNativeAuthority(s, d, cachedSelection(d), false, true);
 				// Snapshot plugin-authored formatter data and input identity before
 				// awaiting the engine: the committed answer must be precisely the
 				// one whose copy the runtime validated, not later plugin mutation.
@@ -461,8 +536,14 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			if (s.record.pending.length) throw new Error("External inputs are pending; answer all pending calls before resuming");
 			modelHistory(s.record.messages); // Reject unsafe side-effect replay before acceptance.
 			if (!s.record.messages.length || s.record.messages.at(-1)?.role === "assistant") throw new Error("No runnable persisted input; use .send(id, explicitPrompt, {requestId, purpose:'background'}) to start a task");
+			const d = definition(s);
+			if (d.model.provider === ANTIGRAVITY_PROVIDER) {
+				await preflightNativeContinuation(s, d, options.purpose ?? "background");
+				if (!accept(s, options)) return snapshot(s);
+				if (definition(s) !== d) throw new Error("Native plugin agent changed before admission");
+			}
 			accepted(s, options, { status: "running" });
-			launch(s, definition(s), options.purpose ?? "background");
+			launch(s, d, options.purpose ?? "background");
 			return snapshot(s);
 		},
 		abort(id) { open(); cancel(session(id)); },

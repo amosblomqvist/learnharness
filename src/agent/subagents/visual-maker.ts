@@ -436,7 +436,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 				const maxNudges = maxIterations === undefined ? 3 : Math.max(0, maxIterations - 1);
 				for (let nudge = 0; currentSvg && renderedSvg !== currentSvg && nudge < maxNudges &&
 					(maxIterations === undefined || turns < maxIterations); nudge++) {
-					commitLiveAcpSession(acpSessionKey, agent.state.messages);
+					if (!commitLiveAcpSession(acpSessionKey, agent.state.messages)) throw new Error("Antigravity visual maker's native continuation is not synchronized");
 					let png: Buffer;
 					try {
 						png = await render(currentSvg);

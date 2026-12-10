@@ -361,7 +361,7 @@ export async function runPdfReaderAgent(
 				}
 				if (errorMessage !== undefined) throw new Error(errorMessage);
 				if (consulted.size === 0 && !nudged && (maxIterations === undefined || turns < maxIterations)) {
-					commitLiveAcpSession(acpSessionKey, agent.state.messages);
+					if (!commitLiveAcpSession(acpSessionKey, agent.state.messages)) throw new Error("Antigravity PDF reader's native continuation is not synchronized");
 					nudged = true;
 					await agent.prompt({
 						role: "user",

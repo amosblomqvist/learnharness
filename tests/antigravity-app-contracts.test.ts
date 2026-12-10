@@ -26,7 +26,7 @@ const { streamSideAnswer } = await import("../src/agent/side-chat.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
 const { createPluginHost } = await import("../src/server/plugin-host.ts");
 const { ensureCompacted, kickCompaction } = await import("../src/server/compaction.ts");
-const { modelFromAntigravityOffer } = await import("../src/agent/antigravity/catalog.ts");
+const { modelFromAntigravityOffer, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 const { closeLiveAcpSession, commitLiveAcpSession, createAssistantSnapshot } = await import("../src/agent/antigravity/acp-agent.ts");
 const { danglingQuestionOf, newUserMessage, pendingPluginQuestionOf } = await import("../src/core/native-messages.ts");
 const { preparePluginQuestionType } = await import("../src/core/plugin-questions.ts");
@@ -42,6 +42,7 @@ const engine = {
 	level: "off" as const,
 	streamFn: () => { throw new Error("Native ACP must not run Pi inference"); },
 };
+setAntigravityModels([engine.model]);
 
 const fixtureScript = (promptProgram: string) => `
 const rl = require('node:readline').createInterface({ input: process.stdin });
@@ -296,11 +297,12 @@ test("native plugin authority belongs to its service even for identical loaded r
 		const b = createPluginAgentService({ store: storeB, engineFor: () => engine, runAcp: (...args) => { spawnsB++; return run(...args); } });
 		const unregisterB = b.register(definition);
 		try {
-			await b.send(id, "Cannot use A's native history", { requestId: "other" });
-			const refused = await settle(b);
+			const copied = storeB.get(id);
+			await assert.rejects(b.send(id, "Cannot use A's native history", { requestId: "other" }), /no synchronized reference/);
+			const refused = b.get(id);
 			assert.equal(refused.status, "error");
-			assert.match(refused.error ?? "", /saved session does not match/);
-			assert.equal(storeB.get(id)?.antigravityResume, undefined, "wrong namespace retires copied reference only");
+			assert.match(refused.error ?? "", /no synchronized reference/);
+			assert.deepEqual(storeB.get(id), copied, "wrong namespace refuses before accepting or rewriting copied record");
 			assert.equal(spawnsB, 0);
 			unregisterB();
 		} finally { await b.dispose(); }
@@ -317,14 +319,10 @@ test("native plugin authority belongs to its service even for identical loaded r
 		const recreated = createPluginAgentService({ store: storeA, engineFor: () => engine, runAcp: () => { throw new Error("must not spawn copied/stale record"); } });
 		recreated.register(definition);
 		try {
-			await recreated.send(copiedId, "Wrong record owner", { requestId: "three" });
-			await new Promise<void>(resolve => {
-				const unsubscribe = recreated.subscribe(copiedId, snapshot => {
-					if (snapshot.status !== "running") queueMicrotask(() => { unsubscribe(); resolve(); });
-				});
-			});
-			assert.match(recreated.get(copiedId).error ?? "", /saved session does not match/);
-			assert.equal(storeA.get(copiedId)?.antigravityResume, undefined);
+			const copied = storeA.get(copiedId);
+			await assert.rejects(recreated.send(copiedId, "Wrong record owner", { requestId: "three" }), /no synchronized reference/);
+			assert.match(recreated.get(copiedId).error ?? "", /no synchronized reference/);
+			assert.deepEqual(storeA.get(copiedId), copied);
 			storeA.save({ ...original, messages: [{ role: "user", content: "Rewritten history", timestamp: 0 }, ...original.messages.slice(1)] });
 			assert.equal(storeA.get(id)?.antigravityResume, undefined, "rewrite retires stored reference");
 			await assert.rejects(recreated.send(id, "Stale writer", { requestId: "stale" }), /record changed or was removed/);
@@ -429,7 +427,7 @@ test("native managed input-tool pause retains only the exact canonical occurrenc
 		unregister();
 		service.register(definition);
 		await assert.rejects(service.answer(stale.id, stalePaused.pending[0]!.toolCallId, "Approved", { requestId: "stale" }), /no synchronized reference/);
-		assert.deepEqual(service.get(stale.id), stalePaused);
+		assert.deepEqual(service.get(stale.id), { ...stalePaused, status: "error", error: "Native session has no synchronized reference for this history or external input occurrence." });
 	} finally { await service.dispose(); }
 });
 
@@ -636,7 +634,7 @@ test("native side-thread reference survives service restart, binds owner and sen
 		if (failInvalidation && args[2] && !args[3]) throw new Error("Native side invalidation unavailable");
 		chatStore.saveSideAntigravityResume(...args);
 	} };
-	const makeService = () => createSideChatService({ chatStore: sideStore, engineFor: async () => engine, instructions: () => "SIDE INSTRUCTIONS", runAcp: (...args) => { spawned++; return run(...args); } });
+	const makeService = () => createSideChatService({ chatStore: sideStore, engineFor: async () => engine, cachedEngineFor: () => engine, instructions: () => "SIDE INSTRUCTIONS", runAcp: (...args) => { spawned++; return run(...args); } });
 	let service = makeService();
 	const chat = chatStore.createChat("Native side persistence");
 	const prose = { ...createAssistantSnapshot(engine.model), id: "lesson-prose", stopReason: "stop" as const, content: [{ type: "text" as const, text: "Original lesson document" }] };
@@ -671,15 +669,20 @@ test("native side-thread reference survives service restart, binds owner and sen
 	const wrongChat = chatStore.createChat("Copied side owner");
 	chatStore.updateSideChats(wrongChat.id, () => [second]);
 	chatStore.saveSideAntigravityResume(wrongChat.id, second, undefined, secondRef);
-	const wrongWire = await (await makeService().ask(wrongChat.id, { threadId: second.id, text: "Wrong owner", quotes: [] })).text();
-	assert.match(wrongWire, /saved session does not match/);
-	assert.equal(chatStore.getSideAntigravityResume(wrongChat.id, second.id), undefined);
+	const wrongBefore = chatStore.getChat(wrongChat.id);
+	const wrongResponse = await makeService().ask(wrongChat.id, { threadId: second.id, text: "Wrong owner", quotes: [] });
+	assert.equal(wrongResponse.status, 409);
+	assert.match(await wrongResponse.text(), /synchronized native side thread/);
+	assert.deepEqual(chatStore.getSideAntigravityResume(wrongChat.id, second.id), secondRef);
+	assert.deepEqual(chatStore.getChat(wrongChat.id), wrongBefore, "copy refusal does not persist another question");
+	assert.match(makeService().list(wrongChat.id)!.threads[0]!.messages.at(-1)?.error ?? "", /native continuation is not synchronized/);
 	assert.equal(spawned, 2);
 	const wrongThread = { ...second, id: "copied-thread" };
 	chatStore.updateSideChats(chat.id, threads => [...threads, wrongThread]);
 	chatStore.saveSideAntigravityResume(chat.id, wrongThread, undefined, secondRef);
-	const wrongThreadWire = await (await makeService().ask(chat.id, { threadId: wrongThread.id, text: "Wrong thread", quotes: [] })).text();
-	assert.match(wrongThreadWire, /saved session does not match/);
+	const wrongThreadResponse = await makeService().ask(chat.id, { threadId: wrongThread.id, text: "Wrong thread", quotes: [] });
+	assert.equal(wrongThreadResponse.status, 409);
+	assert.match(await wrongThreadResponse.text(), /synchronized native side thread/);
 	assert.equal(spawned, 2);
 	assert.deepEqual(chatStore.getSideAntigravityResume(chat.id, first.id), secondRef);
 	chatStore.updateSideChats(chat.id, threads => threads.map(thread => thread.id === first.id ? { ...thread, messages: thread.messages.map((message, i) => i === 0 ? { ...message, text: "Rewritten" } : message) } : thread));
@@ -689,18 +692,18 @@ test("native side-thread reference survives service restart, binds owner and sen
 	assert.equal(chatStore.getSideAntigravityResume(chat.id, first.id), undefined);
 });
 
-test("native teacher stop-tool EOF preserves historical pose and streams terminal error without answerable dock", { timeout: 15_000 }, async () => {
+for (const lateWork of [false, true]) test(`native teacher stop-tool ${lateWork ? "late work" : "EOF"} preserves historical pose and streams terminal error without answerable dock`, { timeout: 15_000 }, async () => {
 	const chat = chatStore.createChat("Native teacher unconfirmed question");
 	const initial = newUserMessage("Start");
 	const agent = createTeacherAgent(undefined, { chatId: chat.id, engine, messages: [initial], runAcp: runFixture(`
 		await tool('ask_user_question',{question:'What next?'},1);
-		process.exit(0);
+		${lateWork ? `send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'late native output'}}}}); reply(request.id,{stopReason:'cancelled'});` : "process.exit(0);"}
 	`) });
 	try {
 		const handle = runPiTurn({ agent, onFinish: (messages, aborted) => { persistTurn(chatStore, chat.id, 0, messages, aborted); } });
 		const wire = await new Response(handle.subscribe()).text();
 		await agent.waitForIdle();
-		assert.match(wire, /did not confirm.*cannot be safely resumed/);
+		assert.match(wire, lateWork ? /unsynchronized native session.*cannot be safely resumed/ : /did not confirm.*cannot be safely resumed/);
 		const saved = chatStore.getChat(chat.id)!;
 		assert(saved.messages.some(message => message.role === "assistant" && message.content.some(block => block.type === "toolCall" && block.name === "ask_user_question")));
 		assert.equal(saved.messages.filter(message => message.role === "toolResult").length, 0, "synthetic successful acknowledgement remains absent");

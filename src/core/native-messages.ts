@@ -40,7 +40,7 @@ import { ImmutableReadCache } from "./immutable-data.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
-import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
+import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_UNSYNCHRONIZED, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE, antigravityPoseErrorId } from "./contracts/antigravity.ts";
 import {
 	CONCLUDE_ACK_TEXT,
 	HANDOFF_TEXT,
@@ -540,8 +540,10 @@ export function problemInputForConclude(
 
 export function activeProblemOf(
 	messages: readonly LhMessage[],
+	/** Spoiler protection still considers an unresolved blocked pose private. */
+	includeBlocked = false,
 ): { toolCallId: string; input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
-	const active = activeProblemCallOf(messages);
+	const active = activeProblemCallOf(messages, includeBlocked);
 	return active ? { toolCallId: active.occurrence.toolCallId, input: active.input, ...(active.pluginProblem ? { pluginProblem: active.pluginProblem } : {}) } : null;
 }
 
@@ -550,7 +552,7 @@ export function activeProblemOccurrenceOf(messages: readonly LhMessage[]): Plugi
 	return activeProblemCallOf(messages)?.occurrence ?? null;
 }
 
-function activeProblemCallOf(messages: readonly LhMessage[]): { occurrence: PluginSubmissionOccurrence; input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
+function activeProblemCallOf(messages: readonly LhMessage[], includeBlocked = false): { occurrence: PluginSubmissionOccurrence; input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
 	// HONEST ACTIVATION (owner ruling, 2026-10-05 — the BKT incident):
 	// calls count only through their RESULTS — a problem activates on its
 	// clean ack, a conclude frees on its clean ack; errored and dangling
@@ -575,7 +577,7 @@ function activeProblemCallOf(messages: readonly LhMessage[]): { occurrence: Plug
 				}
 				const occurrence = { messageId: m.id, contentIndex: bi, toolCallId: block.id, toolName: block.name };
 				const problem = practiceProblemForCall(messages, occurrence);
-				if (problem && cleanCallIds.has(block.id)) return { occurrence, ...problem };
+				if (problem && cleanCallIds.has(block.id)) return !includeBlocked && nativePoseBlocked(m, messages.slice(mi + 1)) ? null : { occurrence, ...problem };
 				// errored/dangling pose — it did not go through; keep scanning
 			}
 			continue;
@@ -796,7 +798,7 @@ function scanPluginQuestionCalls(messages: readonly LhMessage[]): PluginQuestion
 			if (annotation.status === "absent") continue;
 			const occurrence = { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name };
 			if (messages.slice(mi + 1).some(result => pluginQuestionResultMatches(result, occurrence, annotation))) continue;
-			const status = annotation.status === "posed" ? "answerable" : annotation.status === "unreadable" ? "unreadable"
+			const status = nativePoseBlocked(message, messages.slice(mi + 1)) ? "failed" : annotation.status === "posed" ? "answerable" : annotation.status === "unreadable" ? "unreadable"
 				: message.stopReason === "error" || message.stopReason === "aborted" ? "failed"
 				: message.stopReason === "pending" ? "streaming" : "attempt";
 			calls.push({ occurrence, annotation, status, ...(annotation.status === "posed" ? { snapshot: annotation.snapshot } : {}) });
@@ -810,6 +812,27 @@ export function pendingPluginQuestionOf(messages: readonly LhMessage[]): PluginQ
 	return pluginQuestionCallsOf(messages).find(call => call.status === "answerable")?.snapshot;
 }
 export const danglingPluginQuestionOf = pendingPluginQuestionOf;
+
+/** A host terminal error is bound to the exact AGY assistant occurrence,
+ * never an arbitrary later assistant or an unrelated provider's question. */
+function nativePoseErrorSnapshot(entry: LhMessage): boolean {
+	return entry.role === "assistant" && entry.provider === ANTIGRAVITY_PROVIDER && entry.stopReason === "error" && (entry.errorMessage === ANTIGRAVITY_POSE_UNSYNCHRONIZED || entry.errorMessage === ANTIGRAVITY_POSE_METADATA_UNAVAILABLE);
+}
+export function nativePoseBlocked(message: LhMessage, tail: readonly LhMessage[]): boolean {
+	return message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER && tail.some(entry => nativePoseErrorSnapshot(entry) && entry.id === antigravityPoseErrorId(message.id));
+}
+
+/** Current learner-facing AGY poses, retaining exact historical owner IDs.
+ * Native continuation authority is checked by the host against its ref. */
+export function nativePoseSources(messages: readonly LhMessage[]): (LhMessage & AssistantMessage)[] {
+	if (!messages.some(message => message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER)) return [];
+	const ids = new Set([
+		...questionCallsOf(messages).filter(call => call.status === "answerable").map(call => call.messageId),
+		...pluginQuestionCallsOf(messages).filter(call => call.status === "answerable" || call.status === "unreadable").map(call => call.occurrence.messageId),
+		activeProblemOccurrenceOf(messages)?.messageId,
+	]);
+	return messages.filter((message): message is LhMessage & AssistantMessage => message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER && ids.has(message.id));
+}
 
 /** The pending-question gate (findPendingToolCall's native twin): the
  *  NEWEST assistant message's FIRST answerable question-tool call with no
@@ -868,12 +891,15 @@ export function questionCallsOf(messages: readonly LhMessage[]): QuestionCall[] 
 	for (let mi = messages.length - 1; mi >= 0; mi--) {
 		const assistant = messages[mi]!;
 		if (assistant.role !== "assistant") continue;
+		// A host error closes only the historical native pose it names. It
+		// must not suppress an unrelated newer assistant's question.
+		if (nativePoseErrorSnapshot(assistant) && messages.slice(0, mi).some(owner => nativePoseBlocked(owner, [assistant]))) continue;
 		const answered = resultIdsFrom(messages.slice(mi + 1));
 		const calls: QuestionCall[] = [];
 		for (const [contentIndex, block] of assistant.content.entries()) {
 			if (block.type !== "toolCall" || !(QUESTION_TOOLS as readonly string[]).includes(block.name) || answered.has(block.id)) continue;
 			if (readPluginQuestionMessageAnnotation(assistant, contentIndex).status !== "absent") continue;
-			const status = assistant.stopReason === "error" || assistant.stopReason === "aborted" ? "failed"
+			const status = nativePoseBlocked(assistant, messages.slice(mi + 1)) || assistant.stopReason === "error" || assistant.stopReason === "aborted" ? "failed"
 				: assistant.stopReason === "pending" ? "streaming"
 				: assistant.stopReason === "length" || block.argumentsError || !parseQuestionInput(block.name, block.arguments) ? "malformed"
 				: "answerable";

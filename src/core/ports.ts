@@ -64,7 +64,7 @@ export interface ChatStore {
 	/** Local provider resume cache; absent clears it without changing activity. */
 	saveAntigravityResume(id: string, reference?: AntigravityResumeReference): void;
 	/** All sessions, newest activity first (the sidebar's list view). */
-	listChats(): ChatSummary[];
+	listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent
 	 * state — Wave B, owner-approved 2026-09-26). */
 	saveMessages(id: string, messages: LhMessage[]): void;
@@ -102,7 +102,7 @@ export interface ChatStore {
 	/** Internal cache access only: never included in a public thread. */
 	getSideAntigravityResume(id: string, threadId: string): AntigravityResumeReference | undefined;
 	/** Compare the canonical thread and current reference before atomic write. */
-	saveSideAntigravityResume(id: string, thread: SideChatThread, expected: AntigravityResumeReference | undefined, reference?: AntigravityResumeReference): void;
+	saveSideAntigravityResume(id: string, thread: SideChatThread, expected: AntigravityResumeReference | undefined, reference?: AntigravityResumeReference, messages?: SideChatThread["messages"]): void;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────

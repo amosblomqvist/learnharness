@@ -41,8 +41,9 @@ import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblem
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
-import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
-import { closeLiveAcpSession, commitLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
+import { ANTIGRAVITY_PROVIDER, ANTIGRAVITY_POSE_METADATA_UNAVAILABLE } from "../core/contracts/antigravity.ts";
+import { closeLiveAcpSession } from "../agent/antigravity/acp-agent.ts";
+import { currentNativePoseSelection, markUnsynchronizedNativePose, nativePoseError, NativePoseSettlementError, settleNativeResume } from "./antigravity-pose.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
@@ -107,7 +108,7 @@ function connectionBackgroundAllowed(provider: string): boolean {
 }
 
 function settlementErrorText(error: unknown): string {
-	return error instanceof TurnPersistenceError ? error.message : "An error occurred.";
+	return error instanceof TurnPersistenceError || error instanceof NativePoseSettlementError ? error.message : "An error occurred.";
 }
 
 const jobRunner = createJobRunner({
@@ -253,6 +254,15 @@ export async function handleChatInput(
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
+	const nativePoseAdmission = (candidate: typeof record) => {
+		if (!freshSubmission) return;
+		return nativePoseError(candidate);
+	};
+	const preliminaryPoseError = nativePoseAdmission(record);
+	// Do not contact a plugin grader or resolve an incompatible authority.
+	// Cold metadata is the sole provisional outcome: refresh below and prove
+	// the real effective model/effort before accepting any learner mutation.
+	if (preliminaryPoseError && preliminaryPoseError !== ANTIGRAVITY_POSE_METADATA_UNAVAILABLE) return Response.json({ error: preliminaryPoseError }, { status: 409 });
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input);
 		if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
@@ -329,6 +339,10 @@ export async function handleChatInput(
 	// path. The affected tier is strong — the conversation chain's own tier
 	// (a chat.model override still resolves through it).
 	if (isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(conversation.provider);
+	const refreshed = stores.chatStore.getChat(chatId);
+	if (!refreshed) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	const poseError = nativePoseAdmission(refreshed);
+	if (poseError) return Response.json({ error: poseError }, { status: 409 });
 	if (isSubscriptionProvider(conversation.provider)) {
 		if (input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
 			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
@@ -475,7 +489,7 @@ export async function handleChatInput(
 	const staleSubmission = () => Response.json({ code: "submission-stale", error: "The submission target or selected model changed. Your input has been kept." }, { status: 412 });
 	const submissionIsCurrent = (checkModel = true) => {
 		if (!freshSubmission) return true;
-		if (record.createdAt !== capturedSession.createdAt || record.kind !== capturedSession.kind) return false;
+		if (record.createdAt !== capturedSession.createdAt || record.kind !== capturedSession.kind || nativePoseAdmission(record)) return false;
 		try {
 			if (checkModel) {
 				const spec = resolveConversationSpec(record.settings, effectiveSettings().models.strong);
@@ -911,6 +925,7 @@ export async function handleChatInput(
 					void closeLiveAcpSession(chatId);
 					try { stores.chatStore.saveAntigravityResume(chatId); }
 					catch (cacheError) { console.error("Could not invalidate Antigravity resume cache", cacheError); }
+					markUnsynchronizedNativePose(stores.chatStore, chatId, null);
 				}
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
@@ -976,23 +991,7 @@ export async function handleChatInput(
 				// and before relinquishing turn ownership.
 				if (!buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER) {
 					const saved = stores.chatStore.getChat(chatId);
-					try {
-						if (isAborted || !saved) {
-							void closeLiveAcpSession(chatId);
-						} else {
-							const reference = commitLiveAcpSession(chatId, asAgentMessages(saved.messages));
-							// The runtime clears old authority before any native mutation.
-							// A local refusal/abort before that barrier has not changed
-								// native history: keep the old reference if the canonical
-								// append-only save preserved it. Never recreate it here.
-							if (reference) stores.chatStore.saveAntigravityResume(chatId, reference);
-						}
-					} catch (cacheError) {
-						// A cache-write failure can't undo a durable learner turn.
-						// Its old reference was invalidated before native mutation.
-						void closeLiveAcpSession(chatId);
-						console.error("Could not commit Antigravity resume cache", cacheError);
-					}
+					settleNativeResume(stores.chatStore, chatId, saved ? currentNativePoseSelection(saved) : null, isAborted, stamped);
 				}
 				// Any helper activity after the last model call stays pending;
 				// settlement never injects it behind the agent's context.
