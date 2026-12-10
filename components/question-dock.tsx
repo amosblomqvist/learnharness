@@ -42,6 +42,7 @@ import {
 	type SelectMode,
 	type Phase3,
 } from "@/src/core";
+import { mathify } from "@/src/core/math-delims";
 import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { CONFIDENCE_COLORS, confidenceRailStyle } from "@/components/confidence-rail";
 import {
@@ -282,10 +283,7 @@ export function QuestionDock({
 				<QuestionDockBar
 					toolName={canonical}
 					question={parsed.question}
-					onExpand={() => {
-						if (isDictationActive()) void finishDictation().then(onExpand, () => {});
-						else onExpand();
-					}}
+					onExpand={onExpand}
 					variant={reveal ? "reveal" : "collapsed"}
 					toolLabel={toolLabel}
 					label={
@@ -565,8 +563,7 @@ function QuestionDockForm({
 			doSubmit();
 			return;
 		}
-		// The recorder already displays the failure. Keep the answer editable.
-		void finishDictation().then(doSubmit, () => {});
+		void finishDictation().then(doSubmit);
 	};
 	const captureRequest = (): AnswerRequest => {
 		const { sel, other, confIdx } = formValues.current;
@@ -957,7 +954,7 @@ function QuestionDockForm({
 				{qd.mode === "multi-select" && " · select all that apply"}
 			</div>
 			<div className={QC_QUESTION}>
-				<ToolContentResponse>{qd.question}</ToolContentResponse>
+				<ToolContentResponse>{mathify(qd.question)}</ToolContentResponse>
 			</div>
 			{qd.context && (
 				<div className={QC_CONTEXT}>
@@ -1006,7 +1003,7 @@ function QuestionDockForm({
 							{/* Number-key hint: flex order puts it at the row's end, while the label stays the last child. */}
 							{i < 9 && <kbd aria-hidden="true" className={cn("order-last", QC_NUMBER_HINT)}>{i + 1}</kbd>}
 							<span>
-								<ToolContentResponse>{opt.label}</ToolContentResponse>
+								<ToolContentResponse>{mathify(opt.label)}</ToolContentResponse>
 								{kind !== "quiz" && opt.description && (
 									// Option subtext renders in Source Sans 3 (owner's mockup);
 									// the "I don't know" copy stays JetBrains Mono. QUIZ options render
@@ -1016,7 +1013,7 @@ function QuestionDockForm({
 									// label (owner, 2026-10-12): descriptions are full markdown —
 									// LaTeX included — not plain text.
 									<ToolContentResponse className="lh-prose block text-xs text-muted-foreground">
-										{opt.description}
+										{mathify(opt.description)}
 									</ToolContentResponse>
 								)}
 							</span>
