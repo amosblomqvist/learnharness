@@ -46,7 +46,9 @@ fs.writeFileSync(path.join(data, 'chats/chat_panel_teach_plan.json'), JSON.strin
 ] }));
 require('../electron/main.cjs');
 
-const result = { platform: process.platform, electron: process.versions.electron, packaged: app.isPackaged, fonts: 'offline local Arial mock (font-dependent sizes are not release-font evidence)', blocked, cases: [], failures: [] };
+const fontMode = process.env.LH_WCO_FONT_MODE;
+assert.ok(['offline-arial-mock', 'release-google-fonts'].includes(fontMode), 'Expected proof build font mode');
+const result = { platform: process.platform, electron: process.versions.electron, packaged: app.isPackaged, fonts: fontMode, fontLimitation: fontMode === 'offline-arial-mock' ? 'Font-dependent sizes are not release-font evidence' : null, blocked, cases: [], failures: [] };
 const save = () => fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify(result, null, 2));
 save();
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -65,7 +67,7 @@ function handle(win) {
   const buffer = win.getNativeWindowHandle();
   return windows ? buffer.readBigUInt64LE().toString() : String(buffer.readUInt32LE());
 }
-const powershell = (win, mode, extra = []) => command('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', path.join(__dirname, 'wco-proof-win.ps1'), '-Mode', mode, '-Handle', handle(win), ...extra]);
+const powershell = (win, mode, extra = []) => command('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'wco-proof-win.ps1'), '-Mode', mode, '-Handle', handle(win), ...extra]);
 function osBounds(win) {
   try {
     if (windows) return JSON.parse(powershell(win, 'inspect'));

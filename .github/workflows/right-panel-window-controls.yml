@@ -38,7 +38,7 @@ jobs:
       - name: Install locked application and plugin dependencies
         timeout-minutes: 8
         run: node scripts/wco-proof.mjs install
-      - name: Build and curate standalone with offline fonts; build UI Showcase
+      - name: Build and curate standalone with release fonts; build UI Showcase
         timeout-minutes: 8
         run: node scripts/wco-proof.mjs build
       - name: Windows real desktop proof

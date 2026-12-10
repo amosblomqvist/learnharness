@@ -27,9 +27,9 @@ if (![Native]::GetWindowRect($w, [ref]$r) -or ![Native]::ClientToScreen($w, [ref
 if ($Mode -eq 'inspect') {
   @{ source='Win32 GetWindowRect / ClientToScreen'; x=$r.L; y=$r.T; width=($r.R-$r.L); height=($r.B-$r.T); clientX=$p.X; clientY=$p.Y } | ConvertTo-Json -Compress
 } elseif ($Mode -eq 'click') {
-  [void][Native]::SetForegroundWindow($w)
+  $foregroundAccepted = [Native]::SetForegroundWindow($w)
   Start-Sleep -Milliseconds 100
-  if ([Native]::GetForegroundWindow() -ne $w) { throw 'Owned window is not foreground; no native click attempted' }
+  if ([Native]::GetForegroundWindow() -ne $w) { throw "Owned window is not foreground (possible foreground lock; SetForegroundWindow returned $foregroundAccepted); no native click attempted" }
   if (![Native]::SetCursorPos($X,$Y) -or ![Native]::GetCursorPos([ref]$p) -or $p.X -ne $X -or $p.Y -ne $Y) { throw 'Cursor unavailable; no native click attempted' }
   if ([Native]::GetAncestor([Native]::WindowFromPoint($p),2) -ne $w) { throw 'Screen point is not on owned window; no native click attempted' }
   [Native]::mouse_event(2,0,0,0,[UIntPtr]::Zero)

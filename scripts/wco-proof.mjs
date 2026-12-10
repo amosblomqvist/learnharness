@@ -10,6 +10,10 @@ import { once } from 'node:events';
 const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, '..');
 const [phase, destination] = process.argv.slice(2);
+// CI uses the real release fonts. The offline mock is explicit local opt-in,
+// read before clearing the environment; the workflow never sets this flag.
+const offlineFonts = process.env.LH_WCO_OFFLINE_FONTS === '1';
+const fontModeFile = path.join(root, '.next/wco-proof-font-mode.json');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'lh-wco-'));
 const profile = path.join(scratch, 'profile');
 const data = path.join(profile, 'data');
@@ -50,22 +54,28 @@ try {
     // Electron 44 lazily downloads the pinned binary on first require.
     run(process.execPath, ['-e', 'console.log(require("electron"))']);
   } else if (phase === 'build') {
-    // Same offline font fixture as smoke-right-panel.mjs; font widths may
-    // differ from release. Everything else is the Standalone CI build.
-    const { getFontAxes } = require('next/dist/compiled/@next/font/dist/google/get-font-axes.js');
-    const { getGoogleFontsUrl } = require('next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js');
-    const fonts = Object.fromEntries(['JetBrains Mono', 'Source Sans 3'].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ['variable'], ['normal']), 'swap'), `@font-face { font-family:'${family}';src:local('Arial');font-weight:100 900; }`]));
-    env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(scratch, 'fonts.cjs');
-    fs.writeFileSync(env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES, `module.exports=${JSON.stringify(fonts)};`);
+    fs.rmSync(fontModeFile, { force: true });
+    if (offlineFonts) {
+      // Same offline font fixture as smoke-right-panel.mjs; font widths may
+      // differ from release. CI instead uses next/font's normal Google fonts.
+      const { getFontAxes } = require('next/dist/compiled/@next/font/dist/google/get-font-axes.js');
+      const { getGoogleFontsUrl } = require('next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js');
+      const fonts = Object.fromEntries(['JetBrains Mono', 'Source Sans 3'].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ['variable'], ['normal']), 'swap'), `@font-face { font-family:'${family}';src:local('Arial');font-weight:100 900; }`]));
+      env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES = path.join(scratch, 'fonts.cjs');
+      fs.writeFileSync(env.NEXT_FONT_GOOGLE_MOCKED_RESPONSES, `module.exports=${JSON.stringify(fonts)};`);
+    }
     npm('run', 'build');
     run(process.execPath, ['scripts/build-server.mjs']);
     npm('--prefix', 'plugins/ui-showcase', 'run', 'build');
+    fs.writeFileSync(fontModeFile, JSON.stringify(offlineFonts ? 'offline-arial-mock' : 'release-google-fonts'));
   } else if (phase === 'run') {
     assert.ok(destination, 'Supply an artifact directory');
     const output = path.resolve(destination);
     fs.mkdirSync(output, { recursive: true });
     const standalone = path.join(root, '.next/standalone');
     assert.ok(fs.existsSync(path.join(standalone, 'server.js')), 'Run build first');
+    const fontMode = JSON.parse(fs.readFileSync(fontModeFile, 'utf8'));
+    assert.ok(['offline-arial-mock', 'release-google-fonts'].includes(fontMode), 'Unknown proof build font mode');
     // Refuse to trigger Electron's lazy downloader during measurement.
     const runtime = path.join(root, 'node_modules/electron');
     const executable = path.join(runtime, 'dist', fs.readFileSync(path.join(runtime, 'path.txt'), 'utf8').trim());
@@ -90,7 +100,7 @@ try {
     // Real Electron shell, with explicitly staged production server resources.
     // The entry seeds scratch data and requires electron/main.cjs unchanged.
     electron = spawn(executable, [path.join(root, 'scripts/wco-proof-main.cjs'), `--user-data-dir=${profile}`], {
-      cwd: root, env: { ...env, LH_WCO_PROFILE: profile, LH_WCO_OUTPUT: output }, detached: process.platform !== 'win32', stdio: 'inherit',
+      cwd: root, env: { ...env, LH_WCO_PROFILE: profile, LH_WCO_OUTPUT: output, LH_WCO_FONT_MODE: fontMode }, detached: process.platform !== 'win32', stdio: 'inherit',
     });
     const timer = setTimeout(() => void stop(electron), 420_000);
     try {
