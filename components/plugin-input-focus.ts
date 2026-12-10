@@ -43,7 +43,12 @@ export function isPluginWidgetLocalKey(event: KeyboardEvent): boolean {
 	if (!(target instanceof HTMLElement) || target.ownerDocument.activeElement !== target || event.altKey || event.ctrlKey || event.metaKey) return false;
 	for (let node = target.parentElement; node; node = node.parentElement) {
 		const claim = widgetKeys.get(node);
-		if (claim && target.matches(claim.selector)) return claim.keys.includes(event.key);
+		if (claim && target.matches(claim.selector)) {
+			// The dock's number keys are host-only. A focused standalone widget
+			// neither receives a numeric selection shortcut nor changes the
+			// unrelated dock's draft when the user presses a digit on it.
+			return claim.keys.includes(event.key) || /^[1-9]$/.test(event.key);
+		}
 	}
 	return false;
 }

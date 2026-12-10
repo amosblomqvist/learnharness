@@ -7,6 +7,8 @@ export const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
 export const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm outline-none transition-colors";
 export const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
 export const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
+// Native dock's number hint, also used by the detached layout probe.
+export const QC_NUMBER_HINT = "ml-auto text-xs text-muted-foreground/60";
 export const ANSWERED_OPTION_LIST = "flex flex-col gap-1.5 text-sm";
 
 export function QuestionOptionMark({ multiple, selected, letter }: { multiple: boolean; selected: boolean; letter?: string }) {
@@ -18,13 +20,17 @@ export function QuestionOptionMark({ multiple, selected, letter }: { multiple: b
 }
 
 /** One ordinary option; callers own keys, policy, focus and meaning. */
-export function QuestionOptionRow({ multiple, selected, highlighted, letter, children, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
+export function QuestionOptionRow({ multiple, selected, highlighted, letter, numberHint, children, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
 	multiple: boolean; selected: boolean; highlighted?: boolean; letter?: string; children: ReactNode;
+	/** Native question dock only; plugin presentation does not supply a hint. */
+	numberHint?: number;
 }) {
 	return <button type="button" role={multiple ? "checkbox" : "radio"} aria-checked={selected} {...props}
 		className={cn(QC_OPTION_ROW, selected ? "border-primary bg-accent" : "hover:bg-accent/50",
 			highlighted && !selected && "ring-1 ring-border bg-accent/40", className)}>
 		<QuestionOptionMark multiple={multiple} selected={selected} letter={letter} />
+		{/* Flex order puts the hint at the row's end; the label stays the last child. */}
+		{numberHint !== undefined && <kbd aria-hidden="true" className={cn("order-last", QC_NUMBER_HINT)}>{numberHint}</kbd>}
 		<span>{children}</span>
 	</button>;
 }

@@ -199,7 +199,7 @@ it("a walked native question coexists with focused plugin controls without steal
 	const ui = store.createUi({ signal: scope.signal }), options = { signal: scope.signal }, changes: unknown[] = [];
 	const report = (value: unknown) => { changes.push(value); };
 	await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} />
-		{["options", "toggle", "select", "range", "confidence", "segments", "disclosure", "checkbox"].map(id => <div key={id} data-testid={`plugin-${id}`} />)}<PluginUiHost store={store} /></>);
+		{["options", "toggle", "select", "range", "confidence", "segments", "disclosure", "checkbox", "number", "textarea"].map(id => <div key={id} data-testid={`plugin-${id}`} />)}<PluginUiHost store={store} /></>);
 	try {
 		const choices = [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }];
 		await act(async () => {
@@ -213,6 +213,8 @@ it("a walked native question coexists with focused plugin controls without steal
 				const button = document.createElement("button"); button.textContent = "Unowned arbitrary content"; button.setAttribute("data-testid", "arbitrary-disclosure-content"); container.append(button);
 			}, onChange: report }, options);
 			ui.mountCheckbox(get("plugin-checkbox"), { label: "Check", checked: false, onChange: report }, options);
+			ui.mountInput(get("plugin-number"), { label: "Number", type: "number", value: "", onChange: report }, options);
+			ui.mountTextarea(get("plugin-textarea"), { label: "Text", value: "", onChange: report }, options);
 		});
 		const dock = get("question-dock"), nativeRow = dock.querySelector<HTMLElement>('[data-kbdrow="0"]')!;
 		const nativeConfidence = dock.querySelector<HTMLElement>('[data-testid="confidence-slider"]')!;
@@ -237,11 +239,23 @@ it("a walked native question coexists with focused plugin controls without steal
 		const segment = get("plugin-segments").querySelector<HTMLElement>("button")!; segment.focus();
 		await f.key(segment, "ArrowRight"); assert.equal(changes.at(-1), "b");
 		assert.equal(nativeRow.getAttribute("aria-checked"), "false"); assert.equal(nativeConfidence.getAttribute("aria-valuetext"), before);
+		// Number hints and shortcuts are exclusively the native dock's feature.
+		assert.equal(nativeRow.querySelector("kbd")?.textContent, "1");
+		assert.equal(get("plugin-options").querySelector("kbd"), null);
+		const beforeDigits = changes.length;
+		for (const id of ["options", "toggle", "select", "range", "confidence", "segments", "disclosure", "checkbox", "number", "textarea"]) {
+			const control = get(`plugin-${id}`).querySelector<HTMLElement>("button,input,select,textarea")!; control.focus();
+			for (const digit of ["1", "2"]) assert.equal((await f.key(control, digit)).defaultPrevented, false, `${id}: ${digit}`);
+			assert.equal(dock.querySelector('[data-kbdrow][aria-checked="true"]'), null, `native selection unchanged on ${id}`);
+			assert.equal(changes.length, beforeDigits, `no new number shortcut on ${id}`);
+		}
 		// Native keys remain global when no standalone control owns them.
 		document.body.focus(); assert.equal((await f.key(document.body, " ")).defaultPrevented, true);
 		assert.equal(nativeRow.getAttribute("aria-checked"), "true");
 		assert.equal((await f.key(document.body, "ArrowRight")).defaultPrevented, true);
 		assert.notEqual(nativeConfidence.getAttribute("aria-valuetext"), before);
+		assert.equal((await f.key(document.body, "2")).defaultPrevented, true);
+		assert.equal(dock.querySelector('[data-kbdrow="1"]')?.getAttribute("aria-checked"), "true");
 		// The disclosure trigger alone claims its own key; its arbitrary content
 		// does not turn an entire subtree into a global shortcut exception.
 		const arbitrary = get("arbitrary-disclosure-content"); arbitrary.focus();
