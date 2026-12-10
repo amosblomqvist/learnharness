@@ -115,6 +115,7 @@ import { CoverageRing } from "@/components/extraction-coverage";
 import { Button } from "@/components/ui/button";
 import {
 	activeProblemOf,
+	activeProblemSubmissionCount,
 	pendingQuestionOf,
 	malformedQuestionsOf,
 	dismissedAnswer,
@@ -2098,6 +2099,7 @@ export function Chat({
 					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
 					workingRef={workingRef}
 					practice={activeProblem}
+					practiceSubmissionCount={activeProblemSubmissionCount(nativeMessages)}
 					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
 						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
 						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
@@ -2380,6 +2382,76 @@ export function probeArrivalExpanded(isAtBottom: boolean): boolean {
 	return isAtBottom;
 }
 
+/** Initial expanded state for DockOverlay: collapsed when a teach check awaits
+ *  reveal or when a native practice problem is already on Round 2+. */
+export function initialDockExpanded(requiresReveal: boolean, practiceFollowUp: boolean): boolean {
+	return !requiresReveal && !practiceFollowUp;
+}
+
+/** Render-time expanded state transition for practice problem arrival and
+ *  round progression. Returns null to leave the current expanded state intact. */
+export function practiceArrivalExpanded(
+	prevPracticeId: string | null,
+	nextPracticeId: string | null,
+	prevSubmissionCount: number,
+	nextSubmissionCount: number,
+	nativePractice: boolean,
+	isAtBottom: boolean,
+): boolean | null {
+	if (nextPracticeId === null) return null;
+	if (nextPracticeId !== prevPracticeId) {
+		return nativePractice ? (nextSubmissionCount > 0 ? false : isAtBottom) : isAtBottom;
+	}
+	if (nativePractice && nextSubmissionCount > prevSubmissionCount) return false;
+	return null;
+}
+
+/** Pin a manual practice-statement peek when opened away from the bottom
+ *  (including the 16..70px dead zone where use-stick-to-bottom still reports
+ *  isAtBottom = true). */
+export function shouldPinPracticePeek(isAtBottom: boolean, distanceFromBottom: number): boolean {
+	return !isAtBottom || distanceFromBottom >= EXPAND_DIST;
+}
+
+export type DockScrollTransition = "collapse" | "expand" | "unpin" | "none";
+
+/** Pure scroll-position transition for DockOverlay. Peeks unpin only when
+ *  genuinely scrolled down to the bottom (d < EXPAND_DIST); Round 2+ and
+ *  manually hidden native statements never auto-expand on reaching bottom. */
+export function dockScrollTransition(s: {
+	expanded: boolean;
+	distanceFromBottom: number;
+	isAtBottom: boolean;
+	expandIntent: boolean;
+	revealPending: boolean;
+	practiceFollowUp: boolean;
+	practiceHidden: boolean;
+	peekPinned: boolean;
+}): DockScrollTransition {
+	if (s.expanded) {
+		if (s.peekPinned && s.distanceFromBottom < EXPAND_DIST) return "unpin";
+		if (!s.peekPinned && s.distanceFromBottom > COLLAPSE_DIST && !s.expandIntent && !s.isAtBottom) return "collapse";
+		return "none";
+	}
+	if (s.distanceFromBottom < EXPAND_DIST && !s.revealPending && !s.practiceFollowUp && !s.practiceHidden) return "expand";
+	return "none";
+}
+
+/** High-water dock reserve policy: keep fold-immunity while auto-expand at
+ *  bottom is active, but release Round 1's oversized spacer once a collapsed
+ *  native practice statement will not auto-expand. */
+export function shouldHoldDockReserve(s: {
+	ownsDock: boolean;
+	nativePractice: boolean;
+	expanded: boolean;
+	practiceFollowUp: boolean;
+	practiceHidden: boolean;
+}): boolean {
+	if (!s.ownsDock) return false;
+	if (s.nativePractice && !s.expanded && (s.practiceFollowUp || s.practiceHidden)) return false;
+	return true;
+}
+
 /**
  * The geometry-mute's growth rule (flicker round, 2026-09-26): a reserve
  * GROWTH while a question is pending is the dock stretching (the dictation
@@ -2420,7 +2492,7 @@ export function DockOverlay({
 	initialQuestionDraft,
 	onSaveQuestionDraft,
 	workingRef,
-	practice, pluginPractice,
+	practice, practiceSubmissionCount = 0, pluginPractice,
 	compactionRunning,
 	onSubmitThinking,
 	requiresReveal,
@@ -2478,6 +2550,7 @@ export function DockOverlay({
 	 *  {toolCallId, input} — dock ownership exactly like a pending
 	 *  question (the composer is replaced); null in teaching sessions. */
 	practice: { toolCallId: string; input: unknown } | null;
+	practiceSubmissionCount?: number;
 	pluginPractice?: Omit<PluginProblemDockProps, "expanded" | "onExpand">;
 	/** (commit, text) — the practice dock's two submit lanes. */
 	onSubmitThinking: (text: string) => void;
@@ -2528,15 +2601,38 @@ export function DockOverlay({
 	// frame too late. Assigned per render like the other refs below.
 	const atBottomRef = useRef(isAtBottom);
 	atBottomRef.current = isAtBottom;
-	// Teach-phase mount (session reload with a pending check): the dock starts
-	// as the collapsed invitation too — the check must not pop open on reload.
-	const [expanded, setExpanded] = useState(!requiresReveal);
+	const practiceId = pluginPractice?.snapshot.problemId ?? practice?.toolCallId ?? null;
+	const nativePractice = !pluginQuestion && !unreadablePlugin && !pending && !pluginPractice && !!practice;
+	const practiceFollowUp = nativePractice && practiceSubmissionCount > 0;
+	// Teach-phase mount (session reload with a pending check) and Round 2+
+	// native practice start collapsed — never pop open on reload.
+	const [expanded, setExpanded] = useState(() => initialDockExpanded(requiresReveal, practiceFollowUp));
+	const [practiceHidden, setPracticeHidden] = useState(false);
+	const [practicePeekPinned, setPracticePeekPinned] = useState(false);
+	const [prevPractice, setPrevPractice] = useState({ id: practiceId, submissionCount: practiceSubmissionCount });
 	// Reveal state (W5): false until the learner clicks the invitation. While
 	// false, the scroll machine must NOT auto-expand at the bottom — the
 	// learner reads the teaching first and opens the check when ready. Once
 	// revealed, the normal collapse machine rules apply untouched.
 	const [revealed, setRevealed] = useState(false);
 	const revealPending = requiresReveal && !revealed;
+
+	if (prevPractice.id !== practiceId || prevPractice.submissionCount !== practiceSubmissionCount) {
+		const nextExpanded = practiceArrivalExpanded(
+			prevPractice.id,
+			practiceId,
+			prevPractice.submissionCount,
+			practiceSubmissionCount,
+			nativePractice,
+			atBottomRef.current,
+		);
+		setPrevPractice({ id: practiceId, submissionCount: practiceSubmissionCount });
+		if (practiceId === null || practiceId !== prevPractice.id || (nativePractice && practiceSubmissionCount > prevPractice.submissionCount)) {
+			setPracticeHidden(false);
+			setPracticePeekPinned(false);
+		}
+		if (nextExpanded !== null) setExpanded(nextExpanded);
+	}
 
 	const pendingId = pluginQuestion ? pluginQuestionOccurrenceKey(pluginQuestion.occurrence) : unreadablePlugin ? "unreadable-plugin-question" : pending?.key ?? null;
 	const readingInputRef = useRef<HTMLDivElement>(null);
@@ -2604,6 +2700,14 @@ export function DockOverlay({
 	requiresRevealRef.current = requiresReveal;
 	const revealedRef = useRef(revealed);
 	revealedRef.current = revealed;
+	const nativePracticeRef = useRef(nativePractice);
+	nativePracticeRef.current = nativePractice;
+	const practiceFollowUpRef = useRef(practiceFollowUp);
+	practiceFollowUpRef.current = practiceFollowUp;
+	const practiceHiddenRef = useRef(practiceHidden);
+	practiceHiddenRef.current = practiceHidden;
+	const practicePeekPinnedRef = useRef(practicePeekPinned);
+	practicePeekPinnedRef.current = practicePeekPinned;
 
 	const blockRef = useRef<HTMLDivElement>(null);
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -2717,7 +2821,14 @@ export function DockOverlay({
 	const reserveRef = useRef(0);
 	const offer = useCallback((blockH: number) => {
 		const next = blockH + GRADIENT_H;
-		if (next <= reserveRef.current + 0.5 && pendingRef.current) return;
+		const holdReserve = shouldHoldDockReserve({
+			ownsDock: pendingRef.current,
+			nativePractice: nativePracticeRef.current,
+			expanded: expandedRef.current,
+			practiceFollowUp: practiceFollowUpRef.current,
+			practiceHidden: practiceHiddenRef.current,
+		});
+		if (next <= reserveRef.current + 0.5 && holdReserve) return;
 		// Stamp growth at the source, including child-only field resizes, so
 		// stick-to-bottom's catch-up is not mistaken for the learner leaving.
 		if (shouldStampGeometryMute(next, reserveRef.current, pendingRef.current)) geometryAtRef.current = Date.now();
@@ -2818,6 +2929,18 @@ export function DockOverlay({
 		setExpanded(true);
 		void suppressFoldDuringReveal();
 	};
+	const expandPractice = () => {
+		const el = scrollRef.current;
+		const d = el ? el.scrollHeight - el.clientHeight - el.scrollTop : 0;
+		setPracticeHidden(false);
+		setPracticePeekPinned(shouldPinPracticePeek(atBottomRef.current, d));
+		setExpanded(true);
+	};
+	const collapsePractice = () => {
+		setPracticeHidden(true);
+		setPracticePeekPinned(false);
+		setExpanded(false);
+	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
@@ -2866,16 +2989,22 @@ export function DockOverlay({
 			// under a live turn is not the learner leaving.
 			if (Date.now() - growthAtRef.current < 400) return;
 			const d = el.scrollHeight - el.clientHeight - el.scrollTop;
-			if (expandedRef.current) {
-				// INTENT-GATED FOLD (owner ruling, 2026-10-05): distance alone
-				// folded on stick-to-bottom's catch-up transients; a real fold
-				// needs the distance AND stick-to-bottom agreeing the learner
-				// left the bottom.
-				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
-			} else if (d < EXPAND_DIST) {
-				// Teach checks stay collapsed until the learner opens them (W5): the
-				// at-bottom auto-expand would pop the form over the teaching.
-				if (requiresRevealRef.current && !revealedRef.current) return;
+			const transition = dockScrollTransition({
+				expanded: expandedRef.current,
+				distanceFromBottom: d,
+				isAtBottom: atBottomRef.current,
+				expandIntent: expandIntentRef.current,
+				revealPending: requiresRevealRef.current && !revealedRef.current,
+				practiceFollowUp: practiceFollowUpRef.current,
+				practiceHidden: practiceHiddenRef.current,
+				peekPinned: practicePeekPinnedRef.current,
+			});
+			if (transition === "unpin") {
+				practicePeekPinnedRef.current = false;
+				setPracticePeekPinned(false);
+			} else if (transition === "collapse") {
+				setExpanded(false);
+			} else if (transition === "expand") {
 				setExpanded(true);
 				void scrollToBottom();
 			}
@@ -2906,11 +3035,12 @@ export function DockOverlay({
 	useIsoLayoutEffect(() => {
 		if (prevExpandedForFadeRef.current === expanded) return;
 		prevExpandedForFadeRef.current = expanded;
+		if (nativePractice) return;
 		contentRef.current?.animate(
 			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
 			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
 		);
-	}, [expanded]);
+	}, [expanded, nativePractice]);
 	// The height-morph key (components/dock-state-key.ts): the expanded
 	// term (the fold) belongs to EVERY docked variant — question AND
 	// practice (owner fix, 2026-10-06). Typing growth keeps the key and
@@ -3014,10 +3144,8 @@ export function DockOverlay({
 									problemCallId={practice.toolCallId}
 									input={practice.input as { statement: string }}
 									expanded={expanded}
-									onExpand={() => {
-										setExpanded(true);
-										void suppressFoldDuringReveal();
-									}}
+									onExpand={expandPractice}
+									onCollapse={collapsePractice}
 									onSubmit={onSubmitThinking}
 									onPrepareSubmission={onPrepareThinking}
 									hasPendingInput={pendingThinkingInput}

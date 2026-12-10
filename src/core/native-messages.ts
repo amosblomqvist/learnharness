@@ -546,7 +546,31 @@ export function activeProblemOccurrenceOf(messages: readonly LhMessage[]): Plugi
 	return activeProblemCallOf(messages)?.occurrence ?? null;
 }
 
-function activeProblemCallOf(messages: readonly LhMessage[]): { occurrence: PluginSubmissionOccurrence; input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
+/** Number of learner submissions recorded after the active problem's pose.
+ *  Native problems count only matching practice-thinking markers; plugin
+ *  problems count only matching plugin-problem-submission markers. */
+export function activeProblemSubmissionCount(messages: readonly LhMessage[]): number {
+	const active = activeProblemCallOf(messages);
+	if (!active) return 0;
+	let count = 0;
+	for (let i = active.messageIndex + 1; i < messages.length; i++) {
+		const m = messages[i]!;
+		if ((m as { role?: string }).role !== "custom") continue;
+		const marker = m as LhMarkerMessage;
+		if (active.pluginProblem) {
+			if (marker.customType === "plugin-problem-submission") {
+				const submission = readPluginProblemSubmission(marker.details);
+				if (submission?.problemId === active.pluginProblem.problemId) count++;
+			}
+		} else if (marker.customType === "practice-thinking") {
+			const details = marker.details as { problemCallId?: unknown } | null | undefined;
+			if (details?.problemCallId === active.occurrence.toolCallId) count++;
+		}
+	}
+	return count;
+}
+
+function activeProblemCallOf(messages: readonly LhMessage[]): { occurrence: PluginSubmissionOccurrence; messageIndex: number; input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
 	// HONEST ACTIVATION (owner ruling, 2026-10-05 — the BKT incident):
 	// calls count only through their RESULTS — a problem activates on its
 	// clean ack, a conclude frees on its clean ack; errored and dangling
@@ -571,7 +595,7 @@ function activeProblemCallOf(messages: readonly LhMessage[]): { occurrence: Plug
 				}
 				const occurrence = { messageId: m.id, contentIndex: bi, toolCallId: block.id, toolName: block.name };
 				const problem = practiceProblemForCall(messages, occurrence);
-				if (problem && cleanCallIds.has(block.id)) return { occurrence, ...problem };
+				if (problem && cleanCallIds.has(block.id)) return { occurrence, messageIndex: mi, ...problem };
 				// errored/dangling pose — it did not go through; keep scanning
 			}
 			continue;
