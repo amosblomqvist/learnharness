@@ -34,6 +34,7 @@ export type KeyAction =
 	| "question-next-row"
 	| "question-prev-row"
 	| "question-pick-row"
+	| "question-pick-number"
 	| "question-submit"
 	| "open-settings"
 	| "toggle-user-thinking"
@@ -91,6 +92,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "question-next-row", label: "Question · next row", scope: "chat", binding: "arrowdown", displayOnly: true },
 	{ id: "question-prev-row", label: "Question · previous row", scope: "chat", binding: "arrowup", displayOnly: true },
 	{ id: "question-pick-row", label: "Question · pick row", scope: "chat", binding: "space", displayOnly: true },
+	{ id: "question-pick-number", label: "Question · select row by number", scope: "chat", binding: "1–9", displayOnly: true },
 	{ id: "question-submit", label: "Question · submit", scope: "chat", binding: "enter", displayOnly: true },
 ];
 
@@ -233,14 +235,23 @@ const KEY_GLYPH: Record<string, string> = {
 
 /** Format a binding for display: "mod+shift+f" → "⌘⇧F". */
 export function formatBinding(binding: string): string {
-	const parts = binding.split("+");
-	const key = parts.pop()!; // last part is always the key
+	if (!binding) return "";
 	const glyphs: string[] = [];
-	for (const part of parts) {
-		if (part === "mod") glyphs.push(MOD_GLYPH);
-		else if (part === "alt") glyphs.push(ALT_GLYPH);
-		else if (part === "shift") glyphs.push(SHIFT_GLYPH);
+	let rest = binding;
+	while (true) {
+		if (rest.startsWith("mod+") && rest.length > 4) {
+			glyphs.push(MOD_GLYPH);
+			rest = rest.slice(4);
+		} else if (rest.startsWith("alt+") && rest.length > 4) {
+			glyphs.push(ALT_GLYPH);
+			rest = rest.slice(4);
+		} else if (rest.startsWith("shift+") && rest.length > 6) {
+			glyphs.push(SHIFT_GLYPH);
+			rest = rest.slice(6);
+		} else {
+			break;
+		}
 	}
-	const keyGlyph = KEY_GLYPH[key] ?? key.toUpperCase();
+	const keyGlyph = KEY_GLYPH[rest] ?? rest.toUpperCase();
 	return glyphs.join("") + keyGlyph;
 }

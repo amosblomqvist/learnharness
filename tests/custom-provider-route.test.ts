@@ -1,10 +1,10 @@
 /**
  * POST /api/custom-provider — the connect policy around manually typed model
- * ids. Two rules earn a route test (the pure pieces live in
- * custom-endpoint.test.ts):
+ * ids (the pure pieces live in custom-endpoint.test.ts):
  *   1. Typed ids make a FAILED probe survivable, but never a rejected key.
  *   2. A failed probe never shrinks the snapshot it already stored: that prune
  *      would take the model metadata and the user's pins with it.
+ *   3. A successful probe with no models still needs at least one typed id.
  */
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -142,6 +142,37 @@ describe("POST /api/custom-provider — typed ids and a failed probe", () => {
 		assert.deepEqual(registered.map((model) => [model.id, model.contextWindow, model.maxTokens]), [
 			["disc-1", 200000, 128000], ["disc-2", 65536, 8192], ["m1", 8192, 4096],
 		]);
+	});
+
+	it("an endpoint that lists zero models is refused, not connected", async () => {
+		seed({ version: 1 });
+		answerWith(200, "OK", { data: [] });
+
+		const res = await post({ baseUrl: BASE });
+		assert.equal(res.status, 502);
+		assert.match(((await res.json()) as { error: string }).error, /No models found/);
+		assert.deepEqual(stored(), { version: 1 }, "nothing is saved");
+	});
+
+	it("an empty model list without typed ids leaves the existing connection unchanged", async () => {
+		seed(CONNECTED);
+		answerWith(200, "OK", { data: [] });
+
+		const res = await post({ baseUrl: BASE });
+		assert.equal(res.status, 502);
+		assert.deepEqual(stored(), CONNECTED, "models and pins survive the refused edit");
+	});
+
+	it("an empty model list with typed ids connects using those ids", async () => {
+		seed({ version: 1 });
+		answerWith(200, "OK", { data: [] });
+
+		const res = await post({ baseUrl: BASE, manualModels: "m1, m2" });
+		assert.equal(res.status, 200);
+		const models = [{ id: "m1" }, { id: "m2" }];
+		assert.deepEqual((await res.json()).models, models);
+		assert.deepEqual(stored().customProvider?.models, models);
+		assert.deepEqual(stored().customProvider?.manualModels, ["m1", "m2"]);
 	});
 
 	it("a working probe merges the typed ids and keeps discovered metadata", async () => {

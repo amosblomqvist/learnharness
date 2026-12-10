@@ -1,16 +1,17 @@
 # UI Showcase
 
 A runnable **Community developer gallery**, not a Core plugin. This frontend-only
-LearnHarness plugin demonstrates **all 15 public `ctx.ui` methods** across **12 families**
+LearnHarness plugin demonstrates **all 27 public `ctx.ui` methods** across **14 families**
 in one scrollable, host-themed view, including page-body and explicit native-target
 surfaces. It has no backend, runtime dependencies, storage, workers or model generation.
 
 ## Requirements
 
-- A matching LearnHarness host with the public Tree, Markdown, knowledge-picker and
-  surface APIs, including targetless `openSurface(surface, { signal })`.
+- A matching LearnHarness host with the public Tree, Markdown, knowledge-picker,
+  standalone controls, option/confidence presentation and surface APIs, including
+  targetless `openSurface(surface, { signal })`.
 - Manifest API version **1** and the declared minimum app version are necessary but
-  do not prove individual capabilities exist. Activation checks all 15 UI methods and
+  do not prove individual capabilities exist. Activation checks all 27 UI methods and
   required registrations and fails with an explicit missing-capability error; there
   is no copied or hand-rolled fallback. The presence of `openSurface` alone does not
   establish support for its targetless overload.
@@ -63,6 +64,8 @@ synthetic learning profile for development, not real installed plugins or record
 - The standalone composer is the intentionally bare input row. The standard preset adds the native-style bordered text frame, with dictation/model/thinking controls **below and outside** that border. Explanatory text follows the configured reading font/size; family headings use compact settings-section styling.
 - Send enters a **local simulation** and retains your draft. While busy with a nonempty draft, the host keeps Send available for steering. Clear the draft to expose **Stop**, or use **Complete simulation**, which is available throughout the busy state. This applies to both composer examples; nothing is submitted to a native conversation or model.
 - The **Buttons** family also includes neutral, green, red and amber badges using `mountBadge`. Text and one CSS color are plugin-controlled; the host supplies the native shape/typography and 15% background tint. These static examples do not run grading or tests.
+- **Standalone controls** demonstrates switches (including a rejected change), a dropdown, segmented radios, range, indeterminate checkbox, live text/number/textarea fields, disclosure and explicit focus. Enable controls locks/unlocks the other examples. Number values stay strings. These are independent of settings and never save.
+- **Options and confidence** demonstrates single and multiple selection, keyed options with letter marks, Markdown, rich noninteractive content and disabled rows; all six selected/correct/ungraded feedback combinations; and the six-stop confidence picker + static percentage record (including a non-stop value). All feedback is supplied by the plugin as a static display example, not a grade or native question submission. The ordinary dialog also mounts a standalone switch.
 - **Start async example** returns an actually pending callback Promise. **Complete async example** resolves it. The host button does not automatically show a pending or disabled style while that Promise awaits; the pending readout and completion control are local to this demo. Reset, navigation or plugin disable also releases the pending Promise; no timer is used.
 - In **Surfaces**, choose **Open surface** to call `ctx.ui.openSurface(surface, { signal })` directly from the gallery. This captures its active page boundary once; no native-session target is required or invented. The targetless overload also supports native chat, Home and New Draft. Leaving/hiding the owning page aborts the surface; returning creates a new boundary, not a restored surface.
 - In an actual teaching or practice session, choose **UI Showcase surface** in its native top bar. It passes the actual opaque `context.surfaceTarget` to `openSurface(target, surface, { signal })`. The top-bar button toggles that page's showcase surface: click again to close it and its nested examples, rather than stacking another copy. X/Escape also close it; the next click opens fresh. Navigation retires the page target, so returning starts fresh. **Open nested surface** stacks intentionally, retaining parent text and menu/dialog examples. Dialog/surface titles are accessible names, not automatic visible heading rows. The quiet X floats above scrolling content without consuming layout space; plugins own headings and bottom actions. The host owns Escape routing and focus behavior.
@@ -118,6 +121,8 @@ handlers or focus overrides are installed.
 | Standard composer | `mountStandardComposer`; independent state, linked local model/thinking, real optional dictation |
 | Buttons | `mountButton`; all 6 non-custom variants, all 8 sizes, icon titles, disabled and manually completable async callback; `mountBadge` with neutral and three custom colors |
 | Settings rows | `mountSettingsRows`; toggle, text, dropdown, number, slider, descriptions, validation and disabled example |
+| Standalone controls | `mountToggle`, `mountSelect`, `mountSlider`, `mountSegmentedControl`, `mountCheckbox`, `mountInput`, `mountTextarea`, `mountDisclosure`; local accepted/rejected values, disabled controls and focus |
+| Options and confidence | `mountOptionList`, `mountAnsweredOptions`, `mountConfidencePicker`, `mountConfidenceReadout`; selection/feedback paint, independently controlled values |
 | Markdown | `mountMarkdown`; prose/list, TypeScript code, table, inline/display math, Mermaid |
 | Directory / tree | `mountTree`; occurrence-local selection, host navigation, rich draft lifetime, metadata and caller-owned horizontal scrolling |
 | Worker results | `mountWorkerResult`; succeeded/failed/cancelled/interrupted × collapsed/card/plain, static examples with zero workers |
@@ -153,7 +158,8 @@ installer or cross-platform acceptance.
 ## Source reading route
 
 - [`src/main.ts`](src/main.ts): capability checks and sidebar/native top-bar registrations.
-- [`src/gallery.ts`](src/gallery.ts): `mountGallery` and `FAMILY_IDS`; start here for the 15 UI methods.
+- [`src/gallery.ts`](src/gallery.ts): `mountGallery` and `FAMILY_IDS`; start here for the 27 UI methods.
+- [`src/controls.ts`](src/controls.ts): standalone controls, native option shells and confidence presentation.
 - [`src/surfaces.ts`](src/surfaces.ts): page-body/native-target surfaces, menus/dialogs and nested ownership.
 - [`src/tree.ts`](src/tree.ts): controlled synthetic directory, independent selection and rich drafts.
 - [`src/dom.ts`](src/dom.ts): plugin-owned layout/readouts and scoped cleanup.
