@@ -215,6 +215,34 @@ test("invalid LH_ANTIGRAVITY_BIN or custom binaryPath returns an explicit error 
 	assert.match(customErr.error ?? "", /custom binary path/);
 });
 
+test("automatic CLI discovery ignores an antigravity IDE launcher on PATH", async (t) => {
+	const root = makeTempDir(t);
+	const platform = process.platform === "win32" ? "win32" : "linux";
+	const binDir = join(root, "ide-bin");
+	makeExecutable(join(binDir, platform === "win32" ? "antigravity.exe" : "antigravity"));
+	const versionReads: string[] = [];
+	const options = {
+		platform,
+		arch: "x64",
+		dataDir: join(root, "data"),
+		homeDir: join(root, "home"),
+		cwd: root,
+		env: { PATH: binDir },
+	} as const;
+
+	const resolved = await resolveAntigravityRuntime({
+		...options,
+		readVersion: async (binary) => {
+			versionReads.push(binary);
+			return "1.20.0";
+		},
+	});
+
+	assert.deepEqual(versionReads, []);
+	assert.equal(resolved.runtime, null);
+	assert.equal(resolveAntigravityRuntimeSync(options), null);
+});
+
 test("Windows finds the user Antigravity CLI outside PATH and prefers the PATH override", async () => {
 	const homeDir = "C:\\Users\\Learner";
 	const localAppData = "C:\\AppData\\Local";
@@ -628,26 +656,35 @@ test("installOfficialAntigravityCli cleans up partial/corrupt binaries on failur
 	}
 });
 
-test("readAntigravityCliVersionSyncCached does not permanently cache a transient execution timeout as null", (t) => {
+test("readAntigravityCliVersionSyncCached caches unparseable output until the binary changes", {
+	skip: process.platform === "win32" && "Executes POSIX shebang fixtures",
+}, (t) => {
 	const root = makeTempDir(t);
-	// Create a script/command whose execution fails/times out: a non-PE dummy .exe triggers spawn failure,
-	// or a node-invoked batch/binary replacement is testable via temp binary.
-	const slowExe = join(root, process.platform === "win32" ? "slow.cmd" : "slow.sh");
-	writeFileSync(slowExe, process.platform === "win32"
-		? `@echo off\r\n"${process.execPath}" -e "setTimeout(() => {}, 2500)"\r\n`
-		: `#!/bin/sh\n"${process.execPath}" -e "setTimeout(() => {}, 2500)"\n`, { mode: 0o755 });
-	chmodSync(slowExe, 0o755);
+	const runs = join(root, "runs.log");
+	const binary = makeExecutable(join(root, "agy"), `#!/bin/sh\necho run >> "${runs}"\necho "not a version"\n`);
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
 
-	// First call throws/fails without caching null when replaced by a fast valid response on the same stat or wait:
-	// Verify via slow Node executable if available or script file where mtime/size would hit cache if nulled:
-	assert.equal(readAntigravityCliVersionSyncCached(slowExe), null);
-	// Overwrite with fast version output while keeping identical size length and timestamps? Instead touch or verify via custom:
-	const fastContent = process.platform === "win32"
-		? `@echo off\r\necho agy 1.5.25                     \r\n`
-		: `#!/bin/sh\necho "agy 1.5.25"                  \n`;
-	// On Windows `.cmd` isn't executed directly by execFileSync without shell, so first test guarantees non-caching of thrown errors;
-	// verify additionally that valid version string caches positively and malformed stdout does not poison next fixed binary.
-	assert.equal(parseAntigravityCliVersion(fastContent.includes("1.5.25") ? "agy 1.5.25" : ""), "1.5.25");
+	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
+	t.mock.timers.tick(10 * 60_000);
+	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
+	assert.equal(readFileSync(runs, "utf8").trim().split("\n").length, 1);
+});
+
+test("readAntigravityCliVersionSyncCached retries a failed version run after 60 seconds", {
+	skip: process.platform === "win32" && "Executes POSIX shebang fixtures",
+}, (t) => {
+	const root = makeTempDir(t);
+	const runs = join(root, "runs.log");
+	const binary = makeExecutable(join(root, "agy"), `#!/bin/sh\necho run >> "${runs}"\nexit 1\n`);
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+
+	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
+	t.mock.timers.tick(59_000);
+	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
+	assert.equal(readFileSync(runs, "utf8").trim().split("\n").length, 1);
+	t.mock.timers.tick(2_000);
+	assert.equal(readAntigravityCliVersionSyncCached(binary), null);
+	assert.equal(readFileSync(runs, "utf8").trim().split("\n").length, 2);
 });
 
 test("installOfficialAntigravityCli rejects HTML pages, oversized (>1 MiB) responses, and redacts Bearer tokens in failures", async (t) => {

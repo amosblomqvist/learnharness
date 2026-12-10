@@ -131,11 +131,17 @@ function recordCliVersionCache(binary: string, parsed: string | null): void {
 	if (key) cliVersionCache.set(key, parsed);
 }
 
+/** Unparseable `--version` output stays cached until the file changes; timeouts and
+ *  start failures may be transient, so they only suppress retries for this long. */
+const CLI_VERSION_FAILURE_RETRY_MS = 60_000;
+const cliVersionRetryAfter = new Map<string, number>();
+
 export function readAntigravityCliVersionSyncCached(binary: string): string | null {
 	const key = cliCacheKey(binary);
 	if (key && cliVersionCache.has(key)) {
 		return cliVersionCache.get(key) ?? null;
 	}
+	if (key && Date.now() < (cliVersionRetryAfter.get(key) ?? 0)) return null;
 	let parsed: string | null = null;
 	let lease: AntigravityProcessLease | undefined;
 	try {
@@ -152,10 +158,14 @@ export function readAntigravityCliVersionSyncCached(binary: string): string | nu
 			encoding: "utf8",
 		});
 		parsed = parseAntigravityCliVersion(stdout);
-		if (key && parsed !== null) cliVersionCache.set(key, parsed);
+		if (key) {
+			cliVersionCache.set(key, parsed);
+			cliVersionRetryAfter.delete(key);
+		}
 	} catch (error) {
 		if (error instanceof AntigravityUpdateInProgressError) return null;
 		parsed = null;
+		if (key) cliVersionRetryAfter.set(key, Date.now() + CLI_VERSION_FAILURE_RETRY_MS);
 	} finally {
 		lease?.release();
 	}
@@ -415,16 +425,15 @@ function getCliCandidates(
 	isExecutable: (filePath: string) => boolean,
 ): string[] {
 	const paths = pathModuleFor(platform);
-	const names = platform === "win32" ? ["agy.exe", "antigravity.exe"] : ["agy", "antigravity"];
+	// `antigravity` on PATH is usually the IDE launcher, so only explicit paths may name it.
+	const names = platform === "win32" ? ["agy.exe"] : ["agy"];
 	const officialPath = officialAntigravityCliPath(platform, homeDir, env);
 	const officialDir = officialPath ? [paths.dirname(officialPath)] : [];
-	const localAppData = getEnvValue(env, "LOCALAPPDATA", platform) || paths.join(homeDir, "AppData", "Local");
 	const knownDirs =
 		platform === "win32"
 			? [
 					...officialDir,
 					paths.join(homeDir, ".local", "bin"),
-					paths.join(localAppData, "Programs", "Antigravity", "bin"),
 				]
 			: [
 					...officialDir,
