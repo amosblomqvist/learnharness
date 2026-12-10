@@ -359,6 +359,12 @@ describe("teacher chat flow (scripted model)", () => {
 		assert.equal(res.status, 404);
 	});
 
+	it("refuses a JSON null body with a clean 400", async () => {
+		const req = new Request("http://test/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: "null" });
+		const res = await handleChatRequest(req);
+		assert.equal(res.status, 400);
+	});
+
 	it("refuses malformed inputs with a clean 400 — no liveness effects, no lockout", async () => {
 		const chat = createConfiguredChat("Test: malformed input");
 		createdChats.push(chat.id);
@@ -1090,7 +1096,7 @@ describe("the key-presence turn gate (provider-key interlude, 2026-09-25)", () =
 			assert.equal(body.code, "provider_key_missing");
 			assert.equal(body.provider, "together", "the envelope names whose key is gone");
 			assert.deepEqual(body.slots, ["strong"], "the conversation tier is the affected slot");
-			assert.equal(body.error, "No Together key is set — add one in Settings → Keys", "the human line names the provider");
+			assert.equal(body.error, "No Together key is set — add one in Settings → Providers", "the human line names the provider");
 			assert.equal(isTurnRunning(chat.id), false, "the refusal never registers a live turn");
 			assert.equal(chatStore.getChat(chat.id)!.messages.length, 0, "no write-ahead persist before the gate");
 		} finally {
@@ -1608,6 +1614,16 @@ describe("composer steering: POST /api/chats/[id]/steer", () => {
 		assert.equal((await steerPost(chat.id, { input: { type: "text", text: "hi" } })).status, 400);
 		assert.equal((await steerPost(chat.id, { input: { type: "steer", id: "steer_1", text: "  " } })).status, 400);
 		assert.equal((await steerPost(chat.id, { input: { type: "steer", id: "steer_1", text: "hi" } })).status, 409);
+	});
+
+	it("an unparseable body is a 400, not a server error", async () => {
+		const chat = createConfiguredChat("Test: steer bad JSON");
+		createdChats.push(chat.id);
+		const res = await steerRoute.POST(
+			new Request(`http://test/api/chats/${chat.id}/steer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" }),
+			{ params: Promise.resolve({ id: chat.id }) },
+		);
+		assert.equal(res.status, 400);
 	});
 
 	it("200 + the live steering queue when a turn runs; the drain lands the card and the model sees it", async () => {

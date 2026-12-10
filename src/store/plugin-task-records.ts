@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { PluginTaskRecordStore } from "../core/ports.ts";
 import type { PluginTaskRecord } from "../core/plugin-workers.ts";
+import { COMMUNITY_STAGE_PREFIX } from "../core/plugins.ts";
 import { validatePluginInferenceOptions } from "../core/plugin-validation.ts";
 import { safePluginDataDirectory, type CorePluginDataLocation } from "./plugin-data-paths.ts";
 
@@ -162,7 +163,7 @@ export function recoverPluginTaskRecords(rootPluginsDirectory: string, core?: Co
 		entries = fs.readdirSync(/* turbopackIgnore: true */ root, { withFileTypes: true });
 	} catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 	const errors: Record<string, string> = Object.create(null);
-	const ids = new Set([...entries.filter(entry => (entry.isDirectory() || entry.isSymbolicLink()) && !core?.ids.includes(entry.name)).map(entry => entry.name), ...core?.ids ?? []]);
+	const ids = new Set([...entries.filter(entry => !entry.name.startsWith(COMMUNITY_STAGE_PREFIX) && (entry.isDirectory() || entry.isSymbolicLink()) && !core?.ids.includes(entry.name)).map(entry => entry.name), ...core?.ids ?? []]);
 	for (const id of ids) {
 		try {
 			const directory = safeTaskDirectory(root, id, core); if (!directory) continue;

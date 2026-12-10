@@ -28,6 +28,16 @@ it("undoing an eraser restores exact complete strokes", () => {
   assert.equal(visibleStrokes(history).length, 0);
   assert.deepEqual(visibleStrokes(history.slice(0, -1)), [a]);
 });
+it("Clear hides earlier strokes, keeps later ones, and undoing it restores them", () => {
+  const a = pen([point(0)]), b = pen([point(100)]), c = pen([point(200)]), clear: Stroke = { tool: "clear", points: [] };
+  const before = [a, b], cleared = [...before, clear], after = [...cleared, c];
+  assert.deepEqual(visibleStrokes(before), [a, b]);
+  assert.deepEqual(visibleStrokes(cleared), [], "incremental");
+  assert.deepEqual(visibleStrokes(after), [c], "incremental after Clear");
+  assert.deepEqual(visibleStrokes([...after]), [c], "full replay");
+  assert.deepEqual(visibleStrokes([...cleared.slice(0, -1)]), [a, b], "undone Clear");
+  assert.equal(inkSignature(cleared, "#fff"), "");
+});
 it("a pen stroke drawn after erasing is not retroactively erased", () => {
   const first = pen([point(0)]), next = pen([point(0)]);
   assert.deepEqual(visibleStrokes([first, erase([point(0)]), next]), [next]);
@@ -80,7 +90,8 @@ function naiveTouches(stroke: Stroke, eraser: Stroke): boolean {
 function naiveVisible(history: readonly Stroke[]): Stroke[] {
   let visible: Stroke[] = [];
   for (const stroke of history) {
-    if (stroke.tool === "pen" && stroke.points.length) visible.push(stroke);
+    if (stroke.tool === "clear") visible = [];
+    else if (stroke.tool === "pen" && stroke.points.length) visible.push(stroke);
     else if (stroke.tool === "eraser") visible = visible.filter(pen => !naiveTouches(pen, stroke));
   }
   return visible;
@@ -125,6 +136,21 @@ it("matches the uncached resolver for fresh, incremental, undo and repeated hist
     }
     const first = visibleStrokes(history), second = visibleStrokes(history);
     assert.equal(second, first, `memo ${run}`); assertSameStrokes(second, expected, `memo ${run}`);
+  }
+});
+it("matches the uncached resolver when histories contain Clears", () => {
+  const random = prng(20261204);
+  for (let run = 0; run < 100; run++) {
+    const history = randomHistory(random).flatMap(stroke => random() < .08 ? [{ tool: "clear", points: [] } as Stroke, stroke] : [stroke]);
+    assertSameStrokes(visibleStrokes([...history]), naiveVisible(history), `fresh ${run}`);
+    let built: Stroke[] = [];
+    for (const stroke of history) {
+      built = [...built, stroke];
+      assertSameStrokes(visibleStrokes(built), naiveVisible(built), `incremental ${run}`);
+      const undone = built.slice(0, -1);
+      assertSameStrokes(visibleStrokes(undone), naiveVisible(undone), `undo ${run}`);
+      visibleStrokes(built);
+    }
   }
 });
 it("keeps the exact contact boundary diagonally and for full-pressure strokes", () => {
