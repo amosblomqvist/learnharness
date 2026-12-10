@@ -120,9 +120,11 @@ export function parseLearnerText(text: string): LearnerTextPart[] {
 		if (part.kind !== "text") return [part];
 		const parts: LearnerTextPart[] = [];
 		let plain = 0;
-		for (const match of part.text.matchAll(/\\\(([^\n]*?)\\\)/g)) {
+		const math = /\\\(([^\n]*?)\\\)/g;
+		for (let match; (match = math.exec(part.text)); ) {
 			const start = part.start + match.index, end = start + match[0].length;
-			if (code.some(([from, to]) => start < to && from < end)) continue;
+			// A lone \( or \) in a code span must not take a real equation's delimiter with it: retry one character on.
+			if (code.some(([from, to]) => start < to && from < end)) { math.lastIndex = match.index + 1; continue; }
 			if (plain < match.index) parts.push({ kind: "text", text: part.text.slice(plain, match.index), start: part.start + plain, end: start });
 			parts.push({ kind: "math", text: match[0], latex: match[1]!, start, end });
 			plain = match.index + match[0].length;

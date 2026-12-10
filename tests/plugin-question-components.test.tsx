@@ -673,3 +673,17 @@ test("failed speech aborts unavailable plugin dismissal and releases its latch",
 	assert.match(document.body.textContent ?? "", /Deepgram connection lost/);
 	await act(async () => { dismiss().click(); }); assert.equal(f.state.dismissed, 1);
 });
+
+test("Tab inside an open equation in the thinking field stays with the equation", async () => {
+	await fixture({ choiceEditor: true, thinking: true });
+	const box = document.querySelector('[data-testid="thinking-field"] [data-file-path-input]')!;
+	const wrap = document.createElement("span");
+	wrap.className = "lh-math-field";
+	const field = document.createElement("math-field");
+	wrap.append(field);
+	box.append(wrap);
+	let prevented = 0;
+	await act(async () => { capturePluginQuestionKey({ key: "Tab", target: field, preventDefault() { prevented++; } } as unknown as KeyboardEvent); });
+	assert.equal(prevented, 0, "the equation's own Tab moves between its slots");
+	assert.equal(pluginQuestionKeySuppressed({ key: "Tab", target: field } as unknown as KeyboardEvent), false);
+});

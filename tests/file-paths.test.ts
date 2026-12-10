@@ -198,6 +198,13 @@ describe("parseLearnerText", () => {
 		]);
 	});
 
+	it("does not let a lone \\( or \\) inside a code span swallow a real equation on the same line", () => {
+		for (const [text, latex] of [["Use `\\(` to start math like \\(x+1\\)", "x+1"], ["Type ``\\(`` then \\(x\\)", "x"], ["\\(y\\) closes with `\\)`", "y"]] as const) {
+			const parts = assertLearnerLossless(text);
+			assert.deepEqual(parts.filter((p) => p.kind === "math").map((p) => p.kind === "math" && p.latex), [latex], text);
+		}
+	});
+
 	it("keeps unmatched openers and multiline \\(…\\) spans as plain text", () => {
 		for (const text of ["\\(unclosed", "\\(a\nb\\)", "``not closed \\(x\\)"]) {
 			const parts = assertLearnerLossless(text);

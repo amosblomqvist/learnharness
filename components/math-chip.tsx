@@ -200,9 +200,14 @@ function MathField({ latex, caret, onChange, onExit, onReady }: Omit<MathChipPro
 				event.preventDefault();
 				event.stopPropagation();
 				if (!live) return;
-				if (live.mode === "latex" && !event.shiftKey) live.executeCommand(["complete", "accept-suggestion"]);
+				if (live.mode === "latex") {
+					if (!event.shiftKey) { live.executeCommand(["complete", "accept-suggestion"]); return; }
+					// The jump selects the empty slot, and MathLive commits a command only at a collapsed caret.
+					live.executeCommand(["switchMode", "math"]);
+					report();
+				}
 				// Slot to slot, then out like an arrow; MathLive's default (…Group) can select a whole fraction the next key replaces.
-				else live.executeCommand(event.shiftKey ? "moveToPreviousPlaceholder" : "moveToNextPlaceholder");
+				live.executeCommand(event.shiftKey ? "moveToPreviousPlaceholder" : "moveToNextPlaceholder");
 				return;
 			}
 			if (live?.mode === "math" && !event.metaKey && !event.ctrlKey && !event.altKey && LEAVES_SUBSCRIPT.has(event.key)) {

@@ -1189,6 +1189,7 @@ test("Tab and Shift+Tab inside an equation navigate slots and accept LaTeX sugge
 		"moveToNextPlaceholder",
 		"moveToPreviousPlaceholder",
 		["complete", "accept-suggestion"],
+		["switchMode", "math"],
 		"moveToPreviousPlaceholder",
 	]);
 	assert.equal(f.keys, keysBefore, "Tab inside an equation stays in the equation");
@@ -1372,4 +1373,36 @@ test("Backspace after a citation chip deletes the whole link", async () => {
 	f.select(2 + link.length);
 	await f.event("keydown", { key: "Backspace" });
 	assert.equal(f.value, "a ");
+});
+
+test("move-out leaves only after MathLive's command returns, on the side it names", async () => {
+	for (const [direction, caret] of [["forward", 7], ["backward", 2]] as const) {
+		const f = await fixture("a ");
+		fakeMathLive();
+		f.select(2);
+		await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
+		const field = await openField(f);
+		await edit(field, "y");
+		const event = new f.doc.defaultView!.CustomEvent("move-out", { detail: { direction }, cancelable: true });
+		field.dispatchEvent(event);
+		assert.equal(event.defaultPrevented, true);
+		// MathLive's Tab (leap) still uses the field after a cancelled move-out.
+		assert.equal(field.isConnected, true, `${direction}: the field must outlive the event`);
+		await act(async () => { await Promise.resolve(); });
+		assert.equal(f.value, "a \\(y\\)");
+		assert.equal(f.root.querySelector(".lh-math-field"), null, direction);
+		assert.deepEqual(readPathSelection(f.root), { anchor: caret, focus: caret }, direction);
+	}
+});
+
+test("Shift+Tab in LaTeX mode commits the command before it jumps back", async () => {
+	const f = await fixture("a ");
+	fakeMathLive();
+	f.select(2);
+	await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
+	const field = await openField(f) as any;
+	Object.assign(field, { mode: "latex", pending: "\\alpha" });
+	await key(field, { key: "Tab", shiftKey: true });
+	assert.deepEqual(field.commands, [["switchMode", "math"], "moveToPreviousPlaceholder"]);
+	assert.equal(f.value, "a \\(\\alpha\\)", "the committed command reaches the box's value");
 });

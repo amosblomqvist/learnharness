@@ -31,6 +31,8 @@ export function capturePluginQuestionKey(event: KeyboardEvent): void {
 	const claim = () => { claimed.add(event); event.preventDefault(); };
 	// Reserved host submit works even in an arbitrary plugin editor subtree.
 	if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) { claim(); current.submit(); return; }
+	// An open equation owns Tab: it moves between the equation's empty slots.
+	if (event.key === "Tab" && (event.target as Element | null)?.closest?.(".lh-math-field")) return;
 	if (!current.contains(event.target)) {
 		if (event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) { claim(); current.cycle("Tab"); }
 		return;
