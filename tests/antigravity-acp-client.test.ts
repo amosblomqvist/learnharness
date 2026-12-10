@@ -112,8 +112,9 @@ test("spawnAcpClient handles initialize, session/new metadata/disabledTools, con
 		assert.equal(seenPermissions.length, 1);
 		const recordedPerm = JSON.parse(
 			fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-permission-response.json"), "utf8"),
-		) as { result?: { outcome?: { outcome?: string } } };
-		assert.equal(recordedPerm.result?.outcome?.outcome, "cancelled");
+		) as { result?: { outcome?: { outcome?: string; optionId?: string } } };
+		assert.equal(recordedPerm.result?.outcome?.outcome, "selected");
+		assert.equal(recordedPerm.result?.outcome?.optionId, "reject_once");
 	} finally {
 		await client.close();
 		fs.rmSync(root, { recursive: true, force: true });
@@ -217,6 +218,81 @@ rl.on("line", (line) => {
 		await client.close();
 		fs.rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test("spawnAcpClient uses reject_once when offered and never selects reject_always or allow_always", async () => {
+	const runCase = async (
+		approvePermission: () => boolean,
+		options: Array<{ optionId: string; kind: string; name: string }>,
+	) => {
+		const root = makeTempRoot();
+		const geminiHome = path.join(root, "profile");
+		const tempDir = path.join(root, "tmp");
+		const cwd = path.join(root, "cwd");
+		const fakeScript = path.join(root, "perm-matrix-acp.mjs");
+		fs.mkdirSync(geminiHome, { recursive: true });
+		fs.mkdirSync(tempDir, { recursive: true });
+		fs.mkdirSync(cwd, { recursive: true });
+		fs.writeFileSync(
+			fakeScript,
+			`import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s1", configOptions: [] } });
+  if (msg.method === "session/prompt") {
+    return send({
+      jsonrpc: "2.0",
+      id: 9002,
+      method: "session/request_permission",
+      params: { sessionId: "s1", options: ${JSON.stringify(options)} },
+    });
+  }
+  if (msg.id === 9002) {
+    return send({ jsonrpc: "2.0", id: 3, result: { stopReason: "end_turn", outcome: msg.result?.outcome } });
+  }
+});
+`,
+		);
+		const env = buildAntigravityEnvironment({ baseEnv: process.env, geminiHome, tempDir, harnessPath: "/tmp/lh" });
+		const client = spawnAcpClient({
+			cwd,
+			env,
+			runtime: { executablePath: process.execPath, args: [fakeScript], kind: "acp-server" },
+			approvePermission,
+		});
+		try {
+			await client.initialize(5_000);
+			const sess = await client.sessionNew({ cwd, mcpServers: [] }, 5_000);
+			return await client.prompt(sess.sessionId, [{ type: "text", text: "Hi" }], 5_000) as {
+				outcome?: { outcome?: string; optionId?: string };
+			};
+		} finally {
+			await client.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	};
+
+	const deniedWithCustomId = await runCase(() => false, [
+		{ optionId: "allow", kind: "allow_once", name: "Allow" },
+		{ optionId: "deny", kind: "reject_once", name: "Deny" },
+	]);
+	assert.deepEqual(deniedWithCustomId.outcome, { outcome: "selected", optionId: "deny" });
+
+	const approvedWithoutAllowOnce = await runCase(() => true, [
+		{ optionId: "allow_always", kind: "allow_always", name: "Always" },
+		{ optionId: "deny_once", kind: "reject_once", name: "Deny" },
+	]);
+	assert.deepEqual(approvedWithoutAllowOnce.outcome, { outcome: "selected", optionId: "deny_once" });
+
+	const deniedWithOnlyRejectAlways = await runCase(() => false, [
+		{ optionId: "allow_once", kind: "allow_once", name: "Allow" },
+		{ optionId: "reject_always", kind: "reject_always", name: "Never" },
+	]);
+	assert.deepEqual(deniedWithOnlyRejectAlways.outcome, { outcome: "cancelled" });
 });
 
 test("spawnAcpClient surfaces AcpRpcError with IPv6 context on Linux stderr failure", async () => {

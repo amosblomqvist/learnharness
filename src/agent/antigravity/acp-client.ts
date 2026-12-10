@@ -609,7 +609,7 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 
 	const handleIncomingRequest = (id: string | number, method: string, params: Record<string, unknown> | undefined) => {
 		if (method === "session/request_permission") {
-			// Security boundary: LearnHarness owns tool admission via MCP; decline native/unapproved permissions.
+			// Security boundary: LearnHarness owns tool admission via MCP; decline native/unapproved permissions via reject_once when offered (falling back to cancelled).
 			const permissionParams = (params ?? {}) as AcpPermissionRequestParams;
 			try {
 				options.onPermissionRequest?.(permissionParams);
@@ -622,14 +622,18 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 			} catch {
 				approved = false;
 			}
-			const allowOption = approved
-				? permissionParams.options?.find((o) => o?.kind === "allow_once" && typeof o.optionId === "string" && o.optionId.trim())
-				: undefined;
+			const findPermissionOption = (kind: "allow_once" | "reject_once") =>
+				permissionParams.options?.find(
+					(o) => o?.kind === kind && typeof o.optionId === "string" && o.optionId.trim(),
+				);
+			const selectedOption = approved
+				? (findPermissionOption("allow_once") ?? findPermissionOption("reject_once"))
+				: findPermissionOption("reject_once");
 			sendRaw({
 				jsonrpc: "2.0",
 				id,
-				result: allowOption?.optionId
-					? { outcome: { outcome: "selected", optionId: allowOption.optionId } }
+				result: selectedOption?.optionId
+					? { outcome: { outcome: "selected", optionId: selectedOption.optionId } }
 					: { outcome: { outcome: "cancelled" } },
 			});
 			return;

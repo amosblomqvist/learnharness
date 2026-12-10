@@ -24,6 +24,9 @@ export const ANTIGRAVITY_SET_CONFIG_TIMEOUT_MS = 10_000;
 export const ANTIGRAVITY_CANCEL_GRACE_MS = 2_000;
 /** Maximum silence during model generation, excluding held LearnHarness tools. */
 export const ANTIGRAVITY_PROMPT_IDLE_TIMEOUT_MS = 3 * 60_000;
+/** Soft inline byte ceiling for multi-turn cold-start transcript replays when ACK
+ *  preloading is off; older turns offload to the local read-only MCP context store. */
+export const ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES = 64 * 1024;
 /** Local orphan-reap ceiling for ACP processes parked without conversation continuation. */
 export const ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS = 10 * 60_000;
 export const ANTIGRAVITY_MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
@@ -31,6 +34,12 @@ export const ANTIGRAVITY_MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
 /** Native Antigravity built-in tools suppressed on every ACP session so the
  *  model cannot write SKILL.md files or bypass LearnHarness permission/web controls. */
 export const ANTIGRAVITY_DISABLED_TOOLS = ["run_workflow", "search_web"] as const;
+
+/** Honest ACP/MCP framing prepended to `_meta.antigravity.systemPrompt.append`
+ *  so LearnHarness session instructions extend Antigravity cleanly without
+ *  contradicting its base prompt. */
+export const ANTIGRAVITY_SYSTEM_PROMPT_FRAMING =
+	"You are Google Antigravity running over the Agent Client Protocol (ACP) inside the LearnHarness UI. Follow the LearnHarness session instructions below, using any declared LearnHarness MCP tools when available.";
 
 export const ANTIGRAVITY_AUTH_URL_MARKER = "__LH_ANTIGRAVITY_AUTH_URL__";
 export const ANTIGRAVITY_STDERR_AUTH_PROMPT = "Open the following link to authenticate the ACP server:";

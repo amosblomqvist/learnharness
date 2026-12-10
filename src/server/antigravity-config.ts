@@ -30,6 +30,10 @@ export function antigravityAckContextPreloading(): boolean {
 	return settingsStore.readSettings()?.antigravity?.ackContextPreloading === true;
 }
 
+export function antigravityAutoRetryEmptyResponses(): boolean {
+	return settingsStore.readSettings()?.antigravity?.autoRetryEmptyResponses === true;
+}
+
 export function antigravityBackgroundAllowed(): boolean {
 	const antigravity = settingsStore.readSettings()?.antigravity;
 	return antigravity?.enabled === true && antigravity.allowBackgroundUse === true;

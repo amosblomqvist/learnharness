@@ -1113,7 +1113,10 @@ rl.on("line", (line) => {
 					],
 				});
 				recordArtifact("last-permission-response.json", permResponse);
-				const outcome = permResponse?.result?.outcome?.outcome ?? "unknown";
+				const permOutcome = permResponse?.result?.outcome;
+				const outcome = permOutcome?.outcome === "selected"
+					? (permOutcome.optionId ?? "selected")
+					: (permOutcome?.outcome ?? "unknown");
 				emitSessionUpdate(sessionId, {
 					sessionUpdate: "agent_message_chunk",
 					content: { type: "text", text: `permission:${outcome}` },
@@ -1500,10 +1503,14 @@ rl.on("line", (line) => {
 						],
 					});
 					recordArtifact("last-permission-response.json", permResponse);
-					if (permResponse?.result?.outcome?.outcome !== "selected") {
+					const permOutcome = permResponse?.result?.outcome;
+					if (permOutcome?.outcome !== "selected" || permOutcome?.optionId !== "allow") {
+						const denied = permOutcome?.outcome === "selected"
+							? (permOutcome.optionId ?? "selected")
+							: (permOutcome?.outcome ?? "unknown");
 						emitSessionUpdate(sessionId, {
 							sessionUpdate: "agent_message_chunk",
-							content: { type: "text", text: `mcp-permission:${permResponse?.result?.outcome?.outcome ?? "unknown"}` },
+							content: { type: "text", text: `mcp-permission:${denied}` },
 						});
 						writeOut({
 							jsonrpc: "2.0",

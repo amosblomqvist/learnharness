@@ -56,7 +56,7 @@ const {
 	createAntigravityModelsManager,
 	installAntigravityProviderSource,
 } = await import("../src/server/antigravity-provider.ts");
-const { antigravityAuthResponse, antigravityModelsResponse } = await import("../src/server/antigravity.ts");
+const { antigravityAuthResponse, antigravityModelsResponse, antigravitySettingsChanged, antigravityStatus } = await import("../src/server/antigravity.ts");
 const { providerKeyPresent } = await import("../src/server/keys.ts");
 const { catalogContextLimits, modelCatalog, toModelDto } = await import("../src/server/model-catalog.ts");
 const { callCost, jobCost, sessionCost } = await import("../src/server/pricing.ts");
@@ -1395,4 +1395,63 @@ test("discoverAntigravityModels rejects mid-discovery ACP exit instead of writin
 		}),
 		/exited unexpectedly/,
 	);
+});
+
+test("discoverAntigravityModels on kind='cli' skips redundant set_config_option probe for initialModelId when session/new provides thought_level", async () => {
+	const profileDir = ensureAntigravityProfile({ authFile: testAuthFile });
+	fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ token: "tok" }), { mode: 0o600 });
+
+	const cliModels = JSON.stringify([
+		{ value: "cli-initial", name: "CLI Initial", thoughtValues: ["low", "high"] },
+		{ value: "cli-other", name: "CLI Other", thoughtValues: ["off", "medium"] },
+	]);
+
+	const cache = await discoverAntigravityModels(
+		fakeRuntime({ source: "cli", kind: "cli", args: ["acp"], version: "1.5.10", harnessPath: undefined }),
+		{
+			authFile: testAuthFile,
+			dataDir: testData,
+			modelProbeTimeoutMs: 120,
+			env: {
+				...process.env,
+				FAKE_ACP_MODE: "cli-1510",
+				FAKE_ACP_MODELS_JSON: cliModels,
+				FAKE_ACP_ERROR_CONFIG_VALUE: "cli-initial",
+				FAKE_ACP_HANG_CONFIG_VALUE: "cli-initial",
+			},
+		},
+	);
+
+	assert.deepEqual(cache.models.find((m) => m.id === "cli-initial")?.supportedThinkingLevels, ["low", "high"]);
+	assert.deepEqual(cache.models.find((m) => m.id === "cli-other")?.supportedThinkingLevels, ["off", "medium"]);
+});
+
+test("startup maintenance and enabling Antigravity do not silently schedule model discovery", async (t) => {
+	const modelsCache = antigravityModelsCachePath({ dataDir: testData });
+	fs.rmSync(modelsCache, { force: true });
+	const profileDir = ensureAntigravityProfile({ authFile: testAuthFile });
+	fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ token: "tok" }), { mode: 0o600 });
+	const noSpawnBin = path.join(testRoot, process.platform === "win32" ? "no-spawn-init.cmd" : "no-spawn-init.sh");
+	fs.writeFileSync(noSpawnBin, process.platform === "win32" ? "@echo off\r\nexit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+	const envRecord = process.env as Record<string, string | undefined>;
+	const prevNodeEnv = envRecord.NODE_ENV;
+	const g = globalThis as Record<symbol, NodeJS.Timeout | undefined>;
+	const maintenanceKey = Symbol.for("lh.antigravityMaintenance");
+	const prevMaintenance = g[maintenanceKey];
+	t.after(() => {
+		clearInterval(g[maintenanceKey]);
+		g[maintenanceKey] = prevMaintenance;
+		envRecord.NODE_ENV = prevNodeEnv;
+		writeSettings({ version: 1 });
+	});
+
+	writeSettings({ version: 1, antigravity: { enabled: true, autoUpdate: false, binaryPath: noSpawnBin } });
+	envRecord.NODE_ENV = "production";
+	g[maintenanceKey] = undefined;
+
+	await antigravitySettingsChanged(undefined, { enabled: true, autoUpdate: false, binaryPath: noSpawnBin });
+	const status = await antigravityStatus();
+	assert.equal(status.models?.discovering, false);
+	assert.equal(hasCachedAntigravityModels({ dataDir: testData }), false);
 });

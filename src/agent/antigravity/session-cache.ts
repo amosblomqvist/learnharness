@@ -23,8 +23,45 @@ export interface AntigravityCheckpointStore {
 const MAX_CHECKPOINTS = 4;
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
 
+function canonicalizeJson(value: unknown): unknown {
+	if (value === null || typeof value !== "object") return value;
+	if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+		return canonicalizeJson((value as { toJSON: () => unknown }).toJSON());
+	}
+	if (Array.isArray(value)) {
+		return value.map((item) => (item === undefined ? null : canonicalizeJson(item)));
+	}
+	const record = value as Record<string, unknown>;
+	const sorted: Record<string, unknown> = {};
+	for (const key of Object.keys(record).sort()) {
+		const entry = record[key];
+		if (entry !== undefined) sorted[key] = canonicalizeJson(entry);
+	}
+	return sorted;
+}
+
 export function antigravityStateHash(value: unknown): string {
+	return createHash("sha256").update(JSON.stringify(canonicalizeJson(value))).digest("hex");
+}
+
+export function legacyAntigravityStateHash(value: unknown): string {
 	return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function pathKey(value: string, platform: NodeJS.Platform = process.platform): string {
+	const resolved = path.resolve(value);
+	return platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function samePath(a: string, b: string, platform: NodeJS.Platform = process.platform): boolean {
+	return pathKey(a, platform) === pathKey(b, platform);
+}
+
+/** Isolated Antigravity ACP checkpoint namespace for one side-question thread,
+ *  guaranteed disjoint from main chat IDs so side threads never touch or reuse
+ *  the main lesson's parked ACP worker or private teacher checkpoints. */
+export function antigravitySideSessionId(chatId: string, threadId: string): string {
+	return `side\u0000${chatId}\u0000${threadId}`;
 }
 
 function sessionDirectory(profileDir: string, sessionId: string, create = false): string {
@@ -39,25 +76,35 @@ function sessionDirectory(profileDir: string, sessionId: string, create = false)
 	return directory;
 }
 
-function validatedCheckpoint(value: unknown, directory: string): AntigravityCheckpoint | null {
+function validatedCheckpoint(
+	value: unknown,
+	directory: string,
+	platform: NodeJS.Platform = process.platform,
+): AntigravityCheckpoint | null {
 	if (value === null || typeof value !== "object") return null;
 	const { schema, acpSessionId, configurationHash, prefixHash, prefixLength, runDir, contextWindow, hasContextStore } =
 		value as Partial<AntigravityCheckpoint>;
+	if (typeof runDir !== "string" || !path.isAbsolute(runDir)) return null;
+	const resolvedRunDir = path.resolve(runDir);
+	const canonicalForm =
+		platform === "win32"
+			? runDir.toLowerCase() === resolvedRunDir.toLowerCase()
+			: runDir === resolvedRunDir;
 	if (
 		schema !== 1 || typeof acpSessionId !== "string" || !acpSessionId ||
 		typeof configurationHash !== "string" || !HASH_PATTERN.test(configurationHash) ||
 		typeof prefixHash !== "string" || !HASH_PATTERN.test(prefixHash) ||
 		typeof prefixLength !== "number" || !Number.isSafeInteger(prefixLength) || prefixLength < 1 ||
-		typeof runDir !== "string" || runDir !== path.resolve(runDir) ||
-		path.dirname(runDir) !== directory || !path.basename(runDir).startsWith("run-") ||
+		!canonicalForm || !samePath(path.dirname(resolvedRunDir), directory, platform) ||
+		!path.basename(resolvedRunDir).startsWith("run-") ||
 		(contextWindow !== undefined && (!Number.isSafeInteger(contextWindow) || contextWindow < 1)) ||
 		(hasContextStore !== undefined && typeof hasContextStore !== "boolean")
 	) return null;
-	for (const part of [runDir, path.join(runDir, "cwd"), path.join(runDir, "tmp")]) {
+	for (const part of [resolvedRunDir, path.join(resolvedRunDir, "cwd"), path.join(resolvedRunDir, "tmp")]) {
 		if (!fs.lstatSync(part, { throwIfNoEntry: false })?.isDirectory()) return null;
 	}
 	return {
-		schema, acpSessionId, configurationHash, prefixHash, prefixLength, runDir,
+		schema, acpSessionId, configurationHash, prefixHash, prefixLength, runDir: resolvedRunDir,
 		...(contextWindow === undefined ? {} : { contextWindow }),
 		...(hasContextStore ? { hasContextStore: true } : {}),
 	};
@@ -102,10 +149,14 @@ function removeUnreferencedRunDirs(
 	remaining: readonly AntigravityCheckpoint[],
 	keepRunDirs?: readonly string[],
 ): void {
-	const referenced = new Set(remaining.map((entry) => entry.runDir));
-	for (const runDir of keepRunDirs ?? []) referenced.add(runDir);
-	for (const runDir of new Set(candidates)) {
-		if (referenced.has(runDir)) continue;
+	const referenced = new Set(remaining.map((entry) => pathKey(entry.runDir)));
+	for (const runDir of keepRunDirs ?? []) referenced.add(pathKey(runDir));
+	const seen = new Set<string>();
+	for (const runDir of candidates) {
+		const key = pathKey(runDir);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		if (referenced.has(key)) continue;
 		try {
 			fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
 		} catch (error) {
@@ -128,14 +179,16 @@ export function readAntigravityCheckpoint(profileDir: string, sessionId: string)
 }
 
 export function isAntigravityRunDirReferenced(profileDir: string, sessionId: string, runDir: string): boolean {
-	return readAntigravityCheckpoints(profileDir, sessionId).some((entry) => entry.runDir === runDir);
+	return readAntigravityCheckpoints(profileDir, sessionId).some((entry) => samePath(entry.runDir, runDir));
 }
 
 export function writeAntigravityCheckpoint(profileDir: string, sessionId: string, checkpoint: AntigravityCheckpoint): void {
 	const directory = sessionDirectory(profileDir, sessionId);
 	const valid = validatedCheckpoint(checkpoint, directory);
 	if (!valid) throw new Error("Invalid Antigravity session checkpoint");
+	const existing = readCheckpointEntries(directory);
 	writeFileAtomicSync(path.join(directory, "state.json"), JSON.stringify(valid), { mode: 0o600 });
+	removeUnreferencedRunDirs(existing.map((entry) => entry.runDir), [valid]);
 }
 
 export function recordAntigravityCheckpoint(profileDir: string, sessionId: string, checkpoint: AntigravityCheckpoint): void {
@@ -156,7 +209,7 @@ export function recordAntigravityCheckpoint(profileDir: string, sessionId: strin
 	const overflow = combined.length > MAX_CHECKPOINTS ? combined.length - MAX_CHECKPOINTS : 0;
 	const retained = overflow > 0 ? combined.slice(overflow) : combined;
 	const evictedDirs = existing
-		.filter((entry) => !retained.some((kept) => kept.acpSessionId === entry.acpSessionId && kept.runDir === entry.runDir))
+		.filter((entry) => !retained.some((kept) => kept.acpSessionId === entry.acpSessionId && samePath(kept.runDir, entry.runDir)))
 		.map((entry) => entry.runDir);
 	writeCheckpointRing(directory, retained);
 	removeUnreferencedRunDirs(evictedDirs, retained);

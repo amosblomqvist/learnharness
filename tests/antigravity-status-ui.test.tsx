@@ -1,6 +1,8 @@
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Root } from "react-dom/client";
@@ -60,6 +62,8 @@ const disableTelemetryToggle = () =>
 	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Disable CLI telemetry"]');
 const ackContextPreloadingToggle = () =>
 	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="ACK context preloading"]');
+const autoRetryEmptyResponsesToggle = () =>
+	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Auto-retry empty responses"]');
 const allowBackgroundUseToggle = () =>
 	document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Allow background use"]');
 const allowPluginInferenceToggle = () =>
@@ -74,6 +78,7 @@ function openAdvanced() {
 	advanced().setAttribute("open", "");
 }
 const checkAgainBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-check-again"]');
+const checkUsageBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-check-usage"]');
 const installBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-install"]');
 const removeBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-remove"]');
 const pathInput = () => document.querySelector<HTMLInputElement>('[data-testid="antigravity-binary-path"]');
@@ -108,6 +113,7 @@ function fixture(
 		autoUpdate?: boolean;
 		disableTelemetry?: boolean;
 		ackContextPreloading?: boolean;
+		autoRetryEmptyResponses?: boolean;
 		allowBackgroundUse?: boolean;
 		allowPluginInference?: boolean;
 	} = { enabled: true },
@@ -118,6 +124,7 @@ function fixture(
 	let autoUpdate = initial.autoUpdate;
 	let disableTelemetry = initial.disableTelemetry;
 	let ackContextPreloading = initial.ackContextPreloading;
+	let autoRetryEmptyResponses = initial.autoRetryEmptyResponses;
 	let allowBackgroundUse = initial.allowBackgroundUse;
 	let allowPluginInference = initial.allowPluginInference;
 
@@ -134,6 +141,7 @@ function fixture(
 						autoUpdate,
 						disableTelemetry,
 						ackContextPreloading,
+						autoRetryEmptyResponses,
 						allowBackgroundUse,
 						allowPluginInference,
 					},
@@ -149,6 +157,7 @@ function fixture(
 			autoUpdate = body.autoUpdate;
 			disableTelemetry = body.disableTelemetry;
 			ackContextPreloading = body.ackContextPreloading;
+			autoRetryEmptyResponses = body.autoRetryEmptyResponses;
 			allowBackgroundUse = body.allowBackgroundUse;
 			allowPluginInference = body.allowPluginInference;
 			return Response.json({
@@ -160,6 +169,7 @@ function fixture(
 						autoUpdate,
 						disableTelemetry,
 						ackContextPreloading,
+						autoRetryEmptyResponses,
 						allowBackgroundUse,
 						allowPluginInference,
 					},
@@ -873,11 +883,40 @@ test("Advanced keeps usage settings and terms together and saves each switch", a
 	const whyDialog = riskDialog()!;
 	assert(whyDialog, "Why? button should open explanation dialog");
 	assert.match(whyDialog.textContent ?? "", /in beta—proceed with caution/i);
+	assert.match(whyDialog.textContent ?? "", /Section 6\(b\)/);
 	assert.match(whyDialog.textContent ?? "", /Low \(default\):/);
 	assert.match(whyDialog.textContent ?? "", /Moderate:/);
+	assert.match(whyDialog.textContent ?? "", /Auto-retry empty responses/);
 	assert.match(whyDialog.textContent ?? "", /Moderate to high:/);
 	assert.match(whyDialog.textContent ?? "", /appeal process/);
+	assert.match(whyDialog.textContent ?? "", /single-appeal policy/i);
+	assert.match(whyDialog.textContent ?? "", /permanent Antigravity suspension/i);
+	assert.match(whyDialog.textContent ?? "", /Gemini API key/i);
 	assert(whyDialog.querySelector('a[href="https://antigravity.google/terms/"]'));
+	const detailsToggle = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-risk-details-toggle"]');
+	const riskDetails = () => document.querySelector('[data-testid="antigravity-risk-details"]');
+	assert.equal(riskDetails(), null);
+	assert.match(detailsToggle()?.textContent ?? "", /Full technical assessment/);
+
+	await act(async () => detailsToggle()!.click());
+	assert(riskDetails(), "clicking Full technical assessment should render offline technical details");
+	assert.match(detailsToggle()?.textContent ?? "", /Back to summary/);
+	assert.match(riskDetails()?.textContent ?? "", /Remaining Risk Factors in Default Mode/);
+	assert.match(riskDetails()?.textContent ?? "", /Default-Mode Mitigations Already Active/);
+	assert.match(riskDetails()?.textContent ?? "", /Single-appeal policy:/);
+	assert.match(riskDetails()?.textContent ?? "", /Gemini API key/);
+
+	await act(async () => detailsToggle()!.click());
+	assert.equal(riskDetails(), null);
+	assert.match(detailsToggle()?.textContent ?? "", /Full technical assessment/);
+
+	await act(async () => detailsToggle()!.click());
+	assert(riskDetails());
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-risk-dialog-close"]')!.click());
+	assert.equal(riskDialog(), null);
+
+	await act(async () => riskWhyButton()!.click());
+	assert.equal(riskDetails(), null, "reopening Why? should reset back to summary view");
 	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-risk-dialog-close"]')!.click());
 	assert.equal(riskDialog(), null);
 
@@ -930,6 +969,19 @@ test("Advanced keeps usage settings and terms together and saves each switch", a
 	await act(async () => ackContextPreloadingToggle()!.click());
 	assert.equal(ackContextPreloadingToggle()?.getAttribute("aria-checked"), "false");
 	assert.equal(savedPayloads.at(-1)?.ackContextPreloading, false);
+	assert.match(riskSummary()?.textContent ?? "", /Current risk of violating the Antigravity Terms of Service: Low\./);
+	assert.doesNotMatch(riskSummary()?.textContent ?? "", /Risky usage options enabled/);
+
+	assert.equal(autoRetryEmptyResponsesToggle()?.closest("details"), advanced());
+	assert.equal(autoRetryEmptyResponsesToggle()?.getAttribute("aria-checked"), "false");
+	await act(async () => autoRetryEmptyResponsesToggle()!.click());
+	assert.equal(autoRetryEmptyResponsesToggle()?.getAttribute("aria-checked"), "true");
+	assert.equal(savedPayloads.at(-1)?.autoRetryEmptyResponses, true);
+	assert.match(riskSummary()?.textContent ?? "", /Moderate\./);
+	assert.match(riskSummary()?.textContent ?? "", /Risky usage options enabled/);
+	await act(async () => autoRetryEmptyResponsesToggle()!.click());
+	assert.equal(autoRetryEmptyResponsesToggle()?.getAttribute("aria-checked"), "false");
+	assert.equal(savedPayloads.at(-1)?.autoRetryEmptyResponses, false);
 	assert.match(riskSummary()?.textContent ?? "", /Current risk of violating the Antigravity Terms of Service: Low\./);
 	assert.doesNotMatch(riskSummary()?.textContent ?? "", /Risky usage options enabled/);
 
@@ -1047,4 +1099,65 @@ test("UI handles missing navigator.clipboard, rolls back failed path Clear, supp
 	} finally {
 		Object.defineProperty(navigator, "clipboard", { value: origClipboard, configurable: true });
 	}
+});
+
+test("Check usage button sits in the main row when signed in and ready, and initial mount omits refresh header", async () => {
+	const refreshHeaders: Array<string | null> = [];
+	let signedIn = false;
+	let fetched = false;
+	fixture({
+		getStatus: async (init) => {
+			const refreshHeader = new Headers(init?.headers).get("x-learnharness-antigravity-refresh");
+			refreshHeaders.push(refreshHeader);
+			if (refreshHeader === "1") fetched = true;
+			return Response.json(
+				makeStatus({
+					state: "ready",
+					source: "cli",
+					version: "1.5.27",
+					auth: {
+						signedIn,
+						phase: "idle",
+						attemptId: null,
+						authUrl: null,
+						error: null,
+						accountEmail: signedIn && fetched ? "learner@example.com" : null,
+					},
+					models: { count: 2, updatedAt: null, discovering: false, error: null },
+					usage:
+						signedIn && fetched
+							? [{ name: "Gemini", buckets: [{ id: "g-5h", name: "5 hours", window: "5h", remainingFraction: 0.85, resetAt: null }] }]
+							: null,
+				}),
+			);
+		},
+	});
+	await mount();
+	assert.equal(refreshHeaders[0], null);
+	assert.equal(checkUsageBtn(), null, "Check usage must not appear before sign-in");
+
+	await act(async () => root?.unmount());
+	host?.remove();
+
+	signedIn = true;
+	await mount();
+	assert.equal(refreshHeaders.at(-1), null, "mount while signed in must not force refresh");
+	assert.equal(document.querySelector('[data-testid="antigravity-usage"]'), null);
+	assert(checkUsageBtn(), "Check usage must render when signed in and ready");
+	assert.equal(checkUsageBtn()!.closest("details"), null, "Check usage must sit outside Advanced");
+	await act(async () => checkUsageBtn()!.click());
+	assert.equal(refreshHeaders.at(-1), "1");
+	assert.equal(authStatusText(), "Signed in with Google account learner@example.com");
+	assert.match(document.querySelector('[data-testid="antigravity-usage"]')?.textContent ?? "", /5 hours: 85%/);
+});
+
+test("Antigravity ToS risk documentation exists and is linked from docs/antigravity.md", () => {
+	const rootDir = path.resolve(import.meta.dirname, "..");
+	const riskDoc = fs.readFileSync(path.join(rootDir, "docs", "antigravity-tos-risks.md"), "utf8");
+	const mainDoc = fs.readFileSync(path.join(rootDir, "docs", "antigravity.md"), "utf8");
+	assert.match(riskDoc, /Section 6\(b\)/);
+	assert.match(riskDoc, /Single-appeal policy/i);
+	assert.match(riskDoc, /\*\*Low\*\* \*\(default\)\*/);
+	assert.match(riskDoc, /Gemini API key/);
+	assert.match(mainDoc, /antigravity-tos-risks\.md/);
 });

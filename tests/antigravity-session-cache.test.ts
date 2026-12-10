@@ -4,10 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import {
+	antigravitySideSessionId,
 	antigravityStateHash,
 	consumeAntigravityCheckpoint,
 	createAntigravitySessionRunDir,
+	deleteAntigravityChatSession,
 	forgetAllAntigravityCheckpoints,
+	isAntigravityRunDirReferenced,
 	readAntigravityCheckpoint,
 	writeAntigravityCheckpoint,
 	type AntigravityCheckpoint,
@@ -121,4 +124,73 @@ test("ACP checkpoint workspace directories cannot be filesystem links", (t) => {
 		return;
 	}
 	assert.equal(readAntigravityCheckpoint(profile, chat), null);
+});
+
+test("antigravityStateHash canonicalizes object keys and ignores undefined properties", () => {
+	assert.equal(
+		antigravityStateHash({ b: 2, a: { d: 4, c: 3, ignored: undefined }, list: [1, undefined, { y: 2, x: 1 }] }),
+		antigravityStateHash({ a: { c: 3, d: 4 }, b: 2, list: [1, null, { x: 1, y: 2 }] }),
+	);
+});
+
+test("writeAntigravityCheckpoint removes an obsolete prior runDir while keeping an unchanged runDir", (t) => {
+	const { profile, chat, checkpoint } = fixture(t);
+	writeAntigravityCheckpoint(profile, chat, checkpoint);
+	assert.equal(fs.existsSync(checkpoint.runDir), true);
+
+	// Overwriting with the same runDir preserves it.
+	writeAntigravityCheckpoint(profile, chat, { ...checkpoint, prefixLength: 2 });
+	assert.equal(fs.existsSync(checkpoint.runDir), true);
+
+	// Replacing with a new runDir reaps the old obsolete runDir.
+	const nextRunDir = createAntigravitySessionRunDir(profile, chat);
+	writeAntigravityCheckpoint(profile, chat, { ...checkpoint, acpSessionId: "next-session", runDir: nextRunDir });
+	assert.equal(fs.existsSync(checkpoint.runDir), false);
+	assert.equal(fs.existsSync(nextRunDir), true);
+	assert.equal(readAntigravityCheckpoint(profile, chat)?.runDir, nextRunDir);
+});
+
+test("Windows checkpoints accept differing drive-letter or path casing", (t) => {
+	if (process.platform !== "win32") {
+		t.skip("Windows-only case-insensitive path test");
+		return;
+	}
+	const { profile, chat, checkpoint, file } = fixture(t);
+	const toggledRunDir =
+		checkpoint.runDir[0] === checkpoint.runDir[0]!.toLowerCase()
+			? checkpoint.runDir[0]!.toUpperCase() + checkpoint.runDir.slice(1)
+			: checkpoint.runDir[0]!.toLowerCase() + checkpoint.runDir.slice(1);
+	fs.writeFileSync(file, JSON.stringify({ ...checkpoint, runDir: toggledRunDir }));
+	assert.equal(readAntigravityCheckpoint(profile, chat)?.runDir.toLowerCase(), path.resolve(checkpoint.runDir).toLowerCase());
+	assert.equal(isAntigravityRunDirReferenced(profile, chat, toggledRunDir), true);
+});
+
+test("antigravitySideSessionId isolates side-thread checkpoints from main chat and other threads", (t) => {
+	const { profile, chat, checkpoint } = fixture(t);
+	const sideA = antigravitySideSessionId(chat, "thread-a");
+	const sideB = antigravitySideSessionId(chat, "thread-b");
+	assert.notEqual(sideA, chat);
+	assert.notEqual(sideA, sideB);
+
+	const runDirA = createAntigravitySessionRunDir(profile, sideA);
+	const runDirB = createAntigravitySessionRunDir(profile, sideB);
+	writeAntigravityCheckpoint(profile, chat, checkpoint);
+	writeAntigravityCheckpoint(profile, sideA, { ...checkpoint, acpSessionId: "acp-side-a", runDir: runDirA });
+	writeAntigravityCheckpoint(profile, sideB, { ...checkpoint, acpSessionId: "acp-side-b", runDir: runDirB });
+
+	assert.equal(readAntigravityCheckpoint(profile, chat)?.acpSessionId, "synthetic-acp-session");
+	assert.equal(readAntigravityCheckpoint(profile, sideA)?.acpSessionId, "acp-side-a");
+	assert.equal(readAntigravityCheckpoint(profile, sideB)?.acpSessionId, "acp-side-b");
+
+	// Deleting one side thread must not touch main chat or another side thread.
+	deleteAntigravityChatSession(profile, sideA);
+	assert.equal(readAntigravityCheckpoint(profile, sideA), null);
+	assert.equal(fs.existsSync(runDirA), false);
+	assert.equal(readAntigravityCheckpoint(profile, chat)?.acpSessionId, "synthetic-acp-session");
+	assert.equal(readAntigravityCheckpoint(profile, sideB)?.acpSessionId, "acp-side-b");
+
+	// Logout forgets both main and remaining side-thread checkpoints.
+	forgetAllAntigravityCheckpoints(profile);
+	assert.equal(readAntigravityCheckpoint(profile, chat), null);
+	assert.equal(readAntigravityCheckpoint(profile, sideB), null);
 });

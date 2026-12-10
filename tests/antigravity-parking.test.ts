@@ -245,6 +245,7 @@ test("learner-question pause survives an independent side question and reuses AC
 		instructions: "Answer briefly.",
 		turns: [{ role: "user", text: "Why is the slope relevant?" }],
 		chatId: "lesson-park-1",
+		threadId: "side-thread-1",
 	});
 	assert.equal(sideAnswer.outcome, "done");
 	assert.equal(sideAnswer.text, "Side clarification.");
@@ -1212,6 +1213,7 @@ for (const mode of ["silent-prompt", "partial-then-hang", "thinking-only-then-ha
 		const stream = createAntigravityStream({
 			isEnabled: () => true, isSignedIn: () => true, resolveRuntime: () => fakeRuntime(),
 			ensureProfile: () => profileDir, spawnProcess: spySpawner(spawns, t),
+			autoRetryEmptyResponses: () => mode === "thinking-only-then-hang",
 			promptIdleTimeoutMs: 800, cancelGraceMs: 40,
 			env: { ...process.env, LH_AUTH_FILE: authFile, FAKE_ACP_STREAM_MODE: mode, FAKE_ACP_RECORD_EVENTS: "1", FAKE_ACP_LIFECYCLE_LOG: lifecycleLog },
 		});
@@ -1374,4 +1376,146 @@ rl.on("line", async (line) => {
 	assert.equal(second.at(-1)?.type, "done");
 	assert.equal(getFinalText(second), "Recovered via cold replay");
 	assert.equal(spawnCount, 2);
+});
+
+test("mismatched parked worker finishes closing before replacement worker spawns", { timeout: 15_000 }, async (t) => {
+	const root = makeTempRoot(t);
+	const { authFile, profileDir } = makeSignedInProfile(root);
+	const eventsLog: string[] = [];
+	let spawnIndex = 0;
+
+	const delayedSpawner = ((command: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+		const id = ++spawnIndex;
+		eventsLog.push(`spawn-${id}`);
+		const child = spawn(command, args, options);
+		child.once("close", () => {
+			eventsLog.push(`close-${id}`);
+		});
+		return child;
+	}) as typeof spawn;
+
+	const stream = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntime: () => fakeRuntime(),
+		ensureProfile: () => profileDir,
+		spawnProcess: delayedSpawner,
+		cancelGraceMs: 120,
+		env: {
+			...process.env,
+			LH_AUTH_FILE: authFile,
+			FAKE_ACP_STREAM_MODE: "mcp-tool",
+			FAKE_ACP_TOOL_NAME: "ask_user_question",
+			FAKE_ACP_IGNORE_EOF: "1",
+			FAKE_ACP_TEXT_ON_REPLAY: "1",
+			FAKE_ACP_TEXT: "Replacement finished",
+		},
+	});
+
+	const user: Message = { role: "user", content: "Ask me", timestamp: 1 };
+	const tools = [ASK_USER_QUESTION_TOOL];
+	const first = await collectEvents(stream(testModel(), normalizeContext({ messages: [user], tools }), { sessionId: "mismatch-race" }));
+	const done = first.at(-1);
+	assert.equal(done?.type, "done");
+	if (done?.type !== "done") return;
+	const call = getToolCalls(first)[0]!;
+	const result: ToolResultMessage = {
+		role: "toolResult",
+		toolCallId: call.id,
+		toolName: call.name,
+		content: [{ type: "text", text: "Answer" }],
+		isError: false,
+		timestamp: 2,
+	};
+
+	// Trigger a model mismatch on continuation so the parked worker must be killed first.
+	const second = await collectEvents(stream(
+		testModel("gemini-3-flash"),
+		normalizeContext({ messages: [user, done.message, result], tools }),
+		{ sessionId: "mismatch-race" },
+	));
+	assert.equal(second.at(-1)?.type, "done");
+	const closeFirstIdx = eventsLog.indexOf("close-1");
+	const spawnSecondIdx = eventsLog.indexOf("spawn-2");
+	assert.ok(closeFirstIdx !== -1 && spawnSecondIdx !== -1 && closeFirstIdx < spawnSecondIdx, `expected close-1 before spawn-2, got ${eventsLog.join(", ")}`);
+});
+
+test("cancelled unadmitted parallel MCP tool call kills worker and skips checkpoint persistence", { timeout: 15_000 }, async (t) => {
+	const root = makeTempRoot(t);
+	const { authFile, profileDir } = makeSignedInProfile(root);
+	const fakeScript = path.join(root, "parallel-cancel-acp.mjs");
+	fs.writeFileSync(
+		fakeScript,
+		`import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let mcpServers = [];
+rl.on("line", async (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {} } } } });
+  if (msg.method === "session/new") {
+    mcpServers = msg.params?.mcpServers ?? [];
+    return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-par-cancel", configOptions: [] } });
+  }
+  if (msg.method === "session/set_config_option") return send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: [] } });
+  if (msg.method === "session/prompt") {
+    const srv = mcpServers[0];
+    const auth = Object.fromEntries(srv.headers.map((h) => [h.name, h.value]));
+    const initRes = await fetch(srv.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "accept": "application/json, text/event-stream", ...auth },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "f", version: "1" } } }),
+    });
+    const sid = initRes.headers.get("mcp-session-id");
+    // Fire call A (gets admitted immediately)
+    const callA = fetch(srv.url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "accept": "application/json, text/event-stream", ...auth, ...(sid ? { "mcp-session-id": sid } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ask_user_question", arguments: { question: "Q1" } } }),
+    }).catch(() => {});
+    // Fire call B slightly later (queued unadmitted) and abort it after it reaches the bridge.
+    await new Promise((r) => setTimeout(r, 80));
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 80);
+    await fetch(srv.url, {
+      method: "POST",
+      signal: ac.signal,
+      headers: { "content-type": "application/json", "accept": "application/json, text/event-stream", ...auth, ...(sid ? { "mcp-session-id": sid } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "quiz", arguments: { topic: "T2" } } }),
+    }).catch(() => {});
+    await callA;
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+	);
+
+	const stream = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntime: () => ({
+			source: "managed",
+			kind: "acp-server",
+			executablePath: process.execPath,
+			harnessPath: "/tmp/localharness_external",
+			args: [fakeScript],
+			version: "1.5.2",
+		}),
+		ensureProfile: () => profileDir,
+		cancelGraceMs: 40,
+		env: { ...process.env, LH_AUTH_FILE: authFile },
+	});
+
+	const user: Message = { role: "user", content: "Ask me", timestamp: 1 };
+	const tools = [ASK_USER_QUESTION_TOOL, QUIZ_TOOL];
+	const first = await collectEvents(stream(testModel(), normalizeContext({ messages: [user], tools }), {
+		sessionId: "parallel-cancel",
+		metadata: { lhConversation: true },
+	}));
+	assert.equal(first.at(-1)?.type, "done");
+	// Wait for call B to fire and abort on the bridge, which must kill the parked worker.
+	await sleep(350);
+	assert.equal(getParkedAntigravityProcessCount(), 0);
+	assert.equal(getActiveAntigravityProcessCount(), 0);
 });

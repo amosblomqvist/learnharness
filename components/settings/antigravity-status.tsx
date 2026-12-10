@@ -8,6 +8,7 @@ import {
 } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { Button } from "@/components/ui/button";
+import { AntigravityRiskDetails } from "./antigravity-risk-details";
 import { ConnectionDialog, ConnectionFooter } from "./connection-controls";
 import { SettingsRow, Toggle } from "./controls";
 
@@ -125,6 +126,7 @@ export function AntigravityInstallationStatus() {
 	const [autoUpdate, setAutoUpdate] = useState(true);
 	const [disableTelemetry, setDisableTelemetry] = useState(true);
 	const [ackContextPreloading, setAckContextPreloading] = useState(false);
+	const [autoRetryEmptyResponses, setAutoRetryEmptyResponses] = useState(false);
 	const [allowBackgroundUse, setAllowBackgroundUse] = useState(false);
 	const [allowPluginInference, setAllowPluginInference] = useState(false);
 	const [binaryPath, setBinaryPath] = useState("");
@@ -141,6 +143,7 @@ export function AntigravityInstallationStatus() {
 	const [copied, setCopied] = useState(false);
 	const [signInTermsOpen, setSignInTermsOpen] = useState(false);
 	const [riskInfoOpen, setRiskInfoOpen] = useState(false);
+	const [riskDetailsOpen, setRiskDetailsOpen] = useState(false);
 
 	const request = useRef<AbortController | null>(null);
 	const settingsRead = useRef<AbortController | null>(null);
@@ -209,6 +212,7 @@ export function AntigravityInstallationStatus() {
 				setAutoUpdate(body.settings?.antigravity?.autoUpdate !== false);
 				setDisableTelemetry(body.settings?.antigravity?.disableTelemetry !== false);
 				setAckContextPreloading(body.settings?.antigravity?.ackContextPreloading === true);
+				setAutoRetryEmptyResponses(body.settings?.antigravity?.autoRetryEmptyResponses === true);
 				setAllowBackgroundUse(body.settings?.antigravity?.allowBackgroundUse === true);
 				setAllowPluginInference(body.settings?.antigravity?.allowPluginInference === true);
 				setBinaryPath(nextBinaryPath);
@@ -303,6 +307,7 @@ export function AntigravityInstallationStatus() {
 			setAuthMutating(false);
 			setModelsRefreshing(false);
 			setRiskInfoOpen(false);
+			setRiskDetailsOpen(false);
 			previousStatus.current = null;
 		}
 		return () => {
@@ -347,6 +352,7 @@ export function AntigravityInstallationStatus() {
 		nextAllowBackgroundUse = allowBackgroundUse,
 		nextAckContextPreloading = ackContextPreloading,
 		nextAllowPluginInference = allowPluginInference,
+		nextAutoRetryEmptyResponses = autoRetryEmptyResponses,
 	): Promise<boolean> => {
 		const controller = new AbortController();
 		settingsWrite.current = controller;
@@ -365,6 +371,7 @@ export function AntigravityInstallationStatus() {
 			autoUpdate: nextAutoUpdate,
 			disableTelemetry: nextDisableTelemetry,
 			ackContextPreloading: nextAckContextPreloading,
+			autoRetryEmptyResponses: nextAutoRetryEmptyResponses,
 			allowBackgroundUse: nextAllowBackgroundUse,
 			allowPluginInference: nextAllowPluginInference,
 			...(trimmedPath ? { binaryPath: trimmedPath } : {}),
@@ -388,6 +395,7 @@ export function AntigravityInstallationStatus() {
 				setAutoUpdate(body.settings.antigravity.autoUpdate !== false);
 				setDisableTelemetry(body.settings.antigravity.disableTelemetry !== false);
 				setAckContextPreloading(body.settings.antigravity.ackContextPreloading === true);
+				setAutoRetryEmptyResponses(body.settings.antigravity.autoRetryEmptyResponses === true);
 				setAllowBackgroundUse(body.settings.antigravity.allowBackgroundUse === true);
 				setAllowPluginInference(body.settings.antigravity.allowPluginInference === true);
 				setBinaryPath(savedPath);
@@ -426,7 +434,7 @@ export function AntigravityInstallationStatus() {
 			const value: unknown = await response.json();
 			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
 			if (isValidAntigravityStatus(value)) applyStatus(value);
-			else await refresh(false, true);
+			else await refresh(false, false);
 		} catch (err) {
 			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
 			setError(err instanceof Error ? err.message : fallbackError);
@@ -467,7 +475,7 @@ export function AntigravityInstallationStatus() {
 					openAuthBrowser(value.auth.attemptId, value.auth.authUrl);
 				}
 			} else {
-				await refresh(false, true);
+				await refresh(false, false);
 			}
 		} catch (err) {
 			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
@@ -508,7 +516,7 @@ export function AntigravityInstallationStatus() {
 			if (isValidAntigravityStatus(value)) {
 				applyStatus(value);
 			} else {
-				await refresh(false, true);
+				await refresh(false, false);
 			}
 		} catch (err) {
 			if (!mountedRef.current || controller.signal.aborted || gen !== generationRef.current) return;
@@ -558,11 +566,12 @@ export function AntigravityInstallationStatus() {
 		}
 	}, [enabled, showSignIn, authInFlight]);
 	const showStatusRetry = !status || status.state === "error" || (needsInstall && !canInstall);
+	const showCheckUsage = Boolean(status?.auth.signedIn && status.state === "ready" && !showStatusRetry);
 	const showUpdateAction = status?.state === "update-required" || Boolean(status?.updates?.error);
 	const showMissingModelsRetry =
 		status?.auth.signedIn && status.state === "ready" && ((status.models?.count ?? 0) === 0 || Boolean(status.models?.error));
 
-	const hasUsageOptions = ackContextPreloading || allowBackgroundUse || allowPluginInference;
+	const hasUsageOptions = ackContextPreloading || autoRetryEmptyResponses || allowBackgroundUse || allowPluginInference;
 
 	const checkAgainButton = (
 		<Button
@@ -575,6 +584,19 @@ export function AntigravityInstallationStatus() {
 			data-testid="antigravity-check-again"
 		>
 			Check CLI status
+		</Button>
+	);
+	const checkUsageButton = showCheckUsage && (
+		<Button
+			type="button"
+			size="xs"
+			variant="outline"
+			className="cursor-pointer disabled:cursor-not-allowed"
+			disabled={cliActionsDisabled}
+			onClick={() => void refresh(false, true)}
+			data-testid="antigravity-check-usage"
+		>
+			Check usage
 		</Button>
 	);
 	const updateButton = status?.updates?.eligible && (
@@ -647,6 +669,7 @@ export function AntigravityInstallationStatus() {
 								</span>
 							</>
 						)}
+						{checkUsageButton}
 						{showStatusRetry && checkAgainButton}
 						{showUpdateAction && updateButton}
 						{showMissingModelsRetry && refreshModelsButton}
@@ -988,7 +1011,7 @@ export function AntigravityInstallationStatus() {
 												setDraftPath("");
 												if (binaryPath) {
 													void saveSettings(true, "").then((ok) => {
-														if (ok) void refresh(false, true);
+														if (ok) void refresh(false, false);
 														else if (mountedRef.current) setDraftPath(previousDraft);
 													});
 												}
@@ -1012,6 +1035,28 @@ export function AntigravityInstallationStatus() {
 										checked={ackContextPreloading}
 										disabled={!loaded || saving}
 										onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, disableTelemetry, allowBackgroundUse, next)}
+									/>
+								</SettingsRow>
+								<SettingsRow
+									label="Auto-retry empty responses"
+									hint={"Send one hidden follow-up prompt when the model stops after thinking with no reply or tool call. With this off, LearnHarness fails the turn so you can click Retry. Moderate risk."}
+								>
+									<Toggle
+										label="Auto-retry empty responses"
+										checked={autoRetryEmptyResponses}
+										disabled={!loaded || saving}
+										onChange={(next) =>
+											void saveSettings(
+												enabled,
+												binaryPath,
+												autoUpdate,
+												disableTelemetry,
+												allowBackgroundUse,
+												ackContextPreloading,
+												allowPluginInference,
+												next,
+											)
+										}
 									/>
 								</SettingsRow>
 								<SettingsRow label="Allow background use" hint={"Use Antigravity for automatic compaction, follow-ups, background jobs and graph extraction. Moderate to high risk."}>
@@ -1095,60 +1140,94 @@ export function AntigravityInstallationStatus() {
 					testid="antigravity-risk-dialog"
 					backdropTestid="antigravity-risk-dialog-backdrop"
 					busy={false}
+					wide={riskDetailsOpen}
 					onClose={() => {
 						setRiskInfoOpen(false);
+						setRiskDetailsOpen(false);
 						return "closed";
 					}}
 				>
-					<h2 className="text-sm font-semibold text-foreground">Why isn’t the risk zero?</h2>
-					<div className="mt-3 space-y-2.5 text-xs leading-relaxed text-muted-foreground">
-						<p>
-							Antigravity support in LearnHarness is currently in beta—proceed with caution. Even with all optional switches
-							turned off, LearnHarness is a third-party client driving Google’s unmodified{" "}
-							<code className="font-mono text-foreground">agy</code> CLI over ACP and MCP. While Google’s revised{" "}
-							<a
-								href="https://antigravity.google/terms/"
-								target="_blank"
-								rel="noopener noreferrer"
-								className="underline underline-offset-2 hover:text-foreground"
+					<h2 className="text-sm font-semibold text-foreground">
+						{riskDetailsOpen ? "Antigravity ToS & enforcement risk assessment" : "Why isn’t the risk zero?"}
+					</h2>
+					{riskDetailsOpen ? (
+						<AntigravityRiskDetails />
+					) : (
+						<div className="mt-3 space-y-2.5 text-xs leading-relaxed text-muted-foreground">
+							<p>
+								Antigravity support in LearnHarness is currently in beta—proceed with caution. Even with all optional switches
+								turned off, LearnHarness runs an external agent loop (<code className="font-mono text-foreground">Pi</code>)
+								driving Google’s unmodified <code className="font-mono text-foreground">agy</code> CLI over ACP and MCP (parking
+								MCP tool calls and declining native Antigravity tools). Under Section 6(b) of Google’s{" "}
+								<a
+									href="https://antigravity.google/terms/"
+									target="_blank"
+									rel="noopener noreferrer"
+									className="underline underline-offset-2 hover:text-foreground"
+								>
+									Antigravity Additional Terms of Service
+								</a>
+								, this boundary leaves room for interpretation, automated enforcement can flag accounts, and Google’s rules
+								or classifier behavior can change at any time.
+							</p>
+							<p>
+								The risk levels shown here (Low, Moderate, Moderate to high) are LearnHarness’s own estimates, not official
+								ratings from Google:
+							</p>
+							<ul className="list-disc space-y-1 pl-4">
+								<li>
+									<strong className="font-medium text-foreground">Low (default):</strong> Interactive chat and side questions
+									over <code className="font-mono text-foreground">agy acp</code> with declared LearnHarness MCP tools only,
+									native <code className="font-mono text-foreground">session/fork</code> checkpoints, 64 KB bounded cold-start
+									replays with the local read-only MCP context store, a 15-minute quota cache, and no hidden retries or
+									background probes.
+								</li>
+								<li>
+									<strong className="font-medium text-foreground">Moderate:</strong> Enabling{" "}
+									<strong className="font-medium text-foreground">ACK context preloading</strong>,{" "}
+									<strong className="font-medium text-foreground">Auto-retry empty responses</strong>, or{" "}
+									<strong className="font-medium text-foreground">Allow plugin inference</strong> under Advanced.
+								</li>
+								<li>
+									<strong className="font-medium text-foreground">Moderate to high:</strong> Enabling{" "}
+									<strong className="font-medium text-foreground">Allow background use</strong> (automatic compaction,
+									follow-up wakes, background jobs, or graph extraction without a direct user turn).
+								</li>
+							</ul>
+							<p>
+								If Google flags an Antigravity Terms violation, enforcement is currently scoped to Antigravity access without
+								suspending the rest of your Google account, and Google offers an appeal process—however, under Google’s{" "}
+								<strong className="font-medium text-foreground">single-appeal policy</strong>, a second flag after reinstatement
+								can result in permanent Antigravity suspension with no further appeal, and support cannot disclose automated
+								triggers. For zero Antigravity ToS risk, use a standard{" "}
+								<strong className="font-medium text-foreground">Gemini API key</strong> instead.
+							</p>
+						</div>
+					)}
+					<ConnectionFooter
+						testid="antigravity-risk-dialog-footer"
+						leading={
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								className="cursor-pointer text-muted-foreground hover:text-foreground"
+								onClick={() => setRiskDetailsOpen((open) => !open)}
+								data-testid="antigravity-risk-details-toggle"
 							>
-								Antigravity Additional Terms of Service
-							</a>{" "}
-							permit this kind of integration, the wording leaves room for interpretation and Google’s enforcement can change
-							at any time.
-						</p>
-						<p>
-							The risk levels shown here (Low, Moderate, Moderate to high) are LearnHarness’s own estimates, not official
-							ratings from Google:
-						</p>
-						<ul className="list-disc space-y-1 pl-4">
-							<li>
-								<strong className="font-medium text-foreground">Low (default):</strong> Interactive chat and side questions
-								over <code className="font-mono text-foreground">agy acp</code> with declared LearnHarness MCP tools only.
-							</li>
-							<li>
-								<strong className="font-medium text-foreground">Moderate:</strong> Enabling{" "}
-								<strong className="font-medium text-foreground">ACK context preloading</strong> or{" "}
-								<strong className="font-medium text-foreground">Allow plugin inference</strong> under Advanced.
-							</li>
-							<li>
-								<strong className="font-medium text-foreground">Moderate to high:</strong> Enabling{" "}
-								<strong className="font-medium text-foreground">Allow background use</strong> (automatic compaction,
-								follow-up wakes, background jobs, or graph extraction without a direct user turn).
-							</li>
-						</ul>
-						<p>
-							If Google flags an Antigravity Terms violation, enforcement is currently scoped to Antigravity access without
-							suspending the rest of your Google account, and Google offers an appeal process.
-						</p>
-					</div>
-					<ConnectionFooter testid="antigravity-risk-dialog-footer">
+								{riskDetailsOpen ? "← Back to summary" : "Full technical assessment"}
+							</Button>
+						}
+					>
 						<Button
 							type="button"
 							variant="default"
 							size="sm"
 							className="cursor-pointer"
-							onClick={() => setRiskInfoOpen(false)}
+							onClick={() => {
+								setRiskInfoOpen(false);
+								setRiskDetailsOpen(false);
+							}}
 							data-testid="antigravity-risk-dialog-close"
 						>
 							Close
@@ -1205,6 +1284,7 @@ export function AntigravityBackgroundAccess({ provider }: { provider: string | u
 				autoUpdate: current?.autoUpdate !== false,
 				disableTelemetry: current?.disableTelemetry !== false,
 				ackContextPreloading: current?.ackContextPreloading === true,
+				autoRetryEmptyResponses: current?.autoRetryEmptyResponses === true,
 				allowBackgroundUse: true,
 				allowPluginInference: current?.allowPluginInference === true,
 				...(current?.binaryPath ? { binaryPath: current.binaryPath } : {}),

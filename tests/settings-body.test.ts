@@ -403,3 +403,32 @@ describe("parseAntigravitySettingsBody & sanitizeUserSettings (allowPluginInfere
 		assert.equal(valid?.antigravity?.allowPluginInference, true);
 	});
 });
+
+describe("parseAntigravitySettingsBody & sanitizeUserSettings (autoRetryEmptyResponses)", () => {
+	it("parses boolean autoRetryEmptyResponses and rejects non-booleans", () => {
+		const enabled = parseAntigravitySettingsBody({ enabled: true, autoRetryEmptyResponses: true });
+		assert.ok(enabled.ok);
+		assert.deepEqual(enabled.settings, { enabled: true, autoRetryEmptyResponses: true });
+
+		const disabled = parseAntigravitySettingsBody({ enabled: true, autoRetryEmptyResponses: false });
+		assert.ok(disabled.ok);
+		assert.deepEqual(disabled.settings, { enabled: true, autoRetryEmptyResponses: false });
+
+		for (const bad of ["true", 1, 0, null, {}, []]) {
+			const rejected = parseAntigravitySettingsBody({ enabled: true, autoRetryEmptyResponses: bad });
+			assert.equal(rejected.ok, false);
+			if (!rejected.ok) assert.match(rejected.error, /autoRetryEmptyResponses must be a boolean/);
+		}
+	});
+
+	it("sanitizes antigravity.autoRetryEmptyResponses strictly as boolean, defaulting to absent (off)", () => {
+		const missing = sanitizeUserSettings({ version: 1, antigravity: { enabled: true } });
+		assert.equal(missing?.antigravity?.autoRetryEmptyResponses, undefined);
+
+		const invalid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, autoRetryEmptyResponses: "yes" } });
+		assert.equal(invalid?.antigravity?.autoRetryEmptyResponses, undefined);
+
+		const valid = sanitizeUserSettings({ version: 1, antigravity: { enabled: true, autoRetryEmptyResponses: true } });
+		assert.equal(valid?.antigravity?.autoRetryEmptyResponses, true);
+	});
+});

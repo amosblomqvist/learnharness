@@ -810,6 +810,11 @@ async function readAntigravityModelsFromAcp(
 				throw new Error("Antigravity ACP server exited unexpectedly during model discovery.");
 			}
 
+			if (!allowUsageUpdateInference && choice.value === initialModelId && initialThoughtOption !== null) {
+				discovered.push(buildDiscoveredModel(choice, initialThoughtOption.values, null));
+				continue;
+			}
+
 			const genBefore = configUpdateGeneration;
 			const prevActiveModelId = activeModelId;
 			try {

@@ -38,12 +38,19 @@ type StartUpdateResult =
 
 const EMPTY_STATE: UpdateState = { lastAttemptAt: null, lastSuccessAt: null, error: null };
 
+export interface AntigravityUpdateSuccessInfo {
+	automatic: boolean;
+	changed: boolean;
+	previousVersion: string | null;
+	version: string | null;
+}
+
 interface AntigravityUpdateManagerDeps {
 	currentRuntime: () => ResolvedAntigravityRuntime | null;
 	hasOverride?: () => boolean;
 	enabled: () => boolean;
 	autoUpdate?: () => boolean;
-	onSuccess?: () => void | Promise<void>;
+	onSuccess?: (info: AntigravityUpdateSuccessInfo) => void | Promise<void>;
 	coordinationDir?: string;
 	env?: NodeJS.ProcessEnv;
 	homeDir?: string;
@@ -220,6 +227,9 @@ export function createAntigravityUpdateManager(deps: AntigravityUpdateManagerDep
 		automatic: boolean,
 	): Promise<void> {
 		let error: string | null = STATE_ERROR;
+		const previousVersion =
+			deps.currentRuntime()?.version ?? (deps.readVersionSync ?? readAntigravityCliVersionSyncCached)(bin);
+		let version: string | null = null;
 		try {
 			const updateEnv = externalCliEnv(env);
 			deleteEnvKeys(updateEnv, ANTIGRAVITY_ENV_STRIP_KEYS);
@@ -234,7 +244,7 @@ export function createAntigravityUpdateManager(deps: AntigravityUpdateManagerDep
 				const probeEnv: Record<string, string | undefined> = { ...updateEnv };
 				setEnvKey(probeEnv, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true");
 				const probe = await runNativeCommand(bin, "--version", probeEnv as NodeJS.ProcessEnv, spawnProcess, lease, ANTIGRAVITY_VERSION_TIMEOUT_MS);
-				const version = parseAntigravityCliVersion(probe.output);
+				version = parseAntigravityCliVersion(probe.output);
 				error = probe.error ?? (version && compareSemver(version, ANTIGRAVITY_MINIMUM_CLI_VERSION) >= 0
 					? null
 					: "Antigravity CLI did not report a supported version after the update.");
@@ -251,7 +261,12 @@ export function createAntigravityUpdateManager(deps: AntigravityUpdateManagerDep
 		}
 		if (error === null) {
 			try {
-				await deps.onSuccess?.();
+				await deps.onSuccess?.({
+					automatic,
+					changed: previousVersion !== version,
+					previousVersion,
+					version,
+				});
 			} catch {
 				// Capability refresh reports its own outcome.
 			}

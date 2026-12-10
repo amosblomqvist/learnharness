@@ -127,6 +127,12 @@ export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<
 		}
 		settings.ackContextPreloading = raw.ackContextPreloading;
 	}
+	if (raw.autoRetryEmptyResponses !== undefined) {
+		if (typeof raw.autoRetryEmptyResponses !== "boolean") {
+			return { ok: false, error: "autoRetryEmptyResponses must be a boolean" };
+		}
+		settings.autoRetryEmptyResponses = raw.autoRetryEmptyResponses;
+	}
 	if (raw.allowBackgroundUse !== undefined) {
 		if (typeof raw.allowBackgroundUse !== "boolean") return { ok: false, error: "allowBackgroundUse must be a boolean" };
 		settings.allowBackgroundUse = raw.allowBackgroundUse;

@@ -323,3 +323,33 @@ test("AGY_CLI_DISABLE_AUTO_UPDATE=1 blocks automatic updates while manual update
 		assert.equal(seenEnvs[0]?.gemini_api_key, undefined);
 	}
 });
+
+test("onSuccess reports whether the CLI version changed after an update", async (t) => {
+	const deps = fixture(t);
+	let now = INITIAL_TIME;
+	let reportedVersion = "1.5.20";
+	const seen: Array<{ automatic: boolean; changed: boolean; previousVersion: string | null; version: string | null }> = [];
+	const mgr = createAntigravityUpdateManager({
+		...deps,
+		now: () => now,
+		spawnProcess: ((file: string, args: readonly string[], options: SpawnOptions) =>
+			spawn(
+				process.execPath,
+				["-e", args[0] === "--version" ? `console.log(${JSON.stringify(`agy ${reportedVersion}`)})` : "process.exit(0)"],
+				options,
+			)) as typeof spawn,
+		onSuccess: (info) => {
+			seen.push(info);
+		},
+	});
+
+	assert.deepEqual(mgr.startUpdate({ automatic: true }), { started: true });
+	await mgr.waitForIdle();
+	assert.deepEqual(seen, [{ automatic: true, changed: false, previousVersion: "1.5.20", version: "1.5.20" }]);
+
+	now += DAY + 1;
+	reportedVersion = "1.5.21";
+	assert.deepEqual(mgr.startUpdate({ automatic: true }), { started: true });
+	await mgr.waitForIdle();
+	assert.deepEqual(seen.at(-1), { automatic: true, changed: true, previousVersion: "1.5.20", version: "1.5.21" });
+});

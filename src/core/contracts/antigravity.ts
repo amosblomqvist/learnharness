@@ -13,6 +13,8 @@ export interface AntigravitySettings {
 	disableTelemetry?: boolean;
 	/** Opt-in: absent defaults to `false` (local read-only MCP context store); `true` uses sequential ACK chunk preloading > 190 KB. */
 	ackContextPreloading?: boolean;
+	/** Opt-in: absent defaults to `false` (fail thinking-only stops immediately for explicit user Retry); `true` sends one hidden in-session retry prompt. */
+	autoRetryEmptyResponses?: boolean;
 	allowBackgroundUse?: boolean;
 	/** Opt-in: absent defaults to `false`; hides Antigravity from plugin catalogs and blocks plugin inference. */
 	allowPluginInference?: boolean;

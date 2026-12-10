@@ -16,6 +16,7 @@ process.env.LH_DATA_DIR = TMP_DATA;
 const { chatStore } = await import("../src/store/chats.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
 const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
+const { antigravitySideSessionId } = await import("../src/agent/antigravity/session-cache.ts");
 const { subscribe } = await import("../src/core/events.ts");
 const core = await import("../src/core/index.ts");
 import { createFauxCore, fauxAssistantMessage, type AssistantMessage, type ToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
@@ -581,5 +582,51 @@ describe("side chat provider routing", () => {
 		const lines = await readAll(await service.ask(chat.id, { anchor, text: "why?", quotes: [] }));
 		assert.equal(lines.at(-1)!.type, "done");
 		assert.equal(seen, chat.id);
+	});
+
+	it("routes Antigravity side questions via an isolated per-thread session id and keeps Claude Code sessionless", async () => {
+		const faux = createFauxCore({});
+		faux.appendResponses([
+			() => fauxAssistantMessage("Antigravity side reply."),
+			() => fauxAssistantMessage("Claude Code side reply."),
+		]);
+
+		let seenAntigravity: { sessionId?: string; metadata?: Record<string, unknown> } | undefined;
+		const agyEngine: PiEngine = {
+			model: { ...faux.getModel(), provider: "antigravity", id: "gemini-4-neon" },
+			streamFn: (model, context, options) => {
+				seenAntigravity = { sessionId: options?.sessionId, metadata: options?.metadata };
+				return faux.streamSimple(model, context, options);
+			},
+		};
+		const agyService = createSideChatService({ chatStore, engineFor: async () => agyEngine, instructions: () => "SIDE-INSTRUCTIONS" });
+		const agyChat = chatStore.createChat("side routing antigravity");
+		const agyProse = assistant([text("An Antigravity paragraph."), call("q-agy", "quiz", QUIZ_ARGS)]);
+		chatStore.saveMessages(agyChat.id, [newUserMessage("teach me"), agyProse]);
+		const agyAnchor: SideChatAnchor = { messageId: agyProse.id, partId: `${agyProse.id}-t0`, blockIndex: 0, blockText: "An Antigravity paragraph." };
+		const agyLines = await readAll(await agyService.ask(agyChat.id, { anchor: agyAnchor, text: "why?", quotes: [] }));
+		assert.equal(agyLines.at(-1)!.type, "done");
+		const agyThreadId = (agyLines.at(-1) as { type: "done"; thread: SideChatThread }).thread.id;
+		assert.notEqual(seenAntigravity?.sessionId, agyChat.id);
+		assert.equal(seenAntigravity?.sessionId, antigravitySideSessionId(agyChat.id, agyThreadId));
+		assert.deepEqual(seenAntigravity?.metadata, { lhConversation: true, lhSideChat: true });
+
+		let seenClaude: { sessionId?: string; metadata?: Record<string, unknown> } | undefined;
+		const ccEngine: PiEngine = {
+			model: { ...faux.getModel(), provider: "claude-code", id: "claude-sonnet-4-6" },
+			streamFn: (model, context, options) => {
+				seenClaude = { sessionId: options?.sessionId, metadata: options?.metadata };
+				return faux.streamSimple(model, context, options);
+			},
+		};
+		const ccService = createSideChatService({ chatStore, engineFor: async () => ccEngine, instructions: () => "SIDE-INSTRUCTIONS" });
+		const ccChat = chatStore.createChat("side routing claude");
+		const ccProse = assistant([text("A Claude Code paragraph."), call("q-cc", "quiz", QUIZ_ARGS)]);
+		chatStore.saveMessages(ccChat.id, [newUserMessage("teach me"), ccProse]);
+		const ccAnchor: SideChatAnchor = { messageId: ccProse.id, partId: `${ccProse.id}-t0`, blockIndex: 0, blockText: "A Claude Code paragraph." };
+		const ccLines = await readAll(await ccService.ask(ccChat.id, { anchor: ccAnchor, text: "why?", quotes: [] }));
+		assert.equal(ccLines.at(-1)!.type, "done");
+		assert.equal(seenClaude?.sessionId, undefined);
+		assert.equal(seenClaude?.metadata, undefined);
 	});
 });

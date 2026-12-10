@@ -7,12 +7,13 @@ import { Type } from "typebox";
 import { type AssistantMessageEvent, type AssistantMessageEventStream, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import type { AcpPermissionRequestParams } from "../src/agent/antigravity/acp-client.ts";
-import { ANTIGRAVITY_ACP_CLIENT_INFO } from "../src/agent/antigravity/constants.ts";
+import { ANTIGRAVITY_ACP_CLIENT_INFO, ANTIGRAVITY_SYSTEM_PROMPT_FRAMING } from "../src/agent/antigravity/constants.ts";
+import { ANTIGRAVITY_CONTEXT_TRANSFER_INSTRUCTIONS } from "../src/agent/antigravity/prompt-transfer.ts";
 import { configurationForReuse } from "../src/agent/antigravity/reuse-context.ts";
 import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
 import { antigravityTokenFilePath, ensureAntigravityProfile } from "../src/agent/antigravity/profile.ts";
 import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
-import { createAntigravityStream, isDeclaredLearnHarnessMcpPermission, shutdownAntigravityProcesses } from "../src/agent/antigravity/stream.ts";
+import { createAntigravityStream, formatAntigravitySystemPromptAppend, isDeclaredLearnHarnessMcpPermission, shutdownAntigravityProcesses } from "../src/agent/antigravity/stream.ts";
 import { measuredContextTokens } from "../src/core/context-usage.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityPromptBytes } from "../src/agent/antigravity/prompt-budget.ts";
@@ -245,7 +246,7 @@ test("createAntigravityStream translates thinking/text chunks, usage, cliContext
 		]);
 		assert.equal(
 			recordedSession.sessionNewParams._meta.antigravity.systemPrompt?.append,
-			instructions,
+			formatAntigravitySystemPromptAppend(instructions),
 		);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
@@ -375,7 +376,7 @@ test("createAntigravityStream unconditionally declines session/request_permissio
 		})(testModel(), normalizeContext({ messages: [{ role: "user", content: "Run shell", timestamp: 1 }], tools: [] }));
 		const permEvents = await collectEvents(permStream);
 		const permDone = permEvents.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
-		assert.equal((permDone.message.content[0] as { text?: string }).text, "permission:cancelled");
+		assert.equal((permDone.message.content[0] as { text?: string }).text, "permission:reject_once");
 
 		// 2) Abort signal sends session/cancel and ends with aborted
 		const abortCtrl = new AbortController();
@@ -640,7 +641,7 @@ test(`createAntigravityStream approves declared MCP permissions (${permissionFor
 		const deniedEvents = await collectEvents(deniedStream);
 		const deniedDone = deniedEvents.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
 		assert.equal(deniedDone.reason, "stop");
-		assert.equal((deniedDone.message.content[0] as { text?: string }).text, "mcp-permission:cancelled");
+		assert.equal((deniedDone.message.content[0] as { text?: string }).text, "mcp-permission:deny");
 	} finally {
 		await shutdownAntigravityProcesses();
 		fs.rmSync(root, { recursive: true, force: true });
@@ -797,6 +798,7 @@ test("createAntigravityStream nudges once in-session on thinking-only stopReason
 			isSignedIn: () => true,
 			resolveRuntime: () => fakeRuntime("1.4.5"),
 			ensureProfile: () => profileDir,
+			autoRetryEmptyResponses: () => true,
 			env: textEnv,
 		});
 		const textEvents = await collectEvents(
@@ -843,6 +845,7 @@ test("createAntigravityStream nudges once in-session on thinking-only stopReason
 			isSignedIn: () => true,
 			resolveRuntime: () => fakeRuntime("1.4.5"),
 			ensureProfile: () => profileDir,
+			autoRetryEmptyResponses: () => true,
 			env: mcpEnv,
 		});
 		const tools = [
@@ -895,7 +898,7 @@ test("createAntigravityStream nudges once in-session on thinking-only stopReason
 	}
 });
 
-test("thinking-only output fails after one nudge, or immediately during question recovery", async () => {
+test("thinking-only output fails immediately by default, after one nudge when enabled, or immediately during question recovery", async () => {
 	const root = makeTempRoot();
 	const authFile = path.join(root, "auth.json");
 
@@ -903,10 +906,13 @@ test("thinking-only output fails after one nudge, or immediately during question
 		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
 		fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ token: "tok" }), { mode: 0o600 });
 
-		for (const [streamMode, questionRecovery, requestCount] of [
-			["thinking-only-always", false, 2],
-			["thinking-whitespace-only", false, 2],
-			["thinking-only-always", true, 1],
+		for (const [streamMode, autoRetry, questionRecovery, requestCount, expectedTotalTokens] of [
+			["thinking-only-then-text", false, false, 1, 75],
+			["thinking-only-always", false, false, 1, 100],
+			["thinking-whitespace-only", false, false, 1, 100],
+			["thinking-only-always", true, false, 2, 100],
+			["thinking-whitespace-only", true, false, 2, 100],
+			["thinking-only-always", true, true, 1, 100],
 		] as const) {
 			const historyPath = path.join(profileDir, "antigravity-acp", "prompt-history.jsonl");
 			fs.rmSync(historyPath, { force: true });
@@ -916,6 +922,7 @@ test("thinking-only output fails after one nudge, or immediately during question
 				isSignedIn: () => true,
 				resolveRuntime: () => fakeRuntime("1.4.5"),
 				ensureProfile: () => profileDir,
+				...(autoRetry ? { autoRetryEmptyResponses: () => true } : {}),
 				env: {
 					...process.env,
 					LH_AUTH_FILE: authFile,
@@ -940,13 +947,25 @@ test("thinking-only output fails after one nudge, or immediately during question
 			assert.equal(end.error.stopReason, "error");
 			assert.match(end.error.errorMessage ?? "", /thinking only/i);
 			assert.ok(end.error.content.some((b) => b.type === "thinking"));
-			assert.equal(end.error.usage.totalTokens, 100);
+			assert.equal(end.error.usage.totalTokens, expectedTotalTokens);
 
 			const historyLines = fs.readFileSync(historyPath, "utf8").trim().split("\n");
-			assert.equal(historyLines.length, requestCount, `unexpected prompt count for ${streamMode} with recovery=${questionRecovery}`);
+			assert.equal(historyLines.length, requestCount, `unexpected prompt count for ${streamMode} with autoRetry=${autoRetry} recovery=${questionRecovery}`);
 		}
 	} finally {
 		await shutdownAntigravityProcesses();
 		fs.rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test("formatAntigravitySystemPromptAppend prepends honest ACP/MCP framing cleanly", () => {
+	assert.equal(
+		formatAntigravitySystemPromptAppend("Teach patiently."),
+		`${ANTIGRAVITY_SYSTEM_PROMPT_FRAMING}\n\nTeach patiently.`,
+	);
+	assert.equal(formatAntigravitySystemPromptAppend("   \n\t "), ANTIGRAVITY_SYSTEM_PROMPT_FRAMING);
+	assert.equal(
+		formatAntigravitySystemPromptAppend("Teach patiently.", true),
+		`${ANTIGRAVITY_SYSTEM_PROMPT_FRAMING}\n\nTeach patiently.\n\n${ANTIGRAVITY_CONTEXT_TRANSFER_INSTRUCTIONS}`,
+	);
 });

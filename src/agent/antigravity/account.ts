@@ -144,6 +144,8 @@ export async function readAntigravityUsage(
 			harnessPath: runtime.harnessPath,
 		});
 		setEnvKey(env, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true");
+		// Keep --print "/usage": `agy usage` rejects --disable-telemetry, --gemini-dir, and
+		// --app-data-dir, which are needed to stay isolated in profileDir/antigravity-acp.
 		const args = [
 			...(options.disableTelemetry !== false ? ["--disable-telemetry"] : []),
 			"--gemini-dir", profileDir,

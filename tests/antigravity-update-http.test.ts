@@ -47,28 +47,38 @@ test("accepted manual update returns fresh status and does not become an automat
 	assert.equal(response.headers.get("cache-control"), "no-store");
 });
 
-test("auto-update, telemetry, and ackContextPreloading options persist and reject non-boolean input", () => {
+test("auto-update, telemetry, ackContextPreloading, and autoRetryEmptyResponses options persist and reject non-boolean input", () => {
 	assert.deepEqual(
 		parseAntigravitySettingsBody({
 			enabled: true,
 			autoUpdate: false,
 			disableTelemetry: false,
 			ackContextPreloading: true,
+			autoRetryEmptyResponses: true,
 		}),
 		{
 			ok: true,
-			settings: { enabled: true, autoUpdate: false, disableTelemetry: false, ackContextPreloading: true },
+			settings: {
+				enabled: true,
+				autoUpdate: false,
+				disableTelemetry: false,
+				ackContextPreloading: true,
+				autoRetryEmptyResponses: true,
+			},
 		},
 	);
 	assert.equal(parseAntigravitySettingsBody({ autoUpdate: "false" }).ok, false);
 	assert.equal(parseAntigravitySettingsBody({ disableTelemetry: "false" }).ok, false);
 	assert.equal(parseAntigravitySettingsBody({ ackContextPreloading: "true" }).ok, false);
+	assert.equal(parseAntigravitySettingsBody({ autoRetryEmptyResponses: "true" }).ok, false);
 	assert.equal(sanitizeUserSettings({ version: 1, antigravity: { enabled: true, autoUpdate: false } })?.antigravity?.autoUpdate, false);
 	assert.equal(sanitizeUserSettings({ version: 1, antigravity: { enabled: true, autoUpdate: "false" } })?.antigravity?.autoUpdate, undefined);
 	assert.equal(sanitizeUserSettings({ version: 1, antigravity: { enabled: true, disableTelemetry: false } })?.antigravity?.disableTelemetry, false);
 	assert.equal(sanitizeUserSettings({ version: 1, antigravity: { enabled: true, disableTelemetry: "false" } })?.antigravity?.disableTelemetry, undefined);
 	assert.equal(sanitizeUserSettings({ version: 1, antigravity: { enabled: true, ackContextPreloading: true } })?.antigravity?.ackContextPreloading, true);
 	assert.equal(sanitizeUserSettings({ version: 1, antigravity: { enabled: true, ackContextPreloading: "true" } })?.antigravity?.ackContextPreloading, undefined);
+	assert.equal(sanitizeUserSettings({ version: 1, antigravity: { enabled: true, autoRetryEmptyResponses: true } })?.antigravity?.autoRetryEmptyResponses, true);
+	assert.equal(sanitizeUserSettings({ version: 1, antigravity: { enabled: true, autoRetryEmptyResponses: "true" } })?.antigravity?.autoRetryEmptyResponses, undefined);
 });
 
 test("an inaccessible update state is reported as unavailable, not an unsupported installation", async () => {

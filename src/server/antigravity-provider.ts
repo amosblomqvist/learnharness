@@ -20,6 +20,7 @@ import { createAntigravityStream } from "../agent/antigravity/stream.ts";
 import type { AntigravityModelsStatus } from "../core/contracts/antigravity.ts";
 import {
 	antigravityAckContextPreloading,
+	antigravityAutoRetryEmptyResponses,
 	antigravityBackgroundAllowed,
 	antigravityBinaryPath,
 	antigravityDisableTelemetry,
@@ -43,6 +44,7 @@ export interface AntigravityAvailabilityDeps {
 	binaryPath?: () => string | undefined;
 	disableTelemetry?: () => boolean;
 	ackContextPreloading?: () => boolean;
+	autoRetryEmptyResponses?: () => boolean;
 	resolveRuntimeSync?: (binaryPath?: string) => ResolvedAntigravityRuntime | null;
 }
 
@@ -75,6 +77,7 @@ export function installAntigravityProviderSource(deps: AntigravityAvailabilityDe
 	const getBinaryPath = deps.binaryPath ?? antigravityBinaryPath;
 	const getDisableTelemetry = deps.disableTelemetry ?? antigravityDisableTelemetry;
 	const getAckContextPreloading = deps.ackContextPreloading ?? antigravityAckContextPreloading;
+	const getAutoRetryEmptyResponses = deps.autoRetryEmptyResponses ?? antigravityAutoRetryEmptyResponses;
 	const getAllowBackgroundUse = deps.allowBackgroundUse ?? antigravityBackgroundAllowed;
 	const getAllowPluginInference = deps.allowPluginInference ?? antigravityPluginInferenceAllowed;
 	const resolveSync =
@@ -87,6 +90,7 @@ export function installAntigravityProviderSource(deps: AntigravityAvailabilityDe
 		binaryPath: getBinaryPath,
 		disableTelemetry: getDisableTelemetry,
 		ackContextPreloading: getAckContextPreloading,
+		autoRetryEmptyResponses: getAutoRetryEmptyResponses,
 		isSignedIn,
 		resolveRuntime: resolveSync,
 	});
