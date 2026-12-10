@@ -121,6 +121,10 @@ stay ordinary text, so `$5 and $6` is never math.
   **Enter** submits as usual. Text typed after **\\** (LaTeX mode) is kept.
 - **←/→** at an equation's edge step into it; at its inner edge they step out.
 - **↑/↓** move between the limits of ∫, Σ and ∏ (and any sub/superscript).
+- **Tab / Shift+Tab** jump to the next or previous empty slot (a fraction's top
+  or bottom, a limit) and leave the equation when there is none; after **\\**
+  Tab accepts the suggested command. Inside an equation they do not cycle fields or
+  the thinking level.
 - **= + − < > ,** or **Space** at the end of a subscript step out of it first,
   so `p_1=0.7` gives p₁ = 0.7.
 - The math keyboard opens and closes with the equation, inside the box being

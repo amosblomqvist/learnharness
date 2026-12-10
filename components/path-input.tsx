@@ -4,7 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import type { MathfieldElement } from "mathlive";
 import { FilePathChip } from "./file-path-chip";
-import { isMathToggle, MathChip, preloadMathLive, type MathExit } from "./math-chip";
+import { isMathToggle, MathChip, preloadMathLive, storableLatex, type MathExit } from "./math-chip";
 import { CitationChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
@@ -188,24 +188,32 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			if (k === -1) return;
 			if (math) {
 				const j = currentChips.filter(isMathHost).findIndex((h) => h.host === math!.host);
-				const wasEmpty = math.source === EMPTY_MATH;
-				mathExit("after", false);
 				// Leaving an empty equation removes it, shifting every later one down by one.
-				if (wasEmpty && j !== -1 && j < k) k--;
+				if (mathExit("after", false) && j !== -1 && j < k) k--;
 			}
 			const target = currentChips.filter(isMathHost)[k];
-			if (target) openMath(target.token.start, "end");
+			if (target) {
+				// Clicking a chip prevented default mousedown focus; claim focus before MathField mounts.
+				root.focus();
+				openMath(target.token.start, "end");
+			}
 		}
 		function mathChange(latex: string) {
 			if (!math) return;
 			const source = `\\(${latex}\\)`;
+			if (source === math.source) return;
 			current = current.slice(0, math.start) + source + current.slice(math.start + math.source.length);
 			math.source = source;
 			math.host.setAttribute(PATH_SOURCE_ATTRIBUTE, source);
 			callbacks.current.onValueChange(current);
 		}
-		function mathExit(side: MathExit, refocus: boolean) {
-			if (!math) return;
+		function mathExit(side: MathExit, refocus: boolean): boolean {
+			if (!math) return false;
+			// Text typed in LaTeX mode (after \) is not in the value until committed, and a command fires no input event.
+			if (math.field?.mode === "latex") {
+				math.field.executeCommand(["switchMode", "math"]);
+				mathChange(storableLatex(math.field.getValue("latex-expanded")));
+			}
 			const { start, source, before } = math;
 			const empty = source === EMPTY_MATH;
 			const value = empty ? current.slice(0, start) + current.slice(start + source.length) : current;
@@ -217,6 +225,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			if (refocus) root.focus();
 			paint({ anchor: offset, focus: offset }, refocus);
 			if (changed) callbacks.current.onValueChange(current);
+			return empty;
 		}
 		function travel(direction: "undo" | "redo") {
 			remember();
@@ -495,6 +504,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			aria-placeholder={placeholder}
 			contentEditable
 			suppressContentEditableWarning
+			data-path-input=""
 			data-file-path-input={fileInsertion ? "" : undefined}
 			data-empty={initial.current.value.length === 0 ? "true" : "false"}
 			data-file-path-default={fileInsertion && defaultDropTarget ? "" : undefined}

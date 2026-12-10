@@ -4,6 +4,7 @@ import { afterEach, mock, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PathInput, INSERT_CITATION_EVENT, INSERT_FILE_PATHS_EVENT, MATH_STATE_EVENT, TOGGLE_MATH_EVENT, UPDATE_CITATION_EVENT } from "../components/path-input.tsx";
+import { MathToggleButton } from "../components/math-toggle-button.tsx";
 import {
 	PATH_CARET_ATTRIBUTE, PATH_SOURCE_ATTRIBUTE, PathInputHistory, adjacentPathRange, atomicPathRange,
 	insertCitation, insertFilePaths, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput,
@@ -173,7 +174,7 @@ afterEach(async () => { await cleanup?.(); cleanup = undefined; });
 
 /** linkedom has no Selection/default editing actions. The shim tests our offset
  * contract, NOT browser caret navigation or the native IME implementation. */
-async function fixture(initial: string, singleLine = false) {
+async function fixture(initial: string, singleLine = false, fileInsertion = true) {
 	const { window: win, document: doc } = parseHTML("<html><body><div id='root'></div><button id='elsewhere'></button></body></html>");
 	let active: Element = doc.body;
 	// Like a browser: focus falls back to the body when the focused element is removed.
@@ -203,7 +204,7 @@ async function fixture(initial: string, singleLine = false) {
 	const writes: string[] = [];
 	let keys = 0;
 	function draw() {
-		reactRoot.render(<PathInput ref={ref} singleLine={singleLine} value={value} onValueChange={(next) => { writes.push(next); value = next; draw(); }} onKeyDown={() => { keys++; }} />);
+		reactRoot.render(<PathInput ref={ref} singleLine={singleLine} fileInsertion={fileInsertion} value={value} onValueChange={(next) => { writes.push(next); value = next; draw(); }} onKeyDown={() => { keys++; }} />);
 	}
 	await act(async () => { draw(); });
 	cleanup = async () => {
@@ -1099,8 +1100,8 @@ test("focus that left before the editor mounted stays where it went", async () =
 });
 
 test("text typed in LaTeX mode is kept when the equation is left, by any exit", async () => {
-	for (const leave of ["Enter", "Mod+E", "click elsewhere"] as const) {
-		const f = await fixture("a ");
+	for (const leave of ["Enter", "Escape", "Mod+E", "Σ button", "click another equation", "click elsewhere", "keyboard ↵"] as const) {
+		const f = await fixture("a  \\(y\\)");
 		fakeMathLive();
 		f.select(2);
 		await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
@@ -1108,15 +1109,145 @@ test("text typed in LaTeX mode is kept when the equation is left, by any exit", 
 		// \alpha typed after "\": MathLive holds it outside the value until it is committed.
 		Object.assign(field, { mode: "latex", pending: "\\alpha" });
 		if (leave === "Enter") await key(field, { key: "Enter" });
+		else if (leave === "Escape") await key(field, { key: "Escape" });
 		else if (leave === "Mod+E") await key(field, { key: "e", code: "KeyE", ctrlKey: true });
-		else {
+		else if (leave === "Σ button") await f.event(TOGGLE_MATH_EVENT);
+		else if (leave === "click another equation") {
+			await act(async () => { f.root.querySelector('[role="img"][aria-label="y"]')!.dispatchEvent(new f.doc.defaultView!.Event("mousedown", { bubbles: true, cancelable: true })); });
+			await openField(f);
+		} else if (leave === "keyboard ↵") {
+			field.focus();
+			await act(async () => { field.dispatchEvent(new f.doc.defaultView!.Event("change")); });
+		} else {
 			(f.doc.getElementById("elsewhere") as HTMLElement).focus();
 			await act(async () => { field.dispatchEvent(new f.doc.defaultView!.Event("focusout")); });
 			await settle();
 		}
-		assert.equal(f.value, "a \\(\\alpha\\)", leave);
-		assert.equal(f.root.querySelector(".lh-math-field"), null, leave);
+		assert.equal(f.value, "a \\(\\alpha\\) \\(y\\)", leave);
+		if (leave === "click another equation") {
+			assert.ok(Array.from(f.root.querySelectorAll('[role="img"]')).some((el) => el.getAttribute("aria-label") === "\\alpha"), leave);
+			assert.ok(f.root.querySelector(".lh-math-field"), leave);
+		} else {
+			assert.equal(f.root.querySelector(".lh-math-field"), null, leave);
+		}
 		await cleanup?.(); cleanup = undefined;
+	}
+});
+
+test("clicking an equation in an unfocused box opens and focuses it", async () => {
+	const f = await fixture("see \\(x\\)");
+	fakeMathLive();
+	(f.doc.getElementById("elsewhere") as HTMLElement).focus();
+	await act(async () => { f.root.querySelector('[role="img"][aria-label="x"]')!.dispatchEvent(new f.doc.defaultView!.Event("mousedown", { bubbles: true, cancelable: true })); });
+	const field = await openField(f);
+	assert.ok(f.doc.activeElement === field, "clicked equation should be focused");
+	await edit(field, "x^2");
+	assert.equal(f.value, "see \\(x^2\\)");
+});
+
+test("equations open and attach their keyboard when fileInsertion is false", async () => {
+	const f = await fixture("a ", false, false);
+	fakeMathLive();
+	assert.equal(f.root.hasAttribute("data-file-path-input"), false);
+	f.select(2);
+	await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
+	const field = await openField(f);
+	assert.ok(f.doc.activeElement === field, "clicked equation should be focused");
+	assert.equal(f.root.previousElementSibling?.className, "lh-math-keyboard");
+	await edit(field, "x+1");
+	await key(field, { key: "Enter" });
+	assert.equal(f.value, "a \\(x+1\\)");
+	assert.equal(f.doc.activeElement, f.root);
+});
+
+test("Tab and Shift+Tab inside an equation navigate slots and accept LaTeX suggestions even when already defaultPrevented", async () => {
+	const f = await fixture("a ");
+	fakeMathLive();
+	// Outside an equation, Tab still reaches the editor's consumer.
+	const outsideBefore = f.keys;
+	await f.event("keydown", { key: "Tab" });
+	assert.equal(f.keys, outsideBefore + 1);
+
+	f.select(2);
+	await f.event("keydown", { key: "e", code: "KeyE", ctrlKey: true });
+	const field = await openField(f) as any;
+	const keysBefore = f.keys;
+	// Mirror InteractionLayersProvider's window-capture Tab prevention before MathField sees the event.
+	const sendPreventedTab = async (shiftKey = false) => {
+		const event = Object.assign(new f.doc.defaultView!.Event("keydown", { bubbles: true, cancelable: true }), { key: "Tab", shiftKey });
+		event.preventDefault();
+		await act(async () => { field.dispatchEvent(event); });
+		return event;
+	};
+	const tab = await sendPreventedTab();
+	assert.equal(tab.defaultPrevented, true);
+	await sendPreventedTab(true);
+	field.mode = "latex";
+	await sendPreventedTab();
+	await sendPreventedTab(true);
+	assert.deepEqual(field.commands, [
+		"moveToNextPlaceholder",
+		"moveToPreviousPlaceholder",
+		["complete", "accept-suggestion"],
+		"moveToPreviousPlaceholder",
+	]);
+	assert.equal(f.keys, keysBefore, "Tab inside an equation stays in the equation");
+});
+
+test("MathToggleButton tracks its own editor's math state, prevents blur on mousedown, and dispatches toggle", async () => {
+	const { window: win, document: doc } = parseHTML("<html><body><div id='root'></div></body></html>");
+	const previous = new Map<string, PropertyDescriptor | undefined>();
+	for (const [name, value] of Object.entries({ React, window: win, document: doc, HTMLElement: win.HTMLElement, Element: win.Element, Event: win.Event, CustomEvent: win.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true })) {
+		previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+	}
+	const { createRoot } = await import("react-dom/client");
+	const reactRoot = createRoot(doc.getElementById("root")!);
+	const mine = React.createRef<HTMLDivElement>();
+	const other = React.createRef<HTMLDivElement>();
+	await act(async () => {
+		reactRoot.render(<>
+			<div ref={mine} />
+			<div ref={other} />
+			<MathToggleButton editorRef={mine} />
+		</>);
+	});
+	try {
+		const button = doc.querySelector<HTMLButtonElement>('[data-testid="math-toggle"]')!;
+		assert.equal(button.getAttribute("aria-pressed"), "false");
+
+		// State events from a different editor are ignored.
+		await act(async () => {
+			other.current!.dispatchEvent(new win.CustomEvent(MATH_STATE_EVENT, { bubbles: true, detail: { open: true } }));
+		});
+		assert.equal(button.getAttribute("aria-pressed"), "false");
+
+		// State events from the paired editor update aria-pressed.
+		await act(async () => {
+			mine.current!.dispatchEvent(new win.CustomEvent(MATH_STATE_EVENT, { bubbles: true, detail: { open: true } }));
+		});
+		assert.equal(button.getAttribute("aria-pressed"), "true");
+		await act(async () => {
+			mine.current!.dispatchEvent(new win.CustomEvent(MATH_STATE_EVENT, { bubbles: true, detail: { open: false } }));
+		});
+		assert.equal(button.getAttribute("aria-pressed"), "false");
+
+		// Mousedown prevents default so clicking Σ does not blur an open equation first.
+		const down = new win.Event("mousedown", { bubbles: true, cancelable: true });
+		await act(async () => { button.dispatchEvent(down); });
+		assert.equal(down.defaultPrevented, true);
+
+		// Click dispatches TOGGLE_MATH_EVENT directly on editorRef.
+		let toggles = 0;
+		mine.current!.addEventListener(TOGGLE_MATH_EVENT, () => { toggles++; });
+		await act(async () => { button.click(); });
+		assert.equal(toggles, 1);
+	} finally {
+		await act(async () => { reactRoot.unmount(); });
+		for (const [name, descriptor] of previous) {
+			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+			else delete (globalThis as Record<string, unknown>)[name];
+		}
 	}
 });
 

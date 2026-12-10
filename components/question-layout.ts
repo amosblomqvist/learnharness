@@ -259,7 +259,9 @@ export function cloneWithImageSizes(live: HTMLElement): Node {
 /** Typing surfaces (the Other answer field) in a clone, emptied back to
  *  their placeholder: a draft is never content the layout depends on. */
 const DRAFT_FIELD = '[role="textbox"], [contenteditable]:not([contenteditable="false"])';
+const TRANSIENT_UI = `${DRAFT_FIELD}, .lh-math-keyboard`;
 function withoutDrafts(clone: HTMLElement): HTMLElement {
+	for (const keyboard of clone.querySelectorAll<HTMLElement>(".lh-math-keyboard")) keyboard.remove();
 	for (const field of clone.querySelectorAll<HTMLElement>(DRAFT_FIELD)) {
 		field.replaceChildren();
 		field.dataset.empty = "true";
@@ -603,8 +605,8 @@ export function questionContentFingerprint(parts: Pick<QuestionParts, "question"
 	let rich = 0;
 	let text = options?.textContent?.length ?? 0;
 	if (options) {
-		for (const el of options.querySelectorAll(".katex, svg, img, code, table")) if (!el.closest(DRAFT_FIELD)) rich++;
-		for (const field of options.querySelectorAll(DRAFT_FIELD)) if (!field.parentElement?.closest(DRAFT_FIELD)) text -= field.textContent?.length ?? 0;
+		for (const el of options.querySelectorAll(".katex, svg, img, code, table")) if (!el.closest(TRANSIENT_UI)) rich++;
+		for (const field of options.querySelectorAll(TRANSIENT_UI)) if (!field.parentElement?.closest(TRANSIENT_UI)) text -= field.textContent?.length ?? 0;
 	}
 	return `${parts.question.querySelectorAll("*").length}|${rich}|${text}|${fontEpoch(parts.question.ownerDocument?.fonts)}`;
 }

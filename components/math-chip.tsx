@@ -108,8 +108,10 @@ const KEYBOARD_OPEN_MS = 250; // and its opening one
 type KeyboardDock = { slot: HTMLElement; anchor: Element; closing?: ReturnType<typeof setTimeout> };
 let dock: KeyboardDock | null = null;
 
+const PATH_INPUT_ROOT = "[data-path-input], [data-file-path-input]";
+
 export function openKeyboard(from: Element) {
-	const anchor = from.closest("[data-math-keyboard-anchor]") ?? from.closest("[data-file-path-input]");
+	const anchor = from.closest("[data-math-keyboard-anchor]") ?? from.closest(PATH_INPUT_ROOT);
 	if (!anchor) return;
 	// Same box while it is still closing (stepping to the next equation): just unfold again.
 	if (dock?.anchor !== anchor || !dock.slot.isConnected) {
@@ -180,11 +182,6 @@ function MathField({ latex, caret, onChange, onExit, onReady }: Omit<MathChipPro
 		const exit = (side: MathExit, refocus: boolean) => {
 			if (closed) return;
 			closed = true;
-			// Text typed in LaTeX mode (after \) is not in the value until committed, and a command fires no input event.
-			if (live?.mode === "latex") {
-				live.executeCommand(["switchMode", "math"]);
-				report();
-			}
 			props.current.onExit(side, refocus);
 		};
 		const stop = (event: Event) => event.stopPropagation();
@@ -196,6 +193,16 @@ function MathField({ latex, caret, onChange, onExit, onReady }: Omit<MathChipPro
 				event.preventDefault();
 				event.stopPropagation();
 				exit("after", true);
+				return;
+			}
+			// InteractionLayersProvider prevents Tab at window capture, causing MathLive to ignore trusted Tab.
+			if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+				event.preventDefault();
+				event.stopPropagation();
+				if (!live) return;
+				if (live.mode === "latex" && !event.shiftKey) live.executeCommand(["complete", "accept-suggestion"]);
+				// Slot to slot, then out like an arrow; MathLive's default (…Group) can select a whole fraction the next key replaces.
+				else live.executeCommand(event.shiftKey ? "moveToPreviousPlaceholder" : "moveToNextPlaceholder");
 				return;
 			}
 			if (live?.mode === "math" && !event.metaKey && !event.ctrlKey && !event.altKey && LEAVES_SUBSCRIPT.has(event.key)) {
@@ -230,7 +237,9 @@ function MathField({ latex, caret, onChange, onExit, onReady }: Omit<MathChipPro
 					const target = model && scriptTarget(model.at(field.position), direction);
 					if (target) return model.setPositionHandlingPlaceholder(model.offsetOf(target));
 				}
-				exit(event.detail.direction === "backward" || event.detail.direction === "upward" ? "before" : "after", true);
+				// After MathLive's command returns: Tab's leap still uses the field after a cancelled move-out.
+				const side = direction === "backward" || direction === "upward" ? "before" : "after";
+				queueMicrotask(() => exit(side, true));
 			});
 			field.addEventListener("focusout", () => queueMicrotask(() => {
 				// The virtual keyboard and menus keep focus logically inside the field.
@@ -242,7 +251,7 @@ function MathField({ latex, caret, onChange, onExit, onReady }: Omit<MathChipPro
 				// Mounting can take hundreds of ms: if the learner has focused something else, don't pull
 				// focus back. Focus on the body is not that: it lands there when a previous field closes.
 				const focused = wrap.ownerDocument.activeElement;
-				if (focused && focused !== wrap.ownerDocument.body && !wrap.closest("[data-file-path-input]")?.contains(focused)) return exit("after", false);
+				if (focused && focused !== wrap.ownerDocument.body && !wrap.closest(PATH_INPUT_ROOT)?.contains(focused)) return exit("after", false);
 				field.focus();
 				field.position = props.current.caret === "start" ? 0 : field.lastOffset;
 				// The math keyboard opens and closes with the equation (closed in the cleanup below).

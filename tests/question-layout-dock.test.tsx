@@ -28,11 +28,25 @@ const style = (el: Element) => ({
 	paddingLeft: "16px", paddingRight: "16px", borderLeftWidth: "0px", borderRightWidth: "0px", overflowX: "visible",
 	width: (el as HTMLElement).style?.width ?? "",
 });
+const resizeObservers: Array<{ targets: Set<Element>; cb: (entries: { target: Element; contentRect: { width: number; height: number } }[]) => void }> = [];
 Object.assign(globalThis, {
 	window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	getComputedStyle: (el: Element) => { measurements++; return style(el); },
-	ResizeObserver: class { observe() {} disconnect() {} },
+	ResizeObserver: class {
+		targets = new Set<Element>();
+		cb: (entries: { target: Element; contentRect: { width: number; height: number } }[]) => void;
+		constructor(cb: (entries: { target: Element; contentRect: { width: number; height: number } }[]) => void) {
+			this.cb = cb;
+			resizeObservers.push(this);
+		}
+		observe(el: Element) { this.targets.add(el); }
+		disconnect() {
+			this.targets.clear();
+			const index = resizeObservers.indexOf(this);
+			if (index >= 0) resizeObservers.splice(index, 1);
+		}
+	},
 	requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 });
@@ -298,6 +312,51 @@ test("an Other draft is never measured: typing, shrinking and growing decide fro
 			assert.equal(clone.textContent, "");
 			assert.equal(clone.dataset.empty, "true");
 		} finally { probe.dispose(); }
+	} finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+test("an open math keyboard above Other is excluded from layout fingerprint, probes, and ResizeObserver re-measures", async () => {
+	const layouts: (QuestionLayout | null)[] = [];
+	const ask = { toolName: "ask_user_question" as const, input: askInput };
+	const { host, root } = await mount(request, layouts, "q-other-math-kb", ask);
+	try {
+		const dock = host.querySelector<HTMLElement>('[data-testid="question-dock"]')!;
+		const question = host.querySelector<HTMLElement>("[data-question-part]")!;
+		const options = host.querySelector<HTMLElement>("[data-question-options]")!;
+		const otherRow = host.querySelector<HTMLElement>('[data-testid="other-option"]')!;
+		const beforeFingerprint = questionContentFingerprint({ question, options });
+
+		// Baseline ResizeObserver measurement before keyboard opens.
+		const notify = (height: number) => {
+			for (const observer of [...resizeObservers]) {
+				if (observer.targets.has(options)) observer.cb([{ target: options, contentRect: { width: 400, height } }]);
+			}
+		};
+		notify(120);
+		await settle();
+		const measured = measurements;
+
+		// Simulate openKeyboard inserting .lh-math-keyboard (with keycaps and SVG icons) before Other.
+		const keyboard = document.createElement("div");
+		keyboard.className = "lh-math-keyboard";
+		keyboard.innerHTML = '<div><div class="MLK__plate"><span>123</span><svg></svg></div></div>';
+		otherRow.before(keyboard);
+
+		assert.equal(questionContentFingerprint({ question, options }), beforeFingerprint,
+			"the math keyboard is not part of the content fingerprint");
+		const probe = createQuestionProbe({ root: dock, question, options, confidence: null });
+		try {
+			assert.equal(probe.stacked.querySelector(".lh-math-keyboard"), null, "the probe clone strips the math keyboard");
+		} finally { probe.dispose(); }
+
+		// Animating the keyboard open and closed must not trigger re-measurement.
+		notify(360);
+		await settle();
+		assert.equal(measurements, measured, "opening the math keyboard does not re-measure");
+		keyboard.remove();
+		notify(120);
+		await settle();
+		assert.equal(measurements, measured, "closing the math keyboard does not re-measure");
 	} finally { await act(async () => root.unmount()); host.remove(); }
 });
 

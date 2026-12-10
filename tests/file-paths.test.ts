@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { directoryReferencePath, filePathLabel, isDirectoryReference, parseFilePaths, quoteFilePath } from "../src/core/file-paths.ts";
+import { directoryReferencePath, filePathLabel, isDirectoryReference, parseFilePaths, parseLearnerText, quoteFilePath } from "../src/core/file-paths.ts";
 
 function paths(text: string) {
 	return parseFilePaths(text).flatMap((part) => part.kind === "path" ? [part.path] : []);
@@ -150,5 +150,59 @@ describe("filePathLabel", () => {
 			["/tmp/folder/", "folder"], ["/", "/"], ["~/", "~/"], ["C:\\", "C:\\"],
 			["/tmp/a`b", "a`b"],
 		]) assert.equal(filePathLabel(path!), label);
+	});
+});
+
+describe("parseLearnerText", () => {
+	function assertLearnerLossless(text: string) {
+		const parts = parseLearnerText(text);
+		assert.equal(parts.map((part) => part.text).join(""), text);
+		let offset = 0;
+		for (const part of parts) {
+			assert.equal(part.start, offset);
+			assert.equal(text.slice(part.start, part.end), part.text);
+			offset = part.end;
+		}
+		assert.equal(offset, text.length);
+		return parts;
+	}
+
+	it("parses inline \\(…\\) equations alongside prose and paths while keeping dollar signs literal", () => {
+		const text = `See \\(x^2+1\\) for $5 and $6 in ${quoteFilePath("/tmp/a.pdf")}`;
+		const parts = assertLearnerLossless(text);
+		assert.deepEqual(parts.map((p) => p.kind === "math" ? ["math", p.latex] : p.kind === "path" ? ["path", p.path] : ["text", p.text]), [
+			["text", "See "],
+			["math", "x^2+1"],
+			["text", " for $5 and $6 in "],
+			["path", "/tmp/a.pdf"],
+		]);
+		assert.deepEqual(parseLearnerText(""), []);
+	});
+
+	it("skips equations inside single-backtick, multi-backtick, and fenced code spans", () => {
+		for (const text of ["`\\(x\\)`", "``\\(x\\)``", "``code `with` \\(x\\)``", "```\n\\(x\\)\n```"]) {
+			const parts = assertLearnerLossless(text);
+			assert.deepEqual(parts.map((p) => p.kind), ["text"], text);
+		}
+	});
+
+	it("does not let a file path containing backticks pair with a later code span and swallow math", () => {
+		const path = "/tmp/a`b";
+		const text = `${quoteFilePath(path)} and \\(x\\) and \`c\``;
+		const parts = assertLearnerLossless(text);
+		assert.deepEqual(parts.map((p) => p.kind === "math" ? ["math", p.latex] : p.kind === "path" ? ["path", p.path] : ["text", p.text]), [
+			["path", path],
+			["text", " and "],
+			["math", "x"],
+			["text", " and `c`"],
+		]);
+	});
+
+	it("keeps unmatched openers and multiline \\(…\\) spans as plain text", () => {
+		for (const text of ["\\(unclosed", "\\(a\nb\\)", "``not closed \\(x\\)"]) {
+			const parts = assertLearnerLossless(text);
+			if (text.startsWith("``")) assert.deepEqual(parts.map((p) => p.kind), ["text", "math"]);
+			else assert.deepEqual(parts.map((p) => p.kind), ["text"], text);
+		}
 	});
 });
