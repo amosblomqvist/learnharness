@@ -26,9 +26,9 @@ const REMAINING_DEFAULT_FACTORS = [
 		impact: "Low to moderate",
 	},
 	{
-		factor: "Post-login /usage & session/list check",
+		factor: "Post-login login --status & /usage check",
 		behavior:
-			"Once after OAuth sign-in (and on manual Check usage), runs agy acp --process-per-session=false (session/list) and agy --print \"/usage\" --output-format json.",
+			"Once after OAuth sign-in (and on manual Check usage), runs agy login --status (account email) and agy --print \"/usage\" --output-format json.",
 		reason:
 			"Accounts combining agy acp with headless agy -p \"/usage\" have appeared in automated flag reports; a single post-login check (15-minute cache) is quieter than polling.",
 		impact: "Low (higher if clicked repeatedly)",
@@ -36,7 +36,7 @@ const REMAINING_DEFAULT_FACTORS = [
 	{
 		factor: "Undocumented local CLI / profile mechanisms",
 		behavior:
-			"Per-worker ephemeral --gemini-dir with mcp_config.json (timeoutSeconds: -1, eager: true), _meta.antigravity.disabledTools, keyring-unavailable marker, and server_oauth.go log parsing.",
+			"Per-worker ephemeral --gemini-dir with mcp_config.json (timeoutSeconds: -1, eager: true), _meta.antigravity.disabledTools, and the keyring-unavailable marker.",
 		reason:
 			"Non-credential local workarounds, but they deviate from minimal editor ACP usage and can break across CLI updates.",
 		impact: "Low (enforcement) / Moderate (fragility)",

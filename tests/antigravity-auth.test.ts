@@ -999,17 +999,19 @@ test("OAuth/callback validation rejects ports and duplicate parameters, and forw
 	}
 });
 
-test("isAntigravityProfileSignedIn requires real token fields and externalCliEnv strips win32 case variants", () => {
+test("isAntigravityProfileSignedIn checks only for a non-empty token file and externalCliEnv strips win32 case variants", () => {
 	const root = makeTempRoot("lh-agy-token-");
 	try {
 		const authFile = path.join(root, "auth.json");
 		const profileDir = ensureAntigravityProfile({ authFile });
-		fs.writeFileSync(antigravityTokenFilePath(profileDir), JSON.stringify({ email: "only-metadata@example.com" }), { mode: 0o600 });
+		fs.writeFileSync(antigravityTokenFilePath(profileDir), "", { mode: 0o600 });
 		assert.equal(isAntigravityProfileSignedIn({ authFile }), false);
 
 		const cliFallback = path.join(profileDir, "antigravity-cli", "antigravity-oauth-token");
-		fs.mkdirSync(path.dirname(cliFallback), { recursive: true, mode: 0o700 });
-		fs.writeFileSync(cliFallback, JSON.stringify({ refresh_token: "rt-1" }), { mode: 0o600 });
+		fs.mkdirSync(cliFallback, { recursive: true, mode: 0o700 });
+		assert.equal(isAntigravityProfileSignedIn({ authFile }), false);
+		fs.rmSync(cliFallback, { recursive: true });
+		fs.writeFileSync(cliFallback, "opaque token blob", { mode: 0o600 });
 		assert.equal(isAntigravityProfileSignedIn({ authFile }), true);
 
 		const scrubbed = externalCliEnv({ lh_desktop_api_secret: "sec", LH_DESKTOP_SERVER: "srv", KEEP: "1", NODE_ENV: "test" }, "win32");

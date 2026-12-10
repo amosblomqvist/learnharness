@@ -1,69 +1,55 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { parseAntigravityUsage, readAntigravityAccountEmail } from "../src/agent/antigravity/account.ts";
+import { parseAntigravityLoginStatus, parseAntigravityUsage, readAntigravityAccountEmail } from "../src/agent/antigravity/account.ts";
 
-const fakeAcp = `
-import { writeFileSync } from "node:fs";
-import { createInterface } from "node:readline";
-const [mode, recordPath, ...args] = process.argv.slice(2);
-const logPath = args[args.indexOf("--log-file") + 1];
-const profileDir = args[args.indexOf("--gemini-dir") + 1];
-const methods = [];
-const record = () => writeFileSync(recordPath, JSON.stringify({ args, logPath, profileDir, methods }));
-const logLine = "I1209 13:02:36.662108      27 server_oauth.go:258] OAuth: authenticated successfully as learner@example.com\\r\\n";
-createInterface({ input: process.stdin }).on("line", (line) => {
-	const { id, method } = JSON.parse(line);
-	methods.push(method);
-	record();
-	if (method === "initialize") {
-		console.log(JSON.stringify({ jsonrpc: "2.0", id, result: { protocolVersion: 1 } }));
-		return;
-	}
-	if (method !== "session/list") throw new Error("Unexpected ACP method: " + method);
-	if (mode === "timeout") return;
-	const content = mode === "success" ? logLine
-		: mode === "oversize" ? logLine + "x".repeat(128 * 1024)
-		: "Unrelated diagnostic for attacker@example.com\\n";
-	writeFileSync(logPath, content);
-	console.log(JSON.stringify({ jsonrpc: "2.0", id, result: { sessions: [] } }));
-});
+const fakeAgy = (mode: "signed-in" | "signed-out", recordPath: string) => `#!/bin/sh
+printf '%s\\n' "$*" > "${recordPath}"
+printf '%s\\n' "$GEMINI_HOME" >> "${recordPath}"
+${mode === "signed-in"
+		? "echo 'Signed in as learner@example.com (Google OAuth).'"
+		: "echo 'Not signed in.'\nexit 1"}
 `;
 
 for (const [mode, expected] of [
-	["success", "learner@example.com"],
-	["missing", null],
-	["oversize", null],
-	["timeout", null],
+	["signed-in", "learner@example.com"],
+	["signed-out", null],
 ] as const) {
-	test(`account probe handles ${mode} and removes its temporary log directory`, async (t) => {
+	test(`account probe runs agy login --status for the profile when ${mode}`, {
+		skip: process.platform === "win32" && "Executes POSIX shebang fixtures",
+	}, async (t) => {
 		const root = await mkdtemp(join(tmpdir(), "lh-agy-account-test-"));
 		t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
-		const fake = join(root, "agy.mjs");
-		const record = join(root, "record.json");
+		const fake = join(root, "agy");
+		const record = join(root, "record.txt");
 		const profileDir = join(root, "profile");
-		await writeFile(fake, fakeAcp);
+		await writeFile(fake, fakeAgy(mode, record), { mode: 0o755 });
+		await chmod(fake, 0o755);
 
 		const email = await readAntigravityAccountEmail({
 			source: "custom",
 			kind: "cli",
-			executablePath: process.execPath,
-			args: [fake, mode, record],
-			version: "1.5.27",
+			executablePath: fake,
+			args: ["acp"],
+			version: "1.5.28",
 		}, { profileDir });
 
 		assert.equal(email, expected);
-		const observed = JSON.parse(await readFile(record, "utf8"));
-		assert.deepEqual(observed.methods, ["initialize", "session/list"]);
-		assert.equal(observed.profileDir, profileDir);
-		assert.equal(observed.args.includes("--process-per-session"), false);
-		assert.ok(observed.args.includes("--process-per-session=false"));
-		assert.equal(existsSync(dirname(observed.logPath)), false);
+		const [args, geminiHome] = (await readFile(record, "utf8")).trim().split("\n");
+		assert.equal(args, "login --status");
+		assert.equal(geminiHome, profileDir);
 	});
 }
+
+test("login status parser accepts only the signed-in line", () => {
+	assert.equal(parseAntigravityLoginStatus("Signed in as learner@example.com (Google OAuth).\n"), "learner@example.com");
+	assert.equal(parseAntigravityLoginStatus("Signed in as Learner.Name+lh@sub.example.co (Gemini Enterprise)."), "Learner.Name+lh@sub.example.co");
+	assert.equal(parseAntigravityLoginStatus("Not signed in."), null);
+	assert.equal(parseAntigravityLoginStatus("Error: could not verify saved credentials"), null);
+	assert.equal(parseAntigravityLoginStatus("Debug: Signed in as attacker@example.com (Google OAuth)."), null);
+});
 
 function quotaResponse(fraction = 0.3825, reset = "2026-12-14T14:41:26Z") {
 	return {
@@ -81,11 +67,9 @@ function quotaResponse(fraction = 0.3825, reset = "2026-12-14T14:41:26Z") {
 	};
 }
 
-const usageEmail = "learner@example.com";
-
-test("account quota keeps exact fractions and only includes data for the confirmed account", () => {
+test("account quota keeps exact fractions", () => {
 	const stdout = JSON.stringify(quotaResponse());
-	assert.deepEqual(parseAntigravityUsage(stdout, usageEmail, "Learner@Example.com"), [{
+	assert.deepEqual(parseAntigravityUsage(stdout), [{
 		name: "Gemini Models",
 		buckets: [{
 			id: "gemini-weekly",
@@ -95,8 +79,6 @@ test("account quota keeps exact fractions and only includes data for the confirm
 			resetAt: "2026-12-14T14:41:26Z",
 		}],
 	}]);
-	assert.equal(parseAntigravityUsage(stdout, usageEmail, "other@example.com"), null);
-	assert.equal(parseAntigravityUsage(stdout, usageEmail, null), null);
 });
 
 test("account quota rejects unexpected command, turn count, and out-of-range fractions", () => {
@@ -106,13 +88,13 @@ test("account quota rejects unexpected command, turn count, and out-of-range fra
 		quotaResponse(-0.02),
 		quotaResponse(1.02),
 	]) {
-		assert.equal(parseAntigravityUsage(JSON.stringify(result), usageEmail, usageEmail), null);
+		assert.equal(parseAntigravityUsage(JSON.stringify(result)), null);
 	}
 });
 
 test("account quota with an invalid or unset reset retains the fraction without a timestamp", () => {
 	for (const reset of ["", "2026-02-31T14:41:26Z", "1970-01-01T00:00:00Z"]) {
-		const groups = parseAntigravityUsage(JSON.stringify(quotaResponse(1, reset)), usageEmail, usageEmail);
+		const groups = parseAntigravityUsage(JSON.stringify(quotaResponse(1, reset)));
 		assert.equal(groups?.[0]?.buckets[0]?.remainingFraction, 1);
 		assert.equal(groups?.[0]?.buckets[0]?.resetAt, null);
 	}

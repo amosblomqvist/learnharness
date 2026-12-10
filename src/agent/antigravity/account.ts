@@ -1,8 +1,7 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, open, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnAcpClient } from "./acp-client.ts";
 import type { AntigravityUsageGroup } from "../../core/contracts/antigravity.ts";
 import { type ResolvedAntigravityRuntime, compareSemver, parseAntigravityCliVersion } from "./installation.ts";
 import { ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, acquireAntigravityProcessLease, setEnvKey } from "./process-gate.ts";
@@ -12,63 +11,68 @@ import {
 	touchAntigravityKeyringUnavailable,
 } from "./profile.ts";
 
-const INIT_TIMEOUT_MS = 3_000;
-const ACCOUNT_TIMEOUT_MS = 5_000;
-const MAX_LOG_BYTES = 128 * 1024;
+const LOGIN_STATUS_TIMEOUT_MS = 8_000;
+const USAGE_TIMEOUT_MS = 8_000;
+const MAX_OUTPUT_BYTES = 128 * 1024;
+const SIGNED_IN_AS = /^Signed in as ([a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+) \(/im;
 
-/** Read the account confirmed by this ACP process using its own fresh auth log. */
+function runAntigravityCli(
+	runtime: ResolvedAntigravityRuntime,
+	args: string[],
+	options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; baseEnv?: NodeJS.ProcessEnv },
+): Promise<string> {
+	return new Promise<string>((resolve, reject) => {
+		const lease = acquireAntigravityProcessLease(runtime.executablePath, undefined, { env: options.baseEnv });
+		try {
+			const child = execFile(runtime.executablePath, args,
+				{ cwd: options.cwd, env: options.env, windowsHide: true, timeout: options.timeout, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT_BYTES },
+				(error, output) => error ? reject(error) : resolve(output));
+			lease.track(child);
+			child.stdin?.end();
+		} catch (error) {
+			lease.release();
+			reject(error);
+		}
+	});
+}
+
+/** Extract the account from `agy login --status` ("Signed in as <email> (<method>)."). */
+export function parseAntigravityLoginStatus(stdout: string): string | null {
+	const email = SIGNED_IN_AS.exec(stdout)?.[1];
+	return email && email.length <= 254 ? email : null;
+}
+
+/** Read the signed-in account of the profile with the documented `agy login --status`. */
 export async function readAntigravityAccountEmail(
 	runtime: ResolvedAntigravityRuntime,
-	options: { profileDir: string; baseEnv?: NodeJS.ProcessEnv; disableTelemetry?: boolean },
+	options: { profileDir: string; baseEnv?: NodeJS.ProcessEnv },
 ): Promise<string | null> {
 	if (runtime.kind !== "cli") return null;
 
 	let runDir: string | undefined;
 	try {
 		runDir = await mkdtemp(join(tmpdir(), "lh-agy-account-"));
-		const logPath = join(runDir, "account.log");
-		const client = spawnAcpClient({
-			cwd: runDir,
-			env: buildAntigravityEnvironment({
-				baseEnv: options.baseEnv,
-				geminiHome: options.profileDir,
-				tempDir: runDir,
-				harnessPath: runtime.harnessPath,
-			}),
-			runtime: { ...runtime, args: [...runtime.args, "--process-per-session=false", "--log-file", logPath] },
-			profileDir: options.profileDir,
-			disableTelemetry: options.disableTelemetry,
+		const env = buildAntigravityEnvironment({
+			baseEnv: options.baseEnv,
+			geminiHome: options.profileDir,
+			tempDir: runDir,
+			harnessPath: runtime.harnessPath,
 		});
-		try {
-			await client.initialize(INIT_TIMEOUT_MS);
-			// Listing authenticates the existing profile without opening a new chat or sending a prompt.
-			await client.sessionList(runDir, ACCOUNT_TIMEOUT_MS);
-		} finally {
-			await client.close();
-		}
-
-		return await readAuthenticatedEmail(logPath);
+		setEnvKey(env, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true");
+		// `login` accepts no --gemini-dir/--app-data-dir; GEMINI_HOME selects the profile.
+		const stdout = await runAntigravityCli(runtime, ["login", "--status"], {
+			cwd: runDir,
+			env,
+			timeout: LOGIN_STATUS_TIMEOUT_MS,
+			baseEnv: options.baseEnv,
+		});
+		return parseAntigravityLoginStatus(stdout);
 	} catch {
 		return null;
 	} finally {
 		if (runDir) {
 			await rm(runDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }).catch(() => undefined);
 		}
-	}
-}
-
-async function readAuthenticatedEmail(logPath: string): Promise<string | null> {
-	const log = await open(logPath, "r");
-	try {
-		const buffer = Buffer.alloc(MAX_LOG_BYTES + 1);
-		const { bytesRead } = await log.read(buffer, 0, buffer.length, 0);
-		if (bytesRead > MAX_LOG_BYTES) return null;
-		const content = buffer.toString("utf8", 0, bytesRead);
-		const event = /^I\d{4} \d{2}:\d{2}:\d{2}\.\d+ +\d+ server_oauth\.go:\d+\] OAuth: authenticated successfully as ([a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+)\r?$/gim;
-		const email = Array.from(content.matchAll(event)).at(-1)?.[1];
-		return email && email.length <= 254 ? email : null;
-	} finally {
-		await log.close();
 	}
 }
 
@@ -83,12 +87,7 @@ function parseQuotaReset(value: unknown): string | null {
 	return date.toISOString().slice(0, 19) === value.slice(0, 19) ? value : null;
 }
 
-export function parseAntigravityUsage(
-	stdout: string,
-	expectedEmail: string,
-	authenticatedEmail: string | null,
-): AntigravityUsageGroup[] | null {
-	if (!authenticatedEmail || authenticatedEmail.toLowerCase() !== expectedEmail.toLowerCase()) return null;
+export function parseAntigravityUsage(stdout: string): AntigravityUsageGroup[] | null {
 	let result: unknown;
 	try {
 		result = JSON.parse(stdout);
@@ -116,14 +115,14 @@ export function parseAntigravityUsage(
 	return groups;
 }
 
-/** Query the local CLI quota command and accept it only for the confirmed ACP account. */
+/** Query the local CLI quota command. Callers run it only after `login --status`
+ *  confirmed a signed-in account for the same profile. */
 export async function readAntigravityUsage(
 	runtime: ResolvedAntigravityRuntime,
-	expectedEmail: string,
 	options: { profileDir?: string; baseEnv?: NodeJS.ProcessEnv; disableTelemetry?: boolean } = {},
 ): Promise<AntigravityUsageGroup[] | null> {
 	const version = runtime.version && parseAntigravityCliVersion(runtime.version);
-	if (runtime.kind !== "cli" || !version || compareSemver(version, "1.5.22") < 0 || !expectedEmail) return null;
+	if (runtime.kind !== "cli" || !version || compareSemver(version, "1.5.22") < 0) return null;
 
 	let runDir: string | undefined;
 	try {
@@ -136,7 +135,6 @@ export async function readAntigravityUsage(
 		} catch {
 			// Best-effort refresh; do not block synthetic tests without a persistent profile dir.
 		}
-		const logPath = join(cwd, "usage.log");
 		const env = buildAntigravityEnvironment({
 			baseEnv: options.baseEnv,
 			geminiHome: profileDir,
@@ -150,25 +148,12 @@ export async function readAntigravityUsage(
 			...(options.disableTelemetry !== false ? ["--disable-telemetry"] : []),
 			"--gemini-dir", profileDir,
 			"--app-data-dir", "antigravity-acp",
-			"--log-file", logPath,
 			"--settings", JSON.stringify({ disableSlashCommands: false }),
 			"--print", "/usage",
 			"--output-format", "json",
 		];
-		const stdout = await new Promise<string>((resolve, reject) => {
-			const lease = acquireAntigravityProcessLease(runtime.executablePath, undefined, { env: options.baseEnv });
-			try {
-				const child = execFile(runtime.executablePath, args,
-					{ cwd, env, windowsHide: true, timeout: 8_000, killSignal: "SIGKILL", maxBuffer: MAX_LOG_BYTES },
-					(error, output) => error ? reject(error) : resolve(output));
-				lease.track(child);
-				child.stdin?.end();
-			} catch (error) {
-				lease.release();
-				reject(error);
-			}
-		});
-		return parseAntigravityUsage(stdout, expectedEmail, await readAuthenticatedEmail(logPath));
+		const stdout = await runAntigravityCli(runtime, args, { cwd, env, timeout: USAGE_TIMEOUT_MS, baseEnv: options.baseEnv });
+		return parseAntigravityUsage(stdout);
 	} catch {
 		return null;
 	} finally {

@@ -9,7 +9,7 @@ LearnHarness can use **Antigravity** as an **External CLI** provider backed by G
 3. Once the runtime status is **CLI installed**, click **Sign in with Google**, review the single-user and terms confirmation dialog (**Continue** / **Cancel**), and complete the Google OAuth flow.
 4. Wait for model discovery to finish. Available models and supported thinking levels appear in the model picker. If discovery fails, the error and **Refresh model list** action remain available; signing in alone does not mean the provider is ready.
 
-Settings shows the Google account email when the CLI confirms it. Below it, **Remaining usage** shows the available quota for each model group and time window, with reset times when reported. LearnHarness shows these figures only when the quota command confirms the same account. LearnHarness checks the account email and quotas once automatically after Google sign-in and caches them for 15 minutes; opening Settings or routine status checks read from that cache without spawning CLI probes, while **Check usage** (or **Check CLI status** under **Advanced**) refreshes both on demand.
+Settings shows the Google account email when the CLI confirms it. Below it, **Remaining usage** shows the available quota for each model group and time window, with reset times when reported. LearnHarness reads the email with `agy login --status` for its own profile (`GEMINI_HOME`) and runs the quota command only after that confirms a signed-in account. LearnHarness checks the account email and quotas once automatically after Google sign-in and caches them for 15 minutes; opening Settings or routine status checks read from that cache without spawning CLI probes, while **Check usage** (or **Check CLI status** under **Advanced**) refreshes both on demand.
 
 ### Runtime discovery precedence
 
@@ -17,7 +17,7 @@ When Antigravity is enabled, LearnHarness resolves the runtime in strict priorit
 
 1. **`LH_ANTIGRAVITY_BIN`** environment variable (source badge: **Env override**).
 2. **Custom binary path** saved in Settings (`antigravity.binaryPath`, source badge: **Custom path**). Accepts `agy`, `antigravity`, or `agy_acp_server` (automatically pairing an adjacent `localharness_external` binary when present).
-3. **`agy` / `antigravity` CLI** found on `PATH` or common user/system locations (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, Nix profiles, `%LOCALAPPDATA%\agy\bin` or `%LOCALAPPDATA%\Programs\Antigravity\bin` on Windows), validated at **v1.5.0+** via a bounded five-second `--version` check (source badge: **System CLI**).
+3. **`agy` CLI** found on `PATH` or common user/system locations (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, Nix profiles, `%LOCALAPPDATA%\agy\bin` on Windows), validated at **v1.5.0+** via a bounded five-second `--version` check (source badge: **System CLI**). Automatic discovery ignores `antigravity`, which is usually the IDE launcher; set it as a custom binary path if needed.
 4. An existing **LearnHarness-managed runtime** under `<LH_DATA_DIR>/antigravity/runtime/<platform>-<arch>/`. It remains usable until the official CLI is installed; new installations no longer download the pinned standalone ACP server.
 
 If `LH_ANTIGRAVITY_BIN` or a custom binary path is configured but missing or not executable, LearnHarness reports an explicit error rather than silently falling back.

@@ -100,32 +100,14 @@ export function antigravityModelsCachePath(options: {
 	return path.join(dataDir, "antigravity", "models.json");
 }
 
-function readJsonTokenObject(filePath: string): Record<string, unknown> | null {
+/** Credential presence only: the token blob is never read into memory. */
+function isNonEmptyRegularFile(filePath: string): boolean {
 	try {
 		const stat = fs.statSync(filePath);
-		if (!stat.isFile()) return null;
-		const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-		return parsed as Record<string, unknown>;
+		return stat.isFile() && stat.size > 0;
 	} catch {
-		return null;
+		return false;
 	}
-}
-
-function hasNonEmptyCliTokenField(parsed: Record<string, unknown>): boolean {
-	for (const key of ["access_token", "refresh_token", "id_token", "api_key", "token", "accessToken", "refreshToken"]) {
-		const val = parsed[key];
-		if (typeof val === "string" && val.trim().length > 0) return true;
-	}
-	const nestedToken = parsed.token;
-	if (nestedToken && typeof nestedToken === "object" && !Array.isArray(nestedToken)) {
-		const inner = nestedToken as Record<string, unknown>;
-		for (const key of ["access_token", "refresh_token", "token", "accessToken", "refreshToken"]) {
-			const val = inner[key];
-			if (typeof val === "string" && val.trim().length > 0) return true;
-		}
-	}
-	return false;
 }
 
 function antigravityTokenCandidatePaths(profileDir: string): string[] {
@@ -136,20 +118,14 @@ function antigravityTokenCandidatePaths(profileDir: string): string[] {
 	];
 }
 
-/** Checks whether the isolated Antigravity profile holds a persisted OAuth token blob. */
+/** Checks whether the isolated Antigravity profile holds a non-empty persisted OAuth token file. */
 export function isAntigravityProfileSignedIn(options: {
 	profileDir?: string;
 	authFile?: string;
 	env?: Record<string, string | undefined>;
 } = {}): boolean {
 	const profileDir = options.profileDir ?? resolveAntigravityProfileDir(options);
-	for (const tokenPath of antigravityTokenCandidatePaths(profileDir)) {
-		const parsed = readJsonTokenObject(tokenPath);
-		if (parsed && hasNonEmptyCliTokenField(parsed)) {
-			return true;
-		}
-	}
-	return false;
+	return antigravityTokenCandidatePaths(profileDir).some(isNonEmptyRegularFile);
 }
 
 /** Creates and hardens `antigravity-profile/` (`0700`), writes `oauth-personal`
