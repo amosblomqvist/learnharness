@@ -4,11 +4,16 @@ import { test } from "node:test";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { QuestionDock } from "../components/question-dock.tsx";
+import { Chat } from "../components/chat.tsx";
+import { ChatSessionComposer, Composer } from "../components/composer.tsx";
+import { useLearnerImageClipboard } from "../components/learner-image-clipboard.tsx";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { PracticeDock } from "../components/practice-dock.tsx";
 import { SessionModel } from "../components/session-core.ts";
 import { PluginSubmissionRunner } from "../components/plugin-submission-runner.ts";
 import { builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission } from "../components/plugin-submission-adapters.ts";
-import { buildAnswer, pendingQuestionOf, toClientQuestion, validatePluginBuiltinSubmissionAnswer, type LhMessage, type PluginSubmissionTarget, type QuizToolInput } from "../src/core/index.ts";
+import { buildAnswer, newUserMessage, pendingQuestionOf, toClientQuestion, validatePluginBuiltinSubmissionAnswer, type ChatInput, type LhMessage, type PluginSubmissionTarget, type QuizToolInput, type UserSteerInput } from "../src/core/index.ts";
 
 // A small, ordinary 1x1 GIF; the DOM harness exercises native paste and the
 // preparation/transport boundary, not browser image decoding or model quality.
@@ -167,4 +172,104 @@ test("native practice captures images after finalization and clears only accepte
 		assert.deepEqual(thumbLabels(f.host), ["newer.gif"]);
 		assert.equal(editor(f.host).textContent, "new thinking");
 	} finally { await f.close(); }
+});
+
+test("only the opted-in session composer treats images as sendable content rather than Next or Stop", async () => {
+	const f = fixture();
+	let sends = 0, stops = 0, advances = 0;
+	function Session({ busy }: { busy: boolean }) {
+		const clipboard = useLearnerImageClipboard(true);
+		return <ChatSessionComposer value="" revision={0} onChange={() => {}} sendAllowed dictationActive={false} busy={busy} nextProblem={!busy} onNext={() => advances++} onSend={() => sends++} onStop={() => stops++} clipboard={clipboard} />;
+	}
+	const submit = async () => act(async () => f.host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+	try {
+		await act(async () => f.root.render(<Session busy={false} />));
+		assert.equal(submitButton(f.host).getAttribute("aria-label"), "Next problem");
+		await f.paste(editor(f.host), photo("steps.gif"));
+		assert.equal(submitButton(f.host).getAttribute("aria-label"), "Send");
+		await submit();
+		assert.equal(sends, 1); assert.equal(advances, 0);
+		await act(async () => f.root.render(<Session busy />));
+		assert.equal(submitButton(f.host).getAttribute("aria-label"), "Send");
+		await submit(); assert.equal(sends, 2); assert.equal(stops, 0);
+		await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Remove steps.gif"]')!.click());
+		assert.equal(submitButton(f.host).getAttribute("aria-label"), "Stop");
+		await submit(); assert.equal(stops, 1);
+		await act(async () => f.root.render(<Composer value="" busy={false} canSend={false} onChange={() => {}} onSend={() => assert.fail("text-only composer")} onStop={() => {}} />));
+		await f.paste(editor(f.host), photo("ignored.gif"));
+		assert.deepEqual(thumbLabels(f.host), []);
+		assert.equal(submitButton(f.host).disabled, true);
+	} finally { await f.close(); }
+});
+
+for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sends"} clipboard images, retaining refusal and newer edits`, async () => {
+	const messages: LhMessage[] = [{ ...fauxAssistantMessage("A synthetic lesson"), id: "lesson" }];
+	const posts: (ChatInput | UserSteerInput)[] = [];
+	let settle!: (response: Response) => void;
+	let streamWriter!: ReadableStreamDefaultController<Uint8Array>;
+	const stream = new ReadableStream<Uint8Array>({ start(controller) { streamWriter = controller; } });
+	const model = { provider: "fixture", id: "fixture-model", name: "Fixture", input: ["text", "image"], reasoning: false, supportedLevels: ["off"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 };
+	const descriptors = new Map(Object.keys({ React, FileReader: FixtureFileReader, ResizeObserver: undefined }).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, { React, FileReader: FixtureFileReader, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
+	let mounted: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
+	try {
+		mounted = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Clipboard fixture" initialMessages={messages} initiallyInFlight={busy} initialConfigured />, {
+			pathname: "/chat/one",
+			prepareDom(dom) {
+				const prototype = dom.window.HTMLElement.prototype;
+				const changes = [[dom.window, "location"], [dom.window, "localStorage"], [prototype, "getAnimations"], [prototype, "offsetWidth"]].map(([object, key]) => ({ object: object as object, key: key as string, descriptor: Object.getOwnPropertyDescriptor(object, key as string) }));
+				const values = new Map<string, string>();
+				Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/one") });
+				Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) } });
+				Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+				Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+				return () => { for (const { object, key, descriptor } of changes) { if (descriptor) Object.defineProperty(object, key, descriptor); else Reflect.deleteProperty(object, key); } };
+			},
+			fetch: async (input, init) => {
+				const url = String(input);
+				if (url === "/api/models") return Response.json({ providers: [{ id: "fixture", keyPresent: true }], models: [model], slots: Object.fromEntries(["strong", "cheap", "vision"].map(slot => [slot, { model: { provider: model.provider, id: model.id } }])) });
+				if (url === "/api/settings") return Response.json({});
+				if (url === "/api/chats/one") return Response.json({ id: "one", messages, turnInFlight: busy });
+				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
+				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: busy });
+				if (url === "/api/chats/one/stream") return new Response(stream);
+				if (url === (busy ? "/api/chats/one/steer" : "/api/chat") && init?.method === "POST") {
+					posts.push(JSON.parse(String(init.body)).input);
+					return new Promise<Response>(resolve => { settle = resolve; });
+				}
+				assert.fail(`Unexpected fixture request: ${url}`);
+			},
+		});
+		const host = mounted.document.body as unknown as HTMLElement;
+		const field = () => host.querySelector<HTMLElement>('[data-testid="composer"] [data-file-path-input]')!;
+		const form = () => host.querySelector<HTMLElement>('[data-testid="composer"]')!;
+		const paste = async (file: File, text = "") => {
+			const event = new window.Event("paste", { bubbles: true, cancelable: true });
+			Object.defineProperty(event, "clipboardData", { value: { files: [file], items: [], getData: (type: string) => type === "text/plain" ? text : "" } });
+			await act(async () => field().dispatchEvent(event));
+		};
+		const submit = async () => act(async () => form().dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+		await paste(photo("first.gif"));
+		assert.deepEqual(thumbLabels(host), ["first.gif"]);
+		assert.equal(form().querySelector('button[type="submit"]')?.getAttribute("aria-label"), "Send");
+		await submit();
+		assert.equal(posts.length, 1);
+		const first = posts[0];
+		assert.equal(first.type, busy ? "steer" : "text");
+		if (first.type !== "text" && first.type !== "steer") assert.fail("expected native message");
+		assert.equal(first.text, "");
+		assert.deepEqual(first.images, [{ type: "image", mimeType: "image/gif", data: imageData }]);
+		await act(async () => settle(new Response("The selected model does not support images. Your input has been kept.", { status: 400 })));
+		assert.deepEqual(thumbLabels(host), ["first.gif"]);
+		await submit(); assert.equal(posts.length, 2);
+		await paste(photo("newer.gif"), "New draft");
+		if (!busy) messages.push(newUserMessage(first.text, first.images));
+		await act(async () => settle(Response.json({ ok: true })));
+		assert.deepEqual(thumbLabels(host), ["newer.gif"]);
+		assert.equal(field().textContent, "New draft");
+	} finally {
+		await mounted?.close();
+		try { streamWriter.close(); } catch { /* stream already cancelled */ }
+		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	}
 });

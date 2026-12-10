@@ -11,7 +11,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
-import { QuestionImageStrip, useQuestionImageClipboard } from "./question-image-clipboard";
+import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
 
 /**
@@ -68,7 +68,7 @@ export interface PracticeDockProps {
 
 export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
-	const clipboard = useQuestionImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
+	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
 	const custom = useRef(customInput); custom.current = customInput;
@@ -166,7 +166,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					YOUR THINKING
 				</div>
-				<QuestionImageStrip clipboard={clipboard} />
+				<LearnerImageStrip clipboard={clipboard} />
 				<PathInput
 					onPasteImages={clipboard.onPasteImages}
 					value={thinking}

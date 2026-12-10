@@ -2,14 +2,14 @@
 
 import { useLayoutEffect, useReducer, useState } from "react";
 import { XIcon } from "lucide-react";
-import { claimClipboardImages, ClipboardImageDraft, type NotebookImage } from "./clipboard-images";
+import { claimClipboardImages, ClipboardImageDraft, type ClipboardImage } from "./clipboard-images";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useSessionMermaid } from "./session-overlay";
 
-/** Question drafts outlive an optimistic form unmount (SessionModel owns
- * them). Practice owns its draft in the same keyed form as its text. */
-export function useQuestionImageClipboard(enabled: boolean, owner?: ClipboardImageDraft) {
+/** Native field owners choose the draft lifetime; the hook only binds the
+ * eligible editor, rendering and acknowledgment to that draft. */
+export function useLearnerImageClipboard(enabled: boolean, owner?: ClipboardImageDraft) {
 	const controller = useOptionalInteractionLayers();
 	const [local] = useState(() => new ClipboardImageDraft());
 	const draft = owner ?? local;
@@ -27,7 +27,7 @@ export function useQuestionImageClipboard(enabled: boolean, owner?: ClipboardIma
 	};
 }
 
-function NotebookThumbnail({ image, label, remove }: { image: NotebookImage; label: string; remove(): void }) {
+function ClipboardThumbnail({ image, label, remove }: { image: ClipboardImage; label: string; remove(): void }) {
 	const preview = useSessionMermaid()?.openImage;
 	const [url, setUrl] = useState("");
 	useLayoutEffect(() => {
@@ -49,10 +49,12 @@ function NotebookThumbnail({ image, label, remove }: { image: NotebookImage; lab
 	</li>;
 }
 
-export function QuestionImageStrip({ clipboard }: { clipboard: ReturnType<typeof useQuestionImageClipboard> }) {
+export type LearnerImageClipboard = ReturnType<typeof useLearnerImageClipboard>;
+
+export function LearnerImageStrip({ clipboard }: { clipboard: LearnerImageClipboard }) {
 	return <>
 		{clipboard.images.length > 0 && <ul aria-label="Images to send" data-testid="pending-images" className="flex min-w-0 gap-2 overflow-x-auto px-2 pt-2">
-			{clipboard.images.map((image, index) => <NotebookThumbnail key={image.id} image={image} label={image.file.name || `pasted image ${index + 1}`} remove={() => clipboard.remove(image.id)} />)}
+			{clipboard.images.map((image, index) => <ClipboardThumbnail key={image.id} image={image} label={image.file.name || `pasted image ${index + 1}`} remove={() => clipboard.remove(image.id)} />)}
 		</ul>}
 		{clipboard.notice && <p role="status" className="px-2 pt-1 text-xs text-muted-foreground">{clipboard.notice}</p>}
 	</>;

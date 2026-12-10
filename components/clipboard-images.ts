@@ -31,12 +31,12 @@ export function claimClipboardImages(event: ClipboardEvent, receive?: (files: Fi
 	return true;
 }
 
-export type NotebookImage = { id: number; file: File };
+export type ClipboardImage = { id: number; file: File };
 
-/** In-memory only, owned by the existing question draft or practice form.
+/** In-memory only, owned alongside the eligible field's existing text draft.
  * Preview URLs belong to the mounted thumbnails, not to this draft. */
 export class ClipboardImageDraft {
-	images: NotebookImage[] = [];
+	images: ClipboardImage[] = [];
 	notice = "";
 	private nextId = 0;
 
