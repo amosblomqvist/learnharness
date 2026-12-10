@@ -1033,18 +1033,18 @@ test("Advanced keeps usage settings and terms together and saves each switch", a
 });
 
 
-test("account usage shows windows and available resets, and disappears without verified account metadata", async () => {
+test("account usage shows every window in one line beside Check usage, and disappears without verified account metadata", async () => {
 	let current = makeStatus({
 		state: "ready", source: "cli", version: "1.5.27",
 		auth: { signedIn: true, phase: "idle", attemptId: null, authUrl: null, error: null, accountEmail: "learner@example.com" },
 		models: { count: 5, updatedAt: null, discovering: false, error: null },
 		usage: [
 			{ name: "Gemini", buckets: [
-				{ id: "gemini-week", name: "Weekly", window: "Weekly", remainingFraction: 0.38, resetAt: "2026-12-10T12:00:00Z" },
-				{ id: "gemini-short", name: "5 hours", window: "5 hours", remainingFraction: 0.99, resetAt: null },
+				{ id: "gemini-week", name: "Weekly", window: "weekly", remainingFraction: 0.38, resetAt: "2026-12-10T12:00:00Z" },
+				{ id: "gemini-short", name: "5 hours", window: "5h", remainingFraction: 0.99, resetAt: null },
 			] },
 			{ name: "Claude / GPT", buckets: [
-				{ id: "claude-week", name: "Weekly", window: "Weekly", remainingFraction: 0, resetAt: null },
+				{ id: "claude-week", name: "Weekly", window: "weekly", remainingFraction: 0, resetAt: null },
 			] },
 		],
 	});
@@ -1052,13 +1052,11 @@ test("account usage shows windows and available resets, and disappears without v
 	await mount();
 	const usage = () => document.querySelector('[data-testid="antigravity-usage"]');
 	assert.equal(authStatusText(), "Signed in with Google account learner@example.com");
-	assert.match(usage()!.textContent ?? "", /GeminiWeekly: 38%/);
-	assert.match(usage()!.textContent ?? "", /5 hours: 99%/);
-	assert.match(usage()!.textContent ?? "", /Claude \/ GPTWeekly: 0%/);
-	assert.equal(usage()!.querySelectorAll("time").length, 1);
+	assert.equal(usage()!.textContent, "Gemini: 5h 99% · week 38% | Claude / GPT: week 0%");
+	assert.equal(usage()!.nextElementSibling, checkUsageBtn(), "Check usage should follow the usage line");
+	assert.equal(checkUsageBtn()!.parentElement?.querySelector('[role="status"]'), null, "Check usage should sit below the status line");
  assert.equal(usage()!.closest("details"), null);
  assert.equal(advanced().hasAttribute("open"), false);
-	assert.equal(usage()!.querySelector("time")!.getAttribute("datetime"), "2026-12-10T12:00:00Z");
 	current = { ...current, usage: null };
 	await act(async () => checkAgainBtn()!.click());
 	assert.equal(usage(), null);
@@ -1168,7 +1166,7 @@ test("Check usage button sits in the main row when signed in and ready, and init
 	await act(async () => checkUsageBtn()!.click());
 	assert.equal(refreshHeaders.at(-1), "1");
 	assert.equal(authStatusText(), "Signed in with Google account learner@example.com");
-	assert.match(document.querySelector('[data-testid="antigravity-usage"]')?.textContent ?? "", /5 hours: 85%/);
+	assert.match(document.querySelector('[data-testid="antigravity-usage"]')?.textContent ?? "", /Gemini: 5h 85%/);
 });
 
 test("Antigravity ToS risk documentation exists and is linked from docs/antigravity.md", () => {

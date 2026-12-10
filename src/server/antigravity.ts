@@ -119,7 +119,7 @@ async function probeAntigravityAccount(
 		pending = readEmail(runtime, { profileDir })
 			.then(async (email) => ({
 				accountEmail: email,
-				usage: email ? await readUsage(runtime, { profileDir, disableTelemetry }) : null,
+				usage: email ? await readUsage(runtime, { profileDir }) : null,
 			}))
 			.finally(() => {
 				reads.delete(key);

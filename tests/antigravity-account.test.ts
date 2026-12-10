@@ -3,7 +3,12 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { parseAntigravityLoginStatus, parseAntigravityUsage, readAntigravityAccountEmail } from "../src/agent/antigravity/account.ts";
+import {
+	parseAntigravityLoginStatus,
+	parseAntigravityUsage,
+	readAntigravityAccountEmail,
+	readAntigravityUsage,
+} from "../src/agent/antigravity/account.ts";
 
 const fakeAgy = (mode: "signed-in" | "signed-out", recordPath: string) => `#!/bin/sh
 printf '%s\\n' "$*" > "${recordPath}"
@@ -42,6 +47,37 @@ for (const [mode, expected] of [
 		assert.equal(geminiHome, profileDir);
 	});
 }
+
+test("quota probe runs agy usage --json for the profile", {
+	skip: process.platform === "win32" && "Executes POSIX shebang fixtures",
+}, async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "lh-agy-usage-test-"));
+	t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
+	const fake = join(root, "agy");
+	const record = join(root, "record.txt");
+	const quota = join(root, "quota.json");
+	const profileDir = join(root, "profile");
+	await writeFile(quota, JSON.stringify(quotaResponse()));
+	await writeFile(fake, `#!/bin/sh
+printf '%s\\n' "$*" > "${record}"
+printf '%s\\n' "$GEMINI_HOME" >> "${record}"
+cat "${quota}"
+`, { mode: 0o755 });
+	await chmod(fake, 0o755);
+
+	const groups = await readAntigravityUsage({
+		source: "custom",
+		kind: "cli",
+		executablePath: fake,
+		args: ["acp"],
+		version: "1.5.28",
+	}, { profileDir });
+
+	assert.equal(groups?.[0]?.buckets[0]?.remainingFraction, 0.3825);
+	const [args, geminiHome] = (await readFile(record, "utf8")).trim().split("\n");
+	assert.equal(args, "usage --json");
+	assert.equal(geminiHome, profileDir);
+});
 
 test("login status parser accepts only the signed-in line", () => {
 	assert.equal(parseAntigravityLoginStatus("Signed in as learner@example.com (Google OAuth).\n"), "learner@example.com");

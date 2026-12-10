@@ -115,11 +115,11 @@ export function parseAntigravityUsage(stdout: string): AntigravityUsageGroup[] |
 	return groups;
 }
 
-/** Query the local CLI quota command. Callers run it only after `login --status`
- *  confirmed a signed-in account for the same profile. */
+/** Query the documented `agy usage --json` quota command. Callers run it only after
+ *  `login --status` confirmed a signed-in account for the same profile. */
 export async function readAntigravityUsage(
 	runtime: ResolvedAntigravityRuntime,
-	options: { profileDir?: string; baseEnv?: NodeJS.ProcessEnv; disableTelemetry?: boolean } = {},
+	options: { profileDir?: string; baseEnv?: NodeJS.ProcessEnv } = {},
 ): Promise<AntigravityUsageGroup[] | null> {
 	const version = runtime.version && parseAntigravityCliVersion(runtime.version);
 	if (runtime.kind !== "cli" || !version || compareSemver(version, "1.5.22") < 0) return null;
@@ -142,17 +142,9 @@ export async function readAntigravityUsage(
 			harnessPath: runtime.harnessPath,
 		});
 		setEnvKey(env, ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, "true");
-		// Keep --print "/usage": `agy usage` rejects --disable-telemetry, --gemini-dir, and
-		// --app-data-dir, which are needed to stay isolated in profileDir/antigravity-acp.
-		const args = [
-			...(options.disableTelemetry !== false ? ["--disable-telemetry"] : []),
-			"--gemini-dir", profileDir,
-			"--app-data-dir", "antigravity-acp",
-			"--settings", JSON.stringify({ disableSlashCommands: false }),
-			"--print", "/usage",
-			"--output-format", "json",
-		];
-		const stdout = await runAntigravityCli(runtime, args, { cwd, env, timeout: USAGE_TIMEOUT_MS, baseEnv: options.baseEnv });
+		// Like `login`, `usage` accepts no --gemini-dir/--app-data-dir/--disable-telemetry;
+		// GEMINI_HOME selects the profile. Current CLIs reject those flags before --print too.
+		const stdout = await runAntigravityCli(runtime, ["usage", "--json"], { cwd, env, timeout: USAGE_TIMEOUT_MS, baseEnv: options.baseEnv });
 		return parseAntigravityUsage(stdout);
 	} catch {
 		return null;

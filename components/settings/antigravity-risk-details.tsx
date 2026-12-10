@@ -26,11 +26,11 @@ const REMAINING_DEFAULT_FACTORS = [
 		impact: "Low to moderate",
 	},
 	{
-		factor: "Post-login login --status & /usage check",
+		factor: "Post-login login --status & usage check",
 		behavior:
-			"Once after OAuth sign-in (and on manual Check usage), runs agy login --status (account email) and agy --print \"/usage\" --output-format json.",
+			"Once after OAuth sign-in (and on manual Check usage), runs agy login --status (account email) and agy usage --json (quotas).",
 		reason:
-			"Accounts combining agy acp with headless agy -p \"/usage\" have appeared in automated flag reports; a single post-login check (15-minute cache) is quieter than polling.",
+			"Accounts combining agy acp with headless agy -p \"/usage\" checks have appeared in automated flag reports; LearnHarness uses the documented agy usage command instead, and a single post-login check (15-minute cache) is quieter than polling.",
 		impact: "Low (higher if clicked repeatedly)",
 	},
 	{
@@ -161,7 +161,7 @@ export function AntigravityRiskDetails() {
 					</li>
 					<li>
 						<strong className="font-medium text-foreground">No routine background probes:</strong> Account email and{" "}
-						<code className="font-mono text-foreground">/usage</code> quotas cache for 15 minutes (auto-checked once after sign-in,
+						<code className="font-mono text-foreground">agy usage</code> quotas cache for 15 minutes (auto-checked once after sign-in,
 						otherwise manual via <strong className="font-medium text-foreground">Check usage</strong>), startup/enable do not spawn
 						discovery, unapproved native tools use <code className="font-mono text-foreground">reject_once</code>, and hidden
 						auto-retries/background loops are off.

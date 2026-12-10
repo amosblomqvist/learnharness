@@ -566,6 +566,7 @@ export function AntigravityInstallationStatus() {
 		}
 	}, [enabled, showSignIn, authInFlight]);
 	const showStatusRetry = !status || status.state === "error" || (needsInstall && !canInstall);
+	const usageGroups = status?.auth.signedIn && status.auth.accountEmail && status.usage?.length ? status.usage : null;
 	const showCheckUsage = Boolean(status?.auth.signedIn && status.state === "ready" && !showStatusRetry);
 	const showUpdateAction = status?.state === "update-required" || Boolean(status?.updates?.error);
 	const showMissingModelsRetry =
@@ -669,7 +670,6 @@ export function AntigravityInstallationStatus() {
 								</span>
 							</>
 						)}
-						{checkUsageButton}
 						{showStatusRetry && checkAgainButton}
 						{showUpdateAction && updateButton}
 						{showMissingModelsRetry && refreshModelsButton}
@@ -687,29 +687,35 @@ export function AntigravityInstallationStatus() {
 							</Button>
 						)}
 					</div>
-					{status?.auth.signedIn && status.auth.accountEmail && !!status.usage?.length && (
-						<div data-testid="antigravity-usage" className="space-y-1 text-xs text-muted-foreground">
-							<p>Remaining usage</p>
-							<dl className="space-y-1">
-								{status.usage.map((group) => (
-									<div key={group.name} className="flex flex-wrap gap-x-3 gap-y-1">
-										<dt className="text-foreground">{group.name}</dt>
-										{group.buckets.map((bucket) => (
-											<dd key={bucket.id} className="min-w-0">
-												{bucket.window === "weekly" ? "Weekly" : bucket.window === "5h" ? "5 hours" : bucket.window || bucket.name}: <span className="text-foreground tabular-nums">{Math.round(bucket.remainingFraction * 100)}%</span>
-												{bucket.resetAt && <> · Resets <time dateTime={bucket.resetAt}>{new Date(bucket.resetAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time></>}
-											</dd>
-										))}
-									</div>
-								))}
-							</dl>
+					{(checkUsageButton || usageGroups) && (
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+							{usageGroups && (
+								<span data-testid="antigravity-usage" className="min-w-0">
+									{usageGroups.map((group, index) => (
+										<span key={group.name}>
+											{index > 0 && " | "}
+											{group.name}:{" "}
+											{[...group.buckets]
+												.sort((a, b) => Number(b.window === "5h") - Number(a.window === "5h"))
+												.map((bucket, bucketIndex) => (
+													<span key={bucket.id}>
+														{bucketIndex > 0 && " · "}
+														{bucket.window === "5h" ? "5h" : bucket.window === "weekly" ? "week" : bucket.window || bucket.name}{" "}
+														<span className="text-foreground tabular-nums">{Math.round(bucket.remainingFraction * 100)}%</span>
+													</span>
+												))}
+										</span>
+									))}
+								</span>
+							)}
+							{checkUsageButton}
 						</div>
 					)}
 					{needsInstall && !status?.busy && (
 						<p className="text-xs text-muted-foreground">
 							{canInstall
 								? "Install Google’s official Antigravity CLI on the machine running LearnHarness."
-								: "Install the Antigravity CLI on the machine running LearnHarness, or set its binary path under Advanced."}
+								: "Install the Antigravity CLI on the machine running LearnHarness, or set its binary path under Advanced settings."}
 						</p>
 					)}
 
@@ -875,7 +881,7 @@ export function AntigravityInstallationStatus() {
 
 					<details className="group/antigravity space-y-3">
 						<summary className="cursor-pointer text-xs text-muted-foreground">
-							Advanced
+							Advanced settings
 						</summary>
 						<div data-testid="antigravity-advanced-options" className="ml-4 space-y-4">
 							<AntigravityTermsNotice
@@ -1182,7 +1188,7 @@ export function AntigravityInstallationStatus() {
 									<strong className="font-medium text-foreground">Moderate:</strong> Enabling{" "}
 									ACK context preloading,{" "}
 									Auto-retry empty responses, or{" "}
-									Allow plugin inference under Advanced.
+									Allow plugin inference under Advanced settings.
 								</li>
 								<li>
 									<strong className="font-medium text-foreground">Moderate to high:</strong> Enabling{" "}
