@@ -63,14 +63,15 @@ function command(exe, args) {
   return run.stdout.trim();
 }
 const windows = process.platform === 'win32', linux = process.platform === 'linux';
+let nativeHelper;
 function handle(win) {
   const buffer = win.getNativeWindowHandle();
   return windows ? buffer.readBigUInt64LE().toString() : String(buffer.readUInt32LE());
 }
-const powershell = (win, mode, extra = []) => command('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'wco-proof-win.ps1'), '-Mode', mode, '-Handle', handle(win), ...extra]);
-function osBounds(win) {
+const powershell = (win, mode, args) => nativeHelper.call(handle(win), mode, args);
+async function osBounds(win) {
   try {
-    if (windows) return JSON.parse(powershell(win, 'inspect'));
+    if (windows) return await powershell(win, 'inspect');
     if (linux) return { source: 'X11 xdotool getwindowgeometry', raw: command('xdotool', ['getwindowgeometry', '--shell', handle(win)]) };
     return { source: 'Electron getBounds (native DIP; no separate OS helper on local macOS)' };
   } catch (error) { return { unavailable: error.message }; }
@@ -78,7 +79,7 @@ function osBounds(win) {
 async function screenshot(win, label, record) {
   const file = path.join(output, `${label}.png`);
   try {
-    if (windows) powershell(win, 'capture', ['-Output', file]);
+    if (windows) await powershell(win, 'capture', { output: file });
     else if (linux) command('import', ['-window', handle(win), file]);
     else throw new Error('Local macOS does not capture the desktop');
     record.screenshot = { file: path.basename(file), source: windows ? 'Win32 CopyFromScreen' : 'X11 ImageMagick window capture' };
@@ -90,15 +91,23 @@ async function screenshot(win, label, record) {
 const panel = '[data-right-panel]', reveal = '[data-right-panel-reveal]', action = '[aria-label="UI Showcase panel"]';
 const evaluate = (win, fn, ...args) => win.webContents.executeJavaScript(`(${fn.toString()})(${args.map(arg => JSON.stringify(arg)).join(',')})`);
 const visible = (win, selector) => evaluate(win, s => [...document.querySelectorAll(s)].some(e => e.getClientRects().length && !e.closest('[hidden]')), selector);
-const click = async (win, selector) => {
-  await until(() => visible(win, selector), selector);
-  await evaluate(win, s => [...document.querySelectorAll(s)].find(e => e.getClientRects().length && !e.closest('[hidden]')).click(), selector);
-};
+const click = (win, selector) => until(() => evaluate(win, s => {
+  const button = [...document.querySelectorAll(s)].find(e => e.getClientRects().length && !e.closest('[hidden]'));
+  if (!button) return false;
+  button.click();
+  return true;
+}, selector), selector);
 async function openShowcase(win) {
-  const overflow = '[aria-label="More plugin actions"]';
-  await until(async () => await visible(win, action) || await visible(win, overflow), 'Showcase action or action overflow');
-  if (!await visible(win, action)) await click(win, overflow);
-  await click(win, action);
+  // The action can move into overflow during the same resize/hydration
+  // turn. Resolve and click atomically rather than racing a second query.
+  await until(() => evaluate(win, s => {
+    const find = selector => [...document.querySelectorAll(selector)].find(e => e.getClientRects().length && !e.closest('[hidden]'));
+    const button = find(s);
+    if (button) { button.click(); return true; }
+    const overflow = find('[aria-label="More plugin actions"]');
+    if (overflow && overflow.getAttribute('aria-expanded') !== 'true') overflow.click();
+    return false;
+  }, action), 'Showcase action or action overflow');
 }
 function setZoom(win, zoom) {
   const view = Menu.getApplicationMenu().items.find(item => item.label === 'View').submenu.items;
@@ -107,6 +116,7 @@ function setZoom(win, zoom) {
   for (let index = 0; index < steps; index++) view.find(item => item.label === 'Zoom In').click();
 }
 async function measure(win) {
+  const nativeBounds = await osBounds(win);
   const dom = await evaluate(win, () => {
     const selector = '[data-right-panel-reveal], [aria-label="Hide right panel"], [data-right-panel-tab], [data-right-panel-tab-close], [data-right-panel-utility] button, [aria-label="Resize right panel"], [data-right-panel] [aria-label^="Close "]';
     const rect = e => e?.getBoundingClientRect().toJSON();
@@ -129,7 +139,7 @@ async function measure(win) {
     const minimumFrame = 320 + Math.max(240, gutter > 0 ? gutter + 11 * rem : 0);
     return { viewport: { width: innerWidth, height: innerHeight, devicePixelRatio, screenX, screenY }, rendererZoom: getComputedStyle(document.documentElement).getPropertyValue('--lh-zoom'), wco: { visible: overlay?.visible ?? false, rect: overlay?.getTitlebarAreaRect().toJSON() ?? null, env, rightGutter: gutter }, frameWidth, minimumFrame, suppressedByGeometry: frameWidth < minimumFrame, panel: { open: !!region && !region.hidden, rect: rect(region), entries: region?.querySelectorAll('[data-right-panel-entry]').length, tabs: region?.querySelectorAll('[data-right-panel-tab]').length }, controls: [...document.querySelectorAll(selector)].map(control) };
   });
-  return { ...dom, bounds: win.getBounds(), contentBounds: win.getContentBounds(), osBounds: osBounds(win), zoom: win.webContents.getZoomFactor(), display: screen.getDisplayMatching(win.getBounds()).workArea, scaleFactor: screen.getDisplayMatching(win.getBounds()).scaleFactor };
+  return { ...dom, bounds: win.getBounds(), contentBounds: win.getContentBounds(), osBounds: nativeBounds, zoom: win.webContents.getZoomFactor(), display: screen.getDisplayMatching(win.getBounds()).workArea, scaleFactor: screen.getDisplayMatching(win.getBounds()).scaleFactor };
 }
 function verifyReveal(snapshot) {
   const control = snapshot.controls.find(c => c.label === 'Show right panel' && c.visible);
@@ -159,13 +169,18 @@ async function verifyPanel(win, snapshot, multiple) {
     assert.ok(c.rect.left >= 0 && c.rect.right <= snapshot.viewport.width - snapshot.wco.rightGutter + 0.5, `${c.label}: intersects native controls or viewport edge`);
   }
 }
-async function input(win, snapshot, x, y, allowFallback) {
+function screenPoint(snapshot, x, y) {
   // CSS viewport -> DIP content origin -> actual OS screen coordinate.
   const dip = { x: Math.round(snapshot.contentBounds.x + x * snapshot.zoom), y: Math.round(snapshot.contentBounds.y + y * snapshot.zoom) };
   const point = windows ? screen.dipToScreenPoint(dip) : { x: Math.round(dip.x * snapshot.scaleFactor), y: Math.round(dip.y * snapshot.scaleFactor) };
+  return { dip, point };
+}
+async function input(win, snapshot, x, y, allowFallback, dragTo) {
+  const { dip, point } = screenPoint(snapshot, x, y);
+  const end = dragTo && screenPoint(snapshot, dragTo.x, dragTo.y).point;
   win.focus();
   try {
-    if (windows) return { ...JSON.parse(powershell(win, 'click', ['-X', String(point.x), '-Y', String(point.y)])), dip, css: { x, y }, real: true };
+    if (windows) return { ...await powershell(win, end ? 'drag' : 'click', { x: point.x, y: point.y, ...(end && { endX: end.x, endY: end.y }) }), dip, css: { x, y }, real: true };
     if (linux) {
       command('xdotool', ['windowactivate', '--sync', handle(win)]);
       assert.equal(command('xdotool', ['getactivewindow']), handle(win), 'Owned window not active');
@@ -175,12 +190,21 @@ async function input(win, snapshot, x, y, allowFallback) {
       // This is a dedicated Xvfb display; verify position and active client,
       // and retain the actual pointer window ID for diagnosis.
       if (!pointer.split('\n').includes(`X=${point.x}`) || !pointer.split('\n').includes(`Y=${point.y}`)) throw new Error(`Pointer did not reach requested screen position: ${pointer}`);
-      command('xdotool', ['click', '1']);
-      return { method: 'X11 xdotool mousemove/click', point, dip, css: { x, y }, pointer, real: true };
+      if (end) {
+        command('xdotool', ['mousedown', '1']);
+        try {
+          for (let i = 1; i <= 5; i++) {
+            await delay(60);
+            command('xdotool', ['mousemove', '--sync', String(Math.round(point.x + (end.x - point.x) * i / 5)), String(Math.round(point.y + (end.y - point.y) * i / 5))]);
+          }
+        } finally { command('xdotool', ['mouseup', '1']); }
+      } else command('xdotool', ['click', '1']);
+      const finalPointer = end && command('xdotool', ['getmouselocation', '--shell']);
+      return { method: end ? 'X11 xdotool mousedown/move/mouseup' : 'X11 xdotool mousemove/click', point, end, dip, css: { x, y }, pointer, finalPointer, real: true };
     }
     throw new Error('No OS input on local macOS');
   } catch (error) {
-    if (!allowFallback) return { real: false, unavailable: error.message, point, dip, css: { x, y } };
+    if (!allowFallback) return { real: false, unavailable: error.message, point, end, dip, css: { x, y } };
     // A fallback proves renderer behavior only, never native hit delivery.
     const delivered = await evaluate(win, (x, y) => { const e = document.elementFromPoint(x, y)?.closest('[data-right-panel-reveal]'); if (!e) return false; e.click(); return true; }, x, y);
     return { real: false, method: 'DOM click fallback (renderer only)', unavailable: error.message, point, dip, css: { x, y }, delivered };
@@ -198,6 +222,49 @@ async function events(win) {
   });
 }
 const readEvents = win => evaluate(win, () => window.__wcoProofEvents);
+async function railDrag(win, snapshot, record, check) {
+  // The fixture's plan/action chrome intentionally overflows at zoom 2.
+  // Measure the actual native scrollbar track, not a DOM pointer imitation.
+  const target = await evaluate(win, () => {
+    const rail = document.querySelector('header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow]');
+    if (!rail) return { unavailable: 'No overflowing top-bar rail' };
+    rail.scrollLeft = 0;
+    const rect = rail.getBoundingClientRect();
+    const style = getComputedStyle(rail);
+    const height = rail.offsetHeight - rail.clientHeight - rail.clientTop - parseFloat(style.borderBottomWidth);
+    const metrics = { rect: rect.toJSON(), scrollbarHeight: height, clientWidth: rail.clientWidth, scrollWidth: rail.scrollWidth, scrollLeft: rail.scrollLeft };
+    if (rail.scrollWidth <= rail.clientWidth || height <= 0 || rail.clientWidth < 30) return { ...metrics, unavailable: 'No measurable horizontal scrollbar track or overflow' };
+    const thumbWidth = rail.clientWidth ** 2 / rail.scrollWidth;
+    const x = rect.left + rail.clientLeft + Math.max(4, thumbWidth / 2);
+    const y = rect.bottom - parseFloat(style.borderBottomWidth) - height / 2;
+    const end = { x: Math.min(rect.right - 4, x + Math.max(15, rail.clientWidth / 3)), y };
+    return { ...metrics, start: { x, y }, end };
+  });
+  const drag = record.railDrag = { target, beforeBounds: win.getBounds() };
+  if (target.unavailable) return;
+  await screenshot(win, `${record.id}-rail-drag-before`, drag);
+  await events(win);
+  drag.input = await input(win, snapshot, target.start.x, target.start.y, false, target.end);
+  await delay(350);
+  drag.afterBounds = win.getBounds();
+  drag.rendererEvents = await readEvents(win);
+  drag.afterScrollLeft = await evaluate(win, () => document.querySelector('header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow]')?.scrollLeft);
+  drag.scrolled = drag.afterScrollLeft > target.scrollLeft;
+  drag.after = {};
+  await screenshot(win, `${record.id}-rail-drag-after`, drag.after);
+  if (drag.input.real) {
+    if (windows) await check(() => assert.ok(drag.input.actualEndX === drag.input.endX && drag.input.actualEndY === drag.input.endY, 'Native scrollbar drag did not reach the requested endpoint'));
+    if (linux) await check(() => assert.ok(drag.input.finalPointer.split('\n').includes(`X=${drag.input.end.x}`) && drag.input.finalPointer.split('\n').includes(`Y=${drag.input.end.y}`), 'Native scrollbar drag did not reach the requested endpoint'));
+    await check(() => assert.deepEqual(drag.afterBounds, drag.beforeBounds, 'Native drag on overflowing rail scrollbar moved the app window'));
+    await check(() => assert.ok(drag.scrolled, 'Native rail scrollbar drag did not scroll the overflowing rail'));
+  }
+  // If the regression moved the window, restore fixture geometry before
+  // the independent reveal click; preserve the failed before/after evidence.
+  if (JSON.stringify(drag.afterBounds) !== JSON.stringify(drag.beforeBounds)) {
+    win.setBounds(drag.beforeBounds);
+    await delay(350);
+  }
+}
 async function scenario(win, origin, route, zoom, multiple, record) {
   const area = screen.getPrimaryDisplay().workArea;
   const height = Math.max(600, Math.min(900, area.height - 40));
@@ -247,6 +314,10 @@ async function scenario(win, origin, route, zoom, multiple, record) {
   }
   await until(() => visible(win, reveal), 'Reveal visible while hidden');
   record.beforeReveal = await measure(win);
+  if (record.id === 'session-zoom-2-compact') {
+    await railDrag(win, record.beforeReveal, record, check);
+    record.beforeReveal = await measure(win);
+  }
   await screenshot(win, `${record.id}-before-reveal`, record.beforeReveal);
   await check(() => verifyReveal(record.beforeReveal));
   const r = record.beforeReveal.controls.find(c => c.label === 'Show right panel' && c.visible)?.rect;
@@ -258,11 +329,30 @@ async function scenario(win, origin, route, zoom, multiple, record) {
   record.revealInput.rendererEvents = await readEvents(win);
   await screenshot(win, `${record.id}-after-reveal`, record.afterReveal);
   if (record.revealInput.real) await check(() => assert.ok(record.revealInput.rendererEvents.some(e => e.type === 'click' && e.isTrusted && e.target === 'Show right panel'), 'Native click did not deliver a trusted click to reveal'));
-  await check(() => assert.ok(record.afterReveal.panel.open || record.afterReveal.bounds.width > record.beforeReveal.bounds.width, 'Reveal did not open panel or widen window'));
-  if (record.beforeReveal.suppressedByGeometry) await check(() => assert.ok(record.afterReveal.bounds.width > record.beforeReveal.bounds.width, 'Q227 reveal did not widen suppressed frame'));
-  if (record.afterReveal.panel.open) await check(() => verifyPanel(win, record.afterReveal, multiple));
+  const after = record.afterReveal;
+  const widened = after.bounds.width > record.beforeReveal.bounds.width;
+  // Include the remaining real measured CSS deficit at the achieved zoom.
+  // The previous Windows run had 881 DIP / frame 587, minimum 587.32:
+  // 882 DIP would fit the 1024-DIP work area, so widening alone is a failure.
+  const remainingCss = Math.max(0, after.minimumFrame - after.frameWidth);
+  const requiredWidthDip = Math.ceil(after.bounds.width + remainingCss * after.zoom);
+  const workAreaWidthDip = after.display.width;
+  const fitsWorkArea = requiredWidthDip <= workAreaWidthDip;
+  record.revealOutcome = { state: after.panel.open ? 'opened' : !fitsWorkArea && remainingCss > 0 ? 'screen-too-small' : 'failed-to-open', widened, remainingCss, requiredWidthDip, workAreaWidthDip, fitsWorkArea };
+  if (record.beforeReveal.suppressedByGeometry) await check(() => assert.ok(widened, 'Q227 reveal did not widen suppressed frame'));
+  if (record.revealOutcome.state === 'screen-too-small') {
+    await check(() => assert.ok(widened && Math.abs(after.bounds.width - workAreaWidthDip) <= 1, 'Screen too small, but reveal did not widen to the available work-area cap'));
+  } else {
+    await check(() => assert.ok(after.panel.open, `Reveal must open the panel when the work area can fit it (requires ${requiredWidthDip} DIP, available ${workAreaWidthDip} DIP)`));
+  }
+  if (after.panel.open) await check(() => verifyPanel(win, after, multiple));
 }
 async function main() {
+  if (windows) {
+    nativeHelper = require('./wco-proof-win-client.cjs').startWindowsHelper();
+    result.windowsHelper = nativeHelper.diagnostics;
+    save();
+  }
   const win = await until(() => BrowserWindow.getAllWindows().find(w => w.isVisible() && /^http:\/\/127\.0\.0\.1:/.test(w.webContents.getURL())), 'Real desktop window boot', 60_000);
   const origin = new URL(win.webContents.getURL()).origin;
   await until(() => !win.webContents.isLoadingMainFrame(), 'Initial main navigation settled');
@@ -301,11 +391,15 @@ async function main() {
   result.nativeRevealAttempts = result.cases.filter(c => c.revealInput?.real).length;
   result.nativeRevealTrustedClicks = result.cases.filter(c => c.revealInput?.real && c.revealInput.rendererEvents?.some(e => e.type === 'click' && e.isTrusted && e.target === 'Show right panel')).length;
   result.rendererOnlyRevealAttempts = result.cases.filter(c => c.revealInput && !c.revealInput.real).length;
+  result.revealOutcomes = Object.fromEntries(['opened', 'screen-too-small', 'failed-to-open'].map(state => [state, result.cases.filter(c => c.revealOutcome?.state === state).length]));
   console.log(`Native reveal attempts: ${result.nativeRevealAttempts}, trusted reveal clicks: ${result.nativeRevealTrustedClicks}, renderer-only fallbacks: ${result.rendererOnlyRevealAttempts}`);
+  console.log('Reveal outcomes:', result.revealOutcomes);
 }
 app.whenReady().then(main).catch(error => {
   result.failures.push(error.message); console.error(error);
-}).finally(() => {
+}).finally(async () => {
+  try { await nativeHelper?.close(); }
+  catch (error) { result.failures.push(`Native helper cleanup: ${error.message}`); }
   result.finished = true;
   save();
   console.log('Desktop proof results:', result.failures.length ? result.failures : 'all assertions passed');

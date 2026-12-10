@@ -39,7 +39,10 @@ let wm, electron, stagedResources;
 const stop = async child => {
   if (!child?.pid) return;
   if (process.platform === 'win32') {
-    if (child.exitCode === null) spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { env, timeout: 10_000, stdio: 'ignore' });
+    if (child.exitCode === null && child.signalCode === null) {
+      spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { env, timeout: 10_000, stdio: 'ignore' });
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    }
   } else {
     // Each child owns a separate process group; retire descendants too.
     try { process.kill(-child.pid, 'SIGTERM'); } catch { /* already exited */ }
@@ -99,12 +102,26 @@ try {
     }
     // Real Electron shell, with explicitly staged production server resources.
     // The entry seeds scratch data and requires electron/main.cjs unchanged.
+    // Keep a bounded stderr artifact even when Chromium aborts before the
+    // test entry executes (e.g. the Linux SUID sandbox launch failure).
+    const stderrFile = path.join(output, 'electron-stderr.log');
+    let stderrTail = Buffer.alloc(0);
+    fs.writeFileSync(stderrFile, stderrTail);
     electron = spawn(executable, [path.join(root, 'scripts/wco-proof-main.cjs'), `--user-data-dir=${profile}`], {
-      cwd: root, env: { ...env, LH_WCO_PROFILE: profile, LH_WCO_OUTPUT: output, LH_WCO_FONT_MODE: fontMode }, detached: process.platform !== 'win32', stdio: 'inherit',
+      cwd: root, env: { ...env, LH_WCO_PROFILE: profile, LH_WCO_OUTPUT: output, LH_WCO_FONT_MODE: fontMode }, detached: process.platform !== 'win32', stdio: ['ignore', 'inherit', 'pipe'],
     });
-    const timer = setTimeout(() => void stop(electron), 420_000);
+    electron.stderr.on('data', chunk => {
+      process.stderr.write(chunk);
+      stderrTail = Buffer.concat([stderrTail, chunk]).subarray(-65_536);
+      fs.writeFileSync(stderrFile, stderrTail);
+    });
+    electron.on('error', error => fs.appendFileSync(stderrFile, `\nElectron launch failed: ${error.message}\n`));
+    // 12 min hard stop, within the 14 min step and 25 min job; the helper
+    // separately bounds startup and each native operation.
+    let timer;
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Desktop proof exceeded the 12 minute deadline')), 720_000); });
     try {
-      const [status, signal] = await once(electron, 'exit');
+      const [status, signal] = await Promise.race([once(electron, 'close'), deadline]);
       assert.equal(status, 0, `Desktop proof failed (${signal ?? status}); see artifacts`);
       const report = JSON.parse(fs.readFileSync(path.join(output, 'results.json'), 'utf8'));
       assert.ok(report.finished, 'Desktop proof did not complete');
@@ -113,6 +130,7 @@ try {
   } else throw new Error('Usage: node scripts/wco-proof.mjs install|build|run [artifact directory]');
 } finally {
   await stop(electron);
+  electron?.stderr?.destroy();
   await stop(wm);
   if (stagedResources) fs.rmSync(stagedResources, { force: true, recursive: true });
   if (env.LH_WCO_STAGED_GUARD) fs.rmSync(env.LH_WCO_STAGED_GUARD, { force: true });
