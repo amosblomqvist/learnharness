@@ -3,7 +3,7 @@ import { ChatInputError } from "../core/input-events.ts";
 import { newMessageId, nativeAnswerContent, pendingPluginQuestionOf, pluginQuestionCallsOf, type LhMessage } from "../core/native-messages.ts";
 import { validatePluginSubmissionImages, type PluginSubmissionImages } from "../core/plugin-submissions.ts";
 import {
-	samePluginQuestionOccurrence, validatePluginQuestionAnswer, clonePluginQuestionJson, freezePluginQuestionValue,
+	samePluginQuestionOccurrence, validatePluginQuestionAnswer, clonePluginQuestionJson, freezePluginQuestionValue, pluginQuestionCancellationText,
 	type PluginQuestionAnswer, type PluginQuestionCancellation, type PluginQuestionOccurrence,
 	type PluginQuestionSnapshot, type PluginQuestionGradingOutcome,
 } from "../core/plugin-questions.ts";
@@ -166,10 +166,7 @@ export function preparePluginQuestionAnswer(record: { id: string; messages: LhMe
 
 function cancellation(occurrence: PluginQuestionOccurrence, questionId: string | undefined, reason: PluginQuestionCancellation["reason"]): LhMessage {
 	const details: PluginQuestionCancellation = { kind: "plugin-question-cancelled", ...(questionId ? { questionId } : {}), occurrence, reason };
-	const text = reason === "dismissed" ? "The learner dismissed this question without submitting an answer."
-		: reason === "incompatible" ? "The host cancelled this question because its plugin explicitly declared the saved contract incompatible."
-		: "The host cancelled this question because its saved host protocol is unreadable.";
-	return nativeResult(occurrence, details, text);
+	return nativeResult(occurrence, details, pluginQuestionCancellationText(reason));
 }
 
 /** Projection verifies real native occurrence and genuine bound results, never metadata alone. */

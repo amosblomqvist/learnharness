@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,8 +28,10 @@ const { createSideChatService } = await import("../src/server/side-chat.ts");
 const { createPluginHost } = await import("../src/server/plugin-host.ts");
 const { ensureCompacted, kickCompaction } = await import("../src/server/compaction.ts");
 const { modelFromAntigravityOffer, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
-const { closeLiveAcpSession, commitLiveAcpSession, createAssistantSnapshot } = await import("../src/agent/antigravity/acp-agent.ts");
-const { danglingQuestionOf, newUserMessage, pendingPluginQuestionOf } = await import("../src/core/native-messages.ts");
+const { closeLiveAcpSession, commitLiveAcpSession, createAssistantSnapshot, verifyAcpResumePrefix } = await import("../src/agent/antigravity/acp-agent.ts");
+const { preparePluginQuestionAnswer, preparePluginQuestionDismissal } = await import("../src/server/plugin-questions.ts");
+const { PATHS } = await import("../config.ts");
+const { danglingQuestionOf, newUserMessage, newPlanBlockMessage, pendingPluginQuestionOf, toLlmMessages } = await import("../src/core/native-messages.ts");
 const { preparePluginQuestionType } = await import("../src/core/plugin-questions.ts");
 const { runPiTurn } = await import("../src/server/pi/ui-stream.ts");
 const { pluginQuestionLedgerFor } = await import("../src/agent/plugin-question-tools.ts");
@@ -93,7 +96,21 @@ test("native teacher binds plugin question occurrence ledger before execution, c
 			questionTypes: [{ pluginId: "fixture", definition, variant: "probe", signal: new AbortController().signal, requireActive() {} }] }),
 	});
 	try {
-		assert(pluginQuestionLedgerFor(agent), "ledger belongs to the agent registered with the app");
+		const ledger = pluginQuestionLedgerFor(agent);
+		assert(ledger, "ledger belongs to the agent registered with the app");
+		let actualAckVerified = false;
+		agent.subscribe(event => {
+			if (event.type !== "tool_execution_end" || event.toolName !== "plugin_code") return;
+			const assistant = agent.state.messages.at(-1);
+			assert(assistant?.role === "assistant");
+			const call = assistant.content.find(block => block.type === "toolCall");
+			assert(call?.type === "toolCall");
+			assert(ledger.attestNativeAck(assistant, call, event.result));
+			assert.equal(ledger.attestNativeAck(assistant, call, { ...event.result, details: {} }), undefined, "lookalike ACK has no ledger identity");
+			assert.equal(ledger.attestNativeAck({ ...assistant }, call, event.result), undefined, "another assistant epoch cannot reuse the ACK");
+			assert.equal(ledger.attestNativeAck(assistant, { ...call }, event.result), undefined, "another call object cannot reuse the ACK");
+			actualAckVerified = true;
+		});
 		let canonical: LhMessage[] = [];
 		const handle = runPiTurn({ agent, onFinish: messages => { canonical = messages as LhMessage[]; } });
 		const wire = await new Response(handle.subscribe()).text();
@@ -108,8 +125,99 @@ test("native teacher binds plugin question occurrence ledger before execution, c
 		assert.deepEqual(usages, [16], "only actual native prompt aggregate usage is counted");
 		assert.equal(dispatched.length, 1);
 		assert(dispatched[0]!.some(message => message.id === input.id), "dispatch reports its own assembled source context");
-		assert.equal(commitLiveAcpSession(chatId, canonical), undefined, "a plugin occurrence's canonical transcript cannot inherit a mismatched native acknowledgement prefix");
+		assert(actualAckVerified);
+		// persistTurn may append this UI-only marker after the final pose.
+		canonical.push(newPlanBlockMessage("fixture-plan-init", {}));
+		const reference = commitLiveAcpSession(chatId, canonical);
+		assert(reference?.fingerprint.startsWith("v4:"), "only the actual ledger ACK is omitted from the synchronized prefix");
+		const verify = (messages: LhMessage[], owner = chatId, ref = reference) => verifyAcpResumePrefix({ owner, reference: ref, messages, modelId: engine.model.id, thinkingLevel: engine.level });
+		assert(verify(canonical));
+		assert(!verify(canonical, "another-chat"));
+		for (const change of [{ questionId: "changed" }, { label: "changed" }, { contractVersion: 2 }, { input: { ...pending.input, payload: { privateReference: "edited" } } }]) {
+			const altered = structuredClone(canonical);
+			const saved = altered.find(message => message.id === pending.occurrence.messageId)!;
+			saved.lhQuestions![String(pending.occurrence.contentIndex)] = { ...pending, ...change };
+			assert(!verify(altered), "v4 binds host authority even when native-facing call arguments did not change");
+		}
+		// An exact OLD v3 digest over the same model-only projection must not
+		// authorize this annotated history (not merely a wrong version label).
+		const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry) ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry)).digest("hex");
+		const [, promptHash, toolsHash] = reference!.fingerprint.split(":");
+		const cwd = join(tmpdir(), `lh-agy-acp-${createHash("sha256").update(JSON.stringify([PATHS.data, chatId])).digest("hex")}`);
+		const oldProjection = toLlmMessages(canonical).map(message => { if (message.role !== "assistant") return message; const { usage: _usage, ...rest } = message; return rest; });
+		const oldRef = { ...reference!, fingerprint: `v3:${promptHash}:${toolsHash}:${hash({ version: 3, chatId, sessionId: reference!.sessionId, cwd, model: engine.model.id, thinking: engine.level, promptHash, toolsHash, messageCount: canonical.length, messages: oldProjection })}` };
+		assert(!verify(canonical, chatId, oldRef));
+		const answer = preparePluginQuestionAnswer({ id: chatId, messages: canonical }, { type: "plugin-question-answer", questionId: pending.questionId, occurrence: pending.occurrence, answer: "Learner answer", thinking: "Learner thinking", images: { answer: [{ type: "image", mimeType: "image/png", data: "AQ==" }] } }, () => ({ status: "available", definition, signal: new AbortController().signal, requireActive() {} }))[0]!;
+		const disposition = preparePluginQuestionDismissal({ messages: canonical }, { type: "dismiss-plugin-question", questionId: pending.questionId, occurrence: pending.occurrence })[0]!;
+		const forged = [
+			{ ...answer, lhQuestionOccurrence: { ...pending.occurrence, messageId: "wrong" } },
+			{ ...answer, content: [{ type: "text" as const, text: "Changed model-facing answer" }] },
+			{ ...answer, details: {} },
+			{ ...disposition, content: [{ type: "text" as const, text: "Pretend learner answer" }] },
+		] as LhMessage[];
+		for (const [ref, delta] of [[oldRef, [answer]], ...forged.map(entry => [reference!, [entry]]), [reference!, [answer, answer]]] as [typeof oldRef, LhMessage[]][]) {
+			let spawns = 0;
+			const resumed = createProberAgent({ chatId } as never, {
+				chatId, engine, runAcp: () => { spawns++; throw new Error("must not spawn"); }, messages: [...canonical, ...delta],
+				acpResume: { resume: ref, invalidateResume() {} },
+				pluginContributions: () => ({ instructions: [], tools: [], questionTypes: [{ pluginId: "fixture", definition, variant: "probe", signal: new AbortController().signal, requireActive() {} }] }),
+			});
+			await resumed.continue();
+			const last = resumed.state.messages.at(-1);
+			assert(last?.role === "assistant" && last.stopReason === "error");
+			assert.match(last.errorMessage ?? "", /saved session does not match/);
+			assert.equal(spawns, 0);
+		}
+		const answered = createProberAgent({ chatId } as never, {
+			chatId, engine, runAcp: runFixture(`
+				const payload=JSON.stringify(request.params.prompt);
+				if(!resumed || !payload.includes('Learner answer') || !payload.includes('Learner thinking') || !request.params.prompt.some(block=>block.type==='image'&&block.data==='AQ==') || payload.includes('Question posed') || payload.includes('Interrupted') || payload.includes('Write a value.')) return reply(request.id,{stopReason:'refusal'});
+				send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Answered'}}}});
+				reply(request.id,{stopReason:'end_turn'});
+			`), messages: [...canonical, answer], acpResume: { resume: reference!, invalidateResume() {} },
+			pluginContributions: () => ({ instructions: [], tools: [], questionTypes: [{ pluginId: "fixture", definition, variant: "probe", signal: new AbortController().signal, requireActive() {} }] }),
+		});
+		let nextCanonical: LhMessage[] = [];
+		const answeredHandle = runPiTurn({ agent: answered, onFinish: messages => { nextCanonical = messages as LhMessage[]; } });
+		await new Response(answeredHandle.subscribe()).text();
+		await answered.waitForIdle();
+		const terminal = nextCanonical.at(-1);
+		assert(terminal?.role === "assistant" && terminal.stopReason === "stop");
+		const nextRef = commitLiveAcpSession(chatId, nextCanonical);
+		assert(nextRef?.fingerprint.startsWith("v4:"));
+		assert(verify(nextCanonical, chatId, nextRef));
+		const edited = structuredClone(nextCanonical);
+		const editedAnswer = edited.find(message => message.id === answer.id)!;
+		assert(editedAnswer.lhQuestionOccurrence);
+		delete editedAnswer.lhQuestionOccurrence;
+		assert(!verify(edited, chatId, nextRef), "v4 binds the actual saved answer occurrence as well as the posed annotation");
 	} finally { await closeLiveAcpSession(chatId); }
+});
+
+test("native annotated candidate cannot be committed with a different or missing saved ledger pose", { timeout: 15_000 }, async () => {
+	const definition = preparePluginQuestionType({ id: "code", label: "Code", contractVersion: 1, showThinking: false,
+		questionSchema: Type.Object({ privateReference: Type.String() }), answerSchema: Type.String(),
+		probe: { toolName: "plugin_code", description: "Pose a code question" } });
+	for (const variation of ["edited-snapshot", "missing-snapshot", "extra-ack"] as const) {
+		const chatId = `agy-annotated-commit-${variation}`;
+		const agent = createProberAgent({ chatId } as never, {
+			chatId, engine, runAcp, messages: [newUserMessage("Start")],
+			pluginContributions: () => ({ instructions: [], tools: [], questionTypes: [{ pluginId: "fixture", definition, variant: "probe", signal: new AbortController().signal, requireActive() {} }] }),
+		});
+		try {
+			let canonical: LhMessage[] = [];
+			const handle = runPiTurn({ agent, onFinish: messages => { canonical = structuredClone(messages as LhMessage[]); } });
+			await new Response(handle.subscribe()).text();
+			await agent.waitForIdle();
+			const pending = pendingPluginQuestionOf(canonical);
+			assert(pending);
+			const saved = canonical.find(message => message.id === pending.occurrence.messageId)!;
+			if (variation === "edited-snapshot") saved.lhQuestions![String(pending.occurrence.contentIndex)] = { ...pending, questionId: "forged" };
+			else if (variation === "missing-snapshot") delete saved.lhQuestions;
+			else canonical.push({ ...agent.state.messages.at(-1), id: "old-ack" } as LhMessage);
+			assert.equal(commitLiveAcpSession(chatId, canonical), undefined, "candidate may omit exactly its proven ACK only for the same host snapshot");
+		} finally { await closeLiveAcpSession(chatId); }
+	}
 });
 
 const ordinaryTool = (execute: () => void) => ({

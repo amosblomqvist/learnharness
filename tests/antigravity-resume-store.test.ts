@@ -39,10 +39,13 @@ test("native resume metadata is local-only, does not announce activity, survives
 test("versioned native config fingerprint retains the same three-field record", () => {
 	const chat = chatStore.createChat("Config update");
 	chatStore.saveMessages(chat.id, [userMessage("m1", "First input")]);
-	const versioned = { ...reference, fingerprint: `v3:${"a".repeat(64)}:${"b".repeat(64)}:${"c".repeat(64)}` };
-	chatStore.saveAntigravityResume(chat.id, versioned);
-	assert.deepEqual(chatStore.getChat(chat.id)?.antigravityResume, versioned);
-	assert.throws(() => chatStore.saveAntigravityResume(chat.id, { ...reference, fingerprint: `v3:${"a".repeat(64)}` }), /Invalid Antigravity resume/);
+	for (const version of [3, 4]) {
+		const versioned = { ...reference, fingerprint: `v${version}:${"a".repeat(64)}:${"b".repeat(64)}:${"c".repeat(64)}` };
+		chatStore.saveAntigravityResume(chat.id, versioned);
+		assert.deepEqual(chatStore.getChat(chat.id)?.antigravityResume, versioned);
+		assert.throws(() => chatStore.saveAntigravityResume(chat.id, { ...reference, fingerprint: `v${version}:${"a".repeat(64)}` }), /Invalid Antigravity resume/);
+	}
+	assert.throws(() => chatStore.saveAntigravityResume(chat.id, { ...reference, fingerprint: `v5:${"a".repeat(64)}:${"b".repeat(64)}:${"c".repeat(64)}` }), /Invalid Antigravity resume/);
 });
 
 test("parent chat settings or compaction atomically retire private side-thread references", () => {

@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Agent, AgentContext, AgentEvent, AgentMessage, AgentState, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Api, AssistantMessage, ImageContent, Model, StopReason, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, ImageContent, Model, StopReason, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { validAntigravityResume, type AntigravityResumeReference } from "../../core/antigravity-resume.ts";
-import { danglingQuestionOf, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
+import { danglingQuestionOf, nativeAnswerContent, pluginQuestionResultMatches, pluginQuestionCallsOf, toLlmMessages, type LhMessage } from "../../core/native-messages.ts";
+import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, pluginQuestionCancellationText, type PluginQuestionAnswer, type PluginQuestionSnapshot } from "../../core/plugin-questions.ts";
+import type { NativeAnnotatedQuestionAck } from "../plugin-question-tools.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpUsage } from "./acp-client.ts";
@@ -106,6 +108,7 @@ interface ResumeCandidate extends ResumeConfig {
 	expected: AgentMessage[];
 	ephemeral: boolean;
 	externalAck?: AcpPendingExternalInput;
+	annotatedAck?: { proof: NativeAnnotatedQuestionAck; resultDigest: string };
 }
 
 const LIVE_SESSIONS_KEY = Symbol.for("lh.antigravity.live-acp-sessions");
@@ -136,11 +139,41 @@ function nativeProjection(messages: readonly AgentMessage[]) {
 		return projection;
 	});
 }
+/** v4 binds host annotation authority stripped from the ordinary model projection.
+ * Attempts are visibility-only and confer no pending authority. Reject unreadable
+ * annotations and orphaned/duplicate bound results instead of accepting a v3 hash. */
+function annotatedBindings(messages: readonly AgentMessage[]): unknown[] {
+	const bindings: unknown[] = [];
+	const poses: PluginQuestionSnapshot[] = [];
+	const answered = new Set<string>();
+	for (const [index, message] of canonicalMessages(messages).entries()) {
+		const saved = message as LhMessage;
+		if (saved.lhQuestions !== undefined) {
+			if (message.role !== "assistant" || !isRecord(saved.lhQuestions)) throw new Error("Invalid annotated question history");
+			for (const [key, value] of Object.entries(saved.lhQuestions)) {
+				const contentIndex = Number(key);
+				if (String(contentIndex) !== key || !Number.isSafeInteger(contentIndex) || contentIndex < 0) throw new Error("Invalid annotated question position");
+				const annotation = readPluginQuestionMessageAnnotation(saved, contentIndex);
+				if (annotation.status === "attempt") continue;
+				if (annotation.status !== "posed") throw new Error("Unreadable annotated question authority");
+				poses.push(annotation.snapshot);
+				bindings.push({ index, id: saved.id, contentIndex, annotation: value });
+			}
+		}
+		if (saved.lhQuestionOccurrence !== undefined) {
+			const pose = poses.find(snapshot => samePluginQuestionOccurrence(snapshot.occurrence, saved.lhQuestionOccurrence!));
+			if (!pose || answered.has(pose.questionId) || !validAnnotatedResult(saved, pose)) throw new Error("Invalid annotated question result binding");
+			answered.add(pose.questionId);
+			bindings.push({ index, id: saved.id, occurrence: saved.lhQuestionOccurrence });
+		}
+	}
+	return bindings;
+}
 function equalProjection(a: readonly AgentMessage[], b: readonly AgentMessage[]): boolean {
 	// Compare the exact durable JSON projection used in the fingerprint.
 	// Optional object properties with value undefined (e.g. answer.images)
 	// disappear on persistence without changing the model-facing record.
-	return encodeProjection(nativeProjection(a)) === encodeProjection(nativeProjection(b));
+	return encodeProjection(nativeProjection(a)) === encodeProjection(nativeProjection(b)) && encodeProjection(annotatedBindings(a)) === encodeProjection(annotatedBindings(b));
 }
 
 function encodeProjection(value: unknown): string {
@@ -159,26 +192,29 @@ function resumeScratchCwd(owner: string): string {
 	const scratchId = createHash("sha256").update(JSON.stringify([PATHS.data, owner])).digest("hex");
 	return join(tmpdir(), `lh-agy-acp-${scratchId}`);
 }
-function resumeBinding(chatId: string, sessionId: string, config: Pick<ResumeConfig, "cwd" | "modelId" | "thinkingLevel">, messages: readonly AgentMessage[], promptHash: string, toolsHash: string): string {
-	return hash({ version: 3, chatId, sessionId, cwd: config.cwd, model: config.modelId, thinking: config.thinkingLevel, promptHash, toolsHash, messageCount: canonicalMessages(messages).length, messages: nativeProjection(messages) });
+function resumeBinding(chatId: string, sessionId: string, config: Pick<ResumeConfig, "cwd" | "modelId" | "thinkingLevel">, messages: readonly AgentMessage[], promptHash: string, toolsHash: string, annotations: readonly unknown[]): string {
+	return hash({ version: annotations.length ? 4 : 3, chatId, sessionId, cwd: config.cwd, model: config.modelId, thinking: config.thinkingLevel, promptHash, toolsHash, messageCount: canonicalMessages(messages).length, messages: nativeProjection(messages), ...(annotations.length ? { annotations } : {}) });
 }
 function projectionFingerprint(chatId: string, sessionId: string, config: ResumeConfig, messages: readonly AgentMessage[]): string {
 	const promptHash = hash(config.systemPrompt), toolsHash = hash(config.toolSignature);
-	return `v3:${promptHash}:${toolsHash}:${resumeBinding(chatId, sessionId, config, messages, promptHash, toolsHash)}`;
+	const annotations = annotatedBindings(messages);
+	return `v${annotations.length ? 4 : 3}:${promptHash}:${toolsHash}:${resumeBinding(chatId, sessionId, config, messages, promptHash, toolsHash, annotations)}`;
 }
 function fingerprintMatches(chatId: string, ref: AntigravityResumeReference, config: ResumeConfig, prefix: readonly AgentMessage[]): boolean {
-	if (/^[a-f0-9]{64}$/.test(ref.fingerprint)) return legacyFingerprint(chatId, ref.sessionId, config, prefix) === ref.fingerprint;
-	const match = /^v3:([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64})$/.exec(ref.fingerprint);
+	let annotations: unknown[];
+	try { annotations = annotatedBindings(prefix); } catch { return false; }
+	if (/^[a-f0-9]{64}$/.test(ref.fingerprint)) return !annotations.length && legacyFingerprint(chatId, ref.sessionId, config, prefix) === ref.fingerprint;
+	const match = /^v([34]):([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64})$/.exec(ref.fingerprint);
 	// The old append and registry digests are themselves bound into the
 	// verified projection. ACP permits changing these on native resume, but
 	// cwd, model, effort, chat identity and synchronized history stay fixed.
 	// An absent append is not a documented way to clear previously stored
 	// native system instructions. Only a supplied/new nonempty append may
 	// change the old prompt digest.
-	return !!match && (config.systemPrompt.length > 0 || match[1] === hash(config.systemPrompt)) && resumeBinding(chatId, ref.sessionId, config, prefix, match[1]!, match[2]!) === match[3];
+	return !!match && match[1] === (annotations.length ? "4" : "3") && (config.systemPrompt.length > 0 || match[2] === hash(config.systemPrompt)) && resumeBinding(chatId, ref.sessionId, config, prefix, match[2]!, match[3]!, annotations) === match[4];
 }
 
-/** Pure host admission/read guard for a durably synchronized v3 prefix.
+/** Pure host admission/read guard for a durably synchronized v3/v4 prefix.
  * Legacy v2 additionally needs the exact prior prompt/registry and is not
  * usable as standalone authority at a settled-pose read boundary. */
 export function verifyAcpResumePrefix(input: {
@@ -192,8 +228,9 @@ export function verifyAcpResumePrefix(input: {
 	try {
 		const canonical = canonicalMessages(messages);
 		if (!owner || !validAntigravityResume(reference, canonical.length) || reference.messageCount !== canonical.length) return false;
-		const match = /^v3:([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64})$/.exec(reference.fingerprint);
-		return !!match && resumeBinding(owner, reference.sessionId, { cwd: resumeScratchCwd(owner), modelId, thinkingLevel }, canonical, match[1]!, match[2]!) === match[3];
+		const annotations = annotatedBindings(canonical);
+		const match = /^v([34]):([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64})$/.exec(reference.fingerprint);
+		return !!match && match[1] === (annotations.length ? "4" : "3") && resumeBinding(owner, reference.sessionId, { cwd: resumeScratchCwd(owner), modelId, thinkingLevel }, canonical, match[2]!, match[3]!, annotations) === match[4];
 	} catch { return false; }
 }
 
@@ -221,6 +258,33 @@ export function verifyAcpExternalInputOccurrence(messages: readonly AgentMessage
 		return !occurrence && !(last?.role === "assistant" && last.stopReason === "toolUse" && last.content.some(block => block.type === "toolCall"));
 	} catch { return false; }
 }
+/** Exact host-authored learner result or truthful host cancellation. The
+ * appended model content must be the corresponding canonical result, not an
+ * arbitrary string paired with otherwise valid private occurrence metadata. */
+function validAnnotatedResult(message: LhMessage, snapshot: PluginQuestionSnapshot): boolean {
+	try {
+		if (message.role !== "toolResult" || !message.lhQuestionOccurrence || !samePluginQuestionOccurrence(message.lhQuestionOccurrence, snapshot.occurrence) || !pluginQuestionResultMatches(message, snapshot.occurrence, { status: "posed", snapshot })) return false;
+		const cancelled = readPluginQuestionCancellation(message.details, snapshot);
+		if (cancelled) return cancelled.reason !== "unreadable-protocol" && encodeProjection(message.content) === encodeProjection(nativeAnswerContent(pluginQuestionCancellationText(cancelled.reason)));
+		if (!readPluginQuestionAnswer(message.details, snapshot)) return false;
+		const details = message.details as unknown as PluginQuestionAnswer;
+		return encodeProjection(message.content) === encodeProjection(nativeAnswerContent(JSON.stringify({ ...details, images: undefined }), details.images));
+	} catch { return false; }
+}
+function beforeTrailingPlanBlocks(messages: readonly AgentMessage[]): readonly AgentMessage[] {
+	// persistTurn may append a UI-only plan card after a same-turn plan_init
+	// and question. The native projection has always omitted these markers.
+	let end = messages.length;
+	while (end > 0 && messages[end - 1]?.role === "custom" && (messages[end - 1] as LhMessage & { customType?: string }).customType === "plan-block") end--;
+	return messages.slice(0, end);
+}
+function finalAnnotatedQuestion(prefix: readonly AgentMessage[]): PluginQuestionSnapshot | undefined {
+	const pending = pluginQuestionCallsOf(prefix as LhMessage[]).filter(call => call.status === "answerable" || call.status === "unreadable");
+	if (!pending.length) return;
+	const snapshot = pending[0]?.snapshot;
+	if (pending.length !== 1 || !snapshot || !sameExternalInput(finalExternalCall(beforeTrailingPlanBlocks(prefix), [snapshot.occurrence.toolName]), snapshot.occurrence)) throw new Error("Invalid native annotated question occurrence");
+	return snapshot;
+}
 function isEmptyExternalAck(message: AgentMessage | undefined, pending: AcpPendingExternalInput): boolean {
 	return message?.role === "toolResult" && sameExternalInput(message, pending) && !message.isError && message.content.length === 0 && message.details === null;
 }
@@ -236,6 +300,22 @@ export function commitLiveAcpSession(chatId: string, messages: readonly AgentMes
 			if (!pendingExternalInput || !sameExternalInput(session.externalAck, pendingExternalInput) || !isEmptyExternalAck(expected.at(-1), pendingExternalInput)) return;
 			expected = expected.slice(0, -1);
 			if (!sameExternalInput(finalExternalCall(expected, [pendingExternalInput.toolName]), pendingExternalInput) || !sameExternalInput(finalExternalCall(canonical, [pendingExternalInput.toolName]), pendingExternalInput)) return;
+		}
+		if (session.annotatedAck) {
+			if (session.externalAck || pendingExternalInput) return;
+			const { proof, resultDigest } = session.annotatedAck;
+			const result = expected.at(-1);
+			if (result?.role !== "toolResult" || result.isError || !sameExternalInput(result, proof.occurrence) || hash(result) !== resultDigest) return;
+			expected = expected.slice(0, -1);
+			const last = expected.at(-1), saved = beforeTrailingPlanBlocks(canonical).at(-1) as LhMessage | undefined;
+			if (last?.role !== "assistant" || saved?.role !== "assistant" || !saved.id || !sameExternalInput(finalExternalCall(expected, [proof.occurrence.toolName]), proof.occurrence)) return;
+			const occurrence = { ...proof.occurrence, messageId: saved.id };
+			const snapshot = finalAnnotatedQuestion(canonical);
+			const annotation = { ...proof.snapshot, occurrence };
+			if (!snapshot || !samePluginQuestionOccurrence(snapshot.occurrence, occurrence) || encodeProjection(saved.lhQuestions?.[String(occurrence.contentIndex)]) !== encodeProjection(annotation)) return;
+			// Only this host-proven annotation is added to the raw ACP snapshot;
+			// every other saved field still participates in exact equality.
+			expected = [...expected.slice(0, -1), { ...last, id: saved.id, lhQuestions: { [String(occurrence.contentIndex)]: annotation } } as AgentMessage];
 		}
 		if (!equalProjection(expected, canonical)) return;
 		const reference = { sessionId: session.sessionId, messageCount: canonical.length, fingerprint: projectionFingerprint(session.resumeOwner ?? chatId, session.sessionId, session, canonical) };
@@ -285,6 +365,14 @@ function synchronizedDelta(prefix: AgentMessage[], delta: AgentMessage[], pendin
 	const results = delta.filter(message => message.role === "toolResult");
 	const last = withoutFailedAssistants(prefix).at(-1);
 	const declaresExternalCall = last?.role === "assistant" && last.content.some(block => block.type === "toolCall" && externalNames.includes(block.name));
+	let annotated: PluginQuestionSnapshot | undefined;
+	try { annotated = finalAnnotatedQuestion(prefix); } catch { return null; }
+	if (annotated) {
+		if (pendingQuestion || pendingExternalInput || declaresExternalCall || results.length !== 1 || !validAnnotatedResult(results[0] as LhMessage, annotated)) return null;
+		// A saved answer/cancellation can be followed by real user input or
+		// admitted host delivery markers; never forward the old synthetic ACK.
+		return hasAcpPromptContent(buildAcpPromptBlocks(delta)) ? delta : null;
+	}
 	if (pendingExternalInput || declaresExternalCall) {
 		const answer = results[0];
 		if (!pendingExternalInput || pendingQuestion || !sameExternalInput(finalExternalCall(prefix, externalNames), pendingExternalInput) || delta.length !== 1 || !answer || !sameExternalInput(answer, pendingExternalInput) || answer.isError || !answer.content.some(block => block.type === "image" ? block.data.length > 0 : block.type === "text" && block.text.trim().length > 0)) return null;
@@ -316,6 +404,9 @@ export interface AcpFrontendOptions {
 	onPromptDispatched?: (messages: readonly AgentMessage[]) => void;
 	/** Managed plugin host's declared input tools, not plugin-supplied predicates. */
 	externalInputToolNames?: readonly string[];
+	/** Main teaching host's exact ledger-owned annotated question tools. */
+	annotatedQuestionToolNames?: readonly string[];
+	attestAnnotatedQuestionAck?: (assistant: AssistantMessage, call: ToolCall, result: unknown) => NativeAnnotatedQuestionAck | undefined;
 	/** Supplied only by the host's explicit answer operation. */
 	pendingExternalInput?: AcpPendingExternalInput;
 	/** Synchronous host acceptance of a staged, locally verified external answer.
@@ -371,6 +462,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let toolAssistant: AssistantMessage | undefined;
 		let pendingQuestion: PendingQuestion | undefined;
 		let externalAck: AcpPendingExternalInput | undefined;
+		let annotatedAck: ResumeCandidate["annotatedAck"];
 		let appStopped = false;
 		let lateWork = false;
 		let turnOpen = false;
@@ -528,6 +620,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			await applyPreparation();
 			const tools = state.tools;
 			const externalNames = (opts.externalInputToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name));
+			const annotatedNames = (opts.annotatedQuestionToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name) && !externalNames.includes(name));
 			const toolSignature = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, outputSchema: t.outputSchema })));
 			const systemPrompt = state.systemPrompt;
 			// The native session's workspace is stable across resumes but never
@@ -703,10 +796,13 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				onToolUpdate: (toolCall, partialResult) => serialize(() => emit({ type: "tool_execution_update", toolCallId: toolCall.id, toolName: toolCall.name, args: toolCall.arguments, partialResult })),
 				onToolEnd: outcome => serialize(async () => {
 					const { toolCall, result, isError, durationMs } = outcome;
+					const assistant = toolAssistant;
+					const proof = assistant && !isError && annotatedNames.includes(toolCall.name) ? opts.attestAnnotatedQuestionAck?.(assistant, toolCall, result) : undefined;
+					const ackContentDigest = proof && hash([result.content, result.details]);
 					await emit({ type: "tool_execution_end", toolCallId: toolCall.id, toolName: toolCall.name, result, isError, durationMs });
 					const message: ToolResultMessage = { role: "toolResult", toolCallId: toolCall.id, toolName: toolCall.name, content: result.content, details: result.details, isError, timestamp: Date.now() };
+					const resultDigest = proof && ackContentDigest === hash([message.content, message.details]) ? hash(message) : undefined;
 					await append(message);
-					const assistant = toolAssistant;
 					const decision = assistant ? await finishTurn(assistant, [message]) : undefined;
 					toolAssistant = undefined;
 					if (!signal.aborted && (decision?.action === "end" || (decision?.action !== "continue" && result.terminate))) {
@@ -719,8 +815,13 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 							if (result.terminate === true && isEmptyExternalAck(message, pending) && sameExternalInput(finalExternalCall(canonicalMessages(state.messages).slice(0, -1), externalNames), pending)) externalAck = pending;
 							else lateWork = true; // No unproven external-input resume.
 						}
+						if (annotatedNames.includes(toolCall.name)) {
+							if (proof && resultDigest && result.terminate === true && sameExternalInput(message, proof.occurrence) && sameExternalInput(finalExternalCall(canonicalMessages(state.messages).slice(0, -1), annotatedNames), proof.occurrence) && hash(message) === resultDigest) annotatedAck = { proof, resultDigest };
+							else lateWork = true; // Never omit a lookalike or unproven ACK.
+						}
 						return true;
 					}
+					if (proof) throw new Error(UNSYNCHRONIZED_END); // A real pose must stop, not continue the native prompt.
 					if (!signal.aborted && !uncertain) {
 						if (assistant) {
 							const next = await base.prepareNextTurnWithContext?.({ message: assistant, toolResults: [message], context: context(), newMessages: state.messages.slice(initialCount) }, signal) ?? await base.prepareNextTurn?.(signal);
@@ -845,10 +946,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					const expected = structuredClone(canonicalMessages(state.messages).filter(message => !(pendingQuestion && message.role === "toolResult" && message.toolCallId === pendingQuestion.toolCallId && message.toolName === pendingQuestion.tool)));
 					// Refuse a projection which cannot itself be encoded as a valid
 					// reference. A host may still prove its own canonical equality.
+					if (annotatedAck && hash(expected.at(-1)) !== annotatedAck.resultDigest) throw new Error(UNSYNCHRONIZED_END);
 					const reference = { sessionId: live.sessionId, messageCount: expected.length, fingerprint: projectionFingerprint(resumeOwner ?? chatId, live.sessionId, config, expected) };
 					if (!validAntigravityResume(reference, expected.length)) throw new Error(UNSYNCHRONIZED_END);
 					requireSynchronizedEnd();
-					candidate = { ...config, resumeOwner, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, externalAck, expected };
+					candidate = { ...config, resumeOwner, sessionId: live.sessionId, ephemeral: !opts.invalidateResume, externalAck, annotatedAck, expected };
 				} catch { uncertain = true; throw new Error(UNSYNCHRONIZED_END); }
 			}
 		} catch (error) {

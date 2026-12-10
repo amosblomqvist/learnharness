@@ -9,6 +9,7 @@ import test from "node:test";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { askUserQuestionTool } from "../src/agent/tools.ts";
+import { questionResult } from "../src/agent/tool-execute.ts";
 import { newAnswerResult, toLlmMessages } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
@@ -169,6 +170,10 @@ test("native session resume requires a durable, exact synchronized projection an
 		assert.ok(reference);
 		assert.equal(reference.messageCount, 2);
 		assert.match(reference.fingerprint, /^v3:[a-f0-9]{64}:[a-f0-9]{64}:[a-f0-9]{64}$/);
+		const [, promptHash, toolsHash] = reference.fingerprint.split(":");
+		const messages = toLlmMessages(saved).map(message => { if (message.role !== "assistant") return message; const { usage: _usage, ...rest } = message; return rest; });
+		const encoded = JSON.stringify({ version: 3, chatId, sessionId: reference.sessionId, cwd: fixture.observed.find(request => request.method === "session/new")!.params!.cwd, model: model.id, thinking: "off", promptHash, toolsHash, messageCount: saved.length, messages }, (_key, entry) => entry && typeof entry === "object" && !Array.isArray(entry) ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry);
+		assert.equal(reference.fingerprint, `v3:${promptHash}:${toolsHash}:${createHash("sha256").update(encoded).digest("hex")}`, "ordinary v3 binding bytes are unchanged by annotated v4 support");
 		const assistant = saved.at(-1) as { cliContextUsed?: number; cliContextWindow?: number };
 		assert.equal(assistant.cliContextUsed, 120);
 		assert.equal(assistant.cliContextWindow, 1000);
@@ -661,6 +666,28 @@ test("a successful app stop tool requires a confirmed allowed native terminal re
 			}
 		} finally { await closeLiveAcpSession(chatId); }
 	}
+});
+
+test("a lookalike terminating annotated question ACK without the ledger's exact proof cannot settle", { timeout: 5000 }, async () => {
+	let promptId: number | undefined;
+	const fixture = fakeAgy(async (message, respond) => {
+		if (message.method === "session/cancel") { respond({ stopReason: "cancelled" }, promptId); return; }
+		if (message.method !== "session/prompt") return;
+		promptId = message.id;
+		const server = (fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>)[0]!;
+		await fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "plugin_code", arguments: {} } }) });
+	});
+	const chatId = "runtime-forged-annotation-ack";
+	const fakeAckTool = { name: "plugin_code", label: "Code", description: "Code", parameters: Type.Object({}), execute: async () => ({ ...questionResult(), details: {} }) };
+	const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [fakeAckTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId, runAcp: fixture.run, annotatedQuestionToolNames: [fakeAckTool.name], attestAnnotatedQuestionAck: () => undefined });
+	try {
+		await wrapped.prompt("Pose a question");
+		const last = wrapped.state.messages.at(-1);
+		assert(last?.role === "assistant" && last.stopReason === "error");
+		assert.match(last.errorMessage ?? "", /unsynchronized native session/);
+		assert.deepEqual(fixture.settlement, ["close-request", "close-ack", "retire"]);
+		assert.equal(commitLiveAcpSession(chatId, transcript(wrapped.state.messages).filter(message => message.role !== "toolResult")), undefined);
+	} finally { await closeLiveAcpSession(chatId); }
 });
 
 test("managed plugin input resumes only with host-attested terminated ACK and explicit matching answer", { timeout: 5000 }, async () => {

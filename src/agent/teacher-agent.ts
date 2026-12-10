@@ -439,6 +439,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	}, {
 		chatId: opts.chatId, onUsage: opts.onUsage, runAcp: opts.runAcp, ...opts.acpResume,
 		onPromptDispatched: opts.onNativePromptDispatched,
+		...(questionLedger ? {
+			annotatedQuestionToolNames: questionLedger.tools.map(tool => tool.name),
+			attestAnnotatedQuestionAck: (assistant, call, result) => questionLedger.attestNativeAck(assistant, call, result),
+		} : {}),
 		normalizeAssistant: (message) => normalizeEmptyLengthResponse(message, engine.model),
 	});
 	questionLedger?.bind(agent);
