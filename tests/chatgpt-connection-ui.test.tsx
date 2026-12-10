@@ -403,12 +403,12 @@ for (const value of [true, false]) test(`global toggle keeps its normal cursor w
  const f = fixture(connected(value), { consent: (enabled) => { f.calls.consent.push(enabled); return held.promise; } });
  await mount(); await click(button("Manage…")); await click(toggle());
  await act(async () => f.push(connected(!value)));
- assert((toggle() as HTMLButtonElement).disabled);
- assert(byTest("chatgpt-global-background").className.includes("[&>button:disabled]:cursor-auto"));
+ assert((toggle().getAttribute("aria-disabled") === "true"));
+ assert(byTest("chatgpt-global-background").className.includes("[&>button[aria-disabled=true]]:cursor-auto"));
  assert.equal(toggle().getAttribute("aria-checked"), String(!value));
  await click(toggle()); assert.deepEqual(f.calls.consent, [!value]);
  await act(async () => held.resolve(connected(!value)));
- assert.equal((toggle() as HTMLButtonElement).disabled, false);
+ assert.equal((toggle().getAttribute("aria-disabled") === "true"), false);
  assert(!byTest("chatgpt-global-background").className.includes("cursor-auto"));
 });
 
@@ -418,16 +418,16 @@ test("global toggle retains the unavailable cursor if secure availability is los
  const denied = connected(false); denied.available = false; denied.error = storageError;
  denied.accounts = denied.accounts.map((a) => ({ ...a, connected: false, planEnabled: false }));
  await act(async () => f.push(denied));
- assert((toggle() as HTMLButtonElement).disabled); assert.match(toggle().className, /cursor-not-allowed/);
+ assert((toggle().getAttribute("aria-disabled") === "true")); assert.match(toggle().className, /cursor-not-allowed/);
  assert(!byTest("chatgpt-global-background").className.includes("cursor-auto"));
  await act(async () => held.resolve(connected(false)));
- assert((toggle() as HTMLButtonElement).disabled); assert(!byTest("chatgpt-global-background").className.includes("cursor-auto"));
+ assert((toggle().getAttribute("aria-disabled") === "true")); assert(!byTest("chatgpt-global-background").className.includes("cursor-auto"));
 });
 
 test("error-only global consent reply keeps saved state visible and a recoverable error", async () => {
  fixture(connected(), { consent: async () => errorReply() }); await mount(); await click(button("Manage…"));
  await assert.doesNotReject(() => click(toggle())); assert.equal(toggle().getAttribute("aria-checked"), "true"); assert.equal(document.querySelector('[role="alert"]')?.textContent, storageError);
- assert.equal((toggle() as HTMLButtonElement).disabled, false);
+ assert.equal((toggle().getAttribute("aria-disabled") === "true"), false);
 });
 
 test("error-only login reply releases its operation without corrupting status or auto-retrying", async () => {
@@ -477,7 +477,7 @@ test("late global-control reply cannot overwrite a newer authoritative global va
  await mount(); await click(button("Manage…")); await click(toggle());
  await act(async () => { f.push(connected(false)); f.push(connected(true)); });
  await act(async () => held.resolve(connected(false)));
- assert.equal(toggle().getAttribute("aria-checked"), "true"); assert.equal((toggle() as HTMLButtonElement).disabled, false);
+ assert.equal(toggle().getAttribute("aria-checked"), "true"); assert.equal((toggle().getAttribute("aria-disabled") === "true"), false);
  await click(button("Close")); assert(!document.querySelector('[data-testid="chatgpt-account-dialog"]'));
 });
 
