@@ -1,0 +1,60 @@
+# Temporary proof; coordinator will delete the branch after collecting evidence.
+name: Right panel real desktop window controls
+
+on:
+  push:
+    branches: [test/right-panel-window-controls]
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Real desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        timeout-minutes: 3
+        with:
+          node-version: "26"
+      - name: Install display and native input tools (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth openbox xdotool imagemagick
+      - name: Install locked application and plugin dependencies
+        timeout-minutes: 8
+        run: node scripts/wco-proof.mjs install
+      - name: Build and curate standalone with offline fonts; build UI Showcase
+        timeout-minutes: 8
+        run: node scripts/wco-proof.mjs build
+      - name: Windows real desktop proof
+        if: runner.os == 'Windows'
+        timeout-minutes: 9
+        run: node scripts/wco-proof.mjs run "${{ runner.temp }}/wco-proof-results"
+      - name: Linux real desktop proof (Xvfb + Openbox)
+        if: runner.os == 'Linux'
+        timeout-minutes: 9
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/wco-proof.mjs run "${{ runner.temp }}/wco-proof-results"
+      - name: Collect results and labelled screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        timeout-minutes: 2
+        with:
+          name: wco-proof-${{ matrix.os }}
+          path: ${{ runner.temp }}/wco-proof-results/
+          retention-days: 3
+          if-no-files-found: warn
