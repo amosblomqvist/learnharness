@@ -1152,8 +1152,8 @@ export function AntigravityInstallationStatus() {
 						<div className="mt-3 space-y-2.5 text-xs leading-relaxed text-muted-foreground">
 							<p>
 								Antigravity support in LearnHarness is currently in beta—proceed with caution. Even with all optional switches
-								turned off, LearnHarness runs an external agent loop (<code className="font-mono text-foreground">Pi</code>)
-								driving Google’s unmodified <code className="font-mono text-foreground">agy</code> CLI over ACP and MCP (parking
+								turned off, LearnHarness runs an external agent loop (Pi)
+								driving Google’s unmodified agy CLI over ACP and MCP (parking
 								MCP tool calls and declining native Antigravity tools). Under Section 6(b) of Google’s{" "}
 								<a
 									href="https://antigravity.google/terms/"
@@ -1173,28 +1173,28 @@ export function AntigravityInstallationStatus() {
 							<ul className="list-disc space-y-1 pl-4">
 								<li>
 									<strong className="font-medium text-foreground">Low (default):</strong> Interactive chat and side questions
-									over <code className="font-mono text-foreground">agy acp</code> with declared LearnHarness MCP tools only,
-									native <code className="font-mono text-foreground">session/fork</code> checkpoints, 64 KB bounded cold-start
+									over agy acp with declared LearnHarness MCP tools only,
+									native session/fork checkpoints, 64 KB bounded cold-start
 									replays with the local read-only MCP context store, a 15-minute quota cache, and no hidden retries or
 									background probes.
 								</li>
 								<li>
 									<strong className="font-medium text-foreground">Moderate:</strong> Enabling{" "}
-									<strong className="font-medium text-foreground">ACK context preloading</strong>,{" "}
-									<strong className="font-medium text-foreground">Auto-retry empty responses</strong>, or{" "}
-									<strong className="font-medium text-foreground">Allow plugin inference</strong> under Advanced.
+									ACK context preloading,{" "}
+									Auto-retry empty responses, or{" "}
+									Allow plugin inference under Advanced.
 								</li>
 								<li>
 									<strong className="font-medium text-foreground">Moderate to high:</strong> Enabling{" "}
-									<strong className="font-medium text-foreground">Allow background use</strong> (automatic compaction,
+									Allow background use (automatic compaction,
 									follow-up wakes, background jobs, or graph extraction without a direct user turn).
 								</li>
 							</ul>
 							<p>
 								If Google flags an Antigravity Terms violation, enforcement is currently scoped to Antigravity access without
 								suspending the rest of your Google account, and Google offers an appeal process—however, under Google’s{" "}
-								<strong className="font-medium text-foreground">single-appeal policy</strong>, a second flag after reinstatement
-								can result in permanent Antigravity suspension with no further appeal, and support cannot disclose automated
+								single-appeal policy, a second flag after reinstatement
+								can result in <strong className="font-medium text-foreground">permanent Antigravity suspension with no further appeal</strong>, and support cannot disclose automated
 								triggers. For zero Antigravity ToS risk, use a standard{" "}
 								<strong className="font-medium text-foreground">Gemini API key</strong> instead.
 							</p>
@@ -1205,7 +1205,7 @@ export function AntigravityInstallationStatus() {
 						leading={
 							<Button
 								type="button"
-								variant="ghost"
+								variant="outline"
 								size="sm"
 								className="cursor-pointer text-muted-foreground hover:text-foreground"
 								onClick={() => setRiskDetailsOpen((open) => !open)}
