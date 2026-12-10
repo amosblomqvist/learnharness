@@ -142,12 +142,20 @@ export async function stopBrowserService(helper) {
 async function browserProbe(puppeteer) {
 	assert.ok(process.versions.electron, "--browser requires a packaged Electron --runtime binary");
 	const home = process.env.HOME;
-	const env = { ...process.env };
-	delete env.ELECTRON_RUN_AS_NODE;
-	delete env.LH_DEV_URL;
+	// Import the actual production functions, not an independently implemented
+	// spawn or isolation recipe. Payload-only import tracing was checked separately.
+	const { tsImport } = await import("tsx/esm/api");
+	const {
+		browserServiceSpawnArgs,
+		browserServiceSpawnEnv,
+		createBrowserServiceProfileDir,
+		loadIsolatedPage,
+		runDemoOnPage,
+	} = await tsImport("../src/agent/subagents/headless.ts", import.meta.url);
+	const profileDir = createBrowserServiceProfileDir();
+	const env = browserServiceSpawnEnv(process.env);
 	const helper = spawn(process.execPath, [
-		"--browser-service", `--user-data-dir=${path.join(home, "browser-profile")}`,
-		"--disable-background-networking", "--disable-component-update", "--no-proxy-server",
+		...browserServiceSpawnArgs(profileDir),
 		// Hosted Linux runners disallow Chromium's unprivileged sandbox.
 		...(process.platform === "linux" ? ["--no-sandbox"] : []),
 	], { cwd: home, env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
@@ -177,10 +185,6 @@ async function browserProbe(puppeteer) {
 		page.on("console", (msg) => { if (msg.type() === "error") failures.push(msg.text()); });
 		page.on("pageerror", (err) => failures.push(String(err)));
 		page.on("requestfailed", (req) => failures.push(`failed request: ${req.url()}`));
-		// Import the actual production functions, not an independently implemented
-		// isolation recipe. Payload-only import tracing was checked separately.
-		const { tsImport } = await import("tsx/esm/api");
-		const { loadIsolatedPage, runDemoOnPage } = await tsImport("../src/agent/subagents/headless.ts", import.meta.url);
 		const cleanup = await loadIsolatedPage(page, '<!doctype html><meta charset="utf-8"><button id="increment">Increment</button><output id="count">0</output><script>document.querySelector("#increment").onclick = () => { document.querySelector("#count").textContent = "1"; };</script>');
 		assert.equal(await page.$eval("#count", (element) => element.textContent), "0");
 		await page.click("#increment");
@@ -243,6 +247,12 @@ async function browserProbe(puppeteer) {
 		} catch (error) {
 			if (!failed) throw error;
 			console.error(`[smoke-demo-runtime] cleanup also failed: ${formatProbeError(error)}`);
+		} finally {
+			try {
+				fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+			} catch {
+				/* best effort */
+			}
 		}
 	}
 }
