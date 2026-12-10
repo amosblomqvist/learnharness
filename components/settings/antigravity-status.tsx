@@ -866,7 +866,7 @@ export function AntigravityInstallationStatus() {
 							>
 								{hasUsageOptions ? "Risky usage options enabled. " : ""}
 								Current risk of violating the Antigravity Terms of Service:{" "}
-								{allowBackgroundUse ? "Moderate to high" : hasUsageOptions ? "Moderate" : "Low"}.
+								{allowBackgroundUse ? "Moderate to high" : hasUsageOptions ? "Moderate" : "Low (not zero)"}.
 							</span>
 							<button
 								type="button"
