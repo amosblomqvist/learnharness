@@ -3,7 +3,7 @@ import { parseComposerTokens, quoteFilePath, type ComposerToken } from "@/src/co
 /** Tokens store their complete source, not their abbreviated visual label.
  *  Both token kinds (file paths, tutor citations) use this one attribute. */
 export const PATH_SOURCE_ATTRIBUTE = "data-file-path-source";
-/** An atomic chip: a quoted file path or a tutor citation link. */
+/** An atomic chip: a quoted file path, an equation or a tutor citation link. */
 export type ChipToken = Exclude<ComposerToken, { kind: "text" }>;
 export type ChipHost = { host: HTMLElement; token: ChipToken };
 /** Presentation-only line box for the caret after a final model newline. */

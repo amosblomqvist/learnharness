@@ -10,6 +10,7 @@ import {
 	FileVideo,
 	Folder,
 } from "lucide-react";
+import katex from "katex";
 import { filePathLabel, isDirectoryReference, parseComposerTokens } from "@/src/core";
 import { CitationChip } from "./citation-chip";
 
@@ -50,14 +51,15 @@ export function FilePathChip({ path, contentEditable, className }: FilePathChipP
 	);
 }
 
-/** Ordinary learner text stays ordinary text; only quoted paths and tutor
- *  citations become chips. */
+/** Ordinary learner text stays ordinary text; only quoted paths, \(…\)
+ *  equations and tutor citations render. */
 export function PathText({ text }: { text: string }) {
 	return (
 		<>
 			{parseComposerTokens(text).map((part) => (
 				<Fragment key={part.start}>
 					{part.kind === "path" ? <FilePathChip path={part.path} />
+						: part.kind === "math" ? <span role="img" aria-label={part.latex} dangerouslySetInnerHTML={{ __html: katex.renderToString(part.latex, { throwOnError: false, output: "html" }) }} />
 						: part.kind === "citation" ? <CitationChip citation={part.citation} variant="transcript" />
 						: part.text}
 				</Fragment>

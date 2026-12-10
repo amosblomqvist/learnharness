@@ -109,6 +109,23 @@ While a select question is expanded and active:
 Text-only questions have no answer-row machine; their answer field uses the
 submission conventions above.
 
+## Equations
+
+Every text box (composer, home, question and practice fields, Thinking while
+reading) accepts inline equations, stored in the text as `\(…\)`. Dollar signs
+stay ordinary text, so `$5 and $6` is never math.
+
+- **Mod+E** inserts an empty equation at the caret; inside an equation it leaves
+  it. The **Σ** button beside a box's buttons does the same.
+- **Enter**, **Esc** or the keyboard's **↵** key leave the equation; a second
+  **Enter** submits as usual. Text typed after **\\** (LaTeX mode) is kept.
+- **←/→** at an equation's edge step into it; at its inner edge they step out.
+- **↑/↓** move between the limits of ∫, Σ and ∏ (and any sub/superscript).
+- **= + − < > ,** or **Space** at the end of a subscript step out of it first,
+  so `p_1=0.7` gives p₁ = 0.7.
+- The math keyboard opens and closes with the equation, inside the box being
+  typed in.
+
 ## Chains view
 
 - **Mod+F** focuses the chains search while the view is open, rather than the

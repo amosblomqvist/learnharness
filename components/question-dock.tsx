@@ -10,6 +10,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, isPluginWidgetLocalKey } from "./plugin-input-focus";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput, pathInputClassName } from "@/components/path-input";
+import { MathToggleButton } from "@/components/math-toggle-button";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { QuestionPreview } from "@/components/question-preview";
@@ -609,6 +610,7 @@ function QuestionDockForm({
 	// that physical shortcut's repeats, not fresh typing in the newly focused field.
 	const otherFocusKey = useRef<string | null>(null);
 	const thinkingRef = useRef<HTMLDivElement>(null);
+	const answerRef = useRef<HTMLDivElement>(null);
 	// One row past the options is the trailing row: quiz → don't-know,
 	// ask → Other (a question never has both). Text mode (ask/explain)
 	// has no rows — the composer IS the answer surface.
@@ -929,6 +931,8 @@ function QuestionDockForm({
 						aria-checked={sel.otherSelected}
 						data-testid="other-option"
 						data-kbdrow={optionCount}
+						// The math keyboard unfolds above this row: inside it, every key press would select it.
+						data-math-keyboard-anchor=""
 						onClick={selectOther}
 						className={cn(
 							QC_OPTION_ROW,
@@ -1046,6 +1050,7 @@ function QuestionDockForm({
 					</div>
 					{qd.mode === "text" ? (
 						<PathInput
+							ref={answerRef}
 							value={text}
 							onValueChange={(value) => {
 								answerTextRef.current = value;
@@ -1114,10 +1119,11 @@ function QuestionDockForm({
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
+						<MathToggleButton editorRef={qd.mode === "text" ? answerRef : thinkingRef} className="ml-auto size-9 rounded-[6px]" />
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+							className="h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
 							Submit answer
 						</Button>

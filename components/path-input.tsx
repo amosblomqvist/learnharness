@@ -2,18 +2,24 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import type { MathfieldElement } from "mathlive";
 import { FilePathChip } from "./file-path-chip";
+import { isMathToggle, MathChip, preloadMathLive, type MathExit } from "./math-chip";
 import { CitationChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
 import {
-	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
+	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken, PATH_SOURCE_ATTRIBUTE,
 	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readNativePathInputChips, readPathInput, readPathSelection, renderPathInput,
 	replacePathSelection, restorePathSelection,
 	type ChipHost, type PathEditSnapshot, type TextSelection,
 } from "./path-input-dom";
 
 export const INSERT_FILE_PATHS_EVENT = "lh:insert-file-paths";
+/** Dispatched ON a PathInput root (the Σ button): insert an equation at the caret, or leave the open one. */
+export const TOGGLE_MATH_EVENT = "lh:toggle-math";
+/** Bubbles FROM a PathInput root whenever an equation opens or closes; detail: { open }. */
+export const MATH_STATE_EVENT = "lh:math-state";
 /** detail: { link, onInserted?(range) } — insert a citation link at the saved caret. */
 export const INSERT_CITATION_EVENT = "lh:insert-citation";
 /** detail: { start, end, previous, source, spaceBefore?, spaceAfter? } —
@@ -38,7 +44,16 @@ export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "childre
 type Controller = {
 	external: (value: string) => void;
 	remember: () => void;
+	openChip: (host: HTMLElement) => void;
+	mathChange: (latex: string) => void;
+	mathExit: (side: MathExit, refocus: boolean) => void;
+	mathReady: (field: MathfieldElement) => void;
 };
+const typeInto = (field: MathfieldElement, text: string) =>
+	field.executeCommand(["typedText", text, { focus: true, feedback: false, simulateKeystroke: true }]);
+const EMPTY_MATH = "\\(\\)";
+type MathHost = ChipHost & { token: { kind: "math" } };
+const isMathHost = (chip: ChipHost): chip is MathHost => chip.token.kind === "math";
 
 /**
  * A controlled plaintext editor. Only the source string is state; chips are atomic
@@ -60,6 +75,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion });
 	const composing = React.useRef(false);
 	const [chips, setChips] = React.useState<ChipHost[]>([]);
+	const [active, setActive] = React.useState<{ host: HTMLElement; caret: "start" | "end" } | null>(null);
 	// Keep this text child immutable: SSR/hydration gets the complete draft,
 	// while subsequent React renders leave the browser-owned editable DOM alone.
 	const initial = React.useRef({ value: normalizePathInputValue(value, singleLine), autoFocus, singleLine });
@@ -84,6 +100,9 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		let pendingCitations: InsertCitationDetail[] = [];
 		let mounted = true;
 		let currentChips: ChipHost[] = [];
+		// The open equation edits `current` live without repainting (a repaint would destroy the field).
+		let math: { host: HTMLElement; start: number; source: string; before: PathEditSnapshot; field?: MathfieldElement } | null = null;
+		let typed = "";
 		const history = new PathInputHistory();
 
 		function remember() {
@@ -101,7 +120,13 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		function snapshot(): PathEditSnapshot {
 			return { value: current, selection: { ...saved } };
 		}
+		function announce(open: boolean) {
+			root.dispatchEvent(new CustomEvent(MATH_STATE_EVENT, { bubbles: true, detail: { open } }));
+		}
 		function paint(selection: TextSelection, restore: boolean) {
+			if (math) announce(false);
+			math = null;
+			setActive(null);
 			currentChips = renderPathInput(root, current);
 			setChips(currentChips);
 			saved = clampPathSelection(current, selection);
@@ -133,6 +158,65 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		function replace(text: string) {
 			remember();
 			change(replacePathSelection(current, saved, text));
+		}
+		function openMath(start: number, caret: "start" | "end", before = snapshot()) {
+			const chip = currentChips.find((host): host is MathHost => isMathHost(host) && host.token.start === start);
+			if (!chip) return false;
+			if (math) announce(false);
+			math = { host: chip.host, start, source: chip.token.text, before };
+			typed = "";
+			setActive({ host: chip.host, caret });
+			announce(true);
+			return true;
+		}
+		function insertMath() {
+			const before = snapshot();
+			const { start } = atomicPathRange(current, saved);
+			change(replacePathSelection(current, saved, EMPTY_MATH), { record: false, before });
+			// Inside a code span the \(\) stays text and no editor opens to record the undo step on exit.
+			if (!openMath(start, "end", before)) history.push(before);
+		}
+		function toggleEvent() {
+			if (math) { mathExit("after", true); return; }
+			// The click moved focus to the button: return to the caret the box remembers.
+			root.focus();
+			restorePathSelection(root, saved);
+			insertMath();
+		}
+		function openChip(host: HTMLElement) {
+			let k = currentChips.filter(isMathHost).findIndex((h) => h.host === host);
+			if (k === -1) return;
+			if (math) {
+				const j = currentChips.filter(isMathHost).findIndex((h) => h.host === math!.host);
+				const wasEmpty = math.source === EMPTY_MATH;
+				mathExit("after", false);
+				// Leaving an empty equation removes it, shifting every later one down by one.
+				if (wasEmpty && j !== -1 && j < k) k--;
+			}
+			const target = currentChips.filter(isMathHost)[k];
+			if (target) openMath(target.token.start, "end");
+		}
+		function mathChange(latex: string) {
+			if (!math) return;
+			const source = `\\(${latex}\\)`;
+			current = current.slice(0, math.start) + source + current.slice(math.start + math.source.length);
+			math.source = source;
+			math.host.setAttribute(PATH_SOURCE_ATTRIBUTE, source);
+			callbacks.current.onValueChange(current);
+		}
+		function mathExit(side: MathExit, refocus: boolean) {
+			if (!math) return;
+			const { start, source, before } = math;
+			const empty = source === EMPTY_MATH;
+			const value = empty ? current.slice(0, start) + current.slice(start + source.length) : current;
+			const offset = empty || side === "before" ? start : start + source.length;
+			// One undo step per equation edit; an abandoned new equation leaves none.
+			if (value !== before.value) history.push(before);
+			const changed = value !== current;
+			current = value;
+			if (refocus) root.focus();
+			paint({ anchor: offset, focus: offset }, refocus);
+			if (changed) callbacks.current.onValueChange(current);
 		}
 		function travel(direction: "undo" | "redo") {
 			remember();
@@ -236,8 +320,30 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			// Shift+Delete is native Cut on Windows/Linux, not forward deletion.
 			// Let the browser dispatch cut so our clipboard handler can own it.
 			if (event.key === "Delete" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) return;
+			if (math) {
+				// The equation is open but MathLive has not applied focus yet (it defers it): route keys there.
+				event.preventDefault();
+				event.stopPropagation(); // e.g. the owner's Enter-submits handler
+				if (event.key.length !== 1 || event.metaKey || event.ctrlKey) return;
+				if (math.field) typeInto(math.field, event.key);
+				else typed += event.key;
+				return;
+			}
 			remember();
-			if ((event.metaKey || event.ctrlKey) && !event.altKey && (event.key.toLowerCase() === "z" || event.key.toLowerCase() === "y")) {
+			const collapsed = saved.anchor === saved.focus;
+			if (isMathToggle(event)) {
+				event.preventDefault();
+				insertMath();
+			} else if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && collapsed
+				&& !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+				const forward = event.key === "ArrowRight";
+				const chip = currentChips.find((host): host is MathHost =>
+					isMathHost(host) && (forward ? host.token.start : host.token.end) === saved.focus);
+				if (chip) {
+					event.preventDefault();
+					openMath(chip.token.start, forward ? "start" : "end");
+				}
+			} else if ((event.metaKey || event.ctrlKey) && !event.altKey && (event.key.toLowerCase() === "z" || event.key.toLowerCase() === "y")) {
 				// Give the active chat first claim on its configured Why shortcut.
 				// Outside chat the editor keeps its own undo/redo history.
 				if (!event.defaultPrevented && actionForBinding(eventBinding(event)) === "toggle-why") {
@@ -310,7 +416,13 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			});
 		}
 		controllerRef.current = {
-			remember,
+			remember, openChip, mathChange, mathExit,
+			mathReady(field) {
+				if (!math) return;
+				math.field = field;
+				if (typed) typeInto(field, typed);
+				typed = "";
+			},
 			external(next) {
 				next = normalizePathInputValue(next, callbacks.current.singleLine);
 				if (composing.current) { pendingExternal = next; return; }
@@ -337,6 +449,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		root.addEventListener("focus", focusAfterAppend);
 		root.addEventListener("pointerdown", pointerFocus);
 		root.addEventListener(INSERT_FILE_PATHS_EVENT, insertEvent);
+		root.addEventListener(TOGGLE_MATH_EVENT, toggleEvent);
 		root.addEventListener(INSERT_CITATION_EVENT, insertCitationEvent);
 		root.addEventListener(UPDATE_CITATION_EVENT, updateCitationEvent);
 		root.addEventListener("beforeinput", beforeInput);
@@ -355,6 +468,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			root.removeEventListener("focus", focusAfterAppend);
 			root.removeEventListener("pointerdown", pointerFocus);
 			root.removeEventListener(INSERT_FILE_PATHS_EVENT, insertEvent);
+			root.removeEventListener(TOGGLE_MATH_EVENT, toggleEvent);
 			root.removeEventListener(INSERT_CITATION_EVENT, insertCitationEvent);
 			root.removeEventListener(UPDATE_CITATION_EVENT, updateCitationEvent);
 			root.removeEventListener("beforeinput", beforeInput);
@@ -390,7 +504,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) { event.stopPropagation(); return; }
 				onKeyDown?.(event);
 			}}
-			onFocus={(event) => { controllerRef.current?.remember(); onFocus?.(event); }}
+			onFocus={(event) => { controllerRef.current?.remember(); void preloadMathLive().catch(() => {}); onFocus?.(event); }}
 			onBlur={(event) => { controllerRef.current?.remember(); onBlur?.(event); }}
 			onInput={onInput}
 			onPaste={onPaste}
@@ -401,6 +515,14 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 		>{initial.current.value}</div>
 		{chips.map(({ host, token }) => createPortal(token.kind === "path"
 			? <FilePathChip path={token.path} contentEditable={false} />
+			: token.kind === "math" ? <MathChip
+				latex={token.latex}
+				caret={active?.host === host ? active.caret : null}
+				onOpen={() => controllerRef.current?.openChip(host)}
+				onChange={(latex) => controllerRef.current?.mathChange(latex)}
+				onExit={(side, refocus) => controllerRef.current?.mathExit(side, refocus)}
+				onReady={(field) => controllerRef.current?.mathReady(field)}
+			/>
 			: <CitationChip citation={token.citation} variant="composer" contentEditable={false} source={{ start: token.start, end: token.end, link: token.text, host }} />, host))}
 	</>;
 });
