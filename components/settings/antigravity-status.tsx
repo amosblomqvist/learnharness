@@ -98,12 +98,11 @@ export function AntigravityInstallationStatus() {
 		return () => request.current?.abort();
 	}, [enabled, refresh]);
 
-	return <div className="space-y-2 pt-3 border-t border-border/50" data-testid="antigravity-installation">
+	return <div className="space-y-2" data-testid="antigravity-installation">
 		<div className="flex items-center gap-3">
 			<span className="font-prose text-(length:--lh-prose-size) text-foreground">Antigravity (ACP)</span>
 			<Toggle label="Antigravity (ACP)" checked={enabled} disabled={!loaded || saving} onChange={(next) => void save(next)} />
 		</div>
-		<p className="text-xs leading-relaxed text-muted-foreground">Antigravity runs its native agent under the CLI&apos;s own tool permissions. Actions already allowed by its rules may not request LearnHarness approval.</p>
 		{error && <p role="alert" className="text-xs text-error">{error}</p>}
 		{enabled && <>
 			<div className="flex flex-wrap items-center gap-3">
@@ -111,8 +110,9 @@ export function AntigravityInstallationStatus() {
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="antigravity-check-again">Check again</Button>
 			</div>
 			{!busy && status?.catalogError && <p role="alert" className="text-xs text-error">{status.catalogError}</p>}
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and sign in to Antigravity CLI (`agy`) in your terminal, then select an Antigravity model in Models.</strong> LearnHarness starts it when needed—no background process required.</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Checks the installed version and discovers models without generating a response. Antigravity controls billing; discovery does not guarantee quota or successful inference. Requires v{ANTIGRAVITY_MINIMUM_VERSION}+. <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
+			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and sign in to Antigravity CLI (agy) in your terminal, then select a model in Models.</strong> LearnHarness starts it on demand; no background process required.</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Checks version and discovers models without inference—not a guarantee of quota or successful inference. Antigravity controls billing. Requires v{ANTIGRAVITY_MINIMUM_VERSION}+. <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Antigravity uses its native tool permissions. Actions already allowed by the CLI may not request LearnHarness approval.</p>
 		</>}
 	</div>;
 }
