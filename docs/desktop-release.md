@@ -29,7 +29,7 @@ Build **on each target OS**. Next traces native binaries for its build machine; 
 3. `npm run build`
 4. `node scripts/smoke-provider-runtime.mjs` — check the **fresh trace before curation**, including native provider initialization and fixture payloads, not real sign-in/generation.
 5. `node scripts/build-server.mjs` — copy and curate static/plugin assets, refuse known data/credential leaks and whole-repository traces, verify runtime assets (all prompt fragments, PDF.js resources, native renderers and dictation, image workers, and dynamic provider files), and reject external-module links that do not resolve to top-level packages in the standalone payload. Remove only the designated standalone-root build-only files.
-6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, providers, gzip backpressure, and isolated standalone HTTP boot under Electron's Node.
+6. `node scripts/smoke-server.mjs --electron` — check renderer/demo dependencies, render the synthetic scanned PDF using the curated payload's PDF.js legacy worker and native canvas without checkout dependency fallback, check providers and gzip backpressure, and boot the standalone HTTP server under Electron's Node.
 7. Package with Electron Builder using the appropriate local/release policy below.
 
 The shell/updater ships in `app.asar`; the server/native renderers ship unpacked as `extraResources`. Pi/PDF/canvas/resvg/Photon dynamic assets are explicitly traced in [`next.config.ts`](../next.config.ts). Keep trace exclusions narrow: broad `dist/**` or `data/**` patterns can remove dependency assets. Curation guards are not a substitute for inspecting a changed payload.

@@ -85,7 +85,7 @@ function withPayload(test: (fixture: {
 			write(path.join(STANDALONE, file));
 		}
 		for (const file of [
-			"node_modules/pdfjs-dist/package.json", "node_modules/pdfjs-dist/legacy/build/pdf.mjs", "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+			"node_modules/pdfjs-dist/legacy/build/pdf.mjs", "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
 			...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm", "jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js"].map((name) => `node_modules/pdfjs-dist/wasm/${name}`),
 			...["package.json", "index.js", "js-binding.js", "geometry.js", "load-image.js"].map((name) => `node_modules/@napi-rs/canvas/${name}`),
 			...["package.json", "index.js", "js-binding.js"].map((name) => `node_modules/@resvg/resvg-js/${name}`),

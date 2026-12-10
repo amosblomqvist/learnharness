@@ -103,7 +103,9 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 // These repo-root entries are not runtime assets: application code is bundled
 // in .next, the desktop shell ships separately, and authoring docs have their
 // own curated directory. Fail instead of masking a trace regression by pruning.
-for (const extra of fs.readdirSync(STANDALONE)) {
+const curatedEntries = fs.readdirSync(STANDALONE).sort();
+console.log(`[build-server] curated payload roots (${curatedEntries.length}): ${curatedEntries.join(", ")}`);
+for (const extra of curatedEntries) {
 	if (["AGENTS.md", "app", "components", "docs", "electron", "tests"].includes(extra)) {
 		console.error(`[build-server] REFUSING: standalone contains unexpected repository entry: ${extra}`);
 		process.exit(1);
@@ -151,11 +153,13 @@ for (const link of externalLinks(path.join(STANDALONE, ".next", "node_modules"))
 const sourceFiles = (directory, pattern) => fs.readdirSync(path.join(ROOT, directory), { withFileTypes: true })
 	.filter((entry) => entry.isFile() && pattern.test(entry.name))
 	.map((entry) => path.join(directory, entry.name));
+let requiredAssetCount = 0;
 const requireAsset = (asset) => {
 	if (!fs.statSync(path.join(STANDALONE, asset), { throwIfNoEntry: false })?.isFile()) {
 		console.error(`[build-server] runtime asset missing from the trace: ${asset}`);
 		process.exit(1);
 	}
+	requiredAssetCount++;
 };
 const promptDir = "src/agent/prompts";
 const pdfjs = "node_modules/pdfjs-dist";
@@ -171,7 +175,9 @@ for (const asset of [
 	"src/agent/system-prompt.md",
 	// Same fragment grammar as src/core/prompt-segments.ts; all five roles/appendices.
 	...["teacher", "prober", "practice", "shared", "side-chat"].flatMap((dir) => sourceFiles(`${promptDir}/${dir}`, /^\d+-[\w.-]+\.md$/)),
-	`${pdfjs}/package.json`, `${pdfjs}/legacy/build/pdf.mjs`, `${pdfjs}/legacy/build/pdf.worker.mjs`,
+	// All runtime imports select the explicit legacy .mjs subpath, not the
+	// package's default main. The worker is also a relative .mjs import.
+	`${pdfjs}/legacy/build/pdf.mjs`, `${pdfjs}/legacy/build/pdf.worker.mjs`,
 	...sourceFiles(`${pdfjs}/standard_fonts`, /\.(?:ttf|pfb)$/),
 	...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm", "jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js"].map((file) => `${pdfjs}/wasm/${file}`),
 	...["package.json", "index.js", "js-binding.js", "geometry.js", "load-image.js"].map((file) => `node_modules/@napi-rs/canvas/${file}`),
@@ -232,6 +238,7 @@ for (const asset of [
 		console.error(`[build-server] native dictation asset missing or not a regular file: ${asset}`);
 		process.exit(1);
 	}
+	requiredAssetCount++;
 }
 for (const pkg of ["sherpa-onnx-node", sherpaPlatform]) {
 	if (!fs.lstatSync(path.join(STANDALONE, "node_modules", pkg)).isDirectory()) {
@@ -245,4 +252,5 @@ if (exists(hashedModules) && fs.readdirSync(hashedModules).some((name) => name.s
 	process.exit(1);
 }
 
+console.log(`[build-server] verified ${requiredAssetCount} required runtime files (core packages validated separately)`);
 console.log("[build-server] server payload ready:", STANDALONE);
