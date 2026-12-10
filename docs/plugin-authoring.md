@@ -360,7 +360,7 @@ bindings fail closed and Settings explains the conflict. Clickable actions still
 
 ### Controlled host UI
 
-All 15 `ctx.ui` methods take final `{ signal }` options and return a handle with
+All 27 `ctx.ui` methods take final `{ signal }` options and return a handle with
 shallow `update(partialProps)` and idempotent `dispose()`. Replace whole nested props
 when updating them. Abort/plugin disable disposes associated mounts/overlays. The
 plugin owns values and persistence; feed accepted values back through `update`.
@@ -375,6 +375,18 @@ plugin owns values and persistence; feed accepted values back through `update`.
 | `mountStandardComposer` | `{composer,model,thinking,dictation}` using independent control props |
 | `mountButton` | `label`, `onClick`; optional `icon`, `iconOnly`, `disabled`, `variant`, `colors`, `size`, `title` |
 | `mountBadge` | `text`, optional `color` |
+| `mountToggle` | `label`, `checked`, `onChange`; optional `disabled`, `title` |
+| `mountSelect` | `label`, `value`, `options: [{value,label,disabled?}]`, `onChange`; optional `disabled` |
+| `mountSlider` | `label`, `value`, `min`, `max`, `onChange`; optional `step`, `display`, `showLabel`, `disabled` |
+| `mountSegmentedControl` | Same props as `mountSelect`; segmented radios with local arrow navigation |
+| `mountCheckbox` | `label`, `checked`, `onChange`; optional `indeterminate`, `disabled` |
+| `mountInput` | `label`, string `value`, `onChange`; optional `type: "text" \| "number"`, `placeholder`, `min`, `max`, `step`, `disabled`, `readOnly` |
+| `mountTextarea` | `label`, string `value`, `onChange`; optional `placeholder`, `rows`, `disabled`, `readOnly` |
+| `mountDisclosure` | `label`, `expanded`, `content`, `onChange`; optional `disabled` |
+| `mountOptionList` | `label`, `mode: "single" \| "multiple"`, `options`, `selected` keys, `onChange`; optional `disabled` |
+| `mountAnsweredOptions` | `label`, `options` with explicit selected/correct flags |
+| `mountConfidencePicker` | `label`, `value: 0 \| 30 \| 50 \| 70 \| 90 \| 100`, `onChange`; optional `disabled` |
+| `mountConfidenceReadout` | `label`, finite percentage `value` from 0–100 |
 | `mountSettingsRows` | `{rows}` as described below |
 | `mountWorkerResult` | `label`, terminal `status`, `text`; optional `content`, `presentation` |
 | `mountMarkdown` | `text` (complete static Markdown) |
@@ -429,6 +441,106 @@ There are no arbitrary CSS, geometry or keyboard overrides.
 text and a `color-mix(in oklab, color 15%, transparent)` background; omission is neutral.
 Invalid types/color syntax (including CSS-wide keywords) reject atomically. No scoring,
 persistence, click behavior or live announcement is implied.
+
+**Standalone controls.** Use the native switches, thin select, segmented radios,
+range, checkbox, text/number input, textarea and disclosure directly in views, dialogs,
+or editor bodies. They are not settings rows: no validation callback, automatic save,
+commit-on-blur, normalization, pending lock or inline error message is implied. Supply
+accepted values with `update` (and `disabled` while awaiting work, if desired). Text
+and number inputs publish live strings, including empty strings, without trimming or
+conversion. A browser number editor can report an empty string for an incomplete token;
+keep anything important in plugin-owned draft state. `min`/`max`/`step` on a number input
+are browser affordances, not save validation. `mountSlider` requires finite inclusive
+bounds and an aligned value (`step` defaults to 1); `display` changes visible value text
+only, and `showLabel` defaults to true. Options of selects/segments must have unique
+values and include the controlled value; they may be individually disabled. A checkbox's
+`indeterminate` bit is independently caller-controlled, not a third saved value.
+
+All interactive new mounts return `PluginFocusableWidgetHandle` with `focus()` in addition
+to update/dispose. Focus goes to the real control (selected or first enabled option for a
+choice group), does nothing before render or after disposal, and cannot steal focus
+from a hidden, disabled or covered surface. Choice focus resolves the accepted keys and
+order even between `update` and the next render, considering only currently rendered,
+eligible controls. There is no autofocus on update or change to
+the app-wide Tab/Shift+Tab policy. Labels supply required nonblank accessible names;
+toggle/select/checkbox/input/textarea labels are not automatically visible headings.
+The segmented labels and disclosure trigger show visible text. Focused segmented
+radios use local arrows (and Home/End) to move and propose the new choice. A disclosure mounts
+its `PluginUiContent` only when expanded; collapse, replacement or expiry aborts the
+content's signal and runs cleanup, including late async cleanup. No persisted expansion
+or built-in Why semantics is added.
+
+**Question option presentation.** `mountOptionList` shares the native question-row
+shell and selection marks. It accepts options with unique stable `key`, accessible
+`label` (plain visible text by default), optional `letter`, `description` (Markdown),
+`disabled`, and either `markdown` or `content` as a visual label override. The latter
+is the usual signal-scoped `PluginUiContent`; it is a *noninteractive* slot, not a nested
+editor/button. Option Markdown uses the built-in renderer with passive links;
+descriptions remain accessible alongside the option's name. Keep mount
+function identities stable and retain drafts outside content DOM. Row removal/content
+replacement/disposal abort the relevant content mount. The plugin owns order and selected
+keys; single mode allows zero or one and clicking an option picks it; multiple mode
+allows independent toggles. Use Up/Down to walk enabled rows when focused and Space to
+activate; normal button Enter behavior remains subject to host submission rules in
+native sessions. A widget's local Space/arrow operations take precedence over the
+unrelated native question's row/rail shortcuts when that widget is focused, without
+changing the host's Tab, Enter or Escape rules. This is not the
+native dock's global keyboard machine and it adds no special “Other” or “I don't know”
+answer semantics.
+
+`mountAnsweredOptions` shares the native static answered rows. Each option supplies
+`selected: boolean` and optional `correct: boolean`. Omit `correct` for ungraded paint;
+provide it only when you already have that information. Selected correct/incorrect rows
+show green/red marks and tints; unselected correct rows show an outline/check; unselected
+incorrect rows remain neutral. These flags are presentation, not an assessment or
+score schema. No host answer is looked up, correctness computed, grade saved, or mastery
+updated. Combine with badges, Markdown and disclosures as needed. `mountConfidencePicker`
+uses the exact native six stops, rail, ticks and thumb; focused arrow/Home/End keys walk
+stops, and a disabled picker shows “—”. `mountConfidenceReadout` uses the static rail
+and percentage without a thumb, including non-stop historical percentages. Neither
+control owns a native confidence record or adds confidence to submission payloads.
+
+**In a question/problem editor.** Use its own mount signal and publish drafts through the
+existing editor context. The host still owns Enter submission, Tab field cycling, Escape
+and reserved Mod+Enter. `handleKeyDown` is the editor's opt-in override for plain
+Tab/Enter/Shift+Enter/Escape; returning `"handled"` claims the event: you own the action (or intentional suppression), not a
+reliance on the browser's default. Space and local arrow keys
+retain their ordinary widget behavior. No synthetic key dispatch or private host DOM
+queries are needed. Here is an editor body for a plugin whose answer schema is a string
+choice `"a" | "b"` (the backend registration is separate):
+
+```js
+mountAnswerEditor(container, context) {
+  const selected = answer => answer.status !== "empty" &&
+    ["a", "b"].includes(answer.value) ? [answer.value] : [];
+  let active = context.active;
+  const options = [{ key: "a", label: "First" }, { key: "b", label: "Second" }];
+  const widget = ctx.ui.mountOptionList(container, {
+    label: "Choose an answer", mode: "single", options,
+    selected: selected(context.answer), disabled: !active,
+    onChange(keys) {
+      if (!active || context.signal.aborted) return;
+      widget.update({ selected: keys });
+      context.onChange(keys.length ? { status: "ready", value: keys[0] }
+        : { status: "empty" });
+    },
+  }, { signal: context.signal });
+  return {
+    update({ answer, active: nextActive }) {
+      active = nextActive;
+      widget.update({ selected: selected(answer), disabled: !active });
+    },
+    focus() { widget.focus(); },
+    dispose() { widget.dispose(); },
+    // No override: Enter submits through host; Tab cycles existing host fields.
+  };
+}
+```
+
+The same pattern works in a practice problem's `mountSubmissionEditor`, using its
+`submission` state rather than `answer`. Pass input editing strings separately from any
+plugin assessment. `mountAnsweredOptions` can be used in `mountAnswered`/`mountSubmitted`
+with caller-supplied historical flags, without affecting the host's saved result.
 
 **Markdown.** `mountMarkdown` uses the actual shared host pipeline for math, highlighted
 code, tables, callouts, Mermaid, images and typography, with built-ins only: registered
@@ -524,7 +636,12 @@ per-plugin process or forced termination of uncooperative code.
 Register JSON-compatible operations with `ctx.handle(name, handler)` and call them
 from the frontend with `await ctx.call(name, input)`. This routes only to that plugin,
 not arbitrary HTTP endpoints. Validate inputs, expose genuine errors, and use atomic
-writes for important plugin-owned state under `ctx.dataDirectory`.
+writes for important plugin-owned state under `ctx.dataDirectory`. Keep secrets such as
+API keys in `credentials.json` directly in `ctx.dataDirectory`. The shared agent file
+access guard refuses reads of that filename and its `.credentials.json-<uuid>.tmp`
+atomic-write temporary; recursive file searches skip them. This is a filename/location
+convention, not a secret store, sandbox, content scanner or guarantee that file names
+are hidden. Other plugin data remains subject to the ordinary file access policy.
 
 `ctx.learning` is read-only:
 
