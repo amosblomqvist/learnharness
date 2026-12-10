@@ -6,7 +6,7 @@ import { finishDictation, useDictation, useDictationTarget, type Dictation } fro
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useDictationLanguage } from "../components/dictation-preference.ts";
 import { isDictationActive, useDictationActive } from "../components/dictation-state.ts";
-import type { UserSettings } from "../src/core/index.ts";
+import type { AppleSpeechStatus, UserSettings } from "../src/core/index.ts";
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -77,6 +77,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		stops: 0,
 		appends: [] as string[],
 		claimed: undefined as ((text: string) => void) | undefined,
+		apple: { available: true, state: "ready", locale: "pl_PL", label: "Polish (Poland)", locales: [] } as AppleSpeechStatus,
 	};
 	let initialRead = delayedRead;
 	if (initialRead) void initialRead.then(() => { initialRead = undefined; });
@@ -94,6 +95,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/stt/token") return Response.json({ token: "test-token" });
 			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
+			if (url === "/api/stt/apple") return Response.json(state.apple);
 			if (url === "/api/keys") return Response.json({ keys: [{ id: "OPENAI_API_KEY", present: true }, { id: "GROQ_API_KEY", present: true }] });
 			if (url.startsWith("/api/stt/transcribe/")) {
 				state.uploads.push({ url, init: init! });
@@ -161,7 +163,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
 
-for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
+for (const engine of ["parakeet", "apple", "custom", "openai", "groq"] as const) {
 	test(`${engine}: one batch, drained tail, immutable engine and original destination`, async () => {
 		const f = await fixture();
 		f.state.record.dictation = { engine, language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech" };
@@ -252,6 +254,19 @@ test("removing a legacy Deepgram key in another window leaves no engine selected
 	assert.equal(f.state.captures, 0);
 	assert.equal(Socket.all.length, 0);
 	assert.match(f.dictation.error!, /Choose a dictation engine/);
+	assert.equal(f.dictation.setupRow, "dictation");
+});
+
+for (const [apple, message] of [
+	[{ available: false }, /Apple Speech isn't available on this computer/],
+	[{ available: true, state: "missing", locale: "de_DE", label: "German (Germany)", locales: [] }, /Download the German \(Germany\) speech model/],
+	[{ available: true, state: "downloading", fraction: 0.4, locale: "de_DE", label: "German (Germany)", locales: [] }, /Download the German \(Germany\) speech model/],
+] as const) test(`Apple Speech refuses before the mic opens when ${apple.available ? `the model is ${apple.state}` : "unavailable"}`, async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "apple" }; f.state.apple = apple as AppleSpeechStatus; await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.captures, 0);
+	assert.equal(f.state.uploads.length, 0);
+	assert.match(f.dictation.error!, message);
 	assert.equal(f.dictation.setupRow, "dictation");
 });
 

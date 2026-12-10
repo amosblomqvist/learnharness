@@ -1,6 +1,7 @@
 export const DICTATION_ENGINES = [
 	{ id: "deepgram", label: "Deepgram", keyId: "DEEPGRAM_API_KEY" },
 	{ id: "parakeet", label: "Parakeet (on-device)" },
+	{ id: "apple", label: "Apple Speech (on-device)" },
 	{ id: "custom", label: "Custom transcription server" },
 	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
 	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
@@ -9,6 +10,32 @@ export type DictationEngineId = (typeof DICTATION_ENGINES)[number]["id"];
 export function isDictationEngineId(value: unknown): value is DictationEngineId {
 	return DICTATION_ENGINES.some(engine => engine.id === value);
 }
+/** A language Apple's on-device recognizer (macOS 26+) supports on this Mac.
+ * `id` is Apple's locale identifier (en_US); `installed` means macOS has its model. */
+export interface AppleSpeechLocale {
+	id: string;
+	label: string;
+	installed: boolean;
+}
+
+/** The chosen language's model, which macOS downloads and owns. */
+export type AppleSpeechModelState =
+	| { state: "missing"; error?: string }
+	| { state: "downloading"; fraction: number }
+	| { state: "ready" };
+
+/** GET /api/stt/apple. Unavailable where the server can't run Apple's
+ * recognizer (not macOS 26+, or no helper); otherwise the language in use
+ * (the saved one, else the Mac's) and its model. */
+export type AppleSpeechStatus =
+	| { available: false }
+	| (AppleSpeechModelState & { available: true; locale: string; label: string; locales: AppleSpeechLocale[] });
+
+/** Apple locale identifiers: letters, digits, "_" and "-" (en_US, zh-Hant_TW). */
+export function isAppleLocaleId(value: unknown): value is string {
+	return typeof value === "string" && /^[A-Za-z]{2,3}(?:[_-][A-Za-z0-9]{2,8}){0,3}$/.test(value);
+}
+
 export const GROQ_DICTATION_MODELS = ["whisper-large-v3-turbo", "whisper-large-v3"] as const;
 export type GroqDictationModel = (typeof GROQ_DICTATION_MODELS)[number];
 export function isGroqDictationModel(value: unknown): value is GroqDictationModel {

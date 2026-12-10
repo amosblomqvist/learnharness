@@ -1,6 +1,6 @@
 "use client";
 
-import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES } from "@/src/core";
+import { deepgramListenUrl, DICTATION_MAX_PCM_BYTES, DICTATION_ENGINES, type AppleSpeechStatus } from "@/src/core";
 import type { DictationRunConfig } from "./dictation-preference";
 
 export const DICTATION_KEYLESS = "Dictation needs a Deepgram key";
@@ -207,6 +207,12 @@ export async function startDictationSession(config: DictationRunConfig, events: 
 		const response = await fetch("/api/stt/local", { signal });
 		const status = await response.json() as { model?: { state?: string } };
 		if (!response.ok || status.model?.state !== "ready") throw new DictationSetupError("Download the Parakeet speech model", "dictation");
+	} else if (config.engine === "apple") {
+		const response = await fetch("/api/stt/apple", { signal });
+		const status = await response.json() as AppleSpeechStatus;
+		if (!response.ok || typeof status?.available !== "boolean") throw new Error("Could not check Apple Speech");
+		if (!status.available) throw new DictationSetupError("Apple Speech isn't available on this computer", "dictation");
+		if (status.state !== "ready") throw new DictationSetupError(`Download the ${status.label} speech model`, "dictation");
 	} else if (config.engine === "custom") {
 		if (!config.customBaseUrl || !config.customModel) throw new DictationSetupError("Set up the transcription server", "dictation");
 	} else {

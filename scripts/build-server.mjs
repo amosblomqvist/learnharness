@@ -10,6 +10,7 @@
  * build-only paths the tracer sweeps in: plugin authoring projects,
  * old installers and the development Electron runtime. Broad trace exclusions break externals.
  */
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { validateCorePackages } from "./build-core-plugins.mjs";
@@ -185,6 +186,30 @@ const hashedModules = path.join(STANDALONE, ".next", "node_modules");
 if (exists(hashedModules) && fs.readdirSync(hashedModules).some((name) => name.startsWith("sherpa-onnx"))) {
 	console.error("[build-server] REFUSING: app bundle imports sherpa-onnx; only the unbundled worker may load it.");
 	process.exit(1);
+}
+
+// Apple Speech (macOS 26+): the "apple" dictation engine runs bin/apple-speech
+// (src/server/local-stt/apple.ts). It needs an SDK from Xcode 26 or later.
+// Without one the app still works and doesn't offer Apple Speech, so only a
+// build that sets LH_REQUIRE_APPLE_SPEECH=1 (the release) fails here.
+if (process.platform === "darwin") {
+	const appleSpeechSource = path.join(ROOT, "src", "server", "local-stt", "apple-speech.swift");
+	const out = path.join(STANDALONE, "bin", "apple-speech");
+	let built = false;
+	if (exists(appleSpeechSource)) {
+		const { appleSpeechSwiftcArgs } = await import("../src/server/local-stt/apple.ts");
+		fs.mkdirSync(path.dirname(out), { recursive: true });
+		built = spawnSync("xcrun", [...appleSpeechSwiftcArgs(), appleSpeechSource, "-o", out], { stdio: "inherit" }).status === 0;
+	}
+	if (built) {
+		console.log("[build-server] built bin/apple-speech");
+	} else if (process.env.LH_REQUIRE_APPLE_SPEECH === "1") {
+		console.error("[build-server] REFUSING: bin/apple-speech did not compile (LH_REQUIRE_APPLE_SPEECH=1). Select Xcode 26 or later.");
+		process.exit(1);
+	} else {
+		fs.rmSync(out, { force: true });
+		console.warn("[build-server] bin/apple-speech did not compile (needs Xcode 26+); this build won't offer Apple Speech dictation.");
+	}
 }
 
 console.log("[build-server] server payload ready:", STANDALONE);
