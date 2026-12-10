@@ -158,7 +158,8 @@ describe("GET /api/stt/token", () => {
 		assert.equal(body.message, "Deepgram grant returned no token");
 	});
 
-	it("returns 502 when fetch throws a network error", async () => {
+	it("returns a generic 502 and logs only a summary for an unclassified error", async (t) => {
+		const log = t.mock.method(console, "error", () => {});
 		process.env.DEEPGRAM_API_KEY = "dg-test-key-0123456789";
 		globalThis.fetch = (async () => {
 			throw new Error("network down");
@@ -169,6 +170,65 @@ describe("GET /api/stt/token", () => {
 
 		assert.equal(res.status, 502);
 		assert.equal(body.message, "Deepgram unreachable");
+		assert.deepEqual(log.mock.calls.map(call => call.arguments), [["[stt] Deepgram unreachable"]]);
+	});
+
+	it("names every failed connect attempt when happy-eyeballs gives up", async (t) => {
+		t.mock.method(console, "error", () => {});
+		process.env.DEEPGRAM_API_KEY = "dg-test-key-0123456789";
+		const cause = Object.assign(
+			new AggregateError([
+				Object.assign(new Error("connect ETIMEDOUT 4.53.203.19:443"), { code: "ETIMEDOUT", address: "4.53.203.19", port: 443 }),
+				Object.assign(new Error("connect ENETUNREACH 64:ff9b::435:cb13:443"), { code: "ENETUNREACH", address: "64:ff9b::435:cb13", port: 443 }),
+			]),
+			{ code: "ETIMEDOUT" },
+		);
+		globalThis.fetch = (async () => {
+			throw new TypeError("fetch failed", { cause });
+		}) as typeof fetch;
+
+		const res = await GET();
+		const body = (await res.json()) as { message?: string };
+
+		assert.equal(res.status, 502);
+		assert.equal(body.message, "Deepgram unreachable (ETIMEDOUT 4.53.203.19:443, ENETUNREACH [64:ff9b::435:cb13]:443)");
+	});
+
+	it("names the host when DNS lookup fails", async (t) => {
+		t.mock.method(console, "error", () => {});
+		process.env.DEEPGRAM_API_KEY = "dg-test-key-0123456789";
+		const cause = Object.assign(new Error("getaddrinfo ENOTFOUND api.deepgram.com"), { code: "ENOTFOUND", hostname: "api.deepgram.com" });
+		globalThis.fetch = (async () => {
+			throw new TypeError("fetch failed", { cause });
+		}) as typeof fetch;
+
+		const res = await GET();
+		const body = (await res.json()) as { message?: string };
+
+		assert.equal(res.status, 502);
+		assert.equal(body.message, "Deepgram unreachable (ENOTFOUND api.deepgram.com)");
+	});
+
+	it("bounds network diagnostics and omits unrecognized fields from both response and log", async (t) => {
+		const log = t.mock.method(console, "error", () => {});
+		process.env.DEEPGRAM_API_KEY = "dg-test-key-0123456789";
+		const cause = new AggregateError([
+			{ code: "UNCLASSIFIED_FIXTURE", hostname: "unrelated.example" },
+			{ code: "ETIMEDOUT", address: "not-an-address", port: 443, hostname: "unrelated.example" },
+			{ code: "ECONNREFUSED", address: "192.0.2.1", port: 65536 },
+			{ code: "ENETUNREACH", address: "fe80::1%fixture", port: 443 },
+			...Array.from({ length: 12 }, () => ({ code: "EAI_AGAIN" })),
+		], "aggregate fixture message");
+		globalThis.fetch = (async () => {
+			throw new TypeError("outer fixture message", { cause });
+		}) as typeof fetch;
+
+		const res = await GET();
+		const body = (await res.json()) as { message?: string };
+		const expected = "Deepgram unreachable (ETIMEDOUT, ECONNREFUSED, ENETUNREACH, EAI_AGAIN, EAI_AGAIN, EAI_AGAIN, EAI_AGAIN)";
+		assert.equal(res.status, 502);
+		assert.equal(body.message, expected);
+		assert.deepEqual(log.mock.calls.map(call => call.arguments), [[`[stt] ${expected}`]]);
 	});
 
 	it("returns 200 with token when upstream 200 includes access_token", async () => {
