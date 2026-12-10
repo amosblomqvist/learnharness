@@ -857,29 +857,25 @@ export function AntigravityInstallationStatus() {
 						<p role="alert" className="text-xs text-error">{status.updates.error}</p>
 					)}
 
+					<p className="text-xs">
+						<span data-testid="antigravity-risk-summary" className="text-warning">
+							{hasUsageOptions ? "Risky usage options enabled. " : ""}
+							Current risk of violating the Antigravity Terms of Service:{" "}
+							{allowBackgroundUse ? "Moderate to high" : hasUsageOptions ? "Moderate" : "Low (not zero)"}.
+						</span>
+						<button
+							type="button"
+							data-testid="antigravity-risk-why"
+							className="ml-1.5 cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+							onClick={() => setRiskInfoOpen(true)}
+						>
+							Why?
+						</button>
+					</p>
+
 					<details className="group/antigravity space-y-3">
 						<summary className="cursor-pointer text-xs text-muted-foreground">
 							Advanced
-							<span
-								data-testid="antigravity-risk-summary"
-								className="ml-2 text-warning"
-							>
-								{hasUsageOptions ? "Risky usage options enabled. " : ""}
-								Current risk of violating the Antigravity Terms of Service:{" "}
-								{allowBackgroundUse ? "Moderate to high" : hasUsageOptions ? "Moderate" : "Low (not zero)"}.
-							</span>
-							<button
-								type="button"
-								data-testid="antigravity-risk-why"
-								className="ml-1.5 cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-								onClick={(e) => {
-									e.preventDefault();
-									e.stopPropagation();
-									setRiskInfoOpen(true);
-								}}
-							>
-								Why?
-							</button>
 						</summary>
 						<div data-testid="antigravity-advanced-options" className="ml-4 space-y-4">
 							<AntigravityTermsNotice
