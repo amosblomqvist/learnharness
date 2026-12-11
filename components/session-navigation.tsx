@@ -1,13 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type Key, type ReactNode } from "react";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
 import { anchorIdFromHash, toolCallAnchorId } from "@/src/core";
 
-/** A tool card's link target (plugins open a session at a call). Hidden when
+/** A tool call's link target (plugins open a session at a call). Hidden when
  * the card renders nothing, so it adds no gap to the message. */
-export function ToolCallAnchor({ toolCallId, children }: { toolCallId?: string; children: ReactNode }) {
-	return <div id={toolCallId ? toolCallAnchorId(toolCallId) : undefined} className="lh-source-passage empty:hidden">{children}</div>;
+export function ToolCallAnchor({ toolCallId, children }: { toolCallId: string; children: ReactNode }) {
+	return <div id={toolCallAnchorId(toolCallId)} className="lh-source-passage empty:hidden">{children}</div>;
+}
+
+/** Renders a transcript part, inside its tool call's anchor when it is one.
+ * Wrapping every tool part in one place gives each card kind (questions,
+ * problems, plugin and built-in cards) a target without per-branch changes. */
+export function withToolCallAnchor(part: { type: string; toolCallId?: string }, key: Key, render: () => ReactNode): ReactNode {
+	const rendered = render();
+	if (!part.type.startsWith("tool-") || !part.toolCallId) return rendered;
+	return <ToolCallAnchor key={key} toolCallId={part.toolCallId}>{rendered}</ToolCallAnchor>;
 }
 
 export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "stopScroll">;
@@ -37,15 +46,8 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
  * frame-chained rAF proved cancellable mid-flight in dev (the owner's
  * every-link-lands-at-bottom report, 2026-10-13) — a synchronous tick that
  * retries until both elements exist has no cancellation window. */
-export function SessionMessageNavigation({ onArrive }: {
-	/** A link landed on its target. The session folds its input dock, which
-	 * can otherwise cover the target (an open problem fills most of a short
-	 * window, and the dock's own scroll fold ignores the jump's scroll). */
-	onArrive?: () => void;
-} = {}) {
+export function SessionMessageNavigation() {
 	const context = useStickToBottomContext();
-	const onArriveRef = useRef(onArrive);
-	onArriveRef.current = onArrive;
 	// ABSORB IDENTITY CHURN (the 2026-10-13 heisenbug): use-stick-to-bottom
 	// re-creates stopScroll (and thus this context) while its initial scroll
 	// settles. Reading it through a ref keeps `jump`'s identity STABLE, so the
@@ -80,11 +82,7 @@ export function SessionMessageNavigation({ onArrive }: {
 		clearFlash();
 		target.classList.add("lh-source-highlight");
 		flash.current = { target, timer: window.setTimeout(clearFlash, 2_000) };
-		// Fold once per link: a re-jump onto a replaced node must not refold a
-		// dock the learner has reopened since.
-		const arrived = lastJump.current?.hash !== hash;
 		lastJump.current = { hash, target };
-		if (arrived) onArriveRef.current?.();
 		return true;
 	}, [clearFlash]);
 
