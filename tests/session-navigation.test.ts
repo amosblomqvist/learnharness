@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	firstSourceTextParts, firstTeachingStepByNode, messageAnchorId, messageIdFromHash, propositionSessionHref, sourceTextJumpId, textPartMessageId,
+	anchorIdFromHash, firstSourceTextParts, firstTeachingStepByNode, messageAnchorId, messageIdFromHash,
+	propositionSessionHref, sessionHref, sourceTextJumpId, textPartMessageId, toolCallAnchorId,
 } from "../src/core/session-navigation.ts";
 import { projectView } from "../src/core/view.ts";
 import { newAnswerResult, type LhMessage } from "../src/core/native-messages.ts";
@@ -99,6 +100,25 @@ describe("inline Plan jumps", () => {
 		const newer = teacher("new", [prose("New teaching."), quiz("check")]);
 		assert.equal(firstTeachingStepByNode(projectView([legacy])).get("orbit"), "old");
 		assert.equal(firstTeachingStepByNode(projectView([legacy, newer])).get("orbit"), "new");
+	});
+});
+
+describe("tool-call session links", () => {
+	it("links to a session, or to one tool call in it", () => {
+		assert.equal(sessionHref("chat_a"), "/chat/chat_a");
+		assert.equal(sessionHref("chat_a", ""), "/chat/chat_a");
+		assert.equal(sessionHref("chat /a", "call /%#a"), "/chat/chat%20%2Fa#tool-call%20%2F%25%23a");
+	});
+
+	it("resolves message and tool-call hashes to their DOM anchors", () => {
+		assert.equal(toolCallAnchorId("call_a"), "tool-call_a");
+		assert.equal(anchorIdFromHash("#message-msg_a"), "message-msg_a");
+		assert.equal(anchorIdFromHash("#tool-call_a"), "tool-call_a");
+		const href = sessionHref("c", "call /%#a");
+		assert.equal(anchorIdFromHash(href.slice(href.indexOf("#"))), toolCallAnchorId("call /%#a"));
+		for (const hash of ["", "#", "#tool-", "#message-", "#other-call_a", "#tool-%ZZ"]) {
+			assert.equal(anchorIdFromHash(hash), null, hash);
+		}
 	});
 });
 

@@ -1,8 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
-import { messageAnchorId, messageIdFromHash } from "@/src/core";
+import { anchorIdFromHash, toolCallAnchorId } from "@/src/core";
+
+/** A tool card's link target (plugins open a session at a call). Hidden when
+ * the card renders nothing, so it adds no gap to the message. */
+export function ToolCallAnchor({ toolCallId, children }: { toolCallId?: string; children: ReactNode }) {
+	return <div id={toolCallId ? toolCallAnchorId(toolCallId) : undefined} className="lh-source-passage empty:hidden">{children}</div>;
+}
 
 export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "stopScroll">;
 
@@ -31,8 +37,15 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
  * frame-chained rAF proved cancellable mid-flight in dev (the owner's
  * every-link-lands-at-bottom report, 2026-10-13) — a synchronous tick that
  * retries until both elements exist has no cancellation window. */
-export function SessionMessageNavigation() {
+export function SessionMessageNavigation({ onArrive }: {
+	/** A link landed on its target. The session folds its input dock, which
+	 * can otherwise cover the target (an open problem fills most of a short
+	 * window, and the dock's own scroll fold ignores the jump's scroll). */
+	onArrive?: () => void;
+} = {}) {
 	const context = useStickToBottomContext();
+	const onArriveRef = useRef(onArrive);
+	onArriveRef.current = onArrive;
 	// ABSORB IDENTITY CHURN (the 2026-10-13 heisenbug): use-stick-to-bottom
 	// re-creates stopScroll (and thus this context) while its initial scroll
 	// settles. Reading it through a ref keeps `jump`'s identity STABLE, so the
@@ -56,17 +69,22 @@ export function SessionMessageNavigation() {
 	const jump = useCallback((): boolean => {
 		const { scrollRef, stopScroll } = contextRef.current;
 		const hash = window.location.hash;
-		const messageId = messageIdFromHash(hash);
+		const anchorId = anchorIdFromHash(hash);
 		const main = scrollRef.current;
-		const target = messageId ? document.getElementById(messageAnchorId(messageId)) : null;
-		if (!main || !target || !main.contains(target)) return false;
+		const target = anchorId ? document.getElementById(anchorId) : null;
+		// A hidden target (a tool call whose card renders nothing) has no box to scroll to.
+		if (!main || !target || !main.contains(target) || target.getClientRects().length === 0) return false;
 		if (lastJump.current?.hash === hash && lastJump.current.target === target) return true;
 		stopScroll();
 		scrollSessionTarget(target, main, { scrollRef, stopScroll });
 		clearFlash();
 		target.classList.add("lh-source-highlight");
 		flash.current = { target, timer: window.setTimeout(clearFlash, 2_000) };
+		// Fold once per link: a re-jump onto a replaced node must not refold a
+		// dock the learner has reopened since.
+		const arrived = lastJump.current?.hash !== hash;
 		lastJump.current = { hash, target };
+		if (arrived) onArriveRef.current?.();
 		return true;
 	}, [clearFlash]);
 
