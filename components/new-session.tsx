@@ -140,7 +140,8 @@ export function DraftShell({
 	 * re-render cannot eat the dictated tail. */
 	const handleSend = () => {
 		if (dictation.active) {
-			void dictation.finish().then(onSend);
+			// Failed transcription stays visible in the dictation bar, with the draft intact.
+			void dictation.finish().then(onSend, () => {});
 			return;
 		}
 		onSend();

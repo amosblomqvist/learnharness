@@ -332,10 +332,13 @@ describe("send (one input event, verbatim consumption)", () => {
 		// remount of the whole transcript, mermaid included).
 		const idMid = (assistants[0] as { id?: string }).id;
 		assert.match(idMid ?? "", /^c_/, "client-minted slot id");
+		assert.equal(m.getState().activeMarkdownPartId, `${idMid}-t0`);
 
 		push({ type: "message_end", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Hello world" }], stopReason: "stop" } });
 		await settle();
 		assert.equal(m.getState().nativeMessages.at(-1)?.id, idMid, "same live slot through message_end, before canonical adoption");
+		assert.equal(m.getState().status, "streaming", "the turn has not settled yet");
+		assert.equal(m.getState().activeMarkdownPartId, undefined, "message_end makes completed prose static immediately");
 		push({ type: "agent_end", messages: [] });
 		push("[DONE]");
 		await done;
