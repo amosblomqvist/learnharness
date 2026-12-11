@@ -301,8 +301,8 @@ export interface ChatSummary {
 	/** Normalized kind (absent record field reads as teach). */
 	kind: ChatKind;
 	messageCount: number;
-	/** Transcript-derived phase: probe ends at successful probe_done completion;
-	 * plan ends at the first node-tagged teaching question call, not its answer. */
+	/** Transcript-derived phase. An explanation-first request goes directly to teach.
+	 * Otherwise probe_done starts planning and the first tagged question starts teaching. */
 	phase: Phase3;
 	/** An unanswered quiz/ask question is waiting for the learner. */
 	pendingQuestion: boolean;

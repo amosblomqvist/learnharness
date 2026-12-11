@@ -2,7 +2,8 @@
  * Teaching-session phases derived sequentially from transcript events,
  * not from plan-tree occupancy or an explicit plan-acceptance flag:
  *
- * - probe: until probe_done has a successful tool result.
+ * - An explicit explain-first choice moves directly to teach.
+ * - Otherwise probe lasts until probe_done has a successful tool result.
  * - plan: after probe completion, until a node-tagged teaching question call.
  * - teach: from that first call onward, without waiting for its answer.
  *
@@ -63,6 +64,7 @@ function advance(
 ): Phase3 {
 	if (!parts) return phase;
 	for (const part of parts) {
+		if (phase === "probe" && part.type === "data-explain-first") return "teach";
 		// STRICTLY SEQUENTIAL: probe → plan only via a concluded probe_done,
 		// plan → teach only via the first nodeId-tagged quiz CALL (the call,
 		// not its answer — an errored-and-retried call still proves teaching
@@ -151,6 +153,7 @@ export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): 
 	const concluded = probeDoneResultIds(messages.slice(0, last + 1));
 	for (let i = 0; i <= last; i++) {
 		const m = messages[i]!;
+		if (phase === "probe" && m.role === "custom" && m.customType === "explain-first") return "teach";
 		const role = (m as { role?: string }).role;
 		if (role === "toolResult") {
 			if (phase === "probe" && concluded.has(m.id)) phase = "plan";

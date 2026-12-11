@@ -421,6 +421,13 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			});
 			return;
 		}
+		case "explain-first": {
+			out.push({
+				id: marker.id, role: "user",
+				parts: [{ type: "data-explain-first", id: marker.id, data: marker.details }],
+			});
+			return;
+		}
 		case "probe-handoff": {
 			out.push({
 				id: marker.id,
