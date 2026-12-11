@@ -116,6 +116,7 @@ function fixture(
 		autoRetryEmptyResponses?: boolean;
 		allowBackgroundUse?: boolean;
 		allowPluginInference?: boolean;
+		compactionModel?: { provider: string; id: string };
 	} = { enabled: true },
 ) {
 	const calls: string[] = [];
@@ -127,6 +128,7 @@ function fixture(
 	let autoRetryEmptyResponses = initial.autoRetryEmptyResponses;
 	let allowBackgroundUse = initial.allowBackgroundUse;
 	let allowPluginInference = initial.allowPluginInference;
+	let compactionModel = initial.compactionModel;
 
 	globalThis.fetch = (async (url, init) => {
 		const method = init?.method ?? "GET";
@@ -144,6 +146,7 @@ function fixture(
 						autoRetryEmptyResponses,
 						allowBackgroundUse,
 						allowPluginInference,
+						compactionModel,
 					},
 				},
 			});
@@ -160,6 +163,7 @@ function fixture(
 			autoRetryEmptyResponses = body.autoRetryEmptyResponses;
 			allowBackgroundUse = body.allowBackgroundUse;
 			allowPluginInference = body.allowPluginInference;
+			compactionModel = body.compactionModel;
 			return Response.json({
 				settings: {
 					version: 1,
@@ -172,6 +176,7 @@ function fixture(
 						autoRetryEmptyResponses,
 						allowBackgroundUse,
 						allowPluginInference,
+						compactionModel,
 					},
 				},
 			});
@@ -1181,4 +1186,25 @@ test("Antigravity ToS risk documentation exists and is linked from docs/antigrav
 	assert.match(riskDoc, /\*\*Low\*\* \*\(default\)\*/);
 	assert.match(riskDoc, /Gemini API key/);
 	assert.match(mainDoc, /antigravity-tos-risks\.md/);
+});
+
+test("Follow cheap slot clears a chosen compaction model", async () => {
+	const puts: Record<string, unknown>[] = [];
+	const calls = fixture({}, { enabled: true, compactionModel: { provider: "openai", id: "gpt-5.6-luna" } });
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async (url, init) => {
+		if (url === "/api/settings/antigravity") puts.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+		if (url === "/api/models") return Response.json({ models: [], providers: [], slots: { strong: null, cheap: null, vision: null }, defaults: null, rolePins: {} });
+		return realFetch(url, init);
+	}) as typeof fetch;
+	await mount();
+	openAdvanced();
+	const trigger = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-compaction-model"]')!;
+	assert.match(trigger().textContent ?? "", /gpt-5\.6-luna/i);
+	await act(async () => trigger().click());
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-compaction-follow-cheap"]')!.click());
+	assert.equal(puts.length, 1);
+	assert.equal("compactionModel" in puts[0]!, false, "following the cheap slot drops the saved pick");
+	assert.doesNotMatch(trigger().textContent ?? "", /luna/i);
+	void calls;
 });

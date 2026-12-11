@@ -362,7 +362,8 @@ export function AntigravityInstallationStatus() {
 		nextAckContextPreloading = ackContextPreloading,
 		nextAllowPluginInference = allowPluginInference,
 		nextAutoRetryEmptyResponses = autoRetryEmptyResponses,
-		nextCompactionModel = compactionModel,
+		// null = follow the cheap slot (undefined would keep the current pick).
+		nextCompactionModel: AntigravitySettings["compactionModel"] | null = compactionModel,
 	): Promise<boolean> => {
 		const controller = new AbortController();
 		settingsWrite.current = controller;
@@ -1276,7 +1277,8 @@ function AntigravityCompactionModelRow({ value, allowBackgroundUse, disabled, on
 	value: AntigravitySettings["compactionModel"];
 	allowBackgroundUse: boolean;
 	disabled: boolean;
-	onChange: (next: AntigravitySettings["compactionModel"]) => void;
+	/** null follows the cheap slot. */
+	onChange: (next: AntigravitySettings["compactionModel"] | null) => void;
 }) {
 	const { catalog } = useModelCatalog();
 	const [open, setOpen] = useState(false);
@@ -1316,7 +1318,7 @@ function AntigravityCompactionModelRow({ value, allowBackgroundUse, disabled, on
 							type="button"
 							data-testid="antigravity-compaction-follow-cheap"
 							className="rounded-md px-2 py-1.5 text-left hover:bg-muted"
-							onClick={() => { setOpen(false); onChange(undefined); }}
+							onClick={() => { setOpen(false); onChange(null); }}
 						>
 							Follow cheap slot{cheap ? ` (${prettyModel(cheap.id)})` : ""}
 						</button>
