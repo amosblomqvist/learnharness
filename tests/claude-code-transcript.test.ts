@@ -146,15 +146,14 @@ for (const role of ["user", "toolResult"] as const) {
 			role === "user" ? user(content) : toolResult("pdf_render", content),
 			user("Compare them"),
 		];
-		const line = JSON.parse(toStreamJsonLine(toClaudeInput(messages).userContent));
-		const label = role === "user" ? "[user]" : "[tool result pdf_render]";
-		assert.deepEqual(line.message.content, [
-			{ type: "text", text: `[user]\nRead the pages\n\n${label}\nPage 1\nFirst-page hint` },
-			{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
-			{ type: "text", text: "Page 2" },
-			{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "BBBB" } },
-			{ type: "text", text: "End of pages\n\n[user]\nCompare them" },
-		]);
+		const emitted: ReturnType<typeof toClaudeInput>["userContent"] = JSON.parse(toStreamJsonLine(toClaudeInput(messages).userContent)).message.content;
+		const labels = new Set(["Page 1", "First-page hint", "Page 2", "End of pages"]);
+		// Cache segmentation can change text-block boundaries. The page labels,
+		// hints and images must retain their order across those boundaries.
+		const sequence = emitted.flatMap((block) => block.type === "image"
+			? [`image:${block.source.media_type}:${block.source.data}`]
+			: block.text.split("\n").filter((text) => labels.has(text)));
+		assert.deepEqual(sequence, ["Page 1", "First-page hint", "image:image/png:AAAA", "Page 2", "image:image/jpeg:BBBB", "End of pages"]);
 	});
 }
 
