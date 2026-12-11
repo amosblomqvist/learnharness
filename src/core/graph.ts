@@ -352,7 +352,25 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 		else list.push(entry);
 	}
 	const droppedKeys = new Set<string>();
-	for (const candidates of byConclusion.values()) {
+	// A premise appearing in an ancestor chain is not sufficient by itself:
+	// all co-premises must be available before that chain can fire. Exclude
+	// the conclusion being judged so a cycle cannot justify its own removal.
+	const derivesPremises = (available: string[], wanted: string[], conclusion: string): boolean => {
+		const reachable = new Set(available);
+		let changed = true;
+		while (changed) {
+			changed = false;
+			for (const line of lines) {
+				if (line.conclusion === conclusion || reachable.has(line.conclusion)) continue;
+				if (line.premises.every((premise) => reachable.has(premise))) {
+					reachable.add(line.conclusion);
+					changed = true;
+				}
+			}
+		}
+		return wanted.every((premise) => reachable.has(premise));
+	};
+	for (const [conclusion, candidates] of byConclusion) {
 		candidates.sort(
 				(a, b) =>
 					a.premises.length - b.premises.length ||
@@ -372,7 +390,8 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 					for (const p of k.premises) {
 						for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
 					}
-					return candidate.premises.every((p) => covered.has(p));
+					return candidate.premises.every((p) => covered.has(p)) &&
+						derivesPremises(candidate.premises, k.premises, conclusion);
 			});
 			if (redundant) droppedKeys.add(candidate.key);
 			else kept.push(candidate);
