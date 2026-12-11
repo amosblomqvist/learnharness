@@ -10,10 +10,8 @@ import { useInteractionLayers } from "./interaction-layers";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { rootRem } from "./question-layout";
 import { SIDEBAR_AUTOCLOSE, useSidebar } from "./sidebar";
-import { NATIVE_SIDE_PANEL, panelChromeMinimum, panelExpansionTarget, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
-
-const WIDTH_KEY = "lh:right-panel-width";
-const desiredByDocument = new WeakMap<Document, number>();
+import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, panelChromeMinimum, panelExpansionTarget, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
+import { rightPanelLayouts, type PanelIntent } from "./right-panel-layout";
 const INITIAL = { entries: [], active: null, visible: false } as const;
 const NativePanelChrome = createContext(false);
 export const useRightPanelChrome = () => useContext(NativePanelChrome);
@@ -34,25 +32,25 @@ export function RightPanelRevealButton({ target, floating = false }: { target: P
 const empty = () => INITIAL;
 const subscribeEmpty = () => () => {};
 
-function desiredWidth(element: HTMLElement) {
-	const remembered = desiredByDocument.get(element.ownerDocument);
-	if (remembered !== undefined) return remembered;
-	try {
-		const width = Number(element.ownerDocument.defaultView?.localStorage.getItem(WIDTH_KEY));
-		if (Number.isFinite(width) && width > 0) { desiredByDocument.set(element.ownerDocument, width); return width; }
-	} catch { /* Storage is optional layout memory. */ }
-	return 22 * (parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize) || 16);
+function desiredWidth(element: HTMLElement, state: RightPanelState | undefined) {
+	return state?.getSnapshot().preferredWidth ?? rightPanelLayouts(element.ownerDocument).legacyWidth ?? 22 * rootRem(element.ownerDocument);
 }
 
 /** Full-height companion, sibling of the entire main column. Native and plugin
  * mounts share geometry; hidden/inactive entries retain actual mounted DOM. */
-export function RightPanelRegion({ regionRef: region, native, onNativeClose, onNativeFloat }: { regionRef: RefObject<HTMLElement | null>; native?: ReactNode; onNativeClose?: () => void; onNativeFloat?: () => void }) {
+export function RightPanelRegion({ regionRef: region, native, nativeThread, nativeRestored, nativeTarget, onNativeClose, onNativeFloat }: {
+	regionRef: RefObject<HTMLElement | null>; native?: ReactNode;
+	nativeThread?: { threadId: string; segmentId: string }; nativeRestored?: boolean; nativeTarget?: PluginSurfaceTarget;
+	onNativeClose?: () => void; onNativeFloat?: () => void;
+}) {
 	const interaction = useInteractionLayers();
 	const { requestedOpen: sidebarRequested } = useSidebar();
 	const id = useId();
 	const nativeRoot = useRef<HTMLDivElement>(null);
 	const overlayProbe = useRef<HTMLDivElement>(null);
 	const nativeClose = useRef(onNativeClose); nativeClose.current = onNativeClose;
+	const nativeLayout = useRef({ nativeThread, nativeRestored }); nativeLayout.current = { nativeThread, nativeRestored };
+	const attachedNative = useRef<string | undefined>(undefined);
 	const [state, setState] = useState<RightPanelState>();
 	const [geometry, setGeometry] = useState({ width: 352, total: 0, chromeMinimum: 0 });
 	const snapshot = useSyncExternalStore(state?.subscribe ?? subscribeEmpty, state?.getSnapshot ?? empty, empty);
@@ -76,7 +74,7 @@ export function RightPanelRegion({ regionRef: region, native, onNativeClose, onN
 			const chromeMinimum = panelChromeMinimum(overlayProbe.current?.getBoundingClientRect().width ?? 0, rem);
 			if (previousTotal && (previousTotal !== total || previousChrome !== chromeMinimum)) state.finishMotion();
 			previousTotal = total; previousChrome = chromeMinimum;
-			const width = panelWidth(desiredWidth(element), total, chromeMinimum);
+			const width = panelWidth(desiredWidth(element, state), total, chromeMinimum);
 			const minimumFrame = panelMinimumFrame(chromeMinimum);
 			state.setNarrow(desktop && total < minimumFrame, () => {
 				const outside = Math.max(0, window.innerWidth - body.clientWidth);
@@ -93,28 +91,53 @@ export function RightPanelRegion({ regionRef: region, native, onNativeClose, onN
 		window.addEventListener("resize", measure);
 		const offZoom = window.lh?.onZoom?.(measure);
 		return () => { observer?.disconnect(); offZoom?.(); window.removeEventListener("resize", measure); };
-	}, [state, sidebarRequested]);
+	}, [state, sidebarRequested, snapshot.preferredWidth]);
 	useLayoutEffect(() => {
 		if (!state || !hasNative || !nativeRoot.current) return;
+		const { nativeThread, nativeRestored } = nativeLayout.current;
+		// The real session owns an exact boundary. A retained React tree cannot
+		// re-add its old dock before the new boundary and restore decision.
+		if (nativeThread && findSurfaceBoundary(nativeTarget)?.rightPanel !== state) return;
 		const root = nativeRoot.current;
 		const active = root.ownerDocument.activeElement;
-		state.add({ id: NATIVE_SIDE_PANEL, title: "Side question", root, opener: active instanceof HTMLElement ? active : null, close: () => nativeClose.current?.() });
-		return () => state.remove(NATIVE_SIDE_PANEL, findCurrentSurfaceBoundary(root.ownerDocument)?.rightPanel === state);
-	}, [state, hasNative]);
-	const resize = (desired: number) => {
+		const entry = { id: NATIVE_SIDE_PANEL, title: "Side question", root, opener: !nativeRestored && active instanceof HTMLElement ? active : null, close: () => nativeClose.current?.() };
+		if (nativeThread) {
+			attachedNative.current = JSON.stringify(nativeThread);
+			state.attachRemembered(entry, { id: NATIVE_SIDE_PANEL_IDENTITY, nativeThread }, !nativeRestored);
+		} else state.add(entry);
+		return () => {
+			attachedNative.current = undefined;
+			state.remove(NATIVE_SIDE_PANEL, findCurrentSurfaceBoundary(root.ownerDocument)?.rightPanel === state);
+		};
+	}, [state, hasNative, nativeTarget]);
+	// Switching a pinned conversation updates the exact identity data without
+	// replacing its tab or changing the remembered tab order.
+	useLayoutEffect(() => {
+		if (!state || !nativeThread || nativeRestored || attachedNative.current === undefined || findSurfaceBoundary(nativeTarget)?.rightPanel !== state) return;
+		const key = JSON.stringify(nativeThread);
+		if (key === attachedNative.current) return;
+		attachedNative.current = key;
+		const intent: PanelIntent = { id: NATIVE_SIDE_PANEL_IDENTITY, nativeThread };
+		state.updateIntent(intent);
+	}, [state, nativeThread, nativeRestored, nativeTarget]);
+	const resize = (desired: number, commit = true) => {
 		const root = region.current;
 		const total = root?.parentElement?.clientWidth ?? 0;
 		if (!root || !total) return;
 		const chromeMinimum = panelChromeMinimum(overlayProbe.current?.getBoundingClientRect().width ?? 0, rootRem(root.ownerDocument));
 		const width = panelWidth(desired, total, chromeMinimum);
 		// A drag against a temporary clamp must not replace the preferred width.
-		if (Math.abs(width - panelWidth(desiredWidth(root), total, chromeMinimum)) < 0.5) return;
-		state?.finishMotion();
-		desiredByDocument.set(root.ownerDocument, width);
-		try { root.ownerDocument.defaultView?.localStorage.setItem(WIDTH_KEY, String(width)); } catch { /* optional memory */ }
+		if (Math.abs(width - panelWidth(desiredWidth(root, state), total, chromeMinimum)) < 0.5) return;
+		state?.finishMotion(); state?.setPreferredWidth(width, commit);
 		setGeometry({ total, width, chromeMinimum });
 	};
-	const drag = useRef<{ pointer: number; x: number; width: number } | null>(null);
+	const drag = useRef<{ pointer: number; x: number; width: number; lifetime: AbortSignal | undefined } | null>(null);
+	const finishDrag = (pointer: number) => {
+		const start = drag.current;
+		if (start?.pointer !== pointer) return;
+		drag.current = null;
+		if (start.lifetime === state?.getPageLifetime() && !start.lifetime?.aborted) state?.flushWidth();
+	};
 	return <>
 		{/* Keep the overlay probe in the frame rather than the hidden aside:
 		    its CSS length must remain measurable during auto-suppression. */}
@@ -137,11 +160,11 @@ export function RightPanelRegion({ regionRef: region, native, onNativeClose, onN
 			className="lh-no-drag absolute inset-y-0 -left-1 z-20 w-2 touch-none cursor-col-resize hover:bg-primary/25 focus-visible:bg-primary/25 focus-visible:outline-none"
 			onPointerDown={event => {
 				if (event.button !== 0) return;
-				event.preventDefault(); drag.current = { pointer: event.pointerId, x: event.clientX, width: region.current!.getBoundingClientRect().width };
+				event.preventDefault(); drag.current = { pointer: event.pointerId, x: event.clientX, width: region.current!.getBoundingClientRect().width, lifetime: state?.getPageLifetime() };
 				event.currentTarget.setPointerCapture(event.pointerId);
 			}}
-			onPointerMove={event => { const start = drag.current; if (start?.pointer === event.pointerId) resize(start.width + start.x - event.clientX); }}
-			onLostPointerCapture={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onPointerUp={() => { drag.current = null; }}
+			onPointerMove={event => { const start = drag.current; if (start?.pointer === event.pointerId && start.lifetime === state?.getPageLifetime() && !start.lifetime?.aborted) resize(start.width + start.x - event.clientX, false); }}
+			onLostPointerCapture={event => finishDrag(event.pointerId)} onPointerCancel={event => finishDrag(event.pointerId)} onPointerUp={event => finishDrag(event.pointerId)}
 			onKeyDown={event => {
 				if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 				event.preventDefault(); event.stopPropagation(); resize(geometry.width + (event.key === "ArrowLeft" ? 16 : -16));

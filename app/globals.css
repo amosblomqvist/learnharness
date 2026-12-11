@@ -915,6 +915,20 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	--lh-panel-reveal-offset: 3rem;
 }
 
+/* A chrome-less Home/Draft cover reaches the window drag band. Its pinned
+   close must clear the native overlay when the companion is absent, and
+   leave the floating reveal its own hit target. During explicit Show the
+   companion becomes eligible before its width expands from zero. Keep
+   both reservations through the motion (including the collapsing reveal)
+   to avoid jumping the X into native controls at the start. Ordinary session
+   covers start below the titlebar; a settled companion owns the right edge. */
+[data-page-frame]:has(> [data-right-panel]:is([hidden], [data-right-panel-motion])):has(.lh-wco-reveal) [data-page-surface-corner-close] {
+	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
+}
+[data-page-frame]:has(.lh-wco-reveal:is(:not([hidden]), [data-right-panel-motion])) [data-page-surface-corner-close] {
+	--lh-panel-reveal-offset: 3rem;
+}
+
 /* Plugin action lists scroll without adding visible chrome to the graph rail. */
 .lh-plugin-scroll {
 	scrollbar-width: none;

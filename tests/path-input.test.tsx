@@ -280,6 +280,103 @@ test("native text still materializes completed chips and normalizes a browser pa
 	assert.equal(f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`), null);
 });
 
+test("text-only repaints edit only the changed range of existing nodes, keeping spelling marks", () => {
+	// Chromium drops spelling marks on replaced text nodes and on whole-data
+	// assignment, but keeps them outside a ranged replaceData (#1033).
+	const root = editor();
+	const [chip] = renderPathInput(root, "Thiss is `/notes.pdf` misspeled");
+	const [first, host, last] = Array.from(root.childNodes);
+	const edits: unknown[][] = [];
+	const replaceData = (first as Text).replaceData.bind(first);
+	(first as Text).replaceData = (offset: number, count: number, data: string) => { edits.push([offset, count, data]); replaceData(offset, count, data); };
+
+	const [moved] = renderPathInput(root, "Thiss is not `/notes.pdf` misspeled\n");
+	assert.deepEqual(edits, [[9, 0, "not "]]);
+	assert.ok(root.childNodes[0] === first && root.childNodes[1] === host && root.childNodes[2] === last, "text nodes and chip host survive");
+	assert.ok(moved?.host === chip?.host);
+	assert.deepEqual([moved?.token.start, moved?.token.end], [13, 25]);
+	assert.equal(root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1, "a trailing newline adds the caret placeholder");
+	assert.equal(readPathInput(root), "Thiss is not `/notes.pdf` misspeled\n");
+
+	renderPathInput(root, "Thiss `/notes.pdf` misspeled");
+	assert.deepEqual(edits[1], [6, 7, ""]);
+	assert.equal(root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
+	assert.equal(readPathInput(root), "Thiss `/notes.pdf` misspeled");
+
+	renderPathInput(root, "Thiss misspeled");
+	assert.ok(root.firstChild !== first, "a changed chip sequence still rebuilds");
+	assert.equal(root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`), null);
+	assert.equal(readPathInput(root), "Thiss misspeled");
+
+	// Native editing can leave a run split across adjacent text nodes.
+	const split = editor();
+	const [ab, cd] = [split.ownerDocument.createTextNode("ab"), split.ownerDocument.createTextNode("cd")];
+	split.replaceChildren(ab, cd);
+	renderPathInput(split, "ad");
+	assert.ok(split.childNodes[0] === ab && split.childNodes[1] === cd, "a split run is edited in place");
+	assert.deepEqual([ab.data, cd.data], ["a", "d"]);
+	renderPathInput(split, "a-d");
+	assert.deepEqual([ab.data, cd.data], ["a-", "d"]);
+
+	// A browser-made copy of a chip host (e.g. a drag clone) is never adopted.
+	const cloned = editor();
+	const [original] = renderPathInput(cloned, "a `/notes.pdf` b");
+	const copy = original!.host.cloneNode(true) as HTMLElement;
+	cloned.replaceChild(copy, original!.host);
+	const [fresh] = renderPathInput(cloned, "a `/notes.pdf` bc");
+	assert.ok(fresh?.host !== copy && cloned.contains(fresh!.host), "a foreign host forces a rebuild");
+	assert.equal(readPathInput(cloned), "a `/notes.pdf` bc");
+});
+
+test("Enter after typing into an empty composer keeps the browser-created text node", async () => {
+	// Chromium types beside the empty boundary node rather than into it.
+	const f = await fixture("");
+	await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+	const typed = f.doc.createTextNode("Thiss is misspeled");
+	f.root.prepend(typed);
+	Object.assign(f.selection, { anchorNode: typed, anchorOffset: typed.length, focusNode: typed, focusOffset: typed.length });
+	await f.event("input", { inputType: "insertText" });
+	assert.equal(f.root.childNodes.length, 2, "the native split survives typing");
+	await f.event("beforeinput", { inputType: "insertLineBreak", isComposing: false });
+	assert.equal(f.value, "Thiss is misspeled\n");
+	assert.ok(f.root.firstChild === typed, "Enter edits the typed node instead of replacing it");
+	assert.equal(f.root.childNodes.length, 2, "the empty boundary node is dropped; only the caret placeholder follows");
+	assert.equal(readPathInput(f.root), "Thiss is misspeled\n");
+});
+
+test("Enter, paste, word deletion and undo keep the composer's text nodes, chip and caret", async () => {
+	const initial = "Thiss `/notes.pdf` is misspeled";
+	const f = await fixture(initial);
+	const first = f.root.firstChild;
+	const chip = f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`)!;
+	const text = f.root.lastChild as Text;
+	function assertEdit(value: string) {
+		assert.equal(f.value, value);
+		assert.equal(readPathInput(f.root), value);
+		assert.ok(f.root.childNodes[0] === first && f.root.childNodes[1] === chip && f.root.childNodes[2] === text, "the existing text nodes and chip survive");
+		assert.deepEqual(readPathSelection(f.root), { anchor: value.length, focus: value.length });
+	}
+	f.select(initial.length);
+	await f.event("beforeinput", { inputType: "insertLineBreak", isComposing: false });
+	assertEdit(`${initial}\n`);
+	assert.equal(f.root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1);
+
+	await f.event("paste", { clipboardData: { getData: (type: string) => type === "text/plain" ? "pasted" : "" } });
+	assertEdit(`${initial}\npasted`);
+	assert.equal(f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
+
+	await f.event("beforeinput", {
+		inputType: "deleteWordBackward", isComposing: false,
+		getTargetRanges: () => [{ startContainer: text, startOffset: text.length - "pasted".length, endContainer: text, endOffset: text.length }],
+	});
+	assertEdit(`${initial}\n`);
+	assert.equal(f.root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1);
+
+	await f.event("keydown", { key: "z", metaKey: true });
+	assertEdit(`${initial}\npasted`);
+	assert.equal(f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
+});
+
 test("native typing, token insertion/deletion and undo/redo share one history", async () => {
 	const f = await fixture("a");
 	f.select(1);

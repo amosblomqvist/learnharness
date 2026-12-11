@@ -22,6 +22,8 @@ export interface InteractionLayer {
 	portalRef?: RefObject<HTMLElement | null>;
 	/** Popup origin, for its own explicit thinking/model shortcut only. */
 	anchorRef?: RefObject<HTMLElement | null>;
+	/** A retained popup with a covered or detached origin owns no events. */
+	isAvailable?: () => boolean;
 	focusInitial?: () => void;
 	/** Optional exclusive opening authority, checked before registering DOM. */
 	openingLease?: OpeningLease;
@@ -153,7 +155,8 @@ export function createInteractionLayers() {
 		return false;
 	};
 	const eligible = (id: LayerId) => {
-		if (!get(id)) return false;
+		const layer = get(id);
+		if (!layer || layer.isAvailable?.() === false) return false;
 		const modal = activeModal();
 		return !modal || belongsTo(id, modal.id);
 	};
@@ -501,6 +504,7 @@ export interface UseInteractionLayerOptions {
 	onClose?: InteractionLayer["onClose"];
 	portalRef?: InteractionLayer["portalRef"];
 	anchorRef?: InteractionLayer["anchorRef"];
+	isAvailable?: InteractionLayer["isAvailable"];
 	focusInitial?: InteractionLayer["focusInitial"];
 	openingLease?: OpeningLease;
 }
@@ -525,6 +529,7 @@ export function useInteractionLayer(options: UseInteractionLayerOptions) {
 			onClose: reason => latest.current.onClose?.(reason),
 			portalRef: latest.current.portalRef,
 			anchorRef: latest.current.anchorRef,
+			isAvailable: () => latest.current.isAvailable?.() ?? true,
 			focusInitial: () => latest.current.focusInitial?.(),
 			openingLease,
 		}, effectOwner.current);

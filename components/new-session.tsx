@@ -117,7 +117,7 @@ export function DraftShell({
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const frameRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLElement>(null);
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/chat/new", viewKey: "/chat/new", bodyRef, frameRef, panelRef });
+	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/chat/new", viewKey: `/chat/new:${mode === "practice" ? "practice" : "teach"}`, bodyRef, frameRef, panelRef, panelView: ["draft", mode === "practice" ? "practice" : "teaching"] });
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// draft text (via the parent's onChange — the truth lives there); the
@@ -227,9 +227,7 @@ export function DraftShell({
 							</div>
 						</div>
 					</div>
-					<SurfaceRegion target={surfaceTarget}>
-						<div className="contents pointer-events-auto">{overlay}</div>
-					</SurfaceRegion>
+					<SurfaceRegion target={surfaceTarget}>{overlay}</SurfaceRegion>
 				</div>
 			</div>
 			{/* The floating reopen toggle — pointer-events-none except the

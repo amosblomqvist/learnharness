@@ -1,4 +1,4 @@
-import React, { act, useEffect, useRef } from "react";
+import React, { act, useEffect, useRef, useState } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -24,10 +24,11 @@ const bootstrapGlobals = new Map(["window", "document"].map(key => [key, Object.
 Object.assign(globalThis, { window: bootstrap.window, document: bootstrap.document });
 const { createPluginUiStore, PluginUiHost } = await import("../components/plugin-ui-host.tsx");
 const { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } = await import("../components/ui/tooltip.tsx");
+const { PlanPopup } = await import("../components/plan-block.tsx");
 for (const [key, descriptor] of bootstrapGlobals) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
 
 type Handle = PluginWidgetHandle<PluginSurfaceProps>;
-interface ViewOptions { active?: boolean; viewKey?: string; nativeView?: boolean; settings?: boolean; retainedHidden?: boolean; helper?: boolean; dockedHelper?: boolean; tooltipContainer?: HTMLElement; dictation?: SideThreadHandlers["dictation"] }
+interface ViewOptions { active?: boolean; viewKey?: string; nativeView?: boolean; nativePlan?: boolean; settings?: boolean; retainedHidden?: boolean; helper?: boolean; dockedHelper?: boolean; tooltipContainer?: HTMLElement; dictation?: SideThreadHandlers["dictation"] }
 interface Fixture {
 	ui: PluginUi;
 	store: ReturnType<typeof createPluginUiStore>;
@@ -64,12 +65,13 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 	let token: PluginSurfaceTarget | undefined;
 	let controller!: InteractionLayersController;
 	let helperCloses = 0;
-	let state: Required<Omit<ViewOptions, "tooltipContainer" | "dictation">> & Pick<ViewOptions, "tooltipContainer" | "dictation"> = { active: true, viewKey: "session-a", nativeView: false, settings: false, retainedHidden: false, helper: false, dockedHelper: false };
+	let state: Required<Omit<ViewOptions, "tooltipContainer" | "dictation">> & Pick<ViewOptions, "tooltipContainer" | "dictation"> = { active: true, viewKey: "session-a", nativeView: false, nativePlan: false, settings: false, retainedHidden: false, helper: false, dockedHelper: false };
 	function Boundary() {
 		controller = useInteractionLayers();
 		const body = useRef<HTMLDivElement>(null);
 		const frame = useRef<HTMLElement>(null);
 		const panel = useRef<HTMLElement>(null);
+		const [planClosed, setPlanClosed] = useState(false);
 		token = usePageSurfaceBoundary({ active: state.active, viewKey: state.viewKey, bodyRef: body, frameRef: frame, panelRef: panel });
 		const chromeStyle = useSurfaceChromeStyle(token);
 		return <><button data-chrome="">Top bar</button><aside>Sidebar</aside>
@@ -79,7 +81,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 				{state.helper && <SideThreadPopover state={{ threadId: "helper", segmentId: "segment", messages: [], answering: false, streamText: "", mode: "popover", anchor: { kind: "element", element: document.body } }} chatId="fixture"
 					composer={() => document.querySelector("[data-native-input]")} draft="Retained helper draft"
 					onAsk={async () => true} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => { helperCloses++; }} />}
-				<SurfaceRegion target={token}>{state.nativeView && <NativeFocus />}</SurfaceRegion>
+				<SurfaceRegion target={token}>{state.nativeView && <NativeFocus />}{state.nativePlan && !planClosed && <PlanPopup messages={[]} onClose={() => setPlanClosed(true)} />}</SurfaceRegion>
 			</div><div data-floating-chrome="" style={chromeStyle}>Floating page chrome</div></div>
 				<RightPanelRegion regionRef={panel} onNativeClose={() => { helperCloses++; }} onNativeFloat={() => {}} native={state.dockedHelper && <SideThreadPanel><SideThreadBody
 					state={{ threadId: "helper", segmentId: "segment", messages: [], answering: false, streamText: "", mode: "panel", anchor: { kind: "element", element: document.body } }}
@@ -317,6 +319,10 @@ it("surfaces share the exact session body/local paint stratum, leaving chrome an
 	assert.match(scroller.className, /overflow-y-auto/);
 	const close = root.querySelector('button[aria-label="Close"]')!;
 	assert.equal(close.parentElement, frame(root), "floating X is outside the content scroller");
+	assert.equal(frame(root).hasAttribute("data-page-surface-frame"), true);
+	assert.equal(close.getAttribute("data-variant"), "ghost");
+	assert.equal(close.getAttribute("data-size"), "icon-xs");
+	assert.ok(close.querySelector('svg.lucide-x[aria-hidden="true"]'));
 	assert.match(close.className, /absolute right-2 top-2/);
 	assert.equal(root.querySelector("[data-plugin-ui-widget]"), null);
 	assert.match(root.querySelector("input")!.parentElement!.className, /h-full w-full/);
@@ -666,6 +672,40 @@ it("native views and surfaces share ordered local paint; an older global modal r
 	assert.equal(f.controller.getActiveModal(), modal, "global Settings is not lifetime-owned by a plugin surface");
 }));
 
+it("the actual native Plan and plugin cover share a host close frame, but retain separate focus, dismissal and popup ownership", async () => withFixture(async f => {
+	await f.render({ nativePlan: true });
+	const plan = document.querySelector<HTMLElement>('[data-testid="plan-popup"]')!;
+	const planLayer = f.controller.getTopLayer()!;
+	const planClose = plan.querySelector<HTMLButtonElement>('[data-testid="plan-popup-close"]')!;
+	assert.equal(f.controller.getPortalContainer(planClose), document.body, "native portal policy is not changed by the common frame");
+	await act(async () => { f.ui.openSidePanel({ title: "Companion", content: inputContent("Companion draft") }, { signal: f.lifetime.signal }); });
+	const companion = document.querySelector<HTMLElement>('[aria-label="Companion draft"]')!;
+	let closes = 0;
+	const handle = await f.open("Plugin above Plan", inputContent("Plugin draft"));
+	await act(async () => handle.update({ onClose() { closes++; } }));
+	const pluginRoot = surface("Plugin above Plan"), painted = frame(pluginRoot);
+	const pluginClose = painted.querySelector<HTMLButtonElement>('[data-page-surface-corner-close]')!;
+	assert.equal(painted.hasAttribute("data-page-surface-frame"), true);
+	assert.equal(plan.hasAttribute("data-page-surface-frame"), true);
+	assert.equal(pluginClose.className, planClose.className, "both use the same pinned close button appearance and location");
+	assert.equal(plan.hasAttribute("inert"), true);
+	assert.ok(Number(painted.style.zIndex) > Number(plan.style.zIndex));
+	assert.equal(f.controller.isElementEligible(companion), true);
+	assert.equal(f.controller.getTopLayerFor(companion), null);
+	assert.equal(f.controller.getPortalContainer(pluginClose), pluginRoot.querySelector('[data-interaction-popup-host]'));
+	await act(async () => painted.click());
+	assert.equal(closes, 0, "the plugin cover has no backdrop dismissal");
+	await act(async () => pluginClose.click());
+	assert.equal(closes, 1); assert.equal(pluginRoot.isConnected, false);
+	assert.equal(plan.isConnected, true);
+	assert.equal(plan.hasAttribute("inert"), false);
+	assert.equal(f.controller.getTopLayer(), planLayer);
+	await act(async () => planClose.click());
+	assert.equal(plan.isConnected, false);
+	assert.equal(f.controller.getTopLayer(), null);
+	assert.equal(f.controller.isElementEligible(companion), true);
+}));
+
 it("surface-owned menus/dialogs have explicit interaction ownership and one-Escape behavior", async () => withFixture(async f => {
 	await f.open("Owner", container => { const button = document.createElement("button"); button.dataset.anchor = ""; button.textContent = "Open"; container.append(button); });
 	const anchor = document.querySelector<HTMLElement>("[data-anchor]")!; anchor.focus();
@@ -762,6 +802,7 @@ it("the shared panel retains inactive native and plugin bodies, reselects them, 
 	assert.ok(document.querySelector('[data-right-panel-header] [aria-label="Float side conversation"]'));
 	assert.equal(native.querySelector('[data-testid="side-thread-header"]'), null);
 	assert.ok(document.querySelector('[data-right-panel-header] [aria-label="Close side conversation"]'));
+	assert.equal(document.querySelectorAll('[aria-label="Close side conversation"]').length, 1);
 	let mounts = 0, cleanups = 0, closes = 0;
 	const otherLifetime = new AbortController();
 	const other = f.store.createUi({ signal: otherLifetime.signal });
@@ -778,6 +819,10 @@ it("the shared panel retains inactive native and plugin bodies, reselects them, 
 	assert.equal(isInteractionScopeEligible(helperInput, f.controller), false);
 	assert.equal(isInteractionScopeEligible(document.querySelector("[data-native-input]"), f.controller), true);
 	assert.equal(f.controller.getTopLayer(), null);
+	assert.equal(native.querySelector('[aria-label="Close side conversation"]'), null, "multi-entry tabs supply the only X for native and plugin entries");
+	const tabCloses = document.querySelectorAll('[data-right-panel-tab-close]');
+	assert.equal(tabCloses.length, 2);
+	for (const close of tabCloses) assert.ok(close.querySelector('svg.lucide-x[aria-hidden="true"]'));
 	const tab = (title: string) => [...document.querySelectorAll<HTMLButtonElement>("[role='tab']")].find(button => button.textContent === title)!;
 	await act(async () => tab("Side question").click());
 	assert.equal(isInteractionScopeEligible(helperInput, f.controller), true);

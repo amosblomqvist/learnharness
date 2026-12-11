@@ -170,9 +170,16 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		assert.equal(popup(), null, "clicking plan-chip should close popup opened from PlanBlock");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 
-		// Backdrop click closes popup.
+		// The expanded canvas (including its formerly boxed blank space) is
+		// interactive content. Only the actual backdrop dismisses Plan.
 		await fixture.click(planBlock()!);
 		assert.ok(popup(), "PlanBlock should reopen plan-popup");
+		const canvas = popup()!.querySelector<HTMLElement>('[data-plan-viewport]')!;
+		assert.ok(canvas);
+		await fixture.click(canvas);
+		assert.ok(popup(), "blank canvas click should not close Plan");
+		await fixture.click(popup()!.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!);
+		assert.ok(popup(), "zooming should not close Plan");
 		await fixture.click(popup()!);
 		assert.equal(popup(), null, "clicking plan-popup backdrop should close it");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");

@@ -1,4 +1,4 @@
-import type { PluginUi, PluginSurfaceTarget, PluginSurfaceProps, PluginSidePanelProps, PluginWidgetHandle, PluginConfidenceValue } from "learnharness-plugin-api";
+import type { PluginUi, PluginSurfaceTarget, PluginSurfaceProps, PluginSidePanelProps, PluginWidgetHandle, PluginConfidenceValue, PluginFrontendContext, PluginSidePanelRegistration } from "learnharness-plugin-api";
 import { Scope, button, element, example, family, note, readout, row } from "./dom.ts";
 
 /** Shared ordinary overlays, always using the real host stack and keyboard policy. */
@@ -74,11 +74,12 @@ function openDialog(ui: PluginUi, owner: Scope, mode: "ordinary" | "long" | "nes
   }, { signal: owner.signal }));
 }
 
-function retainedField(ui: PluginUi, root: HTMLElement, life: Scope, id: string): void {
+function retainedField(ui: PluginUi, root: HTMLElement, life: Scope, id: string,
+  description = "Edit this before opening a child. Closing the child does not remount this field."): void {
   let value = "Retained local text";
   let lastCallback = "none";
   const show = readout(root, id);
-  const schema = () => ({ rows: [{ key: "retained", type: "text" as const, label: "Retained text", description: "Edit this before opening a child. Closing the child does not remount this field.", value,
+  const schema = () => ({ rows: [{ key: "retained", type: "text" as const, label: "Retained text", description, value,
     onChange(next: string) { if (!life.signal.aborted) { value = next; lastCallback = "retained.onChange"; field.update(schema()); render(); } },
   }] });
   const field = life.widget(ui.mountSettingsRows(example(root, `${id}-retained-field`), schema(), { signal: life.signal }));
@@ -115,25 +116,43 @@ function panelControls(ui: PluginUi, root: HTMLElement, life: Scope): void {
   render();
 }
 
-/** Real shared right-panel entries; no product data, DOM bridge or custom resize. */
-export function openPanelDemo(ui: PluginUi, signal: AbortSignal, target?: PluginSurfaceTarget, title = "Showcase reader"): PluginWidgetHandle<PluginSidePanelProps> {
-  const props: PluginSidePanelProps = {
+export type ShowcasePanels = Record<"reader" | "notes", Pick<PluginSidePanelRegistration, "open">>;
+
+/** Register stable identities during activation; the host owns their lifetime.
+ * Do not explicitly unregister on page departure: that would forget openings. */
+export function registerPanelDemos(ctx: PluginFrontendContext): ShowcasePanels {
+  const ui = ctx.ui;
+  const register = (id: keyof ShowcasePanels, title: string) => ctx.registerSidePanel({
+    id, title,
+    mount(container, { signal }) { return mountPanelDemo(ui, container, signal, title, false); },
+  });
+  return { reader: register("reader", "Showcase reader"), notes: register("notes", "Showcase notes") };
+}
+
+/** One ad hoc example for content that should disappear when this page is left. */
+export function openTemporaryPanelDemo(ui: PluginUi, signal: AbortSignal): PluginWidgetHandle<PluginSidePanelProps> {
+  const title = "Showcase temporary panel";
+  return ui.openSidePanel({
     title,
-    content(container, mountSignal) {
-      const life = new Scope(mountSignal);
-      const root = element("div", undefined, "ui-showcase ui-showcase-overlay");
-      root.dataset.showcase = "right-panel";
-      container.append(root); life.own(() => root.remove());
-      root.append(element("h2", title));
-      note(root, "Resize the host split or switch tabs without losing this draft. The page beside this panel stays usable.");
-      retainedField(ui, root, life, "panel-draft");
-      family(ui, root, life, "panel-controls", "Panel controls", (body, scope) => panelControls(ui, body, scope));
-      family(ui, root, life, "menus", "Panel menus", (body, scope) => mountOverlayExamples(ui, body, scope, "menus"));
-      knowledgeExample(ui, root, life, "panel-knowledge");
-      return life.dispose;
-    },
-  };
-  return target ? ui.openSidePanel(target, props, { signal }) : ui.openSidePanel(props, { signal });
+    content(container, mountSignal) { return mountPanelDemo(ui, container, mountSignal, title, true); },
+  }, { signal });
+}
+
+function mountPanelDemo(ui: PluginUi, container: HTMLElement, signal: AbortSignal, title: string, temporary: boolean): () => void {
+  const life = new Scope(signal);
+  if (life.signal.aborted) return life.dispose;
+  const root = element("div", undefined, "ui-showcase ui-showcase-overlay");
+  root.dataset.showcase = "right-panel";
+  container.append(root); life.own(() => root.remove());
+  root.append(element("h2", title));
+  note(root, temporary
+    ? "This temporary tab and its draft disappear when you leave the page."
+    : "This tab can reopen when you return, but its draft is not saved. Close the tab with X to forget it.");
+  retainedField(ui, root, life, "panel-draft", "Resize, hide the pane or switch tabs without losing this draft during the visit.");
+  family(ui, root, life, "panel-controls", "Panel controls", (body, scope) => panelControls(ui, body, scope));
+  family(ui, root, life, "menus", "Panel menus", (body, scope) => mountOverlayExamples(ui, body, scope, "menus"));
+  knowledgeExample(ui, root, life, "panel-knowledge");
+  return life.dispose;
 }
 
 /** The target is passed through unchanged from the native action context. */

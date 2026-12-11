@@ -31,7 +31,7 @@
  *   (theme wave, 2026-11-04): main sets nativeTheme.themeSource and
  *   repaints the native window background / control overlay to match.
  *
- * Channel names are mirrored in electron/main.cjs — keep them in sync.
+ * Channel names are mirrored in Electron main handlers — keep them in sync.
  */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
@@ -51,6 +51,16 @@ contextBridge.exposeInMainWorld("lh", {
 	getPathForFile: (file) => webUtils.getPathForFile(file),
 	chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
 	openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
+	// Host-owned preferences only. Main checks the exact sender and key/codec.
+	uiPreferences: {
+		// One cached snapshot per renderer document, before any layout action.
+		read: key => {
+			const result = ipcRenderer.sendSync("lh:ui-preferences:read", key);
+			if (result?.ok !== true) throw new Error("UI preference profile unavailable.");
+			return result.value;
+		},
+		write: (key, raw) => ipcRenderer.invoke("lh:ui-preferences:write", key, raw),
+	},
 	...(process.argv?.includes("--lh-web-subscriptions") ? {
 		subscriptionTransport: "web",
 		openSubscriptionBrowser: (action) => ipcRenderer.invoke("lh:subscriptions:web-browser", action),

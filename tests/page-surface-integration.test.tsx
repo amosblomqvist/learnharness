@@ -277,10 +277,9 @@ it("a pending NewDraft picker becomes the interactive foreground above a later-o
 		const overlayInput = surface.querySelector<HTMLInputElement>('[aria-label="Overlay draft"]'); assert.ok(overlayInput);
 		await act(async () => { resolveGraph(Response.json({ propositions: [], chains: [], sessions: {}, fileSources: {} })); });
 		const picker = f.document.querySelector<HTMLElement>('[data-testid="chain-table-overlay"]'); assert.ok(picker);
-		const pointerOwner = picker.closest<HTMLElement>(".pointer-events-auto");
-		assert.ok(pointerOwner, "native picker overrides the surface region's inherited pointer-events:none");
-		assert.equal(pointerOwner.className, "contents pointer-events-auto", "pointer handoff introduces no layout box");
-		assert.ok(pointerOwner.parentElement === findCurrentSurfaceBoundary(f.document)?.stack, "pointer handoff stays inside the shared surface region");
+		assert.equal(picker.hasAttribute("data-page-surface-frame"), true);
+		assert.ok(picker.classList.contains("pointer-events-auto"), "the shared frame overrides the surface region's inherited pointer-events:none");
+		assert.equal(picker.parentElement, findCurrentSurfaceBoundary(f.document)?.stack, "the frame needs no separate pointer handoff wrapper");
 		const search = picker.querySelector<HTMLInputElement>('[aria-label="Search nodes"]'); assert.ok(search);
 		assert.ok(!picker.closest("[inert]"), "late native picker is not covered as ordinary page content");
 		assert.equal(f.controller.isElementEligible(search), true);

@@ -2,22 +2,26 @@
 
 Current API v1 contract for the matching source/build; use documentation/types matching
 the target app. Use the downloaded skill's `bundle.json` to identify the app;
-API v1 alone does not identify every available capability. Exact types live in `src/core/plugin-submissions.ts`
-and `plugin-ui.ts`. Custom practice submissions additionally follow the
-[problem contract](plugin-problem-contract.md).
+API v1 alone does not identify every available capability. Exact types live in
+`src/core/plugin-submissions.ts`, `plugin-ui.ts` and `plugins.ts`. Custom practice
+submissions additionally follow the [problem contract](plugin-problem-contract.md).
 
 ## 1. Boundary
 
 Frontend interceptors prepare actual learner content; they do not provide native send/
 steer methods, mutable agents, backend hook registration or generic model-context events.
 Existing action placements launch UI. Only explicit native image data is an image: paths
-retain their ordinary text/attachment behavior. There is no image store, native file-picker/
-clipboard/drop importer, editable drawing format or new export-asset service.
+retain their ordinary text/attachment behavior. Host-native in-session composer and
+question/practice fields accept clipboard images as native submission content before
+interceptors run. This does not extend plugin editor or SDK capabilities. There is no
+image store, native file-picker/drop image importer, editable drawing format or new
+export-asset service.
 
 The host owns routing, exact occurrences, derived builtin grading, acceptance and model
 capability. Plugins own external input, intentional transformations, UI and persistence.
 Surfaces cover page bodies, not arbitrary regions; no transcript-only coverage or navigation
-suspension/restoration is provided.
+suspension/restoration of live mounts is provided. Registered right-panel entries can
+remember layout intent only, as described in §9.
 
 ## 2. Learner content
 
@@ -266,6 +270,41 @@ Escape/focus ownership follows the [interaction contract](dialog-overlay-contrac
 
 ## 9. Public right-panel contract
 
+For an ordinary companion, register a restorable panel during activation and explicitly
+open it as needed. Registering the factory does not create an opening.
+
+```ts
+interface PluginRegisteredSidePanel {
+  id: string;
+  title: string;
+  mount(container: HTMLElement, context: PluginSidePanelContext):
+    void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+interface PluginSidePanelRegistration {
+  open(target?: PluginSurfaceTarget): { dispose(): void };
+  dispose(): void;
+}
+// Frontend context:
+registerSidePanel(panel: PluginRegisteredSidePanel): PluginSidePanelRegistration;
+```
+
+`PluginSidePanelContext` has a `surface` discriminant and a fresh opaque `surfaceTarget`
+and per-mount `signal` in every case:
+
+| `surface` | Additional fields |
+| --- | --- |
+| `home` | None |
+| `draft` | `kind: "teaching" \| "practice"` |
+| `session` | `sessionId`, `kind`, readonly detached `view` snapshot |
+| `plugin-view` | `pluginId`, `viewId` of the currently viewed plugin feature |
+
+The session snapshot matches the [session view contract](plugin-view-context.md) and is
+captured at the particular mount, not persisted as part of the layout or continuously
+updated after mount. Scope child UI/work to the supplied mount signal and return cleanup.
+
+For one-off content that should disappear when the learner leaves the page, the ad hoc
+UI methods retain their controlled, transient contract:
+
 ```ts
 interface PluginSidePanelProps {
   title: string;
@@ -284,9 +323,11 @@ Home/graph, new session, native teaching/practice and plugin views all offer it.
 docked Side Questions occupy the same pane; floating Side Questions retain their own
 current behavior. A native thread is owned by its chat, not a plugin or global panel.
 
-Target capture/expiry, controlled shallow updates, content mount signals and late cleanup
-match `openSurface`. Open calls create independent entries, select the newest and return
-an exact-entry handle. Titles must be nonblank; they name the entry and label its tab.
+For ad hoc entries, target capture/expiry, controlled shallow updates, content mount
+signals and late cleanup match `openSurface`. Ad hoc open calls create independent
+entries, select the newest and return an exact-entry handle. Registered entries instead
+use a stable plugin-local ID per panel and one opening per exact live view, with no
+controlled props/update interface. Titles must be nonblank; they name the entry and label its tab.
 Every entry uses the shared native-height header, with full-size Hide on the left, tabs
 with exact-entry close buttons and the native unpin action when a Side Question is active.
 Tabs truncate without scrolling; More lists overflow entries and selecting one makes its
@@ -306,19 +347,61 @@ chrome overflows; the remaining controls can scroll horizontally. Plain browser 
 remain freely openable at narrow sizes. Switching tabs retains mounted content but hides
 and inactivates other entries. Closing/disposal removes only the exact entry; closing an
 inactive entry preserves selection, while closing the active entry selects the most recently
-active survivor. User close invokes the latest `onClose` once;
+active survivor. For ad hoc entries, user close invokes the latest `onClose` once;
 disposal, caller abort, plugin unload and owning-page departure do not synthesize it.
-Nothing reopens automatically on returning to a page; stale tokens cannot retarget.
+Ad hoc entries do not reopen automatically; stale tokens cannot retarget.
 
-Width belongs to the learner, initially 22rem across all entries. The host remembers an
-actual resize as a browser layout preference and temporarily clamps to available frame
+**Registered lifecycle and restoration.** Register during activation, using a stable
+plugin-local ID of 1–128 ASCII letters/digits/dots/underscores/hyphens, starting with a
+letter or digit. Invalid or duplicate registrations throw. Registration alone opens
+nothing. `open()` captures the live page synchronously; `open(target)` binds to that
+particular live view, not the next view after an await. An expired explicit target throws
+for a current registration; calls on expired registrations themselves are inert.
+Repeated explicit opens of an already-open registered entry select it rather than
+creating another tab. The handle's `dispose()` closes and forgets only that opening;
+old/expired handles cannot affect later openings. Closing with X has the same effect.
+Registration `dispose()` unregisters the factory, aborts its live mounts and forgets its
+saved openings across all views. Registered factories use mount cleanup, not `onClose`.
+
+Leaving a page expires its live mounts and opaque targets, even if a retained UI tree or
+DOM node is reused. On return, registered entries can reopen through a **fresh** matching
+factory and context. The host stores bounded layout intent for each view independently:
+Home, teaching draft, practice draft, session ID or plugin-owner/view-ID pair. It remembers
+opening identities (plugin owner/panel ID, not title), stable tab order, active/recent
+selection, explicit Hide/Show intent and preferred width. It does not store callbacks,
+DOM, tokens, panel contents, learner drafts or plugin state. Plugins reload their own
+state through their ordinary APIs. This private host layout preference can survive
+same-origin browser reloads or desktop app restarts on the same device profile when its
+storage is available. It is not a plugin storage API. Existing ad hoc opens remain transient.
+
+Restoration resolves only actual, successfully activated registrations, and does not
+reserve ghost tabs for unavailable entries. Present available entries in remembered tab
+order, independent of activation/mount completion order. Choose the most recently active
+available entry when the preferred one is not yet available. Later entries reconcile into the remembered order without being treated as
+new explicit opens; the user's explicit selection and hidden/visible choice remain
+authoritative. Restoration does not request window expansion or global focus. Definitive
+disable/uninstall or a missing registration after successful activation forgets that
+identity across all views. In-flight reads/activation, transient activation or mount
+failure, and ordinary view/activation teardown do not prove that the learner closed it.
+A failed mount leaves no live entry and is not retried on incidental notifications of
+that same page/source generation; a new view/generation or explicit open can retry.
+
+A native pinned Side Question remembers only its owning session's thread and segment
+identities. Restoration checks those exact references against session data (including a
+valid exact blank thread), not a guessed current step; confirmed absence forgets the
+intent, while failed reads do not. Close/Unpin forgets the dock opening, not saved side
+conversation history. Floating Side Questions are not restored by this layout preference.
+
+Width belongs to the learner, shared by tabs in a particular view. An actual resize
+remembers that view's preferred width; an unused view falls back to the previous global
+browser width if valid, otherwise 22rem. The host temporarily clamps to available frame
 width; a narrower viewport/sidebar does not overwrite that preference. Native window
 controls can temporarily raise the minimum width so panel chrome remains reachable
 beside the real overlay gutter (14rem usable header plus the actual overlay, or the
 ordinary 240 CSS-pixel minimum, whichever is larger, determines desktop suppression).
 The bare header minimum takes precedence over proportional browser clamping when it
-physically fits; impossibly small frames cannot expose every hit target. No width option,
-programmatic tab selection, global panel lifetime or persisted open-intent API is provided.
+physically fits; impossibly small frames cannot expose every hit target. No plugin width
+option, arbitrary tab-order manipulation or global live panel lifetime is provided.
 
 Opening a panel does not globally take focus or own Escape; the page remains interactive.
 Panel-focused keys cannot reach the main question/submit or field-cycle fallbacks. Tab and
@@ -342,5 +425,8 @@ Cover ordering/immutable transforms, readiness, final speech publication, stale 
 model/view/registration, cancellation retaining drafts, busy fallback once-only interception,
 acknowledgment uncertainty, native image bytes/UI/model channels and unsupported engines.
 Surface checks include exact bounds, retained covered state, one-Escape ownership, focus return,
-page expiry, modal ordering, owner-scoped cleanup and late mounts. Use isolated storage
-and controlled providers when exercising the plugin in the app.
+page expiry, modal ordering, owner-scoped cleanup and late mounts. Right-panel restoration
+checks include independent view layouts, hidden intent, tab ordering/selection, fresh mount
+contexts, stale handles, unavailable or failing registrations, confirmed removal, width
+clamping, exact native thread restoration and unchanged ad hoc lifetime. Use isolated
+storage and controlled providers when exercising the plugin in the app.

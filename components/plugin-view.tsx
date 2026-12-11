@@ -22,10 +22,11 @@ export function PluginViewScreen({ pluginId, viewId }: { pluginId: string; viewI
 	const frameRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLElement>(null);
 	const viewPath = `/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(viewId)}`;
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === viewPath, viewKey: viewPath, bodyRef, frameRef, panelRef });
 	const plugin = snapshot.plugins.find(item => item.info.id === pluginId);
 	const view = plugin?.views.find(item => item.id === viewId);
 	const loading = snapshot.loading || plugin?.phase === "loading";
+	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === viewPath, viewKey: viewPath, bodyRef, frameRef, panelRef,
+		panelView: ["plugin-view", pluginId, viewId], panelAvailable: !loading && !!view && !!plugin?.info.enabled });
 	usePluginShortcutPage(viewPath, () => view && plugin?.info.enabled && pathname === viewPath
 		? { surface: "plugin-view", pluginId, viewId } : undefined);
 	const unavailable = !plugin ? "Plugin is not installed." : !plugin.info.enabled ? "This plugin is disabled." : "This plugin view is not available.";
@@ -34,7 +35,8 @@ export function PluginViewScreen({ pluginId, viewId }: { pluginId: string; viewI
 		<TopBar companionReveal={<RightPanelRevealButton target={surfaceTarget} />}>
 			<h1 data-plugin-chrome-title className="min-w-0 truncate font-title text-3xl tracking-tight">{view?.name ?? plugin?.info.manifest?.name ?? "Plugin"}</h1>
 			<div className="min-w-4 flex-1" aria-hidden="true" />
-			<PluginTopBarActions context={{ placement: "top-bar", surface: "plugin-view", pluginId, viewId }} />
+			<PluginTopBarActions context={{ placement: "top-bar", surface: "plugin-view", pluginId, viewId }}
+				surfaceTarget={!loading && view && plugin?.info.enabled ? surfaceTarget : undefined} />
 			<Hint label="Plugin settings" side="bottom">
 				<Button variant="ghost" size="icon" aria-label="Plugin settings" title="Plugin settings" className="shrink-0" onClick={() => open(`plugin:${pluginId}`)}><SettingsIcon className="size-4" /></Button>
 			</Hint>

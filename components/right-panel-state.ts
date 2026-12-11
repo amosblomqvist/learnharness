@@ -1,4 +1,5 @@
 import type { InteractionLayer, InteractionLayersController } from "./interaction-layers";
+import { panelIdentityKey, rightPanelLayouts, type PanelIdentity, type PanelIntent, type PanelLayout, type PanelLayoutStore, type PanelViewKey } from "./right-panel-layout";
 
 export interface RightPanelEntry {
 	id: string;
@@ -6,13 +7,39 @@ export interface RightPanelEntry {
 	root: HTMLElement;
 	opener: HTMLElement | null;
 	close(): void;
+	/** Stable layout identity, distinct from this live DOM entry's ID. */
+	identity?: PanelIdentity;
 }
-interface PanelSnapshot { entries: readonly RightPanelEntry[]; active: string | null; visible: boolean }
+interface PanelSnapshot { entries: readonly RightPanelEntry[]; active: string | null; visible: boolean; preferredWidth?: number }
+export interface PanelOpening {
+	readonly signal: AbortSignal;
+	readonly intent: PanelIntent;
+	readonly explicit: boolean;
+	attach(entry: RightPanelEntry): void;
+	fail(): void;
+	dispose(): void;
+}
 const EMPTY: PanelSnapshot = { entries: [], active: null, visible: false };
 const regions = new WeakMap<HTMLElement, ReturnType<typeof createRightPanelState>>();
 export const NATIVE_SIDE_PANEL = "native-side-question";
+export const NATIVE_SIDE_PANEL_IDENTITY = [NATIVE_SIDE_PANEL] as const;
+const entryKey = (entry: RightPanelEntry) => entry.identity ? panelIdentityKey(entry.identity) : `live:${entry.id}`;
+const sameIdentity = (a: PanelIdentity, b: PanelIdentity) => panelIdentityKey(a) === panelIdentityKey(b);
+const emptyLayout: PanelLayout = { entries: [], recent: [], active: null, visible: false };
+const touch = (keys: readonly string[], key: string) => [...keys.filter(item => item !== key), key];
+function remember(layout: PanelLayout, intent: PanelIntent): PanelLayout {
+	const exists = layout.entries.some(entry => sameIdentity(entry.id, intent.id));
+	return { ...layout, entries: exists ? layout.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) : [...layout.entries, intent],
+		recent: [...layout.recent.filter(id => !sameIdentity(id, intent.id)), intent.id], active: intent.id, visible: true };
+}
+function forget(layout: PanelLayout, id: PanelIdentity): PanelLayout {
+	const entries = layout.entries.filter(entry => !sameIdentity(entry.id, id));
+	const recent = layout.recent.filter(entry => !sameIdentity(entry, id));
+	return { ...layout, entries, recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible };
+}
 
-/** Private page-local registry. An entry is a live mount, never a saved intent. */
+/** Private page-local registry. Live DOM and remembered opening intent have
+ * separate lifetimes; only the latter can survive an exact page boundary. */
 export function rightPanelState(region: HTMLElement, interaction: InteractionLayersController) {
 	let state = regions.get(region);
 	if (!state) { state = createRightPanelState(region, interaction); regions.set(region, state); }
@@ -20,7 +47,18 @@ export function rightPanelState(region: HTMLElement, interaction: InteractionLay
 }
 function createRightPanelState(region: HTMLElement, interaction: InteractionLayersController) {
 	let snapshot = EMPTY;
-	let recent: string[] = [];
+	let order: string[] = [], recent: string[] = [];
+	let layout = emptyLayout;
+	let layoutKey: PanelViewKey | undefined;
+	let layoutStore: PanelLayoutStore | undefined;
+	let detachLayout: (() => void) | undefined;
+	let updatingLayout = false;
+	let preferredWidth: number | undefined;
+	let widthDirty = false;
+	// Use of a live fallback is page-local authority, not a saved selection.
+	let usedEntry: string | null = null;
+	const attachedIntents = new Map<string, PanelIntent>();
+	const attempts = new Map<string, { generation: object; controller: AbortController; opening: PanelOpening; failed: boolean }>();
 	const listeners = new Set<() => void>();
 	let lastPageOpener: HTMLElement | null = null;
 	let cancelPendingFocus: (() => void) | undefined;
@@ -61,6 +99,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (hidden) revealButton.setAttribute("aria-hidden", "true"); else revealButton.removeAttribute("aria-hidden");
 	};
 	const publish = (entries: readonly RightPanelEntry[], active: string | null, visible = snapshot.visible, animate = false) => {
+		entries = [...entries].sort((a, b) => order.indexOf(entryKey(a)) - order.indexOf(entryKey(b)));
 		visible &&= entries.length > 0 && !narrow;
 		if (visible !== snapshot.visible) {
 			if (animate && entries.length && !narrow) beginMotion(); else finishMotion();
@@ -76,7 +115,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			if (hidden) entry.root.setAttribute("aria-hidden", "true");
 			else entry.root.removeAttribute("aria-hidden");
 		}
-		snapshot = { entries, active, visible };
+		snapshot = { entries, active, visible, preferredWidth };
 		// Publish eligibility synchronously, before dependent widget/menu listeners.
 		region.toggleAttribute("data-right-panel-retained", entries.length > 0);
 		region.hidden = !visible;
@@ -85,10 +124,7 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		syncReveal();
 		for (const listener of listeners) listener();
 	};
-	// Capture ownership BEFORE publishing: a panel listener may dispose a
-	// portaled menu synchronously, and its nested anchors can disappear with it.
-	const captureRetirement = (entry: RightPanelEntry | undefined, { chromeChanges = false, wholeRegion = false, includeReveal = false, includeHeader = false, retireTabsExcept = undefined as string | null | undefined } = {}) => {
-		const layers = interaction.getSnapshot();
+	const anchoredToPanel = (layers: readonly InteractionLayer[], entry: RightPanelEntry | undefined, wholeRegion: boolean, includeHeader: boolean) => {
 		const belongs = (layer: InteractionLayer, seen = new Set<InteractionLayer>()): boolean => {
 			// A whole-pane picker retains a panel origin just like an anchored
 			// popup. Retiring that origin closes the picker, not global dialogs.
@@ -100,7 +136,13 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const owner = interaction.ownerOf(anchor ?? null) ?? (layer.ownerId ? interaction.getLayer(layer.ownerId) : undefined);
 			return !!owner && belongs(owner, seen);
 		};
-		const anchoredLayers = layers.filter(layer => belongs(layer));
+		return layers.filter(layer => belongs(layer));
+	};
+	// Capture ownership BEFORE publishing: a panel listener may dispose a
+	// portaled menu synchronously, and its nested anchors can disappear with it.
+	const captureRetirement = (entry: RightPanelEntry | undefined, { chromeChanges = false, wholeRegion = false, includeReveal = false, includeHeader = false, retireTabsExcept = undefined as string | null | undefined } = {}) => {
+		const layers = interaction.getSnapshot();
+		const anchoredLayers = anchoredToPanel(layers, entry, wholeRegion, includeHeader);
 		const focused = region.ownerDocument.activeElement;
 		const focusedSlot = (focused as Element | null)?.closest?.<HTMLElement>("[data-right-panel-tab-slot]")?.dataset.rightPanelTabSlot;
 		const disappearingChrome = chromeChanges && region.contains(focused) && (!!focusedSlot && (retireTabsExcept !== undefined ? focusedSlot !== retireTabsExcept : focusedSlot === entry?.id) ||
@@ -166,31 +208,262 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		unsubscribe = interaction.subscribe(check);
 		check();
 	};
+	const currentPage = () => !pageLifetime?.aborted;
+	const savedMutation = (mutate: (previous: PanelLayout) => PanelLayout) => {
+		if (!layoutKey || !layoutStore || !currentPage()) return;
+		updatingLayout = true;
+		try { layoutStore.update(layoutKey, mutate); layout = layoutStore.get(layoutKey); }
+		finally { updatingLayout = false; }
+	};
+	const saveVisibility = (visible: boolean) => savedMutation(previous => ({ ...previous, visible: visible && previous.entries.length > 0 }));
+	const saveSelection = (entry: RightPanelEntry) => {
+		const intent = attachedIntents.get(entryKey(entry));
+		savedMutation(previous => intent ? remember(previous, intent) : { ...previous, visible: previous.entries.length > 0 });
+	};
+	const activeFor = (entries: readonly RightPanelEntry[]) => {
+		for (const key of [...recent].reverse()) {
+			const entry = entries.find(item => entryKey(item) === key);
+			if (entry) return entry.id;
+		}
+		return entries.at(-1)?.id ?? null;
+	};
+	const trackUse = (event: Event) => {
+		if (!event.isTrusted || !currentPage() || !snapshot.visible || !snapshot.active || snapshot.active === usedEntry) return;
+		const entry = snapshot.entries.find(item => item.id === snapshot.active);
+		const target = event.target as Node | null;
+		if (!entry || !target || typeof target.nodeType !== "number") return;
+		const slot = (target as Element).closest?.<HTMLElement>("[data-right-panel-tab-slot]");
+		if (entry.root.contains(target) || (region.contains(slot ?? null) && slot?.dataset.rightPanelTabSlot === entry.id) ||
+			anchoredToPanel(interaction.getSnapshot(), entry, false, false).some(layer => layer.rootRef.current?.contains(target))) usedEntry = entry.id;
+	};
+	const passiveActiveFor = (entries: readonly RightPanelEntry[]) => {
+		const next = activeFor(entries);
+		const current = entries.find(entry => entry.id === snapshot.active);
+		if (!current || next === current.id) return next;
+		// A delayed source still attaches below, but must not inert a live
+		// fallback that the learner has started using. Check actual ownership
+		// too, in case focus predates the event observer or a portal attached.
+		if (usedEntry === current.id || (snapshot.visible && captureRetirement(current, { includeHeader: true, chromeChanges: true, retireTabsExcept: next }).moveFocus)) {
+			usedEntry = current.id;
+			return current.id;
+		}
+		return next;
+	};
+	// Reconcile saved keys without reordering live ephemeral tabs. A late
+	// startup read can insert older saved keys ahead of an explicit opening.
+	const mergeKeys = (keys: readonly string[], saved: readonly string[]) => {
+		const live = new Set(snapshot.entries.map(entryKey));
+		const wanted = new Set(saved);
+		const next = keys.filter(key => wanted.has(key) || live.has(key));
+		for (let index = saved.length - 1; index >= 0; index--) {
+			const key = saved[index]!;
+			if (next.includes(key)) continue;
+			const before = saved[index + 1];
+			const position = before === undefined ? -1 : next.indexOf(before);
+			if (position >= 0) next.splice(position, 0, key);
+			else {
+				const earlier = saved.slice(0, index).reverse().find(item => next.includes(item));
+				// All newly loaded saved keys predate an explicit live-only
+				// opening made while storage was pending.
+				next.splice(earlier === undefined ? 0 : next.indexOf(earlier) + 1, 0, key);
+			}
+		}
+		let index = 0;
+		return next.map(key => wanted.has(key) ? saved[index++]! : key);
+	};
+	const syncSavedLayout = () => {
+		if (!layoutKey || !layoutStore || updatingLayout || !currentPage()) return;
+		layout = layoutStore.get(layoutKey);
+		order = mergeKeys(order, layout.entries.map(entry => panelIdentityKey(entry.id)));
+		recent = mergeKeys(recent, layout.recent.map(panelIdentityKey));
+		if (!widthDirty) preferredWidth = layout.width ?? layoutStore.legacyWidth;
+		if (layout.entries.length || !snapshot.entries.some(entry => !entry.identity)) wantsVisible = layout.visible;
+		const active = passiveActiveFor(snapshot.entries);
+		const retirement = active !== snapshot.active || (snapshot.visible && !wantsVisible)
+			? captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { wholeRegion: !wantsVisible, includeHeader: true, chromeChanges: active !== snapshot.active, retireTabsExcept: active }) : undefined;
+		publish(snapshot.entries, active, wantsVisible);
+		if (retirement) retire(retirement, null, false);
+	};
 	const select = (id: string, focusTab = false, animate = false) => {
 		const entry = snapshot.entries.find(item => item.id === id);
 		if (!entry) return;
+		usedEntry = null;
 		wantsVisible = true;
+		saveSelection(entry);
+		recent = touch(recent, entryKey(entry));
 		if (snapshot.active === id && (snapshot.visible || narrow)) return;
 		const retirement = captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { includeReveal: !snapshot.visible, includeHeader: true, chromeChanges: snapshot.active !== id, retireTabsExcept: id });
-		recent = [...recent.filter(item => item !== id), id];
 		publish(snapshot.entries, id, true, animate);
 		retire(retirement, null, true, focusTab ? id : undefined);
+	};
+	const attach = (entry: RightPanelEntry, explicit: boolean) => {
+		if (!currentPage()) return;
+		const key = entryKey(entry);
+		if (!order.includes(key)) order.push(key);
+		if (!recent.includes(key)) recent.push(key);
+		if (explicit) {
+			usedEntry = null;
+			finishMotion(); wantsVisible = true; recent = touch(recent, key);
+			// A legacy opening has no saved identity, but its explicit Show
+			// still wins over an older hidden preference arriving asynchronously.
+			if (!entry.identity) saveVisibility(true);
+			if (entry.opener && !region.contains(entry.opener) && interaction.isElementEligible(entry.opener)) lastPageOpener = entry.opener;
+		}
+		const entries = [...snapshot.entries.filter(item => item.id !== entry.id), entry];
+		const active = explicit ? activeFor(entries) : passiveActiveFor(entries);
+		const retirement = active !== snapshot.active ? captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { chromeChanges: true, includeReveal: !snapshot.visible, includeHeader: true, retireTabsExcept: active }) : undefined;
+		publish(entries, active, wantsVisible);
+		if (retirement) retire(retirement, null, explicit);
+	};
+	const rememberIntent = (intent: PanelIntent) => {
+		savedMutation(previous => remember(previous, intent));
+		const key = panelIdentityKey(intent.id);
+		if (!order.includes(key)) order.push(key);
+		recent = touch(recent, key);
+		wantsVisible = true;
+	};
+	const flushWidth = () => {
+		if (!widthDirty || preferredWidth === undefined || !layoutKey || !layoutStore) return;
+		widthDirty = false;
+		const width = preferredWidth;
+		// Page cleanup may already have fired the exact signal: the final user
+		// drag still belongs to this key, never the successor's boundary.
+		updatingLayout = true;
+		try { layoutStore.update(layoutKey, previous => ({ ...previous, width })); layout = layoutStore.get(layoutKey); }
+		finally { updatingLayout = false; }
+	};
+	const remove = (id: string, restoreFocus = true) => {
+		const entry = snapshot.entries.find(item => item.id === id);
+		if (!entry) return;
+		if (usedEntry === id) usedEntry = null;
+		finishMotion();
+		const key = entryKey(entry);
+		attachedIntents.delete(key);
+		if (!entry.identity || !layout.entries.some(item => sameIdentity(item.id, entry.identity!))) {
+			recent = recent.filter(item => item !== key); order = order.filter(item => item !== key);
+		}
+		const remaining = snapshot.entries.filter(item => item.id !== id);
+		const active = snapshot.active === id ? activeFor(remaining) : snapshot.active;
+		const retirement = captureRetirement(entry, { chromeChanges: true, includeHeader: true, wholeRegion: snapshot.entries.length === 1, includeReveal: !snapshot.visible && snapshot.entries.length === 1,
+			retireTabsExcept: snapshot.active === id ? active : undefined });
+		if (!remaining.length && !layout.entries.length) wantsVisible = false;
+		publish(remaining, active, wantsVisible);
+		retire(retirement, entry.opener, restoreFocus && currentPage());
+	};
+	const forgetIntent = (identity: PanelIdentity) => {
+		if (!currentPage()) return;
+		savedMutation(previous => forget(previous, identity));
+		const key = panelIdentityKey(identity), attempt = attempts.get(key);
+		attempts.delete(key);
+		// Retire the live root before aborting its content; focus and picker
+		// ownership must be captured while the root is still connected.
+		const entry = snapshot.entries.find(item => entryKey(item) === key);
+		if (entry) remove(entry.id);
+		attempt?.controller.abort();
+		order = order.filter(item => item !== key); recent = recent.filter(item => item !== key);
 	};
 	return {
 		region,
 		/** Activity can retain this DOM registry across page entries. Bind focus
 		 * authority to the exact live boundary, not the region's connectivity. */
-		bindPageLifetime(signal: AbortSignal) {
+		bindPageLifetime(signal: AbortSignal, key?: PanelViewKey) {
 			if (pageLifetime === signal) return;
-			cancelPendingFocus?.();
-			finishMotion();
-			detachPageLifetime?.();
+			cancelPendingFocus?.(); finishMotion(); flushWidth(); detachLayout?.(); detachPageLifetime?.();
 			lastPageOpener = null;
+			usedEntry = null;
 			pageLifetime = signal;
-			const expire = () => { if (pageLifetime === signal) { cancelPendingFocus?.(); finishMotion(); } };
+			layoutKey = key; layoutStore = key ? rightPanelLayouts(region.ownerDocument) : undefined;
+			layout = key && layoutStore ? layoutStore.get(key) : emptyLayout;
+			order = layout.entries.map(entry => panelIdentityKey(entry.id)); recent = layout.recent.map(panelIdentityKey);
+			widthDirty = false;
+			preferredWidth = layout.width ?? layoutStore?.legacyWidth;
+			wantsVisible = layout.visible;
+			publish(snapshot.entries, activeFor(snapshot.entries), wantsVisible);
+			detachLayout = layoutStore?.subscribe(syncSavedLayout);
+			// Capture before plugin handlers can stop propagation, including
+			// interactions in panel-owned controls portaled outside the split.
+			// Scripted focus can emit trusted focusin; only actual current
+			// focus (checked at passive activation) is authority on its own.
+			const useEvents = ["pointerdown", "click", "keydown", "input", "change"];
+			const doc = region.ownerDocument;
+			if (key) for (const type of useEvents) doc.addEventListener(type, trackUse, true);
+			const stopTracking = () => { if (key) for (const type of useEvents) doc.removeEventListener(type, trackUse, true); };
+			const expire = () => {
+				if (pageLifetime !== signal) return;
+				stopTracking(); usedEntry = null;
+				detachLayout?.(); detachLayout = undefined; flushWidth();
+				cancelPendingFocus?.(); finishMotion();
+				for (const attempt of attempts.values()) attempt.controller.abort();
+				attempts.clear();
+			};
 			signal.addEventListener("abort", expire, { once: true });
-			detachPageLifetime = () => signal.removeEventListener("abort", expire);
+			detachPageLifetime = () => { stopTracking(); signal.removeEventListener("abort", expire); };
 			if (signal.aborted) expire();
+		},
+		getLayout: () => layout,
+		getPageLifetime: () => pageLifetime,
+		isLayoutReady: () => layoutStore?.ready ?? true,
+		setPreferredWidth(width: number, commit = true) {
+			preferredWidth = width; widthDirty = true;
+			if (commit) flushWidth();
+			publish(snapshot.entries, snapshot.active, snapshot.visible);
+		},
+		flushWidth,
+		/** Native/host adapters attach their own live roots to the same logical
+		 * intent as plugin factories. Reattachment never selects or reveals. */
+		attachRemembered(entry: RightPanelEntry, intent: PanelIntent, explicit: boolean) {
+			if (explicit) rememberIntent(intent);
+			attachedIntents.set(panelIdentityKey(intent.id), intent);
+			attach({ ...entry, identity: intent.id }, explicit);
+		},
+		/** Replace source metadata without turning an async content switch into
+		 * a new selection or undoing a more recent explicit Hide. */
+		updateIntent(intent: PanelIntent) {
+			if (attachedIntents.has(panelIdentityKey(intent.id))) attachedIntents.set(panelIdentityKey(intent.id), intent);
+			savedMutation(previous => ({ ...previous, entries: previous.entries.map(entry => sameIdentity(entry.id, intent.id) ? intent : entry) }));
+		},
+		forgetIntent,
+		/** Start one mount attempt per exact page and source generation. Failed
+		 * attempts retain intent but don't retry on unrelated store publishes. */
+		requestRemembered(intent: PanelIntent, generation: object, mount: (opening: PanelOpening) => void, signal?: AbortSignal, explicit = false): { dispose(): void } {
+			const inert = { dispose() {} };
+			if (!currentPage() || signal?.aborted) return inert;
+			const key = panelIdentityKey(intent.id);
+			if (!explicit && !layout.entries.some(entry => sameIdentity(entry.id, intent.id))) return inert;
+			let previous = attempts.get(key);
+			if (explicit) {
+				rememberIntent(intent);
+				const entry = snapshot.entries.find(item => entryKey(item) === key);
+				if (entry) select(entry.id);
+			} else if (!previous && snapshot.entries.some(item => entryKey(item) === key)) return inert;
+			if (previous?.generation === generation && (!explicit || !previous.failed && !previous.controller.signal.aborted)) {
+				if (explicit) publish(snapshot.entries, activeFor(snapshot.entries), wantsVisible);
+				return previous.opening;
+			}
+			if (previous) { attempts.delete(key); previous.controller.abort(); previous = undefined; }
+			const controller = new AbortController(), lifetime = pageLifetime;
+			const live = () => attempts.get(key)?.opening === opening && pageLifetime === lifetime && currentPage() && !signal?.aborted;
+			const abort = () => controller.abort();
+			signal?.addEventListener("abort", abort, { once: true });
+			controller.signal.addEventListener("abort", () => signal?.removeEventListener("abort", abort), { once: true });
+			const opening: PanelOpening = {
+				signal: controller.signal, intent, explicit,
+				attach(entry) {
+					if (!live() || controller.signal.aborted) return;
+					attachedIntents.set(key, intent);
+					attach({ ...entry, identity: intent.id }, explicit);
+				},
+				fail() {
+					if (!live() || controller.signal.aborted) return;
+					attempts.get(key)!.failed = true;
+					controller.abort();
+				},
+				dispose() { if (live()) forgetIntent(intent.id); },
+			};
+			attempts.set(key, { generation, controller, opening, failed: false });
+			try { mount(opening); }
+			catch (error) { opening.fail(); throw error; }
+			return opening;
 		},
 		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
 		getSnapshot: () => snapshot,
@@ -222,15 +495,24 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			retire(retirement);
 		},
 		hide() {
-			wantsVisible = false;
+			flushWidth(); wantsVisible = false; saveVisibility(false);
 			if (!snapshot.visible) return;
 			const retirement = captureRetirement(snapshot.entries.find(entry => entry.id === snapshot.active), { wholeRegion: true });
 			publish(snapshot.entries, snapshot.active, false, true);
 			retire(retirement);
 		},
 		show() {
-			if (!snapshot.active) return;
-			select(snapshot.active, false, true);
+			const entry = snapshot.entries.find(item => item.id === snapshot.active);
+			if (!entry) return;
+			// Reveal the live selection without promoting a temporary fallback
+			// into saved active/MRU or discarding its page-local use authority.
+			wantsVisible = true;
+			saveVisibility(true);
+			if (!snapshot.visible && !narrow) {
+				const retirement = captureRetirement(entry, { includeReveal: true, includeHeader: true });
+				publish(snapshot.entries, entry.id, true, true);
+				retire(retirement);
+			}
 			if (narrow) expandWindow?.();
 		},
 		/** Keep traversal entirely inside this split, including its host controls.
@@ -256,32 +538,11 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			select(next.id, fromTab);
 		},
 		closeActive() { snapshot.entries.find(entry => entry.id === snapshot.active)?.close(); },
-		add(entry: RightPanelEntry) {
-			finishMotion();
-			wantsVisible = true;
-			if (entry.opener && !region.contains(entry.opener) && interaction.isElementEligible(entry.opener)) lastPageOpener = entry.opener;
-			const retirement = captureRetirement(snapshot.entries.find(item => item.id === snapshot.active), { chromeChanges: true, includeReveal: !snapshot.visible, includeHeader: true, retireTabsExcept: entry.id });
-			recent = [...recent, entry.id];
-			publish([...snapshot.entries, entry], entry.id, true);
-			retire(retirement);
-		},
+		add(entry: RightPanelEntry) { saveVisibility(true); attach(entry, true); },
 		update(id: string, title: string) {
 			if (snapshot.entries.some(entry => entry.id === id && entry.title !== title)) publish(snapshot.entries.map(entry => entry.id === id ? { ...entry, title } : entry), snapshot.active);
 		},
-		remove(id: string, restoreFocus = true) {
-			const entry = snapshot.entries.find(item => item.id === id);
-			if (!entry) return;
-			finishMotion();
-			const nextRecent = recent.filter(item => item !== id);
-			const active = snapshot.active === id ? nextRecent.at(-1) ?? null : snapshot.active;
-			const retirement = captureRetirement(entry, { chromeChanges: true, includeHeader: true, wholeRegion: snapshot.entries.length === 1, includeReveal: !snapshot.visible && snapshot.entries.length === 1,
-				retireTabsExcept: snapshot.active === id ? active : undefined });
-			recent = nextRecent;
-			const remaining = snapshot.entries.filter(item => item.id !== id);
-			if (!remaining.length) wantsVisible = false;
-			publish(remaining, active);
-			retire(retirement, entry.opener, restoreFocus);
-		},
+		remove,
 	};
 }
 export type RightPanelState = ReturnType<typeof rightPanelState>;

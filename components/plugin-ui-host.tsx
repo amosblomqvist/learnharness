@@ -2,7 +2,7 @@
 
 import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
 	PluginOptionList, PluginAnsweredOptions, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
 	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateDisclosure,
@@ -18,11 +18,13 @@ import { PluginWorkerResultSurface } from "@/components/plugin-worker-result";
 import { HostMarkdown } from "@/components/host-markdown";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
 import { MenuShell } from "@/components/menu-shell";
+import { AnchoredPopover } from "./anchored-popover";
+import { anchorContentScope, bindPluginContentScope } from "./plugin-content-scope";
 import { HostDialog } from "@/components/host-dialog";
 import { findCurrentSurfaceBoundary, requireSurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
 import { onRightPanelEntryHidden, type RightPanelState } from "./right-panel-state";
-import { isInteractionElementVisible, useInteractionLayers, type CloseOutcome, type CloseReason } from "@/components/interaction-layers";
+import { isInteractionElementVisible, useInteractionLayers, useOptionalInteractionLayers, type CloseOutcome, type CloseReason, type InteractionLayersController } from "@/components/interaction-layers";
 export { PluginSettingsRows } from "@/components/plugin-settings-rows";
 
 export interface PluginUiFactoryOptions { signal: AbortSignal; pluginId?: string; onError?: (error: unknown) => void }
@@ -92,6 +94,14 @@ function validateSurfaceBackground({ background }: PluginSurfaceProps) {
 	}
 }
 
+function validatePopover({ title, content, preferredSide, align, onClose }: PluginPopoverProps) {
+	if (typeof title !== "string" || !title.trim()) throw new TypeError("Popover title must be nonblank.");
+	if (typeof content !== "function" && content?.nodeType !== 1) throw new TypeError("Popover content must be an HTMLElement or mount callback.");
+	if (preferredSide !== undefined && preferredSide !== "up" && preferredSide !== "down") throw new TypeError('Popover preferred side must be "up" or "down".');
+	if (align !== undefined && align !== "left" && align !== "right") throw new TypeError('Popover alignment must be "left" or "right".');
+	if (onClose !== undefined && typeof onClose !== "function") throw new TypeError("Popover onClose must be a callback.");
+}
+
 const SPACE_KEYS = [" "];
 const RANGE_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 const OPTION_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown"];
@@ -104,11 +114,16 @@ function orderedChoiceKeys<T>(options: readonly T[], key: (option: T) => string,
 export function createPluginUiStore() {
 	let serial = 0;
 	let snapshot: readonly WidgetEntry[] = [];
+	let interactions: InteractionLayersController | null = null;
 	const listeners = new Set<() => void>();
 	const publish = () => { for (const listener of listeners) listener(); };
 	const store = {
 		subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
 		getSnapshot() { return snapshot; },
+		bindInteractions(controller: InteractionLayersController | null) {
+			interactions = controller;
+			return () => { if (interactions === controller) interactions = null; };
+		},
 		createUi({ signal: lifetime, pluginId, onError }: PluginUiFactoryOptions): PluginUi {
 			const report = (error: unknown) => {
 				if (lifetime.aborted) return;
@@ -117,6 +132,7 @@ export function createPluginUiStore() {
 			};
 			// Identity is this UI owner's exact element, not a plugin id or selector.
 			const menus = new WeakMap<HTMLElement, { close(): boolean }>();
+			const popovers = new WeakMap<HTMLElement, () => CloseOutcome>();
 			function mount<Props>(container: HTMLElement, props: Props, options: PluginWidgetOptions, render: (props: Props, runtime: Runtime) => ReactNode, nativeSignal?: AbortSignal, surface = false, validate?: (props: Props) => void, contentRecords: readonly string[] = [], onMount?: (runtime: Runtime, current: () => Props) => void, admitChange?: (props: Props, value: unknown) => boolean, panel?: { state: RightPanelState; title: (props: Props) => string; onClose: (props: Props) => PluginSidePanelProps["onClose"]; signal: AbortSignal }): PluginWidgetHandle<Props> {
 				const scope = new AbortController();
 				const target = container.ownerDocument.createElement("div");
@@ -309,6 +325,40 @@ export function createPluginUiStore() {
 						runtime.signal.addEventListener("abort", () => { forget(); detachPanel?.(); }, { once: true });
 					});
 				},
+				openPopover: (anchor, props, options) => {
+					if (lifetime.aborted || options.signal.aborted || !isInteractionElementVisible(anchor)) return { update() {}, dispose() {} };
+					const existing = popovers.get(anchor);
+					if (existing) { existing(); return { update() {}, dispose() {} }; }
+					const doc = anchor.ownerDocument;
+					const owner = interactions ? interactions.ownerOf(anchor) : undefined;
+					const modal = interactions?.getActiveModal();
+					if (modal && !(owner && interactions?.belongsTo(owner.id, modal.id))) return { update() {}, dispose() {} };
+					const boundary = findCurrentSurfaceBoundary(doc);
+					const scopes = [boundary?.frame.contains(anchor) ? boundary.signal : undefined, anchorContentScope(anchor)]
+						.filter((signal): signal is AbortSignal => !!signal);
+					const originSignal = scopes.length > 1 ? AbortSignal.any(scopes) : scopes[0];
+					const opener = anchor.contains(doc.activeElement) ? doc.activeElement as HTMLElement : anchor;
+					const anchorRef = { current: anchor };
+					let close: () => CloseOutcome = () => "closed";
+					return mount(doc.body, props, options, (props, runtime) => <AnchoredPopover anchorRef={anchorRef}
+						owner={owner} opener={opener} title={props.title} preferredSide={props.preferredSide} align={props.align}
+						onClose={close} onExpire={runtime.dispose} followAnchor returnFocus testid="plugin-popover"
+						className="w-max rounded-xl border bg-popover p-3 text-sm text-popover-foreground shadow-xl">
+						<PluginContent content={props.content} runtime={runtime} />
+					</AnchoredPopover>, originSignal, false, validatePopover, [], (runtime, current) => {
+						const forget = () => { if (popovers.get(anchor) === close) popovers.delete(anchor); };
+						close = () => {
+							if (runtime.signal.aborted || popovers.get(anchor) !== close) return "closed";
+							forget();
+							invoke(current().onClose, runtime.report);
+							runtime.dispose();
+							return "closed";
+						};
+						popovers.set(anchor, close);
+						const detachPanel = onRightPanelEntryHidden(anchor, runtime.dispose);
+						runtime.signal.addEventListener("abort", () => { forget(); detachPanel?.(); }, { once: true });
+					});
+				},
 				openDialog: (props, options) => {
 					const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 					return mount(document.body, props, options, (props, runtime) => <PluginDialog {...props} opener={opener} runtime={runtime} />);
@@ -361,6 +411,8 @@ function WidgetRender({ entry }: { entry: WidgetEntry }) {
 }
 
 export function PluginUiHost({ store }: { store: PluginUiStore }) {
+	const interactions = useOptionalInteractionLayers();
+	useLayoutEffect(() => store.bindInteractions(interactions), [store, interactions]);
 	const entries = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 	return <>{entries.map((entry) => createPortal(
 		<WidgetErrorBoundary key={entry.id} runtime={entry.runtime}><WidgetRender entry={entry} /></WidgetErrorBoundary>,
@@ -399,12 +451,14 @@ function PluginContent({ content, runtime, className }: Pick<PluginDialogProps, 
 	const root = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const scope = new AbortController();
+		const unbind = bindPluginContentScope(root.current!, scope.signal);
 		let cleanup: void | (() => void);
 		let cleaned = false;
 		const dispose = () => {
 			if (cleaned) return;
 			cleaned = true; scope.abort();
 			try { cleanup?.(); } catch (error) { runtime.report(error); }
+			unbind();
 			root.current?.replaceChildren();
 		};
 		runtime.signal.addEventListener("abort", dispose, { once: true });
