@@ -178,6 +178,8 @@ export function useQuestionLayout({ cacheId, request, identity, live, parts, onL
 			for (const entry of entries) {
 				const { width: w, height: h } = entry.contentRect;
 				const last = seen.get(entry.target);
+				// Transient math keyboard animations inside options (Other) must not invalidate layout.
+				if (entry.target.querySelector(".lh-math-keyboard")) continue;
 				seen.set(entry.target, { w, h });
 				if (last && Math.abs(last.w - w) < 0.5 && Math.abs(last.h - h) > 0.5) schedule();
 			}

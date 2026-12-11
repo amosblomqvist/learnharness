@@ -26,13 +26,8 @@ export function quoteFilePath(path: string): string {
 	return `${delimiter}${padding}${path}${padding}${delimiter}`;
 }
 
-/**
- * Recognize every complete backtick-wrapped rooted path, even beside words.
- * Delimiters are whole runs of exactly equal length; a run inside another
- * code span is never reconsidered as a partial path token. Offsets are JS
- * string (UTF-16) offsets and `text` always slices the exact original input.
- */
-export function parseFilePaths(text: string): FilePathPart[] {
+/** Pair equal-width backtick runs once so path parsing and code-span exclusion always agree. */
+function scanBacktickSpans(text: string): { parts: FilePathPart[]; code: readonly (readonly [number, number])[] } {
 	const runs = Array.from(text.matchAll(/`+/g), (match) => ({
 		start: match.index,
 		end: match.index + match[0].length,
@@ -50,6 +45,7 @@ export function parseFilePaths(text: string): FilePathPart[] {
 	}
 
 	const parts: FilePathPart[] = [];
+	const code: [number, number][] = [];
 	let plainStart = 0;
 	for (let i = 0; i < runs.length; i++) {
 		const closeIndex = closing.get(i);
@@ -67,13 +63,25 @@ export function parseFilePaths(text: string): FilePathPart[] {
 			}
 			parts.push({ kind: "path", text: text.slice(open.start, close.end), path, start: open.start, end: close.end });
 			plainStart = close.end;
+		} else {
+			code.push([open.start, close.end]);
 		}
 		i = closeIndex;
 	}
 	if (plainStart < text.length) {
 		parts.push({ kind: "text", text: text.slice(plainStart), start: plainStart, end: text.length });
 	}
-	return parts;
+	return { parts, code };
+}
+
+/**
+ * Recognize every complete backtick-wrapped rooted path, even beside words.
+ * Delimiters are whole runs of exactly equal length; a run inside another
+ * code span is never reconsidered as a partial path token. Offsets are JS
+ * string (UTF-16) offsets and `text` always slices the exact original input.
+ */
+export function parseFilePaths(text: string): FilePathPart[] {
+	return scanBacktickSpans(text).parts;
 }
 
 function isWindowsPath(path: string): boolean {
@@ -100,4 +108,28 @@ export function filePathLabel(path: string): string {
 	const trimmed = windows ? path.replace(/[\\/]+$/, "") : path.replace(/\/+$/, "");
 	if (!trimmed || (windows && /^[a-z]:$/i.test(trimmed)) || trimmed === "~") return path;
 	return trimmed.split(separator).at(-1) || path;
+}
+
+/** Learner equations are stored as `\(latex\)`: dollar signs stay literal prose (currency). */
+export type LearnerTextPart = FilePathPart | { kind: "math"; text: string; latex: string; start: number; end: number };
+
+/** parseFilePaths plus inline `\(…\)` math in the text parts, except inside a backtick code span; still lossless. */
+export function parseLearnerText(text: string): LearnerTextPart[] {
+	const { parts: fileParts, code } = scanBacktickSpans(text);
+	return fileParts.flatMap((part): LearnerTextPart[] => {
+		if (part.kind !== "text") return [part];
+		const parts: LearnerTextPart[] = [];
+		let plain = 0;
+		const math = /\\\(([^\n]*?)\\\)/g;
+		for (let match; (match = math.exec(part.text)); ) {
+			const start = part.start + match.index, end = start + match[0].length;
+			// A lone \( or \) in a code span must not take a real equation's delimiter with it: retry one character on.
+			if (code.some(([from, to]) => start < to && from < end)) { math.lastIndex = match.index + 1; continue; }
+			if (plain < match.index) parts.push({ kind: "text", text: part.text.slice(plain, match.index), start: part.start + plain, end: start });
+			parts.push({ kind: "math", text: match[0], latex: match[1]!, start, end });
+			plain = match.index + match[0].length;
+		}
+		if (plain < part.text.length) parts.push({ kind: "text", text: part.text.slice(plain), start: part.start + plain, end: part.end });
+		return parts;
+	});
 }

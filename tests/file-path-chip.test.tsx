@@ -109,6 +109,21 @@ describe("PathText", () => {
 		assert.equal(document.querySelector('[role="img"]')!.getAttribute("title"), path);
 		assert.equal(document.body.textContent, '<script>alert(1)</script> <img src=x onerror="alert(1)">.png');
 	});
+
+	it("renders inline \\(…\\) equations with KaTeX while leaving currency and code spans literal", () => {
+		const document = documentFor(<PathText text="Area \(\frac{1}{2}bh\) costs $5 and $6, code `\(x\)` and ``\(y\)``" />);
+		const equations = document.querySelectorAll('[role="img"]');
+		assert.equal(equations.length, 1);
+		assert.equal(equations[0]!.getAttribute("aria-label"), "\\frac{1}{2}bh");
+		assert.ok(equations[0]!.querySelector(".katex"));
+		assert.match(document.body.textContent!, /costs \$5 and \$6, code `\\\(x\\\)` and ``\\\(y\\\)``/);
+	});
+
+	it("renders malformed or untrusted LaTeX without throwing or injecting unsafe HTML", () => {
+		const document = documentFor(<PathText text="Bad \(\frac{1\) and \(\href{javascript:alert(1)}{click}\)" />);
+		assert.equal(document.querySelectorAll('[role="img"]').length, 2);
+		assert.equal(document.querySelector("a, script, img, [onerror]"), null);
+	});
 });
 
 describe("PathText citations", () => {

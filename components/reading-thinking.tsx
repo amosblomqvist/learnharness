@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput } from "@/components/path-input";
+import { MathToggleButton } from "@/components/math-toggle-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 
@@ -46,6 +47,8 @@ export function ReadingThinkingField({
 	inputRef?: RefObject<HTMLDivElement | null>;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const ownInputRef = useRef<HTMLDivElement>(null);
+	const editorRef = inputRef ?? ownInputRef;
 	const [draft, setDraft] = useState(value);
 	// Appends may arrive back-to-back before React commits. Like Chat's
 	// submit mirror, this ref includes every edit synchronously.
@@ -68,8 +71,10 @@ export function ReadingThinkingField({
 			<div className="pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				Thinking while reading
 			</div>
+			{/* The row is the math keyboard's anchor: it unfolds between the label and the typing line. */}
+			<div data-math-keyboard-anchor="" className="flex items-end gap-1.5">
 			<PathInput
-				ref={inputRef}
+				ref={editorRef}
 				value={draft}
 				onValueChange={applyDraft}
 				/* py-0.5 (owner round, 2026-10-07): the scrollbar fix. Source
@@ -113,8 +118,10 @@ export function ReadingThinkingField({
 					}
 				}}
 				placeholder="Whatever comes to mind as you read."
-				className="field-sizing-content lh-input max-h-40 w-full resize-none bg-transparent py-0.5 outline-none placeholder:text-muted-foreground/70"
+				className="field-sizing-content lh-input max-h-40 w-full flex-1 resize-none bg-transparent py-0.5 outline-none placeholder:text-muted-foreground/70"
 			/>
+			<MathToggleButton editorRef={editorRef} className="size-8 rounded-[8px]" />
+			</div>
 		</div>
 	);
 }
