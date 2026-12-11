@@ -73,11 +73,13 @@ fallback Esc cancellation.
 
 - In the **chat composer**, **question answer/thinking fields**, and **practice
   thinking field**, **Enter submits**; **Shift+Enter** inserts a newline;
-  **Mod+Enter** also submits. A question still needs an answer, and practice
-  needs nonempty thinking. Submission is disabled during compaction.
-- The composer's action follows its state: send text (or steer a running turn),
-  Stop when busy with no sendable text, or **Next problem** when empty in the
-  practice pause.
+  **Mod+Enter** also submits. Select questions still need a valid selection,
+  Other answer or I don't know, as applicable. In-session chat, text answers
+  and native practice thinking can submit text, pasted images, or both.
+  Submission is disabled during compaction.
+- The composer's action follows its state: send text/images (or steer a running
+  turn), Stop when busy with no sendable content, or **Next problem** when empty
+  in the practice pause.
 - Plain **Enter outside a typing surface** also submits the active question or
   practice response when valid, or advances from the practice pause. A
   pointer-clicked transcript button does not steal this submit. Keyboard-focused
@@ -94,6 +96,7 @@ While a select question is expanded and active:
 
 - **↑/↓** walk answer rows: options first, then **I don't know** (quiz) or
   **Other…** (ask). The walk stops at either end; it does not wrap.
+- **1–9** select or toggle the visible row at that position, including **I don't know** and **Other…**. Selecting does not submit; Enter submits. Digits keep their normal meaning in input fields and during composition.
 - **Space** acts like clicking the walked row: toggles a multi-select option or
   picks a single-select option. Selecting Other focuses its input; Space on an
   already selected Other row deselects it without erasing its text.
@@ -105,8 +108,20 @@ While a select question is expanded and active:
   combinations do not walk the dock. In Other, **Esc** leaves the input but
   keeps the answer selected.
 
-Text-only questions have no answer-row machine; their answer field uses the
+Open text questions have no answer-row machine; their answer field uses the
 submission conventions above.
+
+## Pasting learner images
+
+In the in-session chat composer and native question and practice editors,
+paste PNG, JPEG, WebP or GIF clipboard images with **Mod+V**. Remove an
+attachment with its thumbnail's X. A select question's images accompany its
+thinking, not its selection. Accepted submissions clear their captured
+attachments; unaccepted submissions keep them for retry. Images require an
+image-capable model. The attachments are in-memory drafts, not saved across
+navigation or restart. Opening prompts, side questions, reading-thinking and
+plugin editors do not have this clipboard feature. File-path attachment chips
+and drag-and-drop keep their existing behavior.
 
 ## Chains view
 
@@ -138,8 +153,10 @@ submission conventions above.
 - **Model search menus:** focus stays in search. **↑/↓** walk filtered results
   without wrap; the first ↓ starts at the first result, the first ↑ at the last.
   **Enter** picks the walked result or the first result. Editing the query resets
-  the walk. Menus without a search field instead move button focus with wrapping
-  **↑/↓**, support **Home/End**, and use native **Enter** activation.
+  the walk. If no models match and **Refresh** is available,
+  **↓** focuses that button, **Enter** activates it, and **↑** or activation
+  returns focus to search. Menus without a search field instead move button focus
+  with wrapping **↑/↓**, support **Home/End**, and use native **Enter** activation.
 - **Find (Mod+F):** in the graph, focuses node search; with the chains view
   open, focuses that view's search instead. In a session, opens a
   literal, case-insensitive search of displayed session text, including offscreen

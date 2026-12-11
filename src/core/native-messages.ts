@@ -50,6 +50,7 @@ import { compactAnswerForModel, type QuestionAnswerData } from "./question-core.
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 import { expandCitationsForModel } from "./citations.ts";
+import { randomHex } from "./random-id.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, type PluginQuestionAnnotationRead, type PluginQuestionOccurrence, type PluginQuestionOccurrenceMap, type PluginQuestionSnapshot } from "./plugin-questions.ts";
 
 /** The hard-invariant wording for an aborted turn's unanswered calls —
@@ -141,9 +142,19 @@ export function isSideQuestionMarker(m: LhMessage | AgentMessage | undefined): b
 	return type === "side-question" || type === "side-question-told";
 }
 
-function tailIgnoringSideQuestions<T>(messages: readonly T[]): readonly T[] {
+/** Neutral record markers that never terminate or break a trailing tool-result
+ *  batch: closed side threads, compaction dividers (which land between a posed
+ *  question and its answer, or after a turn settles — #518), and UI-only plan
+ *  blocks (which land after plan_init in a mixed plan_init + quiz batch). */
+function isNeutralTailMarker(m: LhMessage | AgentMessage | undefined): boolean {
+	if ((m as { role?: string } | undefined)?.role !== "custom") return false;
+	const type = (m as LhMarkerMessage).customType;
+	return type === "side-question" || type === "side-question-told" || type === "compaction" || type === "plan-block";
+}
+
+function tailIgnoringNeutralMarkers<T>(messages: readonly T[]): readonly T[] {
 	let end = messages.length;
-	while (end > 0 && isSideQuestionMarker(messages[end - 1] as never)) end--;
+	while (end > 0 && isNeutralTailMarker(messages[end - 1] as never)) end--;
 	return end === messages.length ? messages : messages.slice(0, end);
 }
 
@@ -200,7 +211,7 @@ export function failedOutputCallIds(messages: readonly LhMessage[]): ReadonlySet
 
 /** The app-wide message id shape (same as the UIMessage-era mint). */
 export function newMessageId(): string {
-	return `msg_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
+	return `msg_${Date.now().toString(36)}_${randomHex(4)}`;
 }
 
 // ─── constructors (the input-event → native append mapping lives in
@@ -287,7 +298,7 @@ export function newPlanBlockMessage(
 	block: unknown,
 ): LhMarkerMessage {
 	return {
-		id: `pb_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
+		id: `pb_${Date.now().toString(36)}_${randomHex(4)}`,
 		role: "custom",
 		customType: "plan-block",
 		content: "",
@@ -816,16 +827,10 @@ export function danglingQuestionOf(
 	return question ? { toolCallId: question.toolCallId, tool: question.tool, input: question.input } : null;
 }
 
-/** The same authority, retaining native boundaries for the client dock.
- * Unique call ids are stable even when a live message's local id is replaced
- * by its persisted stamp. Only colliding ids need an occurrence-qualified
- * draft/reset key; this never changes stored ids or the answer wire. */
-export function pendingQuestionOf(messages: readonly LhMessage[]): PendingQuestion | null {
-	// turn_end includes the temporary questionResult acknowledgement. The
-	// view ignores it too: it is NOT the learner's answer. Exclude it only
-	// from client authority, leaving persisted/server result policy intact.
-	const question = questionCallsOf(messages.filter(message => !isLiveQuestionPlaceholder(message))).find(call => call.status === "answerable");
-	if (!question) return null;
+/** Unique native call ids are stable even when a live message's local id is
+ * replaced by its persisted stamp. Only colliding ids need an occurrence-
+ * qualified draft/reset key; this never changes stored ids or the wire. */
+export function nativeSubmissionDraftKey(messages: readonly LhMessage[], occurrence: Pick<PluginSubmissionOccurrence, "messageId" | "contentIndex" | "toolCallId">): string {
 	let occurrences = 0;
 	for (const message of messages) {
 		// A streamed c_ assistant can temporarily coexist with its saved
@@ -833,13 +838,23 @@ export function pendingQuestionOf(messages: readonly LhMessage[]): PendingQuesti
 		// uniquified; only settled history establishes reuse.
 		if (message.role !== "assistant" || message.id.startsWith("c_")) continue;
 		for (const call of message.content) {
-			if (call.type === "toolCall" && call.id === question.toolCallId) occurrences++;
+			if (call.type === "toolCall" && call.id === occurrence.toolCallId) occurrences++;
 		}
 	}
+	return occurrences > 1 ? JSON.stringify([occurrence.messageId, occurrence.contentIndex, occurrence.toolCallId]) : occurrence.toolCallId;
+}
+
+/** The same authority, retaining native boundaries for the client dock. */
+export function pendingQuestionOf(messages: readonly LhMessage[]): PendingQuestion | null {
+	// turn_end includes the temporary questionResult acknowledgement. The
+	// view ignores it too: it is NOT the learner's answer. Exclude it only
+	// from client authority, leaving persisted/server result policy intact.
+	const question = questionCallsOf(messages.filter(message => !isLiveQuestionPlaceholder(message))).find(call => call.status === "answerable");
+	if (!question) return null;
 	return {
 		toolCallId: question.toolCallId, tool: question.tool, input: question.input,
 		messageId: question.messageId, contentIndex: question.contentIndex,
-		key: occurrences > 1 ? JSON.stringify([question.messageId, question.contentIndex, question.toolCallId]) : question.toolCallId,
+		key: nativeSubmissionDraftKey(messages, question),
 	};
 }
 
@@ -963,7 +978,7 @@ function isDismissedResult(m: LhMessage): boolean {
  *  next send. Derived from the tail — no latch to persist or clear; any
  *  user message flips it off by changing the record. */
 export function endsInDismissal(record: readonly LhMessage[]): boolean {
-	const messages = tailIgnoringSideQuestions(record);
+	const messages = tailIgnoringNeutralMarkers(record);
 	const last = messages[messages.length - 1];
 	return last !== undefined && isDismissedResult(last);
 }
@@ -972,7 +987,7 @@ export function endsInDismissal(record: readonly LhMessage[]): boolean {
  * automatic restart if only the write-ahead error results survived. No new
  * stored latch: explicit input or replacement output changes this tail. */
 export function endsInQuestionRecovery(record: readonly LhMessage[]): boolean {
-	const messages = tailIgnoringSideQuestions(record);
+	const messages = tailIgnoringNeutralMarkers(record);
 	const last = messages[messages.length - 1];
 	return last?.role === "toolResult" && last.isError &&
 		(last.details as { questionRecovery?: unknown } | null)?.questionRecovery === true;
@@ -1037,13 +1052,14 @@ export function reconstructRequestCause(messages: readonly LhMessage[]): Reconst
 	return resolve();
 }
 
-// The trailing results batch (contiguous by construction — the agent
-// appends its batch; the question gate keeps a quiz call and its
-// learner answer adjacent).
+// The trailing results batch (contiguous modulo neutral record markers such as
+// compaction dividers, UI-only plan blocks, and closed side-question notes).
 function trailingToolResultStart(messages: readonly LhMessage[]): number | undefined {
 	if (messages.at(-1)?.role !== "toolResult") return undefined;
 	let start = messages.length - 1;
-	while (start > 0 && messages[start - 1]?.role === "toolResult") start--;
+	while (start > 0 && (messages[start - 1]?.role === "toolResult" || isNeutralTailMarker(messages[start - 1]))) {
+		start--;
+	}
 	return start;
 }
 
@@ -1051,7 +1067,7 @@ function trailingToolResultStart(messages: readonly LhMessage[]): number | undef
  * automatic client continuation. A later learner answer still owes its
  * reaction, and a delivered handoff or subsequent turn ends this tail. */
 export function probeHandoffOwed(record: readonly LhMessage[]): boolean {
-	const messages = tailIgnoringSideQuestions(record);
+	const messages = tailIgnoringNeutralMarkers(record);
 	const start = trailingToolResultStart(messages);
 	if (start === undefined || messages[start - 1]?.role !== "assistant") return false;
 	const concludedIds = probeDoneResultIds(messages.slice(start - 1));
@@ -1062,7 +1078,7 @@ export function probeHandoffOwed(record: readonly LhMessage[]): boolean {
 }
 
 export function needsContinuation(record: readonly LhMessage[]): boolean {
-	const messages = tailIgnoringSideQuestions(record);
+	const messages = tailIgnoringNeutralMarkers(record);
 	if (pluginQuestionCallsOf(messages).some(call => call.status === "answerable" || call.status === "unreadable")) return false;
 	const start = trailingToolResultStart(messages);
 	if (start === undefined) return false;
@@ -1080,7 +1096,7 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	if (!owner || (owner as { role?: string }).role !== "assistant") return false;
 	const content = (owner as { content?: unknown }).content;
 	if (!Array.isArray(content)) return false;
-	const results = messages.slice(start) as ToolResultMessage[];
+	const results = messages.slice(start).filter((m): m is LhMessage & ToolResultMessage => m.role === "toolResult");
 	if (probeHandoffOwed(messages)) return false;
 	// PRACTICE (owner design, 2026-10-04): a batch acking a problem POSE
 	// owes nothing — terminate:true ended that turn DELIBERATELY (the
