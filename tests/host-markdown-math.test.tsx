@@ -46,3 +46,16 @@ $$`;
   assert.ok(host.querySelector("[data-streamdown='code-block-body']")?.textContent?.includes(literal));
   displayOnly(host);
 });
+it("keeps formula layout LTR while shaping Persian KaTeX text as RTL in Vazirmatn", () => {
+  const source = String.raw`$\underbrace{(a+b)x+ay}_{\text{سمت چپِ ترکیب}}$ and $\text{برای }x$ and $\text{English label}$`;
+  const doc = render(source);
+  const textRuns = [...doc.querySelectorAll(".katex .text")];
+  const text = (node: Element) => (node.textContent ?? "").replace(/\u00a0/g, " ");
+  assert.equal(doc.querySelectorAll(".katex").length, 3);
+  assert.equal(doc.querySelector(".katex-error"), null);
+  assert.ok(textRuns.some(node => node.getAttribute("dir") === "rtl" && text(node).includes("سمت چپِ ترکیب")));
+  assert.ok(textRuns.some(node => node.getAttribute("dir") === "rtl" && text(node).includes("برای")));
+  assert.ok(!textRuns.some(node => text(node).includes("English label") && node.getAttribute("dir") === "rtl"));
+  assert.ok(doc.querySelector(".katex .Vazirmatn-Regular"));
+  assert.equal(annotations(doc).length, 3);
+});
