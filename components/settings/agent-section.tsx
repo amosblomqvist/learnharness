@@ -701,7 +701,7 @@ export function AgentSection({
 											footer={
 												catalog && catalog.length === 0
 													? "No models — add a provider key in Providers"
-													: "Runs every agent of this tier"
+													: undefined
 											}
 										/>
 									</MenuShell>
