@@ -99,6 +99,19 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 	}
 }
 
+// A dynamic path can widen Turbopack's trace to the entire repository (#1206).
+// These repo-root entries are not runtime assets: application code is bundled
+// in .next, the desktop shell ships separately, and authoring docs have their
+// own curated directory. Fail instead of masking a trace regression by pruning.
+const curatedEntries = fs.readdirSync(STANDALONE).sort();
+console.log(`[build-server] curated payload roots (${curatedEntries.length}): ${curatedEntries.join(", ")}`);
+for (const extra of curatedEntries) {
+	if (["AGENTS.md", "app", "components", "docs", "electron", "tests"].includes(extra)) {
+		console.error(`[build-server] REFUSING: standalone contains unexpected repository entry: ${extra}`);
+		process.exit(1);
+	}
+}
+
 // 2d) External-module links (#897): Next links each externalized server
 // package into .next/node_modules/<name>-<hash>,
 // a symlink to the traced package. The Windows installer copies that link as
@@ -134,20 +147,71 @@ for (const link of externalLinks(path.join(STANDALONE, ".next", "node_modules"))
 	}
 }
 
-// 3) Sanity: runtime-read assets must be present, including prompts and
-//    PDF.js's WASM image resources, which are loaded on demand.
-for (const asset of [
-	path.join("scripts", "plugin-loader.cjs"),
-	path.join("public", "plugin-loader.js"),
-	path.join("src", "agent", "system-prompt.md"),
-	path.join("src", "agent", "prompts", "teacher", "20-teaching.md"),
-	path.join("src", "agent", "prompts", "side-chat", "00-base.md"),
-	path.join("src", "agent", "prompts", "side-chat", "90-style.md"),
-	...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"].map((file) => path.join("node_modules", "pdfjs-dist", "wasm", file)),
-]) {
-	if (!exists(path.join(STANDALONE, asset))) {
+// 3) Sanity: prove the smaller trace still contains runtime-read assets.
+// Compare the dynamically discovered files with the build's source tree,
+// not the (possibly incomplete) traced tree. Do not require all source files.
+const sourceFiles = (directory, pattern) => fs.readdirSync(path.join(ROOT, directory), { withFileTypes: true })
+	.filter((entry) => entry.isFile() && pattern.test(entry.name))
+	.map((entry) => path.join(directory, entry.name));
+let requiredAssetCount = 0;
+const requireAsset = (asset) => {
+	if (!fs.statSync(path.join(STANDALONE, asset), { throwIfNoEntry: false })?.isFile()) {
 		console.error(`[build-server] runtime asset missing from the trace: ${asset}`);
 		process.exit(1);
+	}
+	requiredAssetCount++;
+};
+const promptDir = "src/agent/prompts";
+const pdfjs = "node_modules/pdfjs-dist";
+const photon = "node_modules/@silvia-odwyer/photon-node";
+const pi = "node_modules/@earendil-works/pi-ai/dist";
+for (const asset of [
+	"scripts/plugin-loader.cjs",
+	"public/plugin-loader.js",
+	"public/fonts/cmunbx.ttf",
+	"public/siwc/chatgpt-logo-white.svg",
+	"public/worklets/pcm-capture.js",
+	"public/plugin-authoring/learnharness-plugins.zip",
+	"src/agent/system-prompt.md",
+	// Same fragment grammar as src/core/prompt-segments.ts; all five roles/appendices.
+	...["teacher", "prober", "practice", "shared", "side-chat"].flatMap((dir) => sourceFiles(`${promptDir}/${dir}`, /^\d+-[\w.-]+\.md$/)),
+	// All runtime imports select the explicit legacy .mjs subpath, not the
+	// package's default main. The worker is also a relative .mjs import.
+	`${pdfjs}/legacy/build/pdf.mjs`, `${pdfjs}/legacy/build/pdf.worker.mjs`,
+	...sourceFiles(`${pdfjs}/standard_fonts`, /\.(?:ttf|pfb)$/),
+	...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm", "jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js"].map((file) => `${pdfjs}/wasm/${file}`),
+	...["package.json", "index.js", "js-binding.js", "geometry.js", "load-image.js"].map((file) => `node_modules/@napi-rs/canvas/${file}`),
+	...["package.json", "index.js", "js-binding.js"].map((file) => `node_modules/@resvg/resvg-js/${file}`),
+	...sourceFiles("src/agent/image-processing", /\.mjs$/),
+	"src/agent/image-processing/LICENSE",
+	`${photon}/package.json`, `${photon}/photon_rs.js`, `${photon}/photon_rs_bg.wasm`,
+	...sourceFiles("node_modules/@puppeteer/browsers/lib/browser-data", /\.js$/),
+	...sourceFiles(`${pi}/providers/data`, /\.json$/),
+	...["load", "github-copilot", "xai", "device-code", "trusted-url"].map((file) => `${pi}/auth/oauth/${file}.js`),
+	`${pi}/utils/sleep.js`,
+	...fs.globSync("node_modules/@earendil-works/pi-agent-core/dist/**/*.json", { cwd: ROOT }),
+	"node_modules/gcp-metadata/package.json", "node_modules/gcp-metadata/build/src/index.js", "node_modules/gcp-metadata/build/src/gcp-residency.js",
+	"node_modules/json-bigint/package.json", "node_modules/json-bigint/index.js", "node_modules/json-bigint/lib/parse.js", "node_modules/json-bigint/lib/stringify.js",
+	"node_modules/bignumber.js/package.json", "node_modules/bignumber.js/bignumber.js",
+].map((asset) => path.normalize(asset))) requireAsset(asset);
+
+// Canvas and resvg load platform-specific optional packages. Read their
+// installed package manifests for the binary path (GNU/musl/MSVC variants,
+// and macOS universal when installed), rather than assume a host suffix.
+for (const [scope, name] of [["@napi-rs", "canvas"], ["@resvg", "resvg-js"]]) {
+	const directory = path.join("node_modules", scope);
+	const packages = fs.readdirSync(path.join(ROOT, directory)).filter((pkg) =>
+		pkg.startsWith(`${name}-${process.platform}-${process.arch}`) ||
+		(process.platform === "darwin" && pkg === `${name}-darwin-universal`));
+	if (packages.length === 0) {
+		console.error(`[build-server] runtime native package missing from build: ${scope}/${name}-${process.platform}-${process.arch}`);
+		process.exit(1);
+	}
+	for (const pkg of packages) {
+		const manifest = path.join(directory, pkg, "package.json");
+		requireAsset(manifest);
+		const { main } = JSON.parse(fs.readFileSync(path.join(ROOT, manifest), "utf8"));
+		requireAsset(path.join(directory, pkg, main));
 	}
 }
 
@@ -174,6 +238,7 @@ for (const asset of [
 		console.error(`[build-server] native dictation asset missing or not a regular file: ${asset}`);
 		process.exit(1);
 	}
+	requiredAssetCount++;
 }
 for (const pkg of ["sherpa-onnx-node", sherpaPlatform]) {
 	if (!fs.lstatSync(path.join(STANDALONE, "node_modules", pkg)).isDirectory()) {
@@ -187,4 +252,5 @@ if (exists(hashedModules) && fs.readdirSync(hashedModules).some((name) => name.s
 	process.exit(1);
 }
 
+console.log(`[build-server] verified ${requiredAssetCount} required runtime files (core packages validated separately)`);
 console.log("[build-server] server payload ready:", STANDALONE);
