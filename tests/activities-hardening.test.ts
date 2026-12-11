@@ -19,7 +19,7 @@ import { createWorkspaceService } from "../src/server/workspaces.ts";
 import { createDirectoryService } from "../src/server/directory.ts";
 import { emit, subscribe } from "../src/core/events.ts";
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-study-hub-hardening-"));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-activities-hardening-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const NOW = "2026-11-14T12:00:00.000Z";

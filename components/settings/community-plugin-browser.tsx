@@ -219,7 +219,7 @@ function RepositoryPluginDetails({ entry, plugin, operation, actionCurrent, onIn
 				<p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>v{entry.version}</span><span>From {repositoryLabel(entry)}</span></p>
 			</div>
 			{entry.description && <p className="break-words font-prose text-base text-muted-foreground">{entry.description}</p>}
-			{entry.modes?.length ? <p className="break-words font-prose text-sm text-muted-foreground">Study Hub modes: {entry.modes.map(mode => mode.name).join(", ")}</p> : null}
+			{entry.modes?.length ? <p className="break-words font-prose text-sm text-muted-foreground">Activities modes: {entry.modes.map(mode => mode.name).join(", ")}</p> : null}
 			<div className="flex flex-wrap items-center gap-3">
 				{action && actionCurrent && <Button type="button" aria-label={`${action} ${entry.name}`} disabled={busy || plugin?.busy} onClick={() => onInstall(entry)}>{busy && operation.id === entry.id ? `${action === "Update" ? "Updating" : "Installing"}…` : action}</Button>}
 				{plugin?.info.storeSource === entry.sourceUrl && <Button type="button" variant="outline" aria-label={`Uninstall ${entry.name}`}

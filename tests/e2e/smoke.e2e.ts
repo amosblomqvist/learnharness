@@ -54,13 +54,39 @@ describe("e2e smoke", { timeout: 600_000 }, () => {
 		});
 	});
 
-	it("study hub: renders its empty state", async () => {
+	it("activities: renders its empty state", async () => {
+		await withPage(async (page) => {
+			await page.goto(`${ctx.baseUrl}/activities`);
+			await page.waitForSelector("h1", { timeout: UI_TIMEOUT });
+			const heading = await page.$eval("h1", (el) => el.textContent?.trim());
+			assert.equal(heading, "Activities");
+			await page.waitForFunction(() => document.body.innerText.includes("No Learning Modes Available"), {
+				timeout: UI_TIMEOUT,
+			});
+			await settle(page);
+		});
+	});
+
+	it("activities: legacy /study-hub redirects to /activities", async () => {
 		await withPage(async (page) => {
 			await page.goto(`${ctx.baseUrl}/study-hub`);
 			await page.waitForSelector("h1", { timeout: UI_TIMEOUT });
-			const heading = await page.$eval("h1", (el) => el.textContent?.trim());
-			assert.equal(heading, "Study Hub");
-			await page.waitForFunction(() => document.body.innerText.includes("No Learning Modes Available"), {
+			assert.equal(new URL(page.url()).pathname, "/activities");
+			await settle(page);
+		});
+	});
+
+	it("plugin pages: a created entry appears as a sidebar row", async () => {
+		const title = "E2E Plugin Page";
+		const res = await fetch(`${ctx.baseUrl}/api/plugin-pages`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ pluginId: "e2e-missing-plugin", viewId: "main", title }),
+		});
+		assert.equal(res.status, 200, await res.clone().text());
+		await withPage(async (page) => {
+			await page.goto(`${ctx.baseUrl}/chat/new`);
+			await page.waitForSelector(`[data-testid="plugin-page-row"][aria-label^="Plugin page: ${title}"]`, {
 				timeout: UI_TIMEOUT,
 			});
 			await settle(page);

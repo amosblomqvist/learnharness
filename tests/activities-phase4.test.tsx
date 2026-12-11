@@ -34,7 +34,7 @@ import type {
 	OrganizationV2,
 } from "../src/core";
 
-describe("Study Hub Phase 4: Sidebar, Archive, and Workspace UX", () => {
+describe("Activities Phase 4: Sidebar, Archive, and Workspace UX", () => {
 	const sampleFolders: ChatFolder[] = [
 		{ id: "f1", name: "Computer Science", parentId: null, createdAt: "2026-11-01T10:00:00Z" },
 		{ id: "f2", name: "Operating Systems", parentId: "f1", createdAt: "2026-11-01T10:05:00Z" },
@@ -126,7 +126,7 @@ describe("Study Hub Phase 4: Sidebar, Archive, and Workspace UX", () => {
 				history: { state: { idx: 2 }, length: 3, back() {}, forward() {} },
 			};
 			(globalThis as Record<string, unknown>).document = {
-				referrer: "http://localhost:3000/study-hub",
+				referrer: "http://localhost:3000/activities",
 			};
 			assert.equal(canNavigateBack(), true, "In-app navigation must allow navigating back");
 

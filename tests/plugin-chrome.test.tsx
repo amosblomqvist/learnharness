@@ -10,6 +10,7 @@ import type { FrontendPlugin } from "../components/plugin-manager.ts";
 import type { PluginActionContext, PluginFrontendContext } from "../src/core/plugins.ts";
 import type { PluginSurfaceTarget } from "../src/core/plugin-ui.ts";
 import { createPluginSessionActionContext } from "../src/core/plugin-view-context.ts";
+import { _resetGeneralSettingsForTest, _setGeneralSettingsForTest } from "../components/settings/general-settings.ts";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 
 const sidebar = { placement: "sidebar", surface: "sidebar" } as const;
@@ -101,9 +102,45 @@ describe("explicit plugin chrome", () => {
 		}
 	});
 
+	const communitySidebar = { activate(ctx: PluginFrontendContext) {
+		ctx.registerAction({ id: "run", name: "Community action", run() {} });
+		ctx.placeAction({ id: "side", actionId: "run", location: "sidebar" });
+	} };
+
+	it("hides an eligible plugin's sidebar button until settings load, and shows it when the load fails", async () => {
+		_resetGeneralSettingsForTest();
+		let release!: (res: Response) => void;
+		const f = await mountPluginChrome(communitySidebar, <PluginSidebarActions><button>Teaching</button></PluginSidebarActions>, { fetch: (() => new Promise<Response>(resolve => { release = resolve; })) as typeof fetch });
+		try {
+			assert.equal(f.document.querySelector('[data-plugin-action="fixture/side"]'), null, "hidden while loading");
+			await act(async () => { release(new Response("nope", { status: 500 })); });
+			assert.ok(f.document.querySelector('[data-plugin-action="fixture/side"]'), "visible after failed load");
+		} finally { await f.close(); _resetGeneralSettingsForTest(); }
+	});
+
+	it("shows a core plugin's sidebar button while settings are still loading", async () => {
+		_resetGeneralSettingsForTest();
+		const f = await mountPluginChrome(communitySidebar, <PluginSidebarActions><button>Teaching</button></PluginSidebarActions>, { origin: "core", fetch: (() => new Promise<Response>(() => {})) as typeof fetch });
+		try {
+			assert.ok(f.document.querySelector('[data-plugin-action="fixture/side"]'));
+		} finally { await f.close(); _resetGeneralSettingsForTest(); }
+	});
+
+	it("never hides a core plugin's sidebar button, even with Activities on and the id absent from sidebarPlugins", async () => {
+		_setGeneralSettingsForTest({ autoUpdate: true, activities: true, sidebarPlugins: [], notes: true });
+		const f = await mountPluginChrome({ activate(ctx) {
+			ctx.registerAction({ id: "run", name: "Core action", run() {} });
+			ctx.placeAction({ id: "side", actionId: "run", location: "sidebar" });
+		} }, <PluginSidebarActions><button>Teaching</button></PluginSidebarActions>, { origin: "core" });
+		try {
+			assert.ok(f.document.querySelector('[data-plugin-action="fixture/side"]'));
+		} finally { await f.close(); _resetGeneralSettingsForTest(); }
+	});
+
 	it("real provider renders only placements, counts core doors, shares busy state and overflows adaptively", async () => {
 		let context!: PluginFrontendContext, release!: () => void;
 		const runs: PluginActionContext[] = [];
+		_setGeneralSettingsForTest({ autoUpdate: true, activities: false, sidebarPlugins: [], notes: true });
 		const f = await mountPluginChrome({ activate(ctx) {
 			context = ctx;
 			ctx.registerView({ id: "unplaced-view", name: "No automatic view link", mount() {} });
@@ -152,7 +189,7 @@ describe("explicit plugin chrome", () => {
 			await act(async () => { release(); });
 			await f.resize(900);
 			assert.equal(f.document.querySelector('[aria-label="More plugin actions"]'), null, "wide header restores inline action");
-		} finally { await f.close(); }
+		} finally { await f.close(); _resetGeneralSettingsForTest(); }
 	});
 
 });

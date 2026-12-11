@@ -16,6 +16,7 @@
  */
 
 export * from "./contracts.ts";
+export * from "./plugin-entry-points.ts";
 export * from "./notes.ts";
 export * from "./widgets.ts";
 export * from "./widget-fences.ts";
@@ -25,9 +26,10 @@ export * from "./chains.ts";
 export * from "./source-organization.ts";
 export * from "./chat-organization.ts";
 export * from "./workspaces.ts";
+export * from "./plugin-pages.ts";
 export * from "./directory.ts";
 export type { SiblingEntry, OrganizationV2, ItemKey, OrganizationAction as OrganizationActionV2 } from "./organization.ts";
-export { chatKey, workspaceKey, canMoveFolderV2, folderIsEmpty as folderIsEmptyV2 } from "./organization.ts";
+export { chatKey, workspaceKey, pluginPageKey, canMoveFolderV2, folderIsEmpty as folderIsEmptyV2 } from "./organization.ts";
 export * from "./topic-organization.ts";
 export * from "./graph-filter.ts";
 export * from "./source-selection.ts";

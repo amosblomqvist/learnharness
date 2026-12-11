@@ -20,7 +20,7 @@ reference for authors creating plugins with multiple modes and persistent worksp
    - Cleans up event listeners, pending timers, and DOM nodes when the view unmounts or its `signal` is aborted.
 
 3. **Instance Isolation**:
-   - Each launch in Study Hub generates a fresh, unique host `workspace_` ID.
+   - Each launch in Activities generates a fresh, unique host `workspace_` ID.
    - Plugin state is strictly scoped to that workspace ID under the plugin data directory.
    - Two concurrent or sequential instances of `recall-lab` never share or overwrite each other's state.
 

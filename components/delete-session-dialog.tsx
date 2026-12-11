@@ -219,14 +219,26 @@ export function DeleteSessionBody({
 	return renderFrame ? renderFrame(frame) : frame;
 }
 
-export function DeleteWorkspaceDialog({
-	workspace,
+/** Shared fetch-DELETE confirm flow: busy/failure state, HostDialog, close-blocking while busy. */
+function ConfirmDeleteDialog({
+	entity,
+	url,
+	failureFallback,
 	onClose,
 	onDeleted,
+	renderBody,
 }: {
-	workspace: { id: string; title: string } | null;
+	entity: { id: string } | null;
+	url: string;
+	failureFallback: string;
 	onClose: () => void;
 	onDeleted: (id: string) => void;
+	renderBody: (state: {
+		busy: boolean;
+		failure: string | null;
+		onClose: () => void;
+		onRun: () => void;
+	}) => ReactNode;
 }) {
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState<string | null>(null);
@@ -234,33 +246,33 @@ export function DeleteWorkspaceDialog({
 	useEffect(() => {
 		setBusy(false);
 		setFailure(null);
-	}, [workspace?.id]);
+	}, [entity?.id]);
 
-	if (!workspace) return null;
+	if (!entity) return null;
 
 	const onRun = async () => {
 		if (busy) return;
 		setBusy(true);
 		setFailure(null);
 		try {
-			const res = await fetch(`/api/workspaces/${encodeURIComponent(workspace.id)}`, { method: "DELETE" });
+			const res = await fetch(url, { method: "DELETE" });
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as { error?: string };
-				setFailure(body.error || `Failed to delete workspace (${res.status})`);
+				setFailure(body.error || `${failureFallback} (${res.status})`);
 				setBusy(false);
 				return;
 			}
-			onDeleted(workspace.id);
+			onDeleted(entity.id);
 			onClose();
 		} catch (error) {
-			setFailure(error instanceof Error ? error.message : "Failed to delete workspace");
+			setFailure(error instanceof Error ? error.message : failureFallback);
 			setBusy(false);
 		}
 	};
 
 	return (
 		<HostDialog
-			open={Boolean(workspace)}
+			open
 			onClose={() => {
 				if (busy) return "blocked";
 				onClose();
@@ -268,39 +280,36 @@ export function DeleteWorkspaceDialog({
 			}}
 			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
 		>
-			{workspace && (
-				<DeleteWorkspaceBody
-					workspace={workspace}
-					busy={busy}
-					failure={failure}
-					onClose={onClose}
-					onRun={() => void onRun()}
-				/>
-			)}
+			{renderBody({ busy, failure, onClose, onRun: () => void onRun() })}
 		</HostDialog>
 	);
 }
 
-export function DeleteWorkspaceBody({
-	workspace,
+/** Shared pure body of the confirm-delete dialogs. */
+function ConfirmDeleteBody({
+	testId,
+	heading,
+	name,
+	description,
 	busy,
 	failure,
 	onClose,
 	onRun,
 }: {
-	workspace: { id: string; title: string };
+	testId: string;
+	heading: string;
+	name: string;
+	description: string;
 	busy: boolean;
 	failure: string | null;
 	onClose: () => void;
 	onRun: () => void;
 }) {
 	return (
-		<div data-testid="delete-workspace-dialog" className="w-[420px] max-w-[calc(100vw-2rem)] select-none p-5 rounded-xl border bg-card shadow-2xl">
-			<h2 className="text-sm font-semibold text-destructive">Delete workspace?</h2>
-			<p className="mt-1 truncate font-mono text-sm text-muted-foreground">{workspace.title}</p>
-			<p className="mt-2 text-xs text-muted-foreground">
-				This will permanently delete this workspace and its saved state.
-			</p>
+		<div data-testid={testId} className="w-[420px] max-w-[calc(100vw-2rem)] select-none p-5 rounded-xl border bg-card shadow-2xl">
+			<h2 className="text-sm font-semibold text-destructive">{heading}</h2>
+			<p className="mt-1 truncate font-mono text-sm text-muted-foreground">{name}</p>
+			<p className="mt-2 text-xs text-muted-foreground">{description}</p>
 			{failure && (
 				<div role="alert" className="mt-3 rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
 					{failure}
@@ -325,5 +334,101 @@ export function DeleteWorkspaceBody({
 				</button>
 			</div>
 		</div>
+	);
+}
+
+export function DeleteWorkspaceDialog({
+	workspace,
+	onClose,
+	onDeleted,
+}: {
+	workspace: { id: string; title: string } | null;
+	onClose: () => void;
+	onDeleted: (id: string) => void;
+}) {
+	return (
+		<ConfirmDeleteDialog
+			entity={workspace}
+			url={workspace ? `/api/workspaces/${encodeURIComponent(workspace.id)}` : ""}
+			failureFallback="Failed to delete workspace"
+			onClose={onClose}
+			onDeleted={onDeleted}
+			renderBody={(state) => workspace && <DeleteWorkspaceBody workspace={workspace} {...state} />}
+		/>
+	);
+}
+
+export function DeleteWorkspaceBody({
+	workspace,
+	busy,
+	failure,
+	onClose,
+	onRun,
+}: {
+	workspace: { id: string; title: string };
+	busy: boolean;
+	failure: string | null;
+	onClose: () => void;
+	onRun: () => void;
+}) {
+	return (
+		<ConfirmDeleteBody
+			testId="delete-workspace-dialog"
+			heading="Delete workspace?"
+			name={workspace.title}
+			description="This will permanently delete this workspace and its saved state."
+			busy={busy}
+			failure={failure}
+			onClose={onClose}
+			onRun={onRun}
+		/>
+	);
+}
+
+export function DeletePluginPageDialog({
+	page,
+	onClose,
+	onDeleted,
+}: {
+	page: { id: string; title: string; pluginId: string } | null;
+	onClose: () => void;
+	onDeleted: (id: string) => void;
+}) {
+	return (
+		<ConfirmDeleteDialog
+			entity={page}
+			url={page ? `/api/plugin-pages/${encodeURIComponent(page.id)}` : ""}
+			failureFallback="Failed to remove plugin page"
+			onClose={onClose}
+			onDeleted={onDeleted}
+			renderBody={(state) => page && <DeletePluginPageBody page={page} {...state} />}
+		/>
+	);
+}
+
+export function DeletePluginPageBody({
+	page,
+	busy,
+	failure,
+	onClose,
+	onRun,
+}: {
+	page: { id: string; title: string };
+	busy: boolean;
+	failure: string | null;
+	onClose: () => void;
+	onRun: () => void;
+}) {
+	return (
+		<ConfirmDeleteBody
+			testId="delete-plugin-page-dialog"
+			heading="Delete list entry?"
+			name={page.title}
+			description="This only removes the entry from the sidebar list. The plugin and its data are not affected, and you can open it again from Activities."
+			busy={busy}
+			failure={failure}
+			onClose={onClose}
+			onRun={onRun}
+		/>
 	);
 }

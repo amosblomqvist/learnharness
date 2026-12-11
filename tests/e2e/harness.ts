@@ -50,7 +50,7 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 	});
 }
 
-const WARM_UP_ROUTES = ["/chat/new", "/study-hub"];
+const WARM_UP_ROUTES = ["/chat/new", "/activities"];
 const WARM_UP_TIMEOUT_MS = 180_000;
 
 // `next dev` compiles client chunks and API routes on first request; load each route once so tests run warm.

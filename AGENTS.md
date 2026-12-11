@@ -42,7 +42,7 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 | Settings, models, file access | `npm run test:settings` |
 | Chat, side chat | `npm run test:chat` |
 | Notes | `npm run test:notes` |
-| Workspaces, Study Hub | `npm run test:workspaces` |
+| Workspaces, Activities | `npm run test:workspaces` |
 | Directory, sources | `npm run test:directory` |
 | Plugins | `npm run test:plugins` |
 | Sidebar, archive | `npm run test:sidebar` |
@@ -50,7 +50,7 @@ ESLint also lints `electron/**` with security-only rules: no `nodeIntegration: t
 | Providers, subscriptions | `npm run test:providers` |
 | Graph, topics, chains, layout | `npm run test:graph` |
 
-- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Study Hub and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a separate job.
+- `npm run test:e2e` (`tests/e2e/`) is a Puppeteer smoke test of chat, Activities and settings. It starts its own `next dev` (the first run includes compile warm-up, so use a long command timeout; interrupted runs clean up automatically). It needs Chrome (set `CHROME_PATH` if it is not found). Next allows one `next dev` per checkout, so stop any dev server running in the same checkout first. Run it after UI, routing or layout changes. It is not part of `verify` (not even with `--full`); CI runs it as a separate job.
 - To see a UI change in the running app, use the project skill in `.claude/skills/run/`. Agents other than Claude: read [`.claude/skills/run/SKILL.md`](.claude/skills/run/SKILL.md) and follow it. Never run against the user's real data or profile.
 
 ## Test runner guards

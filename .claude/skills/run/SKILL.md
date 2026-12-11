@@ -44,9 +44,9 @@ SCRATCH=/tmp/lh-run.V2wR5j
 
 Keep `SCRATCH`; you need it to stop. On failure it prints the tail of `server.log`; still run `stop` on that `SCRATCH`.
 
-`--sample-modes` seeds the scratch data dir with four example study modes (concurrency-lab, multi-mode, algo-visualizer, quantum-sim), enabled and trusted. Use it for Study Hub or plugin-view work. It never copies a real profile or auth file. The `dev:test-ui` npm script is gone; this flag replaces it.
+`--sample-modes` seeds the scratch data dir with four example study modes (concurrency-lab, multi-mode, algo-visualizer, quantum-sim), enabled and trusted. Use it for Activities or plugin-view work. It never copies a real profile or auth file. The `dev:test-ui` npm script is gone; this flag replaces it.
 
-Known, not fixed: with `--sample-modes`, the algo-visualizer and quantum-sim cards render "Plugin Error", so `check.mjs` exits 1 on `/study-hub`. Pass `--ignore 'algo-visualizer|quantum-sim'` to move those two into `ignored` and see other problems.
+Known, not fixed: with `--sample-modes`, the algo-visualizer and quantum-sim cards render "Plugin Error", so `check.mjs` exits 1 on `/activities`. Pass `--ignore 'algo-visualizer|quantum-sim'` to move those two into `ignored` and see other problems.
 
 The isolation env (`LH_DATA_DIR`, `LH_AUTH_FILE`, `LH_IGNORE_ENV_KEYS`, `NEXT_TELEMETRY_DISABLED`) is defined once in `scripts/isolated-env.mjs`, shared with `tests/e2e/harness.ts`; `node scripts/isolated-env.mjs --data-dir D --auth-file F` prints it as `export` lines.
 
@@ -63,7 +63,7 @@ LH_DATA_DIR="$S/data" LH_AUTH_FILE="$S/auth.json" LH_IGNORE_ENV_KEYS=1 npm run d
 Use `check.mjs` (puppeteer-core is already a dependency; no browser is downloaded). Chrome comes from `CHROME_PATH`, else common install paths such as `/usr/bin/chromium` or `/Applications/Google Chrome.app`.
 
 ```sh
-node .claude/skills/run/scripts/check.mjs --url "$URL" --out "$SCRATCH/shots" / /study-hub
+node .claude/skills/run/scripts/check.mjs --url "$URL" --out "$SCRATCH/shots" / /activities
 node .claude/skills/run/scripts/check.mjs --url "$URL" --out "$SCRATCH/shots" --steps steps.mjs /
 ```
 
@@ -89,7 +89,7 @@ What to check:
 - Wait for the end state (text present, spinner gone), not just for an element to exist, or you screenshot a loading or half-faded frame.
 - The Next dev badge ("Compiling...") can sit over the bottom-left sidebar on first visits; reload or wait if it hides what you need.
 - `server.log` in `SCRATCH` holds the server side: API status codes and stack traces.
-- Routes: `/`, `/chat/new`, `/chat/<id>`, `/study-hub`, `/archive`, `/workspaces/<id>`, `/plugins/<pluginId>/<viewId>` (see `app/`).
+- Routes: `/`, `/chat/new`, `/chat/<id>`, `/activities`, `/archive`, `/workspaces/<id>`, `/plugins/<pluginId>/<viewId>` (see `app/`).
 
 If your harness has its own browser tools (for example a preview browser), you can point them at `URL` instead; the isolation rules still apply.
 
@@ -103,7 +103,7 @@ It sends SIGTERM to the server's process group (npm, next, next-server), escalat
 
 ## Models and credentials
 
-No key is needed to open the UI, navigate, open Settings, browse Study Hub or exercise purely client-side behavior. The scratch profile has no keys, connections or Strong/Cheap/Vision models, so agent turns (teaching, practice, extraction, research, widget builds) cannot run. Do not add real keys to make them run. Without credentials you can verify layout, navigation, dialogs, empty/zero-key states, client-side validation, and anything served from local data. You cannot verify model output, streaming turns, or provider/subscription sign-in. Say so explicitly in your report instead of claiming it works; cover model-driven paths with the fake-transport tests (`npm test`).
+No key is needed to open the UI, navigate, open Settings, browse Activities or exercise purely client-side behavior. The scratch profile has no keys, connections or Strong/Cheap/Vision models, so agent turns (teaching, practice, extraction, research, widget builds) cannot run. Do not add real keys to make them run. Without credentials you can verify layout, navigation, dialogs, empty/zero-key states, client-side validation, and anything served from local data. You cannot verify model output, streaming turns, or provider/subscription sign-in. Say so explicitly in your report instead of claiming it works; cover model-driven paths with the fake-transport tests (`npm test`).
 
 ## Desktop (Electron)
 

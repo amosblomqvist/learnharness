@@ -19,6 +19,7 @@ export const SYNCED_DATA_DIRS: ReadonlySet<string> = new Set([
 	"chats",
 	"graph",
 	"workspaces",
+	"plugin-pages",
 	"study",
 	"prompts",
 	"styles",

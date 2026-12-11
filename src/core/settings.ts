@@ -344,8 +344,10 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
-	/** Study Hub access and navigation (default ON). */
-	studyHub?: boolean;
+	/** Activities access and navigation (default ON). */
+	activities?: boolean;
+	/** Community plugin ids the user keeps in the sidebar; absent ids appear in Activities. */
+	sidebarPlugins?: string[];
 	/** Session notes panel in chat (default ON). */
 	notes?: boolean;
 }
@@ -804,7 +806,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true, studyHub: true, notes: true },
+	general: { autoUpdate: true, activities: true, sidebarPlugins: [], notes: true },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
@@ -870,8 +872,12 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
-	const studyHub = boolOrDrop(raw.studyHub);
-	if (studyHub !== undefined) out.studyHub = studyHub;
+	const activities = boolOrDrop(raw.activities) ?? boolOrDrop(raw.studyHub);
+	if (activities !== undefined) out.activities = activities;
+	if (Array.isArray(raw.sidebarPlugins)) {
+		const ids = raw.sidebarPlugins.filter((id): id is string => typeof id === "string" && id.length > 0);
+		out.sidebarPlugins = [...new Set(ids)];
+	}
 	const notes = boolOrDrop(raw.notes);
 	if (notes !== undefined) out.notes = notes;
 	return out;

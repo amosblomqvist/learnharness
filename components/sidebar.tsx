@@ -42,6 +42,7 @@ import {
 	type ChatListItem,
 	type ChatDirectoryItem,
 	type WorkspaceDirectoryEntry,
+	type PluginPageDirectoryEntry,
 	type DirectoryEntry,
 	type ChatFolder,
 	type ChatOrganization,
@@ -52,9 +53,10 @@ import {
 	type ItemKey,
 	chatKey,
 	workspaceKey,
+	pluginPageKey,
 	folderIsEmptyV2 as folderIsEmpty,
 } from "@/src/core";
-import { DeleteSessionDialog, DeleteWorkspaceDialog } from "@/components/delete-session-dialog";
+import { DeleteSessionDialog, DeleteWorkspaceDialog, DeletePluginPageDialog } from "@/components/delete-session-dialog";
 import {
 	MoveDestinationDialog,
 	DeleteFolderDialog,
@@ -623,6 +625,13 @@ function useSafeSearchParams() {
 	return null;
 }
 
+function pluginPagePath(page: Pick<PluginPageDirectoryEntry, "pluginId" | "viewId">): string {
+	return `/plugins/${encodeURIComponent(page.pluginId)}/${encodeURIComponent(page.viewId)}`;
+}
+
+/** Everything the sidebar list shows: chats, workspaces and plugin pages. */
+type SidebarItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
+
 export function SessionsSidebar({
 	initialArchivedFolders,
 	initialArchivedChats,
@@ -631,25 +640,31 @@ export function SessionsSidebar({
 	initialFolders,
 }: {
 	initialArchivedFolders?: ChatFolder[];
-	initialArchivedChats?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+	initialArchivedChats?: SidebarItem[];
 	initialExpandedFolderIds?: Set<string>;
-	initialChats?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+	initialChats?: SidebarItem[];
 	initialFolders?: ChatFolder[];
 } = {}) {
 	const { open, toggle } = useSidebar();
-	const { studyHub: studyHubEnabled } = useGeneralSettings();
+	const { activities: activitiesEnabled } = useGeneralSettings();
 	const { feed: activityFeed } = useActivity();
 	const hasActiveJobs = (activityFeed?.jobs?.length ?? 0) > 0 || (activityFeed?.extractions?.length ?? 0) > 0;
 	const [organization, setOrganization] = useState<ChatOrganization | OrganizationV2 | null>(null);
 	const [folders, setFolders] = useState<ChatFolder[]>(initialFolders ?? []);
-	const [chats, setChats] = useState<(ChatDirectoryItem | WorkspaceDirectoryEntry)[] | null>(initialChats ?? null);
+	const [chats, setChats] = useState<SidebarItem[] | null>(initialChats ?? null);
 	const [archivedFolders, setArchivedFolders] = useState<ChatFolder[]>(initialArchivedFolders ?? []);
-	const [archivedChats, setArchivedChats] = useState<(ChatDirectoryItem | WorkspaceDirectoryEntry)[]>(initialArchivedChats ?? []);
+	const [archivedChats, setArchivedChats] = useState<SidebarItem[]>(initialArchivedChats ?? []);
 	const pathname = useSafePathname();
 	const searchParams = useSafeSearchParams();
 
 	const isArchiveRoute = pathname === "/archive";
 	const isChatRoute = Boolean(pathname?.startsWith("/chat/"));
+	const activePluginId = useMemo(() => {
+		if (!pathname?.startsWith("/plugins/")) return null;
+		const segment = pathname.slice("/plugins/".length).split("/")[0];
+		if (!segment) return null;
+		try { return decodeURIComponent(segment); } catch { return segment; }
+	}, [pathname]);
 	const currentChatId = isChatRoute ? pathname.replace("/chat/", "").split("/")[0] : null;
 
 	const currentArchivedChat = useMemo(() => {
@@ -917,8 +932,12 @@ export function SessionsSidebar({
 		} else if (pathname?.startsWith("/workspaces/")) {
 			targetId = pathname.replace("/workspaces/", "").split("/")[0] ?? null;
 		}
-		if (!targetId || !chats || folders.length === 0) return;
-		const item = chats.find((c) => c.id === targetId);
+		if (!chats || folders.length === 0) return;
+		const item = targetId
+			? chats.find((c) => c.id === targetId)
+			: activePluginId
+				? chats.find((c): c is PluginPageDirectoryEntry => c.kind === "plugin-page" && c.pluginId === activePluginId)
+				: undefined;
 		if (item?.folderId) {
 			const chain = getChatFolderChain(item.folderId, folders);
 			setExpandedFolderIds((prev) => {
@@ -933,20 +952,20 @@ export function SessionsSidebar({
 				return changed ? next : prev;
 			});
 		}
-	}, [pathname, chats, folders]);
+	}, [pathname, chats, folders, activePluginId]);
 
 	/* FUZZY: subsequence match ranked by fuzzyScore over ACTIVE chats & workspaces */
 	const shown = useMemo(() => {
 		const q = query.trim();
 		let list = activeChats;
 		if (list && kindFilter !== "all") {
-			list = list.filter((c) => c.kind === "workspace" || (("kind" in c && c.kind ? c.kind : "teach") === kindFilter));
+			list = list.filter((c) => c.kind === "workspace" || c.kind === "plugin-page" || (("kind" in c && c.kind ? c.kind : "teach") === kindFilter));
 		}
 		if (!list) return list ?? null;
 		if (!q) return list;
 		return list
 			.map((c) => ({ c, score: fuzzyScore(q, c.title) }))
-			.filter((r): r is { c: ChatDirectoryItem | WorkspaceDirectoryEntry; score: number } => r.score !== null)
+			.filter((r): r is { c: SidebarItem; score: number } => r.score !== null)
 			.sort((a, b) => b.score - a.score)
 			.map((r) => r.c);
 	}, [activeChats, query, kindFilter]);
@@ -963,7 +982,7 @@ export function SessionsSidebar({
 			]);
 
 			if (dirRes && dirRes.ok) {
-				const d = (await dirRes.json()) as { organization: OrganizationV2; folders: ChatFolder[]; items: (ChatDirectoryItem | WorkspaceDirectoryEntry)[] };
+				const d = (await dirRes.json()) as { organization: OrganizationV2; folders: ChatFolder[]; items: SidebarItem[] };
 				let rawItems = d.items ?? [];
 				if (chatsRes && chatsRes.ok) {
 					try {
@@ -971,7 +990,7 @@ export function SessionsSidebar({
 						const busyMap = new Map(cData.chats.map((c) => [c.id, Boolean(c.busy)]));
 						const compactingMap = new Map(cData.chats.map((c) => [c.id, Boolean(c.compacting)]));
 						rawItems = rawItems.map((c) => {
-							if (c.kind === "workspace") return c;
+							if (c.kind === "workspace" || c.kind === "plugin-page") return c;
 							return {
 								...c,
 								busy: busyMap.get(c.id) ?? Boolean(c.busy),
@@ -1014,7 +1033,7 @@ export function SessionsSidebar({
 				const archData = (await archDirRes.json()) as {
 					archivedFolders?: ChatFolder[];
 					folders?: ChatFolder[];
-					items?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+					items?: SidebarItem[];
 					chats?: ChatDirectoryItem[];
 				};
 				setArchivedFolders(archData.archivedFolders ?? archData.folders ?? []);
@@ -1083,7 +1102,9 @@ export function SessionsSidebar({
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
 		window.addEventListener("lh:workspace-renamed", onRenamed);
+		window.addEventListener("lh:plugin-page-renamed", onRenamed);
 		return () => {
+			window.removeEventListener("lh:plugin-page-renamed", onRenamed);
 			window.removeEventListener("lh:chat-renamed", onRenamed);
 			window.removeEventListener("lh:workspace-renamed", onRenamed);
 		};
@@ -1149,6 +1170,7 @@ export function SessionsSidebar({
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<Pick<ChatListItem, "id" | "title"> | null>(null);
 	const [deletingWorkspace, setDeletingWorkspace] = useState<WorkspaceDirectoryEntry | null>(null);
+	const [deletingPluginPage, setDeletingPluginPage] = useState<PluginPageDirectoryEntry | null>(null);
 	const [deletingFolder, setDeletingFolder] = useState<ChatFolder | null>(null);
 	const [movingTarget, setMovingTarget] = useState<MoveTargetItem | null>(null);
 	const [feedback, setFeedback] = useState<OrganizationFeedback | null>(null);
@@ -1180,12 +1202,16 @@ export function SessionsSidebar({
 		setCtxChatId(chat.id);
 	};
 
-	const openWorkspaceContext = (e: React.MouseEvent<HTMLButtonElement>, workspace: WorkspaceDirectoryEntry) => {
+	const openWorkspaceContext = (e: React.MouseEvent<HTMLButtonElement>, workspace: WorkspaceDirectoryEntry | PluginPageDirectoryEntry) => {
 		e.preventDefault();
 		closeContextMenus();
 		ctxWorkspaceAnchorRef.current = e.currentTarget;
 		setCtxWorkspaceId(workspace.id);
 	};
+
+	const ctxWorkspaceTarget = ctxWorkspaceId !== null
+		? chats?.find((c): c is WorkspaceDirectoryEntry | PluginPageDirectoryEntry => c.id === ctxWorkspaceId && (c.kind === "workspace" || c.kind === "plugin-page"))
+		: undefined;
 
 	const openFolderContext = (e: React.MouseEvent<HTMLElement>, folder: ChatFolder) => {
 		e.preventDefault();
@@ -1231,7 +1257,7 @@ export function SessionsSidebar({
 	const executeAction = useCallback(
 		async (
 			action: OrganizationAction | ChatOrganizationAction,
-			priorState?: { organization: ChatOrganization | OrganizationV2; chats: (ChatDirectoryItem | WorkspaceDirectoryEntry)[] },
+			priorState?: { organization: ChatOrganization | OrganizationV2; chats: SidebarItem[] },
 		): Promise<boolean> => {
 			let undoPayload: { undoAction: OrganizationAction | ChatOrganizationAction; description: string } | null = null;
 			if (priorState) {
@@ -1239,8 +1265,8 @@ export function SessionsSidebar({
 			}
 			try {
 				const isWorkspaceOp =
-					("kind" in action && action.kind === "workspace") ||
-					("entries" in action && Array.isArray(action.entries) && action.entries.some((e: SiblingEntry) => e?.kind === "workspace")) ||
+					("kind" in action && (action.kind === "workspace" || action.kind === "plugin-page")) ||
+					("entries" in action && Array.isArray(action.entries) && action.entries.some((e: SiblingEntry) => e?.kind === "workspace" || e?.kind === "plugin-page")) ||
 					action.action === "reorder-mixed-siblings";
 				const endpoint = isWorkspaceOp ? "/api/directory" : "/api/chats/organization";
 
@@ -1312,14 +1338,20 @@ export function SessionsSidebar({
 		try {
 			const target = chats?.find((c) => c.id === id);
 			const isWs = target && "kind" in target && target.kind === "workspace";
-			const res = await fetch(isWs ? `/api/workspaces/${encodeURIComponent(id)}` : `/api/chats/${encodeURIComponent(id)}`, {
-				method: "PUT",
+			const isPage = target?.kind === "plugin-page";
+			const res = await fetch(
+				isPage
+					? `/api/plugin-pages/${encodeURIComponent(id)}`
+					: isWs ? `/api/workspaces/${encodeURIComponent(id)}` : `/api/chats/${encodeURIComponent(id)}`,
+				{
+				method: isPage ? "PATCH" : "PUT",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ title: t }),
-			});
+				},
+			);
 			if (!res.ok) throw new Error(`rename failed: ${res.status}`);
 			setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, title: t } : c)) : prev));
-			const eventName = isWs ? "lh:workspace-renamed" : "lh:chat-renamed";
+			const eventName = isPage ? "lh:plugin-page-renamed" : isWs ? "lh:workspace-renamed" : "lh:chat-renamed";
 			window.dispatchEvent(new CustomEvent(eventName, { detail: { id, title: t } }));
 		} catch (err) {
 			console.error("rename failed:", err);
@@ -1366,28 +1398,28 @@ export function SessionsSidebar({
 				router.push("/archive");
 			}
 		};
-		const onToggleStudyHub = () => {
-			if (!studyHubEnabled) return;
-			if (pathname?.startsWith("/study-hub")) {
+		const onToggleActivities = () => {
+			if (!activitiesEnabled) return;
+			if (pathname?.startsWith("/activities")) {
 				router.push("/");
 			} else {
-				router.push("/study-hub");
+				router.push("/activities");
 			}
 		};
 		window.addEventListener("lh:kbd-toggle-archive", onToggleArchive);
-		window.addEventListener("lh:kbd-toggle-study-hub", onToggleStudyHub);
+		window.addEventListener("lh:kbd-toggle-activities", onToggleActivities);
 		return () => {
 			window.removeEventListener("lh:kbd-toggle-archive", onToggleArchive);
-			window.removeEventListener("lh:kbd-toggle-study-hub", onToggleStudyHub);
+			window.removeEventListener("lh:kbd-toggle-activities", onToggleActivities);
 		};
-	}, [pathname, router, studyHubEnabled]);
+	}, [pathname, router, activitiesEnabled]);
 
 	useEffect(() => {
 		if (kbdIndex === null || !shown || kbdIndex >= shown.length) return;
 		const targetChat = shown[kbdIndex];
 		if (!targetChat) return;
 		const row = listRef.current?.querySelector<HTMLElement>(
-			`[data-session-id="${targetChat.id}"], [data-workspace-id="${targetChat.id}"]`,
+			`[data-session-id="${targetChat.id}"], [data-workspace-id="${targetChat.id}"], [data-plugin-page-id="${targetChat.id}"]`,
 		);
 		row?.scrollIntoView({ block: "nearest" });
 	}, [kbdIndex, shown]);
@@ -1580,7 +1612,9 @@ export function SessionsSidebar({
 										const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
 										if (!target) return;
 										e.preventDefault();
-										if (target.kind === "workspace") {
+										if (target.kind === "plugin-page") {
+											router.push(pluginPagePath(target));
+										} else if (target.kind === "workspace") {
 											router.push(`/workspaces/${target.id}`);
 										} else {
 											router.push(`/chat/${target.id}`);
@@ -1711,10 +1745,11 @@ export function SessionsSidebar({
 					) : (
 						<ChatFolderTree
 							folders={activeFolders}
-							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace") : []}
+							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace" && item.kind !== "plugin-page") : []}
 							items={shown ?? []}
 							activeChatId={pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null}
 							activeWorkspaceId={pathname?.startsWith("/workspaces/") ? pathname.replace("/workspaces/", "").split("/")[0] : null}
+							activePluginId={activePluginId}
 							kbdChatId={kbdIndex !== null && shown && kbdIndex < shown.length ? shown[kbdIndex]!.id : null}
 							expandedFolderIds={expandedFolderIds}
 							onToggleFolder={toggleFolder}
@@ -1728,6 +1763,11 @@ export function SessionsSidebar({
 							}}
 							onContextMenuChat={openContext}
 							onContextMenuWorkspace={openWorkspaceContext}
+							onSelectPluginPage={(page) => {
+								setKbdIndex(null);
+								router.push(pluginPagePath(page));
+							}}
+							onContextMenuPluginPage={openWorkspaceContext}
 							onNewSessionInFolder={(fId) => newSession(undefined, fId)}
 							onFolderContextMenu={openFolderContext}
 							selectedFolderId={selectedFolderId}
@@ -1870,20 +1910,20 @@ export function SessionsSidebar({
 					)}
 				</div>
 
-				{studyHubEnabled && (
+				{activitiesEnabled && (
 					<div className="px-2 py-0.5">
-						<Hint label="Study Hub" action="toggle-study-hub" side="right">
+						<Hint label="Activities" action="toggle-activities" side="right">
 							<Link
-								href="/study-hub"
-								data-testid="study-hub-nav-button"
-								aria-label="Study Hub"
+								href="/activities"
+								data-testid="activities-nav-button"
+								aria-label="Activities"
 								className={cn(
 									"inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
-									pathname?.startsWith("/study-hub") && "bg-accent text-foreground font-semibold",
+									pathname?.startsWith("/activities") && "bg-accent text-foreground font-semibold",
 								)}
 							>
 								<LayoutGridIcon className="size-3" />
-								<span>Study Hub</span>
+								<span>Activities</span>
 							</Link>
 						</Hint>
 					</div>
@@ -2067,7 +2107,7 @@ export function SessionsSidebar({
 			{ctxWorkspaceId !== null && (
 				<MenuShell
 					anchorRef={ctxWorkspaceAnchorRef}
-					testid="workspace-context-menu"
+					testid={ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page-context-menu" : "workspace-context-menu"}
 					preferredSide="down"
 					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 				>
@@ -2077,7 +2117,7 @@ export function SessionsSidebar({
 						onClick={() => {
 							const id = ctxWorkspaceId;
 							closeContextMenus();
-							router.push(`/workspaces/${id}`);
+							router.push(ctxWorkspaceTarget?.kind === "plugin-page" ? pluginPagePath(ctxWorkspaceTarget) : `/workspaces/${id}`);
 						}}
 						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 					>
@@ -2101,7 +2141,7 @@ export function SessionsSidebar({
 							const target = chats?.find((c) => c.id === ctxWorkspaceId);
 							if (target) {
 								setMovingTarget({
-									kind: "workspace",
+									kind: target.kind === "plugin-page" ? "plugin-page" : "workspace",
 									id: target.id,
 									title: target.title,
 									parentId: target.folderId,
@@ -2128,7 +2168,7 @@ export function SessionsSidebar({
 										data-testid="ctx-move-up"
 										onClick={() => {
 											if (organization && chats) {
-												const action = getSiblingMoveAction("workspace", ctxWorkspaceId, "up", organization, chats);
+												const action = getSiblingMoveAction(ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", ctxWorkspaceId, "up", organization, chats);
 												if (action) void executeAction(action, { organization, chats });
 											}
 											closeContextMenus();
@@ -2144,7 +2184,7 @@ export function SessionsSidebar({
 										data-testid="ctx-move-down"
 										onClick={() => {
 											if (organization && chats) {
-												const action = getSiblingMoveAction("workspace", ctxWorkspaceId, "down", organization, chats);
+												const action = getSiblingMoveAction(ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", ctxWorkspaceId, "down", organization, chats);
 												if (action) void executeAction(action, { organization, chats });
 											}
 											closeContextMenus();
@@ -2164,7 +2204,7 @@ export function SessionsSidebar({
 							const wsId = ctxWorkspaceId;
 							closeContextMenus();
 							if (organization && chats) {
-								void executeAction({ action: "archive", kind: "workspace", id: wsId }, { organization, chats });
+								void executeAction({ action: "archive", kind: ctxWorkspaceTarget?.kind === "plugin-page" ? "plugin-page" : "workspace", id: wsId }, { organization, chats });
 							}
 						}}
 						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
@@ -2177,6 +2217,7 @@ export function SessionsSidebar({
 						onClick={() => {
 							const target = chats?.find((c) => c.id === ctxWorkspaceId);
 							if (target && target.kind === "workspace") setDeletingWorkspace(target);
+							else if (target && target.kind === "plugin-page") setDeletingPluginPage(target);
 							closeContextMenus();
 						}}
 						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
@@ -2360,7 +2401,7 @@ export function SessionsSidebar({
 										if (organization.version === 2) {
 											const itemKeys = new Set<ItemKey>(
 												chats?.map((c) =>
-													c.kind === "workspace" ? workspaceKey(c.id) : chatKey(c.id),
+													c.kind === "workspace" ? workspaceKey(c.id) : c.kind === "plugin-page" ? pluginPageKey(c.id) : chatKey(c.id),
 												) ?? [],
 											);
 											isFolderEmpty = folderIsEmpty(organization, ctxFolderId, itemKeys);
@@ -2418,6 +2459,17 @@ export function SessionsSidebar({
 				chat={deleting}
 				onClose={() => setDeleting(null)}
 				onDeleted={onDeleted}
+			/>
+
+			<DeletePluginPageDialog
+				page={deletingPluginPage}
+				onClose={() => setDeletingPluginPage(null)}
+				onDeleted={(id) => {
+					const removed = deletingPluginPage;
+					setDeletingPluginPage(null);
+					setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+					if (removed && pathname?.startsWith(`/plugins/${encodeURIComponent(removed.pluginId)}/`)) router.push("/");
+				}}
 			/>
 
 			<DeleteWorkspaceDialog

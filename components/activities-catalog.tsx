@@ -11,8 +11,12 @@ import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { HostDialog } from "@/components/host-dialog";
 import { HostMarkdown } from "@/components/host-markdown";
 import { InteractionLayersProvider, useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { ensurePluginPage } from "@/components/plugin-pages-client";
+import type { PluginActionLaunch } from "@/components/plugin-manager";
+import { ActionIcon, SIDEBAR_CONTEXT, activitiesPluginActions, entryPointSettings, pluginActionDisabled } from "@/components/plugin-chrome";
+import { useGeneralSettings } from "@/components/settings/general-settings";
 import { cn } from "@/lib/utils";
-import { formatBinding, fuzzyScore, type PluginModeMetadata } from "@/src/core";
+import { formatBinding, fuzzyScore, type PluginAction, type PluginActionContext, type PluginModeMetadata } from "@/src/core";
 import {
 	AlertCircleIcon,
 	ArrowDownIcon,
@@ -99,10 +103,12 @@ export function DefaultModeBanner({
 	mode,
 	iconName,
 	className,
+	iconNode,
 }: {
-	mode: PluginModeMetadata;
+	mode: { pluginId: string; id: string; icon?: string };
 	iconName?: string;
 	className?: string;
+	iconNode?: React.ReactNode;
 }) {
 	const Icon = getModeIcon(iconName ?? mode.icon);
 	return (
@@ -117,7 +123,7 @@ export function DefaultModeBanner({
 			</svg>
 
 			<div className="relative z-10 flex size-11 items-center justify-center rounded-xl border border-border/40 bg-card/80 text-foreground/80 shadow-xs backdrop-blur-xs">
-				<Icon className="size-5 stroke-[1.5]" />
+				{iconNode ?? <Icon className="size-5 stroke-[1.5]" />}
 			</div>
 		</div>
 	);
@@ -143,7 +149,7 @@ function ReadmeModeBanner({ imageUrl, mode }: { imageUrl: string | null; mode: P
 	);
 }
 
-interface StudyHubModeCardProps {
+interface ActivitiesModeCardProps {
 	mode: PluginModeMetadata;
 	activePlugins: readonly { info: { id: string; enabled: boolean; manifest?: import("@/src/core").PluginManifest }; phase: string; error?: string }[];
 	activeModeRenderers: readonly { pluginId: string; modeId: string }[];
@@ -156,7 +162,7 @@ interface StudyHubModeCardProps {
 	style?: React.CSSProperties;
 }
 
-function StudyHubModeCard({
+function ActivitiesModeCard({
 	mode,
 	activePlugins,
 	activeModeRenderers,
@@ -165,7 +171,7 @@ function StudyHubModeCard({
 	handleOpenReadme,
 	handleLaunch,
 	style,
-}: StudyHubModeCardProps) {
+}: ActivitiesModeCardProps) {
 	const modeKey = getModeKey(mode.pluginId, mode.id);
 	const IconComponent = getModeIcon(mode.icon);
 	const isLaunching = launchingModeKeys.has(modeKey);
@@ -206,7 +212,7 @@ function StudyHubModeCard({
 
 	return (
 		<div
-			data-testid={`study-hub-mode-card-${modeKey}`}
+			data-testid={`activities-mode-card-${modeKey}`}
 			data-mode-key={modeKey}
 			data-plugin-id={mode.pluginId}
 			data-mode-id={mode.id}
@@ -227,7 +233,7 @@ function StudyHubModeCard({
 				}
 			}}
 			className={cn(
-				"group relative rounded-xl border flex flex-col justify-between text-left overflow-hidden h-full study-hub-card-enter",
+				"group relative rounded-xl border flex flex-col justify-between text-left overflow-hidden h-full activities-card-enter",
 				isUnavailable
 					? "border-border/60 bg-card cursor-default"
 					: isLaunching
@@ -237,7 +243,7 @@ function StudyHubModeCard({
 		>
 			{isUnavailable && (
 				<div
-					data-testid="study-hub-card-unavailable-overlay"
+					data-testid="activities-card-unavailable-overlay"
 					className="absolute inset-0 z-20 flex flex-col items-center justify-center p-4 bg-background/85 backdrop-blur-[2px] text-center select-none"
 				>
 					<div className="flex size-9 items-center justify-center rounded-xl border border-border/70 bg-muted/40 mb-2">
@@ -394,7 +400,146 @@ function StudyHubModeCard({
 	);
 }
 
-export interface StudyHubCatalogProps {
+/** One sidebar button that Activities hosts in place of the sidebar. */
+interface PluginCardData {
+	key: string;
+	pluginId: string;
+	action: PluginAction;
+	busy: boolean;
+	pluginName: string;
+	version?: string;
+	author?: string;
+	description: string;
+}
+
+const PLUGINS_FILTER = "\u0000plugins";
+
+function pluginCardBanner(card: PluginCardData, className?: string) {
+	return (
+		<DefaultModeBanner
+			mode={{ pluginId: card.pluginId, id: card.action.id }}
+			className={className}
+			iconNode={<ActionIcon action={card.action} className="size-5" />}
+		/>
+	);
+}
+
+function ActivitiesPluginCard({
+	card,
+	running,
+	handleOpenReadme,
+	handleRun,
+	style,
+}: {
+	card: PluginCardData;
+	running: boolean;
+	handleOpenReadme: (card: PluginCardData) => void;
+	handleRun: (card: PluginCardData) => void;
+	style?: React.CSSProperties;
+}) {
+	const busy = running || card.busy;
+	const disabled = busy || pluginActionDisabled(card.action, SIDEBAR_CONTEXT);
+	return (
+		<div
+			data-testid={`activities-plugin-card-${card.key}`}
+			data-plugin-id={card.pluginId}
+			data-action-id={card.action.id}
+			tabIndex={0}
+			role="button"
+			style={style}
+			aria-label={`View details and open ${card.action.name}`}
+			onClick={(e) => {
+				if ((e.target as HTMLElement | null)?.closest?.("button")) return;
+				handleOpenReadme(card);
+			}}
+			onKeyDown={(e) => {
+				if (e.key === "Enter" || e.key === " ") {
+					e.preventDefault();
+					handleOpenReadme(card);
+				}
+			}}
+			className={cn(
+				"group relative rounded-xl border flex flex-col justify-between text-left overflow-hidden h-full activities-card-enter",
+				busy
+					? "border-foreground/30 bg-card shadow-xs cursor-wait"
+					: "border-border/60 bg-card hover:border-border hover:shadow-xs hover:bg-card/95 cursor-pointer transition-colors duration-150",
+			)}
+		>
+			{busy && <div className="absolute top-0 inset-x-0 h-0.5 z-20 bg-foreground/30" />}
+
+			<div className="relative w-full h-24 overflow-hidden border-b border-border/40 shrink-0 bg-muted/40">
+				{pluginCardBanner(card)}
+			</div>
+
+			<div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between space-y-2.5">
+				<div className="space-y-1.5">
+					<div className="flex items-start gap-2.5">
+						<div className="flex size-7 items-center justify-center rounded-lg border border-border/40 bg-muted/25 text-foreground shrink-0 mt-0.5">
+							<ActionIcon action={card.action} className="size-3.5" />
+						</div>
+						<div className="min-w-0 flex-1">
+							<h3 className="font-medium text-foreground text-[13px] tracking-tight truncate leading-snug" title={card.action.name}>
+								{card.action.name}
+							</h3>
+							<p className="text-[11px] text-muted-foreground/70 truncate mt-0.5">{card.pluginName}</p>
+						</div>
+					</div>
+					<p className="text-xs text-muted-foreground/80 line-clamp-2 leading-relaxed h-10 overflow-hidden">
+						{card.description}
+					</p>
+				</div>
+				<div className="h-5 overflow-hidden flex items-center gap-1.5 text-[11px]">
+					<span data-slot="plugin-badge" className="text-[11px] text-muted-foreground/85 font-medium shrink-0">Plugin</span>
+				</div>
+			</div>
+
+			<div className="h-10 px-3.5 sm:px-4 border-t border-border/40 flex items-center justify-between gap-2 mt-auto bg-muted/10 shrink-0">
+				<span
+					onClick={(e) => {
+						e.stopPropagation();
+						handleOpenReadme(card);
+					}}
+					className="text-[11px] text-muted-foreground/70 hover:text-foreground transition-colors flex items-center gap-1.5 font-medium py-1 px-1.5 -ml-1.5 rounded-md hover:bg-muted/40 cursor-pointer"
+				>
+					<BookOpenIcon className="size-3 text-muted-foreground/60" />
+					<span>Readme</span>
+				</span>
+				<button
+					type="button"
+					onClick={(e) => {
+						e.stopPropagation();
+						handleRun(card);
+					}}
+					disabled={disabled}
+					aria-label={`Open ${card.action.name}`}
+					data-testid={`open-plugin-action-${card.key}`}
+					className={cn(
+						"text-[11px] font-medium py-1 px-1.5 -mr-1.5 rounded-md transition-colors flex items-center gap-1.5 border-0 bg-transparent shadow-none hover:shadow-none outline-none focus-visible:ring-1 focus-visible:ring-ring shrink-0 ml-auto select-none",
+						busy
+							? "text-muted-foreground cursor-wait"
+							: disabled
+								? "text-muted-foreground/40 cursor-not-allowed pointer-events-none"
+								: "text-muted-foreground/70 hover:text-foreground hover:bg-muted/40 cursor-pointer",
+					)}
+				>
+					{busy ? (
+						<>
+							<Loader2Icon className="size-3 animate-spin text-muted-foreground" />
+							<span>Opening...</span>
+						</>
+					) : (
+						<>
+							<span>Open</span>
+							<ArrowRightIcon className="size-3 text-muted-foreground/60" />
+						</>
+					)}
+				</button>
+			</div>
+		</div>
+	);
+}
+
+export interface ActivitiesCatalogProps {
 	/** Optional explicit modes list, overriding snapshot.modes when supplied. */
 	modes?: PluginModeMetadata[];
 	/** Optional list of registered frontend mode renderers. */
@@ -405,6 +550,7 @@ export interface StudyHubCatalogProps {
 	manager?: {
 		createWorkspace(pluginId: string, modeId: string, title?: string): Promise<import("@/src/core").WorkspaceRecord>;
 		getModeRenderer?(pluginId: string, modeId: string): unknown;
+		runAction?(id: string, action: PluginAction, context: PluginActionContext, launch?: PluginActionLaunch): Promise<void>;
 		setEnabled?(id: string, enabled: boolean): Promise<void>;
 		reload?(): Promise<void>;
 		refresh?(): Promise<void>;
@@ -428,7 +574,7 @@ const PULL_DEADZONE = 24;
 const PULL_THRESHOLD = 100;
 const MAX_PULL_DISTANCE = 124;
 
-export function StudyHubCatalog({
+export function ActivitiesCatalog({
 	modes: propModes,
 	modeRenderers: propModeRenderers,
 	plugins: propPlugins,
@@ -438,9 +584,10 @@ export function StudyHubCatalog({
 	error: propError,
 	onLaunch: propOnLaunch,
 	onRetry: propOnRetry,
-}: StudyHubCatalogProps) {
+}: ActivitiesCatalogProps) {
 	const { manager: contextManager, snapshot } = usePlugins();
 	const { open: openSettings } = useSettingsDialog();
+	const general = useGeneralSettings();
 	const safeRouter = useSafeRouter();
 
 	const activeManager = propManager !== undefined ? propManager : contextManager;
@@ -506,6 +653,9 @@ export function StudyHubCatalog({
 	}, []);
 
 	const [selectedReadmeMode, setSelectedReadmeMode] = useState<PluginModeMetadata | null>(null);
+	const [selectedPluginRef, setSelectedPluginRef] = useState<{ pluginId: string; key: string } | null>(null);
+	const readmeRequestRef = useRef(0);
+	const [runningPluginKeys, setRunningPluginKeys] = useState<Set<string>>(() => new Set());
 	const [readmeContent, setReadmeContent] = useState<string | null>(null);
 	const [isLoadingReadme, setIsLoadingReadme] = useState(false);
 	const [isLaunchPillVisible, setIsLaunchPillVisible] = useState(true);
@@ -526,9 +676,11 @@ export function StudyHubCatalog({
 
 	const handleOpenReadme = async (mode: PluginModeMetadata) => {
 		if (wasPullingRef.current) return;
+		const requestId = ++readmeRequestRef.current;
 		setSelectedReadmeMode(mode);
 		setIsLaunchPillVisible(true);
 		if (mode.readme) {
+			setIsLoadingReadme(false);
 			setReadmeContent(mode.readme);
 			return;
 		}
@@ -538,6 +690,7 @@ export function StudyHubCatalog({
 			const res = await fetch(`/api/plugins/${encodeURIComponent(mode.pluginId)}/readme`);
 			if (res.ok) {
 				const data = await res.json();
+				if (requestId !== readmeRequestRef.current) return;
 				if (data?.readme && typeof data.readme === "string" && data.readme.trim()) {
 					setReadmeContent(data.readme);
 					return;
@@ -545,8 +698,9 @@ export function StudyHubCatalog({
 			}
 		} catch {
 		} finally {
-			setIsLoadingReadme(false);
+			if (requestId === readmeRequestRef.current) setIsLoadingReadme(false);
 		}
+		if (requestId !== readmeRequestRef.current) return;
 		const fallbackLines = [
 			`# ${mode.name}`,
 			``,
@@ -564,6 +718,32 @@ export function StudyHubCatalog({
 				: null,
 		].filter(Boolean);
 		setReadmeContent(fallbackLines.join("\n"));
+	};
+
+	const handleOpenPluginReadme = async (card: PluginCardData) => {
+		if (wasPullingRef.current) return;
+		const requestId = ++readmeRequestRef.current;
+		setSelectedReadmeMode(null);
+		setSelectedPluginRef({ pluginId: card.pluginId, key: card.key });
+		setIsLaunchPillVisible(true);
+		setIsLoadingReadme(true);
+		setReadmeContent(null);
+		try {
+			const res = await fetch(`/api/plugins/${encodeURIComponent(card.pluginId)}/readme`);
+			if (res.ok) {
+				const data = await res.json();
+				if (requestId !== readmeRequestRef.current) return;
+				if (data?.readme && typeof data.readme === "string" && data.readme.trim()) {
+					setReadmeContent(data.readme);
+					return;
+				}
+			}
+		} catch {
+		} finally {
+			if (requestId === readmeRequestRef.current) setIsLoadingReadme(false);
+		}
+		if (requestId !== readmeRequestRef.current) return;
+		setReadmeContent([`# ${card.pluginName}`, ``, card.description].join("\n"));
 	};
 
 	const activeModes = propModes ?? snapshot?.modes ?? NO_ITEMS;
@@ -585,44 +765,76 @@ export function StudyHubCatalog({
 		return Array.from(set).sort((a, b) => a.localeCompare(b));
 	}, [activeModes]);
 
+	const snapshotPlugins = snapshot?.plugins ?? NO_ITEMS;
+	const pluginCards = useMemo<PluginCardData[]>(() => {
+		return activitiesPluginActions(snapshotPlugins, entryPointSettings(general)).map(item => {
+			const manifest = snapshotPlugins.find(p => p.info.id === item.pluginId)?.info.manifest;
+			return {
+				key: item.key,
+				pluginId: item.pluginId,
+				action: item.action,
+				busy: item.busy,
+				pluginName: manifest?.name ?? item.pluginId,
+				version: manifest?.version,
+				author: manifest?.author,
+				description: manifest?.description ?? "",
+			};
+		});
+	}, [snapshotPlugins, general]);
+
+	const selectedPluginCard = useMemo(
+		() => selectedPluginRef ? pluginCards.find(c => c.pluginId === selectedPluginRef.pluginId && c.key === selectedPluginRef.key) ?? null : null,
+		[pluginCards, selectedPluginRef],
+	);
+	useEffect(() => {
+		if (selectedPluginRef && !selectedPluginCard) setSelectedPluginRef(null);
+	}, [selectedPluginRef, selectedPluginCard]);
+
+	const topicCount = categories.length + (pluginCards.length > 0 ? 1 : 0);
+
 	const hasDifficulties = useMemo(() => {
 		return activeModes.some(m => !!m.difficulty);
 	}, [activeModes]);
 
-	const filteredModes = useMemo(() => {
+	type CatalogEntry = { kind: "mode"; mode: PluginModeMetadata; name: string; score: number } | { kind: "plugin"; card: PluginCardData; name: string; score: number };
+	const filteredEntries = useMemo<CatalogEntry[]>(() => {
 		const query = searchQuery.trim();
-		return activeModes.filter(mode => {
-			if (selectedCategory !== "all" && mode.category !== selectedCategory) {
-				return false;
-			}
-
-			if (selectedDifficulty !== "all" && mode.difficulty !== selectedDifficulty) {
-				return false;
-			}
-
-			if (!query) return true;
-
-			const fields = [
-				mode.name,
-				mode.description,
-				mode.category,
-				mode.pluginId,
-				mode.id,
-				...(mode.tags ?? []),
-				mode.activityType ?? "",
-			].filter(Boolean) as string[];
-
-			const score = fuzzyScore(query, ...fields);
-			return score !== null;
-		}).sort((a, b) => {
+		const entries: CatalogEntry[] = [];
+		for (const mode of activeModes) {
+			if (selectedCategory !== "all" && mode.category !== selectedCategory) continue;
+			if (selectedDifficulty !== "all" && mode.difficulty !== selectedDifficulty) continue;
+			let score = 0;
 			if (query) {
-				const scoreA = fuzzyScore(query, a.name, a.description, a.category, ...(a.tags ?? [])) ?? 0;
-				const scoreB = fuzzyScore(query, b.name, b.description, b.category, ...(b.tags ?? [])) ?? 0;
-				if (scoreB !== scoreA) return scoreB - scoreA;
+				const fields = [
+					mode.name,
+					mode.description,
+					mode.category,
+					mode.pluginId,
+					mode.id,
+					...(mode.tags ?? []),
+					mode.activityType ?? "",
+				].filter(Boolean) as string[];
+				if (fuzzyScore(query, ...fields) === null) continue;
+				score = fuzzyScore(query, mode.name, mode.description, mode.category, ...(mode.tags ?? [])) ?? 0;
 			}
+			entries.push({ kind: "mode", mode, name: mode.name, score });
+		}
+		if ((selectedCategory === "all" || selectedCategory === PLUGINS_FILTER) && selectedDifficulty === "all") {
+			for (const card of pluginCards) {
+				let score = 0;
+				if (query) {
+					const matched = fuzzyScore(query, card.action.name, card.pluginName, card.description);
+					if (matched === null) continue;
+					score = matched;
+				}
+				entries.push({ kind: "plugin", card, name: card.action.name, score });
+			}
+		}
+		return entries.sort((a, b) => {
+			if (query && b.score !== a.score) return b.score - a.score;
 			return a.name.localeCompare(b.name);
 		});
-	}, [activeModes, searchQuery, selectedCategory, selectedDifficulty]);
+	}, [activeModes, pluginCards, searchQuery, selectedCategory, selectedDifficulty]);
 
 	const handleRetry = () => {
 		setLaunchError(null);
@@ -655,7 +867,7 @@ export function StudyHubCatalog({
 
 	const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
-		if ((e.target as HTMLElement | null)?.closest?.("button, input, textarea, a, [data-testid^='study-hub-mode-card-']")) {
+		if ((e.target as HTMLElement | null)?.closest?.("button, input, textarea, a, [data-testid^='activities-mode-card-']")) {
 			return;
 		}
 		const scrollTop = scrollContainerRef.current?.scrollTop ?? 0;
@@ -912,6 +1124,34 @@ export function StudyHubCatalog({
 		}
 	};
 
+	const handleRunPluginAction = async (card: PluginCardData) => {
+		setSelectedPluginRef(null);
+		if (!activeManager?.runAction) {
+			setLaunchError({ modeKey: card.key, message: `Plugin "${card.pluginId}" is not available in the browser.` });
+			return;
+		}
+		setLaunchError(null);
+		setRunningPluginKeys(prev => new Set(prev).add(card.key));
+		let ensureChain: Promise<void> = Promise.resolve();
+		try {
+			await activeManager.runAction(card.pluginId, card.action, SIDEBAR_CONTEXT, {
+				onOpenView: viewId => { ensureChain = ensureChain.then(() => ensurePluginPage(card.pluginId, viewId, card.pluginName)); },
+			});
+		} catch (err) {
+			setLaunchError({
+				modeKey: card.key,
+				message: err instanceof Error ? err.message : `Failed to open ${card.action.name}`,
+			});
+		} finally {
+			setRunningPluginKeys(prev => {
+				if (!prev.has(card.key)) return prev;
+				const next = new Set(prev);
+				next.delete(card.key);
+				return next;
+			});
+		}
+	};
+
 	const clearFilters = () => {
 		setSearchQuery("");
 		setSelectedCategory("all");
@@ -920,10 +1160,21 @@ export function StudyHubCatalog({
 
 	const hasActiveFilters = searchQuery.trim() !== "" || selectedCategory !== "all" || selectedDifficulty !== "all";
 
+	const renderPluginCard = (card: PluginCardData, index: number) => (
+		<ActivitiesPluginCard
+			key={`plugin:${card.key}`}
+			style={{ animationDelay: `${Math.min(index * 40, 240)}ms` }}
+			card={card}
+			running={runningPluginKeys.has(card.key)}
+			handleOpenReadme={handleOpenPluginReadme}
+			handleRun={handleRunPluginAction}
+		/>
+	);
+
 	const renderModeCard = (mode: PluginModeMetadata, index: number) => {
 		const modeKey = getModeKey(mode.pluginId, mode.id);
 		return (
-			<StudyHubModeCard
+			<ActivitiesModeCard
 				key={modeKey}
 				style={{ animationDelay: `${Math.min(index * 40, 240)}ms` }}
 				mode={mode}
@@ -938,11 +1189,11 @@ export function StudyHubCatalog({
 	};
 
 	return (
-		<main data-testid="study-hub-page" className="relative flex h-dvh flex-col bg-background overflow-hidden">
+		<main data-testid="activities-page" className="relative flex h-dvh flex-col bg-background overflow-hidden">
 			<TopBar>
 				<div className="relative flex flex-1 items-center justify-between gap-3 min-w-0">
-					<h1 data-testid="study-hub-title" className="font-title text-3xl tracking-tight text-foreground truncate">
-						Study Hub
+					<h1 data-testid="activities-title" className="font-title text-3xl tracking-tight text-foreground truncate">
+						Activities
 					</h1>
 				</div>
 			</TopBar>
@@ -957,7 +1208,7 @@ export function StudyHubCatalog({
 				className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-6 pb-48 max-w-6xl w-full mx-auto overscroll-y-contain"
 			>
 				<div
-					data-testid="study-hub-pull-indicator"
+					data-testid="activities-pull-indicator"
 					aria-hidden={pullDistance === 0 && !isRetrying && !isPullRefreshing}
 					className={cn(
 						"w-full flex justify-center pointer-events-none select-none transition-[height,opacity,margin]",
@@ -1013,7 +1264,7 @@ export function StudyHubCatalog({
 				{errorMessage && (
 					<div
 						role="alert"
-						data-testid="study-hub-error"
+						data-testid="activities-error"
 						className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-destructive flex items-start gap-3"
 					>
 						<AlertCircleIcon className="size-5 shrink-0 mt-0.5" />
@@ -1025,7 +1276,7 @@ export function StudyHubCatalog({
 							variant="outline"
 							size="sm"
 							onClick={handleRetry}
-							data-testid="study-hub-retry-button"
+							data-testid="activities-retry-button"
 							className="shrink-0 h-8 px-3 rounded-lg border-destructive/30 hover:bg-destructive/20 text-destructive cursor-pointer text-xs"
 						>
 							Retry
@@ -1036,7 +1287,7 @@ export function StudyHubCatalog({
 				{launchError && (
 					<div
 						role="alert"
-						data-testid="study-hub-launch-error"
+						data-testid="activities-launch-error"
 						className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-destructive flex items-start justify-between gap-3"
 					>
 						<div className="flex items-start gap-3">
@@ -1059,7 +1310,7 @@ export function StudyHubCatalog({
 
 				{isLoading ? (
 					<div
-						data-testid="study-hub-loading"
+						data-testid="activities-loading"
 						className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4.5"
 					>
 						{[1, 2, 3, 4, 5, 6].map(n => (
@@ -1089,11 +1340,11 @@ export function StudyHubCatalog({
 							</div>
 						))}
 					</div>
-				) : errorMessage && activeModes.length === 0 ? (
+				) : errorMessage && activeModes.length === 0 && pluginCards.length === 0 ? (
 					null
-				) : activeModes.length === 0 ? (
+				) : activeModes.length === 0 && pluginCards.length === 0 ? (
 					<div
-						data-testid="study-hub-empty"
+						data-testid="activities-empty"
 						className="rounded-xl border border-border/50 bg-card p-10 sm:p-12 text-center max-w-md mx-auto space-y-4"
 					>
 						<div className="mx-auto flex size-12 items-center justify-center rounded-lg border border-border/40 bg-muted/40 text-muted-foreground">
@@ -1102,7 +1353,7 @@ export function StudyHubCatalog({
 						<div className="space-y-1.5">
 							<h3 className="text-base font-semibold text-foreground">No Learning Modes Available</h3>
 							<p className="text-xs text-muted-foreground leading-relaxed">
-								Study Hub is ready, but no installed plugins currently provide interactive learning modes. Install or enable a plugin that includes study modes to get started.
+								Activities is ready, but no installed plugins currently provide interactive learning modes. Install or enable a plugin that includes study modes to get started.
 							</p>
 						</div>
 						<div className="pt-2">
@@ -1110,17 +1361,17 @@ export function StudyHubCatalog({
 								variant="outline"
 								size="sm"
 								onClick={() => openSettings("plugins")}
-								data-testid="study-hub-browse-plugins"
+								data-testid="activities-browse-plugins"
 								className="cursor-pointer rounded-lg border-border/50 text-xs font-medium hover:bg-muted/60"
 							>
 								Browse Community Plugins
 							</Button>
 						</div>
 					</div>
-				) : filteredModes.length === 0 ? (
+				) : filteredEntries.length === 0 ? (
 					<div
-						data-testid="study-hub-no-results"
-						className="rounded-xl border border-border/50 bg-card p-10 sm:p-12 text-center max-w-md mx-auto space-y-4 study-hub-card-enter"
+						data-testid="activities-no-results"
+						className="rounded-xl border border-border/50 bg-card p-10 sm:p-12 text-center max-w-md mx-auto space-y-4 activities-card-enter"
 					>
 						<div className="mx-auto flex size-12 items-center justify-center rounded-lg border border-border/40 bg-muted/40 text-muted-foreground">
 							<SearchIcon className="size-6 stroke-[1.5]" />
@@ -1136,7 +1387,7 @@ export function StudyHubCatalog({
 								variant="outline"
 								size="sm"
 								onClick={clearFilters}
-								data-testid="study-hub-reset-search"
+								data-testid="activities-reset-search"
 								className="cursor-pointer rounded-lg border-border/50 text-xs font-medium hover:bg-muted/60"
 							>
 								Reset Filters
@@ -1146,35 +1397,39 @@ export function StudyHubCatalog({
 				) : (
 					<div className="space-y-3">
 						{hasActiveFilters && (
-							<div className="flex items-center justify-between text-xs text-muted-foreground pb-0.5 study-hub-card-enter">
+							<div className="flex items-center justify-between text-xs text-muted-foreground pb-0.5 activities-card-enter">
 								<span>
 									{searchQuery.trim() !== ""
 										? `Search results for “${searchQuery}”`
 										: selectedCategory !== "all"
-											? selectedCategory
+											? (selectedCategory === PLUGINS_FILTER ? "Plugins" : selectedCategory)
 											: "Results"}{" "}
-									• {filteredModes.length} {filteredModes.length === 1 ? "mode" : "modes"} found
+									• {filteredEntries.length} {pluginCards.length > 0
+										? (filteredEntries.length === 1 ? "result" : "results")
+										: (filteredEntries.length === 1 ? "mode" : "modes")} found
 								</span>
 							</div>
 						)}
 						<div
-							data-testid="study-hub-grid"
+							data-testid="activities-grid"
 							className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4.5 items-stretch"
 						>
-							{filteredModes.map((mode, index) => renderModeCard(mode, index))}
+							{filteredEntries.map((entry, index) => entry.kind === "mode"
+								? renderModeCard(entry.mode, index)
+								: renderPluginCard(entry.card, index))}
 						</div>
 					</div>
 				)}
 				</div>
 			</div>
 
-			{activeModes.length > 0 && (
+			{(activeModes.length > 0 || pluginCards.length > 0) && (
 				<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5 z-20">
 					<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4 space-y-2.5">
-						{(categories.length > 1 || hasDifficulties) && (
+						{(topicCount > 1 || hasDifficulties) && (
 							<div className="flex flex-wrap items-center gap-2 text-xs mb-1">
-								{categories.length > 1 && (
-									<div ref={topicMenuRef} data-testid="study-hub-category-filters" className="relative flex items-center gap-1.5">
+								{topicCount > 1 && (
+									<div ref={topicMenuRef} data-testid="activities-category-filters" className="relative flex items-center gap-1.5">
 										<button
 											type="button"
 											onClick={() => {
@@ -1193,9 +1448,9 @@ export function StudyHubCatalog({
 											<SlidersHorizontalIcon aria-hidden="true" className="text-muted-foreground" />
 											<span>Topic</span>
 											{selectedCategory === "all" ? (
-												<span className="text-xs opacity-60">({categories.length})</span>
+												<span className="text-xs opacity-60">({topicCount})</span>
 											) : (
-												<span className="font-semibold text-foreground truncate max-w-[120px]">{selectedCategory}</span>
+												<span className="font-semibold text-foreground truncate max-w-[120px]">{selectedCategory === PLUGINS_FILTER ? "Plugins" : selectedCategory}</span>
 											)}
 											<ChevronDownIcon className={cn("opacity-60 transition-transform duration-150", isTopicOpen && "rotate-180")} />
 										</button>
@@ -1215,12 +1470,12 @@ export function StudyHubCatalog({
 										<div
 											className={cn(
 												"absolute bottom-full mb-2 left-0 z-30 min-w-[220px] max-w-[300px] w-max rounded-xl border border-border/80 bg-card/95 p-1.5 shadow-xl backdrop-blur-md",
-												isTopicOpen ? "study-hub-popover-enter" : "hidden"
+												isTopicOpen ? "activities-popover-enter" : "hidden"
 											)}
 										>
 											<div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground/70 flex items-center justify-between border-b border-border/40 mb-1">
 												<span>Topics</span>
-												<span className="tabular-nums font-mono">{categories.length}</span>
+												<span className="tabular-nums font-mono">{topicCount}</span>
 											</div>
 											<div className="max-h-56 overflow-y-auto overscroll-contain space-y-0.5 pr-0.5">
 												<button
@@ -1239,7 +1494,7 @@ export function StudyHubCatalog({
 													)}
 												>
 													<span>All topics</span>
-													<span className="text-xs font-mono text-muted-foreground/70 tabular-nums">({activeModes.length})</span>
+													<span className="text-xs font-mono text-muted-foreground/70 tabular-nums">({activeModes.length + pluginCards.length})</span>
 												</button>
 
 												{categories.map(cat => {
@@ -1273,13 +1528,38 @@ export function StudyHubCatalog({
 														</button>
 													);
 												})}
+												{pluginCards.length > 0 && (
+													<button
+														type="button"
+														onClick={() => {
+															setSelectedCategory(selectedCategory === PLUGINS_FILTER ? "all" : PLUGINS_FILTER);
+															setIsTopicOpen(false);
+														}}
+														aria-pressed={selectedCategory === PLUGINS_FILTER}
+														data-testid="filter-category-plugin-cards"
+														className={cn(
+															"flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors",
+															selectedCategory === PLUGINS_FILTER
+																? "bg-accent text-foreground font-medium"
+																: "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+														)}
+													>
+														<div className="flex items-center gap-2 min-w-0 flex-1">
+															{selectedCategory === PLUGINS_FILTER && <CheckIcon className="size-3 text-primary shrink-0" />}
+															<span className="truncate">Plugins</span>
+														</div>
+														<span className="text-xs font-mono text-muted-foreground/70 tabular-nums shrink-0">
+															({pluginCards.length})
+														</span>
+													</button>
+												)}
 											</div>
 										</div>
 									</div>
 								)}
 
 								{hasDifficulties && (
-									<div ref={diffMenuRef} data-testid="study-hub-difficulty-filters" className="relative flex items-center gap-1.5">
+									<div ref={diffMenuRef} data-testid="activities-difficulty-filters" className="relative flex items-center gap-1.5">
 										<button
 											type="button"
 											onClick={() => {
@@ -1318,7 +1598,7 @@ export function StudyHubCatalog({
 										<div
 											className={cn(
 												"absolute bottom-full mb-2 left-0 z-30 min-w-[192px] rounded-xl border border-border/80 bg-card/95 p-1.5 shadow-xl backdrop-blur-md",
-												isDiffOpen ? "study-hub-popover-enter" : "hidden"
+												isDiffOpen ? "activities-popover-enter" : "hidden"
 											)}
 										>
 											<div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground/70 flex items-center justify-between border-b border-border/40 mb-1">
@@ -1388,7 +1668,7 @@ export function StudyHubCatalog({
 								onBlur={() => setIsSearchFocused(false)}
 								placeholder="Search study modes by name, topic, or tags…"
 								aria-label="Search study modes"
-								data-testid="study-hub-search-input"
+								data-testid="activities-search-input"
 								className="h-8 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground text-foreground"
 							/>
 
@@ -1401,7 +1681,7 @@ export function StudyHubCatalog({
 										searchInputRef.current?.focus();
 									}}
 									aria-label="Clear search"
-									data-testid="study-hub-clear-search"
+									data-testid="activities-clear-search"
 									className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer transition-colors shrink-0 mr-1"
 								>
 									<XIcon className="size-3.5" />
@@ -1409,7 +1689,7 @@ export function StudyHubCatalog({
 							) : (
 								<kbd
 									suppressHydrationWarning
-									data-testid="study-hub-search-shortcut"
+									data-testid="activities-search-shortcut"
 									className="hidden sm:inline-flex items-center rounded border border-border/60 bg-muted/30 px-1.5 py-0.5 text-xs font-mono text-muted-foreground shrink-0 mr-1 select-none pointer-events-none"
 								>
 									{formatBinding("mod+k")}
@@ -1419,6 +1699,93 @@ export function StudyHubCatalog({
 					</div>
 				</div>
 			)}
+
+			{selectedPluginCard && (() => {
+				const card = selectedPluginCard;
+				const running = runningPluginKeys.has(card.key) || card.busy;
+				const disabled = running || pluginActionDisabled(card.action, SIDEBAR_CONTEXT);
+				const dialogElement = (
+					<HostDialog
+						open
+						onClose={() => setSelectedPluginRef(null)}
+						aria-label={`Documentation for ${card.pluginName}`}
+						backdropProps={{
+							"data-testid": "activities-readme-dialog-backdrop",
+							className: "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 sm:p-6",
+						}}
+						frame={
+							<div
+								data-testid="activities-plugin-readme-dialog"
+								className="relative max-h-[88vh] w-full max-w-3xl flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+								onClick={(e) => e.stopPropagation()}
+							/>
+						}
+					>
+						<button
+							type="button"
+							onClick={() => setSelectedPluginRef(null)}
+							aria-label="Close documentation"
+							data-testid="activities-close-readme"
+							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground backdrop-blur-md border border-border/50 shadow-xs transition-colors cursor-pointer"
+						>
+							<XIcon className="size-4" />
+						</button>
+
+						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto overscroll-contain">
+							<div className="relative w-full h-40 sm:h-48 overflow-hidden border-b border-border/40 bg-muted/40 shrink-0 select-none">
+								{pluginCardBanner(card)}
+							</div>
+
+							<div className="p-6 sm:p-7 space-y-5 pb-8">
+								<div data-testid="activities-plugin-meta" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground/80 pb-3 border-b border-border/30">
+									<span className="text-foreground/85 font-medium">{card.pluginName}</span>
+									{card.version && <span className="font-mono text-[11px]">v{card.version}</span>}
+									{card.author && <span>{card.author}</span>}
+								</div>
+
+								{isLoadingReadme ? (
+									<div data-testid="activities-readme-loading" className="animate-pulse space-y-3 py-2 select-none">
+										<div className="h-6 w-3/5 bg-muted/60 rounded-md" />
+										<div className="h-3.5 w-full bg-muted/40 rounded" />
+										<div className="h-3.5 w-[75%] bg-muted/40 rounded" />
+									</div>
+								) : readmeContent ? (
+									<div className="prose prose-sm dark:prose-invert max-w-none text-foreground/90 leading-relaxed text-xs sm:text-sm">
+										<HostMarkdown text={readmeContent} />
+									</div>
+								) : null}
+
+								<div className="h-20 shrink-0 select-none pointer-events-none" aria-hidden="true" />
+							</div>
+						</div>
+
+						<div className="absolute bottom-5 inset-x-0 flex justify-center z-20 pointer-events-none">
+							<button
+								type="button"
+								onClick={() => { void handleRunPluginAction(card); }}
+								disabled={disabled}
+								data-testid="activities-readme-open-button"
+								data-icon="end"
+								className={cn(
+									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-md border border-foreground/10",
+									"bg-foreground text-background hover:bg-foreground/90 active:scale-[0.98]",
+									"transition-colors cursor-pointer select-none",
+									"disabled:opacity-50 disabled:pointer-events-none",
+									isLaunchPillVisible ? "opacity-100" : "opacity-0 pointer-events-none",
+								)}
+							>
+								<span>Open</span>
+								<ArrowRightIcon />
+							</button>
+						</div>
+					</HostDialog>
+				);
+				return layersController ? dialogElement : (
+					<InteractionLayersProvider>
+						{dialogElement}
+					</InteractionLayersProvider>
+				);
+			})()}
 
 			{selectedReadmeMode && (() => {
 				const plugin = activePlugins.find(p => p.info.id === selectedReadmeMode.pluginId);
@@ -1448,12 +1815,12 @@ export function StudyHubCatalog({
 						onClose={() => setSelectedReadmeMode(null)}
 						aria-label={`Documentation for ${selectedReadmeMode.name}`}
 						backdropProps={{
-							"data-testid": "study-hub-readme-dialog-backdrop",
+							"data-testid": "activities-readme-dialog-backdrop",
 							className: "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 sm:p-6",
 						}}
 						frame={
 							<div
-								data-testid="study-hub-readme-dialog"
+								data-testid="activities-readme-dialog"
 								className="relative max-h-[88vh] w-full max-w-3xl flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
 								onClick={(e) => e.stopPropagation()}
 							/>
@@ -1463,7 +1830,7 @@ export function StudyHubCatalog({
 							type="button"
 							onClick={() => setSelectedReadmeMode(null)}
 							aria-label="Close documentation"
-							data-testid="study-hub-close-readme"
+							data-testid="activities-close-readme"
 							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground backdrop-blur-md border border-border/50 shadow-xs transition-colors cursor-pointer"
 						>
 							<XIcon className="size-4" />
@@ -1502,7 +1869,7 @@ export function StudyHubCatalog({
 
 								{isLoadingReadme ? (
 									<div
-										data-testid="study-hub-readme-loading"
+										data-testid="activities-readme-loading"
 										className="animate-pulse space-y-4 py-2 select-none"
 									>
 										<div className="h-6 w-3/5 bg-muted/60 rounded-md" />
@@ -1554,7 +1921,7 @@ export function StudyHubCatalog({
 									handleLaunch(mode);
 								}}
 								disabled={isLaunchDisabled}
-								data-testid="study-hub-readme-launch-button"
+								data-testid="activities-readme-launch-button"
 								data-icon="end"
 								className={cn(
 									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-md border border-foreground/10",

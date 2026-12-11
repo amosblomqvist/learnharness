@@ -21,7 +21,7 @@ import {
 import { recoverPluginTaskRecords, createPluginTaskRecordStore } from "../src/store/plugin-task-records.ts";
 import { subscribe, type ServerEvent } from "../src/core/events.ts";
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-study-hub-avail-"));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-activities-avail-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 function setupFixture(name: string) {

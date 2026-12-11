@@ -6,13 +6,13 @@ import { describe, it } from "node:test";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 
-import { StudyHubCatalog } from "../components/study-hub-catalog.tsx";
+import { ActivitiesCatalog } from "../components/activities-catalog.tsx";
 import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import { formatBinding, type PluginModeMetadata } from "../src/core";
 
-describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
+describe("Activities Phase 5: Catalog and Mode Launcher", () => {
 	const sampleModes: PluginModeMetadata[] = [
 		{
 			id: "paging-lab",
@@ -127,7 +127,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -137,11 +137,11 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// Initially all 3 cards present
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-os-simulators:paging-lab"]'));
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-network-tools:tcp-simulator"]'));
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-algo-tools:tree-viz"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-os-simulators:paging-lab"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-network-tools:tcp-simulator"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-algo-tools:tree-viz"]'));
 
-		const searchInput = dom.document.querySelector('[data-testid="study-hub-search-input"]') as HTMLInputElement;
+		const searchInput = dom.document.querySelector('[data-testid="activities-search-input"]') as HTMLInputElement;
 		assert.ok(searchInput, "Search input exists");
 
 		// Filter by "tcp"
@@ -150,12 +150,12 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// Only tcp-simulator should be visible
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-mode-card-os-simulators:paging-lab"]'), "Paging lab hidden");
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-network-tools:tcp-simulator"]'), "TCP simulator visible");
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-mode-card-algo-tools:tree-viz"]'), "Tree viz hidden");
+		assert.ok(!dom.document.querySelector('[data-testid="activities-mode-card-os-simulators:paging-lab"]'), "Paging lab hidden");
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-network-tools:tcp-simulator"]'), "TCP simulator visible");
+		assert.ok(!dom.document.querySelector('[data-testid="activities-mode-card-algo-tools:tree-viz"]'), "Tree viz hidden");
 
 		// Clear search button should appear
-		const clearBtn = dom.document.querySelector('[data-testid="study-hub-clear-search"]') as HTMLButtonElement;
+		const clearBtn = dom.document.querySelector('[data-testid="activities-clear-search"]') as HTMLButtonElement;
 		assert.ok(clearBtn, "Clear search button exists");
 
 		await act(async () => {
@@ -163,9 +163,9 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// All 3 cards restored
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-os-simulators:paging-lab"]'), "Paging lab restored");
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-network-tools:tcp-simulator"]'), "TCP simulator restored");
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-algo-tools:tree-viz"]'), "Tree viz restored");
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-os-simulators:paging-lab"]'), "Paging lab restored");
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-network-tools:tcp-simulator"]'), "TCP simulator restored");
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-algo-tools:tree-viz"]'), "Tree viz restored");
 	}));
 
 	it("7. Category filters narrow down displayed modes and toggle back to all", withDom(async (dom) => {
@@ -173,7 +173,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -191,9 +191,9 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// Only tree-viz belongs to Algorithms
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-mode-card-os-simulators:paging-lab"]'));
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-mode-card-network-tools:tcp-simulator"]'));
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-algo-tools:tree-viz"]'));
+		assert.ok(!dom.document.querySelector('[data-testid="activities-mode-card-os-simulators:paging-lab"]'));
+		assert.ok(!dom.document.querySelector('[data-testid="activities-mode-card-network-tools:tcp-simulator"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-algo-tools:tree-viz"]'));
 
 		// Click "All" category
 		const allCategoryBtn = dom.document.querySelector('[data-testid="filter-category-all"]') as HTMLButtonElement;
@@ -204,9 +204,9 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// All 3 cards visible again
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-os-simulators:paging-lab"]'));
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-network-tools:tcp-simulator"]'));
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-algo-tools:tree-viz"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-os-simulators:paging-lab"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-network-tools:tcp-simulator"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-algo-tools:tree-viz"]'));
 	}));
 
 	it("8. No search results state displays reset button that clears active query", withDom(async (dom) => {
@@ -214,7 +214,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -223,22 +223,22 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 			);
 		});
 
-		const searchInput = dom.document.querySelector('[data-testid="study-hub-search-input"]') as HTMLInputElement;
+		const searchInput = dom.document.querySelector('[data-testid="activities-search-input"]') as HTMLInputElement;
 		await act(async () => {
 			typeIntoInput(searchInput, "nonexistent-query-xyz");
 		});
 
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-no-results"]'), "No results state shown");
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-grid"]'), "Grid is hidden");
+		assert.ok(dom.document.querySelector('[data-testid="activities-no-results"]'), "No results state shown");
+		assert.ok(!dom.document.querySelector('[data-testid="activities-grid"]'), "Grid is hidden");
 
-		const resetBtn = dom.document.querySelector('[data-testid="study-hub-reset-search"]') as HTMLButtonElement;
+		const resetBtn = dom.document.querySelector('[data-testid="activities-reset-search"]') as HTMLButtonElement;
 		assert.ok(resetBtn, "Reset filters button shown");
 
 		await act(async () => {
 			resetBtn.click();
 		});
 
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-grid"]'), "Grid restored after reset");
+		assert.ok(dom.document.querySelector('[data-testid="activities-grid"]'), "Grid restored after reset");
 	}));
 
 
@@ -252,7 +252,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		const root = createRoot(dom.document.getElementById("root")!);
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={pluginsWithDisabled}
@@ -277,7 +277,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -315,7 +315,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -335,7 +335,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// Error notice must be displayed
-		const errorNotice = dom.document.querySelector('[data-testid="study-hub-launch-error"]');
+		const errorNotice = dom.document.querySelector('[data-testid="activities-launch-error"]');
 		assert.ok(errorNotice, "Launch error banner rendered");
 		assert.ok(errorNotice.textContent?.includes("Disk quota exceeded"), "Error message displayed to user");
 
@@ -349,7 +349,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -361,9 +361,9 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 			);
 		});
 
-		assert.equal(dom.document.querySelector('[data-testid="study-hub-refresh-button"]'), null, "Top-right refresh button is removed");
+		assert.equal(dom.document.querySelector('[data-testid="activities-refresh-button"]'), null, "Top-right refresh button is removed");
 
-		const pullIndicator = dom.document.querySelector('[data-testid="study-hub-pull-indicator"]') as HTMLDivElement;
+		const pullIndicator = dom.document.querySelector('[data-testid="activities-pull-indicator"]') as HTMLDivElement;
 		assert.ok(pullIndicator, "Pull indicator is present");
 		const scrollContainer = pullIndicator.parentElement as HTMLDivElement;
 		assert.ok(scrollContainer, "Scroll container is present");
@@ -395,7 +395,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		// Initial catalog has paging-lab
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -417,7 +417,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={modesWithoutPaging}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -430,7 +430,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// Paging lab card is no longer present in DOM
-		assert.equal(dom.document.querySelector('[data-testid="study-hub-mode-card-os-simulators:paging-lab"]'), null);
+		assert.equal(dom.document.querySelector('[data-testid="activities-mode-card-os-simulators:paging-lab"]'), null);
 
 		// If a launch was attempted using previously held reference, it must refuse and not create a workspace
 		await act(async () => {
@@ -438,7 +438,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		assert.equal(workspaceCreated, false, "Must not create a workspace when mode is no longer available");
-		const errorNotice = dom.document.querySelector('[data-testid="study-hub-launch-error"]');
+		const errorNotice = dom.document.querySelector('[data-testid="activities-launch-error"]');
 		assert.ok(errorNotice, "Clear launch error notice rendered");
 		assert.ok(errorNotice.textContent?.includes("no longer available"), "Error message explains mode is no longer available");
 	}));
@@ -451,7 +451,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={withoutTcpRenderer}
 					plugins={samplePlugins}
@@ -512,7 +512,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={collisionModes}
 					modeRenderers={collisionRenderers}
 					plugins={collisionPlugins}
@@ -527,8 +527,8 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// 1. Both cards are rendered
-		const cardAlpha = dom.document.querySelector('[data-testid="study-hub-mode-card-plugin-alpha:quiz"]');
-		const cardBeta = dom.document.querySelector('[data-testid="study-hub-mode-card-plugin-beta:quiz"]');
+		const cardAlpha = dom.document.querySelector('[data-testid="activities-mode-card-plugin-alpha:quiz"]');
+		const cardBeta = dom.document.querySelector('[data-testid="activities-mode-card-plugin-beta:quiz"]');
 		assert.ok(cardAlpha, "Card for plugin-alpha:quiz rendered");
 		assert.ok(cardBeta, "Card for plugin-beta:quiz rendered");
 
@@ -605,7 +605,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -694,7 +694,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={collisionModes}
 					modeRenderers={collisionRenderers}
 					plugins={collisionPlugins}
@@ -755,7 +755,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -770,7 +770,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 			);
 		});
 
-		const pullIndicator = dom.document.querySelector('[data-testid="study-hub-pull-indicator"]') as HTMLDivElement;
+		const pullIndicator = dom.document.querySelector('[data-testid="activities-pull-indicator"]') as HTMLDivElement;
 		const scrollContainer = pullIndicator.parentElement as HTMLDivElement;
 
 		const triggerPull = async () => {
@@ -795,12 +795,12 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		assert.equal(refreshAttempts, 1);
 		// Error notice must be visible with message
-		const errorNotice = dom.document.querySelector('[data-testid="study-hub-error"]');
+		const errorNotice = dom.document.querySelector('[data-testid="activities-error"]');
 		assert.ok(errorNotice, "Error banner rendered on retry failure");
 		assert.ok(errorNotice.textContent?.includes("Network timeout during catalog refresh"), "Error message displayed to user");
 
 		// 2. Second attempt succeeds (via banner retry button)
-		const bannerRetryBtn = dom.document.querySelector('[data-testid="study-hub-retry-button"]') as HTMLButtonElement;
+		const bannerRetryBtn = dom.document.querySelector('[data-testid="activities-retry-button"]') as HTMLButtonElement;
 		assert.ok(bannerRetryBtn, "Error banner retry button rendered");
 		assert.equal(bannerRetryBtn.disabled, false, "Retry button enabled");
 
@@ -809,7 +809,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		assert.equal(refreshAttempts, 2);
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-error"]'), "Error banner cleared after successful retry");
+		assert.ok(!dom.document.querySelector('[data-testid="activities-error"]'), "Error banner cleared after successful retry");
 	}));
 
 	it("21. Filters: difficulty filtering, category + difficulty combination, reset, and no-results message", withDom(async (dom) => {
@@ -817,7 +817,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModes}
 					modeRenderers={sampleRenderers}
 					plugins={samplePlugins}
@@ -835,9 +835,9 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// Only tree-viz is beginner
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-algo-tools:tree-viz"]'));
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-mode-card-os-simulators:paging-lab"]'));
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-mode-card-network-tools:tcp-simulator"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-algo-tools:tree-viz"]'));
+		assert.ok(!dom.document.querySelector('[data-testid="activities-mode-card-os-simulators:paging-lab"]'));
+		assert.ok(!dom.document.querySelector('[data-testid="activities-mode-card-network-tools:tcp-simulator"]'));
 
 		// 2. Combination between category and difficulty: category "Networking" + difficulty "beginner"
 		// (tcp-simulator is advanced, so Networking + beginner has 0 matching modes)
@@ -849,12 +849,12 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// 0 modes match: must show no-results message and hide grid and empty catalog
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-no-results"]'), "No-results state rendered for combination");
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-grid"]'), "Grid not rendered");
-		assert.ok(!dom.document.querySelector('[data-testid="study-hub-empty"]'), "Empty catalog state not rendered");
+		assert.ok(dom.document.querySelector('[data-testid="activities-no-results"]'), "No-results state rendered for combination");
+		assert.ok(!dom.document.querySelector('[data-testid="activities-grid"]'), "Grid not rendered");
+		assert.ok(!dom.document.querySelector('[data-testid="activities-empty"]'), "Empty catalog state not rendered");
 
 		// 3. Reset filters via "Reset Filters" button in no-results view
-		const resetBtn = dom.document.querySelector('[data-testid="study-hub-reset-search"]') as HTMLButtonElement;
+		const resetBtn = dom.document.querySelector('[data-testid="activities-reset-search"]') as HTMLButtonElement;
 		assert.ok(resetBtn, "Reset Filters button exists");
 
 		await act(async () => {
@@ -862,10 +862,10 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// All 3 modes are restored
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-grid"]'), "Grid restored after reset");
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-os-simulators:paging-lab"]'));
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-network-tools:tcp-simulator"]'));
-		assert.ok(dom.document.querySelector('[data-testid="study-hub-mode-card-algo-tools:tree-viz"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-grid"]'), "Grid restored after reset");
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-os-simulators:paging-lab"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-network-tools:tcp-simulator"]'));
+		assert.ok(dom.document.querySelector('[data-testid="activities-mode-card-algo-tools:tree-viz"]'));
 	}));
 
 
@@ -899,7 +899,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 				root.render(
 					<InteractionLayersProvider>
 						<SettingsDialogProvider>
-							<StudyHubCatalog
+							<ActivitiesCatalog
 								modes={[]}
 								modeRenderers={[]}
 								plugins={[]}
@@ -912,16 +912,16 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 			});
 
 			// 1. Empty state is shown when there are no registered modes
-			const emptyContainer = dom.document.querySelector('[data-testid="study-hub-empty"]');
+			const emptyContainer = dom.document.querySelector('[data-testid="activities-empty"]');
 			assert.ok(emptyContainer, "Empty state container rendered when no modes are registered");
 			assert.ok(emptyContainer.textContent?.includes("No Learning Modes Available"), "Displays correct title");
 			assert.ok(
-				emptyContainer.textContent?.includes("Study Hub is ready, but no installed plugins currently provide interactive learning modes"),
-				"Displays correct description explaining Study Hub is ready but needs plugins",
+				emptyContainer.textContent?.includes("Activities is ready, but no installed plugins currently provide interactive learning modes"),
+				"Displays correct description explaining Activities is ready but needs plugins",
 			);
 
 			// 2. Button is rendered with correct label and testid
-			const browseBtn = dom.document.querySelector('[data-testid="study-hub-browse-plugins"]') as HTMLButtonElement;
+			const browseBtn = dom.document.querySelector('[data-testid="activities-browse-plugins"]') as HTMLButtonElement;
 			assert.ok(browseBtn, "Browse Community Plugins button rendered");
 			assert.equal(browseBtn.textContent?.trim(), "Browse Community Plugins");
 
@@ -984,7 +984,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 			await act(async () => {
 				root.render(
 					<InteractionLayersProvider>
-						<StudyHubCatalog
+						<ActivitiesCatalog
 							modes={modesWithImage}
 							modeRenderers={renderers}
 							plugins={plugins}
@@ -998,7 +998,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 			});
 
 			// Verify card rendered with image
-			const card = dom.document.querySelector('[data-testid="study-hub-mode-card-algo-tools:viz-lab"]');
+			const card = dom.document.querySelector('[data-testid="activities-mode-card-algo-tools:viz-lab"]');
 			assert.ok(card, "Card rendered");
 			const img = card.querySelector("img");
 			assert.ok(img, "Image rendered on card");
@@ -1009,12 +1009,12 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 				card.click();
 			});
 
-			const dialog = dom.document.querySelector('[data-testid="study-hub-readme-dialog"]');
+			const dialog = dom.document.querySelector('[data-testid="activities-readme-dialog"]');
 			assert.ok(dialog, "Readme modal dialog rendered");
 			assert.ok(dialog.textContent?.includes("Deep dive into tree rotations"), "Readme markdown rendered");
 
 			// Launch from dialog
-			const dialogLaunchBtn = dom.document.querySelector('[data-testid="study-hub-readme-launch-button"]') as HTMLButtonElement;
+			const dialogLaunchBtn = dom.document.querySelector('[data-testid="activities-readme-launch-button"]') as HTMLButtonElement;
 			assert.ok(dialogLaunchBtn, "Dialog launch button present");
 			assert.ok(dialogLaunchBtn.className.includes("translate-y-0"), "Launch pill is visible on open");
 			assert.ok(dialogLaunchBtn.className.includes("delay-[50ms]"), "Launch pill has delay-[50ms] for natural movement");
@@ -1076,7 +1076,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={[sampleMode]}
 					plugins={[{ info: { id: "quiz-plugin", enabled: true }, phase: "active" }]}
 					modeRenderers={[{ pluginId: "quiz-plugin", modeId: "interactive-quiz" }]}
@@ -1089,34 +1089,34 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// 1. Verify top bar does not contain "mode · topic" count text
-		const titleEl = dom.document.querySelector('[data-testid="study-hub-title"]');
+		const titleEl = dom.document.querySelector('[data-testid="activities-title"]');
 		assert.ok(titleEl, "Title is present");
 		assert.ok(!titleEl.parentElement?.textContent?.includes("mode"), "Top bar does not render mode counts");
 		assert.ok(!titleEl.parentElement?.textContent?.includes("topic"), "Top bar does not render topic counts");
 
 		// 2. Verify search card has no scale or translate-y classes that collide with filter pills
-		const searchInput = dom.document.querySelector('[data-testid="study-hub-search-input"]') as HTMLInputElement;
+		const searchInput = dom.document.querySelector('[data-testid="activities-search-input"]') as HTMLInputElement;
 		assert.ok(searchInput, "Search input present");
 		const searchCard = searchInput.closest(".rounded-2xl") as HTMLDivElement;
 		assert.ok(searchCard, "Search card container present");
 		assert.ok(!searchCard.className.includes("scale-[1.01]"), "Search card has no scale collision");
 		assert.ok(!searchCard.className.includes("-translate-y-0.5"), "Search card has no translate-y collision");
-		assert.equal(dom.document.querySelector('[data-testid="study-hub-clear-filters"]'), null, "Redundant reset filters button is removed");
-		const shortcutBadge = dom.document.querySelector('[data-testid="study-hub-search-shortcut"]');
+		assert.equal(dom.document.querySelector('[data-testid="activities-clear-filters"]'), null, "Redundant reset filters button is removed");
+		const shortcutBadge = dom.document.querySelector('[data-testid="activities-search-shortcut"]');
 		assert.ok(shortcutBadge, "Search shortcut badge rendered");
 		assert.equal(shortcutBadge.textContent?.trim(), formatBinding("mod+k"), "Shortcut matches OS binding format");
 
 		// 3. Verify card entrance animation class and launch button hover style
-		const card = dom.document.querySelector('[data-testid="study-hub-mode-card-quiz-plugin:interactive-quiz"]');
+		const card = dom.document.querySelector('[data-testid="activities-mode-card-quiz-plugin:interactive-quiz"]');
 		assert.ok(card, "Mode card rendered");
-		assert.ok(card.className.includes("study-hub-card-enter"), "Card has entrance animation class");
+		assert.ok(card.className.includes("activities-card-enter"), "Card has entrance animation class");
 		const activeLaunchBtn = dom.document.querySelector('[data-testid="launch-mode-quiz-plugin:interactive-quiz"]') as HTMLButtonElement;
 		assert.ok(activeLaunchBtn, "Launch button rendered");
 		assert.ok(activeLaunchBtn.className.includes("shadow-none"), "Launch button has no shadow");
 		assert.ok(activeLaunchBtn.className.includes("hover:bg-muted/40"), "Launch button matches Readme hover styling");
 
 		// 4. Verify pull-to-refresh indicator and deliberate threshold
-		const pullIndicator = dom.document.querySelector('[data-testid="study-hub-pull-indicator"]') as HTMLDivElement;
+		const pullIndicator = dom.document.querySelector('[data-testid="activities-pull-indicator"]') as HTMLDivElement;
 		assert.ok(pullIndicator, "Pull indicator is present in DOM");
 		assert.equal(pullIndicator.getAttribute("aria-hidden"), "true", "Initially hidden");
 
@@ -1172,7 +1172,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		let wheelRetryInvoked = false;
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={[sampleMode]}
 					plugins={[{ info: { id: "quiz-plugin", enabled: true }, phase: "active" }]}
 					modeRenderers={[{ pluginId: "quiz-plugin", modeId: "interactive-quiz" }]}
@@ -1185,7 +1185,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		});
 
 		// A single accidental wheel flick does NOT trigger reload
-		const wheelPullIndicator = dom.document.querySelector('[data-testid="study-hub-pull-indicator"]') as HTMLDivElement;
+		const wheelPullIndicator = dom.document.querySelector('[data-testid="activities-pull-indicator"]') as HTMLDivElement;
 		const wheelScrollContainer = wheelPullIndicator.parentElement as HTMLDivElement;
 		const singleFlickEvent = new dom.window.Event("wheel", { bubbles: true });
 		Object.assign(singleFlickEvent, { deltaY: -200 });
@@ -1236,7 +1236,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={sampleModesWithFilters}
 					plugins={[{ info: { id: "quiz-plugin", enabled: true }, phase: "active" }]}
 					modeRenderers={[
@@ -1248,9 +1248,9 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 			);
 		});
 
-		const topicBtn = dom.document.querySelector('[data-testid="study-hub-category-filters"] button') as HTMLButtonElement;
+		const topicBtn = dom.document.querySelector('[data-testid="activities-category-filters"] button') as HTMLButtonElement;
 		assert.ok(topicBtn, "Topic button exists");
-		const topicPopover = topicBtn.parentElement?.querySelector('.study-hub-popover-enter, .hidden') as HTMLDivElement;
+		const topicPopover = topicBtn.parentElement?.querySelector('.activities-popover-enter, .hidden') as HTMLDivElement;
 		assert.ok(topicPopover, "Topic popover exists");
 		assert.ok(topicPopover.className.includes("hidden"), "Topic popover initially hidden");
 
@@ -1258,22 +1258,22 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 			topicBtn.click();
 		});
 
-		assert.ok(topicPopover.className.includes("study-hub-popover-enter"), "Opening Topic adds study-hub-popover-enter animation class");
+		assert.ok(topicPopover.className.includes("activities-popover-enter"), "Opening Topic adds activities-popover-enter animation class");
 		assert.ok(!topicPopover.className.includes("hidden"), "Topic popover is no longer hidden");
 
-		const diffBtn = dom.document.querySelector('[data-testid="study-hub-difficulty-filters"] button') as HTMLButtonElement;
+		const diffBtn = dom.document.querySelector('[data-testid="activities-difficulty-filters"] button') as HTMLButtonElement;
 		assert.ok(diffBtn, "Difficulty button exists");
-		const diffPopover = diffBtn.parentElement?.querySelector('.study-hub-popover-enter, .hidden') as HTMLDivElement;
+		const diffPopover = diffBtn.parentElement?.querySelector('.activities-popover-enter, .hidden') as HTMLDivElement;
 		assert.ok(diffPopover, "Difficulty popover exists");
 
 		await act(async () => {
 			diffBtn.click();
 		});
 
-		assert.ok(diffPopover.className.includes("study-hub-popover-enter"), "Opening Difficulty adds study-hub-popover-enter animation class");
+		assert.ok(diffPopover.className.includes("activities-popover-enter"), "Opening Difficulty adds activities-popover-enter animation class");
 
 		// 6. Verify isolated hover on options and unslop error plugin card
-		const normalCard = dom.document.querySelector('[data-testid="study-hub-mode-card-quiz-plugin:interactive-quiz"]') as HTMLDivElement;
+		const normalCard = dom.document.querySelector('[data-testid="activities-mode-card-quiz-plugin:interactive-quiz"]') as HTMLDivElement;
 		assert.ok(normalCard, "Normal card exists");
 		const readmeOption = normalCard.querySelector('span:has(svg)') as HTMLElement;
 		assert.ok(readmeOption, "Readme option exists");
@@ -1286,7 +1286,7 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 		// Render with an error plugin to verify whole-card error styling and unslop launch button slot
 		await act(async () => {
 			root.render(
-				<StudyHubCatalog
+				<ActivitiesCatalog
 					modes={[sampleMode]}
 					plugins={[{ info: { id: "quiz-plugin", enabled: true }, phase: "error" }]}
 					modeRenderers={[{ pluginId: "quiz-plugin", modeId: "interactive-quiz" }]}
@@ -1295,14 +1295,14 @@ describe("Study Hub Phase 5: Catalog and Mode Launcher", () => {
 			);
 		});
 
-		const errorCard = dom.document.querySelector('[data-testid="study-hub-mode-card-quiz-plugin:interactive-quiz"]') as HTMLDivElement;
+		const errorCard = dom.document.querySelector('[data-testid="activities-mode-card-quiz-plugin:interactive-quiz"]') as HTMLDivElement;
 		assert.ok(errorCard, "Error card exists");
 		assert.ok(errorCard.className.includes("border-border/60"), "Error card has quiet neutral border");
 		assert.ok(!errorCard.className.includes("border-destructive"), "No AI-slop neon destructive border");
 		assert.ok(!errorCard.className.includes("bg-destructive"), "No AI-slop pink background wash");
 		assert.equal(errorCard.querySelector('.bg-destructive\\/70'), null, "No AI-slop top accent line");
 
-		const overlay = errorCard.querySelector('[data-testid="study-hub-card-unavailable-overlay"]') as HTMLDivElement;
+		const overlay = errorCard.querySelector('[data-testid="activities-card-unavailable-overlay"]') as HTMLDivElement;
 		assert.ok(overlay, "Whole-card unavailable overlay rendered");
 		assert.ok(overlay.className.includes("bg-background/85"), "Overlay has dark semi-transparent glass style");
 

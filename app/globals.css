@@ -876,7 +876,7 @@ body {
 	}
 }
 
-@keyframes study-hub-card-enter {
+@keyframes activities-card-enter {
 	0% {
 		opacity: 0;
 		transform: translateY(14px) scale(0.975);
@@ -887,17 +887,17 @@ body {
 	}
 }
 
-.study-hub-card-enter {
-	animation: study-hub-card-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.activities-card-enter {
+	animation: activities-card-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.study-hub-card-enter {
+	.activities-card-enter {
 		animation: none;
 	}
 }
 
-@keyframes study-hub-popover-enter {
+@keyframes activities-popover-enter {
 	0% {
 		opacity: 0;
 		transform: translateY(6px) scale(0.96);
@@ -908,13 +908,13 @@ body {
 	}
 }
 
-.study-hub-popover-enter {
+.activities-popover-enter {
 	transform-origin: bottom left;
-	animation: study-hub-popover-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	animation: activities-popover-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.study-hub-popover-enter {
+	.activities-popover-enter {
 		animation: none;
 	}
 }

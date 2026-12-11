@@ -210,7 +210,8 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
-			studyHub: record?.general?.studyHub ?? FACTORY_SETTINGS.general.studyHub,
+			activities: record?.general?.activities ?? FACTORY_SETTINGS.general.activities,
+			sidebarPlugins: record?.general?.sidebarPlugins ?? [],
 			notes: record?.general?.notes ?? FACTORY_SETTINGS.general.notes,
 		},
 		dictation: { ...FACTORY_SETTINGS.dictation, ...record?.dictation },

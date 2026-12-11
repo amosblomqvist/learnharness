@@ -32,6 +32,7 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Core selection/build staging | `core-plugins.json`, `scripts/build-core-plugins.mjs` |
 | Origin-aware writable data paths | `src/store/plugin-data-paths.ts` |
 | Workspace metadata and plugin state | `src/server/workspaces.ts`, `src/store/workspaces.ts`, `src/store/plugin-workspace-state.ts` |
+| Plugin page sidebar entries | `src/core/plugin-pages.ts`, `src/server/plugin-pages.ts`, `src/store/plugin-pages.ts`, `components/plugin-pages-client.ts`, `plugin-page-row.tsx` |
 | Data/model adapters | `src/server/plugin-learning.ts`, `plugin-inference.ts` |
 | Persistent conversations/tasks | `src/agent/plugin-agents.ts`, `plugin-workers.ts`; `src/store/plugin-agent-records.ts`, `plugin-task-records.ts` |
 | Background result delivery/activity | `src/server/plugin-background-tools.ts`, `plugin-worker-activity.ts` and existing host jobs/steers |
@@ -170,7 +171,7 @@ code or persistent data. The frontend JSON operation bridge routes to the owning
 backend's registered handlers; it is not an arbitrary router. Document conversion uses
 a separate bounded multipart path, not that JSON bridge.
 
-Study Hub mode metadata is registered only by an active backend. `registerMode`
+Activities mode metadata is registered only by an active backend. `registerMode`
 validates and publishes metadata plus a server initialization hook; backend code never
 imports or executes a browser renderer. Frontends independently register a renderer for
 an explicitly declared `(pluginId, modeId)`. The host validates that pair against the
@@ -183,7 +184,17 @@ preserve existing host metadata and plugin state. See the
 
 The host owns view shells, titles, top-bar overflow and settings gear. Views mount only
 feature bodies. Registering actions/views creates no implicit navigation: placements
-explicitly target sidebar, graph or selected session/plugin-view top bars. Async action
+explicitly target sidebar, graph or selected session/plugin-view top bars. An active
+community plugin's sidebar placements move to Activities catalog cards unless the user
+keeps the plugin in the sidebar (`general.sidebarPlugins`) or Activities is off.
+`src/core/plugin-entry-points.ts` decides this; `PluginSidebarActions` and
+`activitiesPluginActions` in `components/plugin-chrome.tsx` split the same list, and
+cards run the action with the sidebar context. A card run also passes a run-scoped
+`PluginActionLaunch` to `runAction`. When the action calls `app.openView` before it
+resolves, `onOpenView` asks `/api/plugin-pages` for the plugin's one sidebar list entry
+(organization key `plugin-page:<id>`). The entry is host metadata only and calls no
+plugin code, and deleting it leaves the plugin and its data alone.
+Async action
 busy/repeat/error handling is host-owned. Each enabled plugin has its own Settings page;
 package management is split between Settings → Core plugins and Community plugins.
 Core management omits installation/trust preambles, directory, refresh and routine

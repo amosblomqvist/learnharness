@@ -105,3 +105,16 @@ describe("keyboard rebind shares layout normalization with dispatch", () => {
 		assert.equal(actionForBinding("mod+alt+u"), undefined);
 	});
 });
+
+describe("keymap overrides survive the toggle-study-hub → toggle-activities rename", () => {
+	it("reads a stored toggle-study-hub override as toggle-activities", () => {
+		storage.set("lh:keymap", JSON.stringify({ "toggle-study-hub": "mod+alt+h" }));
+		assert.deepEqual(loadOverrides(), { "toggle-activities": "mod+alt+h" });
+		assert.equal(actionForBinding("mod+alt+h"), "toggle-activities");
+	});
+
+	it("prefers the new toggle-activities override when both are stored", () => {
+		storage.set("lh:keymap", JSON.stringify({ "toggle-study-hub": "mod+alt+h", "toggle-activities": "mod+alt+j" }));
+		assert.deepEqual(loadOverrides(), { "toggle-activities": "mod+alt+j" });
+	});
+});

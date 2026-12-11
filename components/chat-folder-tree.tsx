@@ -17,6 +17,7 @@ import {
 	fuzzyScore,
 	type ChatDirectoryItem,
 	type WorkspaceDirectoryEntry,
+	type PluginPageDirectoryEntry,
 	type DirectoryEntry,
 	type SiblingEntry,
 	type ChatFolder,
@@ -25,6 +26,7 @@ import {
 } from "@/src/core";
 import { SessionRow, RenameRow } from "@/components/sidebar";
 import { WorkspaceRow, RenameWorkspaceRow } from "@/components/workspace-row";
+import { PluginPageRow, RenamePluginPageRow } from "@/components/plugin-page-row";
 import { cn } from "@/lib/utils";
 import { useAppearance } from "@/components/settings/appearance";
 import {
@@ -39,16 +41,20 @@ import {
 export interface ChatFolderTreeProps {
 	folders: ChatFolder[];
 	chats?: ChatDirectoryItem[];
-	items?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+	items?: (ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry)[];
 	activeChatId: string | null;
 	activeWorkspaceId?: string | null;
+	/** Plugin whose pages are open; highlights its list entry. */
+	activePluginId?: string | null;
 	kbdChatId?: string | null;
 	expandedFolderIds: ReadonlySet<string>;
 	onToggleFolder: (folderId: string) => void;
 	onSelectChat: (chatId: string) => void;
 	onSelectWorkspace?: (workspaceId: string) => void;
+	onSelectPluginPage?: (page: PluginPageDirectoryEntry) => void;
 	onContextMenuChat?: (e: React.MouseEvent<HTMLButtonElement>, chat: ChatDirectoryItem) => void;
 	onContextMenuWorkspace?: (e: React.MouseEvent<HTMLButtonElement>, workspace: WorkspaceDirectoryEntry) => void;
+	onContextMenuPluginPage?: (e: React.MouseEvent<HTMLButtonElement>, page: PluginPageDirectoryEntry) => void;
 	onNewSessionInFolder?: (folderId: string) => void;
 	onFolderContextMenu?: (e: React.MouseEvent<HTMLElement>, folder: ChatFolder) => void;
 	selectedFolderId?: string | null;
@@ -61,14 +67,14 @@ export interface ChatFolderTreeProps {
 	onCommitFolderRename?: (id: string, next: string) => void;
 	onCancelFolderRename?: () => void;
 	onMoveItem?: (
-		kind: "chat" | "workspace" | "folder",
+		kind: "chat" | "workspace" | "plugin-page" | "folder",
 		id: string,
 		targetParentId: string | null,
 		targetOrder?: number,
 	) => void;
 	onReorderSiblings?: (
 		parentId: string | null,
-		kind: "chat" | "workspace" | "folder",
+		kind: "chat" | "workspace" | "plugin-page" | "folder",
 		ids: string[],
 		entries?: SiblingEntry[],
 	) => void;
@@ -455,13 +461,16 @@ export function ChatFolderTree({
 	items,
 	activeChatId,
 	activeWorkspaceId,
+	activePluginId,
 	kbdChatId,
 	expandedFolderIds,
 	onToggleFolder,
 	onSelectChat,
 	onSelectWorkspace,
+	onSelectPluginPage,
 	onContextMenuChat,
 	onContextMenuWorkspace,
+	onContextMenuPluginPage,
 	onNewSessionInFolder,
 	onFolderContextMenu,
 	selectedFolderId,
@@ -487,7 +496,7 @@ export function ChatFolderTree({
 	const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
 
 	const allItems = useMemo(() => {
-		return (items ?? chats ?? []) as (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+		return (items ?? chats ?? []) as (ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry)[];
 	}, [items, chats]);
 
 	// Filter & sort folders and chats
@@ -508,7 +517,7 @@ export function ChatFolderTree({
 	// Drag event handlers
 	const handleDragStart = (
 		e: React.DragEvent,
-		kind: "chat" | "workspace" | "folder",
+		kind: "chat" | "workspace" | "plugin-page" | "folder",
 		id: string,
 		parentId: string | null,
 		title: string,
@@ -615,7 +624,7 @@ export function ChatFolderTree({
 
 	const handleItemDragOver = (
 		e: React.DragEvent<HTMLDivElement>,
-		item: ChatDirectoryItem | WorkspaceDirectoryEntry,
+		item: ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry,
 	) => {
 		if (!e.dataTransfer.types.includes(CHAT_DRAG_TYPE)) return;
 		e.preventDefault();
@@ -630,7 +639,7 @@ export function ChatFolderTree({
 
 		const rect = e.currentTarget.getBoundingClientRect();
 		const offsetY = e.clientY - rect.top;
-		const itemKind = (item.kind === "workspace" ? "workspace" : "chat") as "workspace" | "chat";
+		const itemKind = item.kind === "workspace" || item.kind === "plugin-page" ? item.kind : "chat";
 		const pos = calculateDropPosition(offsetY, rect.height, itemKind);
 
 		e.dataTransfer.dropEffect = "move";
@@ -639,7 +648,7 @@ export function ChatFolderTree({
 
 	const handleItemDrop = (
 		e: React.DragEvent<HTMLDivElement>,
-		item: ChatDirectoryItem | WorkspaceDirectoryEntry,
+		item: ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry,
 	) => {
 		const raw = e.dataTransfer.getData(CHAT_DRAG_TYPE);
 		if (!raw) return;
@@ -679,7 +688,7 @@ export function ChatFolderTree({
 		];
 		const newIds = newItems.map((i) => i.id);
 		const entries: SiblingEntry[] = newItems.map((i) => ({
-			kind: ("kind" in i && i.kind === "workspace") ? "workspace" : "chat",
+			kind: "kind" in i && (i.kind === "workspace" || i.kind === "plugin-page") ? i.kind : "chat",
 			id: i.id,
 		}));
 
@@ -717,16 +726,30 @@ export function ChatFolderTree({
 	};
 
 	const renderItemRow = (
-		item: ChatDirectoryItem | WorkspaceDirectoryEntry,
+		item: ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry,
 		depth?: number,
 	): ReactNode => {
 		const isDrop = dropTarget?.id === item.id;
 		const isActive = item.kind === "workspace"
 			? activeWorkspaceId === item.id
-			: activeChatId === item.id;
+			: item.kind === "plugin-page"
+				? activePluginId === item.pluginId
+				: activeChatId === item.id;
 		const isKbd = kbdChatId === item.id;
 
 		if (renamingId === item.id) {
+			if (item.kind === "plugin-page") {
+				return (
+					<div key={item.id} className="w-full">
+						<RenamePluginPageRow
+							page={item}
+							style={depth !== undefined ? { paddingLeft: `${chatPaddingLeft(depth)}px` } : undefined}
+							onCommit={(next) => onCommitRename?.(item.id, next)}
+							onCancel={() => onCancelRename?.()}
+						/>
+					</div>
+				);
+			}
 			if (item.kind === "workspace") {
 				return (
 					<div key={item.id} className="w-full">
@@ -759,7 +782,7 @@ export function ChatFolderTree({
 				data-drop-position={isDrop ? dropTarget?.position : undefined}
 				draggable={true}
 				onDragStart={(e) =>
-					handleDragStart(e, item.kind === "workspace" ? "workspace" : "chat", item.id, item.folderId, item.title)
+					handleDragStart(e, item.kind === "workspace" || item.kind === "plugin-page" ? item.kind : "chat", item.id, item.folderId, item.title)
 				}
 				onDragEnd={handleDragEnd}
 				onDragOver={(e) => handleItemDragOver(e, item)}
@@ -774,7 +797,21 @@ export function ChatFolderTree({
 					isDrop && dropTarget?.position === "after" && "border-b-2 border-primary -mb-0.5",
 				)}
 			>
-				{item.kind === "workspace" ? (
+				{item.kind === "plugin-page" ? (
+					<PluginPageRow
+						page={item}
+						active={isActive}
+						kbdSelected={isKbd}
+						onOpen={() => onSelectPluginPage?.(item)}
+						onContextMenu={
+							onContextMenuPluginPage
+								? (e) => onContextMenuPluginPage(e, item)
+								: undefined
+						}
+						folderPath={isSearch ? getFolderPathString(item.folderId, folders) : undefined}
+						style={depth !== undefined ? { paddingLeft: `${chatPaddingLeft(depth)}px` } : undefined}
+					/>
+				) : item.kind === "workspace" ? (
 					<WorkspaceRow
 						workspace={item}
 						active={isActive}

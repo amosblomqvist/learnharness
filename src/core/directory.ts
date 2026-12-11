@@ -8,6 +8,7 @@
 import type { ChatFolder } from "./chat-organization.ts";
 import type { ChatKind } from "./contracts/chat.ts";
 import type { WorkspaceAvailability, WorkspaceDirectoryIssue } from "./workspaces.ts";
+import type { PluginPageAvailability } from "./plugin-pages.ts";
 import type { OrganizationV2 } from "./organization.ts";
 
 export interface ChatDirectoryEntry {
@@ -41,7 +42,25 @@ export interface WorkspaceDirectoryEntry {
 	availability: WorkspaceAvailability;
 }
 
-export type DirectoryEntry = ChatDirectoryEntry | WorkspaceDirectoryEntry;
+export interface PluginPageDirectoryEntry {
+	kind: "plugin-page";
+	id: string;
+	title: string;
+	pluginId: string;
+	viewId: string;
+	createdAt: string;
+	updatedAt: string;
+	folderId: string | null;
+	order?: number;
+	archivedAt: string | null;
+	availability: PluginPageAvailability;
+}
+
+export type PluginPageDirectoryIssue = { kind: "unreadable-plugin-pages" };
+
+export type DirectoryIssue = WorkspaceDirectoryIssue | PluginPageDirectoryIssue;
+
+export type DirectoryEntry = ChatDirectoryEntry | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
 
 export interface SharedDirectory {
 	/** The raw organization state (v2). */
@@ -51,10 +70,10 @@ export interface SharedDirectory {
 	/** Merged, sorted items. Active-only by default; pass includeArchived for all. */
 	items: DirectoryEntry[];
 	/**
-	 * Non-fatal issues encountered in workspace records (missing, invalid, or unreadable files).
+	 * Non-fatal issues encountered in workspace records (missing, invalid, or unreadable files) or an unreadable plugin pages file.
 	 * Preserves recovery visibility without removing or corrupting valid entries.
 	 */
-	issues?: WorkspaceDirectoryIssue[];
+	issues?: DirectoryIssue[];
 }
 
 export interface ArchivedSharedDirectory {
