@@ -41,7 +41,7 @@ export function sideThreadReducer(state: SideThreadState | null, action: SideThr
 	if (action.type === "close") return null;
 	if (action.type === "open") {
 		const threadId = action.thread?.id ?? `side_${action.segmentId}`;
-		if (state?.threadId === threadId) return { ...state, ...(action.passage ? { pendingPassage: action.passage } : {}) };
+		if (state?.threadId === threadId) return { ...state, anchor: action.anchor, ...(action.passage ? { pendingPassage: action.passage } : {}) };
 		return { threadId, segmentId: action.segmentId, messages: action.thread?.messages ?? [], answering: false, streamText: "",
 			mode: state?.mode ?? "popover", anchor: action.anchor, pendingPassage: action.passage };
 	}

@@ -5,25 +5,16 @@ import { clampDragged, fitSideThreadFrame, fitResizableSideThreadFrame, placeSid
 const viewport = { width: 1400, height: 900 };
 
 describe("placeSideThread", () => {
-	it("sits right above a composer anchor at its exact width", () => {
-		const p = placeSideThread({ kind: "composer", rect: { left: 492, right: 1196, top: 790, bottom: 845 }, viewport, contentHeight: 300 });
-		assert.deepEqual(p.style, { left: 492, width: 704, bottom: 900 - 790 + 8 });
-		assert.equal(p.maxHeight, Math.min(0.6 * 900, 790 - 8 - 8));
+	it("aligns to the right below the session header", () => {
+		const p = placeSideThread(viewport, 68);
+		assert.deepEqual(p.style, { left: 1400 - SIDE_THREAD_WIDTH - 8, top: 76, width: SIDE_THREAD_WIDTH });
+		assert.equal(p.maxHeight, 540);
 	});
 
-	it("opens below a passage, and flips above when the content no longer fits below", () => {
-		const rect = { left: 900, right: 1300, top: 520, bottom: 545 };
-		const small = placeSideThread({ kind: "rect", rect, viewport, contentHeight: 200 });
-		assert.equal(small.style.top, 545 + 4);
-		assert.equal(small.style.width, SIDE_THREAD_WIDTH);
-		const grown = placeSideThread({ kind: "rect", rect, viewport, contentHeight: 500 });
-		assert.equal(grown.style.top, undefined);
-		assert.equal(grown.style.bottom, 900 - 520 + 4);
-	});
-
-	it("keeps a narrow window's popover inside it", () => {
-		const p = placeSideThread({ kind: "rect", rect: { left: 10, right: 50, top: 100, bottom: 120 }, viewport: { width: 300, height: 900 }, contentHeight: 100 });
-		assert.equal(p.style.width, 300 - 16);
+	it("fits below a wrapped header in a narrow window", () => {
+		const p = placeSideThread({ width: 300, height: 340 }, 144);
+		assert.deepEqual(p.style, { left: 8, top: 152, width: 284 });
+		assert.equal(p.maxHeight, 180);
 	});
 });
 
@@ -42,9 +33,9 @@ describe("native traffic-light corner", () => {
 		assert.deepEqual(clampDragged({ x: 8, y: 50 }, { width: 416, height: 300 }, desktop), { x: 8, y: 60 });
 		assert.deepEqual(clampDragged({ x: 200, y: 8 }, { width: 416, height: 300 }, desktop), { x: 200, y: 8 });
 	});
-	it("also protects anchored openings, not just dragged windows", () => {
-		const placed = placeSideThread({ kind: "rect", rect: { left: 8, right: 40, top: 12, bottom: 28 }, viewport: desktop, contentHeight: 300 });
-		assert.ok(placed.style.left >= 92 || (placed.style.top ?? 0) >= 60);
+	it("clears native controls when the opening spans the window", () => {
+		const placed = placeSideThread({ ...desktop, width: 390 }, 0);
+		assert.equal(placed.style.top, 60);
 	});
 	it("fits resized/full-width frames below the corner across native zoom factors", () => {
 		for (const zoom of [0.8, 1, 1.5, 2]) {
