@@ -286,6 +286,23 @@ Placements have independent IDs/unregister handles: `{ id, actionId, location }`
 requires explicit `sessions: ["teaching", "practice"]` (either subset) and/or `views`
 (this plugin's view IDs). Registration alone creates no navigation chrome.
 
+A community plugin's `sidebar` placements may appear as cards in the Activities catalog
+instead of as sidebar buttons. The user picks Sidebar or Activities per plugin in
+Settings → Community plugins, and the default is Activities. Open on the card runs the
+same action with the same `{ placement: "sidebar", surface: "sidebar" }` context, so
+`run` and `disabled` need no special case. Do not assume the action was triggered from
+the sidebar DOM or that a sidebar button exists. The card shows the action `name` and
+`icon`, the manifest `name` and `description`, and a Readme button that opens the
+plugin's `README.md`, so fill those in.
+
+When the card's action calls `ctx.app.openView(id)` before the promise returned by
+`run` resolves, the host adds one sidebar list entry for the plugin. The entry reopens
+the last page of the plugin that the user visited and does not call `run` again. A call
+after `run` has resolved, or an action that opens no page, gets no entry. So if the
+action opens a page, call `openView` during the run, for example
+`run: () => ctx.app.openView("library")`. Users can rename, archive or delete the entry.
+Deleting it never touches the plugin or its data.
+
 | Context `placement` / `surface` | Additional fields |
 | --- | --- |
 | `top-bar` / `session` | `sessionId`, `kind`, opaque `surfaceTarget`, readonly `view` |
@@ -666,7 +683,7 @@ IDs are stable and scoped to the owning plugin. Optional fields include `icon`, 
 `readme`, `tags`, `difficulty`, `activityType`, and `capabilities`. Metadata is validated and detached
 at registration; unknown properties, duplicate IDs, invalid lengths/tags and missing
 initializers fail that plugin's activation visibly. An optional `image` (e.g. `"assets/preview.svg"`)
-displays a 16:9 banner preview on the mode's Study Hub card. The mode card also supports opening
+displays a 16:9 banner preview on the mode's Activities card. The mode card also supports opening
 a README documentation modal: specify `readme` as a relative path to Markdown, or place a standard
 `README.md` in the plugin root. No mode configuration object is
 accepted in this API version.

@@ -496,7 +496,7 @@ registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProb
 
 ### PluginBackendContext registerMode
 
-Register an optional Study Hub mode. Metadata and initialization run only
+Register an optional Activities mode. Metadata and initialization run only
 on the server; the matching browser renderer registers separately. Duplicate
 IDs within a plugin throw. Unregistering makes new launches unavailable but
 leaves existing workspace records and plugin state intact.
@@ -1826,7 +1826,7 @@ styles?: string;
 
 ### PluginManifest image
 
-Optional preview image or banner for Study Hub catalog cards.
+Optional preview image or banner for Activities catalog cards.
 
 ```ts
 image?: string;
@@ -1939,7 +1939,7 @@ capabilities?: string[];
 
 ### PluginModeDefinition image
 
-Optional image or banner relative path or URL for the Study Hub card.
+Optional image or banner relative path or URL for the Activities card.
 
 ```ts
 image?: string;

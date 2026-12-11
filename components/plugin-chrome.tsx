@@ -2,7 +2,7 @@
 
 import { Children, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { EllipsisIcon, PuzzleIcon } from "lucide-react";
-import type { PluginAction, PluginActionContext } from "@/src/core";
+import { hidesSidebarPlacements, isActivitiesEligible, type PluginAction, type PluginEntryPointSettings, type PluginActionContext } from "@/src/core";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { usePlugins } from "@/components/plugins";
 import { useSidebar } from "@/components/sidebar";
@@ -10,6 +10,7 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 import { MenuShell } from "@/components/menu-shell";
 import { Hint } from "@/components/ui/hint";
 import { usePluginShortcutRows } from "@/components/plugin-shortcuts";
+import { useGeneralSettings, type ResolvedGeneralSettings } from "@/components/settings/general-settings";
 
 export interface PlacedPluginAction {
 	key: string;
@@ -41,10 +42,10 @@ export function pluginActionDisabled(action: PluginAction, context: PluginAction
 	catch { return true; }
 }
 
-function ActionIcon({ action }: { action: PluginAction }) {
+export function ActionIcon({ action, className = "size-3" }: { action: PluginAction; className?: string }) {
 	return action.icon
-		? <span aria-hidden="true" className="inline-flex size-3 shrink-0 items-center justify-center [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: action.icon }} />
-		: <PuzzleIcon aria-hidden="true" className="size-3 shrink-0" />;
+		? <span aria-hidden="true" className={`inline-flex ${className} shrink-0 items-center justify-center [&>svg]:size-full`} dangerouslySetInnerHTML={{ __html: action.icon }} />
+		: <PuzzleIcon aria-hidden="true" className={`${className} shrink-0`} />;
 }
 
 function ActionButton({ item, context, captureContext, className, iconOnly = false, menuItem = false, onRun }: {
@@ -72,15 +73,35 @@ function ActionButton({ item, context, captureContext, className, iconOnly = fal
 	</Hint>;
 }
 
-const SIDEBAR_CONTEXT = { placement: "sidebar", surface: "sidebar" } as const;
+export const SIDEBAR_CONTEXT = { placement: "sidebar", surface: "sidebar" } as const;
 const GRAPH_CONTEXT = { placement: "graph", surface: "graph" } as const;
 const SIDEBAR_BUTTON = "flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer";
 const TOP_BUTTON = "flex h-9 min-w-0 max-w-48 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
 
+/**
+ * Entry-point settings for placement decisions, or null while the first load is
+ * pending. A failed load counts as Activities off, so every button stays reachable.
+ */
+export function entryPointSettings(general: ResolvedGeneralSettings): PluginEntryPointSettings | null {
+	if (!general.loaded) return null;
+	return { activitiesEnabled: general.activities && !general.loadFailed, sidebarPlugins: general.sidebarPlugins };
+}
+
+function showsSidebarPlacements(plugin: FrontendPlugin, entry: PluginEntryPointSettings | null): boolean {
+	return entry ? !hidesSidebarPlacements(plugin, entry) : !isActivitiesEligible(plugin);
+}
+
+/** Exactly the sidebar buttons that PluginSidebarActions hides in favour of Activities. */
+export function activitiesPluginActions(plugins: readonly FrontendPlugin[], entry: PluginEntryPointSettings | null): PlacedPluginAction[] {
+	if (!entry) return [];
+	return placedPluginActions(plugins.filter(plugin => hidesSidebarPlacements(plugin, entry)), SIDEBAR_CONTEXT);
+}
+
 /** Core teaching/practice children lead the same row-major grid as placed actions. */
 export function PluginSidebarActions({ children }: { children: ReactNode }) {
 	const { snapshot } = usePlugins();
-	const actions = placedPluginActions(snapshot.plugins, SIDEBAR_CONTEXT);
+	const entry = entryPointSettings(useGeneralSettings());
+	const actions = placedPluginActions(snapshot.plugins.filter(plugin => showsSidebarPlacements(plugin, entry)), SIDEBAR_CONTEXT);
 	const count = Children.count(children) + actions.length;
 	return <div data-testid="sidebar-actions" className={`lh-plugin-scroll grid max-h-[10.25rem] shrink-0 gap-0 overflow-y-auto ${count >= 6 ? "grid-cols-2" : "grid-cols-1"}`}>
 		{children}

@@ -19,7 +19,8 @@ import { createPluginHost, recordTrustedCommunityPlugin, trustedPluginsPathFor }
 import { createCommunityPluginCatalog } from "./community-plugin-catalog.ts";
 import { setRestoreSwapping } from "../core/restore-gate.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
-import { configureDirectoryAvailabilityResolver, directoryService } from "./directory.ts";
+import { resolvePluginPageAvailability } from "../core/plugin-pages.ts";
+import { configureDirectoryAvailabilityResolver, configurePluginPageAvailabilityResolver, directoryService } from "./directory.ts";
 import { workspaceKey } from "../core/organization.ts";
 import { createPluginTransport } from "./plugin-transport.ts";
 import { createPluginDocumentConverter } from "./plugin-documents.ts";
@@ -150,6 +151,7 @@ function runtime(): Runtime {
 		// live host (synchronous once ready; until this line every workspace
 		// reports the conservative "plugin-missing" fallback).
 		configureDirectoryAvailabilityResolver((workspace) => host.workspaceAvailability(workspace));
+		configurePluginPageAvailabilityResolver((page) => resolvePluginPageAvailability(page, host.list()));
 		emit("workspaces-changed", {});
 	});
 	global.__lhPlugins = { host, ready };

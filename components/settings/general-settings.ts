@@ -6,14 +6,24 @@ import { onSettingsSaved } from "@/components/settings-signal";
 
 export interface ResolvedGeneralSettings {
 	autoUpdate: boolean;
-	studyHub: boolean;
+	activities: boolean;
+	sidebarPlugins: readonly string[];
 	notes: boolean;
+	/** True once the first /api/settings attempt has settled, successfully or not. */
+	loaded: boolean;
+	/** True when the last load attempt failed; the values are then defaults. */
+	loadFailed: boolean;
 }
+
+export type GeneralSettingsValues = Omit<ResolvedGeneralSettings, "loaded" | "loadFailed">;
 
 const DEFAULT_GENERAL: ResolvedGeneralSettings = {
 	autoUpdate: FACTORY_SETTINGS.general.autoUpdate,
-	studyHub: FACTORY_SETTINGS.general.studyHub,
+	activities: FACTORY_SETTINGS.general.activities,
+	sidebarPlugins: [],
 	notes: FACTORY_SETTINGS.general.notes,
+	loaded: false,
+	loadFailed: false,
 };
 
 let currentSnapshot: ResolvedGeneralSettings = DEFAULT_GENERAL;
@@ -25,22 +35,37 @@ function emitChange() {
 	for (const listener of listeners) listener();
 }
 
+function markFailed(): ResolvedGeneralSettings {
+	if (!currentSnapshot.loaded) {
+		currentSnapshot = { ...currentSnapshot, loaded: true, loadFailed: true };
+		emitChange();
+	}
+	return currentSnapshot;
+}
+
 export function fetchGeneralSettings(): Promise<ResolvedGeneralSettings> {
 	if (inFlight) return inFlight;
 	inFlight = fetch("/api/settings")
 		.then((res) => (res.ok ? res.json() : null))
 		.then((body: { settings?: UserSettings | null } | null) => {
 			inFlight = null;
-			if (!body) return currentSnapshot;
+			if (!body) return markFailed();
 			const sanitized = sanitizeUserSettings(body.settings ?? undefined);
 			const next: ResolvedGeneralSettings = {
 				autoUpdate: sanitized?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
-				studyHub: sanitized?.general?.studyHub ?? FACTORY_SETTINGS.general.studyHub,
+				activities: sanitized?.general?.activities ?? FACTORY_SETTINGS.general.activities,
+				sidebarPlugins: sanitized?.general?.sidebarPlugins ?? [],
 				notes: sanitized?.general?.notes ?? FACTORY_SETTINGS.general.notes,
+				loaded: true,
+				loadFailed: false,
 			};
 			if (
+				next.loaded !== currentSnapshot.loaded ||
+				next.loadFailed !== currentSnapshot.loadFailed ||
 				next.autoUpdate !== currentSnapshot.autoUpdate ||
-				next.studyHub !== currentSnapshot.studyHub ||
+				next.activities !== currentSnapshot.activities ||
+				next.sidebarPlugins.length !== currentSnapshot.sidebarPlugins.length ||
+				next.sidebarPlugins.some((id, i) => id !== currentSnapshot.sidebarPlugins[i]) ||
 				next.notes !== currentSnapshot.notes
 			) {
 				currentSnapshot = next;
@@ -50,7 +75,7 @@ export function fetchGeneralSettings(): Promise<ResolvedGeneralSettings> {
 		})
 		.catch(() => {
 			inFlight = null;
-			return currentSnapshot;
+			return markFailed();
 		});
 	return inFlight;
 }
@@ -90,8 +115,8 @@ export function useGeneralSettings(): ResolvedGeneralSettings {
 	return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
 
-export function _setGeneralSettingsForTest(next: ResolvedGeneralSettings) {
-	currentSnapshot = next;
+export function _setGeneralSettingsForTest(next: GeneralSettingsValues) {
+	currentSnapshot = { ...next, loaded: true, loadFailed: false };
 	emitChange();
 }
 

@@ -98,6 +98,7 @@ interface SettingsWriteOrder {
 	pendingWrites: number;
 	inflight: Set<Promise<boolean>>;
 	disclosureSave?: Promise<void>;
+	sidebarSave?: Promise<void>;
 	record?: UserSettings;
 	fileAccessError?: string | null;
 	listeners: Set<(record: UserSettings, fileAccessError: string | null) => void>;
@@ -395,6 +396,26 @@ export function SettingsDialogBody({
 		authority.disclosureSave = (authority.disclosureSave ?? Promise.resolve()).then(save).catch(() => {});
 	}
 
+	// Every write to the general section goes through one queue. The server
+	// replaces the whole section, so each change is applied to the last
+	// acknowledged record only after the earlier general writes settle. Other
+	// sections never touch general, so their pending saves are not awaited.
+	type GeneralSection = NonNullable<UserSettings["general"]>;
+	function updateGeneral(change: (general: GeneralSection) => GeneralSection) {
+		const authority = writeOrder.current;
+		const save = async () => {
+			await write("general", change((authority.record ?? record)?.general ?? {}));
+		};
+		authority.sidebarSave = (authority.sidebarSave ?? Promise.resolve()).then(save).catch(() => {});
+	}
+
+	function setPluginEntryPoint(pluginId: string, entryPoint: "sidebar" | "activities") {
+		updateGeneral(general => {
+			const others = (general.sidebarPlugins ?? []).filter(id => id !== pluginId);
+			return { ...general, sidebarPlugins: entryPoint === "sidebar" ? [...others, pluginId] : others };
+		});
+	}
+
 	const frame = (
 		<div
 			tabIndex={-1}
@@ -484,7 +505,7 @@ export function SettingsDialogBody({
 							{error}
 						</p>
 					)}
-					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
+					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} onEntryPointChange={record ? setPluginEntryPoint : undefined} />
 						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
 							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
 								: record === undefined ? (
@@ -505,19 +526,19 @@ export function SettingsDialogBody({
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
 										onAutoUpdateChange={(on) =>
-											void write("general", { ...record.general, autoUpdate: on })
+											updateGeneral(general => ({ ...general, autoUpdate: on }))
 										}
 									/>
 									<SettingsRow
-										label="Study Hub"
-										hint="Show Study Hub in the sidebar and navigation"
-										testid="row-study-hub"
+										label="Activities"
+										hint="Show Activities in the sidebar and navigation"
+										testid="row-activities"
 									>
 										<Toggle
-											checked={record.general?.studyHub ?? true}
-											label="Study Hub"
+											checked={record.general?.activities ?? true}
+											label="Activities"
 											onChange={(on) =>
-												void write("general", { ...record.general, studyHub: on })
+												updateGeneral(general => ({ ...general, activities: on }))
 											}
 										/>
 									</SettingsRow>
@@ -530,7 +551,7 @@ export function SettingsDialogBody({
 											checked={record.general?.notes ?? true}
 											label="Notes"
 											onChange={(on) =>
-												void write("general", { ...record.general, notes: on })
+												updateGeneral(general => ({ ...general, notes: on }))
 											}
 										/>
 									</SettingsRow>

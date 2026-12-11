@@ -15,7 +15,7 @@ to the task:
 | Area | Reference |
 | --- | --- |
 | Host boundaries and implementation map | [Architecture](../../docs/plugin-architecture.md) |
-| Workspace modes and Study Hub catalog | [Mode contract](../../docs/plugin-mode-contract.md) |
+| Workspace modes and Activities catalog | [Mode contract](../../docs/plugin-mode-contract.md) |
 | UI/UX design and anti-slop guidelines | [UI/UX design guide](../../docs/plugin-ui-ux-guide.md) |
 | Teaching questions/editors/grading | [Question contract](../../docs/plugin-question-contract.md) |
 | Practice problems/editors/processing | [Problem contract](../../docs/plugin-problem-contract.md) |
@@ -40,7 +40,7 @@ official source manifests remain unchanged. Older targets need capability verifi
 ## Choose a starting point
 
 Begin with [Hello](../../examples/plugins/hello-plugin/README.md) for the smallest
-view/settings plugin. For Study Hub workspace modes, start with
+view/settings plugin. For Activities workspace modes, start with
 [Study Mode Template](../../examples/plugins/study-mode-template/README.md) for a single
 focused mode, or [Multi Mode](../../examples/plugins/multi-mode/README.md) for declaring
 multiple modes from one plugin backend. The [example reading routes](../../docs/plugin-examples.md)
@@ -95,6 +95,13 @@ The included no-build examples can be copied directly; they do not need npm setu
   invocation and an optional default chord; the existing Keyboard page handles rebinding.
   Accept `placement: "keyboard"` when opting in. Use `refreshActions()` for plugin-owned
   dynamic predicates; shortcut scope/default are captured at registration.
+- A community plugin's `sidebar` placements may render as Activities catalog cards
+  instead of sidebar buttons. The user picks this per plugin, and the default is
+  Activities. Open runs the action with the same `sidebar`/`sidebar` context, so never
+  assume a sidebar button or sidebar DOM. The card shows action `name`/`icon`, manifest
+  `description` and the plugin `README.md`. If the action opens a page, call
+  `ctx.app.openView(id)` before `run`'s promise resolves. The host then adds one sidebar
+  list entry for the plugin that reopens its last page without calling `run` again.
 - Use controlled `ctx.ui` helpers, not private imports or DOM-dependent styling. Feed
   accepted values back through shallow handle updates; replace whole nested props.
   Model/thinking controls do not write core settings. Keep host keyboard/IME/focus,

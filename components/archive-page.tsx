@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { TopBar } from "@/components/top-bar";
 import { MenuShell } from "@/components/menu-shell";
-import { DeleteSessionDialog, DeleteWorkspaceDialog } from "@/components/delete-session-dialog";
+import { DeleteSessionDialog, DeleteWorkspaceDialog, DeletePluginPageDialog } from "@/components/delete-session-dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { fuzzyScore } from "@/src/core";
@@ -15,6 +15,7 @@ import type {
 	ChatFolder,
 	ChatDirectoryItem,
 	WorkspaceDirectoryEntry,
+	PluginPageDirectoryEntry,
 	DirectoryEntry,
 	ChatOrganization,
 	ChatOrganizationAction,
@@ -45,6 +46,7 @@ import {
 	DumbbellIcon,
 	GraduationCapIcon,
 	BoxIcon,
+	PuzzleIcon,
 } from "lucide-react";
 
 function useSafeRouter() {
@@ -83,6 +85,18 @@ function useSafeSearchParams() {
 	return null;
 }
 
+type ArchiveItem = ChatDirectoryItem | WorkspaceDirectoryEntry | PluginPageDirectoryEntry;
+
+/** Heading for a list that may mix sessions, workspaces and plugin pages. */
+function sectionHeading(items: readonly ArchiveItem[], archived: boolean): string {
+	const hasWorkspace = items.some((c) => c.kind === "workspace");
+	const hasPage = items.some((c) => c.kind === "plugin-page");
+	const hasChat = items.some((c) => c.kind !== "workspace" && c.kind !== "plugin-page");
+	const mixed = (hasWorkspace || hasPage) && (hasChat || (hasWorkspace && hasPage));
+	const noun = mixed ? "Items" : hasWorkspace ? "Workspaces" : hasPage ? "Plugin pages" : "Sessions";
+	return archived ? `Archived ${noun}` : noun;
+}
+
 export function ArchivePage({
 	initialLoading = false,
 	initialFolders,
@@ -95,7 +109,7 @@ export function ArchivePage({
 	initialLoading?: boolean;
 	initialFolders?: ChatFolder[];
 	initialChats?: ChatDirectoryItem[];
-	initialItems?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+	initialItems?: ArchiveItem[];
 	initialActiveFolders?: ChatFolder[];
 	initialSearchQuery?: string;
 	initialKindFilter?: "all" | "teach" | "practice";
@@ -104,7 +118,7 @@ export function ArchivePage({
 	const searchParams = useSafeSearchParams();
 
 	const [archivedFolders, setArchivedFolders] = useState<ChatFolder[]>(initialFolders ?? []);
-	const [archivedChats, setArchivedChats] = useState<(ChatDirectoryItem | WorkspaceDirectoryEntry)[]>(
+	const [archivedChats, setArchivedChats] = useState<ArchiveItem[]>(
 		(initialItems ?? initialChats) ?? [],
 	);
 	const [activeFolders, setActiveFolders] = useState<ChatFolder[]>(initialActiveFolders ?? []);
@@ -136,6 +150,7 @@ export function ArchivePage({
 	const [movingTarget, setMovingTarget] = useState<MoveTargetItem | null>(null);
 	const [deletingChat, setDeletingChat] = useState<Pick<ChatDirectoryItem, "id" | "title"> | null>(null);
 	const [deletingWorkspace, setDeletingWorkspace] = useState<WorkspaceDirectoryEntry | null>(null);
+	const [deletingPluginPage, setDeletingPluginPage] = useState<PluginPageDirectoryEntry | null>(null);
 	const [deletingFolder, setDeletingFolder] = useState<ChatFolder | null>(null);
 	const [feedback, setFeedback] = useState<OrganizationFeedback | null>(null);
 
@@ -160,7 +175,7 @@ export function ArchivePage({
 				const data = (await archDirRes.json()) as {
 					archivedFolders?: ChatFolder[];
 					folders?: ChatFolder[];
-					items?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+					items?: ArchiveItem[];
 					chats?: ChatDirectoryItem[];
 					activeFolders?: ChatFolder[];
 				};
@@ -304,7 +319,7 @@ export function ArchivePage({
 		setCtxFolderId(null);
 	}, []);
 
-	const openChatContext = (e: React.MouseEvent<HTMLElement>, chat: ChatDirectoryItem | WorkspaceDirectoryEntry) => {
+	const openChatContext = (e: React.MouseEvent<HTMLElement>, chat: ArchiveItem) => {
 		e.preventDefault();
 		e.stopPropagation();
 		closeContextMenus();
@@ -346,7 +361,7 @@ export function ArchivePage({
 	const executeAction = useCallback(
 		async (
 			action: OrganizationAction | ChatOrganizationAction,
-			priorState?: { organization: ChatOrganization | OrganizationV2; chats: (ChatDirectoryItem | WorkspaceDirectoryEntry)[] },
+			priorState?: { organization: ChatOrganization | OrganizationV2; chats: ArchiveItem[] },
 		): Promise<boolean> => {
 			let undoPayload: { undoAction: OrganizationAction | ChatOrganizationAction; description: string } | null = null;
 			if (priorState) {
@@ -354,8 +369,8 @@ export function ArchivePage({
 			}
 			try {
 				const isWorkspaceOp =
-					("kind" in action && action.kind === "workspace") ||
-					("entries" in action && Array.isArray(action.entries) && action.entries.some((e: SiblingEntry) => e?.kind === "workspace")) ||
+					("kind" in action && (action.kind === "workspace" || action.kind === "plugin-page")) ||
+					("entries" in action && Array.isArray(action.entries) && action.entries.some((e: SiblingEntry) => e?.kind === "workspace" || e?.kind === "plugin-page")) ||
 					action.action === "reorder-mixed-siblings";
 				const endpoint = isWorkspaceOp ? "/api/directory" : "/api/chats/organization";
 
@@ -444,7 +459,7 @@ export function ArchivePage({
 
 		// Kind filter
 		if (kindFilter !== "all") {
-			list = list.filter((c) => c.kind === "workspace" || (("kind" in c && c.kind ? c.kind : "teach") === kindFilter));
+			list = list.filter((c) => c.kind === "workspace" || c.kind === "plugin-page" || (("kind" in c && c.kind ? c.kind : "teach") === kindFilter));
 		}
 
 		// Search filter
@@ -453,7 +468,7 @@ export function ArchivePage({
 
 		return list
 			.map((c) => ({ c, score: fuzzyScore(q, c.title) }))
-			.filter((r): r is { c: ChatDirectoryItem | WorkspaceDirectoryEntry; score: number } => r.score !== null)
+			.filter((r): r is { c: ArchiveItem; score: number } => r.score !== null)
 			.sort((a, b) => b.score - a.score)
 			.map((r) => r.c);
 	}, [scopedChats, kindFilter, searchQuery]);
@@ -655,13 +670,18 @@ export function ArchivePage({
 		);
 	};
 
-	const renderChatRow = (chat: ChatDirectoryItem | WorkspaceDirectoryEntry, depth = 0): ReactNode => {
+	const renderChatRow = (chat: ArchiveItem, depth = 0): ReactNode => {
 		const isWorkspace = chat.kind === "workspace";
-		const isPractice = chat.kind !== "workspace" && chat.kind === "practice";
+		const isPluginPage = chat.kind === "plugin-page";
+		const isPractice = chat.kind === "practice";
 		const folderPath = getFolderPathString(chat.folderId, allKnownFolders);
 
-		let chatHref = isWorkspace ? `/workspaces/${chat.id}` : `/chat/${chat.id}?from=archive`;
-		if (!isWorkspace) {
+		let chatHref = isWorkspace
+			? `/workspaces/${chat.id}`
+			: chat.kind === "plugin-page"
+				? `/plugins/${encodeURIComponent(chat.pluginId)}/${encodeURIComponent(chat.viewId)}`
+				: `/chat/${chat.id}?from=archive`;
+		if (!isWorkspace && !isPluginPage) {
 			if (currentFolderId) {
 				chatHref += `&folder=${encodeURIComponent(currentFolderId)}`;
 			} else if (currentView === "unorganized") {
@@ -674,6 +694,7 @@ export function ArchivePage({
 				key={chat.id}
 				data-testid={`archive-chat-${chat.id}`}
 				data-workspace-item={isWorkspace ? "true" : undefined}
+				data-plugin-page-item={isPluginPage ? "true" : undefined}
 				className="group flex w-full items-center gap-2 rounded-md border border-border/40 bg-card px-3 py-2 text-left transition-colors hover:bg-accent/50 cursor-pointer"
 				style={{ paddingLeft: `${12 + depth * 16}px` }}
 				onClick={() => router.push(chatHref)}
@@ -682,6 +703,8 @@ export function ArchivePage({
 				<span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground/80">
 					{chat.kind === "workspace" ? (
 						<BoxIcon className="size-3.5" />
+					) : chat.kind === "plugin-page" ? (
+						<PuzzleIcon className="size-3.5" />
 					) : isPractice ? (
 						<DumbbellIcon className="size-3.5" />
 					) : (
@@ -699,7 +722,7 @@ export function ArchivePage({
 								Practice
 							</span>
 						)}
-						{chat.kind === "workspace" && chat.availability !== "available" && (
+						{(chat.kind === "workspace" || chat.kind === "plugin-page") && chat.availability !== "available" && (
 							<span className="rounded bg-warning/15 text-warning px-1.5 py-0.5 text-xs font-mono">
 								{chat.availability}
 							</span>
@@ -719,7 +742,7 @@ export function ArchivePage({
 				<button
 					type="button"
 					data-testid={`archive-chat-options-${chat.id}`}
-					aria-label={`Options for archived ${isWorkspace ? "workspace" : "session"} ${chat.title}`}
+					aria-label={`Options for archived ${isWorkspace ? "workspace" : isPluginPage ? "plugin page" : "session"} ${chat.title}`}
 					onClick={(e) => {
 						e.stopPropagation();
 						openChatContext(e, chat);
@@ -989,9 +1012,7 @@ export function ArchivePage({
 										{sortedArchivedFolders.length > 0 && (
 											<div className="flex items-center gap-2 px-1 pb-1">
 												<span className="text-xs font-medium text-muted-foreground">
-													{filteredChats.some((c) => c.kind === "workspace")
-														? (filteredChats.some((c) => c.kind !== "workspace") ? "Archived Items" : "Archived Workspaces")
-														: "Archived Sessions"}
+													{sectionHeading(filteredChats, true)}
 												</span>
 												<span className="text-xs text-muted-foreground/60 tabular-nums">
 													({filteredChats.length})
@@ -1144,9 +1165,7 @@ export function ArchivePage({
 										<div data-testid="archive-folder-chats" className="space-y-1.5">
 											{sortedChildFolders.length > 0 && (
 												<div className="text-xs font-medium text-muted-foreground px-1 pt-1">
-													{visibleFolderChats.some((c) => c.kind === "workspace")
-														? (visibleFolderChats.some((c) => c.kind !== "workspace") ? "Items" : "Workspaces")
-														: "Sessions"} ({visibleFolderChats.length})
+													{sectionHeading(visibleFolderChats, false)} ({visibleFolderChats.length})
 												</div>
 											)}
 											{visibleFolderChats.map((c) => renderChatRow(c, 0))}
@@ -1188,6 +1207,7 @@ export function ArchivePage({
 			{ctxChatId !== null && (() => {
 				const target = archivedChats.find((c) => c.id === ctxChatId);
 				const isWorkspace = target && "kind" in target && target.kind === "workspace";
+				const isPluginPage = target?.kind === "plugin-page";
 				return (
 					<MenuShell
 						anchorRef={ctxChatAnchorRef}
@@ -1201,16 +1221,16 @@ export function ArchivePage({
 							onClick={() => {
 								const id = ctxChatId;
 								closeContextMenus();
-								if (isWorkspace) {
+								if (isWorkspace || isPluginPage) {
 									const prior = organization ? { organization, chats: archivedChats } : undefined;
-									void executeAction({ action: "restore", kind: "workspace", id }, prior);
+									void executeAction({ action: "restore", kind: isPluginPage ? "plugin-page" : "workspace", id }, prior);
 								} else {
 									handleRestoreChat(id);
 								}
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
 						>
-							{isWorkspace ? "Restore workspace" : "Restore session"}
+							{isWorkspace ? "Restore workspace" : isPluginPage ? "Restore plugin page" : "Restore session"}
 						</button>
 						<button
 							type="button"
@@ -1218,7 +1238,7 @@ export function ArchivePage({
 							onClick={() => {
 								if (target) {
 									setMovingTarget({
-										kind: isWorkspace ? "workspace" : "chat",
+										kind: isWorkspace ? "workspace" : isPluginPage ? "plugin-page" : "chat",
 										id: target.id,
 										title: target.title,
 										parentId: null,
@@ -1238,6 +1258,8 @@ export function ArchivePage({
 								if (target) {
 									if (target.kind === "workspace") {
 										setDeletingWorkspace(target);
+									} else if (target.kind === "plugin-page") {
+										setDeletingPluginPage(target);
 									} else {
 										setDeletingChat(target);
 									}
@@ -1324,6 +1346,15 @@ export function ArchivePage({
 					setDeletingChat(null);
 					setArchivedChats((prev) => prev.filter((c) => c.id !== id));
 					window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: graphRevision } }));
+				}}
+			/>
+
+			<DeletePluginPageDialog
+				page={deletingPluginPage}
+				onClose={() => setDeletingPluginPage(null)}
+				onDeleted={(id) => {
+					setDeletingPluginPage(null);
+					setArchivedChats((prev) => prev.filter((c) => c.id !== id));
 				}}
 			/>
 

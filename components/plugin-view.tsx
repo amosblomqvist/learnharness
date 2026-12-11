@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
+import { syncPluginPageView } from "@/components/plugin-pages-client";
 import { usePathname } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary } from "./plugin-surfaces";
 import { PluginMountPoint, usePlugins } from "@/components/plugins";
@@ -23,6 +24,13 @@ export function PluginViewScreen({ pluginId, viewId }: { pluginId: string; viewI
 	const plugin = snapshot.plugins.find(item => item.info.id === pluginId);
 	const view = plugin?.views.find(item => item.id === viewId);
 	const loading = snapshot.loading || plugin?.phase === "loading";
+	const syncable = !loading && !!plugin?.info.enabled && !!view;
+	useEffect(() => {
+		if (!syncable) return;
+		let stale = false;
+		void syncPluginPageView(pluginId, viewId, () => stale);
+		return () => { stale = true; };
+	}, [pluginId, viewId, syncable]);
 	usePluginShortcutPage(viewPath, () => view && plugin?.info.enabled && pathname === viewPath
 		? { surface: "plugin-view", pluginId, viewId } : undefined);
 	const unavailable = !plugin ? "Plugin is not installed." : !plugin.info.enabled ? "This plugin is disabled." : "This plugin view is not available.";

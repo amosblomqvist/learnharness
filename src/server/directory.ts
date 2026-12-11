@@ -22,6 +22,9 @@ import {
 	chatKey,
 	parseOrganizationAction,
 	workspaceKey,
+	pluginPageKey,
+	itemKeyId,
+	itemKeyKind,
 	type ItemKey,
 	type OrganizationV2,
 } from "../core/organization.ts";
@@ -30,24 +33,53 @@ import {
 	type ChatDirectoryEntry,
 	type DirectoryEntry,
 	type SharedDirectory,
+	type DirectoryIssue,
+	type PluginPageDirectoryEntry,
+	type PluginPageDirectoryIssue,
 	type WorkspaceDirectoryEntry,
 } from "../core/directory.ts";
-import type { ChatStore, WorkspaceStore } from "../core/ports.ts";
-import type { WorkspaceAvailability, WorkspaceDirectoryIssue, WorkspaceRecord } from "../core/workspaces.ts";
+import type { ChatStore, PluginPageStore, WorkspaceStore } from "../core/ports.ts";
+import type { WorkspaceAvailability, WorkspaceRecord } from "../core/workspaces.ts";
+import type { PluginPageAvailability, PluginPageRecord } from "../core/plugin-pages.ts";
 import type { OrganizationV2Store } from "../store/chat-organization.ts";
 import { stores } from "./stores.ts";
 
 /** Resolve the availability of a workspace given the current plugin state. */
 export type WorkspaceAvailabilityResolver = (workspace: WorkspaceRecord) => WorkspaceAvailability;
 
+export type PluginPageAvailabilityResolver = (page: PluginPageRecord) => PluginPageAvailability;
+
 export interface DirectoryServiceDeps {
 	chatStore: ChatStore;
 	workspaceStore: WorkspaceStore;
+	pluginPageStore?: PluginPageStore;
+	resolvePluginPageAvailability?: PluginPageAvailabilityResolver;
 	organizationStore: OrganizationV2Store;
 	resolveAvailability: WorkspaceAvailabilityResolver;
 }
 
 export class DirectoryInputError extends Error {}
+
+let loggedPluginPageFailure: string | null = null;
+
+/**
+ * Plugin pages are optional metadata: an unreadable or newer-version file
+ * must not take down the directory or organization actions. Reads degrade to
+ * "no plugin pages" with an issue; the file is never rewritten here.
+ */
+export function readPluginPagesTolerant(store: PluginPageStore | undefined): { pages: PluginPageRecord[]; issues: PluginPageDirectoryIssue[] } {
+	if (!store) return { pages: [], issues: [] };
+	try {
+		return { pages: store.read(), issues: [] };
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (loggedPluginPageFailure !== message) {
+			loggedPluginPageFailure = message;
+			console.error(`[directory] Plugin pages are unreadable and were skipped: ${message}`);
+		}
+		return { pages: [], issues: [{ kind: "unreadable-plugin-pages" }] };
+	}
+}
 
 export function createDirectoryService(deps: DirectoryServiceDeps) {
 	const freshFolder = () => ({
@@ -65,6 +97,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 	function buildItems(
 		org: OrganizationV2,
 		wsDir: ReturnType<WorkspaceStore["list"]>,
+		pluginPages: readonly PluginPageRecord[],
 		options?: { includeArchived?: boolean },
 	): DirectoryEntry[] {
 		const folderIds = new Set(org.folders.map((f) => f.id));
@@ -130,6 +163,33 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 			};
 			items.push(entry);
 		}
+		for (const page of pluginPages) {
+			const placement = org.placements[pluginPageKey(page.id)];
+			const archivedAt = placement?.archivedAt ?? null;
+			const folderId = archivedAt
+				? (placement?.folderId ?? null)
+				: (placement?.folderId && folderIds.has(placement.folderId) ? placement.folderId : null);
+			let availability: PluginPageAvailability;
+			try {
+				availability = deps.resolvePluginPageAvailability?.(page) ?? "plugin-missing";
+			} catch {
+				availability = "plugin-missing";
+			}
+			const entry: PluginPageDirectoryEntry = {
+				kind: "plugin-page",
+				id: page.id,
+				title: page.title,
+				pluginId: page.pluginId,
+				viewId: page.viewId,
+				createdAt: page.createdAt,
+				updatedAt: page.updatedAt,
+				folderId,
+				order: placement?.order,
+				archivedAt,
+				availability,
+			};
+			items.push(entry);
+		}
 		// Missing workspace records (index points to a missing/invalid file):
 		// excluded from items; WorkspaceStore.list() surfaces them as issues
 		// and never throws (R7).
@@ -158,10 +218,11 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 	function read(options?: { includeArchived?: boolean; includeIssues?: boolean }): SharedDirectory {
 		const org = readOrganization();
 		const wsDir = deps.workspaceStore.list();
-		const items = buildItems(org, wsDir, options);
+		const plugin = readPluginPagesTolerant(deps.pluginPageStore);
+		const items = buildItems(org, wsDir, plugin.pages, options);
 		const result: SharedDirectory = { organization: org, folders: org.folders, items };
 		if (options?.includeIssues) {
-			result.issues = wsDir.issues;
+			result.issues = [...wsDir.issues, ...plugin.issues];
 		}
 		return result;
 	}
@@ -169,7 +230,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 	function readArchived(): ArchivedSharedDirectory {
 		const org = readOrganization();
 		const wsDir = deps.workspaceStore.list();
-		const allItems = buildItems(org, wsDir, { includeArchived: true });
+		const allItems = buildItems(org, wsDir, readPluginPagesTolerant(deps.pluginPageStore).pages, { includeArchived: true });
 		return {
 			archivedFolders: org.folders.filter((f) => Boolean(f.archivedAt)),
 			activeFolders: org.folders.filter((f) => !f.archivedAt),
@@ -177,9 +238,9 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		};
 	}
 
-	function inspect(): { issues: WorkspaceDirectoryIssue[] } {
+	function inspect(): { issues: DirectoryIssue[] } {
 		const wsDir = deps.workspaceStore.list();
-		return { issues: wsDir.issues };
+		return { issues: [...wsDir.issues, ...readPluginPagesTolerant(deps.pluginPageStore).issues] };
 	}
 
 	function change(raw: unknown): SharedDirectory & { createdFolderId?: string } {
@@ -197,6 +258,7 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		const itemKeys = new Set<ItemKey>([
 			...deps.chatStore.listChats().map((s) => chatKey(s.id)),
 			...deps.workspaceStore.list().workspaces.map((w) => workspaceKey(w.id)),
+			...readPluginPagesTolerant(deps.pluginPageStore).pages.map((p) => pluginPageKey(p.id)),
 		]);
 
 		const fresh = freshFolder();
@@ -226,7 +288,13 @@ export function createDirectoryService(deps: DirectoryServiceDeps) {
 		}
 	}
 
-	return { read, readArchived, change, removePlacement, inspect };
+	/** Restore an archived item to its original folder (root when that is gone); no-op when not archived. */
+	function unarchive(key: ItemKey): void {
+		if (!deps.organizationStore.read().placements[key]?.archivedAt) return;
+		change({ action: "restore", kind: itemKeyKind(key), id: itemKeyId(key) });
+	}
+
+	return { read, readArchived, change, removePlacement, unarchive, inspect };
 }
 
 export type DirectoryService = ReturnType<typeof createDirectoryService>;
@@ -267,10 +335,26 @@ function resolveCurrentAvailability(workspace: WorkspaceRecord): WorkspaceAvaila
 	return availabilityResolver(workspace);
 }
 
+interface PluginPageAvailabilityGlobal {
+	__lhPluginPageAvailabilityResolver?: PluginPageAvailabilityResolver;
+}
+
+/** Replace the plugin page availability resolver (called after host initialization). */
+export function configurePluginPageAvailabilityResolver(resolver: PluginPageAvailabilityResolver): void {
+	(globalThis as typeof globalThis & PluginPageAvailabilityGlobal).__lhPluginPageAvailabilityResolver = resolver;
+}
+
+function resolveCurrentPluginPageAvailability(page: PluginPageRecord): PluginPageAvailability {
+	const resolver = (globalThis as typeof globalThis & PluginPageAvailabilityGlobal).__lhPluginPageAvailabilityResolver;
+	return resolver ? resolver(page) : "plugin-missing";
+}
+
 /** The singleton directory service, wired to the production stores. */
 export const directoryService = createDirectoryService({
 	chatStore: stores.chatStore,
 	workspaceStore: stores.workspaceStore,
+	pluginPageStore: stores.pluginPageStore,
+	resolvePluginPageAvailability: resolveCurrentPluginPageAvailability,
 	organizationStore: stores.organizationV2Store,
 	resolveAvailability: (workspace) => resolveCurrentAvailability(workspace),
 });

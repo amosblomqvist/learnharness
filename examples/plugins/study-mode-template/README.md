@@ -1,6 +1,6 @@
 # Study Mode Template for LearnHarness
 
-This is a canonical starter template for building high-quality, un-slopped workspace modes for LearnHarness's **Study Hub**.
+This is a canonical starter template for building high-quality, un-slopped workspace modes for LearnHarness's **Activities**.
 
 ## Quick Start for AI Agents and Developers
 
@@ -9,7 +9,7 @@ This is a canonical starter template for building high-quality, un-slopped works
 2. **Rename the ID** in `dist/manifest.json` to match your directory name (`my-study-mode`).
 3. **Customize your mode definition** in `dist/backend.cjs` (`registerMode`).
 4. **Build your interactive interface** in `dist/main.js` (`registerModeRenderer`).
-5. Open **Settings → Community plugins → Refresh**, then launch your mode from **Study Hub**!
+5. Open **Settings → Community plugins → Refresh**, then launch your mode from **Activities**!
 
 ## Architecture at a Glance
 
@@ -21,9 +21,9 @@ my-study-mode/
     ├── backend.cjs         # Mode declaration, category, difficulty, initialization
     ├── main.js             # Interactive frontend renderer, storage persistence, unmount cleanup
     ├── styles.css          # Optional scoped styles
-    ├── README.md           # Displayed in the Study Hub modal dialog
+    ├── README.md           # Displayed in the Activities modal dialog
     └── assets/
-        └── preview.svg     # 16:9 banner rendered in the Study Hub catalog card
+        └── preview.svg     # 16:9 banner rendered in the Activities catalog card
 ```
 
 ## UI and UX Standards

@@ -177,6 +177,7 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | Sources, organization, positions, render preferences | JSON maps under `graph/` |
 | Preferences, prompt overrides, personal instructions | `settings.json`, `prompts/` |
 | User teaching styles | `styles/*.md` |
+| Plugin page sidebar entries | `plugin-pages/pages.json` |
 | Core plugin writable records | `core-plugin-data/<id>/` |
 | Community plugin code and writable records | `plugins/<id>/{dist,data}/` |
 | Keys and custom-endpoint binding | Separate `auth.json`, selected by `LH_AUTH_FILE` |

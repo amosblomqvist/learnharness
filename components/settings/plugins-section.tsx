@@ -8,12 +8,15 @@ import { Button } from "@/components/ui/button";
 import {
 	communitySource,
 	DEFAULT_PLUGIN_SOURCES,
+	isActivitiesEligible,
 	MAX_PLUGIN_SOURCES,
 	normalizeAndValidatePluginSourceUrl,
 	normalizePluginSourceId,
+	type PluginEntryPoint,
 	type PluginSourceRepo,
 } from "@/src/core";
 import { SettingsRow, SettingsSection, Toggle } from "./controls";
+import { useGeneralSettings } from "./general-settings";
 import { PluginEnableControls } from "./plugin-enable-controls";
 import { CatalogOperationStatus, CommunityPluginBrowser } from "./community-plugin-browser";
 import {
@@ -24,7 +27,7 @@ import {
 
 export const PLUGIN_TRUST_WARNING = "Community plugins run unreviewed third-party code. They are not sandboxed and can read or change local files, including your chats and credentials, and make network requests.";
 
-export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpenSettings?: (pluginId: string) => void; origin?: "core" | "community" }) {
+export function PluginsSection({ onOpenSettings, onEntryPointChange, origin = "community" }: { onOpenSettings?: (pluginId: string) => void; onEntryPointChange?: (pluginId: string, entryPoint: PluginEntryPoint) => void; origin?: "core" | "community" }) {
 	const { manager, snapshot } = usePlugins();
 	const core = origin === "core";
 	const allowed = snapshot.communityEnabled === true;
@@ -32,7 +35,7 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 	const plugins = snapshot.plugins.filter(plugin => plugin.info.origin === origin);
 	const installed = snapshot.loading ? <p role="status" className="text-xs text-muted-foreground">Loading plugins…</p>
 		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? "No Core plugins available." : "No community plugins installed."}</p>
-			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
+			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} onEntryPointChange={onEntryPointChange} />);
 	return <SettingsSection title={core ? "Core plugins" : "Community plugins"} testid={core ? "section-core-plugins" : "section-plugins"}>
 		{snapshot.error && snapshot.error !== snapshot.communityModeError && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
 		{core ? installed : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border/60 [&>*:not(:last-child)]:pb-4">
@@ -332,7 +335,39 @@ function BrowseControl({ onOpenSettings }: { onOpenSettings?: (pluginId: string)
 	</div>;
 }
 
-function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings: () => void }) {
+const ENTRY_POINT_OPTIONS: readonly { value: PluginEntryPoint; label: string }[] = [
+	{ value: "sidebar", label: "Sidebar" },
+	{ value: "activities", label: "Activities" },
+];
+
+function PluginEntryPointSetting({ plugin, onEntryPointChange }: { plugin: FrontendPlugin; onEntryPointChange?: (pluginId: string, entryPoint: PluginEntryPoint) => void }) {
+	const general = useGeneralSettings();
+	const id = plugin.info.id;
+	const name = plugin.info.manifest?.name ?? id;
+	const value: PluginEntryPoint = general.sidebarPlugins.includes(id) ? "sidebar" : "activities";
+	const off = !general.activities;
+	const disabled = off || !onEntryPointChange || !general.loaded;
+	const noteId = `plugin-entry-point-note-${id}`;
+	function choose(next: PluginEntryPoint) {
+		if (!onEntryPointChange || next === value) return;
+		onEntryPointChange(id, next);
+	}
+	return <SettingsRow label="Entry point" hint="Where the plugin's entry point appears">
+		<div className="flex flex-col items-end gap-1">
+			<div role="radiogroup" aria-label={`Entry point for ${name}`} aria-describedby={off ? noteId : undefined} data-testid={`plugin-entry-point-${id}`}
+				className="flex gap-1 rounded-lg border border-border/60 bg-muted/30 p-0.5">
+				{ENTRY_POINT_OPTIONS.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
+					data-option-value={option.value} disabled={disabled} onClick={() => choose(option.value)}
+					className={`lh-pill border text-xs font-medium transition-colors disabled:opacity-60 ${option.value === value ? "border-border/60 bg-background text-foreground shadow-sm" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+					{option.label}
+				</button>)}
+			</div>
+			{off && <p id={noteId} className="text-xs text-muted-foreground">Turn on Activities in General to use this</p>}
+		</div>
+	</SettingsRow>;
+}
+
+function PluginRow({ plugin, onSettings, onEntryPointChange }: { plugin: FrontendPlugin; onSettings: () => void; onEntryPointChange?: (pluginId: string, entryPoint: PluginEntryPoint) => void }) {
 	const { info } = plugin;
 	const { manager, snapshot } = usePlugins();
 	const name = info.manifest?.name ?? info.id;
@@ -362,6 +397,7 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 			<SettingsRow label={name} hint={plugin.busy ? "Saving…" : plugin.error ? "Error" : status ?? (info.enabled ? "Enabled" : "Disabled")}>{controls}</SettingsRow>
 			{description && <p className="mt-1 font-prose text-sm text-muted-foreground">{description}</p>}
 		</>}
+		{isActivitiesEligible(plugin) && <div className="mt-3" data-testid={`plugin-entry-point-setting-${info.id}`}><PluginEntryPointSetting plugin={plugin} onEntryPointChange={onEntryPointChange} /></div>}
 		{plugin.error && <p role="alert" className="mt-2 break-words text-xs text-destructive">{plugin.error}</p>}
 	</div>;
 }

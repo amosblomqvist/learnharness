@@ -25,7 +25,7 @@
 		"test:settings": "node scripts/run-tests.mjs tests/settings*.test.ts* tests/file-access-settings.test.ts tests/models-settings-repair.test.ts tests/render-settings.test.*",
 		"test:chat": "node scripts/run-tests.mjs tests/chat*.test.ts* tests/side-chat*.test.ts*",
 		"test:notes": "node scripts/run-tests.mjs tests/notes*.test.ts*",
-		"test:workspaces": "node scripts/run-tests.mjs tests/workspaces.test.ts tests/study-hub*.test.ts*",
+		"test:workspaces": "node scripts/run-tests.mjs tests/workspaces.test.ts tests/activities*.test.ts*",
 		"test:directory": "node scripts/run-tests.mjs tests/directory*.test.ts tests/source-*.test.ts* tests/render-source-folders.test.tsx",
 		"test:plugins": "node scripts/run-tests.mjs tests/plugin*.test.ts*",
 		"test:sidebar": "node scripts/run-tests.mjs tests/archive*.test.ts* tests/*sidebar*.test.ts*",

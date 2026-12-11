@@ -100,8 +100,8 @@ it("end-to-end acceptance: executes complete 19-step acceptance scenario from sp
 	const modeB = activeModes.find(m => m.id === "mode-b");
 	assert.ok(modeA && modeB, "Step 2: mode-a and mode-b must both be present");
 
-	// ─── Step 3: Open Study Hub (modes available in catalog)
-	assert.equal(activeModes.filter(m => m.pluginId === "acceptance-plugin").length, 2, "Step 3: Study Hub catalog displays both modes");
+	// ─── Step 3: Open Activities (modes available in catalog)
+	assert.equal(activeModes.filter(m => m.pluginId === "acceptance-plugin").length, 2, "Step 3: Activities catalog displays both modes");
 
 	// ─── Step 4: Launch Mode A twice
 	const ws1 = await host.createWorkspace({

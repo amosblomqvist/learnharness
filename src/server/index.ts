@@ -15,6 +15,7 @@ export { readBoundedFormData as readBoundedForm, FormBodyLimitError } from "../.
 export * from "./chat-organization.ts";
 export * from "./directory.ts";
 export * from "./workspaces.ts";
+export * from "./plugin-pages.ts";
 export * from "./source-deletion.ts";
 export { NotesImportError } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";

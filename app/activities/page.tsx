@@ -2,22 +2,22 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { StudyHubCatalog } from "@/components/study-hub-catalog";
+import { ActivitiesCatalog } from "@/components/activities-catalog";
 import { useGeneralSettings } from "@/components/settings/general-settings";
 
 export const dynamic = "force-dynamic";
 
-export default function StudyHubPage() {
+export default function ActivitiesPage() {
 	const router = useRouter();
-	const { studyHub } = useGeneralSettings();
+	const { activities } = useGeneralSettings();
 
 	useEffect(() => {
-		if (studyHub === false) {
+		if (activities === false) {
 			router.replace("/");
 		}
-	}, [studyHub, router]);
+	}, [activities, router]);
 
-	if (studyHub === false) return null;
+	if (activities === false) return null;
 
-	return <StudyHubCatalog />;
+	return <ActivitiesCatalog />;
 }

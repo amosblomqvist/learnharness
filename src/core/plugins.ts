@@ -46,7 +46,7 @@ export interface PluginManifest {
 	/** Bundled Node CommonJS module. Node builtins are available. */
 	backend?: string;
 	styles?: string;
-	/** Optional preview image or banner for Study Hub catalog cards. */
+	/** Optional preview image or banner for Activities catalog cards. */
 	image?: string;
 	/** Optional readme file path, defaults to README.md. */
 	readme?: string;
@@ -211,7 +211,7 @@ export interface PluginBackendContext {
 	 * lifecycle. Invalid/duplicate definitions throw; returned unregister removes
 	 * availability and aborts this definition's scope, not saved history. */
 	registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): () => void;
-	/** Register an optional Study Hub mode. Metadata and initialization run only
+	/** Register an optional Activities mode. Metadata and initialization run only
 	 * on the server; the matching browser renderer registers separately. Duplicate
 	 * IDs within a plugin throw. Unregistering makes new launches unavailable but
 	 * leaves existing workspace records and plugin state intact. */
@@ -245,7 +245,7 @@ export interface PluginModeDefinition {
 	difficulty?: "beginner" | "intermediate" | "advanced";
 	activityType?: string;
 	capabilities?: string[];
-	/** Optional image or banner relative path or URL for the Study Hub card. */
+	/** Optional image or banner relative path or URL for the Activities card. */
 	image?: string;
 	/** Optional custom readme or extended markdown documentation for this mode. */
 	readme?: string;

@@ -104,7 +104,7 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean; studyHub?: boolean; notes?: boolean } */
+/** general: { autoUpdate?: boolean; activities?: boolean; sidebarPlugins?: string[]; notes?: boolean } */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -115,11 +115,17 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 		}
 		settings.autoUpdate = raw.autoUpdate;
 	}
-	if (raw.studyHub !== undefined) {
-		if (typeof raw.studyHub !== "boolean") {
-			return { ok: false, error: "studyHub must be a boolean" };
+	if (raw.activities !== undefined) {
+		if (typeof raw.activities !== "boolean") {
+			return { ok: false, error: "activities must be a boolean" };
 		}
-		settings.studyHub = raw.studyHub;
+		settings.activities = raw.activities;
+	}
+	if (raw.sidebarPlugins !== undefined) {
+		if (!Array.isArray(raw.sidebarPlugins) || raw.sidebarPlugins.some((id) => typeof id !== "string" || id.length === 0)) {
+			return { ok: false, error: "sidebarPlugins must be an array of plugin ids" };
+		}
+		settings.sidebarPlugins = [...new Set(raw.sidebarPlugins as string[])];
 	}
 	if (raw.notes !== undefined) {
 		if (typeof raw.notes !== "boolean") {

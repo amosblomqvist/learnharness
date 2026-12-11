@@ -64,6 +64,8 @@ interface Lifecycle {
 	shortcuts: Map<string, PluginActionShortcut>;
 	placements: Map<string, PluginActionPlacement>;
 	actionBusy: Set<string>;
+	/** Launches whose action run has not settled yet; openView during that window reports to them. */
+	launches: Set<PluginActionLaunch>;
 	codeBlocks: Map<string, CodeBlockRegistration>;
 	toolRenderers: Map<string, ToolRendererRegistration>;
 	questionRenderers: Map<string, QuestionRendererRegistration>;
@@ -76,6 +78,10 @@ interface Lifecycle {
 	resyncs: Set<() => void>;
 	phase: "loading" | "active" | "error";
 	error?: string;
+}
+/** Run-scoped tag: `onOpenView` fires when the plugin calls `app.openView` while this action run is pending. */
+export interface PluginActionLaunch {
+	onOpenView(viewId: string): void;
 }
 export interface PluginHost {
 	/** Exclusive claims supplied by the actual host UI, not backend tool lists. */
@@ -312,7 +318,7 @@ export class PluginFrontendManager {
 			const life: Lifecycle = {
 				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 				activation: Promise.resolve(), tasks: new Set(),
-				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), modeRenderers: new Map(), submissionInterceptors: new Map(),
+				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), launches: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), modeRenderers: new Map(), submissionInterceptors: new Map(),
 				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 			};
 			this.cleanupErrors.delete(info.id);
@@ -543,7 +549,13 @@ export class PluginFrontendManager {
 				pathname: () => this.host.pathname(),
 				openHome: () => { if (this.current(life)) this.host.navigate("/"); },
 				openSession: id => { if (this.current(life)) this.host.navigate(`/chat/${encodeURIComponent(id)}`); },
-				openView: id => { if (this.current(life)) this.host.navigate(pluginViewPath(info.id, id)); },
+				openView: id => {
+					if (!this.current(life)) return;
+					this.host.navigate(pluginViewPath(info.id, id));
+					for (const launch of [...life.launches]) {
+						try { launch.onOpenView(id); } catch { /* a launch observer must never break the plugin's own call */ }
+					}
+				},
 				openSettings: () => { if (this.current(life)) this.host.openSettings?.(info.id); },
 			},
 		};
@@ -710,14 +722,14 @@ export class PluginFrontendManager {
 		if (/^\/(chat|plugins)\//.test(pathname) && pathname !== "/chat/new") return;
 		return { surface: "app", pathname };
 	}
-	async runAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined)) {
-		await this.startAction(id, action, context);
+	async runAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined), launch?: PluginActionLaunch) {
+		await this.startAction(id, action, context, launch);
 	}
 	/** Synchronous admission lets the keyboard claim only an invoked action. */
 	tryRunAction(id: string, action: PluginAction, context: () => PluginActionContext | undefined): boolean {
 		return this.startAction(id, action, context) !== undefined;
 	}
-	private startAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined)): Promise<void> | undefined {
+	private startAction(id: string, action: PluginAction, context: PluginActionContext | (() => PluginActionContext | undefined), launch?: PluginActionLaunch): Promise<void> | undefined {
 		const life = this.lives.get(id);
 		if (!life || !this.current(life) || life.actions.get(action.id) !== action || life.actionBusy.has(action.id)) return;
 		try {
@@ -725,9 +737,10 @@ export class PluginFrontendManager {
 			if (!captured || (typeof action.disabled === "function" ? action.disabled(captured) : action.disabled)) return;
 			life.actionBusy.add(action.id);
 			return (async () => {
+				if (launch) life.launches.add(launch);
 				try { this.publish(); await action.run(captured); }
 				catch (error) { this.report(life, error); }
-				finally { if (life.actionBusy.delete(action.id) && this.current(life)) this.publish(); }
+				finally { if (launch) life.launches.delete(launch); if (life.actionBusy.delete(action.id) && this.current(life)) this.publish(); }
 			})();
 		} catch (error) { this.report(life, error); }
 	}

@@ -28,7 +28,7 @@ export type KeyAction =
 	| "jump-graph"
 	| "new-session"
 	| "toggle-archive"
-	| "toggle-study-hub"
+	| "toggle-activities"
 	| "rename-session"
 	| "cheat-sheet"
 	| "find"
@@ -75,7 +75,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "jump-graph", label: "Graph view", scope: "global", binding: "mod+g" },
 	{ id: "new-session", label: "New session", scope: "global", binding: "mod+n" },
 	{ id: "toggle-archive", label: "Toggle archive view", scope: "global", binding: "mod+shift+a" },
-	{ id: "toggle-study-hub", label: "Toggle study hub", scope: "global", binding: "mod+shift+h" },
+	{ id: "toggle-activities", label: "Toggle activities", scope: "global", binding: "mod+shift+h" },
 	{ id: "rename-session", label: "Rename session", scope: "chat", binding: "f2" },
 	{ id: "toggle-user-thinking", label: "Toggle all your thinking", scope: "chat", binding: "mod+t" },
 	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "" },
@@ -105,6 +105,24 @@ export type KeymapOverrides = Partial<Record<KeymapAction, string>>;
 export const KEYMAP_CHANGED_EVENT = "lh:keymap-changed";
 const STORAGE_KEY = "lh:keymap";
 
+/** Action ids that were renamed: a stored override under the old id is read
+ *  as the new one. */
+const RENAMED_ACTIONS: Readonly<Record<string, KeyAction>> = {
+	"toggle-study-hub": "toggle-activities",
+};
+
+/** Map stored override keys through RENAMED_ACTIONS. When the old and new
+ *  id are both stored, the new id wins. */
+function migrateOverrides(raw: Record<string, string>): KeymapOverrides {
+	const out: Record<string, string> = {};
+	for (const [id, binding] of Object.entries(raw)) {
+		const next = RENAMED_ACTIONS[id] ?? id;
+		if (next !== id && next in raw) continue;
+		out[next] = binding;
+	}
+	return out as KeymapOverrides;
+}
+
 /** localStorage overrides ({actionId: binding}) — read once per module
  *  instance; the settings editor will write this key. Guarded: SSR and a
  *  corrupt/absent store both fall back to defaults. */
@@ -113,8 +131,8 @@ export function loadOverrides(): KeymapOverrides {
 	try {
 		const raw = window.localStorage.getItem(STORAGE_KEY);
 		if (!raw) return {};
-		const parsed = JSON.parse(raw) as KeymapOverrides;
-		if (parsed && typeof parsed === "object") return parsed;
+		const parsed = JSON.parse(raw) as Record<string, string>;
+		if (parsed && typeof parsed === "object") return migrateOverrides(parsed);
 	} catch {
 		/* corrupt store = defaults */
 	}

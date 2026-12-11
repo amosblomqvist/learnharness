@@ -202,6 +202,12 @@ export interface WorkspaceStore {
 	clearPendingDeletion?(id: import("./workspaces.ts").WorkspaceId): void;
 }
 
+/** Host-owned plugin page entries (one per plugin). Whole-file read and atomic replace. */
+export interface PluginPageStore {
+	read(): import("./plugin-pages.ts").PluginPageRecord[];
+	write(pages: readonly import("./plugin-pages.ts").PluginPageRecord[]): void;
+}
+
 /** Plugin-owned JSON state scoped to one host workspace and plugin data root. */
 export interface PluginWorkspaceState { get<T = unknown>(key: string): T | undefined; set(key: string, value: unknown): void; delete(key: string): void }
 export interface PluginWorkspaceStateStore {

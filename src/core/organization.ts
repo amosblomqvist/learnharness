@@ -12,7 +12,9 @@ import type { ChatFolder } from "./chat-organization.ts";
 
 export type ChatItemKey = `chat:${string}`;
 export type WorkspaceItemKey = `workspace:${string}`;
-export type ItemKey = ChatItemKey | WorkspaceItemKey;
+export type PluginPageItemKey = `plugin-page:${string}`;
+export type ItemKey = ChatItemKey | WorkspaceItemKey | PluginPageItemKey;
+export type ItemKind = "chat" | "workspace" | "plugin-page";
 
 export function chatKey(id: string): ChatItemKey {
 	if (!id) throw new Error("Chat ID must be non-empty.");
@@ -24,6 +26,27 @@ export function workspaceKey(id: string): WorkspaceItemKey {
 	return `workspace:${id}`;
 }
 
+export function pluginPageKey(id: string): PluginPageItemKey {
+	if (!id) throw new Error("Plugin page ID must be non-empty.");
+	return `plugin-page:${id}`;
+}
+
+export function itemKeyOf(kind: ItemKind, id: string): ItemKey {
+	if (kind === "chat") return chatKey(id);
+	if (kind === "workspace") return workspaceKey(id);
+	return pluginPageKey(id);
+}
+
+export function itemKindLabel(kind: ItemKind): string {
+	if (kind === "chat") return "Chat";
+	if (kind === "workspace") return "Workspace";
+	return "Plugin page";
+}
+
+export function isItemKind(value: unknown): value is ItemKind {
+	return value === "chat" || value === "workspace" || value === "plugin-page";
+}
+
 export function isChatItemKey(value: unknown): value is ChatItemKey {
 	return typeof value === "string" && value.startsWith("chat:") && value.length > 5;
 }
@@ -32,8 +55,12 @@ export function isWorkspaceItemKey(value: unknown): value is WorkspaceItemKey {
 	return typeof value === "string" && value.startsWith("workspace:") && value.length > 10;
 }
 
+export function isPluginPageItemKey(value: unknown): value is PluginPageItemKey {
+	return typeof value === "string" && value.startsWith("plugin-page:") && value.length > 12;
+}
+
 export function isItemKey(value: unknown): value is ItemKey {
-	return isChatItemKey(value) || isWorkspaceItemKey(value);
+	return isChatItemKey(value) || isWorkspaceItemKey(value) || isPluginPageItemKey(value);
 }
 
 /**
@@ -41,17 +68,16 @@ export function isItemKey(value: unknown): value is ItemKey {
  * Returns the typed key or null if the string is not a valid ItemKey.
  */
 export function parseItemKey(raw: string): ItemKey | null {
-	if (isChatItemKey(raw)) return raw;
-	if (isWorkspaceItemKey(raw)) return raw;
-	return null;
+	return isItemKey(raw) ? raw : null;
 }
 
-export function itemKeyKind(key: ItemKey): "chat" | "workspace" {
-	return key.startsWith("chat:") ? "chat" : "workspace";
+export function itemKeyKind(key: ItemKey): ItemKind {
+	if (key.startsWith("chat:")) return "chat";
+	return key.startsWith("workspace:") ? "workspace" : "plugin-page";
 }
 
 export function itemKeyId(key: ItemKey): string {
-	return key.startsWith("chat:") ? key.slice(5) : key.slice(10);
+	return key.slice(key.indexOf(":") + 1);
 }
 
 export interface ItemPlacement {
@@ -77,10 +103,10 @@ export const emptyOrganizationV2 = (): OrganizationV2 => ({
 	placements: {},
 });
 
-export type OrganizationItemKind = "chat" | "workspace" | "folder";
+export type OrganizationItemKind = ItemKind | "folder";
 
 export interface SiblingEntry {
-	kind: "chat" | "workspace";
+	kind: ItemKind;
 	id: string;
 }
 
@@ -90,14 +116,14 @@ export type OrganizationAction =
 	| { action: "delete-folder"; id: string }
 	| {
 			action: "move";
-			kind: "chat" | "workspace" | "folder";
+			kind: ItemKind | "folder";
 			id: string;
 			parentId: string | null;
 			targetOrder?: number;
 	  }
 	| {
 			action: "reorder";
-			kind: "chat" | "workspace" | "folder";
+			kind: ItemKind | "folder";
 			id: string;
 			targetOrder?: number;
 			targetIndex?: number;
@@ -105,7 +131,7 @@ export type OrganizationAction =
 	| {
 			action: "reorder-siblings";
 			parentId: string | null;
-			kind: "chat" | "workspace" | "folder";
+			kind: ItemKind | "folder";
 			ids: string[];
 	  }
 	| {
@@ -118,10 +144,10 @@ export type OrganizationAction =
 			parentId: string | null;
 			entries: SiblingEntry[];
 	  }
-	| { action: "archive"; kind: "chat" | "workspace" | "folder"; id: string }
+	| { action: "archive"; kind: ItemKind | "folder"; id: string }
 	| {
 			action: "restore";
-			kind: "chat" | "workspace" | "folder";
+			kind: ItemKind | "folder";
 			id: string;
 			targetParentId?: string | null;
 	  };
@@ -255,8 +281,8 @@ function parseMixedSiblingEntries<T extends "reorder-siblings" | "reorder-mixed-
 			throw new Error("Each entry must be an object with kind and id.");
 		}
 		const obj = item as Record<string, unknown>;
-		if (obj.kind !== "chat" && obj.kind !== "workspace") {
-			throw new Error("Invalid entry kind: expected 'chat' or 'workspace'.");
+		if (!isItemKind(obj.kind)) {
+			throw new Error("Invalid entry kind: expected 'chat', 'workspace', or 'plugin-page'.");
 		}
 		if (typeof obj.id !== "string" || !obj.id.trim()) {
 			throw new Error("Entry id must be a non-empty string.");
@@ -302,10 +328,10 @@ export function parseOrganizationAction(raw: unknown): OrganizationAction {
 		return r.parentId as string | null;
 	};
 	const itemKind = (context: string) => {
-		if (r.kind !== "chat" && r.kind !== "workspace" && r.kind !== "folder") {
-			throw new Error(`Invalid ${context} kind: expected 'chat', 'workspace', or 'folder'.`);
+		if (!isItemKind(r.kind) && r.kind !== "folder") {
+			throw new Error(`Invalid ${context} kind: expected 'chat', 'workspace', 'plugin-page', or 'folder'.`);
 		}
-		return r.kind as "chat" | "workspace" | "folder";
+		return r.kind as ItemKind | "folder";
 	};
 
 	switch (r.action) {
@@ -515,7 +541,10 @@ export function folderIsEmpty(
 		if (placementOf(state, key)?.folderId === folderId) return false;
 	}
 	// Also check any recorded placements (covers orphan/legacy entries)
-	const hasRecordedPlacement = Object.values(state.placements).some((p) => p.folderId === folderId);
+	// Placements of plugin pages without a record are orphans and never count.
+	const hasRecordedPlacement = Object.entries(state.placements).some(
+		([key, p]) => p.folderId === folderId && !(isPluginPageItemKey(key) && !knownItemKeys.has(key)),
+	);
 	if (hasRecordedPlacement) return false;
 
 	return true;
@@ -616,10 +645,10 @@ export function applyOrganizationAction(
 				return next;
 			}
 
-			// kind === "chat" | "workspace"
-			const key = action.kind === "chat" ? chatKey(action.id) : workspaceKey(action.id);
+			// kind === ItemKind
+			const key = itemKeyOf(action.kind, action.id);
 			if (!itemKeys.has(key) && !Object.hasOwn(next.placements, key)) {
-				throw new Error(`${action.kind === "chat" ? "Chat" : "Workspace"} no longer exists.`);
+				throw new Error(`${itemKindLabel(action.kind)} no longer exists.`);
 			}
 			const existing = placementOf(next, key);
 			const order =
@@ -640,9 +669,9 @@ export function applyOrganizationAction(
 				folder.updatedAt = new Date().toISOString();
 				return next;
 			}
-			const key = action.kind === "chat" ? chatKey(action.id) : workspaceKey(action.id);
+			const key = itemKeyOf(action.kind, action.id);
 			if (!itemKeys.has(key) && !Object.hasOwn(next.placements, key)) {
-				throw new Error(`${action.kind === "chat" ? "Chat" : "Workspace"} no longer exists.`);
+				throw new Error(`${itemKindLabel(action.kind)} no longer exists.`);
 			}
 			const existing = placementOf(next, key);
 			next.placements = {
@@ -655,27 +684,27 @@ export function applyOrganizationAction(
 		case "reorder-mixed-siblings": {
 			const seenKeys = new Set<ItemKey>();
 			for (const entry of action.entries) {
-				const key = entry.kind === "chat" ? chatKey(entry.id) : workspaceKey(entry.id);
+				const key = itemKeyOf(entry.kind, entry.id);
 				if (seenKeys.has(key)) {
 					throw new Error(`Duplicate entry in reorder: ${entry.kind} ${entry.id}.`);
 				}
 				seenKeys.add(key);
 
 				if (!itemKeys.has(key) && !Object.hasOwn(next.placements, key)) {
-					throw new Error(`${entry.kind === "chat" ? "Chat" : "Workspace"} no longer exists: ${entry.id}.`);
+					throw new Error(`${itemKindLabel(entry.kind)} no longer exists: ${entry.id}.`);
 				}
 
 				const existing = placementOf(next, key);
 				const currentParent = existing?.folderId ?? null;
 				if (currentParent !== action.parentId) {
 					throw new Error(
-						`${entry.kind === "chat" ? "Chat" : "Workspace"} ${entry.id} does not belong to parent ${action.parentId ?? "root"}.`,
+						`${itemKindLabel(entry.kind)} ${entry.id} does not belong to parent ${action.parentId ?? "root"}.`,
 					);
 				}
 			}
 
 			action.entries.forEach((entry, index) => {
-				const key = entry.kind === "chat" ? chatKey(entry.id) : workspaceKey(entry.id);
+				const key = itemKeyOf(entry.kind, entry.id);
 				const existing = placementOf(next, key);
 				next.placements[key] = {
 					...existing,
@@ -691,27 +720,27 @@ export function applyOrganizationAction(
 			if ("entries" in action) {
 				const seenKeys = new Set<ItemKey>();
 				for (const entry of action.entries) {
-					const key = entry.kind === "chat" ? chatKey(entry.id) : workspaceKey(entry.id);
+					const key = itemKeyOf(entry.kind, entry.id);
 					if (seenKeys.has(key)) {
 						throw new Error(`Duplicate entry in reorder: ${entry.kind} ${entry.id}.`);
 					}
 					seenKeys.add(key);
 
 					if (!itemKeys.has(key) && !Object.hasOwn(next.placements, key)) {
-						throw new Error(`${entry.kind === "chat" ? "Chat" : "Workspace"} no longer exists: ${entry.id}.`);
+						throw new Error(`${itemKindLabel(entry.kind)} no longer exists: ${entry.id}.`);
 					}
 
 					const existing = placementOf(next, key);
 					const currentParent = existing?.folderId ?? null;
 					if (currentParent !== action.parentId) {
 						throw new Error(
-							`${entry.kind === "chat" ? "Chat" : "Workspace"} ${entry.id} does not belong to parent ${action.parentId ?? "root"}.`,
+							`${itemKindLabel(entry.kind)} ${entry.id} does not belong to parent ${action.parentId ?? "root"}.`,
 						);
 					}
 				}
 
 				action.entries.forEach((entry, index) => {
-					const key = entry.kind === "chat" ? chatKey(entry.id) : workspaceKey(entry.id);
+					const key = itemKeyOf(entry.kind, entry.id);
 					const existing = placementOf(next, key);
 					next.placements[key] = {
 						...existing,
@@ -733,9 +762,9 @@ export function applyOrganizationAction(
 				});
 				return next;
 			}
-			// kind === "chat" | "workspace"
+			const itemKind = action.kind;
 			action.ids.forEach((rawId, index) => {
-				const key = action.kind === "chat" ? chatKey(rawId) : workspaceKey(rawId);
+				const key = itemKeyOf(itemKind, rawId);
 				if (itemKeys.has(key) || Object.hasOwn(next.placements, key)) {
 					const existing = placementOf(next, key);
 					// Scoped to the requested sibling group only
@@ -753,10 +782,10 @@ export function applyOrganizationAction(
 		case "archive": {
 			const now = new Date().toISOString();
 
-			if (action.kind === "chat" || action.kind === "workspace") {
-				const key = action.kind === "chat" ? chatKey(action.id) : workspaceKey(action.id);
+			if (action.kind !== "folder") {
+				const key = itemKeyOf(action.kind, action.id);
 				if (!itemKeys.has(key) && !Object.hasOwn(next.placements, key)) {
-					throw new Error(`${action.kind === "chat" ? "Chat" : "Workspace"} no longer exists.`);
+					throw new Error(`${itemKindLabel(action.kind)} no longer exists.`);
 				}
 				const existing = placementOf(next, key);
 				next.placements = {
@@ -787,10 +816,10 @@ export function applyOrganizationAction(
 		}
 
 		case "restore": {
-			if (action.kind === "chat" || action.kind === "workspace") {
-				const key = action.kind === "chat" ? chatKey(action.id) : workspaceKey(action.id);
+			if (action.kind !== "folder") {
+				const key = itemKeyOf(action.kind, action.id);
 				if (!itemKeys.has(key) && !Object.hasOwn(next.placements, key)) {
-					throw new Error(`${action.kind === "chat" ? "Chat" : "Workspace"} no longer exists.`);
+					throw new Error(`${itemKindLabel(action.kind)} no longer exists.`);
 				}
 				const existing = placementOf(next, key);
 				let targetFolderId: string | null = null;
