@@ -395,7 +395,7 @@ plugin owns values and persistence; feed accepted values back through `update`.
 | `openMenu` | `items: [{key,label,onSelect,disabled?}]`; optional `label`, `preferredSide`, `onClose` |
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
 | `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit native-view target |
-| `openSidePanel` | Accessible `title` (tab label if multiple entries), `content`, optional `onClose`; optional explicit native-view target |
+| `openSidePanel` | Accessible `title` (tab label), `content`, optional `onClose`; optional explicit native-view target |
 
 Mount methods take a container before props; `openMenu` takes an anchor. See the types
 for complete signatures. Callbacks may be async; errors surface rather than count as success.

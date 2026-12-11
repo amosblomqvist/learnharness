@@ -1494,7 +1494,7 @@ export interface PluginSidePanelProps {
 
 ### PluginSidePanelProps title
 
-Accessible name and tab label when multiple entries are open.
+Accessible name and tab label.
 
 ```ts
 title: string;

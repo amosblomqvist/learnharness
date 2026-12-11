@@ -242,7 +242,7 @@ export interface PluginSurfaceProps {
 /** Nonmodal right-panel content. The host owns the shared split, active tab,
  * width and close affordance. No native/session state or sizing authority. */
 export interface PluginSidePanelProps {
-	/** Accessible name and tab label when multiple entries are open. */
+	/** Accessible name and tab label. */
 	title: string;
 	content: PluginUiContent;
 	/** User close only, not an asynchronous veto. */

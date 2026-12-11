@@ -813,6 +813,54 @@ body {
 	   padding and feed back into the measured header width. */
 	padding-right: calc(0.75rem + min(var(--lh-wco-right, 0px), max(0px, calc(var(--lh-header-right, 100vw) - 100vw + var(--lh-wco-right, 0px)))));
 }
+/* Panel intent/eligibility changes synchronously. Only explicit Hide/Show
+   enables the sidebar's 200ms width/margin/opacity transition; X, initial
+   opens, resizing, view expiration and desktop suppression never animate.
+   The inner pane stays at its real width, right-anchored and clipped only
+   during motion, so text does not reflow and WCO chrome stays at the edge. */
+.lh-right-panel {
+	width: var(--lh-panel-width);
+}
+/* Tailwind's base [hidden] rule is important. Override it in the same
+   layer for collapsed, retained DOM only; inert/aria-hidden still apply. */
+@layer base {
+	.lh-right-panel[hidden][data-right-panel-retained] { display: flex !important; }
+	[data-right-panel-reveal][hidden][data-right-panel-retained] { display: inline-flex !important; }
+}
+.lh-right-panel[data-right-panel-motion] {
+	overflow: hidden;
+	transition: width 200ms, margin 200ms, opacity 200ms;
+}
+.lh-right-panel[hidden]:not([data-right-panel-motion]), [data-right-panel-reveal][hidden]:not([data-right-panel-motion]) {
+	visibility: hidden;
+}
+.lh-right-panel[hidden] {
+	overflow: hidden;
+	width: 0;
+	margin-left: -1px;
+	opacity: 0;
+	pointer-events: none;
+}
+[data-right-panel-reveal][data-right-panel-motion] {
+	display: inline-flex;
+	overflow: hidden;
+	transition: width 200ms, margin 200ms, opacity 200ms, color 200ms, background-color 200ms;
+}
+[data-right-panel-reveal][hidden] {
+	width: 0;
+	margin-left: -0.75rem;
+	margin-right: 0;
+	padding-inline: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+[data-right-panel-reveal].lh-wco-reveal[hidden] {
+	margin-left: auto;
+	margin-right: -0.5rem;
+}
+.lh-electron [data-right-panel-header] > header {
+	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
+}
 /* A visible main-column reveal means the companion is absent and the
    header reaches the window edge. Reserve the full overlay immediately,
    including the commit before the ResizeObserver updates a former split. */

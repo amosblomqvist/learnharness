@@ -45,9 +45,12 @@ it("one reveal survives real WCO and client/frame rerounding at fractional deskt
 	const min = (overlay: number) => panelMinimumFrame(panelChromeMinimum(overlay, 16));
 	// Exact Windows artefact: old CSS request 587 became 881 DIP, but a
 	// 1-DIP overlay drift raised the minimum past the resulting frame 587.
-	const oldTarget = Math.ceil(min(90.65625));
+	const oldTarget = Math.ceil(panelMinimumFrame(90.65625 + 11 * 16));
 	assert.equal(expansionWidth(640, oldTarget, 1.5, 1024, 928), 881);
-	assert.ok(587 < min(91.32292175292969));
+	assert.ok(587 < panelMinimumFrame(91.32292175292969 + 11 * 16));
+	// The same drift matters with the revised persistent header minimum.
+	assert.equal(Math.ceil(min(90.65625)), 635);
+	assert.ok(635 < min(91.32292175292969) + 1);
 	for (const zoom of [1.25, 1.5, 1.75]) {
 		const overlay = zoom === 1.5 ? 90.65625 : 137 / zoom;
 		const measuredOutside = 1; // viewport and frame measurements need not round identically
@@ -59,7 +62,8 @@ it("one reveal survives real WCO and client/frame rerounding at fractional deskt
 		assert.ok(resultingFrame >= min(overlay + 1 / zoom), `at zoom ${zoom}, ${resultingFrame} fits rerounded minimum`);
 	}
 	// The request margin must not change the actual visibility threshold.
-	assert.equal(min(68), 564);
+	assert.equal(min(68), 612);
+	assert.equal(min(137), 681, '640 DIP at zoom 1 now correctly suppresses the wider persistent header');
 	const capped = expansionWidth(640, panelExpansionTarget(min(68), 0, true, 288, 928), 2, 1024, 928);
 	assert.equal(capped, 1024); assert.ok(capped / 2 < min(68), "impossible display remains suppressed by actual geometry");
 	assert.equal(panelExpansionTarget(640, 288, true, 288, 928), 932);

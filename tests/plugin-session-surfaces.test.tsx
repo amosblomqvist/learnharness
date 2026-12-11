@@ -12,7 +12,7 @@ import { isInteractionScopeEligible } from "../components/plugin-input-focus.ts"
 import { HostDialog } from "../components/host-dialog.tsx";
 import { SideThreadBody, SideThreadPanel, SideThreadPopover, type SideThreadHandlers } from "../components/side-thread.tsx";
 import { RightPanelRegion, RightPanelRevealButton } from "../components/right-panel.tsx";
-import { panelChromeMinimum, panelMinimumFrame, panelWidth, cycleRightPanel } from "../components/right-panel-state.ts";
+import { panelChromeMinimum, panelMinimumFrame, panelWidth, fitRightPanelTabs, cycleRightPanel } from "../components/right-panel-state.ts";
 import { capturePluginQuestionKey, ownPluginQuestionKeys } from "../components/plugin-question-keys.ts";
 import { installModalDom } from "./modal-dom.ts";
 import type { PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginUiContent, PluginWidgetHandle } from "../src/core/plugin-ui.ts";
@@ -81,7 +81,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 					onAsk={async () => true} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => { helperCloses++; }} />}
 				<SurfaceRegion target={token}>{state.nativeView && <NativeFocus />}</SurfaceRegion>
 			</div><div data-floating-chrome="" style={chromeStyle}>Floating page chrome</div></div>
-				<RightPanelRegion regionRef={panel} onNativeClose={() => { helperCloses++; }} native={state.dockedHelper && <SideThreadPanel><SideThreadBody
+				<RightPanelRegion regionRef={panel} onNativeClose={() => { helperCloses++; }} onNativeFloat={() => {}} native={state.dockedHelper && <SideThreadPanel><SideThreadBody
 					state={{ threadId: "helper", segmentId: "segment", messages: [], answering: false, streamText: "", mode: "panel", anchor: { kind: "element", element: document.body } }}
 					draft="Docked draft" dictation={state.dictation} onAsk={async () => true} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => { helperCloses++; }} /></SideThreadPanel>} />
 			</main>
@@ -757,7 +757,11 @@ it("the shared panel retains inactive native and plugin bodies, reselects them, 
 	helperInput.value = "Docked draft";
 	assert.equal(boundary.rightPanel!.region.parentElement, boundary.frame);
 	assert.equal(boundary.body.contains(boundary.rightPanel!.region), false);
-	assert.equal(document.querySelectorAll("[role='tab']").length, 0);
+	assert.equal(document.querySelectorAll("[role='tab']").length, 1);
+	assert.equal(document.querySelector('[data-right-panel-header] [role="tab"]')?.textContent, "Side question");
+	assert.ok(document.querySelector('[data-right-panel-header] [aria-label="Float side conversation"]'));
+	assert.equal(native.querySelector('[data-testid="side-thread-header"]'), null);
+	assert.ok(document.querySelector('[data-right-panel-header] [aria-label="Close side conversation"]'));
 	let mounts = 0, cleanups = 0, closes = 0;
 	const otherLifetime = new AbortController();
 	const other = f.store.createUi({ signal: otherLifetime.signal });
@@ -791,7 +795,7 @@ it("the shared panel retains inactive native and plugin bodies, reselects them, 
 	assert.ok(tab("Renamed reader"));
 	await act(async () => document.querySelector<HTMLButtonElement>("[aria-label='Close Renamed reader']")!.click());
 	assert.equal(closes, 2); assert.equal(cleanups, 1);
-	assert.equal(document.querySelectorAll("[role='tab']").length, 0);
+	assert.equal(document.querySelectorAll("[role='tab']").length, 1);
 	assert.equal(native.querySelector("textarea"), helperInput);
 	assert.equal(isInteractionScopeEligible(helperInput, f.controller), true);
 	first.dispose(); assert.equal(closes, 2);
@@ -903,6 +907,9 @@ it("hide/show retains live native and plugin entries, retires popup focus, and c
 	document.querySelector<HTMLElement>('[role="menuitem"]')!.focus();
 	await act(async () => state.hide());
 	assert.equal(state.region.hidden, true); assert.equal(reveal.hidden, false);
+	assert.ok(state.region.hasAttribute('data-right-panel-motion'));
+	assert.ok(reveal.hasAttribute('data-right-panel-motion'));
+	assert.ok(state.region.hasAttribute('inert'), 'paint-only animation never delays eligibility');
 	assert.equal(document.activeElement, reveal, "popup retirement restores to the reveal control");
 	assert.equal(document.querySelector('[role="menuitem"]'), null);
 	assert.equal(isInteractionScopeEligible(anchor, f.controller), false);
@@ -910,6 +917,7 @@ it("hide/show retains live native and plugin entries, retires popup focus, and c
 	await act(async () => reveal.click());
 	assert.equal(state.region.hidden, false); assert.equal(reveal.hidden, true);
 	assert.equal(state.getSnapshot().active, reader.id);
+	assert.ok(state.region.hasAttribute('data-right-panel-motion'));
 	assert.equal(document.activeElement, reader.root);
 	assert.equal(isInteractionScopeEligible(anchor, f.controller), true);
 	await act(async () => state.hide());
@@ -919,6 +927,7 @@ it("hide/show retains live native and plugin entries, retires popup focus, and c
 	await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Reader"]')!.click());
 	assert.equal(state.getSnapshot().active, native.id, "inactive close does not select it");
 	assert.equal(closes, 1); assert.equal(cleanups, 1); assert.equal(signal.aborted, true);
+	assert.equal(state.region.hasAttribute('data-right-panel-motion'), false, 'X never animates');
 	await act(async () => state.hide());
 	await act(async () => { f.ui.openSidePanel({ title: "Fresh", content: inputContent("Fresh field") }, { signal: f.lifetime.signal }); });
 	assert.equal(state.region.hidden, false, "explicit new open reveals the companion");
@@ -946,6 +955,7 @@ it("desktop suppression retains entries and popup focus rules without changing e
 	document.querySelector<HTMLElement>('[role="menuitem"]')!.focus();
 	await act(async () => state.setNarrow(true, () => { expands++; }));
 	assert.equal(state.region.hidden, true); assert.equal(reveal.hidden, false);
+	assert.equal(state.region.hasAttribute('data-right-panel-motion'), false, 'automatic suppression is immediate');
 	assert.equal(document.activeElement, reveal);
 	assert.equal(document.querySelector('[role="menuitem"]'), null);
 	assert.equal(isInteractionScopeEligible(anchor, f.controller), false);
@@ -1180,14 +1190,16 @@ it("shared control focus handles compose with active, hidden and expired compani
 }));
 
 it("right panel width accounts for real overlay clearance even when the ordinary ratio cannot fit its controls", () => {
-	assert.equal(panelChromeMinimum(0, 16), 0);
+	assert.equal(panelChromeMinimum(0, 16), 224);
 	assert.equal(panelMinimumFrame(0), 560);
-	assert.equal(panelMinimumFrame(panelChromeMinimum(69, 16)), 565);
-	assert.equal(panelMinimumFrame(panelChromeMinimum(184, 16)), 680);
-	assert.equal(panelWidth(100, 640, panelChromeMinimum(138, 16)), 314);
-	assert.equal(panelWidth(100, 640, panelChromeMinimum(184, 16)), 360);
-	assert.equal(panelWidth(100, 320, panelChromeMinimum(69, 16)), 245);
-	assert.equal(panelWidth(Infinity, 320, panelChromeMinimum(69, 16)), 245);
+	assert.equal(panelMinimumFrame(panelChromeMinimum(0, 16)), 560);
+	assert.equal(panelMinimumFrame(panelChromeMinimum(69, 16)), 613);
+	assert.equal(panelMinimumFrame(panelChromeMinimum(184, 16)), 728);
+	assert.equal(panelWidth(100, 640, panelChromeMinimum(138, 16)), 362);
+	assert.equal(panelWidth(100, 640, panelChromeMinimum(184, 16)), 408);
+	assert.equal(panelWidth(100, 320, panelChromeMinimum(69, 16)), 293);
+	assert.equal(panelWidth(Infinity, 320, panelChromeMinimum(69, 16)), 293);
+	assert.equal(panelWidth(352, 352, panelChromeMinimum(0, 16)), 224);
 	// 928 CSS px is the sidebar's auto-close threshold. With its 288px
 	// column open, the available frame is at least 640 CSS px. At smaller
 	// widths (closed sidebar), desktop physical 640px / zoom is the frame.
@@ -1200,6 +1212,22 @@ it("right panel width accounts for real overlay clearance even when the ordinary
 	}
 	assert.equal(panelWidth(500, 100, 300), 99, "impossible synthetic geometry stays bounded");
 	assert.equal(panelWidth(500, 0, 300), 0);
+});
+
+it("right panel tabs fit naturally, shrink without reserving inactive close space, then overflow in stable order with active always visible", () => {
+	const ids = ['a','b','c','d','e'];
+	const natural = [82, 96, 127, 150, 180];
+	const all = fitRightPanelTabs(ids, 'e', 720, 16, natural);
+	assert.deepEqual([...all.visible], ids); assert.ok(all.reserveInactive);
+	const shrink = fitRightPanelTabs(ids, 'e', 336, 16, natural);
+	assert.deepEqual(shrink.hidden, []); assert.equal(shrink.reserveInactive, false);
+	const cramped = fitRightPanelTabs(ids, 'e', 240, 16, natural);
+	assert.deepEqual(ids.filter(id => cramped.visible.has(id)), ['a','b','e']);
+	assert.deepEqual(cramped.hidden, ['c','d']);
+	const tight = fitRightPanelTabs(ids, 'c', 115, 16, natural);
+	assert.deepEqual([...tight.visible], ['c']); assert.deepEqual(tight.hidden, ['a','b','d','e']); assert.equal(tight.minWidth, 64);
+	const impossible = fitRightPanelTabs(ids, 'e', 75, 16, natural);
+	assert.deepEqual([...impossible.visible], ['e']); assert.equal(impossible.minWidth, 35);
 });
 
 it("right panel width clamps to actual body dimensions without negative or covering geometry", () => {

@@ -286,13 +286,15 @@ current behavior. A native thread is owned by its chat, not a plugin or global p
 
 Target capture/expiry, controlled shallow updates, content mount signals and late cleanup
 match `openSurface`. Open calls create independent entries, select the newest and return
-an exact-entry handle. Titles must be nonblank; they name the entry and label its tab
-when there are multiple entries. Single entries have no reserved title/tab bar or automatic
-content padding; compact host controls remain in the corner (native Side Questions retain
-native controls). Multiple entries use a native-height tab bar and exact-entry close buttons.
+an exact-entry handle. Titles must be nonblank; they name the entry and label its tab.
+Every entry uses the shared native-height header, with full-size Hide on the left, tabs
+with exact-entry close buttons and the native unpin action when a Side Question is active.
+Tabs truncate without scrolling; More lists overflow entries and selecting one makes its
+tab visible. The active tab is always visible. The host adds no automatic content padding.
 The host hide control keeps every entry mounted, including its draft and content signals;
 show restores the active entry, and the main chrome exposes show only while hidden entries
-exist. Explicit new opens select and request visible presentation. Desktop frames too narrow
+exist. Explicit Hide/Show use the sidebar's 200ms transition, not X, desktop suppression,
+initial opens or resizing. Explicit new opens select and request visible presentation. Desktop frames too narrow
 for the panel minimum and a 320 CSS-pixel main column temporarily suppress the pane,
 using the same hide eligibility and focus rules without changing the explicit open/hidden
 choice. It automatically returns when there is sufficient room if requested visible;
@@ -312,7 +314,10 @@ Width belongs to the learner, initially 22rem across all entries. The host remem
 actual resize as a browser layout preference and temporarily clamps to available frame
 width; a narrower viewport/sidebar does not overwrite that preference. Native window
 controls can temporarily raise the minimum width so panel chrome remains reachable
-beside the real overlay gutter (that same minimum determines desktop suppression). No width option,
+beside the real overlay gutter (14rem usable header plus the actual overlay, or the
+ordinary 240 CSS-pixel minimum, whichever is larger, determines desktop suppression).
+The bare header minimum takes precedence over proportional browser clamping when it
+physically fits; impossibly small frames cannot expose every hit target. No width option,
 programmatic tab selection, global panel lifetime or persisted open-intent API is provided.
 
 Opening a panel does not globally take focus or own Escape; the page remains interactive.

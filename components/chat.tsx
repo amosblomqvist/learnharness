@@ -2255,7 +2255,7 @@ export function Chat({
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
 				</div>
 			</div>
-			<RightPanelRegion regionRef={rightPanelRef} onNativeClose={closeSideThread} native={sideThread.state?.mode === "panel" && (
+			<RightPanelRegion regionRef={rightPanelRef} onNativeClose={closeSideThread} onNativeFloat={sideThread.float} native={sideThread.state?.mode === "panel" && (
 				<SideThreadPanel>
 					<SideThreadBody
 						key={sideThread.state.threadId}
