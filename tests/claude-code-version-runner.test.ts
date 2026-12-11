@@ -78,7 +78,8 @@ test("relative PATH is resolved at server cwd and stays the same for probe and m
 	assert(spawned, "same verified absolute identity passed to the model launcher");
 });
 
-test("real version probes find the qualifying executable behind an older PATH hit", { skip: unsupportedShebang }, async (t) => {
+test("real version probes find the qualifying executable behind an older PATH hit", async (t) => {
+	if (unsupportedShebang) return; // needs a POSIX shebang
 	const older = fixture(t, "normal", "claude", "2.1.74");
 	const newer = fixture(t, "normal", "claude", "2.1.318");
 	const findBinary = () => resolveClaudeBinaries({
