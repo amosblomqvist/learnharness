@@ -131,6 +131,33 @@ test("images in user and tool-result content become base64 image blocks", () => 
 	]);
 });
 
+for (const role of ["user", "toolResult"] as const) {
+	test(`CLI replay preserves interleaved page labels and images in ${role} content`, () => {
+		const content: UserMessage["content"] = [
+			{ type: "text", text: "Page 1" },
+			{ type: "text", text: "First-page hint" },
+			{ type: "image", data: "AAAA", mimeType: "image/png" },
+			{ type: "text", text: "Page 2" },
+			{ type: "image", data: "BBBB", mimeType: "image/jpeg" },
+			{ type: "text", text: "End of pages" },
+		];
+		const messages: Message[] = [
+			user("Read the pages"),
+			role === "user" ? user(content) : toolResult("pdf_render", content),
+			user("Compare them"),
+		];
+		const line = JSON.parse(toStreamJsonLine(toClaudeInput(messages).userContent));
+		const label = role === "user" ? "[user]" : "[tool result pdf_render]";
+		assert.deepEqual(line.message.content, [
+			{ type: "text", text: `[user]\nRead the pages\n\n${label}\nPage 1\nFirst-page hint` },
+			{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+			{ type: "text", text: "Page 2" },
+			{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "BBBB" } },
+			{ type: "text", text: "End of pages\n\n[user]\nCompare them" },
+		]);
+	});
+}
+
 test("transcript ending on a tool result renders as history with no trailing user turn", () => {
 	const messages: Message[] = [
 		user("open notes.md"),
