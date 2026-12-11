@@ -13,10 +13,6 @@ function contextMenuTemplate(params, webContents) {
 			template.push({ label: suggestion, click: () => webContents.replaceMisspelling(suggestion) });
 		}
 		if (suggestions.length === 0) template.push({ label: "No Spelling Suggestions", enabled: false });
-		template.push(
-			{ label: "Add to Dictionary", click: () => webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord) },
-			{ type: "separator" },
-		);
 	}
 	const flags = params.editFlags ?? {};
 	template.push(

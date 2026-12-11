@@ -37,22 +37,20 @@ it("an editable field offers the edit commands, enabled by the renderer's edit f
 	assert.deepEqual(template.filter((item) => item.role).map((item) => item.enabled), [false, false, true, true]);
 });
 
-it("a misspelled word offers its suggestions and Add to Dictionary before the edit commands", () => {
+it("a misspelled word offers suggestions and edit commands without Add to Dictionary", () => {
 	const { webContents, calls } = fixture();
 	const template: Item[] = contextMenuTemplate({ isEditable: true, misspelledWord: "misspeled", dictionarySuggestions: ["misspelled", "dispelled"], editFlags: allEdits }, webContents);
-	assert.deepEqual(shape(template), ["misspelled", "dispelled", "Add to Dictionary", "---", "cut", "copy", "paste", "---", "selectAll"]);
-	template[1]!.click!();
-	template[2]!.click!();
-	assert.deepEqual(calls, [["replaceMisspelling", "dispelled"], ["addWord", "misspeled"]]);
-});
-
-it("a misspelled word without suggestions says so and can still be added", () => {
-	const { webContents, calls } = fixture();
-	const template: Item[] = contextMenuTemplate({ isEditable: true, misspelledWord: "qzxv", dictionarySuggestions: [], editFlags: allEdits }, webContents);
-	assert.deepEqual(shape(template).slice(0, 3), ["No Spelling Suggestions (disabled)", "Add to Dictionary", "---"]);
+	assert.deepEqual(shape(template), ["misspelled", "dispelled", "cut", "copy", "paste", "---", "selectAll"]);
 	assert.deepEqual(calls, []);
 	template[1]!.click!();
-	assert.deepEqual(calls, [["addWord", "qzxv"]]);
+	assert.deepEqual(calls, [["replaceMisspelling", "dispelled"]]);
+});
+
+it("a misspelled word without suggestions says so and offers only the edit commands", () => {
+	const { webContents, calls } = fixture();
+	const template: Item[] = contextMenuTemplate({ isEditable: true, misspelledWord: "qzxv", dictionarySuggestions: [], editFlags: allEdits }, webContents);
+	assert.deepEqual(shape(template), ["No Spelling Suggestions (disabled)", "cut", "copy", "paste", "---", "selectAll"]);
+	assert.deepEqual(calls, []);
 });
 
 it("the window's context-menu event pops the menu over that window only for editable fields", () => {
@@ -110,5 +108,5 @@ it("the real app window (main.cjs createWindow) pops the menu for a misspelled w
 	const win = runInContext(`createWindow("http://127.0.0.1:9000")`, context) as FakeWindow;
 	win.webContents.emit("context-menu", {}, { isEditable: true, misspelledWord: "misspeled", dictionarySuggestions: ["misspelled"], editFlags: allEdits, frame: null, menuSourceType: "mouse" });
 	assert.equal(popups.length, 1);
-	assert.deepEqual(shape(popups[0]!).slice(0, 3), ["misspelled", "Add to Dictionary", "---"]);
+	assert.deepEqual(shape(popups[0]!), ["misspelled", "cut", "copy", "paste", "---", "selectAll"]);
 });
