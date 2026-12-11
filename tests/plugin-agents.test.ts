@@ -393,3 +393,27 @@ test("identifier guards cover operations and store paths; corrupt records fail v
 	assert.throws(() => f.store.list(), /Unable to read/);
 	writeFileSync(join(f.directory, "agents", `${id}.json`), saved);
 });
+
+test("delete removes a running conversation for good without a late write", async (t) => {
+	const gate = deferred();
+	const f = fixture(t, [async () => { await gate.promise; return output(); }]);
+	f.service.register(f.definition);
+	const kept = f.service.create("helper").id;
+	const { id } = f.service.create("helper");
+	await f.service.send(id, "Go", { requestId: "one" });
+	let late = 0;
+	f.service.subscribe(id, () => { late++; });
+	late = 0;
+	f.service.delete(id);
+	assert.equal(f.store.get(id), null);
+	assert.throws(() => f.service.get(id), /not found/);
+	assert.deepEqual(f.service.list().map((s) => s.id), [kept]);
+	gate.resolve();
+	for (let i = 0; i < 5; i++) await tick();
+	assert.equal(f.store.get(id), null, "a settling run must not recreate the record");
+	assert.equal(late, 0);
+	assert.throws(() => f.service.delete(id), /not found/);
+	const restarted = createPluginAgentService(f.deps);
+	t.after(() => restarted.dispose().catch(() => {}));
+	assert.deepEqual(restarted.list().map((s) => s.id), [kept]);
+});

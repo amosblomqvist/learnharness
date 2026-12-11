@@ -44,6 +44,8 @@ export interface PluginAgentRecordStore {
 	list(): PluginAgentRecord[];
 	get(id: string): PluginAgentRecord | null;
 	save(record: PluginAgentRecord): void;
+	/** Remove one record; a missing record is not an error. */
+	delete(id: string): void;
 }
 
 /** One writer per plugin task directory; accepted results require an atomic save. */

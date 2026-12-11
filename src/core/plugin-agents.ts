@@ -100,6 +100,9 @@ export interface PluginAgentService {
 	 * inputs. Idle runs are unchanged. Does not await uncooperative tool code or undo
 	 * external effects; unknown IDs and persistence failures throw. */
 	abort(id: string): void;
+	/** Permanently remove a conversation and its persisted record. An active run is
+	 * cancelled without a final write; listeners are dropped. Unknown IDs throw. */
+	delete(id: string): void;
 	/** Deliver a detached snapshot synchronously, then live state/progress changes.
 	 * Returns an unsubscribe function; unsubscribing never cancels execution.
 	 * Unknown IDs throw; an initial listener throw removes the subscription. */

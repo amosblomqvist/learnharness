@@ -380,6 +380,23 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			return snapshot(s);
 		},
 		abort(id) { open(); cancel(session(id)); },
+		delete(id) {
+			open(); if (isRestoreSwapping()) throw new Error("Restore swap in progress");
+			const s = session(id);
+			deps.store.delete(id);
+			sessions.delete(id);
+			// A poisoned session fails every later commit, so a settling run cannot recreate the file.
+			s.poisoned = new Error(`Plugin agent session deleted: ${id}`);
+			if (s.run && !s.run.cancelled) {
+				s.run.cancelled = true;
+				s.run.controller.abort();
+				s.run.agent?.abort();
+			}
+			if (s.timer) clearTimeout(s.timer);
+			s.partial = undefined;
+			s.listeners.clear();
+			try { deps.onChange?.(); } catch { /* Notification is not persistence. */ }
+		},
 		subscribe(id, listener) {
 			open(); const s = session(id);
 			s.listeners.add(listener);

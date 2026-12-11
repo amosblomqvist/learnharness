@@ -114,6 +114,8 @@ npm run lint           # ESLint, including import restrictions
 npm run build          # Next production build
 ```
 
+Run single files with `node scripts/run-tests.mjs <file>`, not `tsx --test`, to keep the memory cap and DOM-safe asserts ([Test runner guards](../AGENTS.md#test-runner-guards)).
+
 The suite requires no paid models or real sign-in. Some tests use temporary files, native processes, or local fake endpoints: deterministic does not mean every test is pure or cannot bind a loopback port. Inspect focused-suite setup before running beside a live app.
 
 [Golden fixtures](../tests/fixtures/golden-data/README.md) exercise saved records through production paths. Keep compatibility expectations with intentional format changes; do not hand-edit fixture content to make tests pass. [Standalone skill-reader tests](../tests/skills/README.md) run separately with Python and no app runtime.

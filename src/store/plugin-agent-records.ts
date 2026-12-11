@@ -54,6 +54,10 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 				return record;
 			});
 		},
+		delete(id) {
+			try { fs.unlinkSync(/* turbopackIgnore: true */ filename(id)); }
+			catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+		},
 		save(record) {
 			const file = filename(record.id);
 			// Round-trip and validate before touching disk. Circular/non-JSON values
