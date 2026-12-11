@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { EllipsisIcon, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MenuShell } from "./menu-shell";
@@ -57,6 +57,22 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 		return () => { live = false; observer?.disconnect(); window.removeEventListener("resize", measure); };
 	}, [state, interaction, signature, active]);
 	useLayoutEffect(() => { state.completeTabFocus(); });
+	useEffect(() => { if (!fit.hidden.length) setMenuOpen(false); }, [fit.hidden.length]);
+	useEffect(() => {
+		const trigger = more.current;
+		if (!menuOpen || !trigger) return;
+		const dismiss = (event: PointerEvent) => {
+			// Match the site-owned overflow dismissal policy, but resolve its
+			// exact panel origin rather than a newer unrelated main cover.
+			const popup = interaction.getTopLayerFor(trigger);
+			if (popup?.kind !== "popup" || popup.anchorRef?.current !== trigger || !interaction.isElementEligible(popup.rootRef.current)) return;
+			const target = event.target as Node;
+			if (!trigger.contains(target) && !popup.rootRef.current?.contains(target)) interaction.requestClose(popup.id, "outside");
+		};
+		const doc = trigger.ownerDocument;
+		doc.addEventListener("pointerdown", dismiss);
+		return () => doc.removeEventListener("pointerdown", dismiss);
+	}, [menuOpen, interaction]);
 	return <div ref={strip} data-right-panel-tab-strip="" className="relative flex min-w-0 flex-1 items-center gap-1">
 		{/* Off-flow text probes include the optional X allowance; hover does
 		    not alter any measurement or a tab's allocated outer width. */}
@@ -88,7 +104,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 		{fit.hidden.length > 0 && <>
 			<Button ref={more} type="button" size="icon" variant="ghost" data-right-panel-more="" aria-label="More right panel tabs" title="More right panel tabs"
 				aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><EllipsisIcon className="size-4" aria-hidden="true" /></Button>
-			{menuOpen && <MenuShell anchorRef={more} preferredSide="down" align="right" testid="right-panel-more-menu" menuClass="w-64 rounded-xl border border-border bg-popover p-1 shadow-lg"
+			{menuOpen && <MenuShell anchorRef={more} preferredSide="down" align="right" testid="right-panel-more-menu" menuClass="lh-no-drag w-64 rounded-xl border border-border bg-popover p-1 shadow-lg"
 				onClose={reason => { setMenuOpen(false); if (reason === "escape") more.current?.focus(); return "closed"; }}>
 				<div role="menu" aria-label="More right panel tabs">
 					{entries.filter(entry => !fit.visible.has(entry.id)).map(entry => <button key={entry.id} type="button" role="menuitem" title={entry.title}

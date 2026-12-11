@@ -829,7 +829,9 @@ body {
 }
 .lh-right-panel[data-right-panel-motion] {
 	overflow: hidden;
-	transition: width 200ms, margin 200ms, opacity 200ms;
+	transition-property: width, margin, opacity;
+	transition-duration: 200ms;
+	transition-timing-function: var(--default-transition-timing-function);
 }
 .lh-right-panel[hidden]:not([data-right-panel-motion]), [data-right-panel-reveal][hidden]:not([data-right-panel-motion]) {
 	visibility: hidden;
@@ -844,7 +846,9 @@ body {
 [data-right-panel-reveal][data-right-panel-motion] {
 	display: inline-flex;
 	overflow: hidden;
-	transition: width 200ms, margin 200ms, opacity 200ms, color 200ms, background-color 200ms;
+	transition-property: width, margin, opacity, color, background-color;
+	transition-duration: 200ms;
+	transition-timing-function: var(--default-transition-timing-function);
 }
 [data-right-panel-reveal][hidden] {
 	width: 0;

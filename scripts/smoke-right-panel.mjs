@@ -33,6 +33,8 @@ try {
   let count=0;
   ctx.registerAction({id:'open',name:'Panel proof',run(){const n=++count;ctx.ui.openSidePanel({title:'Proof '+n+' — long reference title',content(container){const input=document.createElement('input');input.setAttribute('aria-label','Proof draft '+n);container.append(input)}},{signal:ctx.signal})}});
   ctx.placeAction({id:'open',actionId:'open',location:'sidebar'});
+  ctx.registerAction({id:'cover',name:'Panel proof cover',run(){ctx.ui.openSurface({title:'Panel proof cover',content(container){container.textContent='Synthetic main cover'}},{signal:ctx.signal})}});
+  ctx.placeAction({id:'cover',actionId:'cover',location:'sidebar'});
 }`);
 	fs.writeFileSync(auth, "{}");
 	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "ui-showcase": true, "panel-proof": true }, communityEnabled: true }));
@@ -207,6 +209,10 @@ try {
 	assert.equal(await page.$eval(helper, e => e.value), "Native retained draft");
 	await click('[aria-label="Hide right panel"]'); await page.waitForSelector(panel, { hidden: true });
 	assert.ok(await page.$eval('[data-right-panel]', e => e.hasAttribute('data-right-panel-motion') && e.inert && e.hidden && getComputedStyle(e).transitionDuration.includes('0.2s')));
+	assert.deepEqual(await page.evaluate(() => {
+		const timing = selector => getComputedStyle(document.querySelector(selector)).transitionTimingFunction;
+		return [timing('aside.sidebar-motion'), timing('[data-right-panel]'), timing('[data-right-panel-reveal]')];
+	}), Array(3).fill('cubic-bezier(0.4, 0, 0.2, 1)'), 'explicit motion uses the left sidebar easing on pane and reveal');
 	await page.waitForFunction(() => { const w = document.querySelector('[data-right-panel]').getBoundingClientRect().width; return w > 1 && w < 352; });
 	await settleMotion();
 	assert.equal(await page.$eval('[data-right-panel]', e => e.getBoundingClientRect().width + parseFloat(getComputedStyle(e).marginLeft)), 0);
@@ -337,10 +343,46 @@ try {
 	await page.setViewport({ width: 928, height: 750 }); await syntheticWco(137); await check('WCO 137px with native + overflow');
 	const more = '[data-right-panel-more]', moreMenu = '[data-testid="right-panel-more-menu"]';
 	await assertPanelChromeClear(137, ['[aria-label="Hide right panel"]', '[aria-label="Close side conversation"]', '[aria-label="Float side conversation"]', more]);
-	await click(more); await visible(moreMenu);
+	const openMore = async () => { await click(more); await visible(moreMenu); };
+	const dismissMore = async label => {
+		await page.waitForSelector(moreMenu, { hidden: true, timeout: 2500 });
+		assert.equal(await page.$eval(more, n => n.getAttribute('aria-expanded')), 'false', label);
+	};
+	const clickMainBody = async selector => {
+		const point = await page.$eval(selector, n => {
+			const r = n.getBoundingClientRect(), x = r.left + 24, y = r.top + 100;
+			return { x, y, hit: n.contains(document.elementFromPoint(x, y)) };
+		});
+		assert.ok(point.hit, 'actual outside click lands in the main body, not More');
+		await page.mouse.click(point.x, point.y);
+	};
+	const clickNativePanelField = async () => {
+		await click(helper); await dismissMore('pointer on active panel field');
+		assert.equal(await page.$eval(helper, n => n === document.activeElement), true, 'outside dismissal must not steal pointer focus');
+	};
+	await openMore(); await clickMainBody('[data-page-main-body]'); await dismissMore('outside main transcript');
+	assert.equal(await activeTitle(), 'Side question');
+	await openMore(); await clickNativePanelField();
+	await openMore(); await click(more); await dismissMore('More trigger toggles itself');
+	assert.equal(await page.$eval(more, n => n === document.activeElement), true);
+	await openMore();
+	// A main-only cover can be opened asynchronously without a pointer
+	// dismissal. The portaled More keeps its exact panel origin, even
+	// though the newer cover is at the top of the global interaction stack.
+	const proofCover = '[data-plugin-session-surface-frame][aria-label="Panel proof cover"]';
+	await page.$eval('[aria-label="Panel proof cover"]', n => n.click()); await visible(proofCover); await visible(moreMenu);
+	await clickMainBody(proofCover); await dismissMore('outside newer main cover');
+	assert.ok(await page.$(proofCover), 'outside dismissal never closes unrelated cover');
+	await openMore(); await clickNativePanelField(); assert.ok(await page.$(proofCover));
+	await click(`${proofCover} [aria-label="Close"]`); await page.waitForSelector(proofCover, { hidden: true });
+	await openMore();
 	const labels = await page.$$eval(`${moreMenu} [role="menuitem"]`, nodes => nodes.map(n => n.textContent));
 	assert.deepEqual(labels, await page.$$eval('[data-right-panel-tab-slot][hidden] [role="tab"]', nodes => nodes.map(n => n.textContent)), 'overflow menu has exact hidden entries in order');
-	await page.keyboard.press('End'); await page.keyboard.press('Enter');
+	await click(`${moreMenu} [role="menuitem"]`);
+	await dismissMore('inside item pointer remains selectable');
+	await page.waitForFunction(title => document.activeElement.matches('[role="tab"][aria-selected="true"]') && document.activeElement.textContent === title, {}, labels[0]);
+	await page.keyboard.press('Home'); await page.waitForFunction(() => document.activeElement.matches('[role="tab"][aria-selected="true"]') && document.activeElement.textContent === 'Side question');
+	await openMore(); await page.keyboard.press('End'); await page.keyboard.press('Enter');
 	await page.waitForFunction(title => document.activeElement.matches('[role="tab"][aria-selected="true"]') && document.activeElement.textContent === title, {}, retainedTitle);
 	assert.equal(await page.$eval(`${activeEntry} input`, e => e.value), 'Retained overflow draft');
 	await tabChord('Control'); await page.waitForFunction(() => document.activeElement.matches('[role="tab"][aria-selected="true"]') && document.activeElement.textContent === 'Side question');
@@ -358,7 +400,7 @@ try {
 	await click(selectedClose); await page.waitForFunction(title => ![...document.querySelectorAll('[role="tab"]')].some(n => n.textContent === title), {}, retainedTitle);
 	assert.equal(await activeTitle(), labels[0], 'close restores MRU entry, not overflow order');
 	await syntheticWco(0); await page.setViewport({ width: 1440, height: 900 });
-	console.log('Persistent native header, no-scroll overflow, exact close, hover geometry and keyboard selection passed');
+	console.log('Persistent native header, no-scroll overflow, exact close, hover geometry, pointer dismissal and keyboard selection passed');
 	// Sidebar suppression is Electron-specific; simulate its UA in a new
 	// renderer and the smallest zoomed CSS viewport (640 physical / 2).
 	await page.setUserAgent(`${await browser.userAgent()} Electron/fixture`);
