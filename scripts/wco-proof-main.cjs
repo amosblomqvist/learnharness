@@ -59,7 +59,7 @@ async function until(fn, label, timeout = 20_000) {
 }
 function command(exe, args) {
   const run = spawnSync(exe, args, { timeout: 10_000, encoding: 'utf8', windowsHide: true });
-  if (run.error || run.status !== 0) throw new Error(`${exe}: ${run.error?.message ?? run.stderr?.trim() ?? run.status}`);
+  if (run.error || run.status !== 0) throw new Error(`${exe} ${args.join(' ')}: ${run.error?.message ?? run.stderr?.trim() ?? run.status}`);
   return run.stdout.trim();
 }
 const windows = process.platform === 'win32', linux = process.platform === 'linux';
@@ -88,9 +88,12 @@ async function screenshot(win, label, record) {
     record.screenshot = { file: path.basename(file), source: 'Electron capturePage (renderer only, not native overlay)', fallbackReason: error.message };
   }
 }
-const panel = '[data-right-panel]', reveal = '[data-right-panel-reveal]', action = '[aria-label="UI Showcase panel"]';
+const panel = '[data-right-panel]', reveal = '[data-right-panel-reveal]', hide = '[aria-label="Hide right panel"]', action = '[aria-label="UI Showcase panel"]';
+const multiCount = 5;
 const evaluate = (win, fn, ...args) => win.webContents.executeJavaScript(`(${fn.toString()})(${args.map(arg => JSON.stringify(arg)).join(',')})`);
 const visible = (win, selector) => evaluate(win, s => [...document.querySelectorAll(s)].some(e => e.getClientRects().length && !e.closest('[hidden]')), selector);
+const settleMotion = win => until(() => evaluate(win, () => !document.querySelector('[data-right-panel][data-right-panel-motion], [data-right-panel-reveal][data-right-panel-motion]')), 'Panel motion settled');
+const tabCount = win => evaluate(win, () => document.querySelectorAll('[data-right-panel-tab]').length);
 const click = (win, selector) => until(() => evaluate(win, s => {
   const button = [...document.querySelectorAll(s)].find(e => e.getClientRects().length && !e.closest('[hidden]'));
   if (!button) return false;
@@ -118,11 +121,11 @@ function setZoom(win, zoom) {
 async function measure(win) {
   const nativeBounds = await osBounds(win);
   const dom = await evaluate(win, () => {
-    const selector = '[data-right-panel-reveal], [aria-label="Hide right panel"], [data-right-panel-tab], [data-right-panel-tab-close], [data-right-panel-utility] button, [aria-label="Resize right panel"], [data-right-panel] [aria-label^="Close "]';
+    const selector = '[data-right-panel-reveal], [data-right-panel-header] button, [aria-label="Resize right panel"]';
     const rect = e => e?.getBoundingClientRect().toJSON();
     const control = e => {
-      const r = rect(e), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-      return { label: e.getAttribute('aria-label') ?? e.textContent, tab: e.dataset.rightPanelTab ?? e.dataset.rightPanelTabClose, rect: r, visible: !!e.getClientRects().length && !e.closest('[hidden]'), hit: e.contains(hit), hitLabel: hit?.closest('button')?.getAttribute('aria-label') ?? hit?.tagName };
+      const r = rect(e), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2), style = getComputedStyle(e);
+      return { label: e.getAttribute('aria-label') ?? e.textContent, tab: e.dataset.rightPanelTab ?? e.dataset.rightPanelTabClose, role: e.getAttribute('role'), selected: e.getAttribute('aria-selected') === 'true', header: !!e.closest('[data-right-panel-header]'), rect: r, visible: !!e.getClientRects().length && !e.closest('[hidden]') && style.visibility !== 'hidden' && r.width > 0 && r.height > 0, pointerEvents: style.pointerEvents, opacity: Number(style.opacity), hit: e.contains(hit), hitLabel: hit?.closest('button')?.getAttribute('aria-label') ?? hit?.tagName };
     };
     // Read the real resolved CSS env values independently of the app's probe.
     const envProbe = document.createElement('div');
@@ -136,37 +139,76 @@ async function measure(win) {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
     const gutter = document.querySelector('[data-right-panel-wco-probe]')?.getBoundingClientRect().width ?? 0;
     const frameWidth = region?.parentElement.clientWidth;
-    const minimumFrame = 320 + Math.max(240, gutter > 0 ? gutter + 11 * rem : 0);
-    return { viewport: { width: innerWidth, height: innerHeight, devicePixelRatio, screenX, screenY }, rendererZoom: getComputedStyle(document.documentElement).getPropertyValue('--lh-zoom'), wco: { visible: overlay?.visible ?? false, rect: overlay?.getTitlebarAreaRect().toJSON() ?? null, env, rightGutter: gutter }, frameWidth, minimumFrame, suppressedByGeometry: frameWidth < minimumFrame, panel: { open: !!region && !region.hidden, rect: rect(region), entries: region?.querySelectorAll('[data-right-panel-entry]').length, tabs: region?.querySelectorAll('[data-right-panel-tab]').length }, controls: [...document.querySelectorAll(selector)].map(control) };
+    const chromeMinimum = Math.max(0, gutter) + 14 * rem;
+    const minimumFrame = 320 + Math.max(240, chromeMinimum);
+    return { viewport: { width: innerWidth, height: innerHeight, devicePixelRatio, screenX, screenY }, rendererZoom: getComputedStyle(document.documentElement).getPropertyValue('--lh-zoom'), wco: { visible: overlay?.visible ?? false, rect: overlay?.getTitlebarAreaRect().toJSON() ?? null, env, rightGutter: gutter }, rem, frameWidth, chromeMinimum, minimumFrame, suppressedByGeometry: frameWidth < minimumFrame, panel: { open: !!region && !region.hidden, inert: region?.inert, motion: region?.hasAttribute('data-right-panel-motion'), rect: rect(region), header: rect(region?.querySelector('[data-right-panel-header]')), strip: rect(region?.querySelector('[data-right-panel-tab-strip]')), entries: region?.querySelectorAll('[data-right-panel-entry]').length, tabs: region?.querySelectorAll('[data-right-panel-tab]').length, overflowTabs: [...(region?.querySelectorAll('[data-right-panel-tab-slot][hidden] [data-right-panel-tab]') ?? [])].map(e => ({ id: e.dataset.rightPanelTab, title: e.textContent })), activeTab: region?.querySelector('[data-right-panel-tab][aria-selected="true"]')?.textContent }, controls: [...document.querySelectorAll(selector)].map(control) };
   });
   return { ...dom, bounds: win.getBounds(), contentBounds: win.getContentBounds(), osBounds: nativeBounds, zoom: win.webContents.getZoomFactor(), display: screen.getDisplayMatching(win.getBounds()).workArea, scaleFactor: screen.getDisplayMatching(win.getBounds()).scaleFactor };
+}
+function overlayLeft(snapshot) {
+  // Independent native rectangle is authoritative, not just the app's gutter.
+  const { visible, rect } = snapshot.wco;
+  return visible && rect ? rect.x + rect.width : snapshot.viewport.width;
+}
+function verifyClear(snapshot, control) {
+  const { rect, label } = control;
+  assert.ok(rect.width > 0 && rect.height > 0 && rect.left >= -0.5 && rect.right <= Math.min(overlayLeft(snapshot), snapshot.viewport.width - snapshot.wco.rightGutter) + 0.5, `${label}: rect intersects native controls or viewport edge`);
 }
 function verifyReveal(snapshot) {
   const control = snapshot.controls.find(c => c.label === 'Show right panel' && c.visible);
   assert.ok(control, 'Reveal control missing');
   assert.ok(control.hit, 'Reveal center does not hit its DOM button');
-  assert.ok(control.rect.left >= -0.5 && control.rect.right <= snapshot.viewport.width - snapshot.wco.rightGutter + 0.5, 'Reveal rect overlaps window controls or viewport edge');
+  verifyClear(snapshot, control);
   return control.rect;
 }
 async function verifyPanel(win, snapshot, multiple) {
-  assert.ok(snapshot.panel.open, 'Panel is not open');
-  assert.equal(snapshot.panel.tabs, multiple ? 2 : 0, 'Unexpected tab layout');
-  assert.ok(snapshot.controls.some(c => c.visible && c.label === 'Hide right panel'), 'Missing hide');
-  assert.ok(snapshot.controls.some(c => c.visible && c.label === 'Resize right panel'), 'Missing splitter');
-  assert.ok(snapshot.controls.some(c => c.visible && c.label?.startsWith('Close ')), 'Missing close');
-  // Tablist may deliberately scroll. Record each individual target after it
-  // is scrolled into view, not just the nominal offscreen rect.
-  snapshot.reachableControls = await evaluate(win, () => {
-    const nodes = [...document.querySelectorAll('[data-right-panel]:not([hidden]) [data-right-panel-tab], [data-right-panel]:not([hidden]) [data-right-panel-tab-close], [data-right-panel]:not([hidden]) [aria-label="Hide right panel"], [data-right-panel]:not([hidden]) [data-right-panel-utility] [aria-label^="Close "], [data-right-panel]:not([hidden]) [aria-label="Resize right panel"]')];
-    return nodes.map(e => {
-      if (e.closest('[role="tablist"]')) e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      const r = e.getBoundingClientRect();
-      return { label: e.getAttribute('aria-label') ?? e.textContent, rect: r.toJSON(), hit: e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) };
-    });
+  assert.ok(snapshot.panel.open && !snapshot.panel.motion, 'Panel is not open and settled');
+  assert.equal(snapshot.panel.tabs, multiple ? multiCount : 1, 'Unexpected tab layout');
+  assert.equal(snapshot.panel.entries, snapshot.panel.tabs, 'Each retained entry has its own tab');
+  assert.equal(snapshot.panel.header?.height, 60, 'Native-height header even for a single tab');
+  const header = snapshot.controls.filter(c => c.header && c.visible);
+  const hideControl = header.find(c => c.label === 'Hide right panel');
+  assert.ok(hideControl, 'Missing hide');
+  assert.equal(hideControl.rect.width, 36, 'Full-size Hide width');
+  assert.equal(hideControl.rect.height, 36, 'Full-size Hide height');
+  assert.ok(hideControl.rect.right <= snapshot.panel.strip.left + 0.5, 'Hide must precede tab strip');
+  const tabs = header.filter(c => c.role === 'tab');
+  assert.equal(tabs.length + snapshot.panel.overflowTabs.length, snapshot.panel.tabs, 'Visible and overflow tabs cover all entries');
+  assert.equal(tabs.filter(c => c.selected).length, 1, 'Active tab is always visible');
+  for (const tab of snapshot.controls.filter(c => c.role === 'tab')) assert.ok(snapshot.controls.some(c => c.tab === tab.tab && c.label.startsWith('Close ')), `${tab.label}: missing per-tab close`);
+  assert.equal(header.some(c => c.label === 'More right panel tabs'), snapshot.panel.overflowTabs.length > 0, 'More appears exactly for overflow');
+  assert.equal(header.some(c => c.label === 'Float side conversation'), snapshot.panel.activeTab === 'Side question', 'Native pin belongs to active native tab');
+  const splitter = snapshot.controls.find(c => c.visible && c.label === 'Resize right panel');
+  assert.ok(splitter?.hit, 'Missing or unreachable splitter');
+  verifyClear(snapshot, splitter);
+  for (const c of header) {
+    verifyClear(snapshot, c);
+    assert.ok(c.rect.left >= snapshot.panel.header.left - 0.5 && c.rect.top >= snapshot.panel.header.top - 0.5 && c.rect.bottom <= snapshot.panel.header.bottom + 0.5, `${c.label}: control leaves panel header`);
+    const inactiveClose = c.label.startsWith('Close ') && tabs.some(tab => tab.tab === c.tab && !tab.selected);
+    if (!inactiveClose || (c.pointerEvents !== 'none' && c.opacity > 0)) assert.ok(c.pointerEvents !== 'none' && c.opacity > 0 && c.hit, `${c.label}: center not reachable in open header`);
+  }
+  // Inactive X is intentionally pointer-inert until hover/focus. Expose it
+  // by focusing its own visible tab (renderer setup, not native input) and
+  // measure each exact hit rect. No scrolling/clipping workaround.
+  snapshot.reachableControls = await evaluate(win, async () => {
+    const oldFocus = document.activeElement;
+    const controls = [];
+    for (const slot of document.querySelectorAll('[data-right-panel-tab-slot]:not([hidden])')) {
+      const tab = slot.querySelector('[data-right-panel-tab]');
+      const close = slot.querySelector('[data-right-panel-tab-close]');
+      tab.focus({ preventScroll: true });
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      for (const e of [tab, close]) {
+        const r = e.getBoundingClientRect();
+        controls.push({ label: e.getAttribute('aria-label') ?? e.textContent, tab: e.dataset.rightPanelTab ?? e.dataset.rightPanelTabClose, rect: r.toJSON(), hit: e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) });
+      }
+    }
+    if (oldFocus?.isConnected) oldFocus.focus({ preventScroll: true });
+    return controls;
   });
   for (const c of snapshot.reachableControls) {
-    assert.ok(c.rect.width > 0 && c.hit, `${c.label}: center not reachable in open panel`);
-    assert.ok(c.rect.left >= 0 && c.rect.right <= snapshot.viewport.width - snapshot.wco.rightGutter + 0.5, `${c.label}: intersects native controls or viewport edge`);
+    verifyClear(snapshot, c);
+    assert.ok(c.hit, `${c.label}: focused tab or close center is not reachable`);
   }
 }
 function screenPoint(snapshot, x, y) {
@@ -175,27 +217,38 @@ function screenPoint(snapshot, x, y) {
   const point = windows ? screen.dipToScreenPoint(dip) : { x: Math.round(dip.x * snapshot.scaleFactor), y: Math.round(dip.y * snapshot.scaleFactor) };
   return { dip, point };
 }
-async function input(win, snapshot, x, y, allowFallback, dragTo) {
+async function input(win, snapshot, x, y, fallbackSelector, dragTo) {
   const { dip, point } = screenPoint(snapshot, x, y);
   const end = dragTo && screenPoint(snapshot, dragTo.x, dragTo.y).point;
   win.focus();
   try {
     if (windows) return { ...await powershell(win, end ? 'drag' : 'click', { x: point.x, y: point.y, ...(end && { endX: end.x, endY: end.y }) }), dip, css: { x, y }, real: true };
     if (linux) {
-      command('xdotool', ['windowactivate', '--sync', handle(win)]);
-      assert.equal(command('xdotool', ['getactivewindow']), handle(win), 'Owned window not active');
-      command('xdotool', ['mousemove', '--sync', String(point.x), String(point.y)]);
-      const pointer = command('xdotool', ['getmouselocation', '--shell']);
+      // --sync can wait forever for a move when the preceding case already
+      // left the cursor at the identical button center. Send once, then
+      // verify the actual active window and pointer with bounded polling.
+      const active = () => command('xdotool', ['getactivewindow']) === handle(win);
+      let alreadyActive = false;
+      try { alreadyActive = active(); } catch { /* activation may be needed */ }
+      if (!alreadyActive) command('xdotool', ['windowactivate', handle(win)]);
+      await until(active, 'Owned X11 window active', 2000);
+      const move = async (x, y) => {
+        command('xdotool', ['mousemove', String(x), String(y)]);
+        return until(() => {
+          const pointer = command('xdotool', ['getmouselocation', '--shell']);
+          return pointer.split('\n').includes(`X=${x}`) && pointer.split('\n').includes(`Y=${y}`) && pointer;
+        }, `X11 pointer reached ${x},${y}`, 2000);
+      };
       // Openbox may report the enclosing frame rather than the client XID.
       // This is a dedicated Xvfb display; verify position and active client,
       // and retain the actual pointer window ID for diagnosis.
-      if (!pointer.split('\n').includes(`X=${point.x}`) || !pointer.split('\n').includes(`Y=${point.y}`)) throw new Error(`Pointer did not reach requested screen position: ${pointer}`);
+      const pointer = await move(point.x, point.y);
       if (end) {
         command('xdotool', ['mousedown', '1']);
         try {
           for (let i = 1; i <= 5; i++) {
             await delay(60);
-            command('xdotool', ['mousemove', '--sync', String(Math.round(point.x + (end.x - point.x) * i / 5)), String(Math.round(point.y + (end.y - point.y) * i / 5))]);
+            await move(Math.round(point.x + (end.x - point.x) * i / 5), Math.round(point.y + (end.y - point.y) * i / 5));
           }
         } finally { command('xdotool', ['mouseup', '1']); }
       } else command('xdotool', ['click', '1']);
@@ -204,9 +257,9 @@ async function input(win, snapshot, x, y, allowFallback, dragTo) {
     }
     throw new Error('No OS input on local macOS');
   } catch (error) {
-    if (!allowFallback) return { real: false, unavailable: error.message, point, end, dip, css: { x, y } };
+    if (!fallbackSelector) return { real: false, unavailable: error.message, point, end, dip, css: { x, y } };
     // A fallback proves renderer behavior only, never native hit delivery.
-    const delivered = await evaluate(win, (x, y) => { const e = document.elementFromPoint(x, y)?.closest('[data-right-panel-reveal]'); if (!e) return false; e.click(); return true; }, x, y);
+    const delivered = await evaluate(win, (x, y, selector) => { const e = document.elementFromPoint(x, y)?.closest(selector); if (!e) return false; e.click(); return true; }, x, y, fallbackSelector);
     return { real: false, method: 'DOM click fallback (renderer only)', unavailable: error.message, point, dip, css: { x, y }, delivered };
   }
 }
@@ -244,7 +297,7 @@ async function railDrag(win, snapshot, record, check) {
   if (target.unavailable) return;
   await screenshot(win, `${record.id}-rail-drag-before`, drag);
   await events(win);
-  drag.input = await input(win, snapshot, target.start.x, target.start.y, false, target.end);
+  drag.input = await input(win, snapshot, target.start.x, target.start.y, null, target.end);
   await delay(350);
   drag.afterBounds = win.getBounds();
   drag.rendererEvents = await readEvents(win);
@@ -265,25 +318,36 @@ async function railDrag(win, snapshot, record, check) {
     await delay(350);
   }
 }
+async function explicitHideShow(win, snapshot, record, check) {
+  const proof = record.explicitHideShow = { initialBounds: win.getBounds() };
+  const hideControl = snapshot.controls.find(c => c.label === 'Hide right panel' && c.visible);
+  if (!hideControl) { await check(() => assert.fail('Explicit Hide target missing')); return; }
+  await events(win);
+  const h = hideControl.rect;
+  proof.hideInput = await input(win, snapshot, h.x + h.width / 2, h.y + h.height / 2, hide);
+  await delay(350);
+  await settleMotion(win);
+  proof.hideInput.rendererEvents = await readEvents(win);
+  proof.hidden = await measure(win);
+  await screenshot(win, `${record.id}-explicit-hide-settled`, proof.hidden);
+  if (proof.hideInput.real) await check(() => assert.ok(proof.hideInput.rendererEvents.some(e => e.type === 'click' && e.isTrusted && e.target === 'Hide right panel'), 'Native Hide click not delivered'));
+  await check(() => assert.ok(!proof.hidden.panel.open && proof.hidden.panel.inert, 'Explicit Hide did not settle hidden/inert'));
+  await check(() => assert.deepEqual(proof.hidden.bounds, proof.initialBounds, 'Explicit Hide altered window size'));
+  await check(() => verifyReveal(proof.hidden));
+  const show = proof.hidden.controls.find(c => c.label === 'Show right panel' && c.visible)?.rect;
+  if (!show) return;
+  await events(win);
+  proof.showInput = await input(win, proof.hidden, show.x + show.width / 2, show.y + show.height / 2, reveal);
+  await delay(350);
+  await settleMotion(win);
+  proof.showInput.rendererEvents = await readEvents(win);
+  proof.shown = await measure(win);
+  await screenshot(win, `${record.id}-explicit-show-settled`, proof.shown);
+  if (proof.showInput.real) await check(() => assert.ok(proof.showInput.rendererEvents.some(e => e.type === 'click' && e.isTrusted && e.target === 'Show right panel'), 'Native explicit Show click not delivered'));
+  await check(() => assert.deepEqual(proof.shown.bounds, proof.initialBounds, 'Explicit Show altered ample window size'));
+  await check(() => verifyPanel(win, proof.shown, false));
+}
 async function scenario(win, origin, route, zoom, multiple, record) {
-  const area = screen.getPrimaryDisplay().workArea;
-  const height = Math.max(600, Math.min(900, area.height - 40));
-  setZoom(win, 1);
-  win.setBounds({ x: area.x + 10, y: area.y + 10, width: Math.min(1440, area.width - 40), height });
-  await win.loadURL(origin + route);
-  await openShowcase(win);
-  await until(() => visible(win, `${panel}:not([hidden])`), 'Panel open at broad frame');
-  if (multiple) {
-    await openShowcase(win);
-    await until(() => visible(win, '[data-right-panel-tab]'), 'Multiple tabs');
-  }
-  record.broad = await measure(win);
-  setZoom(win, zoom);
-  await until(() => Math.abs(win.webContents.getZoomFactor() - zoom) < 0.001, 'Real menu zoom');
-  win.setBounds({ x: area.x + 10, y: area.y + 10, width: 640, height });
-  await delay(700);
-  record.minimum = await measure(win);
-  await screenshot(win, `${record.id}-minimum`, record.minimum);
   // Keep collecting native input and screenshots even when a geometry
   // assertion fails. Infrastructure errors still stop this individual case.
   const check = async fn => {
@@ -295,9 +359,44 @@ async function scenario(win, origin, route, zoom, multiple, record) {
       console.error(record.id, error.message);
     }
   };
+  const area = screen.getPrimaryDisplay().workArea;
+  const height = Math.max(600, Math.min(900, area.height - 40));
+  setZoom(win, 1);
+  win.setBounds({ x: area.x + 10, y: area.y + 10, width: Math.min(1440, area.width - 40), height });
+  await win.loadURL(origin + route);
+  await openShowcase(win);
+  await until(() => visible(win, `${panel}:not([hidden])`), 'Panel open at broad frame');
+  await until(async () => await tabCount(win) === 1, 'Single entry tab mounted');
+  if (multiple) {
+    // Five actual mounts exercise the More overflow. The session also has
+    // a native docked side question selected so its unpin control is measured.
+    const showcaseCount = record.page === 'session' ? multiCount - 1 : multiCount;
+    for (let n = 2; n <= showcaseCount; n++) {
+      await openShowcase(win);
+      await until(async () => await tabCount(win) === n, `${n} Showcase tabs`);
+    }
+    if (record.page === 'session') {
+      await click(win, '[data-testid="side-conversation-button"]');
+      await click(win, '[aria-label="Dock side conversation"]');
+      await until(async () => await tabCount(win) === multiCount && await visible(win, '[data-right-panel-native-pin]'), 'Native side question docked and active');
+    }
+  }
+  await settleMotion(win);
+  await delay(250);
+  record.broad = await measure(win);
+  await screenshot(win, `${record.id}-broad-header`, record.broad);
+  await check(() => verifyPanel(win, record.broad, multiple));
+  if (multiple) await check(() => assert.ok(record.broad.panel.overflowTabs.length > 0, 'Many tabs must exercise More overflow'));
+  setZoom(win, zoom);
+  await until(() => Math.abs(win.webContents.getZoomFactor() - zoom) < 0.001, 'Real menu zoom');
+  win.setBounds({ x: area.x + 10, y: area.y + 10, width: 640, height });
+  await delay(700);
+  record.minimum = await measure(win);
+  await screenshot(win, `${record.id}-minimum`, record.minimum);
   await check(() => assert.ok(Math.abs(record.minimum.bounds.width - 640) <= 1, 'Window did not settle at native minimum 640 DIP'));
   await check(() => assert.ok(Math.abs(Number(record.minimum.rendererZoom) - zoom) < 0.001, 'Renderer zoom differs from menu zoom'));
   await check(() => assert.equal(record.minimum.panel.open, !record.minimum.suppressedByGeometry, 'Automatic Q227 suppression differs from measured frame minimum'));
+  if (windows && zoom === 1) await check(() => assert.ok(record.minimum.suppressedByGeometry && !record.minimum.panel.open, 'Windows 640 DIP at zoom 1 must suppress the WCO + 14rem header minimum'));
   if (windows || linux) {
     await check(() => assert.ok(record.minimum.wco.visible && record.minimum.wco.rect?.width > 0 && record.minimum.wco.rightGutter > 0, 'Real window-controls overlay unavailable'));
     const { rect, env, rightGutter } = record.minimum.wco;
@@ -310,8 +409,9 @@ async function scenario(win, origin, route, zoom, multiple, record) {
   }
   if (record.minimum.panel.open) {
     await check(() => verifyPanel(win, record.minimum, multiple));
-    await click(win, '[aria-label="Hide right panel"]');
+    await click(win, hide);
   }
+  await settleMotion(win);
   await until(() => visible(win, reveal), 'Reveal visible while hidden');
   record.beforeReveal = await measure(win);
   if (record.id === 'session-zoom-2-compact') {
@@ -323,8 +423,9 @@ async function scenario(win, origin, route, zoom, multiple, record) {
   const r = record.beforeReveal.controls.find(c => c.label === 'Show right panel' && c.visible)?.rect;
   assert.ok(r, 'Cannot attempt native input: reveal rect missing');
   await events(win);
-  record.revealInput = await input(win, record.beforeReveal, r.x + r.width / 2, r.y + r.height / 2, true);
+  record.revealInput = await input(win, record.beforeReveal, r.x + r.width / 2, r.y + r.height / 2, reveal);
   await delay(900);
+  await settleMotion(win);
   record.afterReveal = await measure(win);
   record.revealInput.rendererEvents = await readEvents(win);
   await screenshot(win, `${record.id}-after-reveal`, record.afterReveal);
@@ -345,7 +446,10 @@ async function scenario(win, origin, route, zoom, multiple, record) {
   } else {
     await check(() => assert.ok(after.panel.open, `Reveal must open the panel when the work area can fit it (requires ${requiredWidthDip} DIP, available ${workAreaWidthDip} DIP)`));
   }
-  if (after.panel.open) await check(() => verifyPanel(win, after, multiple));
+  if (after.panel.open) {
+    await check(() => verifyPanel(win, after, multiple));
+    if (record.id === 'session-zoom-1-compact') await explicitHideShow(win, after, record, check);
+  }
 }
 async function main() {
   if (windows) {
@@ -377,7 +481,7 @@ async function main() {
   await screenshot(win, 'overlay-edge-before', before);
   if (before.wco.visible && before.wco.rect && before.wco.rightGutter > 0) {
     await events(win);
-    result.overlayEdge.input = await input(win, before, before.wco.rect.x + before.wco.rect.width + 3, before.wco.rect.y + before.wco.rect.height / 2, false);
+    result.overlayEdge.input = await input(win, before, before.wco.rect.x + before.wco.rect.width + 3, before.wco.rect.y + before.wco.rect.height / 2, null);
     await delay(500);
     result.overlayEdge.minimized = win.isMinimized();
     result.overlayEdge.maximized = win.isMaximized();
