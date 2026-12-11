@@ -124,13 +124,12 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 		if (!viewport) return;
 		const clear = () => setState(null);
 		const eligible = () => isInteractionScopeEligible(viewport, controller);
-		const unsubscribe = controller?.subscribe(() => { if (!eligible()) clear(); });
-		const update = (pointer: SelectionActionPoint | null) => {
-			if (!eligible()) { clear(); return; }
+		const update = (pointer: SelectionActionPoint | null): boolean => {
+			if (!eligible()) { clear(); return false; }
 			const capture = captureSelection(viewport, window.getSelection());
-			if (!capture || !actionsRef.current.some((action) => action.visible(capture))) { clear(); return; }
+			if (!capture || !actionsRef.current.some((action) => action.visible(capture))) { clear(); return false; }
 			const viewportRect = viewport.getBoundingClientRect();
-			if (!isSelectionRectVisible(capture.range.getBoundingClientRect(), [viewportRect]) || !selectionVisible(capture.range, viewport)) { clear(); return; }
+			if (!isSelectionRectVisible(capture.range.getBoundingClientRect(), [viewportRect]) || !selectionVisible(capture.range, viewport)) { clear(); return false; }
 			const lines = Array.from(capture.range.getClientRects());
 			const onText = pointer !== null && lines.some((line) =>
 				pointer.x >= line.left - 8 && pointer.x <= line.right + 8 && pointer.y >= line.top - 8 && pointer.y <= line.bottom + 8);
@@ -143,6 +142,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 					viewport: { width: window.innerWidth, height: window.innerHeight },
 				}),
 			});
+			return true;
 		};
 		const observer = observeSelectionActions({
 			element: viewport,
@@ -152,6 +152,12 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 			onDismiss: clear,
 		});
 		observerRef.current = observer;
+		const unsubscribe = controller?.subscribe(() => {
+			if (!eligible()) {
+				observer.cancel();
+				clear();
+			}
+		});
 		// Tab from the transcript reaches the toolbar first.
 		const focusToolbar = (event: KeyboardEvent) => {
 			const toolbar = toolbarRef.current;
@@ -186,8 +192,8 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 			role="toolbar"
 			aria-label="Selection actions"
 			data-testid="selection-toolbar"
-			className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
-			style={{ left: state.position.x, top: state.position.y }}
+			className="fixed flex max-w-[calc(100vw-1rem)] gap-1"
+			style={{ left: state.position.x, top: state.position.y, zIndex: 70 }}
 			onKeyDown={(event) => {
 				event.stopPropagation();
 				if (event.key === "Escape" && !event.nativeEvent.isComposing) {
