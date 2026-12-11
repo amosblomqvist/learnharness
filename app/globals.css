@@ -518,6 +518,12 @@ body {
 	padding: 0.5em 0.2em;
 	margin: -0.5em -0.2em;
 	max-width: calc(100% + 0.4em);
+
+	/* The usual inner math rule restores wrapping. Keep it off here too,
+	 * or the closing punctuation can fall onto a separate line. */
+	&.lh-nobreak .katex {
+		white-space: nowrap;
+	}
 }
 /* The adaptive question probe still prefers enough width to keep spans whole.
  * For its hidden width scan only, collect each atom's full overflow locally:
