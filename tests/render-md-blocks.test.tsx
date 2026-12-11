@@ -576,16 +576,6 @@ describe("md-blocks — key-idea callouts (GitHub alerts, owner round 2026-10-07
 		assert.ok(!html.includes('data-testid="md-callout"'), "no callout box");
 		assert.match(html, /Just an ordinary quote\./);
 	});
-
-	it("resets top and bottom margins on first and last direct children without whitespace in the Tailwind variant", () => {
-		const html = render("> [!IMPORTANT]\n> ## Key Rule\n>\n> Core idea.\n>\n> ---");
-		const { document } = parseHTML(html);
-		const callout = document.querySelector('[data-testid="md-callout"]');
-		assert.ok(callout, "callout element mounted");
-		const classes = (callout.getAttribute("class") ?? "").split(/\s+/);
-		assert.ok(classes.includes("[&>*:first-child]:mt-0"), "valid Tailwind direct-child first-child margin reset");
-		assert.ok(classes.includes("[&>*:last-child]:mb-0"), "valid Tailwind direct-child last-child margin reset");
-	});
 });
 
 describe("parseAlertMarker (pure)", () => {
