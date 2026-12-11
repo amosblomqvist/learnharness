@@ -139,8 +139,10 @@ submission conventions above.
 - **Model search menus:** focus stays in search. **↑/↓** walk filtered results
   without wrap; the first ↓ starts at the first result, the first ↑ at the last.
   **Enter** picks the walked result or the first result. Editing the query resets
-  the walk. Menus without a search field instead move button focus with wrapping
-  **↑/↓**, support **Home/End**, and use native **Enter** activation.
+  the walk. If no models match and **Refresh** is available,
+  **↓** focuses that button, **Enter** activates it, and **↑** or activation
+  returns focus to search. Menus without a search field instead move button focus
+  with wrapping **↑/↓**, support **Home/End**, and use native **Enter** activation.
 - **Find (Mod+F):** in the graph, focuses node search; with the chains view
   open, focuses that view's search instead. In a session, opens a
   literal, case-insensitive search of displayed session text, including offscreen
