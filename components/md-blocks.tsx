@@ -40,7 +40,7 @@ import type { ExtraProps } from "streamdown";
 import { MERMAID_FONT_SIZE, renderMermaid } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
-import { chartSize, useChartFont, useSessionMermaid } from "@/components/session-overlay";
+import { chartSize, useChartFont, useMermaidNodeHover, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
 import { BUILTIN_MERMAID_LANGUAGE, PluginCodeBlock } from "@/components/plugin-renderers";
 
@@ -164,6 +164,9 @@ function MermaidInline({ chart }: { chart: string }) {
 	// (including sizes above 16px) and shrinks to fit narrow columns — in SSR
 	// and on live font-size changes without an extra effect pass.
 	const capEm = useMemo(() => (svg ? chartSize(svg).w / MERMAID_FONT_SIZE : null), [svg]);
+	// Node hover: one delegated pointer pair on the holder lights the hovered
+	// node's edges and their labels; the node itself stays plain.
+	const hover = useMermaidNodeHover(svg);
 
 	if (incomplete) {
 		return (
@@ -183,6 +186,7 @@ function MermaidInline({ chart }: { chart: string }) {
 				ref={holderRef}
 				className="mx-auto flex w-full justify-center"
 				style={capEm === null ? undefined : { maxWidth: `${capEm}em` }}
+				{...hover}
 				dangerouslySetInnerHTML={{ __html: svg ?? "" }}
 			/>
 			{!displayOnly && <div className="absolute top-0 right-0 flex items-start gap-0.5">

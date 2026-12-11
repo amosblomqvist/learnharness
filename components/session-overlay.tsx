@@ -1,10 +1,10 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
-import { renderMermaid, resolvedChartFont } from "@/components/mermaid-render";
+import { highlightNodeEdges, renderMermaid, resolvedChartFont } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { Hint } from "@/components/ui/hint";
 import { SvgImage } from "@/components/artifacts/svg-image";
@@ -107,6 +107,45 @@ export function useChartFont(targetRef?: RefObject<Element | null>): { fontFamil
 	return state;
 }
 
+/** The delegated pointer handlers behind {@link useMermaidNodeHover}, split
+ *  out so tests can drive them with real events. One pointerover/pointerout
+ *  pair per chart holder, no per-edge listeners: hovering a node lights the
+ *  edges connected to it (components/mermaid-render.ts) on hover-capable
+ *  pointers; touch taps never leave a sticky highlight. */
+export function mermaidNodeHoverHandlers(hovered: { current: string | null }) {
+	const light = (holder: HTMLElement, id: string | null) => {
+		hovered.current = id;
+		const root = holder.querySelector("svg.pele");
+		if (root) highlightNodeEdges(root, id);
+	};
+	return {
+		onPointerOver: (e: ReactPointerEvent<HTMLElement>) => {
+			if (e.pointerType === "touch") return;
+			const id = (e.target as Element).closest?.("g.pele-node[data-id]")?.getAttribute("data-id") ?? null;
+			if (id === null || id === hovered.current) return;
+			light(e.currentTarget, id);
+		},
+		onPointerOut: (e: ReactPointerEvent<HTMLElement>) => {
+			if (hovered.current === null) return;
+			const node = (e.target as Element).closest?.("g.pele-node[data-id]");
+			if (!node) return;
+			const to = e.relatedTarget;
+			if (to instanceof Node && node.contains(to)) return;
+			light(e.currentTarget, null);
+		},
+	};
+}
+
+/** Node hover state for one chart holder. The svg string is the reset key:
+ *  a re-render replaces the DOM under the pointer. */
+export function useMermaidNodeHover(svg: string | null) {
+	const hovered = useRef<string | null>(null);
+	useEffect(() => {
+		hovered.current = null;
+	}, [svg]);
+	return mermaidNodeHoverHandlers(hovered);
+}
+
 /** The diagram focus: the chart at natural size inside a pan/zoom viewport
  *  (the plan popup's fit-floor semantics — fitGraphView/zoomedGraphView in
  *  pan-zoom.ts), Esc/X close. Renders its own copy of the chart synchronously
@@ -141,6 +180,7 @@ export function MermaidOverlay({
 	}, [image, rawSvg, chart, chartFont, fontEpoch, chartId, attempt]);
 	const svg = image ? null : rawSvg !== undefined ? rawSvg : (diagram?.svg ?? null);
 	const error = image || rawSvg !== undefined ? null : (diagram?.error ?? null);
+	const hover = useMermaidNodeHover(svg);
 
 	const layer = useInteractionLayer({
 		kind: "view", enabled: true, rootRef,
@@ -316,6 +356,7 @@ export function MermaidOverlay({
 								<div
 									data-lh-overlay-chart
 									className="[&_svg]:h-auto [&_svg]:w-full"
+									{...hover}
 									dangerouslySetInnerHTML={{ __html: svg ?? "" }}
 								/>
 							)}
