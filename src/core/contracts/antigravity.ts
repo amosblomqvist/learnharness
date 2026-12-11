@@ -1,3 +1,5 @@
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+
 export const ANTIGRAVITY_PROVIDER = "antigravity";
 
 export const ANTIGRAVITY_PROFILE_DIRNAME = "antigravity-profile";
@@ -18,6 +20,8 @@ export interface AntigravitySettings {
 	allowBackgroundUse?: boolean;
 	/** Opt-in: absent defaults to `false`; hides Antigravity from plugin catalogs and blocks plugin inference. */
 	allowPluginInference?: boolean;
+	/** Summarizer for Antigravity session compaction; absent follows the cheap slot. */
+	compactionModel?: { provider: string; id: string; thinkingLevel?: ThinkingLevel };
 }
 
 export type AntigravityRuntimeSource = "env" | "custom" | "managed" | "cli";

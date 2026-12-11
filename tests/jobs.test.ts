@@ -53,7 +53,10 @@ import { runningTurn } from "../src/server/turn-runs.ts";
 import {
 	abortJob,
 	deliverJobResult,
+	followUpsReleased,
+	gatedFollowUps,
 	noteSteersDurable,
+	releaseFollowUps,
 	discardChatDeliveries,
 	reconcileUserSteers,
 	recoverStaleJobs,
@@ -75,6 +78,8 @@ import { providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts"
 import type { PiEngine } from "../src/agent/models.ts";
 import type { SearchProvider } from "../src/core/search.ts";
 import { PATHS } from "../config.ts";
+import { settingsStore } from "../src/store/settings.ts";
+import { ANTIGRAVITY_PROVIDER } from "../src/core/contracts/antigravity.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
 import { subscribe } from "../src/core/events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -1967,5 +1972,95 @@ describe("composer steering: steerLiveChat + the deliver-or-requeue lifecycle", 
 		assert.deepEqual((next.handed[0] as { id: string }).id, "steer_s1");
 		unregisterLiveAgent(chatId);
 		reconcileUserSteers(chatId, [stranded, delivered] as never); // cleanup
+	});
+});
+
+describe("Antigravity without background use: results wait for the learner", () => {
+	const original = settingsStore.readSettings;
+	before(() => {
+		settingsStore.readSettings = () => ({
+			version: 1,
+			antigravity: { enabled: true, allowBackgroundUse: false },
+			models: { strong: { model: { provider: ANTIGRAVITY_PROVIDER, id: "gemini-4-neon" } } },
+		});
+	});
+	after(() => { settingsStore.readSettings = original; });
+
+	function resultChat(): { chatId: string; steer: SteerMessage } {
+		const chat = chatStore.createChat("Test: gated results");
+		trackChat(chat.id);
+		chatStore.saveMessages(chat.id, [{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never]);
+		const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "call-gated" });
+		trackJob(job.id);
+		const result: ResearchResult = { brief: "Done.", sources: [{ title: "s", url: "https://x.test" }] };
+		jobStore.updateJob(job.id, { result, status: "done", activity: "finished", delivery: { kind: "result", status: "pending" } });
+		return { chatId: chat.id, steer: buildSubagentSteer(jobStore.getJob(job.id)!, result) };
+	}
+	function agyAgent(): { handed: SteerMessage[]; agent: unknown } {
+		const handed: SteerMessage[] = [];
+		return { handed, agent: { state: { model: { provider: ANTIGRAVITY_PROVIDER, id: "gemini-4-neon" }, messages: [] }, steer: (m: SteerMessage) => handed.push(m) } };
+	}
+
+	it("never wakes on its own and rides only a learner-started run", async () => {
+		const { chatId, steer } = resultChat();
+		let fired = 0;
+		setTurnRunner(async () => { fired++; return 200; });
+		const delivery = deliverJobResult(steer);
+		await delay(300);
+		assert.equal(fired, 0, "no automatic Antigravity turn");
+		assert.deepEqual(gatedFollowUps(chatId), { results: 1, handoff: false });
+
+		const wake = agyAgent();
+		registerLiveAgent(chatId, wake.agent as never, false);
+		assert.equal(wake.handed.length, 0, "a non-learner run does not carry the result");
+		unregisterLiveAgent(chatId);
+
+		const learner = agyAgent();
+		assert.ok(beginTurn(chatId));
+		registerLiveAgent(chatId, learner.agent as never);
+		assert.deepEqual(learner.handed.map((m) => m.id), [steer.id], "the learner's run carries it from its first call");
+		assert.equal(gatedFollowUps(chatId), null);
+		chatStore.saveMessages(chatId, [...chatStore.getChat(chatId)!.messages, steer]);
+		unregisterLiveAgent(chatId);
+		settleSteers(chatId, [steer]);
+		endTurn(chatId);
+		await delivery;
+		assert.equal(fired, 0);
+	});
+
+	it("one click runs the waiting results as a single learner-released wake", async () => {
+		const { chatId, steer } = resultChat();
+		const seen: { released: boolean; steers: string[] }[] = [];
+		setTurnRunner(async (cid, input) => {
+			seen.push({ released: followUpsReleased(cid), steers: (input as SteerInput).steers.map((s) => s.id) });
+			return 200;
+		});
+		const empty = chatStore.createChat("Test: nothing waits");
+		trackChat(empty.id);
+		assert.equal(releaseFollowUps(empty.id), false, "nothing waits");
+		const delivery = deliverJobResult(steer);
+		await delay(300);
+		assert.equal(seen.length, 0);
+		assert.equal(releaseFollowUps(chatId), true);
+		await delivery;
+		assert.deepEqual(seen, [{ released: true, steers: [steer.id] }]);
+		assert.equal(followUpsReleased(chatId), false, "the release covers one wake only");
+		assert.equal(gatedFollowUps(chatId), null);
+	});
+
+	it("the lesson start after the probe waits for Start lesson, and writing drops it", async () => {
+		const chat = chatStore.createChat("Test: gated handoff");
+		trackChat(chat.id);
+		chatStore.saveMessages(chat.id, nativeToolMessages("teach me calc", "probe_done", "call-pd", { ok: true }));
+		const fired: string[][] = [];
+		setTurnRunner(async (_cid, input) => { fired.push((input as SteerInput).steers.map((s) => s.id)); return 200; });
+		void deliverJobResult(buildProbeHandoffSteer(chat.id)).catch(() => {});
+		await delay(300);
+		assert.equal(fired.length, 0);
+		assert.deepEqual(gatedFollowUps(chat.id), { results: 0, handoff: true });
+
+		chatStore.saveMessages(chat.id, [...chatStore.getChat(chat.id)!.messages, { id: "u2", role: "user", content: "let's start", timestamp: 2 } as never]);
+		assert.equal(gatedFollowUps(chat.id), null, "the learner already started the lesson");
+		assert.equal(fired.length, 0);
 	});
 });

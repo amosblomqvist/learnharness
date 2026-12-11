@@ -130,6 +130,15 @@ export function resolveConversationSpec(
 	};
 }
 
+/** Antigravity session compaction: the explicit summarizer, else the cheap
+ *  slot. Null when neither names a model (compaction then stays off). */
+export function resolveAntigravityCompactionSpec(record: UserSettings | null): EffectiveModelSpec | null {
+	const chosen = record?.antigravity?.compactionModel;
+	if (chosen) return { provider: chosen.provider, id: chosen.id, thinkingLevel: chosen.thinkingLevel };
+	const cheap = resolveSlot(record?.models?.cheap);
+	return cheap ? { provider: cheap.provider, id: cheap.id, thinkingLevel: cheap.thinkingLevel } : null;
+}
+
 /** Side questions (#16): the chat's own conversation chain, under the
  *  optional agent.models.sideQuestion override (field by field). */
 export function resolveSideQuestionSpec(chat: ChatSettings | undefined, record: UserSettings | null): EffectiveModelSpec | null {

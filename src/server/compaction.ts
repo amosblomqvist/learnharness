@@ -108,9 +108,11 @@ export interface CompactionDeps {
 	/** Eligibility only for NEW runs; structural waits still apply. */
 	canStart?: () => boolean;
 	chatStore: ChatStore;
-	/** The chat's conversation engine — also the summarizer's. */
+	/** The chat's conversation engine — also the summarizer's unless summaryEngine is set. */
 	engine: PiEngine;
-	/** provider:id of the engine (usage + marker provenance). */
+	/** A different summarizer (Antigravity sessions summarize with a chosen model). */
+	summaryEngine?: PiEngine;
+	/** provider:id of the summarizer (usage + marker provenance). */
 	modelId: string;
 	/** The session kind (summarizer wording: tutor vs practice). */
 	kind: "teach" | "practice" | "probe";
@@ -288,6 +290,8 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	if (tokensBefore <= deps.thresholdTokens) return; // settled beneath while we waited
 
 	const antigravity = deps.engine.model.provider === ANTIGRAVITY_PROVIDER;
+	const summaryEngine = deps.summaryEngine ?? deps.engine;
+	const antigravitySummary = summaryEngine.model.provider === ANTIGRAVITY_PROVIDER;
 	const requestedCut = compactionCutIndex(messages, undefined, model);
 	const cut = antigravity && requestedCut > 0 ? Math.min(requestedCut, latestInputStart(messages)) : requestedCut;
 	if (cut <= 0 || cut >= messages.length) return; // no history can be dropped
@@ -325,18 +329,18 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		: span;
 	emit("compaction-changed", { chatId, running: true });
 	try {
-		const spanText = serializeForSummary(antigravity ? summaryMessages.map(antigravitySummaryInput) : summaryMessages);
+		const spanText = serializeForSummary(antigravitySummary ? summaryMessages.map(antigravitySummaryInput) : summaryMessages);
 		const fullSpan = priorSummary ? `[SYSTEM NOTE — prior compaction summary, still authoritative where not superseded]\n${priorSummary}\n\n${spanText}` : spanText;
 		const planTreeText = planTreeToText(record.tree, messages);
 		const buildPrompt = (text: string) => buildCompactionPrompt({ spanText: text, planTreeText, kind: deps.kind });
 		const summarize = deps.summarize ?? subagentSummarizer;
 		const usages: Usage[] = [];
 		const summarizeChunk = async (prompt: string) => {
-			const result = await summarize(prompt, deps.engine);
+			const result = await summarize(prompt, summaryEngine);
 			usages.push(result.usage);
 			return result;
 		};
-		const trimmed = antigravity
+		const trimmed = antigravitySummary
 			? await summarizeAntigravity(fullSpan, buildPrompt, summarizeChunk)
 			: (await summarizeChunk(buildPrompt(fullSpan))).summary.trim();
 		if (!trimmed) return;

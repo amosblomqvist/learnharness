@@ -137,6 +137,8 @@ interface WakeState {
 	automaticDeferred: WeakSet<Agent>;
 	/** Chats whose probe-handoff wake failed; suppressed on poll until a foreground run, delivery, or restart. */
 	failedHandoffs: Set<string>;
+	/** Antigravity chats without background use whose learner clicked to receive waiting results: one wake. */
+	released: Set<string>;
 }
 
 interface LhWakeGlobal {
@@ -145,8 +147,9 @@ interface LhWakeGlobal {
 
 function state(): WakeState {
 	const g = globalThis as typeof globalThis & LhWakeGlobal;
-	const s = (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet(), failedHandoffs: new Set() });
+	const s = (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet(), failedHandoffs: new Set(), released: new Set() });
 	s.failedHandoffs ??= new Set();
+	s.released ??= new Set();
 	return s;
 }
 
@@ -272,17 +275,24 @@ function queueSteer(chatId: string, steer: SteerMessage, first = false): QueuedS
  *  coalescing). */
 export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean {
 	if (agent && state().automaticDeferred.has(agent)) return false;
+	if (state().released.has(chatId)) return true;
 	const provider = agent?.state?.model?.provider ?? resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityBackgroundAllowed();
 	return connectionBackgroundAllowed(provider);
 }
 
-function handOffEligible(chatId: string, agent: Agent): void {
+/** Antigravity without background use: waiting results ride the learner's
+ *  own run from its first LLM call, so they never cost an extra turn. */
+function learnerCarriesResults(agent: Agent, learnerStart: boolean): boolean {
+	return learnerStart && agent.state?.model?.provider === ANTIGRAVITY_PROVIDER && !state().automaticDeferred.has(agent);
+}
+
+function handOffEligible(chatId: string, agent: Agent, learnerStart = false): void {
 	const queue = state().queues.get(chatId);
 	// Keep automatic results in their owning registry. Never mix them into a
 	// foreground batch without express account consent. Learner steers below
 	// remain deliverable, including the first poll of an answer run.
-	if (automaticFollowUpAllowed(chatId, agent) && queue && queue.length > 0) {
+	if ((automaticFollowUpAllowed(chatId, agent) || learnerCarriesResults(agent, learnerStart)) && queue && queue.length > 0) {
 		for (const entry of queue) {
 			if (!entry.waking && !entry.deferred && entry.handedTo !== agent && entry.steer.customType !== "probe-handoff") {
 				agent.steer(entry.steer);
@@ -319,7 +329,42 @@ export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = 
 		if (allowDeferred) entry.deferred = false;
 		if (entry.waking && wakeSteerIds?.has(entry.steer.id)) entry.wakeAgent = agent;
 	}
-	handOffEligible(chatId, agent);
+	handOffEligible(chatId, agent, allowDeferred);
+}
+
+/** Results (and a pending lesson start) that wait for the learner because
+ *  Antigravity background use is off. Null when nothing waits on a click. */
+export function gatedFollowUps(chatId: string): { results: number; handoff: boolean } | null {
+	if (isTurnRunning(chatId) || automaticFollowUpAllowed(chatId)) return null;
+	const provider = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
+	if (provider !== ANTIGRAVITY_PROVIDER) return null;
+	restorePendingDeliveries(chatId);
+	// The learner already started the lesson by writing: the handoff is no longer owed.
+	const messages = stores.chatStore.getChat(chatId)?.messages ?? [];
+	for (const entry of state().queues.get(chatId) ?? []) {
+		if (entry.steer.customType === "probe-handoff" && !entry.waking && !probeHandoffOwed(messages)) completeEntry(chatId, entry);
+	}
+	const pending = (state().queues.get(chatId) ?? []).filter((entry) => !entry.handedTo && !entry.waking);
+	if (pending.length === 0) return null;
+	return {
+		results: pending.filter((entry) => entry.steer.customType !== "probe-handoff").length,
+		handoff: pending.some((entry) => entry.steer.customType === "probe-handoff"),
+	};
+}
+
+/** The learner's click: one foreground wake carrying every gated result. */
+export function releaseFollowUps(chatId: string): boolean {
+	if (!gatedFollowUps(chatId)) return false;
+	const s = state();
+	for (const entry of s.queues.get(chatId) ?? []) entry.deferred = false;
+	s.released.add(chatId);
+	void pump(chatId);
+	return true;
+}
+
+/** chat-handler: a steers turn the learner released runs in the foreground. */
+export function followUpsReleased(chatId: string): boolean {
+	return state().released.has(chatId);
 }
 
 /** A parked user steer: the message plus the agent it was last handed to
@@ -621,6 +666,7 @@ async function pump(chatId: string): Promise<void> {
 				console.error(`[steer ${steers.map((x) => x.id).join(",")}] wake turn crashed:`, err);
 				return -1;
 			});
+			if (status !== 409) s.released.delete(chatId);
 			const saved = stores.chatStore.getChat(chatId);
 			if (saved) noteSteersDurable(chatId, saved.messages);
 			const owned = fire.filter((entry) => s.queues.get(chatId)?.includes(entry));
@@ -644,6 +690,7 @@ async function pump(chatId: string): Promise<void> {
 		}
 	} finally {
 		s.pumping.delete(chatId);
+		s.released.delete(chatId);
 		// A steer may have arrived between the last check and the finally —
 		// restart the pump rather than strand it. Entries already handed to
 		// a live run are NOT stragglers (settleSteers owns their resurrection)

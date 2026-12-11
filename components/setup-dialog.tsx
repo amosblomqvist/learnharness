@@ -52,7 +52,7 @@ import { type ProviderKeyInfo, CUSTOM_PROVIDER_INFO, CustomEndpointSetup } from 
 import { ProviderMenuList } from "@/components/settings/model-menu";
 import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess, SubscriptionConnections } from "@/components/settings/subscription-connections";
-import { AntigravityBackgroundAccess } from "@/components/settings/antigravity-status";
+import { AntigravityBackgroundOffNote, antigravityBackgroundModels, useAntigravityBackgroundAllowed } from "@/components/settings/antigravity-status";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
 import { ThinkingMenuList } from "@/components/settings/model-menu";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
@@ -261,6 +261,7 @@ export function SetupDialog(props: SetupDialogProps) {
 function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	const controller = useInteractionLayers();
 	const { catalog, failed, refresh } = useModelCatalog();
+	const antigravityBackground = useAntigravityBackgroundAllowed();
 	const catalogFailure = failed
 		? MODEL_CATALOG_LOAD_ERROR
 		: catalog?.providers.find((provider) => provider.catalogError)?.catalogError;
@@ -475,7 +476,8 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 							const metadata = catalog?.models.find((m) => m.id === entry?.id && m.provider === entry.provider);
 							// Unavailable metadata cannot erase or clamp a saved preference.
 							const levelsForEntry = metadata?.supportedLevels ?? (entry ? Object.keys(THINKING_LABEL) : []);
-							const available = catalog?.models ?? (failed ? [] : undefined);
+							const allModels = catalog?.models ?? (failed ? [] : undefined);
+							const available = slot === "strong" ? allModels : antigravityBackgroundModels(allModels, antigravityBackground);
 							const slotCatalog = slot === "vision"
 								? available?.filter((m) => m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id)
 								: available;
@@ -493,7 +495,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 										)}
 									</span>
 									<span className="text-xs text-muted-foreground/70">{SLOT_META[slot].roster}</span>
-									{slot !== "strong" && <><ChatGPTBackgroundAccess provider={entry?.provider} /><NativeSubscriptionBackgroundAccess provider={entry?.provider} /><AntigravityBackgroundAccess provider={entry?.provider} /></>}
+									{slot !== "strong" && <><ChatGPTBackgroundAccess provider={entry?.provider} /><NativeSubscriptionBackgroundAccess provider={entry?.provider} /><AntigravityBackgroundOffNote provider={entry?.provider} allowed={antigravityBackground} /></>}
 									<div className="flex items-center gap-2">
 										<div className="relative flex-1">
 											<Hint label={entry ? `${entry.provider}:${entry.id}` : "Pick a model…"}>

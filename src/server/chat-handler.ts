@@ -20,6 +20,7 @@ import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
 import {
 	deliverJobResult,
+	followUpsReleased,
 	noteSteersDurable,
 	reconcileUserSteers,
 	registerLiveAgent,
@@ -47,6 +48,7 @@ import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
+	resolveAntigravityCompactionSpec,
 	resolveConversationSpec,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
@@ -111,6 +113,17 @@ function connectionBackgroundAllowed(provider: string): boolean {
 		subscriptionBackgroundAllowed(provider) &&
 		(provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider))
 	);
+}
+
+/** Antigravity sessions summarize with the chosen compaction model (default:
+ *  the cheap slot), never implicitly with agy. undefined = use the session
+ *  engine (other providers); null = no usable summarizer, compaction stays off. */
+function compactionSummarizer(sessionProvider: string): { engine: PiEngine; provider: string } | null | undefined {
+	if (sessionProvider !== ANTIGRAVITY_PROVIDER) return undefined;
+	const spec = resolveAntigravityCompactionSpec(stores.settingsStore.readSettings());
+	if (!spec || !providerKeyPresent(spec.provider) || !connectionBackgroundAllowed(spec.provider)) return null;
+	try { return { engine: piEngineForSpec(spec, true, undefined, retentionForSlot("cheap")), provider: spec.provider }; }
+	catch { return null; }
 }
 
 function backgroundUseRefusal(provider: string): string | null {
@@ -363,7 +376,9 @@ export async function handleChatInput(
 		return Response.json(envelope, { status: 503 });
 	}
 
-	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
+	// A learner-released Antigravity wake (the waiting-results click) is a foreground turn.
+	const learnerReleased = input.type === "steers" && conversation.provider === ANTIGRAVITY_PROVIDER && followUpsReleased(chatId);
+	const callPurpose = { background: (input.type === "steers" && !learnerReleased) || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
 	if (callPurpose.background && conversation.provider === ANTIGRAVITY_PROVIDER && !antigravityBackgroundAllowed()) {
 		return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 	}
@@ -453,12 +468,14 @@ export async function handleChatInput(
 	};
 	const sideBudgetError = () => new Error(SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
+	const summarizer = compactionSummarizer(conversation.provider);
 	await ensureCompacted(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
-			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
-			modelId: modelIdForCompaction,
+			...(summarizer ? { summaryEngine: summarizer.engine } : {}),
+			canStart: () => !isTurnRunning(chatId) && summarizer !== null && connectionBackgroundAllowed(summarizer?.provider ?? conversation.provider),
+			modelId: summarizer ? `${summarizer.engine.model.provider}:${summarizer.engine.model.id}` : modelIdForCompaction,
 			kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
@@ -1009,7 +1026,9 @@ export async function handleChatInput(
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
-						if (!spec || !connectionBackgroundAllowed(spec.provider)) return null;
+						if (!spec) return null;
+						const kickSummarizer = compactionSummarizer(spec.provider);
+						if (kickSummarizer === null || (!kickSummarizer && !connectionBackgroundAllowed(spec.provider))) return null;
 						let kickEngine: PiEngine;
 						try { kickEngine = piEngineForSpec(spec, true, undefined, retentionForSlot("strong")); } catch { return null; }
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
@@ -1022,8 +1041,9 @@ export async function handleChatInput(
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
-							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
-							modelId: kickModelId,
+							...(kickSummarizer ? { summaryEngine: kickSummarizer.engine } : {}),
+							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(kickSummarizer?.provider ?? spec.provider),
+							modelId: kickSummarizer ? `${kickSummarizer.engine.model.provider}:${kickSummarizer.engine.model.id}` : kickModelId,
 							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
 							includeReasoning: fresh.compaction.includeReasoning,
 							thresholdTokens: compactionThresholdForModel(

@@ -987,6 +987,14 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 			if (typeof rec.autoRetryEmptyResponses === "boolean") antigravity.autoRetryEmptyResponses = rec.autoRetryEmptyResponses;
 			if (typeof rec.allowBackgroundUse === "boolean") antigravity.allowBackgroundUse = rec.allowBackgroundUse;
 			if (typeof rec.allowPluginInference === "boolean") antigravity.allowPluginInference = rec.allowPluginInference;
+			const compaction = rec.compactionModel as { provider?: unknown; id?: unknown; thinkingLevel?: unknown } | null | undefined;
+			if (compaction && typeof compaction === "object" && typeof compaction.provider === "string" && typeof compaction.id === "string") {
+				antigravity.compactionModel = {
+					provider: compaction.provider,
+					id: compaction.id,
+					...(typeof compaction.thinkingLevel === "string" ? { thinkingLevel: compaction.thinkingLevel as ThinkingLevel } : {}),
+				};
+			}
 			if (typeof rec.binaryPath === "string" && !rec.binaryPath.includes("\0") && rec.binaryPath.trim()) {
 				antigravity.binaryPath = rec.binaryPath.trim();
 			}

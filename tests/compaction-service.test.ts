@@ -125,6 +125,29 @@ describe("Antigravity compaction", () => {
 		return { id, old, current, question, answer, saved, deps };
 	}
 
+	it("summarizes an Antigravity session with a separate summaryEngine in one prompt, keeping the session's cut", async () => {
+		const { id, current, saved, deps } = fixture();
+		const summaryEngine = { model: { provider: "faux", id: "cheap", contextWindow: 1_000_000 } } as CompactionDeps["engine"];
+		const engines: unknown[] = [];
+		await ensureCompacted({
+			...deps,
+			summaryEngine,
+			modelId: "faux:cheap",
+			summarize: async (prompt, engine) => {
+				engines.push(engine);
+				assert.ok(!prompt.includes("[NEXT TRANSCRIPT SECTION]"));
+				return { summary: "Summary by the cheap model", usage: summaryUsage };
+			},
+		}, id);
+		assert.deepEqual(engines, [summaryEngine], "one summarizer call, on the chosen engine, never chunked for agy");
+		const record = chatStore.getChat(id)!;
+		const marker = activeCompactionOf(record.messages)!;
+		assert.ok(marker.content.includes("Summary by the cheap model"));
+		assert.equal(marker.details.model, "faux:cheap");
+		assert.equal(marker.details.firstKeptMessageId, current.id, "the Antigravity session still keeps the latest learner input");
+		assert.ok(saved.length > 0);
+	});
+
 	it("summarizes each UTF-8 byte in chronological order and retains the question, answer, and image", async () => {
 		const { id, old, current, answer, saved, deps } = fixture();
 		const chunks: string[] = [];

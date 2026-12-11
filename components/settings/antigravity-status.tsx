@@ -1,8 +1,10 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+	ANTIGRAVITY_PROVIDER,
 	type AntigravityInstallProgress,
 	type AntigravityRuntimeSource,
+	type AntigravitySettings,
 	type AntigravityStatus,
 	type UserSettings,
 } from "@/src/core";
@@ -11,7 +13,11 @@ import { antigravityUsageParts } from "@/components/usage-format";
 import { Button } from "@/components/ui/button";
 import { AntigravityRiskDetails } from "./antigravity-risk-details";
 import { ConnectionDialog, ConnectionFooter } from "./connection-controls";
-import { SettingsRow, Toggle } from "./controls";
+import { SettingsMenuTrigger, SettingsRow, Toggle } from "./controls";
+import { ModelMenuList } from "./model-menu";
+import { MenuShell } from "@/components/menu-shell";
+import { useModelCatalog } from "@/components/model-catalog";
+import { prettyModel } from "@/components/usage-format";
 
 function AntigravityTermsNotice({ className, testId }: { className: string; testId: string }) {
 	return (
@@ -130,6 +136,7 @@ export function AntigravityInstallationStatus() {
 	const [autoRetryEmptyResponses, setAutoRetryEmptyResponses] = useState(false);
 	const [allowBackgroundUse, setAllowBackgroundUse] = useState(false);
 	const [allowPluginInference, setAllowPluginInference] = useState(false);
+	const [compactionModel, setCompactionModel] = useState<AntigravitySettings["compactionModel"]>();
 	const [binaryPath, setBinaryPath] = useState("");
 	const [draftPath, setDraftPath] = useState("");
 	const [loaded, setLoaded] = useState(false);
@@ -216,6 +223,7 @@ export function AntigravityInstallationStatus() {
 				setAutoRetryEmptyResponses(body.settings?.antigravity?.autoRetryEmptyResponses === true);
 				setAllowBackgroundUse(body.settings?.antigravity?.allowBackgroundUse === true);
 				setAllowPluginInference(body.settings?.antigravity?.allowPluginInference === true);
+				setCompactionModel(body.settings?.antigravity?.compactionModel);
 				setBinaryPath(nextBinaryPath);
 				setDraftPath((prev) => (markUnloaded || prev === prevBinaryPath ? nextBinaryPath : prev));
 				setLoaded(true);
@@ -354,6 +362,7 @@ export function AntigravityInstallationStatus() {
 		nextAckContextPreloading = ackContextPreloading,
 		nextAllowPluginInference = allowPluginInference,
 		nextAutoRetryEmptyResponses = autoRetryEmptyResponses,
+		nextCompactionModel = compactionModel,
 	): Promise<boolean> => {
 		const controller = new AbortController();
 		settingsWrite.current = controller;
@@ -375,6 +384,7 @@ export function AntigravityInstallationStatus() {
 			autoRetryEmptyResponses: nextAutoRetryEmptyResponses,
 			allowBackgroundUse: nextAllowBackgroundUse,
 			allowPluginInference: nextAllowPluginInference,
+			...(nextCompactionModel ? { compactionModel: nextCompactionModel } : {}),
 			...(trimmedPath ? { binaryPath: trimmedPath } : {}),
 		};
 		try {
@@ -399,6 +409,7 @@ export function AntigravityInstallationStatus() {
 				setAutoRetryEmptyResponses(body.settings.antigravity.autoRetryEmptyResponses === true);
 				setAllowBackgroundUse(body.settings.antigravity.allowBackgroundUse === true);
 				setAllowPluginInference(body.settings.antigravity.allowPluginInference === true);
+				setCompactionModel(body.settings.antigravity.compactionModel);
 				setBinaryPath(savedPath);
 				setDraftPath(savedPath);
 				notifySettingsSaved("antigravity");
@@ -1024,6 +1035,27 @@ export function AntigravityInstallationStatus() {
 								</form>
 							</section>
 							<section className="space-y-2">
+								<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Session compaction</h3>
+								<AntigravityCompactionModelRow
+									value={compactionModel}
+									allowBackgroundUse={allowBackgroundUse}
+									disabled={!loaded || saving}
+									onChange={(next) =>
+										void saveSettings(
+											enabled,
+											binaryPath,
+											autoUpdate,
+											disableTelemetry,
+											allowBackgroundUse,
+											ackContextPreloading,
+											allowPluginInference,
+											autoRetryEmptyResponses,
+											next,
+										)
+									}
+								/>
+							</section>
+							<section className="space-y-2">
 								<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Model usage</h3>
 								<p data-testid="antigravity-usage-notice" className="text-xs text-warning">
 									These options are off by default. They may conflict with{" "}
@@ -1059,7 +1091,7 @@ export function AntigravityInstallationStatus() {
 										}
 									/>
 								</SettingsRow>
-								<SettingsRow label="Allow background use" hint={"Use Antigravity for automatic compaction, follow-ups, background jobs and graph extraction. Moderate to high risk."}>
+								<SettingsRow label="Allow background use" hint={"Let Antigravity models run background jobs, graph extraction and compaction, and continue a lesson with finished results without waiting for your click. Moderate to high risk."}>
 									<Toggle
 										label="Allow background use"
 										checked={allowBackgroundUse}
@@ -1067,7 +1099,7 @@ export function AntigravityInstallationStatus() {
 										onChange={(next) => void saveSettings(enabled, binaryPath, autoUpdate, disableTelemetry, next)}
 									/>
 								</SettingsRow>
-								<SettingsRow label="Allow plugin inference" hint={"Let LearnHarness plugins call Antigravity directly. Background plugin calls also require Allow background use. Moderate risk depending on plugin implementation."}>
+								<SettingsRow label="Allow plugin inference" hint={"Let LearnHarness plugins call Antigravity directly. Plugins choose their own model; Flashcards follows the cheap slot unless you pick a model in its settings. Background plugin calls also require Allow background use. Moderate risk depending on plugin implementation."}>
 									<Toggle
 										label="Allow plugin inference"
 										checked={allowPluginInference}
@@ -1239,81 +1271,111 @@ export function AntigravityInstallationStatus() {
 	);
 }
 
-/** Contextual background-use opt-in rendered beside non-strong model pickers only when enabled and off. */
-export function AntigravityBackgroundAccess({ provider }: { provider: string | undefined }) {
-	const [state, setState] = useState<{ enabled: boolean; allowBackgroundUse: boolean } | null>(null);
-	const [saving, setSaving] = useState(false);
+/** The summarizer for Antigravity session compaction: an explicit model or the cheap slot. */
+function AntigravityCompactionModelRow({ value, allowBackgroundUse, disabled, onChange }: {
+	value: AntigravitySettings["compactionModel"];
+	allowBackgroundUse: boolean;
+	disabled: boolean;
+	onChange: (next: AntigravitySettings["compactionModel"]) => void;
+}) {
+	const { catalog } = useModelCatalog();
+	const [open, setOpen] = useState(false);
+	const cheap = catalog?.slots?.cheap?.model;
+	const effective = value ?? cheap;
+	const label = value ? prettyModel(value.id) : cheap ? `Cheap slot (${prettyModel(cheap.id)})` : "Cheap slot";
+	return (
+		<SettingsRow
+			label="Compaction model"
+			hint={
+				<>
+					Summarizes long Antigravity sessions. Follows the cheap slot unless you choose a model.
+					{!effective && <span data-testid="antigravity-compaction-off" className="block text-warning">No model is set, so compaction stays off.</span>}
+					<AntigravityBackgroundOffNote provider={effective?.provider} allowed={allowBackgroundUse} />
+				</>
+			}
+		>
+			<span className="relative">
+				<SettingsMenuTrigger
+					value={label}
+					aria-label="Compaction model"
+					data-testid="antigravity-compaction-model"
+					aria-expanded={open}
+					disabled={disabled}
+					className="min-w-40"
+					onClick={() => setOpen(!open)}
+				/>
+				{open && (
+					<MenuShell
+						preferredSide="down"
+						anchorTestid="antigravity-compaction-model"
+						testid="antigravity-compaction-model-menu"
+						onClose={() => { setOpen(false); return "closed"; }}
+						menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+					>
+						<button
+							type="button"
+							data-testid="antigravity-compaction-follow-cheap"
+							className="rounded-md px-2 py-1.5 text-left hover:bg-muted"
+							onClick={() => { setOpen(false); onChange(undefined); }}
+						>
+							Follow cheap slot{cheap ? ` (${prettyModel(cheap.id)})` : ""}
+						</button>
+						<ModelMenuList
+							models={antigravityBackgroundModels(catalog?.models, allowBackgroundUse)}
+							effectiveId={value?.id}
+							effectiveProvider={value?.provider}
+							onPick={(entry) => { setOpen(false); onChange({ provider: entry.provider, id: entry.id }); }}
+						/>
+					</MenuShell>
+				)}
+			</span>
+		</SettingsRow>
+	);
+}
 
+/** Whether Antigravity may run helper agents (enabled and background use on).
+ *  Undefined until the settings read lands; a caller that already holds the
+ *  settings record passes it and skips the mount read. */
+export function useAntigravityBackgroundAllowed(known?: AntigravitySettings | null): boolean | undefined {
+	const initial = known === undefined ? undefined : known?.enabled === true && known.allowBackgroundUse === true;
+	const [allowed, setAllowed] = useState<boolean | undefined>(initial);
 	const load = useCallback(async (signal?: AbortSignal) => {
 		try {
 			const response = await fetch("/api/settings", { cache: "no-store", signal });
 			if (!response.ok) return;
 			const body = (await response.json()) as { settings: UserSettings | null };
-			if (!signal?.aborted) {
-				setState({
-					enabled: body.settings?.antigravity?.enabled === true,
-					allowBackgroundUse: body.settings?.antigravity?.allowBackgroundUse === true,
-				});
-			}
+			if (!signal?.aborted) setAllowed(body.settings?.antigravity?.enabled === true && body.settings.antigravity.allowBackgroundUse === true);
 		} catch {
 			// Best-effort read
 		}
 	}, []);
-
+	const knownByCaller = known !== undefined;
 	useEffect(() => {
-		if (provider !== "antigravity") return;
+		if (knownByCaller) return;
 		const controller = new AbortController();
 		void load(controller.signal);
 		return () => controller.abort();
-	}, [provider, load]);
-
+	}, [load, knownByCaller]);
+	useEffect(() => {
+		if (initial !== undefined) setAllowed(initial);
+	}, [initial]);
 	useSettingsSaved((section) => {
-		if (section === "antigravity" && provider === "antigravity") void load();
+		if (section === "antigravity") void load();
 	});
+	return allowed;
+}
 
-	if (provider !== "antigravity" || !state?.enabled || state.allowBackgroundUse) return null;
+/** Background-tier pickers (cheap, vision, compaction) list Antigravity only while background use is on. */
+export function antigravityBackgroundModels<T extends { provider: string }>(models: T[] | undefined, allowed: boolean | undefined): T[] | undefined {
+	return allowed ? models : models?.filter((model) => model.provider !== ANTIGRAVITY_PROVIDER);
+}
 
-	const enable = async () => {
-		setSaving(true);
-		try {
-			const currentRes = await fetch("/api/settings", { cache: "no-store" });
-			const currentBody = currentRes.ok ? ((await currentRes.json()) as { settings: UserSettings | null }) : null;
-			const current = currentBody?.settings?.antigravity;
-			const payload = {
-				enabled: true,
-				autoUpdate: current?.autoUpdate !== false,
-				disableTelemetry: current?.disableTelemetry !== false,
-				ackContextPreloading: current?.ackContextPreloading === true,
-				autoRetryEmptyResponses: current?.autoRetryEmptyResponses === true,
-				allowBackgroundUse: true,
-				allowPluginInference: current?.allowPluginInference === true,
-				...(current?.binaryPath ? { binaryPath: current.binaryPath } : {}),
-			};
-			const response = await fetch("/api/settings/antigravity", {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(payload),
-			});
-			if (response.ok) {
-				setState({ enabled: true, allowBackgroundUse: true });
-				notifySettingsSaved("antigravity");
-			}
-		} finally {
-			setSaving(false);
-		}
-	};
-
+/** Marks a saved Antigravity pick that cannot run while background use is off. */
+export function AntigravityBackgroundOffNote({ provider, allowed }: { provider: string | undefined; allowed: boolean | undefined }) {
+	if (provider !== ANTIGRAVITY_PROVIDER || allowed !== false) return null;
 	return (
-		<Button
-			type="button"
-			size="xs"
-			variant="ghost"
-			className="cursor-pointer"
-			disabled={saving}
-			onClick={() => void enable()}
-			data-testid="antigravity-enable-background"
-		>
-			Enable background use
-		</Button>
+		<span data-testid="antigravity-background-off" className="block text-xs text-warning">
+			Background use is off for Antigravity. Choose another model.
+		</span>
 	);
 }

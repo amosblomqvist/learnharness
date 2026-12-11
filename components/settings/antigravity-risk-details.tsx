@@ -74,7 +74,7 @@ const OPT_IN_FACTORS = [
 		name: "Allow background use",
 		tier: "Moderate to high",
 		detail:
-			"Enables automatic compaction chunks, queued follow-up wakes, background subagent jobs, graph extraction, and (with plugin inference) background plugin calls without a direct user turn.",
+			"Allows Antigravity as the compaction model, queued follow-up wakes without a click, background subagent jobs, graph extraction, and (with plugin inference) background plugin calls without a direct user turn.",
 	},
 ] as const;
 

@@ -432,3 +432,27 @@ describe("parseAntigravitySettingsBody & sanitizeUserSettings (autoRetryEmptyRes
 		assert.equal(valid?.antigravity?.autoRetryEmptyResponses, true);
 	});
 });
+
+describe("parseAntigravitySettingsBody & sanitizeUserSettings (compactionModel)", () => {
+	it("parses an explicit summarizer, treats null as following the cheap slot, and rejects bad shapes", () => {
+		const chosen = parseAntigravitySettingsBody({ enabled: true, compactionModel: { provider: "openrouter", id: "cheap", thinkingLevel: "low" } });
+		assert.ok(chosen.ok);
+		assert.deepEqual(chosen.settings, { enabled: true, compactionModel: { provider: "openrouter", id: "cheap", thinkingLevel: "low" } });
+
+		const follow = parseAntigravitySettingsBody({ enabled: true, compactionModel: null });
+		assert.ok(follow.ok);
+		assert.deepEqual(follow.settings, { enabled: true });
+
+		for (const bad of ["x", 1, {}, { provider: "p" }, { provider: "p", id: "" }, { provider: "p", id: "i", thinkingLevel: 3 }]) {
+			const rejected = parseAntigravitySettingsBody({ enabled: true, compactionModel: bad });
+			assert.equal(rejected.ok, false);
+		}
+	});
+
+	it("sanitizes antigravity.compactionModel, dropping malformed values", () => {
+		const valid = sanitizeUserSettings({ version: 1, antigravity: { compactionModel: { provider: "p", id: "i" } } });
+		assert.deepEqual(valid?.antigravity?.compactionModel, { provider: "p", id: "i" });
+		const invalid = sanitizeUserSettings({ version: 1, antigravity: { compactionModel: { provider: 1 } } });
+		assert.equal(invalid?.antigravity?.compactionModel, undefined);
+	});
+});

@@ -141,6 +141,20 @@ export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<
 		if (typeof raw.allowPluginInference !== "boolean") return { ok: false, error: "allowPluginInference must be a boolean" };
 		settings.allowPluginInference = raw.allowPluginInference;
 	}
+	if (raw.compactionModel !== undefined && raw.compactionModel !== null) {
+		const model = asRecord(raw.compactionModel);
+		if (!model || typeof model.provider !== "string" || !model.provider || typeof model.id !== "string" || !model.id) {
+			return { ok: false, error: "compactionModel must be {provider, id, thinkingLevel?} or null" };
+		}
+		if (model.thinkingLevel !== undefined && typeof model.thinkingLevel !== "string") {
+			return { ok: false, error: "compactionModel.thinkingLevel must be a string" };
+		}
+		settings.compactionModel = {
+			provider: model.provider,
+			id: model.id,
+			...(model.thinkingLevel ? { thinkingLevel: model.thinkingLevel as ThinkingLevel } : {}),
+		};
+	}
 	if (raw.enabled !== undefined) {
 		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 		settings.enabled = raw.enabled;
