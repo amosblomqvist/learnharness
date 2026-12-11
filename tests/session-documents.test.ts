@@ -164,3 +164,16 @@ it("validation refusals create no session", async () => {
 
 	assert.equal(chatStore.listChats().length, before, "no session was created by any refusal");
 });
+
+it("multipart create refuses a request field that parses to a non-object without creating a session", async () => {
+	const before = chatStore.listChats().length;
+	for (const request of ["null", "42", "[]", "\"text\""]) {
+		const form = new FormData();
+		form.append("request", request);
+		form.append("files", new File(["x"], "a.md"));
+		const res = await POST(new Request("http://test/api/chats", { method: "POST", body: form }));
+		assert.equal(res.status, 400, `request ${request}`);
+		assert.deepEqual(await res.json(), { error: "Invalid session request." });
+	}
+	assert.equal(chatStore.listChats().length, before, "no session was created");
+});
