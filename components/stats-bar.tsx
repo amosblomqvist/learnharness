@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ANTIGRAVITY_PROVIDER, type AntigravityStatus, contextWindowForModel, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
-import { antigravityUsageParts, formatTokens, formatUsd, planCostLabel, prettyModel, cliUsageLabel } from "@/components/usage-format";
+import { ANTIGRAVITY_USAGE_PLACEHOLDER, antigravityUsageParts, formatTokens, formatUsd, planCostLabel, prettyModel, cliUsageLabel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
@@ -104,8 +104,9 @@ export function StatsBar({
 	const providers = pricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
 	const cliProviders = turns.map((turn) => cliUsageLabel(turn.model)).filter((label) => label !== undefined);
 	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, [...providers, ...cliProviders]);
-	// Antigravity quota: re-read on every open (owner, 2026-12-10), showing only the
-	// shared quota group the CLI lists for the selected model's display name.
+	// Antigravity quota: each open reads the app-wide server cache, which re-reads the
+	// CLI only when older than 5 minutes ("stale"), showing only the shared quota
+	// group the CLI lists for the selected model's display name.
 	const antigravityModel = selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? selectedModel : undefined;
 	const [usageRequest, setUsageRequest] = useState(0);
 	const [usageResult, setUsageResult] = useState<{ request: number; usage: AntigravityStatus["usage"] }>();
@@ -115,7 +116,7 @@ export function StatsBar({
 		fetch("/api/antigravity", {
 			cache: "no-store",
 			signal: controller.signal,
-			headers: { "x-learnharness-antigravity": "1", "x-learnharness-antigravity-refresh": "1" },
+			headers: { "x-learnharness-antigravity": "1", "x-learnharness-antigravity-refresh": "stale" },
 		})
 			.then(async (response) => response.ok ? ((await response.json()) as AntigravityStatus).usage ?? null : null)
 			.catch(() => null)
@@ -124,9 +125,9 @@ export function StatsBar({
 	}, [usageRequest, antigravityModel]);
 	const antigravityModelName = antigravityModel && catalog?.models.find((m) => `${m.provider}:${m.id}` === antigravityModel)?.name;
 	const antigravityUsage = usageResult?.request !== usageRequest
-		? "Checking…"
+		? ""
 		: antigravityUsageParts(usageResult.usage?.find((group) => antigravityModelName && group.models.includes(antigravityModelName))?.buckets ?? [])
-			.map((part) => `${part.label} ${part.percent}`).join(" · ") || "Unavailable";
+			.map((part) => `${part.label} ${part.percent}`).join(" · ");
 
 	return (
 		<div
@@ -198,7 +199,7 @@ export function StatsBar({
 							{antigravityModel && (
 								<div data-testid="stats-antigravity-usage" className="flex justify-between gap-2">
 									<span>Remaining usage</span>
-									<span className="tabular-nums text-card-foreground">{antigravityUsage}</span>
+									<span className={`tabular-nums ${antigravityUsage ? "text-card-foreground" : "text-muted-foreground"}`}>{antigravityUsage || ANTIGRAVITY_USAGE_PLACEHOLDER}</span>
 								</div>
 							)}
 							{cacheHitRate !== null && (

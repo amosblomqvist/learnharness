@@ -4,6 +4,9 @@
  */
 
 /** Antigravity quota windows in reading order: the 5-hour limit first, then the rest as reported. */
+/** Shown while Antigravity usage is not loaded (or could not be read). */
+export const ANTIGRAVITY_USAGE_PLACEHOLDER = "5h ?? · week ??";
+
 export function antigravityUsageParts(buckets: readonly { id: string; name: string; window: string; remainingFraction: number }[]) {
 	return [...buckets]
 		.sort((a, b) => Number(b.window === "5h") - Number(a.window === "5h"))

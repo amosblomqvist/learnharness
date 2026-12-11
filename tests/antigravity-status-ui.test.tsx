@@ -1033,7 +1033,7 @@ test("Advanced keeps usage settings and terms together and saves each switch", a
 });
 
 
-test("account usage shows every window in one line beside Check usage, and disappears without verified account metadata", async () => {
+test("account usage shows every window in one line beside Refresh usage, and ?? without loaded usage or verified account metadata", async () => {
 	let current = makeStatus({
 		state: "ready", source: "cli", version: "1.5.27",
 		auth: { signedIn: true, phase: "idle", attemptId: null, authUrl: null, error: null, accountEmail: "learner@example.com" },
@@ -1053,17 +1053,20 @@ test("account usage shows every window in one line beside Check usage, and disap
 	const usage = () => document.querySelector('[data-testid="antigravity-usage"]');
 	assert.equal(authStatusText(), "Signed in with Google account learner@example.com");
 	assert.equal(usage()!.textContent, "Gemini: 5h 99% · week 38% | Claude / GPT: week 0%");
-	assert.equal(usage()!.nextElementSibling, checkUsageBtn(), "Check usage should follow the usage line");
-	assert.equal(checkUsageBtn()!.parentElement?.querySelector('[role="status"]'), null, "Check usage should sit below the status line");
+	assert.equal(usage()!.nextElementSibling, checkUsageBtn(), "Refresh usage should follow the usage line");
+	assert.equal(checkUsageBtn()!.parentElement?.querySelector('[role="status"]'), null, "Refresh usage should sit below the status line");
  assert.equal(usage()!.closest("details"), null);
  assert.equal(advanced().hasAttribute("open"), false);
+	assert.equal(checkUsageBtn()!.textContent, "Refresh usage");
+	assert.equal(usage()!.className.includes("text-muted-foreground"), true, "usage numbers stay grey");
+	assert.equal(usage()!.querySelector(".text-foreground"), null);
 	current = { ...current, usage: null };
 	await act(async () => checkAgainBtn()!.click());
-	assert.equal(usage(), null);
+	assert.equal(usage()!.textContent, "5h ?? · week ??");
 	current = { ...current, auth: { ...current.auth, accountEmail: null } };
 	await act(async () => checkAgainBtn()!.click());
 	assert.equal(authStatusText(), "Signed in with Google account");
-	assert.equal(usage(), null);
+	assert.equal(usage()!.textContent, "5h ?? · week ??");
 });
 
 
@@ -1119,7 +1122,7 @@ test("UI handles missing navigator.clipboard, rolls back failed path Clear, supp
 	}
 });
 
-test("Check usage button sits in the main row when signed in and ready, and initial mount omits refresh header", async () => {
+test("Refresh usage button sits in the main row when signed in and ready, and initial mount omits refresh header", async () => {
 	const refreshHeaders: Array<string | null> = [];
 	let signedIn = false;
 	let fetched = false;
@@ -1152,7 +1155,7 @@ test("Check usage button sits in the main row when signed in and ready, and init
 	});
 	await mount();
 	assert.equal(refreshHeaders[0], null);
-	assert.equal(checkUsageBtn(), null, "Check usage must not appear before sign-in");
+	assert.equal(checkUsageBtn(), null, "Refresh usage must not appear before sign-in");
 
 	await act(async () => root?.unmount());
 	host?.remove();
@@ -1160,9 +1163,9 @@ test("Check usage button sits in the main row when signed in and ready, and init
 	signedIn = true;
 	await mount();
 	assert.equal(refreshHeaders.at(-1), null, "mount while signed in must not force refresh");
-	assert.equal(document.querySelector('[data-testid="antigravity-usage"]'), null);
-	assert(checkUsageBtn(), "Check usage must render when signed in and ready");
-	assert.equal(checkUsageBtn()!.closest("details"), null, "Check usage must sit outside Advanced");
+	assert.equal(document.querySelector('[data-testid="antigravity-usage"]')?.textContent, "5h ?? · week ??");
+	assert(checkUsageBtn(), "Refresh usage must render when signed in and ready");
+	assert.equal(checkUsageBtn()!.closest("details"), null, "Refresh usage must sit outside Advanced");
 	await act(async () => checkUsageBtn()!.click());
 	assert.equal(refreshHeaders.at(-1), "1");
 	assert.equal(authStatusText(), "Signed in with Google account learner@example.com");

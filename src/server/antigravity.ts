@@ -39,6 +39,8 @@ type AntigravityAccountSnapshot = {
 const ACCOUNT_READS_KEY = Symbol.for("lh.antigravityAccountReads");
 const ACCOUNT_CACHE_KEY = Symbol.for("lh.antigravityAccountCache");
 const ACCOUNT_CACHE_TTL_MS = 15 * 60_000;
+/** A "stale" refresh (Session stats opening) re-reads only an older cache. */
+const ACCOUNT_STALE_AFTER_MS = 5 * 60_000;
 
 interface AntigravityAccountCacheEntry {
 	key: string;
@@ -383,7 +385,8 @@ export async function antigravityStatus(
 	auth: AntigravityAuthManager = antigravityAuth(),
 	models: AntigravityModelsManager = antigravityModels(),
 	options: {
-		forceRefresh?: boolean;
+		/** true re-reads the account; "stale" only when the cache is missing or older than 5 minutes. */
+		forceRefresh?: boolean | "stale";
 		enabled?: () => boolean;
 		binaryPath?: () => string | undefined;
 		disableTelemetry?: () => boolean;
@@ -419,7 +422,11 @@ export async function antigravityStatus(
 			const profileDir = options.profileDir ?? resolveAntigravityProfileDir();
 			const disableTelemetry = getDisableTelemetry();
 			const key = accountCacheKey(runtime, profileDir, authState.attemptId, disableTelemetry);
-			if (options.forceRefresh) {
+			const now = (options.now ?? Date.now)();
+			const cached = readCachedAntigravityAccount(key, now);
+			const cachedAt = (globalThis as Record<symbol, AntigravityAccountCacheEntry | null | undefined>)[ACCOUNT_CACHE_KEY]?.expiresAt;
+			const stale = !cached || cachedAt === undefined || now - (cachedAt - ACCOUNT_CACHE_TTL_MS) >= ACCOUNT_STALE_AFTER_MS;
+			if (options.forceRefresh === true || (options.forceRefresh === "stale" && stale)) {
 				({ accountEmail, usage } = await probeAntigravityAccount(runtime, auth, {
 					binaryPath,
 					attemptId: authState.attemptId,
@@ -431,12 +438,9 @@ export async function antigravityStatus(
 					readUsage: options.readUsage,
 					now: options.now,
 				}));
-			} else {
-				const cached = readCachedAntigravityAccount(key, (options.now ?? Date.now)());
-				if (cached) {
-					accountEmail = cached.accountEmail;
-					usage = cached.usage;
-				}
+			} else if (cached) {
+				accountEmail = cached.accountEmail;
+				usage = cached.usage;
 			}
 		}
 	}
@@ -479,7 +483,7 @@ export async function antigravityUpdateResponse(
 
 export async function antigravityStatusResponse(
 	request: Request,
-	inspect: (forceRefresh?: boolean) => Promise<AntigravityStatus> = (forceRefresh) =>
+	inspect: (forceRefresh?: boolean | "stale") => Promise<AntigravityStatus> = (forceRefresh) =>
 		antigravityStatus(undefined, undefined, undefined, { forceRefresh }),
 	enabled: () => boolean = antigravityEnabled,
 ): Promise<Response> {
@@ -496,8 +500,8 @@ export async function antigravityStatusResponse(
 		return Response.json({ error: "Antigravity is disabled." }, { status: 403, headers: HEADERS });
 	}
 	const url = new URL(request.url, "http://localhost");
-	const forceRefresh = url.searchParams.get("refresh") === "1" ||
-		request.headers.get("x-learnharness-antigravity-refresh") === "1";
+	const refreshHeader = request.headers.get("x-learnharness-antigravity-refresh");
+	const forceRefresh = url.searchParams.get("refresh") === "1" || refreshHeader === "1" ? true : refreshHeader === "stale" ? "stale" : false;
 	return Response.json(await inspect(forceRefresh), { headers: HEADERS });
 }
 

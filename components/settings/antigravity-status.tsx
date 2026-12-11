@@ -9,7 +9,7 @@ import {
 	type UserSettings,
 } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
-import { antigravityUsageParts } from "@/components/usage-format";
+import { ANTIGRAVITY_USAGE_PLACEHOLDER, antigravityUsageParts } from "@/components/usage-format";
 import { Button } from "@/components/ui/button";
 import { AntigravityRiskDetails } from "./antigravity-risk-details";
 import { ConnectionDialog, ConnectionFooter } from "./connection-controls";
@@ -609,7 +609,7 @@ export function AntigravityInstallationStatus() {
 			onClick={() => void refresh(false, true)}
 			data-testid="antigravity-check-usage"
 		>
-			Check usage
+			Refresh usage
 		</Button>
 	);
 	const updateButton = status?.updates?.eligible && (
@@ -700,23 +700,23 @@ export function AntigravityInstallationStatus() {
 						)}
 					</div>
 					{(checkUsageButton || usageGroups) && (
-						<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-							{usageGroups && (
-								<span data-testid="antigravity-usage" className="min-w-0">
-									{usageGroups.map((group, index) => (
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+							<span data-testid="antigravity-usage" className="min-w-0 text-xs text-muted-foreground tabular-nums">
+								{usageGroups
+									? usageGroups.map((group, index) => (
 										<span key={group.name}>
 											{index > 0 && " | "}
 											{group.name}:{" "}
 											{antigravityUsageParts(group.buckets).map((part, partIndex) => (
 												<span key={part.id}>
 													{partIndex > 0 && " · "}
-													{part.label} <span className="text-foreground tabular-nums">{part.percent}</span>
+													{part.label} {part.percent}
 												</span>
 											))}
 										</span>
-									))}
-								</span>
-							)}
+									))
+									: ANTIGRAVITY_USAGE_PLACEHOLDER}
+							</span>
 							{checkUsageButton}
 						</div>
 					)}

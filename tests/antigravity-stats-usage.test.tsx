@@ -22,13 +22,14 @@ const model = (id: string, name: string): ModelCatalogEntry => ({
 	id, name, provider: "antigravity", reasoning: true, input: ["text"], supportedLevels: [], cost: null, contextWindow: null, maxTokens: null,
 });
 
-test("session stats re-read Antigravity usage on every open and show only the selected model's quota group", async () => {
+test("session stats read the shared Antigravity usage cache on open (stale refresh) and show only the selected model's quota group", async () => {
 	const catalog: ModelCatalogResponse = {
 		models: [model("gemini-4-neon", "Gemini 4 Neon"), model("claude-opus-5-5", "Claude Opus 5.5")], providers: [],
 		slots: { strong: null, cheap: null, vision: null }, defaults: null,
 		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
 	};
 	let gemini5h = 0.05;
+	let unavailable = false;
 	const usage = (): AntigravityUsageGroup[] => [
 		{ name: "Gemini Models", models: ["Gemini 4 Neon", "Gemini 4 Carbon"], buckets: [
 			{ id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remainingFraction: 0.12, resetAt: null },
@@ -45,7 +46,7 @@ test("session stats re-read Antigravity usage on every open and show only the se
 		if (url === "/api/chats/agy-session") return Response.json({ settings: { model: { provider: "antigravity", id: "gemini-4-neon" } } });
 		if (url === "/api/antigravity") {
 			refreshes.push(new Headers(init?.headers).get("x-learnharness-antigravity-refresh"));
-			return Response.json({ usage: usage() });
+			return Response.json({ usage: unavailable ? null : usage() });
 		}
 		throw new Error(`unexpected request ${url}`);
 	}) as typeof fetch;
@@ -57,12 +58,18 @@ test("session stats re-read Antigravity usage on every open and show only the se
 	const summary = document.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!;
 	const usageRow = () => document.querySelector('[data-testid="stats-antigravity-usage"]')?.textContent;
 	await act(async () => summary.click());
-	assert.deepEqual(refreshes, ["1"]);
+	assert.deepEqual(refreshes, ["stale"]);
 	assert.equal(usageRow(), "Remaining usage5h 5% · week 12%");
 
 	await act(async () => summary.click());
 	gemini5h = 0.5;
 	await act(async () => summary.click());
-	assert.deepEqual(refreshes, ["1", "1"], "each open refreshes the quota");
+	assert.deepEqual(refreshes, ["stale", "stale"], "each open asks the server cache, which re-reads only after 5 minutes");
 	assert.equal(usageRow(), "Remaining usage5h 50% · week 12%");
+
+	await act(async () => summary.click());
+	unavailable = true;
+	await act(async () => summary.click());
+	assert.equal(usageRow(), "Remaining usage5h ?? · week ??", "unread usage shows grey placeholders");
+	assert.match(document.querySelector('[data-testid="stats-antigravity-usage"] span:last-child')!.className, /text-muted-foreground/);
 });

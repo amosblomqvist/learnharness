@@ -247,9 +247,9 @@ test("POST /install during an active installation stays idempotent 202 and DELET
 	await installer.waitForIdle();
 });
 
-test("GET /api/antigravity passes forceRefresh on ?refresh=1 query or refresh header", async () => {
-	const seen: Array<boolean | undefined> = [];
-	const inspect = async (forceRefresh?: boolean) => {
+test("GET /api/antigravity passes forceRefresh on ?refresh=1 query or refresh header, and stale on refresh: stale", async () => {
+	const seen: Array<boolean | "stale" | undefined> = [];
+	const inspect = async (forceRefresh?: boolean | "stale") => {
 		seen.push(forceRefresh);
 		return sampleStatus;
 	};
@@ -267,7 +267,9 @@ test("GET /api/antigravity passes forceRefresh on ?refresh=1 query or refresh he
 		inspect,
 	);
 	assert.equal(byHeader.status, 200);
-	assert.deepEqual(seen, [false, true, true]);
+	const stale = await antigravityStatusResponse(statusReq({ "x-learnharness-antigravity-refresh": "stale" }), inspect);
+	assert.equal(stale.status, 200);
+	assert.deepEqual(seen, [false, true, true, "stale"]);
 });
 
 test("antigravityStatus avoids cold CLI probes, caches manual refreshes for 15 minutes, and expires without auto-probing", async () => {
@@ -363,6 +365,18 @@ test("antigravityStatus avoids cold CLI probes, caches manual refreshes for 15 m
 		assert.equal(usageCalls, 2);
 		assert.equal(invalidated.auth.accountEmail, null);
 		assert.equal(invalidated.usage, null);
+
+		// Session stats ask with "stale": the CLI re-reads only a missing or 5-minute-old cache.
+		const coldStale = await antigravityStatus(installer, auth, models, { ...sharedOpts, forceRefresh: "stale" });
+		assert.equal(usageCalls, 3, "a missing cache is read");
+		assert.deepEqual(coldStale.usage, sampleUsage);
+		nowMs += 4 * 60_000;
+		const fresh = await antigravityStatus(installer, auth, models, { ...sharedOpts, forceRefresh: "stale" });
+		assert.equal(usageCalls, 3, "a cache under 5 minutes is served as is");
+		assert.deepEqual(fresh.usage, sampleUsage);
+		nowMs += 60_000;
+		await antigravityStatus(installer, auth, models, { ...sharedOpts, forceRefresh: "stale" });
+		assert.equal(usageCalls, 4, "a 5-minute-old cache is re-read");
 	} finally {
 		invalidateAntigravityAccountCache();
 	}
