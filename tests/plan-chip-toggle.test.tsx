@@ -171,14 +171,34 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		assert.equal(popup(), null, "clicking plan-popup backdrop should close it");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 
-		// Escape closes popup.
+		// The same popup expands and restores without replacing the plan.
 		await fixture.click(chip()!);
 		assert.ok(popup(), "plan-chip should reopen plan-popup");
-		const escapeEvent = new window.Event("keydown", { bubbles: true, cancelable: true });
-		Object.defineProperty(escapeEvent, "key", { value: "Escape" });
-		await act(async () => {
-			doc.body.dispatchEvent(escapeEvent);
+		const surface = popup()!;
+		const expandButton = () => doc.querySelector<HTMLButtonElement>('[data-testid="plan-popup-expand"]')!;
+		assert.equal(expandButton().getAttribute("aria-label"), "Expand plan");
+		await fixture.click(expandButton());
+		assert.ok(popup() === surface && surface.hasAttribute("data-plan-expanded"));
+		assert.ok(surface.querySelector(".lh-plan-caption-drag.lh-drag"), "desktop can drag the window above the plan controls");
+		assert.equal(expandButton().getAttribute("aria-label"), "Restore plan");
+		assert.equal(expandButton().getAttribute("aria-pressed"), "true");
+		await fixture.click(expandButton());
+		assert.ok(popup() === surface && !surface.hasAttribute("data-plan-expanded"));
+		assert.equal(surface.querySelector(".lh-plan-caption-drag"), null);
+		assert.equal(expandButton().getAttribute("aria-pressed"), "false");
+
+		// Escape restores the plan first, then closes the normal popup.
+		const pressEscape = () => act(async () => {
+			const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+			Object.defineProperty(event, "key", { value: "Escape" });
+			doc.body.dispatchEvent(event);
 		});
+		await fixture.click(expandButton());
+		assert.ok(surface.hasAttribute("data-plan-expanded"));
+		await pressEscape();
+		assert.ok(popup() === surface && !surface.hasAttribute("data-plan-expanded"), "first Escape restores the plan popup");
+		assert.equal(expandButton().getAttribute("aria-label"), "Expand plan");
+		await pressEscape();
 		assert.equal(popup(), null, "Escape should close plan-popup");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 	} finally {

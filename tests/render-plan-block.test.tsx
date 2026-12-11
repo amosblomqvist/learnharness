@@ -338,6 +338,8 @@ describe("plan popup (live derivation)", () => {
 	it("derives statuses at click time: latest tagged call → current, earlier → visited (glowing)", () => {
 		const html = renderToStaticMarkup(<PlanPopup messages={messages()} onClose={() => {}} />);
 		assert.match(html, /data-testid="plan-popup"/);
+		assert.match(html, /aria-label="Expand plan" aria-pressed="false" data-testid="plan-popup-expand"/);
+		assert.match(html, /aria-label="Fit plan to screen" data-testid="plan-popup-fit"/);
 		assert.match(html, /<\/svg><\/div><svg [^>]*data-plan-probe=""/, "the probe sits outside the popup's pan/zoom transform");
 		assert.match(html, /data-testid="plan-node-a" data-status="visited"/);
 		assert.match(html, /data-testid="plan-node-b" data-status="current"/);
