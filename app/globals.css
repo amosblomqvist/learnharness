@@ -504,8 +504,12 @@ body {
 	display: inline;
 }
 /* The adaptive question probe still prefers enough width to keep spans whole.
- * Only its existing width scan uses unwrapped content; heights and live
- * rendering always use the policy above. */
+ * For its hidden width scan only, collect each atom's full overflow locally:
+ * looking at the whole probe would miss overflow absorbed by row padding,
+ * gaps and number hints. Heights and live content always use the rules above. */
+[data-session-surface] [data-question-measure-unwrapped] :is([data-streamdown="inline-code"], :not(.katex-display) > .katex, .lh-nobreak) {
+	overflow-x: auto;
+}
 [data-session-surface] [data-question-measure-unwrapped] :is(.lh-nobreak, :not(.katex-display) > .katex) {
 	white-space: nowrap;
 }

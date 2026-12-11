@@ -25,7 +25,8 @@ import type { AskToolInput, QuizToolInput } from "../src/core/question-core.ts";
 const dom = parseHTML("<html><body></body></html>");
 let measurements = 0;
 const style = (el: Element) => ({
-	paddingLeft: "16px", paddingRight: "16px", borderLeftWidth: "0px", borderRightWidth: "0px", overflowX: "visible",
+	paddingLeft: "16px", paddingRight: "16px", borderLeftWidth: "0px", borderRightWidth: "0px",
+	overflowX: el.matches("[data-test-inline-atom]") && el.closest("[data-question-measure-unwrapped]") ? "auto" : "visible",
 	width: (el as HTMLElement).style?.width ?? "",
 });
 Object.assign(globalThis, {
@@ -364,22 +365,26 @@ test("geometry follows the root font size; text-metric styles are part of the la
 	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, proseFontSize: 18 }));
 });
 
-test("the width probe accounts for overwide inline content without treating it as unwrapped in height measurements", () => {
+test("the width probe includes local inline overflow that row chrome hides, then restores wrapping for height reads", () => {
 	const root = document.createElement("div"); document.body.append(root);
 	const question = document.createElement("div");
-	question.innerHTML = '<p><code data-streamdown="inline-code">long_inline_code</code></p>';
-	const probe = createQuestionProbe({ root, question, options: null, confidence: null });
+	const options = document.createElement("div");
+	options.innerHTML = '<button><span><code data-test-inline-atom>long_inline_code</code></span><kbd>1</kbd></button>';
+	const probe = createQuestionProbe({ root, question, options, confidence: null });
 	try {
 		const box = probe.stacked;
+		const atom = box.querySelector("[data-test-inline-atom]")!;
 		const width = () => Number.parseFloat(box.style.width);
-		// Simulate a 560px intrinsic span: it overflows only when the width
-		// probe requests the unwrapped form. The browser fixture checks CSS.
-		Object.defineProperties(box, {
-			clientWidth: { get: width },
-			scrollWidth: { get: () => box.hasAttribute("data-question-measure-unwrapped") ? Math.max(width(), 560) : width() },
+		const labelWidth = () => width() - 42; // Mark, hint, gaps and padding.
+		// Model a 500px span in a 478px label. Its local shortage fits inside
+		// the row's chrome, so the overall box never reports overflow.
+		Object.defineProperties(box, { clientWidth: { get: width }, scrollWidth: { get: width } });
+		Object.defineProperties(atom, {
+			clientWidth: { get: labelWidth },
+			scrollWidth: { get: () => box.hasAttribute("data-question-measure-unwrapped") ? Math.max(labelWidth(), 500) : labelWidth() },
 		});
-		assert.equal(probe.unbreakable(box, 400), 561);
-		assert.equal(box.scrollWidth, box.clientWidth, "the next height read uses the wrapped form");
+		assert.equal(probe.unbreakable(box, 520), 543);
+		assert.equal(atom.scrollWidth, atom.clientWidth, "the next height read uses the wrapped form");
 		assert.equal(probe.unbreakable(box, 600), 600);
 		assert.equal(box.hasAttribute("data-question-measure-unwrapped"), false, "also restored on the no-overflow path");
 	} finally { probe.dispose(); root.remove(); }
