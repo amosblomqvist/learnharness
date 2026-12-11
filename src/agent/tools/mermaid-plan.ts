@@ -43,8 +43,31 @@ export interface PlanParseResult {
 
 const HEADER_RE = /^(graph|flowchart)\s+(td|tb|lr|rl|bt)\s*$/i;
 const SLUG_RE = /^[a-z0-9]+([_-][a-z0-9]+)*$/;
-/** Any arrow spelling counts as a requires-edge; chains split on it. */
-const ARROW_RE = /-->|==>|-\.->/;
+/** Split edges only outside endpoint labels: arrow text can be a title. */
+function splitEdges(line: string): string[] {
+	const segments: string[] = [];
+	let start = 0;
+	let close: string | null = null;
+	for (let i = 0; i < line.length; i++) {
+		const char = line[i];
+		if (close) {
+			if (char === close) close = null;
+			continue;
+		}
+		if (char === "[" || char === "(") {
+			close = char === "[" ? "]" : ")";
+			continue;
+		}
+		const arrow = ["-->", "==>", "-.->"].find((candidate) => line.startsWith(candidate, i));
+		if (arrow) {
+			segments.push(line.slice(start, i));
+			i += arrow.length - 1;
+			start = i + 1;
+		}
+	}
+	segments.push(line.slice(start));
+	return segments;
+}
 /** One edge endpoint: `id`, `id[title]`, or `id("title")`. */
 // The id CANDIDATE class is deliberately broad — anything but whitespace,
 // brackets, parens — so EVERY bad id (UPPER, dots, underscores…) reaches
@@ -110,7 +133,7 @@ export function parseMermaidPlan(mermaid: string): PlanParseResult {
 
 		// Edges (incl. chains): split on any arrow spelling; every segment is
 		// an endpoint, consecutive pairs become requires-edges.
-		const segments = line.split(ARROW_RE);
+		const segments = splitEdges(line);
 		if (segments.length >= 2) {
 			const endpoints: Endpoint[] = [];
 			let unreadable = false;
