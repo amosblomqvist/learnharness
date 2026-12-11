@@ -47,16 +47,16 @@ const SLUG_RE = /^[a-z0-9]+([_-][a-z0-9]+)*$/;
 function splitEdges(line: string): string[] {
 	const segments: string[] = [];
 	let start = 0;
-	let close: string | null = null;
 	for (let i = 0; i < line.length; i++) {
 		const char = line[i];
-		if (close) {
-			if (char === close) close = null;
-			continue;
-		}
 		if (char === "[" || char === "(") {
-			close = char === "[" ? "]" : ")";
-			continue;
+			// Match the endpoint grammar, including parentheses inside a
+			// quoted title, before looking for another edge operator.
+			const label = /^(?:\[[^\[\]]*\]|\(\s*"[^"]*"\s*\)|\([^()]*\))/.exec(line.slice(i));
+			if (label) {
+				i += label[0].length - 1;
+				continue;
+			}
 		}
 		const arrow = ["-->", "==>", "-.->"].find((candidate) => line.startsWith(candidate, i));
 		if (arrow) {
