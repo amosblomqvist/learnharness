@@ -1,6 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createDictationLanguageStore } from "../components/dictation-preference.ts";
+import type { DictationSettings } from "../src/core/settings.ts";
+
+test("engine and language saves preserve the entire confirmed dictation section", async () => {
+	let section: DictationSettings = { engine: "custom", language: "en", customBaseUrl: "http://localhost:8000/v1", customModel: "speech" };
+	const store = createDictationLanguageStore(async (_url, init) => {
+		if (init?.method === "PUT") section = JSON.parse(init.body as string);
+		return Response.json({ settings: { version: 1, dictation: section } });
+	});
+	await store.getConfig();
+	assert.equal(await store.save("pl"), true);
+	assert.equal(await store.savePatch({ engine: "groq", groqModel: "whisper-large-v3" }), true);
+	assert.deepEqual(section, { engine: "groq", language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech", groqModel: "whisper-large-v3" });
+	assert.equal((await store.getConfig()).engine, "groq");
+});
+
+test("a failed engine switch never records under the previous engine", async () => {
+	let fail = true;
+	const store = createDictationLanguageStore(async (_url, init) => {
+		if (init?.method === "PUT" && fail) return Response.json({}, { status: 500 });
+		return Response.json({ settings: { version: 1, dictation: init?.method === "PUT" ? JSON.parse(init.body as string) : { engine: "deepgram" } } });
+	});
+	await store.getConfig();
+	const write = store.savePatch({ engine: "parakeet" });
+	const recording = assert.rejects(store.confirmRecordingConfig(), /engine change was not confirmed/);
+	assert.equal(await write, false);
+	await recording;
+	assert.equal(store.getSnapshot().section?.engine, "deepgram");
+	fail = false;
+	assert.equal(await store.savePatch({ engine: "parakeet" }), true);
+	assert.equal((await store.getConfig()).engine, "parakeet");
+});
 
 test("all readers immediately receive the confirmed write without another GET", async () => {
 	let reads = 0;
@@ -24,7 +55,7 @@ test("all readers immediately receive the confirmed write without another GET", 
 	off();
 });
 
-test("ordinary loads and repeated recordings reuse the initial confirmed value", async () => {
+test("ordinary UI reads reuse the initial confirmed value", async () => {
 	let reads = 0;
 	const store = createDictationLanguageStore(async () => {
 		reads++;
@@ -39,6 +70,22 @@ test("ordinary loads and repeated recordings reuse the initial confirmed value",
 		unsubscribe();
 	}
 	assert.equal(reads, 1);
+});
+
+test("recording confirms the live server-selected engine and fails closed on missing metadata", async () => {
+	let selected: string | null | undefined = "deepgram";
+	const store = createDictationLanguageStore(async (_url, init) => {
+		assert.equal(init?.cache, "no-store");
+		return Response.json({ settings: { version: 1, dictation: { language: "pl" } }, dictationEngine: selected });
+	});
+	await store.load();
+	assert.equal((await store.confirmRecordingConfig())?.engine, "deepgram");
+	selected = null;
+	assert.equal(await store.confirmRecordingConfig(), null);
+	selected = "parakeet";
+	assert.equal((await store.confirmRecordingConfig())?.engine, "parakeet");
+	selected = undefined;
+	await assert.rejects(store.confirmRecordingConfig(), /Could not confirm dictation engine/);
 });
 
 test("a failed external refresh invalidates the cache until a successful retry", async () => {

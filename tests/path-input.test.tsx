@@ -280,6 +280,103 @@ test("native text still materializes completed chips and normalizes a browser pa
 	assert.equal(f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`), null);
 });
 
+test("text-only repaints edit only the changed range of existing nodes, keeping spelling marks", () => {
+	// Chromium drops spelling marks on replaced text nodes and on whole-data
+	// assignment, but keeps them outside a ranged replaceData (#1033).
+	const root = editor();
+	const [chip] = renderPathInput(root, "Thiss is `/notes.pdf` misspeled");
+	const [first, host, last] = Array.from(root.childNodes);
+	const edits: unknown[][] = [];
+	const replaceData = (first as Text).replaceData.bind(first);
+	(first as Text).replaceData = (offset: number, count: number, data: string) => { edits.push([offset, count, data]); replaceData(offset, count, data); };
+
+	const [moved] = renderPathInput(root, "Thiss is not `/notes.pdf` misspeled\n");
+	assert.deepEqual(edits, [[9, 0, "not "]]);
+	assert.ok(root.childNodes[0] === first && root.childNodes[1] === host && root.childNodes[2] === last, "text nodes and chip host survive");
+	assert.ok(moved?.host === chip?.host);
+	assert.deepEqual([moved?.token.start, moved?.token.end], [13, 25]);
+	assert.equal(root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1, "a trailing newline adds the caret placeholder");
+	assert.equal(readPathInput(root), "Thiss is not `/notes.pdf` misspeled\n");
+
+	renderPathInput(root, "Thiss `/notes.pdf` misspeled");
+	assert.deepEqual(edits[1], [6, 7, ""]);
+	assert.equal(root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
+	assert.equal(readPathInput(root), "Thiss `/notes.pdf` misspeled");
+
+	renderPathInput(root, "Thiss misspeled");
+	assert.ok(root.firstChild !== first, "a changed chip sequence still rebuilds");
+	assert.equal(root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`), null);
+	assert.equal(readPathInput(root), "Thiss misspeled");
+
+	// Native editing can leave a run split across adjacent text nodes.
+	const split = editor();
+	const [ab, cd] = [split.ownerDocument.createTextNode("ab"), split.ownerDocument.createTextNode("cd")];
+	split.replaceChildren(ab, cd);
+	renderPathInput(split, "ad");
+	assert.ok(split.childNodes[0] === ab && split.childNodes[1] === cd, "a split run is edited in place");
+	assert.deepEqual([ab.data, cd.data], ["a", "d"]);
+	renderPathInput(split, "a-d");
+	assert.deepEqual([ab.data, cd.data], ["a-", "d"]);
+
+	// A browser-made copy of a chip host (e.g. a drag clone) is never adopted.
+	const cloned = editor();
+	const [original] = renderPathInput(cloned, "a `/notes.pdf` b");
+	const copy = original!.host.cloneNode(true) as HTMLElement;
+	cloned.replaceChild(copy, original!.host);
+	const [fresh] = renderPathInput(cloned, "a `/notes.pdf` bc");
+	assert.ok(fresh?.host !== copy && cloned.contains(fresh!.host), "a foreign host forces a rebuild");
+	assert.equal(readPathInput(cloned), "a `/notes.pdf` bc");
+});
+
+test("Enter after typing into an empty composer keeps the browser-created text node", async () => {
+	// Chromium types beside the empty boundary node rather than into it.
+	const f = await fixture("");
+	await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+	const typed = f.doc.createTextNode("Thiss is misspeled");
+	f.root.prepend(typed);
+	Object.assign(f.selection, { anchorNode: typed, anchorOffset: typed.length, focusNode: typed, focusOffset: typed.length });
+	await f.event("input", { inputType: "insertText" });
+	assert.equal(f.root.childNodes.length, 2, "the native split survives typing");
+	await f.event("beforeinput", { inputType: "insertLineBreak", isComposing: false });
+	assert.equal(f.value, "Thiss is misspeled\n");
+	assert.ok(f.root.firstChild === typed, "Enter edits the typed node instead of replacing it");
+	assert.equal(f.root.childNodes.length, 2, "the empty boundary node is dropped; only the caret placeholder follows");
+	assert.equal(readPathInput(f.root), "Thiss is misspeled\n");
+});
+
+test("Enter, paste, word deletion and undo keep the composer's text nodes, chip and caret", async () => {
+	const initial = "Thiss `/notes.pdf` is misspeled";
+	const f = await fixture(initial);
+	const first = f.root.firstChild;
+	const chip = f.root.querySelector(`[${PATH_SOURCE_ATTRIBUTE}]`)!;
+	const text = f.root.lastChild as Text;
+	function assertEdit(value: string) {
+		assert.equal(f.value, value);
+		assert.equal(readPathInput(f.root), value);
+		assert.ok(f.root.childNodes[0] === first && f.root.childNodes[1] === chip && f.root.childNodes[2] === text, "the existing text nodes and chip survive");
+		assert.deepEqual(readPathSelection(f.root), { anchor: value.length, focus: value.length });
+	}
+	f.select(initial.length);
+	await f.event("beforeinput", { inputType: "insertLineBreak", isComposing: false });
+	assertEdit(`${initial}\n`);
+	assert.equal(f.root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1);
+
+	await f.event("paste", { clipboardData: { getData: (type: string) => type === "text/plain" ? "pasted" : "" } });
+	assertEdit(`${initial}\npasted`);
+	assert.equal(f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
+
+	await f.event("beforeinput", {
+		inputType: "deleteWordBackward", isComposing: false,
+		getTargetRanges: () => [{ startContainer: text, startOffset: text.length - "pasted".length, endContainer: text, endOffset: text.length }],
+	});
+	assertEdit(`${initial}\n`);
+	assert.equal(f.root.querySelectorAll(`[${PATH_CARET_ATTRIBUTE}]`).length, 1);
+
+	await f.event("keydown", { key: "z", metaKey: true });
+	assertEdit(`${initial}\npasted`);
+	assert.equal(f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
+});
+
 test("native typing, token insertion/deletion and undo/redo share one history", async () => {
 	const f = await fixture("a");
 	f.select(1);
@@ -498,6 +595,92 @@ test("external dictation append/reset and drop at an unfocused saved selection",
 	assert.equal(readPathInput(f.root), "");
 	await f.event("keydown", { key: "z", ctrlKey: true });
 	assert.equal(f.value, "");
+});
+
+test("unfocused dictation appends wait for focus, then place the caret at the end", async () => {
+	const f = await fixture("one two  ");
+	f.select(3);
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("one two spoken");
+	await f.external("one two spoken again");
+	assert.equal(f.doc.activeElement, elsewhere, "question dictation must not steal focus");
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	// Native Tab/programmatic focus may initially put the selection at zero.
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: f.value.length, focus: f.value.length });
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "one two spoken");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "one two  ");
+});
+
+test("first dictation into an empty field moves the caret only on the next keyboard focus", async () => {
+	const f = await fixture("");
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("dictated phrase");
+	assert.equal(f.doc.activeElement, elsewhere);
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: f.value.length, focus: f.value.length });
+
+	// Subsequent focus without another append leaves the browser's caret alone.
+	f.select(4);
+	elsewhere.focus();
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 2, focus: 2 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 2, focus: 2 });
+});
+
+test("ordinary controlled prefix changes preserve selection behavior and undo history", async () => {
+	const f = await fixture("draft");
+	f.select(3, 1);
+	await f.external("drafted");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 3, focus: 1 });
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	elsewhere.focus();
+	const selectionWrites = f.selection.writes;
+	await f.external("draftedly");
+	assert.equal(f.doc.activeElement, elsewhere);
+	assert.equal(f.selection.writes, selectionWrites);
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 1, focus: 1 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 1, focus: 1 }, "a prefix alone is not enough to imply dictation");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "drafted");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 3, focus: 1 });
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "draft");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 3, focus: 1 });
+});
+
+test("mouse caret placement and controlled resets do not inherit an old dictation caret", async () => {
+	const f = await fixture("one two");
+	const elsewhere = f.doc.getElementById("elsewhere")!;
+	f.select(3);
+	elsewhere.focus();
+	await f.external("one two spoken");
+	await f.event("pointerdown");
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 1, focus: 1 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 1, focus: 1 });
+	elsewhere.focus();
+	await f.external("one two spoken again");
+	await f.external("Another draft");
+	f.root.focus();
+	restorePathSelection(f.root, { anchor: 0, focus: 0 });
+	await f.event("focus");
+	assert.deepEqual(readPathSelection(f.root), { anchor: 0, focus: 0 });
 });
 
 test("plaintext paste ignores HTML and copy/cut use full token source in either direction", async () => {

@@ -28,6 +28,31 @@ export function isInteractionScopeEligible(scope: HTMLElement | null, controller
 	return true;
 }
 
+// A native question owns its global row/rail shortcuts except when the
+// event comes from the actual control of a standalone plugin widget that
+// needs that key. Do not claim an entire plugin subtree (e.g. a disclosure's
+// arbitrary content), or Tab/Enter/Escape/modifier shortcuts.
+const widgetKeys = new WeakMap<HTMLElement, { selector: string; keys: readonly string[] }>();
+export function claimPluginWidgetKeys(root: HTMLElement, selector: string, keys: readonly string[]): () => void {
+	const claim = { selector, keys };
+	widgetKeys.set(root, claim);
+	return () => { if (widgetKeys.get(root) === claim) widgetKeys.delete(root); };
+}
+export function isPluginWidgetLocalKey(event: KeyboardEvent): boolean {
+	const target = event.target;
+	if (!(target instanceof HTMLElement) || target.ownerDocument.activeElement !== target || event.altKey || event.ctrlKey || event.metaKey) return false;
+	for (let node = target.parentElement; node; node = node.parentElement) {
+		const claim = widgetKeys.get(node);
+		if (claim && target.matches(claim.selector)) {
+			// The dock's number keys are host-only. A focused standalone widget
+			// neither receives a numeric selection shortcut nor changes the
+			// unrelated dock's draft when the user presses a digit on it.
+			return claim.keys.includes(event.key) || /^[1-9]$/.test(event.key);
+		}
+	}
+	return false;
+}
+
 /** ONLY model/thinking commands may address their own popup's origin. */
 export function isInputShortcutScopeEligible(scope: HTMLElement | null, controller?: InteractionLayersController | null): boolean {
 	return isInteractionScopeEligible(scope, controller) || !!controller?.isPopupOrigin(scope);

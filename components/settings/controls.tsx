@@ -107,7 +107,7 @@ export function SettingsMenuTrigger({
 
 export function SettingsSegmentedControl<T extends string>({ label, options, value, disabled, testidPrefix, onChange }: {
 	label: string;
-	options: readonly { value: T; label: string }[];
+	options: readonly { value: T; label: string; disabled?: boolean }[];
 	value: T;
 	disabled?: boolean;
 	testidPrefix?: string;
@@ -115,8 +115,8 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 }) {
 	return <div role="radiogroup" aria-label={label} className="flex rounded-lg border border-border/60 bg-muted/30 p-0.5">
 		{options.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
-			data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined}
-			disabled={disabled} onClick={() => onChange(option.value)}
+			data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined} data-option-value={option.value}
+			disabled={disabled || option.disabled} onClick={() => onChange(option.value)}
 			className={cn("h-8 rounded-md px-3 text-sm font-medium transition-colors",
 				option.value === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
 			{option.label}

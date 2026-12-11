@@ -12,6 +12,13 @@ import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixtur
 const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
 const STANDALONE = path.join(".next", "standalone");
 const PROMPT = path.join("src", "agent", "system-prompt.md");
+const NATIVE_VARIANT = `${process.platform}-${process.arch}${process.platform === "win32" ? "-msvc" : process.platform === "linux" ? "-gnu" : ""}`;
+const CANVAS_BINARY = `node_modules/@napi-rs/canvas-${NATIVE_VARIANT}/skia.${NATIVE_VARIANT}.node`;
+const RESVG_BINARY = `node_modules/@resvg/resvg-js-${NATIVE_VARIANT}/resvgjs.${NATIVE_VARIANT}.node`;
+const SHERPA_PLATFORM = `sherpa-onnx-${process.platform === "win32" ? "win" : process.platform}-${process.arch}`;
+const SHERPA_LIBS = process.platform === "win32"
+	? ["onnxruntime_providers_shared.dll", "onnxruntime.dll", "sherpa-onnx-c-api.dll", "sherpa-onnx-cxx-api.dll"]
+	: ["libonnxruntime", "libsherpa-onnx-c-api", "libsherpa-onnx-cxx-api"].map((name) => `${name}.${process.platform === "darwin" ? "dylib" : "so"}`);
 const AUTHORING_DOCS = [
 	"plugin-authoring.md", "plugin-architecture.md", "plugin-question-contract.md",
 	"plugin-problem-contract.md", "plugin-session-extension-contract.md", "plugin-tree-contract.md",
@@ -61,11 +68,50 @@ function withPayload(test: (fixture: {
 		for (const file of ["SKILL.md", "README.md"]) write(`skills/learnharness-plugins/${file}`, fs.readFileSync(new URL(`../skills/learnharness-plugins/${file}`, import.meta.url), "utf8"));
 		write(path.join(STANDALONE, "server.js"));
 		write(path.join(".next", "static", "runtime.js"));
-		write(path.join("public", "asset.txt"));
+		for (const file of ["asset.txt", "fonts/cmunbx.ttf", "siwc/chatgpt-logo-white.svg", "worklets/pcm-capture.js"]) write(path.join("public", file));
 		write(path.join(STANDALONE, PROMPT));
-		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
-		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "00-base.md"));
-		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "90-style.md"));
+		// These assets are discovered from source at build time, rather than a
+		// hard-coded list of which fragments or provider files exist today.
+		for (const file of [
+			"src/agent/prompts/teacher/20-teaching.md", "src/agent/prompts/prober/10-probe-doctrine.md",
+			"src/agent/prompts/practice/00-base.md", "src/agent/prompts/shared/10-voice.md",
+			"src/agent/prompts/side-chat/00-base.md", "src/agent/prompts/side-chat/90-style.md",
+			"src/agent/image-processing/resize-worker.mjs", "src/agent/image-processing/learner-image-worker.mjs",
+			"node_modules/pdfjs-dist/standard_fonts/FoxitFixed.pfb",
+			"node_modules/@puppeteer/browsers/lib/browser-data/browser-data.js",
+			"node_modules/@earendil-works/pi-ai/dist/providers/data/google.json",
+		]) {
+			write(file);
+			write(path.join(STANDALONE, file));
+		}
+		for (const file of [
+			"node_modules/pdfjs-dist/legacy/build/pdf.mjs", "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+			...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm", "jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js"].map((name) => `node_modules/pdfjs-dist/wasm/${name}`),
+			...["package.json", "index.js", "js-binding.js", "geometry.js", "load-image.js"].map((name) => `node_modules/@napi-rs/canvas/${name}`),
+			...["package.json", "index.js", "js-binding.js"].map((name) => `node_modules/@resvg/resvg-js/${name}`),
+			"src/agent/image-processing/LICENSE",
+			...["package.json", "photon_rs.js", "photon_rs_bg.wasm"].map((name) => `node_modules/@silvia-odwyer/photon-node/${name}`),
+			...["load", "github-copilot", "xai", "device-code", "trusted-url"].map((name) => `node_modules/@earendil-works/pi-ai/dist/auth/oauth/${name}.js`),
+			"node_modules/@earendil-works/pi-ai/dist/utils/sleep.js",
+			"node_modules/gcp-metadata/package.json", "node_modules/gcp-metadata/build/src/index.js", "node_modules/gcp-metadata/build/src/gcp-residency.js",
+			"node_modules/json-bigint/package.json", "node_modules/json-bigint/index.js", "node_modules/json-bigint/lib/parse.js", "node_modules/json-bigint/lib/stringify.js",
+			"node_modules/bignumber.js/package.json", "node_modules/bignumber.js/bignumber.js",
+		]) write(path.join(STANDALONE, file));
+		for (const binary of [CANVAS_BINARY, RESVG_BINARY]) {
+			const manifest = path.join(path.dirname(binary), "package.json");
+			const metadata = JSON.stringify({ main: path.basename(binary) });
+			write(manifest, metadata);
+			write(path.join(STANDALONE, manifest), metadata);
+			write(path.join(STANDALONE, binary));
+		}
+		for (const file of ["worker.cjs", "split.cjs"]) write(path.join(STANDALONE, "src/server/local-stt", file));
+		for (const file of [
+			"package.json", "addon.js", "addon-static-import.js", "sherpa-onnx.js", "audio-tagg.js", "keyword-spotter.js",
+			"non-streaming-asr.js", "non-streaming-speaker-diarization.js", "non-streaming-speech-denoiser.js", "non-streaming-tts.js",
+			"online-speech-denoiser.js", "punctuation.js", "resampler.js", "speaker-identification.js", "spoken-language-identification.js",
+			"streaming-asr.js", "types.js", "vad.js",
+		]) write(path.join(STANDALONE, "node_modules/sherpa-onnx-node", file));
+		for (const file of ["package.json", "sherpa-onnx.node", ...SHERPA_LIBS]) write(path.join(STANDALONE, "node_modules", SHERPA_PLATFORM, file));
 		test({ root, write, run: () => spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
 			cwd: root, encoding: "utf8", timeout: 10_000,
 		}) });
@@ -84,6 +130,25 @@ function linkExternal(root: string, write: (relative: string, content?: string) 
 }
 
 describe("desktop standalone payload", () => {
+	it("refuses missing native dictation worker, addon or runtime library", () => {
+		for (const asset of ["src/server/local-stt/worker.cjs", `node_modules/${SHERPA_PLATFORM}/sherpa-onnx.node`, `node_modules/${SHERPA_PLATFORM}/${SHERPA_LIBS[0]}`]) {
+			withPayload(({ root, run }) => {
+				fs.rmSync(path.join(root, STANDALONE, asset));
+				const result = run();
+				assert.equal(result.status, 1);
+				assert.match(String(result.stderr), /native dictation asset missing/);
+			});
+		}
+	});
+
+	it("refuses the Next external alias for sherpa even if its target is top-level", () => {
+		withPayload(({ root, write, run }) => {
+			linkExternal(root, write, "sherpa-onnx-node-hash", "sherpa-onnx-node");
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /only the unbundled worker/);
+		});
+	});
 	it("ships no-build examples that the fixed-dist host discovers without evaluating code", async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-example-layout-"));
 		const directory = path.join(root, "plugins");
@@ -181,6 +246,15 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
+	it("refuses a repository-wide trace rather than shipping development files", () => {
+		withPayload(({ write, run }) => {
+			write(path.join(STANDALONE, "tests", "fixture.test.ts"));
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /REFUSING: standalone contains unexpected repository entry: tests/);
+		});
+	});
+
 	it("accepts a clean payload and is idempotent", () => {
 		withPayload(({ run }) => {
 			for (let i = 0; i < 2; i++) {
@@ -253,12 +327,25 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
-	it("still refuses missing runtime prompt assets, including the side brevity fragment", () => {
-		for (const asset of [PROMPT, path.join("src", "agent", "prompts", "side-chat", "90-style.md")]) withPayload(({ root, run }) => {
-			fs.rmSync(path.join(root, STANDALONE, asset));
+	it("refuses missing runtime assets, including files discovered from source and native manifests", () => {
+		for (const asset of [
+			PROMPT,
+			"public/worklets/pcm-capture.js",
+			"src/agent/prompts/side-chat/90-style.md",
+			"src/agent/prompts/shared/10-voice.md",
+			...["jbig2.wasm", "openjpeg.wasm", "qcms_bg.wasm"].map((file) => `node_modules/pdfjs-dist/wasm/${file}`),
+			"node_modules/pdfjs-dist/standard_fonts/FoxitFixed.pfb",
+			"src/agent/image-processing/learner-image-worker.mjs",
+			"node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm",
+			"node_modules/@earendil-works/pi-ai/dist/providers/data/google.json",
+			CANVAS_BINARY,
+		].map((file) => path.normalize(file))) withPayload(({ root, run }) => {
+			// Public assets are copied from source; others came through Next's trace.
+			fs.rmSync(path.join(root, asset.startsWith(`public${path.sep}`) ? asset : path.join(STANDALONE, asset)));
 			const result = run();
 			assert.equal(result.status, 1);
-			assert.match(String(result.stderr), /prompt asset missing/);
+			assert.match(String(result.stderr), /runtime asset missing/);
+			assert.ok(String(result.stderr).includes(asset));
 		});
 	});
 });

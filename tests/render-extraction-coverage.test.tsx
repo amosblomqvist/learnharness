@@ -7,9 +7,11 @@ import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { ActivityProvider, useActivity } from "../components/activity-dock.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import {
 	CoverageMenuBlock,
 	CoverageMenuBody,
+	CoverageRing,
 	CoverageRingDetail,
 	CoverageRingGlyph,
 	fetchGraphRead,
@@ -462,6 +464,45 @@ describe("CoverageMenuBlock — settles the click even without a running observa
 				root.unmount();
 			});
 			for (const [k, desc] of saved.entries()) {
+				if (desc) Object.defineProperty(globalThis, k, desc);
+				else delete (globalThis as Record<string, unknown>)[k];
+			}
+		}
+	});
+});
+
+describe("CoverageRing — the top bar's icon-only button", () => {
+	it("has an accessible name", async () => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const globals = {
+			window: dom.window,
+			document: dom.document,
+			HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element,
+			Node: dom.window.Node,
+			SVGElement: dom.window.SVGElement,
+			IS_REACT_ACT_ENVIRONMENT: true,
+			fetch: async (input: unknown) => {
+				const url = String(input);
+				if (url === "/api/settings") return Response.json({ settings: null });
+				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
+				if (url === "/api/chats/chat_ring?view=coverage") return Response.json({ coverage: coverage() });
+				throw new Error(`Unexpected fetch: ${url}`);
+			},
+		};
+		const saved = new Map(Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+		for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });
+		const { createRoot } = await import("react-dom/client");
+		const root = createRoot(dom.document.getElementById("root")!);
+		const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
+		try {
+			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><CoverageRing chatId="chat_ring" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
+			const ring = dom.document.querySelector('[data-testid="coverage-ring"]');
+			assert.ok(ring, "the ring renders once graph settings and coverage load");
+			assert.equal(ring.getAttribute("aria-label"), "How much of this session isn't mapped yet");
+		} finally {
+			await act(async () => root.unmount());
+			for (const [k, desc] of saved) {
 				if (desc) Object.defineProperty(globalThis, k, desc);
 				else delete (globalThis as Record<string, unknown>)[k];
 			}
