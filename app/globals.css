@@ -476,65 +476,45 @@ body {
 	overflow-y: hidden;
 }
 
-/* Inline code and inline math never wrap on the session page (owner,
- * session-appearance-layout): a split box or formula reads badly. A span
- * moves to the next line whole; one wider than its column scrolls sideways
- * as the last resort (the adaptive question layout widens the card first).
- * inline-block + baseline-source:first keeps the text on the line's
- * baseline; a scroller's baseline would otherwise drop to its bottom edge.
- * (KaTeX's glyph room: below.) */
-[data-session-surface] [data-streamdown="inline-code"],
-[data-session-surface] :not(.katex-display) > .katex {
+/* Amos, 2026-12-11: move session inline code/math to the next line whole
+ * when it fits a full line. When wider, wrap inside the same inline box
+ * instead of scrolling. The first internal line shares the prose baseline.
+ * The collapsed question preview remains a clipped, single-line teaser. */
+[data-session-surface] :is([data-streamdown="inline-code"], :not(.katex-display) > .katex, .lh-nobreak):not(:where([data-question-preview] *)) {
 	display: inline-block;
 	max-width: 100%;
-	overflow-x: auto;
-	overflow-y: hidden;
-	white-space: nowrap;
 	vertical-align: baseline;
 	baseline-source: first;
 }
-/* A table's wrapper scrolls sideways only. Inline formulas' glyph room
- * (the padding above) may reach past the last row by a fraction of a pixel,
- * which would otherwise make the wrapper scroll vertically. */
+[data-session-surface] [data-streamdown="inline-code"]:not(:where([data-question-preview] *)) {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+[data-session-surface] :not(.katex-display) > .katex:not(:where([data-question-preview] *)) {
+	/* KaTeX's base spans stay unbreakable; only its own breaks between bases
+	 * (e.g. after + or =) are available. */
+	white-space: normal;
+	overflow-wrap: normal;
+}
+/* Touching punctuation travels with the group (components/md-nobreak.ts).
+ * In an overwide group, lay out the contents inline so the punctuation
+ * participates in the same line breaking instead of following a full-width
+ * inner box. Display formulas are never part of a group. */
+[data-session-surface] .lh-nobreak :is([data-streamdown="inline-code"], .katex) {
+	display: inline;
+}
+/* The adaptive question probe still prefers enough width to keep spans whole.
+ * Only its existing width scan uses unwrapped content; heights and live
+ * rendering always use the policy above. */
+[data-session-surface] [data-question-measure-unwrapped] :is(.lh-nobreak, :not(.katex-display) > .katex) {
+	white-space: nowrap;
+}
+[data-session-surface] [data-question-measure-unwrapped] [data-streamdown="inline-code"] {
+	white-space: pre;
+}
+/* Tables keep their own sideways scroll when cells cannot fit the column. */
 [data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
 	overflow-y: hidden;
-}
-
-/* Punctuation touching a span stays on its line (components/md-nobreak.ts):
- * a line may otherwise break between an inline-block and a comma. The glued
- * GROUP is then the unit that moves and, when wider than its column,
- * scrolls — the punctuation included, never clipped outside it. Inside a
- * group the spans themselves neither scroll nor cap their width. */
-[data-session-surface] .lh-nobreak {
-	display: inline-block;
-	max-width: 100%;
-	overflow-x: auto;
-	overflow-y: hidden;
-	white-space: nowrap;
-	vertical-align: baseline;
-	baseline-source: first;
-}
-[data-session-surface] .lh-nobreak [data-streamdown="inline-code"],
-[data-session-surface] .lh-nobreak .katex {
-	max-width: none;
-	overflow: visible;
-}
-/* KaTeX glyphs overhang their boxes: the padding (cancelled by the negative
- * margin, so lines keep their height) keeps the clip and the scroller off
- * them — on the formula's own scroller, or on its group's. */
-[data-session-surface] :not(.katex-display) > .katex,
-[data-session-surface] .lh-nobreak:has(.katex) {
-	padding: 0.5em 0.2em;
-	margin: -0.5em -0.2em;
-	/* The side margins shrink a shrink-to-fit parent (an option label) by
-	   0.4em; the cap gives that back so a formula never scrolls in its own
-	   label. The margin box still never exceeds the column. */
-	max-width: calc(100% + 0.4em);
-}
-/* (Display math is a block, never glued: every formula in a group is inline.) */
-[data-session-surface] .lh-nobreak .katex {
-	padding: 0;
-	margin: 0;
 }
 
 /* ============================================================

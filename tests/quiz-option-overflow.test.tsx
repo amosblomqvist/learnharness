@@ -16,8 +16,8 @@ const input: QuizToolInput = {
 };
 
 // A structural check, not a browser layout test: the flex item containing
-// markdown must be allowed to shrink, so the existing inline-code scroller
-// (rather than its enclosing card) can handle a too-wide span.
+// markdown must be allowed to shrink, so a too-wide span can wrap inside
+// the option rather than widening its enclosing card.
 for (const toolName of ["quiz", "ask_user_question"] as const) {
 	test(`${toolName}: the option containing long inline code can shrink`, () => {
 		const html = renderToStaticMarkup(<QuestionDock toolName={toolName} toolCallId="q" input={input} expanded onExpand={() => {}} onSubmit={() => {}} />);

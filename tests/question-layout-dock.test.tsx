@@ -364,6 +364,27 @@ test("geometry follows the root font size; text-metric styles are part of the la
 	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, proseFontSize: 18 }));
 });
 
+test("the width probe accounts for overwide inline content without treating it as unwrapped in height measurements", () => {
+	const root = document.createElement("div"); document.body.append(root);
+	const question = document.createElement("div");
+	question.innerHTML = '<p><code data-streamdown="inline-code">long_inline_code</code></p>';
+	const probe = createQuestionProbe({ root, question, options: null, confidence: null });
+	try {
+		const box = probe.stacked;
+		const width = () => Number.parseFloat(box.style.width);
+		// Simulate a 560px intrinsic span: it overflows only when the width
+		// probe requests the unwrapped form. The browser fixture checks CSS.
+		Object.defineProperties(box, {
+			clientWidth: { get: width },
+			scrollWidth: { get: () => box.hasAttribute("data-question-measure-unwrapped") ? Math.max(width(), 560) : width() },
+		});
+		assert.equal(probe.unbreakable(box, 400), 561);
+		assert.equal(box.scrollWidth, box.clientWidth, "the next height read uses the wrapped form");
+		assert.equal(probe.unbreakable(box, 600), 600);
+		assert.equal(box.hasAttribute("data-question-measure-unwrapped"), false, "also restored on the no-overflow path");
+	} finally { probe.dispose(); root.remove(); }
+});
+
 test("the trigger measures the stacked card's own box model; columns use theirs", () => {
 	const root = document.createElement("div"); document.body.append(root);
 	const question = document.createElement("div"); question.textContent = "Q";
