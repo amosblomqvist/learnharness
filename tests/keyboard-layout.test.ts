@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { actionForBinding, eventBinding, KEYBOARD_ACTIONS } from "../src/core/keyboard.ts";
+import { actionForBinding, eventBinding, formatBinding, IS_MAC, KEYBOARD_ACTIONS } from "../src/core/keyboard.ts";
 
 /**
  * Non-Latin keyboard layouts: with Ctrl/Cmd held, a Cyrillic (or Greek,
@@ -76,5 +76,15 @@ describe("eventBinding — non-Latin layouts", () => {
 		assert.equal(eventBinding(press({ key: "Dead", code: "KeyN", altKey: true })), "alt+dead");
 		assert.equal(eventBinding(press({ key: "ArrowLeft", code: "ArrowLeft", ctrlKey: true })), "mod+arrowleft");
 		assert.equal(eventBinding(press({ key: "?", code: "Slash", ctrlKey: true, shiftKey: true })), "mod+shift+?");
+	});
+});
+
+describe("formatBinding preserves the '+' key", () => {
+	it("formats bare '+' and modifier combinations ending in '+'", () => {
+		assert.equal(formatBinding(""), "");
+		assert.equal(formatBinding("+"), "+");
+		assert.equal(formatBinding("mod++"), IS_MAC ? "⌘+" : "Ctrl++");
+		assert.equal(formatBinding("alt++"), IS_MAC ? "⌥+" : "Alt++");
+		assert.equal(formatBinding("mod+shift++"), IS_MAC ? "⌘⇧+" : "Ctrl+Shift++");
 	});
 });

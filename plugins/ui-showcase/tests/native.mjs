@@ -10,7 +10,7 @@ import { runPackagedProof } from "./isolated.mjs";
 const gallery = '[data-showcase="gallery"]';
 const example = (id, root = gallery) => `${root} [data-example="${id}"]`;
 const button = (id, root = gallery) => `${example(id, root)} button`;
-const familyIds = ["pickers", "composer", "dictation", "standard-composer", "buttons", "settings", "markdown", "tree", "worker-results", "menus", "dialogs", "surfaces"];
+const familyIds = ["pickers", "composer", "dictation", "standard-composer", "buttons", "settings", "controls", "choices", "markdown", "tree", "worker-results", "menus", "dialogs", "surfaces"];
 
 await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }) => {
   const cdp = await page.createCDPSession();
@@ -91,7 +91,7 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   assert.deepEqual(await page.$$eval(`${gallery} [data-family]`, nodes => nodes.map(node => node.dataset.family)), familyIds);
   for (const id of familyIds) { await page.waitForSelector(button(`reset-${id}`)); assert.ok(await state(id)); }
   assert.equal(await page.$$eval('[data-plugin-session-surface]', nodes => nodes.length), 0);
-  evidence.assertions.push("Built frontend mounts one scroll gallery with all twelve families/fourteen public UI APIs; native target cannot be minted by gallery.");
+  evidence.assertions.push("Built frontend mounts one scroll gallery with all fourteen families/twenty-seven public UI APIs; native target cannot be minted by gallery.");
   const typography = await page.$eval(gallery, root => {
     const note = getComputedStyle(root.querySelector('.ui-showcase-note')), heading = getComputedStyle(root.querySelector('.ui-showcase-heading'));
     const model = getComputedStyle(root.querySelector('[data-example="model-picker"] button'));
@@ -374,6 +374,38 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   await reset("settings"); await waitState("settings", { enabled: true, text: "Example", choice: "first", count: 3, amount: 50 });
   evidence.assertions.push("Real host settings rows exercise five types, validation rejection, controlled acknowledgment, disabled row/local reset, and trusted continuous native slider drag with repeated progress, stable node identity and zero transient disabled mutations.");
 
+  evidence.stage = "standalone controls and options";
+  await click("rejected-toggle"); await waitState("controls", { rejectedRequests: 1 });
+  assert.equal(await page.$eval(button("rejected-toggle"), node => node.getAttribute("aria-checked")), "false");
+  await page.select(`${example("select")} select`, "b"); await waitState("controls", { select: "b" });
+  await page.locator(`${example("segmented")} [role="radio"][aria-checked="true"]`).click();
+  await page.keyboard.press("ArrowLeft"); await waitState("controls", { segment: "a" });
+  await page.focus(`${example("slider")} input`); await page.keyboard.press("ArrowRight"); await waitState("controls", { slider: 55 });
+  await page.locator(`${example("checkbox")} input`).click(); await waitState("controls", { checked: true, mixed: false });
+  await fill(`${example("text-input")} input`, " exact "); await waitState("controls", { text: " exact " });
+  await fill(`${example("number-input")} input`, "7"); await waitState("controls", { number: "7" });
+  await fill(`${example("textarea")} textarea`, "Line one"); await page.keyboard.press("Enter"); await page.keyboard.sendCharacter("Line two"); await waitState("controls", { multiline: "Line one\nLine two" });
+  await click("focus-text-input"); assert.equal(await page.$eval(`${example("text-input")} input`, node => document.activeElement === node), true);
+  await click("disclosure"); await waitState("controls", { expanded: true });
+  assert.match(await page.$eval(example("disclosure"), node => node.textContent), /Plugin-owned content mounts/);
+  await click("disclosure"); await waitState("controls", { expanded: false });
+  assert.doesNotMatch(await page.$eval(example("disclosure"), node => node.textContent), /Plugin-owned content mounts/);
+  await click("toggle"); await waitState("controls", { enabled: false });
+  assert.equal(await page.$eval(`${example("text-input")} input`, node => node.disabled), true);
+  await reset("controls"); await waitState("controls", { enabled: true, mixed: true, number: "3" });
+  await page.locator(`${example("single-options")} [aria-label="Plain option"]`).click();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.$eval(`${example("single-options")} [aria-label="Math option"]`, node => document.activeElement === node), true);
+  await page.keyboard.press("Space"); await waitState("choices", { single: ["b"] });
+  await page.locator(`${example("multi-options")} [aria-label="Plain option"]`).click();
+  await page.locator(`${example("multi-options")} [aria-label="Rich option"]`).click(); await waitState("choices", { multiple: ["a", "c"] });
+  await page.focus(`${example("confidence-picker")} input`); await page.keyboard.press("ArrowRight"); await waitState("choices", { confidence: 70 });
+  assert.match(await page.$eval(example("confidence-readout"), node => node.textContent), /70%/);
+  assert.match(await page.$eval(example("confidence-arbitrary"), node => node.textContent), /65%/);
+  assert.deepEqual(await page.$$eval(`${example("answered-options")} [data-mark]`, nodes => nodes.map(node => node.dataset.mark)), ["check", "x", "check"]);
+  await reset("choices"); await waitState("choices", { single: ["a"], multiple: [], confidence: 50 });
+  evidence.assertions.push("Native standalone controls and options in Chrome exercise explicit acknowledgements, editing, scoped focus, disclosure lifetime, selection, and confidence stops/readout without assessment.");
+
   evidence.stage = "real pickers";
   await page.locator(`${example("model-picker")} button[aria-label="Model selector"]`).click();
   await page.waitForSelector('[data-testid="plugin-model-menu"]', { visible: true });
@@ -614,6 +646,8 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   const parentInput = await page.$(dialogField);
   await page.locator(button("dialog-nested-child", parentDialog)).click(); await page.waitForSelector('[data-showcase="dialog-ordinary"]', { visible: true });
   assertOverlayChrome(await overlayChrome('[data-showcase="dialog-ordinary"]', 'Ordinary dialog example'));
+  await page.locator(button("dialog-toggle", '[data-showcase="dialog-ordinary"]')).click();
+  await waitState("dialog-standalone-control", { checked: true }, '[data-showcase="dialog-ordinary"]');
   await exerciseKnowledgeLifetime({ label: 'ordinary-dialog', root: '[data-showcase="dialog-ordinary"]', exampleId: 'dialog-ordinary-knowledge-picker', stateId: 'dialog-ordinary-knowledge', stateKey: 'value' });
   await page.locator(`${example('dialog-ordinary-knowledge-picker', '[data-showcase="dialog-ordinary"]')} [data-testid="practice-props-chip"]`).click();
   await page.waitForSelector(knowledge, { visible: true }); await knowledgeGeometry('modal', 'knowledge from nested ordinary dialog');

@@ -51,7 +51,15 @@ function openDialog(ui: PluginUi, owner: Scope, mode: "ordinary" | "long" | "nes
       container.append(root); life.own(() => root.remove());
       note(root, "This is plugin-owned content inside the real host dialog. Use its X or Escape to close it.");
       retainedField(ui, root, life, `dialog-${mode}`);
-      if (mode === "ordinary") knowledgeExample(ui, root, life, "dialog-ordinary-knowledge");
+      if (mode === "ordinary") {
+        let checked = false;
+        const show = readout(root, "dialog-standalone-control");
+        const control = life.widget(ui.mountToggle(example(root, "dialog-toggle", "Standalone dialog switch"), {
+          label: "Standalone dialog switch", checked, onChange(value) { checked = value; control.update({ checked }); show({ checked }); },
+        }, { signal: life.signal }));
+        show({ checked });
+        knowledgeExample(ui, root, life, "dialog-ordinary-knowledge");
+      }
       if (mode === "long") {
         for (let index = 1; index <= 32; index++) {
           note(root, `Paragraph ${index}. This static content makes the dialog scroll naturally. Scroll position belongs to this mounted dialog and remains intact while a child is open.`);
