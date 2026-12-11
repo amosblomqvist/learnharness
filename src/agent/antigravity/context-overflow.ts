@@ -44,6 +44,9 @@ export interface AntigravityPromptContextPlan {
 	overflowed: boolean;
 	hasContextStore: boolean;
 	inlineTools: AntigravityInlineMcpTool[];
+	/** Overflow only: the oldest non-system message kept inline (whole or as
+	 *  head + tail). Every message before it is offloaded to the store. */
+	firstKeptMessageIndex?: number;
 }
 
 function isContinuationByte(byte: number): boolean {
@@ -530,6 +533,7 @@ export function planAntigravityPromptContext(
 			overflowed: true,
 			hasContextStore: true,
 			inlineTools: createAntigravityContextTools(storeEntries),
+			firstKeptMessageIndex: newestEntry.messageIndex,
 		};
 	}
 
@@ -551,5 +555,6 @@ export function planAntigravityPromptContext(
 		overflowed: true,
 		hasContextStore: true,
 		inlineTools: createAntigravityContextTools(storeEntries),
+		firstKeptMessageIndex: keptEntries[0]?.messageIndex ?? allNonSystem.length,
 	};
 }

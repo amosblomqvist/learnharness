@@ -2048,6 +2048,62 @@ describe("Antigravity without background use: results wait for the learner", () 
 		assert.equal(gatedFollowUps(chatId), null);
 	});
 
+	it("a clean learner run continues once with the lesson start and the waiting results", async () => {
+		const { chatId, steer } = resultChat();
+		chatStore.saveMessages(chatId, nativeToolMessages("teach me calc", "probe_done", "call-pd-chain", { ok: true }));
+		const seen: { released: boolean; steers: string[] }[] = [];
+		setTurnRunner(async (cid, input) => {
+			const steers = (input as SteerInput).steers;
+			seen.push({ released: followUpsReleased(cid), steers: steers.map((s) => s.id) });
+			chatStore.saveMessages(cid, [...chatStore.getChat(cid)!.messages, ...steers as never[]]);
+			return 200;
+		});
+		const learner = agyAgent();
+		assert.ok(beginTurn(chatId));
+		registerLiveAgent(chatId, learner.agent as never);
+		const handoffSteer = buildProbeHandoffSteer(chatId);
+		const handoff = deliverJobResult(handoffSteer).catch(() => {});
+		const delivery = deliverJobResult(steer);
+		await delay(300);
+		assert.deepEqual(learner.handed.map((m) => m.id), [steer.id], "a result finishing mid-run rides the learner's run");
+		assert.equal(seen.length, 0, "nothing wakes while the learner's run is live");
+
+		// The run ends before injecting the result; the probe concluded.
+		endTurn(chatId);
+		unregisterLiveAgent(chatId);
+		settleSteers(chatId, chatStore.getChat(chatId)!.messages, false, learner.agent as never);
+		assert.equal(gatedFollowUps(chatId), null, "no click needed");
+		await Promise.all([handoff, delivery]);
+		assert.equal(seen.length, 1, "one chained wake");
+		assert.equal(seen[0]!.released, true, "the chained wake is a foreground turn");
+		assert.deepEqual(new Set(seen[0]!.steers), new Set([handoffSteer.id, steer.id]));
+		assert.equal(followUpsReleased(chatId), false);
+	});
+
+	it("an aborted learner run does not chain; its results wait for a click", async () => {
+		const { chatId, steer } = resultChat();
+		let fired = 0;
+		setTurnRunner(async (cid, input) => {
+			fired++;
+			chatStore.saveMessages(cid, [...chatStore.getChat(cid)!.messages, ...(input as SteerInput).steers as never[]]);
+			return 200;
+		});
+		const learner = agyAgent();
+		assert.ok(beginTurn(chatId));
+		registerLiveAgent(chatId, learner.agent as never);
+		const delivery = deliverJobResult(steer);
+		await delay(300);
+		endTurn(chatId);
+		unregisterLiveAgent(chatId);
+		settleSteers(chatId, [{ id: "a-aborted", role: "assistant", stopReason: "aborted" } as never], false, learner.agent as never);
+		await delay(1500);
+		assert.equal(fired, 0);
+		assert.deepEqual(gatedFollowUps(chatId), { results: 1, handoff: false });
+		assert.equal(releaseFollowUps(chatId), true);
+		await delivery;
+		assert.equal(fired, 1);
+	});
+
 	it("the lesson start after the probe waits for Start lesson, and writing drops it", async () => {
 		const chat = chatStore.createChat("Test: gated handoff");
 		trackChat(chat.id);

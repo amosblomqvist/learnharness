@@ -8,6 +8,7 @@ import {
 	parseAntigravityUsage,
 	readAntigravityAccountEmail,
 	readAntigravityUsage,
+	antigravityQuotaExhaustedMessage,
 } from "../src/agent/antigravity/account.ts";
 
 const fakeAgy = (mode: "signed-in" | "signed-out", recordPath: string) => `#!/bin/sh
@@ -135,4 +136,21 @@ test("account quota with an invalid or unset reset retains the fraction without 
 		assert.equal(groups?.[0]?.buckets[0]?.remainingFraction, 1);
 		assert.equal(groups?.[0]?.buckets[0]?.resetAt, null);
 	}
+});
+
+test("quota-exhausted message names the selected model's group and its latest reset", () => {
+	const groups = [
+		{ name: "Gemini Models", models: ["Gemini 4 Neon"], buckets: [
+			{ id: "g-5h", name: "5h", window: "5h", remainingFraction: 0, resetAt: "2026-12-14T14:00:00Z" },
+			{ id: "g-week", name: "Weekly", window: "weekly", remainingFraction: 0, resetAt: "2026-12-18T09:00:00Z" },
+		] },
+		{ name: "Claude Models", models: ["Claude Sonnet"], buckets: [{ id: "c", name: "5h", window: "5h", remainingFraction: 0.5, resetAt: null }] },
+	];
+	const message = antigravityQuotaExhaustedMessage(groups, "Gemini 4 Neon", new Date("2026-12-14T10:00:00Z"));
+	assert.match(message ?? "", /^Your Antigravity quota for Gemini Models is used up and resets on .+\. Choose another model to continue\.$/);
+	assert.equal(antigravityQuotaExhaustedMessage(groups, "Claude Sonnet"), null, "room left");
+	assert.equal(antigravityQuotaExhaustedMessage(groups, "Unknown Model"), null, "no group");
+	assert.equal(antigravityQuotaExhaustedMessage(null, "Gemini 4 Neon"), null, "no usage");
+	const noReset = [{ name: "Gemini Models", models: ["Gemini 4 Neon"], buckets: [{ id: "g", name: "5h", window: "5h", remainingFraction: 0, resetAt: null }] }];
+	assert.equal(antigravityQuotaExhaustedMessage(noReset, "Gemini 4 Neon"), "Your Antigravity quota for Gemini Models is used up. Choose another model to continue.");
 });

@@ -137,8 +137,11 @@ interface WakeState {
 	automaticDeferred: WeakSet<Agent>;
 	/** Chats whose probe-handoff wake failed; suppressed on poll until a foreground run, delivery, or restart. */
 	failedHandoffs: Set<string>;
-	/** Antigravity chats without background use whose learner clicked to receive waiting results: one wake. */
+	/** Antigravity chats without background use released for one foreground wake:
+	 *  the learner's click, or the chain right after the learner's own run. */
 	released: Set<string>;
+	/** Agents of learner-initiated runs (registerLiveAgent with allowDeferred). */
+	learnerRuns: WeakSet<Agent>;
 }
 
 interface LhWakeGlobal {
@@ -147,9 +150,10 @@ interface LhWakeGlobal {
 
 function state(): WakeState {
 	const g = globalThis as typeof globalThis & LhWakeGlobal;
-	const s = (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet(), failedHandoffs: new Set(), released: new Set() });
+	const s = (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet(), failedHandoffs: new Set(), released: new Set(), learnerRuns: new WeakSet() });
 	s.failedHandoffs ??= new Set();
 	s.released ??= new Set();
+	s.learnerRuns ??= new WeakSet();
 	return s;
 }
 
@@ -323,6 +327,7 @@ function handOffEligible(chatId: string, agent: Agent, learnerStart = false): vo
  *  never happens inside the constructor call. */
 export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = true, wakeSteerIds?: ReadonlySet<string>): void {
 	state().liveAgents.set(chatId, agent);
+	if (allowDeferred) state().learnerRuns.add(agent);
 	restorePendingDeliveries(chatId);
 	if (allowDeferred) state().failedHandoffs.delete(chatId);
 	for (const entry of state().queues.get(chatId) ?? []) {
@@ -481,8 +486,24 @@ export function settleSteers(chatId: string, persisted: { id?: string }[], faile
 	if (remaining.length === 0) state().queues.delete(chatId);
 	else {
 		state().queues.set(chatId, remaining);
+		if (!failed && settledAgent && chainsAfterLearnerRun(chatId, settledAgent, persisted)) state().released.add(chatId);
 		void pump(chatId);
 	}
+}
+
+/** Antigravity without background use: what waits when the learner's own run
+ *  ends cleanly (the lesson start after the probe, job results) continues in
+ *  ONE foreground wake right away, as with other providers. The wake is not a
+ *  learner run, so it never chains again; anything later waits for a click. */
+function chainsAfterLearnerRun(chatId: string, agent: Agent, persisted: readonly { id?: string }[]): boolean {
+	const s = state();
+	if (!s.learnerRuns.has(agent) || agent.state?.model?.provider !== ANTIGRAVITY_PROVIDER || automaticFollowUpAllowed(chatId)) return false;
+	const last = (persisted as readonly { role?: string; stopReason?: string }[]).findLast((message) => message.role === "assistant");
+	if (last?.stopReason === "aborted" || last?.stopReason === "error") return false;
+	const record = stores.chatStore.getChat(chatId);
+	// An open question waits for the learner; their answer run carries the results.
+	if (!record || hasUnresolvedQuestion(record.messages)) return false;
+	return (s.queues.get(chatId) ?? []).some((entry) => !entry.waking && !entry.deferred && !entry.handedTo);
 }
 
 /** Result of an abort attempt — the endpoint maps these to HTTP. */
@@ -579,7 +600,11 @@ async function pump(chatId: string): Promise<void> {
 			noteSteersDurable(chatId, record.messages);
 			const stillPending = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred);
 			if (stillPending.length === 0) { parked = true; return; }
-			if (!automaticFollowUpAllowed(chatId, s.liveAgents.get(chatId))) { parked = true; return; }
+			// Antigravity without background use: a learner's live run still
+			// takes results at its next boundary (it carries them, no extra turn).
+			const liveAgent = s.liveAgents.get(chatId);
+			const learnerLive = !!liveAgent && isTurnRunning(chatId) && learnerCarriesResults(liveAgent, s.learnerRuns.has(liveAgent));
+			if (!automaticFollowUpAllowed(chatId, liveAgent) && !learnerLive) { parked = true; return; }
 
 			// VEHICLE 1 — THE LIVE RUN: pi's steering queue. The agent of the
 			// streaming turn takes every eligible marker; pi injects at the
@@ -589,7 +614,7 @@ async function pump(chatId: string): Promise<void> {
 			// to do in this loop iteration — the turn owns the delivery.
 			const live = s.liveAgents.get(chatId);
 			if (live && isTurnRunning(chatId)) {
-				handOffEligible(chatId, live);
+				handOffEligible(chatId, live, s.learnerRuns.has(live));
 				const handable = stillPending.filter((e) => e.handedTo === live);
 				// probe-handoffs never ride a live run (owner ruling: the
 				// handoff must START the teacher's run) — if any remain

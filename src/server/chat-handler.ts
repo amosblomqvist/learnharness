@@ -64,8 +64,9 @@ import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-ser
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions, conversationInstructions } from "../agent/teacher-agent.ts";
-import { ensureCompacted, kickCompaction, compactionThresholdForModel, projectedContextTokens, compactionInFlight } from "./compaction.ts";
-import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
+import { ensureCompacted, kickCompaction, compactionThresholdForModel, projectedContextTokens, compactionInFlight, summarizeTranscriptSpan } from "./compaction.ts";
+import { setAntigravityReplaySummarizer } from "../agent/antigravity/replay-summary.ts";
+import { COMPACTION_RESERVE_TOKENS, planTreeToText } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
@@ -237,6 +238,35 @@ function retentionForSlot(slot: ModelSlotName) {
 }
 
 setJobRespawn((jobId) => void jobRunner.runJob(jobId));
+// Antigravity cold-start replays summarize the history they offload with the
+// compaction model; its usage counts toward the session like compaction.
+setAntigravityReplaySummarizer(async (chatId, messages) => {
+	const summarizer = compactionSummarizer(ANTIGRAVITY_PROVIDER);
+	const record = stores.chatStore.getChat(chatId);
+	if (!summarizer || !record) return null;
+	const { summary, usages } = await summarizeTranscriptSpan(messages as unknown as LhMessage[], {
+		engine: summarizer.engine,
+		planTreeText: planTreeToText(record.tree, record.messages),
+		kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
+	});
+	if (usages.length > 0) {
+		stores.chatStore.appendTurnUsage(chatId, {
+			id: crypto.randomUUID(),
+			messageId: record.messages.at(-1)?.id ?? chatId,
+			at: new Date().toISOString(),
+			model: `${summarizer.engine.model.provider}:${summarizer.engine.model.id}`,
+			steps: usages.map((usage) => ({
+				inputTokens: usage.input,
+				outputTokens: usage.output,
+				cacheReadTokens: usage.cacheRead,
+				cacheWriteTokens: usage.cacheWrite,
+				cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
+				reasoningTokens: usage.reasoning ?? 0,
+			})),
+		});
+	}
+	return summary;
+});
 // The learner-filesystem policy (file-access wave): every tool registry is
 // built in this composition root, so the seam is installed here — the
 // tools read it fresh per call (allowed folders + the app's private paths).

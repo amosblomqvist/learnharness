@@ -271,6 +271,29 @@ async function summarizeAntigravity(
 	return summary;
 }
 
+/** One summary of a transcript span with the compaction prompt, chunked when
+ *  the summarizer is Antigravity. The Antigravity cold-start replay uses it
+ *  for the history it offloads; nothing is persisted here. */
+export async function summarizeTranscriptSpan(
+	messages: readonly LhMessage[],
+	input: { engine: PiEngine; planTreeText: string | null; kind: "teach" | "practice" | "probe"; summarize?: Summarizer },
+): Promise<{ summary: string; usages: Usage[] }> {
+	const antigravitySummary = input.engine.model.provider === ANTIGRAVITY_PROVIDER;
+	const spanText = serializeForSummary(antigravitySummary ? messages.map(antigravitySummaryInput) : messages);
+	const buildPrompt = (text: string) => buildCompactionPrompt({ spanText: text, planTreeText: input.planTreeText, kind: input.kind });
+	const summarize = input.summarize ?? subagentSummarizer;
+	const usages: Usage[] = [];
+	const summarizeChunk = async (prompt: string) => {
+		const result = await summarize(prompt, input.engine);
+		usages.push(result.usage);
+		return result;
+	};
+	const summary = antigravitySummary
+		? await summarizeAntigravity(spanText, buildPrompt, summarizeChunk)
+		: (await summarizeChunk(buildPrompt(spanText))).summary.trim();
+	return { summary, usages };
+}
+
 /** Run one compaction for the chat (the registry mutex is HELD by the
  *  caller — ensureCompacted). Reads the record fresh, cuts, summarizes,
  *  inserts the marker after the summarized messages, records usage,

@@ -161,3 +161,27 @@ export async function readAntigravityUsage(
 		}
 	}
 }
+
+function formatQuotaReset(resetAt: string, now: Date): string {
+	const reset = new Date(resetAt);
+	const sameDay = reset.toDateString() === now.toDateString();
+	return sameDay
+		? `at ${reset.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`
+		: `on ${reset.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/** The learner-facing reason for a failed turn when the selected model's quota
+ *  group reports a used-up window; null when the quota is not the cause. */
+export function antigravityQuotaExhaustedMessage(
+	groups: readonly AntigravityUsageGroup[] | null,
+	modelName: string,
+	now = new Date(),
+): string | null {
+	const group = groups?.find((candidate) => candidate.models.includes(modelName));
+	const exhausted = group?.buckets.filter((bucket) => bucket.remainingFraction === 0) ?? [];
+	if (!group || exhausted.length === 0) return null;
+	// With several used-up windows, the model is usable again after the latest reset.
+	const resets = exhausted.map((bucket) => bucket.resetAt).filter((reset): reset is string => reset !== null).sort();
+	const reset = resets.at(-1);
+	return `Your Antigravity quota for ${group.name} is used up${reset ? ` and resets ${formatQuotaReset(reset, now)}` : ""}. Choose another model to continue.`;
+}

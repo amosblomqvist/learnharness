@@ -42,6 +42,7 @@ import {
 } from "../src/agent/antigravity/session-cache.ts";
 import { streamSideAnswer } from "../src/agent/side-chat.ts";
 import { createAntigravityStream, formatAntigravitySystemPromptAppend, shutdownAntigravityProcesses } from "../src/agent/antigravity/stream.ts";
+import { setAntigravityReplaySummarizer } from "../src/agent/antigravity/replay-summary.ts";
 import { toAntigravityPromptBlocks } from "../src/agent/antigravity/transcript.ts";
 
 const runtime: ResolvedAntigravityRuntime = {
@@ -1208,4 +1209,68 @@ test("side-chat threads continue via isolated session/fork deltas across thinkin
 	const lastPromptText = agy.prompts().at(-1)?.prompt.map((b) => (b.type === "text" ? b.text : "")).join("\n") ?? "";
 	assert.ok(lastPromptText.includes("Integrals accumulate change."));
 	assert.ok(lastPromptText.includes(q4Text));
+});
+
+test("a main-chat cold replay over 64 KB carries one cached summary of the offloaded turns", async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
+	const calls: { chatId: string; messages: number }[] = [];
+	setAntigravityReplaySummarizer(async (chatId, messages) => {
+		calls.push({ chatId, messages: messages.length });
+		return "REPLAY_SUMMARY_SENTINEL: the learner asked about the old sentinel.";
+	});
+	t.after(() => setAntigravityReplaySummarizer(undefined));
+
+	const oldMsg: UserMessage = { role: "user", content: `OLD ${"y".repeat(75 * 1024)}`, timestamp: 1 };
+	const midReply = fauxAssistantMessage([{ type: "text", text: "Middle reply." }]);
+	const latest: UserMessage = { role: "user", content: "What did I ask first?", timestamp: 3 };
+	const replay = context([oldMsg, midReply, latest]);
+
+	const agy = harness(t, cliRuntime);
+	stopped(await collect(agy.stream({ FAKE_ACP_FORK: "1" })(model, replay, conversationOptions)));
+	const prompt = agy.prompts().at(-1)!.prompt;
+	const text = prompt.map((block) => block.type === "text" ? block.text : "").join("\n");
+	assert.match(text, /Summary of the earlier conversation offloaded to the context store/);
+	assert.match(text, /REPLAY_SUMMARY_SENTINEL/);
+	assert.ok(text.includes("What did I ask first?"), "the newest turn stays verbatim");
+	assert.ok(antigravityPromptBytes(prompt) <= ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES);
+	assert.deepEqual(calls, [{ chatId: conversationOptions.sessionId!, messages: 1 }], "only the offloaded opening turn is summarized");
+
+	// A second cold start of the same history (fresh profile, no checkpoint) reuses the summary.
+	const again = harness(t, cliRuntime);
+	stopped(await collect(again.stream({ FAKE_ACP_FORK: "1" })(model, replay, conversationOptions)));
+	assert.match(again.prompts().at(-1)!.prompt.map((block) => block.type === "text" ? block.text : "").join("\n"), /REPLAY_SUMMARY_SENTINEL/);
+	assert.equal(calls.length, 1, "cached per history state");
+
+	// Side chats and non-conversation calls never summarize.
+	const plain = harness(t, cliRuntime);
+	stopped(await collect(plain.stream({ FAKE_ACP_FORK: "1" })(model, replay, { ...conversationOptions, metadata: { lhConversation: false } })));
+	assert.doesNotMatch(plain.prompts().at(-1)!.prompt.map((block) => block.type === "text" ? block.text : "").join("\n"), /REPLAY_SUMMARY_SENTINEL/);
+	assert.equal(calls.length, 1);
+});
+
+test("a failed prompt explains a used-up quota of the selected model's group", async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
+	const agy = harness(t, cliRuntime);
+	const reads: string[] = [];
+	const usage = (fraction: number) => async () => {
+		reads.push("usage");
+		return [{ name: "Gemini Models", models: ["Gemini 3 Flash"], buckets: [{ id: "g-5h", name: "5h Limit", window: "5h", remainingFraction: fraction, resetAt: "2026-12-14T14:41:26Z" }] }];
+	};
+	const failedWith = async (fraction: number) => {
+		const events = await collect(agy.stream({ FAKE_ACP_STREAM_MODE: "prompt-error" }, undefined, { readUsage: usage(fraction) })(model, context([initialUser]), conversationOptions));
+		const last = events.at(-1);
+		assert.equal(last?.type, "error");
+		return last.type === "error" ? last.error.errorMessage ?? "" : "";
+	};
+	assert.match(await failedWith(0), /^Your Antigravity quota for Gemini Models is used up and resets .+\. Choose another model to continue\.$/);
+	assert.doesNotMatch(await failedWith(0.4), /used up/, "a quota with room keeps the original error");
+	assert.equal(reads.length, 2, "one usage read per failed prompt");
+
+	reads.length = 0;
+	const aborted = new AbortController();
+	const events = collect(agy.stream({ FAKE_ACP_STREAM_MODE: "partial-then-hang" }, undefined, { readUsage: usage(0) })(model, context([initialUser]), { ...conversationOptions, signal: aborted.signal }));
+	await delay(300);
+	aborted.abort();
+	assert.equal((await events).at(-1)?.type, "error");
+	assert.equal(reads.length, 0, "an abort reads no usage");
 });

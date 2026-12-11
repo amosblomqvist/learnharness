@@ -28,6 +28,7 @@ import {
 	type AcpClient,
 	type AcpConfigOption,
 	type AcpPermissionRequestParams,
+	type AcpPromptBlock,
 	type AcpPromptResponse,
 	type AcpSessionNewResult,
 	type AcpSessionUpdate,
@@ -40,6 +41,8 @@ import {
 	ANTIGRAVITY_SYSTEM_PROMPT_FRAMING,
 } from "./constants.ts";
 import { buildContextEntries, createAntigravityContextTools, planAntigravityPromptContext, type AntigravityPromptContextPlan } from "./context-overflow.ts";
+import { antigravityReplaySummaryAvailable, summarizeAntigravityReplay } from "./replay-summary.ts";
+import { antigravityQuotaExhaustedMessage, readAntigravityUsage } from "./account.ts";
 import { resolveAntigravityRuntimeSync, type ResolvedAntigravityRuntime } from "./installation.ts";
 import {
 	antigravityParkedToolMaxWaitMs,
@@ -102,6 +105,10 @@ export function formatAntigravitySystemPromptAppend(
 }
 
 const ABORT_MESSAGE = "Request was aborted";
+/** Inline room a cold-start replay keeps for the offloaded history's summary. */
+const REPLAY_SUMMARY_RESERVE_BYTES = 16 * 1024;
+const REPLAY_SUMMARY_LABEL =
+	"[Summary of the earlier conversation offloaded to the context store. The store holds the exact entries.]";
 const EMPTY_RESPONSE_RETRY_PROMPT =
 	"Your previous response contained internal thinking only and produced no message or tool call for the learner. Complete the turn now with a learner-facing response or an appropriate tool call.";
 const EMPTY_RESPONSE_ERROR_MESSAGE =
@@ -241,6 +248,8 @@ class AcpTurn {
 	started = false;
 	finished = false;
 	lastError: string | null = null;
+	/** Set while the learner's prompt runs: explains its failure (a used-up quota). */
+	explainError: (() => Promise<string | null>) | null = null;
 	private lastUsageUpdateUsed = 0;
 
 	constructor(
@@ -479,8 +488,19 @@ class AcpTurn {
 		this.finished = true;
 		this.output.stopReason = reason;
 		this.output.errorMessage = message;
-		this.stream.push({ type: "error", reason, error: this.output });
-		this.stream.end();
+		const explain = reason === "error" ? this.explainError : null;
+		this.explainError = null;
+		if (!explain) {
+			this.stream.push({ type: "error", reason, error: this.output });
+			this.stream.end();
+			return;
+		}
+		// The turn is finished now; only the error event waits for the explanation.
+		void explain().catch(() => null).then((explained) => {
+			if (explained) this.output.errorMessage = explained;
+			this.stream.push({ type: "error", reason, error: this.output });
+			this.stream.end();
+		});
 	}
 }
 
@@ -533,6 +553,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		baseEnv: Record<string, string | undefined>;
 		spawnProcess?: typeof spawn;
 		checkpoints: AntigravityCheckpoint[];
+		readUsage?: typeof readAntigravityUsage;
 		persistSession: boolean;
 		priorKill?: Promise<void>;
 	}): Promise<void> {
@@ -583,6 +604,9 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		this.runDir = runDir;
 		this.checkpointRunDir = runDir;
 
+		// Main-chat cold replays summarize what they offload (compaction model).
+		const replaySummary = !this.sideChat && conversationSession(input.options) && !input.ackContextPreloading &&
+			antigravityReplaySummaryAvailable();
 		const planForMessages = (
 			deltaMessages: Message[],
 			mountStoreForResume: boolean,
@@ -601,8 +625,9 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			if (coldReplay && nonSystemMessages.length > 1) {
 				const newestMessage = nonSystemMessages.at(-1);
 				const newestBytes = newestMessage ? antigravityPromptBytes(toAntigravityPromptBlocks([newestMessage])) : 0;
-				if (newestBytes <= ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES - 16 * 1024) {
-					maxPromptBytes = ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES;
+				const ceiling = ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES - (replaySummary ? REPLAY_SUMMARY_RESERVE_BYTES : 0);
+				if (newestBytes <= ceiling - 16 * 1024) {
+					maxPromptBytes = ceiling;
 				}
 			}
 			return planAntigravityPromptContext(allMessages, deltaMessages, { mountStoreForResume, maxPromptBytes });
@@ -902,6 +927,16 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				await ensureInlineToolsMounted(fullPlan.inlineTools);
 				if (this.stopping || !this.client) return;
 				activePlan = fullPlan;
+				const firstKept = fullPlan.firstKeptMessageIndex ?? 0;
+				if (replaySummary && fullPlan.overflowed && firstKept > 0) {
+					const summary = await summarizeAntigravityReplay(input.options!.sessionId!, nonSystemMessages.slice(0, firstKept));
+					if (this.stopping || !this.client) return;
+					const [header, ...rest] = fullPlan.prompt;
+					const withSummary: AcpPromptBlock[] = summary && header
+						? [header, { type: "text", text: `${REPLAY_SUMMARY_LABEL}\n${summary}` }, ...rest]
+						: fullPlan.prompt;
+					if (antigravityPromptBytes(withSummary) <= ANTIGRAVITY_MAX_PROMPT_BYTES) activePlan = { ...fullPlan, prompt: withSummary };
+				}
 				this.checkpointRunDir = runDir;
 				this.contextWindow = undefined;
 				this.turn.setContextWindow(undefined);
@@ -959,7 +994,13 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				);
 			}
 			this.resetPromptIdleTimer();
+			// A failure during the prompt reads `agy usage --json` once to explain a used-up quota.
+			this.turn.explainError = async () => antigravityQuotaExhaustedMessage(
+				await (input.readUsage ?? readAntigravityUsage)(input.runtime, { profileDir: input.profileDir, baseEnv: input.baseEnv as NodeJS.ProcessEnv }),
+				input.model.name,
+			);
 			let response = await client.prompt(sessionResult.sessionId, finalPrompt);
+			this.turn.explainError = null;
 			this.clearPromptIdleTimer();
 			if (this.stopping) return;
 
@@ -1323,6 +1364,8 @@ export interface AntigravityStreamDeps {
 	cancelGraceMs?: number;
 	/** Test seam for the generation-silence deadline. */
 	promptIdleTimeoutMs?: number;
+	/** Test seam for the quota read after a failed prompt. */
+	readUsage?: typeof readAntigravityUsage;
 }
 
 function conversationSession(options: SimpleStreamOptions | undefined): boolean {
@@ -1533,6 +1576,7 @@ export function createAntigravityStream(
 				autoRetryEmptyResponses,
 				baseEnv,
 				spawnProcess: deps.spawnProcess,
+				readUsage: deps.readUsage,
 				checkpoints: compatibleCheckpoints(profileDir, configuration, conversation, options),
 				persistSession: conversationSession(options),
 				priorKill,
