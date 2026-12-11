@@ -649,6 +649,30 @@ async function scenario(win, origin, route, zoom, multiple, record) {
   }
 }
 const firstWindow = () => until(() => BrowserWindow.getAllWindows().find(w => w.isVisible() && /^http:\/\/127\.0\.0\.1:/.test(w.webContents.getURL())), 'Real desktop window boot', 60_000);
+const readerTab = '[data-right-panel-tab][title="Showcase reader"]';
+const readerClose = `[data-right-panel-tab-slot]:has(> ${readerTab}[aria-selected="true"]) > [aria-label="Close Showcase reader"]`;
+async function selectReaderForReorder(win) {
+  // Use the ordinary host controls: an inactive tab can be in More when
+  // the native WCO takes room from the strip. Never click its hidden X.
+  const via = await until(() => evaluate(win, selector => {
+    const hit = node => {
+      if (!node || node.closest('[hidden], [inert]')) return false;
+      const r = node.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    };
+    const tab = document.querySelector(selector);
+    if (hit(tab)) { tab.click(); return 'visible-tab'; }
+    const more = tab?.closest('[data-right-panel]')?.querySelector('[data-right-panel-more]');
+    if (tab?.closest('[data-right-panel-tab-slot][hidden]') && hit(more)) { more.click(); return 'more-menu'; }
+    return false;
+  }, readerTab), 'Showcase reader tab or its visible More trigger');
+  if (via === 'more-menu') {
+    const entry = '[data-testid="right-panel-more-menu"] [role="menuitem"][title="Showcase reader"]';
+    await painted(win, entry);
+    await click(win, entry);
+  }
+  return via;
+}
 const restartView = win => evaluate(win, () => {
   const panel = document.querySelector('[data-right-panel]');
   if (!panel) return { order: [] };
@@ -698,10 +722,23 @@ async function restartPhase() {
     await until(async () => (await restartView(win)).selected === 'Side question', 'Native Side Question docked');
     report.beforeReorder = await restartView(win);
     assert.deepEqual(report.beforeReorder.order, ['Showcase reader', 'Side question']);
-    // Layout order follows open order; there is no tab-reorder gesture.
-    // Close then reopen the first tab to move it after the retained native tab.
-    await click(win, '[aria-label="Close Showcase reader"]');
-    await until(async () => await tabCount(win) === 1, 'Reader closed before reordering');
+    // Select, close, then reopen the first tab to move it after the native
+    // tab. Selection only changes the active tab, not the ordered entries.
+    const beforeSelectionBounds = win.getBounds();
+    const via = await selectReaderForReorder(win);
+    const close = await painted(win, readerClose);
+    const selected = await restartView(win);
+    assert.ok(selected.shown && selected.selected === 'Showcase reader', 'Reader must be active in the exposed panel before closing');
+    assert.deepEqual(selected.order, report.beforeReorder.order, 'Selection must not change tab order');
+    assert.deepEqual(win.getBounds(), beforeSelectionBounds, 'Selecting an overflowed tab must not widen the window');
+    report.reorder = { via, selected, closeRect: close.rect };
+    await click(win, readerClose);
+    const remaining = await until(async () => {
+      const view = await restartView(win);
+      return view.order.length === 1 && view;
+    }, 'Reader closed before reordering');
+    assert.deepEqual(remaining.order, ['Side question']);
+    assert.equal(remaining.selected, 'Side question');
     await settleMotion(win);
     await delay(350);
     const widthBefore = (await restartView(win)).width;
@@ -731,12 +768,16 @@ async function restartPhase() {
     if (phase === 'close') {
       await click(win, reveal);
       await settleMotion(win);
-      final = '[aria-label="Close Showcase reader"]';
+      const revealed = await restartView(win);
+      assert.deepEqual(revealed.order, order);
+      assert.ok(revealed.shown && revealed.selected === 'Showcase reader', 'Reveal keeps the restored non-first Reader active');
+      final = readerClose;
     }
   }
   await checkPoison();
   assert.deepEqual(blocked, [], 'Unexpected blocked renderer request during restart setup');
   if (final) {
+    report.action.readyRect = (await painted(win, final)).rect;
     // Last operation: send the DOM action and quit as soon as the action
     // returns. No layout-readiness, write acknowledgement, wait, disk read,
     // shutdown hook, or extra renderer round trip between these statements.
