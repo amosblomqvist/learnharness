@@ -302,10 +302,10 @@ function PluginMenu({ anchor, items, label, preferredSide = "down", closeMenu, r
 	});
 	return <MenuShell anchorRef={anchorRef} testid="plugin-menu" onClose={close} preferredSide={preferredSide} menuClass="flex w-56 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl">
 		<div ref={root} role="menu" aria-label={label}>{items.map((item) => <button type="button" role="menuitem" key={item.key} disabled={item.disabled}
-			className="flex w-full rounded-lg px-2 py-1.5 text-left text-card-foreground transition-colors hover:bg-muted disabled:opacity-40"
+			className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-card-foreground transition-colors hover:bg-muted disabled:opacity-40"
 			onClick={() => {
 				try { void Promise.resolve(item.onSelect()).then(() => close()).catch(runtime.report); } catch (error) { runtime.report(error); }
-			}}>{item.label}</button>)}</div>
+			}}>{typeof item.icon === "string" && item.icon.trim() && <span data-slot="menu-item-icon" aria-hidden="true" className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-4" dangerouslySetInnerHTML={{ __html: item.icon }} />}{item.label}</button>)}</div>
 	</MenuShell>;
 }
 

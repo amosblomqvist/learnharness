@@ -140,6 +140,8 @@ export interface PluginDialogProps {
 export interface PluginMenuItem {
 	key: string;
 	label: string;
+	/** Trusted plugin SVG markup, rendered decoratively before the label. */
+	icon?: string;
 	disabled?: boolean;
 	onSelect: () => void | Promise<void>;
 }

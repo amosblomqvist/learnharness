@@ -5,6 +5,7 @@
 [API index](README.md) · [Managed agents](../plugin-authoring.md#managed-conversational-agents)
 
 - [PluginAgentDefinition](#pluginagentdefinition)
+- [PluginAgentForkOptions](#pluginagentforkoptions)
 - [PluginAgentInputOptions](#pluginagentinputoptions)
 - [PluginAgentRecord](#pluginagentrecord)
 - [PluginAgentService](#pluginagentservice)
@@ -66,6 +67,38 @@ tools?: PluginAgentTool[];
 
 ```ts
 maxTurns?: number;
+```
+
+## PluginAgentForkOptions
+
+Public SDK type, exported as `PluginAgentForkOptions`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginAgentForkOptions {
+    definitionId: string;
+    messageCount: number;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [definitionId](#pluginagentforkoptions-definitionid)
+- [messageCount](#pluginagentforkoptions-messagecount)
+
+### PluginAgentForkOptions definitionId
+
+Registered definition the new conversation runs with.
+
+```ts
+definitionId: string;
+```
+
+### PluginAgentForkOptions messageCount
+
+Committed messages to keep, from the start of the history.
+
+```ts
+messageCount: number;
 ```
 
 ## PluginAgentInputOptions
@@ -218,12 +251,15 @@ export interface PluginAgentService {
     answer(id: string, toolCallId: string, value: unknown, options: PluginAgentInputOptions): Promise<PluginAgentSnapshot>;
     run(id: string, options: PluginAgentInputOptions): Promise<PluginAgentSnapshot>;
     abort(id: string): void;
+    fork(id: string, options: PluginAgentForkOptions): PluginAgentSnapshot;
+    rewind(id: string, messageCount: number): PluginAgentSnapshot;
+    delete(id: string): void;
     subscribe(id: string, listener: (snapshot: PluginAgentSnapshot) => void): () => void;
     dispose(): Promise<void>;
 }
 ```
 
-**Related types:** [PluginAgentDefinition](plugin-agents.md#pluginagentdefinition), [PluginAgentInputOptions](plugin-agents.md#pluginagentinputoptions), [PluginAgentSnapshot](plugin-agents.md#pluginagentsnapshot).
+**Related types:** [PluginAgentDefinition](plugin-agents.md#pluginagentdefinition), [PluginAgentForkOptions](plugin-agents.md#pluginagentforkoptions), [PluginAgentInputOptions](plugin-agents.md#pluginagentinputoptions), [PluginAgentSnapshot](plugin-agents.md#pluginagentsnapshot).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -235,6 +271,9 @@ export interface PluginAgentService {
 - [answer](#pluginagentservice-answer)
 - [run](#pluginagentservice-run)
 - [abort](#pluginagentservice-abort)
+- [fork](#pluginagentservice-fork)
+- [rewind](#pluginagentservice-rewind)
+- [delete](#pluginagentservice-delete)
 - [subscribe](#pluginagentservice-subscribe)
 - [dispose](#pluginagentservice-dispose)
 
@@ -360,6 +399,54 @@ external effects; unknown IDs and persistence failures throw.
 
 ```ts
 abort(id: string): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `id` | `string` |
+
+**Returns:** `void`.
+
+### PluginAgentService fork
+
+Copy the first messageCount committed messages into a new idle conversation for
+definitionId; the source is unchanged and any partial or pending input is not copied.
+The cut must not split a tool batch. Unknown IDs and unavailable definitions throw.
+
+```ts
+fork(id: string, options: PluginAgentForkOptions): PluginAgentSnapshot;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `id` | `string` |
+| `options` | `PluginAgentForkOptions` |
+
+**Returns:** `PluginAgentSnapshot`.
+
+### PluginAgentService rewind
+
+Drop every committed message after the first messageCount and leave the conversation
+idle with no pending input. The cut must not split a tool batch; busy sessions throw.
+
+```ts
+rewind(id: string, messageCount: number): PluginAgentSnapshot;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `id` | `string` |
+| `messageCount` | `number` |
+
+**Returns:** `PluginAgentSnapshot`.
+
+### PluginAgentService delete
+
+Permanently remove a conversation and its persisted record. An active run is
+cancelled without a final write; listeners are dropped. Unknown IDs throw.
+
+```ts
+delete(id: string): void;
 ```
 
 | Parameter | Type |

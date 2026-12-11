@@ -140,10 +140,16 @@ it("public plugin menu belongs to its portaled modal anchor, reports errors, and
 	let menuClosed = 0, dialogClosed = 0;
 	await act(async () => { ui.openDialog({ title: "Parent", content: anchor, onClose: () => { dialogClosed++; } }, { signal: lifetime.signal }); });
 	const modal = f.controller().getActiveModal()!;
-	await act(async () => { ui.openMenu(anchor, { items: [{ key: "fail", label: "Fail", onSelect: async () => { throw failure; } }, { key: "wait", label: "Wait", onSelect: () => selected.promise }], onClose: () => { menuClosed++; } }, { signal: lifetime.signal }); });
+	await act(async () => { ui.openMenu(anchor, { items: [{ key: "fail", label: "Fail", onSelect: async () => { throw failure; } }, { key: "wait", label: "Wait", icon: '<svg data-fixture-icon="wait"></svg>', onSelect: () => selected.promise }], onClose: () => { menuClosed++; } }, { signal: lifetime.signal }); });
 	const menu = byTest("plugin-menu");
 	assert.equal(f.controller().getTopLayer()?.ownerId, modal.id);
 	assert.equal(menu.closest("[data-interaction-layer]"), modal.rootRef.current);
+	const [plain, iconed] = menu.querySelectorAll<HTMLButtonElement>("button");
+	assert.equal(plain!.querySelector("[data-slot='menu-item-icon']"), null, "no icon slot without an icon");
+	const icon = iconed!.querySelector<HTMLElement>("[data-slot='menu-item-icon']")!;
+	assert.equal(icon.getAttribute("aria-hidden"), "true");
+	assert.ok(icon.querySelector("[data-fixture-icon='wait']"));
+	assert.equal(iconed!.textContent, "Wait", "the icon is decorative and leaves the accessible name alone");
 	await click(menu.querySelectorAll<HTMLButtonElement>("button")[0]!);
 	assert.deepEqual(errors, [failure]); assert.equal(menu.isConnected, true); assert.equal(menuClosed, 0);
 	await click(menu.querySelectorAll<HTMLButtonElement>("button")[1]!);

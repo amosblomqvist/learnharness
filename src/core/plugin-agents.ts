@@ -64,6 +64,12 @@ export interface PluginAgentInputOptions {
 	 * send/answer and background for run; classify automatic work explicitly. */
 	purpose?: PluginCallPurpose;
 }
+export interface PluginAgentForkOptions {
+	/** Registered definition the new conversation runs with. */
+	definitionId: string;
+	/** Committed messages to keep, from the start of the history. */
+	messageCount: number;
+}
 /** Plugin-owned persistent conversations, independent of frontend views. Model
  * execution can incur cost. Re-register compatible definitions after activation;
  * restart interrupts running work rather than replaying tools automatically. */
@@ -100,6 +106,13 @@ export interface PluginAgentService {
 	 * inputs. Idle runs are unchanged. Does not await uncooperative tool code or undo
 	 * external effects; unknown IDs and persistence failures throw. */
 	abort(id: string): void;
+	/** Copy the first messageCount committed messages into a new idle conversation for
+	 * definitionId; the source is unchanged and any partial or pending input is not copied.
+	 * The cut must not split a tool batch. Unknown IDs and unavailable definitions throw. */
+	fork(id: string, options: PluginAgentForkOptions): PluginAgentSnapshot;
+	/** Drop every committed message after the first messageCount and leave the conversation
+	 * idle with no pending input. The cut must not split a tool batch; busy sessions throw. */
+	rewind(id: string, messageCount: number): PluginAgentSnapshot;
 	/** Permanently remove a conversation and its persisted record. An active run is
 	 * cancelled without a final write; listeners are dropped. Unknown IDs throw. */
 	delete(id: string): void;

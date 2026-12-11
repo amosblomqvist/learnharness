@@ -563,6 +563,7 @@ Public SDK type, exported as `PluginMenuItem`. Import with `import type`; the SD
 export interface PluginMenuItem {
     key: string;
     label: string;
+    icon?: string;
     disabled?: boolean;
     onSelect: () => void | Promise<void>;
 }
@@ -572,6 +573,7 @@ export interface PluginMenuItem {
 
 - [key](#pluginmenuitem-key)
 - [label](#pluginmenuitem-label)
+- [icon](#pluginmenuitem-icon)
 - [disabled](#pluginmenuitem-disabled)
 - [onSelect](#pluginmenuitem-onselect)
 
@@ -585,6 +587,14 @@ key: string;
 
 ```ts
 label: string;
+```
+
+### PluginMenuItem icon
+
+Trusted plugin SVG markup, rendered decoratively before the label.
+
+```ts
+icon?: string;
 ```
 
 ### PluginMenuItem disabled

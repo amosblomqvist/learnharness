@@ -89,9 +89,10 @@ test("deep comparisons holding the same nested node pass", () => {
 	legacy.deepEqual({ a: body }, { a: body });
 });
 
-test("partialDeepStrictEqual handles nested nodes when available", { skip: typeof (assert as { partialDeepStrictEqual?: unknown }).partialDeepStrictEqual !== "function" }, () => {
+test("partialDeepStrictEqual handles nested nodes when available", () => {
+	const partial = (assert as { partialDeepStrictEqual?: (a: unknown, b: unknown) => void }).partialDeepStrictEqual;
+	if (typeof partial !== "function") return;
 	const body = doc().body;
-	const partial = (assert as unknown as { partialDeepStrictEqual: (a: unknown, b: unknown) => void }).partialDeepStrictEqual;
 	partial({ a: body, b: 1 }, { a: body });
 	assert.throws(() => partial({ a: body }, { a: null }), assert.AssertionError);
 });

@@ -417,3 +417,55 @@ test("delete removes a running conversation for good without a late write", asyn
 	t.after(() => restarted.dispose().catch(() => {}));
 	assert.deepEqual(restarted.list().map((s) => s.id), [kept]);
 });
+
+test("fork copies a clean history prefix into a new conversation and leaves the source alone", async (t) => {
+	const f = fixture(t, [output([call("c1", "side")], "toolUse"), output(), output([{ type: "text", text: "Branch reply" }])]);
+	f.service.register({ ...f.definition, tools: [{ name: "side", description: "Side", parameters: Type.Object({}), execute: async () => result }] });
+	f.service.register({ ...f.definition, id: "branch" });
+	const { id } = f.service.create("helper");
+	await f.service.send(id, "Go", { requestId: "one" });
+	const source = await settled(f.service, id);
+	assert.deepEqual(source.messages.map((m) => m.role), ["user", "assistant", "toolResult", "assistant"]);
+	assert.throws(() => f.service.fork(id, { definitionId: "branch", messageCount: 2 }), /splits a tool batch/);
+	assert.throws(() => f.service.fork(id, { definitionId: "branch", messageCount: 5 }), /Invalid message count/);
+	assert.throws(() => f.service.fork(id, { definitionId: "missing", messageCount: 1 }), /definition unavailable/);
+	const fork = f.service.fork(id, { definitionId: "branch", messageCount: 3 });
+	assert.notEqual(fork.id, id);
+	assert.equal(fork.definitionId, "branch");
+	assert.equal(fork.status, "idle");
+	assert.deepEqual(fork.messages, source.messages.slice(0, 3));
+	assert.deepEqual(fork.acceptedInputs, []);
+	assert.deepEqual(f.service.get(id).messages, source.messages);
+	await f.service.send(fork.id, "Continue", { requestId: "two" });
+	const branched = await settled(f.service, fork.id);
+	assert.deepEqual(branched.messages.map((m) => m.role), ["user", "assistant", "toolResult", "user", "assistant"]);
+	assert.equal(f.service.get(id).messages.length, 4);
+	const restarted = createPluginAgentService(f.deps);
+	t.after(() => restarted.dispose().catch(() => {}));
+	assert.equal(restarted.get(fork.id).messages.length, 5);
+});
+
+test("rewind truncates history, clears pending input and refuses busy sessions", async (t) => {
+	const gate = deferred();
+	const f = fixture(t, [output(), output([call("c1", "ask")], "toolUse"), async () => { await gate.promise; return output(); }]);
+	f.service.register({ ...f.definition, tools: [{ name: "ask", kind: "input", description: "Ask", parameters: Type.Object({}) }] });
+	const { id } = f.service.create("helper");
+	await f.service.send(id, "First", { requestId: "one" });
+	await settled(f.service, id);
+	await f.service.send(id, "Second", { requestId: "two" });
+	const waiting = await settled(f.service, id);
+	assert.equal(waiting.status, "waiting");
+	assert.equal(waiting.pending.length, 1);
+	assert.throws(() => f.service.rewind(id, 4), /splits a tool batch/);
+	const rewound = f.service.rewind(id, 2);
+	assert.equal(rewound.status, "idle");
+	assert.deepEqual(rewound.pending, []);
+	assert.deepEqual(rewound.messages.map((m) => m.role), ["user", "assistant"]);
+	await f.service.send(id, "Edited", { requestId: "three" });
+	assert.throws(() => f.service.rewind(id, 0), /busy/);
+	gate.resolve();
+	const done = await settled(f.service, id);
+	assert.deepEqual(done.messages.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
+	assert.equal(f.service.rewind(id, 0).messages.length, 0);
+	assert.equal(f.store.get(id)?.messages.length, 0);
+});

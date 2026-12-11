@@ -68,6 +68,20 @@ function modelHistory(messages: AgentMessage[]): AgentMessage[] {
 	return result;
 }
 
+/** Keep the first count messages only where no tool batch is cut in half. */
+function historyPrefix(messages: AgentMessage[], count: number): AgentMessage[] {
+	if (!Number.isSafeInteger(count) || count < 0 || count > messages.length) throw new Error("Invalid message count");
+	if (messages[count]?.role === "toolResult") throw new Error("Message count splits a tool batch");
+	let start = count - 1;
+	while (start >= 0 && messages[start]!.role === "toolResult") start--;
+	const assistant = messages[start];
+	if (assistant?.role === "assistant") {
+		const results = new Set(messages.slice(start + 1, count).map((m) => m.role === "toolResult" ? m.toolCallId : ""));
+		if (assistant.content.some((c) => c.type === "toolCall" && !results.has(c.id))) throw new Error("Message count splits a tool batch");
+	}
+	return clone(messages.slice(0, count));
+}
+
 interface Run {
 	controller: AbortController;
 	agent?: Agent;
@@ -377,6 +391,28 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			if (!s.record.messages.length || s.record.messages.at(-1)?.role === "assistant") throw new Error("No runnable persisted input; use .send(id, explicitPrompt, {requestId, purpose:'background'}) to start a task");
 			accepted(s, options, { status: "running" });
 			launch(s, definition(s), options.purpose ?? "background");
+			return snapshot(s);
+		},
+		fork(id, options) {
+			open(); if (isRestoreSwapping()) throw new Error("Restore swap in progress");
+			const source = session(id);
+			identifier(options?.definitionId, "definition id");
+			if (!definitions.has(options.definitionId)) throw new Error(`Plugin agent definition unavailable: ${options.definitionId}`);
+			const messages = historyPrefix(source.record.messages, options.messageCount);
+			const now = new Date().toISOString();
+			const s: Session = { listeners: new Set(), record: { version: 1, id: randomUUID(), definitionId: options.definitionId,
+				createdAt: now, updatedAt: now, messages, pending: [], status: "idle", acceptedInputs: [] } };
+			commit(s, s.record);
+			sessions.set(s.record.id, s);
+			return snapshot(s);
+		},
+		rewind(id, messageCount) {
+			open(); if (isRestoreSwapping()) throw new Error("Restore swap in progress");
+			const s = session(id);
+			if (s.poisoned) throw s.poisoned;
+			if (s.run) throw new Error("Plugin agent session is busy");
+			const messages = historyPrefix(s.record.messages, messageCount);
+			commit(s, { ...s.record, messages, pending: [], status: "idle", error: undefined });
 			return snapshot(s);
 		},
 		abort(id) { open(); cancel(session(id)); },
