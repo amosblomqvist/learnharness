@@ -20,11 +20,33 @@
 
 interface LhAbortGlobal {
 	__lhJobAborts?: Map<string, AbortController>;
+	__lhInlineJobs?: Set<string>;
 }
 
 function registry(): Map<string, AbortController> {
 	const g = globalThis as typeof globalThis & LhAbortGlobal;
 	return (g.__lhJobAborts ??= new Map());
+}
+
+function inlineRegistry(): Set<string> {
+	const g = globalThis as typeof globalThis & LhAbortGlobal;
+	return (g.__lhInlineJobs ??= new Set());
+}
+
+/** Mark a running job as inline-awaited by a tool call in this process so
+ *  abortJob skips queueing a duplicate background abort steer. */
+export function markJobInline(jobId: string): void {
+	inlineRegistry().add(jobId);
+}
+
+/** Clear inline-awaited status once the runner finishes or unwinds. */
+export function unmarkJobInline(jobId: string): void {
+	inlineRegistry().delete(jobId);
+}
+
+/** True when an active tool call in this process is awaiting this job directly. */
+export function isJobInline(jobId: string): boolean {
+	return inlineRegistry().has(jobId);
 }
 
 /** The runner registers its controller at job start (idempotent overwrite). */

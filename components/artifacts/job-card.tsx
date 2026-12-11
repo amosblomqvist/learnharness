@@ -1,8 +1,12 @@
 "use client";
 
+import { useContext } from "react";
+import { CircleX } from "lucide-react";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
+import { JobsContext } from "@/components/jobs-context";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { isWebSourceUrl, type ArtifactPartProps, type PdfResult, type ResearchResult } from "@/src/core";
+import { WorkerResultDetails } from "@/components/artifacts/worker-result-presentation";
+import { isModelsRefusal, isProviderKeyRefusal, isSubagentFailure, isWebSourceUrl, type ArtifactPartProps, type PdfResult, type ResearchResult } from "@/src/core";
 
 /**
  * The research tool-call box (contracts.ts "THE ASYNC PROTOCOL" §4).
@@ -19,14 +23,65 @@ export function JobCard({ part }: ArtifactPartProps) {
 }
 
 /**
- * The pdf dispatch box (sources v0) — the same async-protocol idiom as
- * JobCard: the ack output drives a DispatchCard (live "PDF reader" status
- * via the chat view's jobs feed); the brief itself rides the steer message
- * and renders under the PDF-complete badge in the transcript.
+ * The pdf tool box:
+ * - Legacy fire-and-forget transcripts (`output` is a dispatch string) render
+ *   `<DispatchCard>` (live activity while running, "finished"/"failed" once
+ *   done; the brief rides the steer message below).
+ * - Inline-awaited `pdf` turns (#1315) carry `PdfResult` or `{ aborted: true }`
+ *   directly in `part.output` and render the complete badge / brief / abort
+ *   chip inline without a separate steer message.
  */
 export function PdfJobCard({ part }: ArtifactPartProps) {
+	const jobs = useContext(JobsContext);
 	if (part.state !== "output-available") return null;
+	const output = part.output as (PdfResult & { aborted?: boolean }) | { aborted?: boolean } | undefined;
+	if (output && typeof output === "object" && output.aborted === true) {
+		return <AbortedBadge kind="pdf" />;
+	}
+	if (output && typeof output === "object" && "brief" in output && typeof output.brief === "string") {
+		if (isSubagentFailure("pdf", output)) {
+			const job = jobs.find((j) => j.toolCallId === part.toolCallId);
+			const refusalReason = job?.error ?? output.brief.replace(/^PDF failed:\s*/i, "");
+			if (isModelsRefusal(refusalReason) || isProviderKeyRefusal(refusalReason)) {
+				return <DispatchCard toolCallId={part.toolCallId} kind="pdf" />;
+			}
+			return <PdfBriefCard output={output} />;
+		}
+		return <PdfCompleteBadge result={output} />;
+	}
 	return <DispatchCard toolCallId={part.toolCallId} kind="pdf" />;
+}
+
+/** The aborted-job chip: shared by inline-aborted pdf calls and aborted-job steers. */
+export function AbortedBadge({ kind }: { kind: string }) {
+	return (
+		<div data-testid="job-aborted-badge" className="flex items-center gap-2 text-xs text-muted-foreground">
+			<CircleX className="size-3.5" />
+			<span className="font-medium uppercase tracking-wide">{kind}</span>
+			<span>aborted by the learner</span>
+		</div>
+	);
+}
+
+/** Quiet one-liner: the badge marks completion, collapsed details carry the
+ *  full brief + consulted pages. Shared by inline pdf results and steers. */
+export function PdfCompleteBadge({ result }: { result: PdfResult }) {
+	// The honest count is READ pages (extract/render — sources v1 split);
+	// the ?? is runtime tolerance for pre-split persisted steers.
+	const readPages = result.pagesRead ?? result.pagesConsulted;
+	return (
+		<WorkerResultDetails testId="pdf-complete-badge" heading={<>
+				<span className="font-medium uppercase tracking-wide">PDF</span>
+				<span>reading complete</span>
+				{readPages.length > 0 && (
+					<span>
+						· read {readPages.length} page{readPages.length === 1 ? "" : "s"}
+					</span>
+				)}
+			</>}>
+			<PdfBriefCard output={result} />
+		</WorkerResultDetails>
+	);
 }
 
 /**
