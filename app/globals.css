@@ -503,6 +503,22 @@ body {
 [data-session-surface] .lh-nobreak :is([data-streamdown="inline-code"], .katex) {
 	display: inline;
 }
+/* Amos, 2026-12-11: a single KaTeX base has no native line break. Let only
+ * that inline formula (or its sole-formula punctuation group, possibly
+ * with emphasis/link markup) scroll when it actually exceeds the line.
+ * Padding protects overhanging glyphs at the scrollport; negative margins
+ * keep the normal line spacing and let the padded box hug its content. */
+[data-session-surface] :is(
+	:not(.katex-display) > .katex:not(.lh-nobreak *):has(> .katex-html > .katex-base:only-child),
+	.lh-nobreak:has(> .katex:only-child > .katex-html > .katex-base:only-child, > :only-child .katex > .katex-html > .katex-base:only-child)
+):not(:where([data-question-preview] *)) {
+	overflow-x: auto;
+	overflow-y: hidden;
+	white-space: nowrap;
+	padding: 0.5em 0.2em;
+	margin: -0.5em -0.2em;
+	max-width: calc(100% + 0.4em);
+}
 /* The adaptive question probe still prefers enough width to keep spans whole.
  * For its hidden width scan only, collect each atom's full overflow locally:
  * looking at the whole probe would miss overflow absorbed by row padding,
