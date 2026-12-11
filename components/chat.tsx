@@ -82,7 +82,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { SessionMessageNavigation } from "@/components/session-navigation";
+import { SessionMessageNavigation, ToolCallAnchor } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
@@ -1308,6 +1308,8 @@ export function Chat({
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
 	const [dockReserve, setDockReserve] = useState(208);
+	/** Bumped when a session link lands; the dock folds so the target shows. */
+	const [dockFoldRequest, setDockFoldRequest] = useState(0);
 	const statsRequest = useRef<AbortController | null>(null);
 	const syncTurns = useCallback(async () => {
 		statsRequest.current?.abort();
@@ -1781,7 +1783,7 @@ export function Chat({
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
-					<SessionMessageNavigation />
+					<SessionMessageNavigation onArrive={() => setDockFoldRequest((n) => n + 1)} />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
@@ -1999,7 +2001,11 @@ export function Chat({
 													default: {
 														// Built-in presentation stays authoritative; plugin renderers
 														// extend only the generic native-tool fallback slot.
-														if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
+														if (part.type.startsWith("tool-")) return (
+															<ToolCallAnchor key={pi} toolCallId={part.toolCallId}>
+																<ToolPartRenderer part={part} />
+															</ToolCallAnchor>
+														);
 														return null;
 													}
 												}
@@ -2120,6 +2126,7 @@ export function Chat({
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
 					onReserve={setDockReserve}
+					foldRequest={dockFoldRequest}
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
@@ -2437,6 +2444,7 @@ export function DockOverlay({
 	chatId,
 	onModelChange,
 	onReserve,
+	foldRequest,
 	plan,
 	onOpenPlan,
 	dictationSlot,
@@ -2503,6 +2511,8 @@ export function DockOverlay({
 	/** Reports the dock's settled height (block + gradient) — ChatView's
 	 *  dockReserve state feeds the transcript's spacer from it. */
 	onReserve: (h: number) => void;
+	/** Changes when a session link lands on a transcript target: fold. */
+	foldRequest?: number;
 	/** The plan marginalia's content (the bare diagram) — rendered only
 	 *  while a question owns the band. Null until a plan exists. */
 	plan?: React.ReactNode;
@@ -2818,6 +2828,11 @@ export function DockOverlay({
 		setExpanded(true);
 		void suppressFoldDuringReveal();
 	};
+	// A session link landed (graph, citation or plugin link): fold so the open
+	// dock doesn't cover the target. The learner reopens it from the bar.
+	useEffect(() => {
+		if (foldRequest) setExpanded(false);
+	}, [foldRequest]);
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):

@@ -439,7 +439,9 @@ describe("plugin host APIs", () => {
 		f.manager.reconcile([info()]); await tick();
 		assert.equal(ctx.app.pathname(), "/chat/existing");
 		ctx.app.openSession("a/b"); ctx.app.openView("a/b"); ctx.app.openHome();
-		assert.deepEqual(f.navigations, ["/chat/a%2Fb", "/plugins/fixture/a%2Fb", "/"]);
+		ctx.app.openSession("a/b", { toolCallId: "call#1" });
+		ctx.app.openSession("a/b", { toolCallId: 7 as unknown as string });
+		assert.deepEqual(f.navigations, ["/chat/a%2Fb", "/plugins/fixture/a%2Fb", "/", "/chat/a%2Fb#tool-call%231", "/chat/a%2Fb"]);
 		assert.equal(pluginViewPath("fixture", "overview"), "/plugins/fixture/overview");
 		assert.equal(pluginAssetUrl(info(), "main.js"), "/api/plugins/fixture/assets/main.js?revision=restart-1");
 		f.manager.dispose();
