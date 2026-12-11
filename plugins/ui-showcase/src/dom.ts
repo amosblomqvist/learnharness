@@ -16,7 +16,7 @@ export class Scope {
     else this.cleanups.add(cleanup);
     return cleanup;
   }
-  widget<P>(handle: PluginWidgetHandle<P>): PluginWidgetHandle<P> {
+  widget<H extends { dispose(): void }>(handle: H): H {
     this.own(() => handle.dispose());
     return handle;
   }
