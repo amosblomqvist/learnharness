@@ -10,7 +10,7 @@
  * hook (use-study-tracker.ts) only points it at the current chat.
  */
 
-import { isStudyInput, STUDY_PING_MS, type StudyInput } from "../src/core";
+import { isStudyInput, randomHex, STUDY_PING_MS, type StudyInput } from "../src/core";
 
 export type StudySendResult = { ok: true } | { ok: false; error?: string };
 
@@ -162,7 +162,7 @@ export function studyTracker(): StudyTracker {
 		clearInterval: (h) => window.clearInterval(h as number),
 		setTimeout: (fn, ms) => window.setTimeout(fn, ms),
 		hasFocus: () => document.hasFocus(),
-		randomId: () => crypto.randomUUID(),
+		randomId: () => randomHex(16),
 		send: (input) => postStudy(input),
 	});
 	return singleton;

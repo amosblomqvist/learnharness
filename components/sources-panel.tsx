@@ -7,7 +7,7 @@ import { pathsForFiles } from "@/components/attach-files-button";
 import { BROWSER_NOTICE } from "@/components/file-path-drop-zone";
 import { Hint } from "@/components/ui/hint";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
-import { filePathLabel, type SessionReference, type SourceDocumentRef } from "@/src/core";
+import { filePathLabel, randomHex, type SessionReference, type SourceDocumentRef } from "@/src/core";
 
 /**
  * UNIFIED SOURCES CONTROL & PANEL
@@ -127,7 +127,7 @@ export function SourcesChip({
 		const now = new Date().toISOString();
 		const fresh = pathsForFiles(files, resolve).paths
 			.filter((value) => !references.some((r) => r.kind === "file" && r.value === value))
-			.map((value) => ({ id: crypto.randomUUID(), kind: "file" as const, value, addedAt: now }));
+			.map((value) => ({ id: randomHex(16), kind: "file" as const, value, addedAt: now }));
 		if (fresh.length === 0) {
 			setError("That file is already on the shelf.");
 			return;
@@ -143,7 +143,7 @@ export function SourcesChip({
 			return;
 		}
 		setUrlDraft("");
-		void save([...references, { id: crypto.randomUUID(), kind: "url", value, addedAt: new Date().toISOString() }]);
+		void save([...references, { id: randomHex(16), kind: "url", value, addedAt: new Date().toISOString() }]);
 	};
 
 	const remove = (id: string) => {
