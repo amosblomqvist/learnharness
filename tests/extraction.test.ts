@@ -60,6 +60,7 @@ import {
 	NOTES_PREAMBLE,
 	EXTRACTOR_INSTRUCTIONS,
 	NOTES_EXTRACTOR_INSTRUCTIONS,
+	notesContentHash,
 } from "../src/agent/subagents/extraction.ts";
 import { getGraph, simplifyChains } from "../src/core/graph.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
@@ -2717,6 +2718,82 @@ describe("notes import completion and retry reliability", () => {
 		const ledgers = memoryLedgers();
 		await assert.rejects(make({ ...ledgers, upsertSource: () => { throw new Error("synthetic metadata failure"); } }).importNotes(input), incomplete("failed", 0));
 		await make(ledgers).importNotes(input);
+	});
+
+	describe("opt-in skip of unchanged imports (#410, graph.skipUnchangedImports)", () => {
+		const makeSkipping = (graphStore: GraphStore, extractor = submitModel("submit_findings", NOTES_FINDINGS)) =>
+			createExtractionPipeline({ chatStore, graphStore, extractor, auditor: submitModel("submit_review", NOTES_VERDICT), getSkipUnchangedImports: () => true });
+
+		it("off by default: identical text still re-extracts and writes the completion marker", async () => {
+			const ledgers = memoryLedgers();
+			await make(ledgers).importNotes(input);
+			assert.equal(ledgers.readSources()[0]!.completedHash, notesContentHash(NOTES_TEXT), "completion marker written");
+			assert.deepEqual(await make(ledgers).importNotes(input), { nodes: 1, chains: 0 });
+			assert.equal(ledgers.readSources()[0]!.extractions?.length, 2);
+		});
+
+		it("on: identical text after a completed import is skipped with no model call or usage", async () => {
+			const ledgers = memoryLedgers();
+			await makeSkipping(ledgers).importNotes(input);
+			let calls = 0;
+			const counting = submitModel("submit_findings", NOTES_FINDINGS, () => { calls++; });
+			assert.deepEqual(await makeSkipping(ledgers, counting).importNotes(input), { nodes: 0, chains: 0, unchanged: true });
+			assert.equal(calls, 0, "no extractor call");
+			assert.equal(ledgers.readSources()[0]!.extractions?.length, 1, "no new usage record");
+			assert.equal(ledgers.readNodes().length, 1);
+		});
+
+		it("on: changed text re-runs the whole file", async () => {
+			const ledgers = memoryLedgers();
+			await makeSkipping(ledgers).importNotes(input);
+			const changed = `${NOTES_TEXT}\nA new closing line.`;
+			assert.deepEqual(await makeSkipping(ledgers).importNotes({ ...input, text: changed }), { nodes: 1, chains: 0 });
+			assert.equal(ledgers.readSources()[0]!.completedHash, notesContentHash(changed));
+		});
+
+		it("on: a failed run never suppresses its unchanged retry (the 2d67376b failure mode)", async () => {
+			const ledgers = memoryLedgers();
+			await makeSkipping(ledgers).importNotes(input);
+			await assert.rejects(makeSkipping(ledgers, silentModel()).importNotes({ ...input, text: "edited" }), incomplete("failed", 0));
+			assert.equal(ledgers.readSources()[0]!.completedHash, undefined, "a run that did not finish clears the marker");
+			assert.deepEqual(await makeSkipping(ledgers).importNotes({ ...input, text: "edited" }), { nodes: 1, chains: 0 });
+			assert.deepEqual(await makeSkipping(ledgers).importNotes(input), { nodes: 1, chains: 0 }, "the older text is no longer the last completed one");
+		});
+
+		it("on: a partial chunked run leaves no marker, so the retry runs", async () => {
+			const ledgers = memoryLedgers();
+			let calls = 0;
+			const flaky = createExtractionPipeline({
+				chatStore, graphStore: ledgers, getChunkTokens: () => 1, getSkipUnchangedImports: () => true,
+				engineFor: (role) => role === "auditor" ? submitModel("submit_review", NOTES_VERDICT) : fauxEngine([() => {
+					if (++calls === 2) throw new Error("synthetic failed chunk");
+					return fauxAssistantMessage([fauxToolCall("submit_findings", NOTES_FINDINGS as unknown as ToolCall["arguments"])], { stopReason: "toolUse" });
+				}]),
+			});
+			const text = "first chunk\nsecond chunk\nthird chunk";
+			await assert.rejects(flaky.importNotes({ ...input, text }), (error) => error instanceof NotesImportError && error.outcome === "partial");
+			assert.equal(ledgers.readSources()[0]!.completedHash, undefined);
+			const stats = await makeSkipping(ledgers).importNotes({ ...input, text });
+			assert.equal(stats.unchanged, undefined, "retry really ran");
+		});
+
+		it("on: a legacy contentFp stamp never counts as completion", async () => {
+			const ledgers = memoryLedgers();
+			await make(ledgers).importNotes(input);
+			const { completedHash: _drop, ...legacy } = ledgers.readSources()[0]!;
+			ledgers.upsertSource({ ...legacy, contentFp: createHash("sha256").update(NOTES_TEXT).digest("hex").slice(0, 16) });
+			assert.deepEqual(await makeSkipping(ledgers).importNotes(input), { nodes: 1, chains: 0 });
+		});
+
+		it("on: a source deleted mid-run is not resurrected by the completion marker", async () => {
+			const ledgers = memoryLedgers();
+			const deleting: GraphStore = { ...ledgers, appendSourceUsage: (id, entry) => {
+				ledgers.appendSourceUsage(id, entry);
+				ledgers.deleteSources(new Set([id]));
+			} };
+			await makeSkipping(deleting).importNotes(input);
+			assert.equal(ledgers.readSources().length, 0);
+		});
 	});
 
 	for (const filePath of ["1.md", "1.1.md", "1 notes.md", "1.1 notes.md"]) it(`imports and repeats identical text for ${filePath}`, async () => {

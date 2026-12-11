@@ -517,6 +517,7 @@ export interface NotesSource {
     filePath: string;
     importedAt: string;
     contentFp?: string;
+    completedHash?: string;
     extractions?: ExtractionRunUsage[];
 }
 ```
@@ -529,6 +530,7 @@ export interface NotesSource {
 - [filePath](#notessource-filepath)
 - [importedAt](#notessource-importedat)
 - [contentFp](#notessource-contentfp)
+- [completedHash](#notessource-completedhash)
 - [extractions](#notessource-extractions)
 
 ### NotesSource id
@@ -559,6 +561,16 @@ imports do not compute or write this field. No migration is needed.
 
 ```ts
 contentFp?: string;
+```
+
+### NotesSource completedHash
+
+sha256 of the exact text of the last import that COMPLETED (every
+chunk merged). Written after completion, cleared when a new run
+starts; read only when graph.skipUnchangedImports is on (#410).
+
+```ts
+completedHash?: string;
 ```
 
 ### NotesSource extractions

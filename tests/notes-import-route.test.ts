@@ -300,3 +300,13 @@ it("malformed or proxy-truncated multipart is refused before any file enters the
 	}
 	assert.equal(calls, 0);
 });
+
+it("an opt-in unchanged skip completes with a notice and zero stats, never an error (#410)", async () => {
+	extraction.importNotes = async () => ({ nodes: 0, chains: 0, unchanged: true });
+	const response = await POST(request(["kept.md"]));
+	const { results } = await response.json();
+	assert.equal(results[0].outcome, "completed");
+	assert.equal(results[0].ok, true);
+	assert.deepEqual(results[0].stats, { nodes: 0, chains: 0 }, "the internal flag does not leak into stats");
+	assert.equal(results[0].notice, "Unchanged since the last import; skipped.");
+});
