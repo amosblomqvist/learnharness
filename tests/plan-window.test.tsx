@@ -3,11 +3,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { PlanMarginalia, planExists } from "../components/plan-window.tsx";
 import type { PopupMessage } from "../components/plan-block.tsx";
-import { blockLayout, chartMeasure, edgePathD, type LayoutNode } from "../components/plan-layout.ts";
 import type { PlanTree } from "../src/core/contracts.ts";
 
 // The plan marginalia: the bare diagram in the dock band's right flank —
-// full plan (padded viewBox, meet-fit), statuses + glow live by derivation,
+// full plan (padded frame, meet-fit), statuses + glow live by derivation,
 // nothing until a tree exists. Positioning and fade live in DockOverlay.
 
 const CHAIN: PlanTree = {
@@ -24,8 +23,8 @@ const CHAIN: PlanTree = {
 };
 
 /** A transcript with a successful plan_init (carrying `tree`) and
- *  optionally a tagged quiz call. */
-function transcript(tree: PlanTree, taggedNodeId?: string): PopupMessage[] {
+ *  optionally tagged quiz calls. */
+function transcript(tree: PlanTree, taggedNodeIds: string[] = []): PopupMessage[] {
 	return [
 		{ id: "m1", role: "user", parts: [] } as never,
 		{
@@ -33,16 +32,18 @@ function transcript(tree: PlanTree, taggedNodeId?: string): PopupMessage[] {
 			role: "assistant",
 			parts: [{ type: "tool-plan_init", state: "output-available", output: { ok: true, tree } }],
 		} as never,
-		...(taggedNodeId
-			? [
-					{
-						id: "m3",
-						role: "assistant",
-						parts: [{ type: "tool-quiz", state: "input-available", input: { nodeId: taggedNodeId } }],
-					} as never,
-				]
-			: []),
+		...taggedNodeIds.map((nodeId, index) => ({
+			id: `q${index}`,
+			role: "assistant",
+			parts: [{ type: "tool-quiz", state: "input-available", input: { nodeId } }],
+		}) as never),
 	];
+}
+
+function nodeClasses(html: string, id: string): string {
+	const match = new RegExp(`<g class="(pele-node[^"]*)" data-id="${id}"`).exec(html);
+	assert.ok(match, `node ${id} rendered`);
+	return match[1]!;
 }
 
 describe("planExists", () => {
@@ -63,41 +64,36 @@ describe("PlanMarginalia render", () => {
 		assert.equal(renderToStaticMarkup(<PlanMarginalia messages={[]} />), "");
 	});
 
-	it("renders the FULL plan (padded full-extent viewBox), not a windowed crop", () => {
+	it("renders the FULL plan (padded frame), meet-fitted into the band", () => {
 		const html = renderToStaticMarkup(<PlanMarginalia messages={transcript(CHAIN)} />);
-		// The viewBox covers the whole layout plus the glow-clearing pad —
-		// never the retired window's 2:1 crop.
-		const layout = blockLayout(CHAIN.nodes, CHAIN.edges, chartMeasure);
-		const pad = 24; // MARGIN_PAD: GRAPH_PAD + 16 (glow halo clearance)
-		const vb = `viewBox="${-pad} ${-pad} ${layout.width + 2 * pad} ${layout.height + 2 * pad}"`;
-		assert.ok(html.includes(vb), `expected ${vb} in the svg`);
+		// The viewBox covers the whole graph plus the glow-clearing pad
+		// (MARGIN_PAD = GRAPH_PAD + 16 = 24) — pinned against a known-good
+		// render, never the retired window's 2:1 crop.
+		assert.match(html, /<svg[^>]*viewBox="0 0 120 267"/);
 		assert.ok(!/viewBox="-?\d+(\.\d+)? -?\d+(\.\d+)? 360 180"/.test(html), "the windowed viewBox is retired");
-		// Meet-fit mode: the svg fills the band box (h-full w-full), letting
+		// Meet-fit mode: the holder fills the band box, letting
 		// preserveAspectRatio contain the diagram in the flank.
-		assert.ok(html.includes('font-family:var(--font-prose)'), "fill mode classes");
+		assert.match(html, /data-testid="plan-diagram"[^>]*class="plan-diagram block plan-fill h-full w-full mx-auto"/);
 	});
 
 	it("glows the current node and dims the not-yet-visited (live statuses)", () => {
-		const html = renderToStaticMarkup(<PlanMarginalia messages={transcript(CHAIN, "b")} />);
-		// The yellow blurred halo marks the tagged check's node…
-		assert.ok(html.includes("fill-yellow-400/25"), "glow on the current node");
-		assert.ok(html.includes('data-testid="plan-node-b" data-status="current"'), "b is current");
-		// …and arrows into upcoming nodes carry the dimmed head.
-		assert.ok(
-			html.includes("url(#:r0:-dim)") || /url\(#\S*-dim\)/.test(html),
-			"dimmed arrowhead into the upcoming node",
-		);
+		const html = renderToStaticMarkup(<PlanMarginalia messages={transcript(CHAIN, ["b"])} />);
+		// The current node carries the class the glow CSS targets…
+		assert.equal(nodeClasses(html, "n1"), "pele-node pele-shape-rect current");
+		assert.equal(nodeClasses(html, "n0"), "pele-node pele-shape-rect upcoming");
+		// …and every arrow touching an upcoming node is dimmed.
+		const dim = [...html.matchAll(/<g class="pele-edge plan-edge-dim" data-id="L_([^"]+)">/g)].map((m) => m[1]);
+		assert.deepEqual(dim, ["n0_n1_0", "n1_n2_0"]);
 	});
 });
 
-// ─── The canvas must cover the arrows (owner, 2026-10-10) ────────────────────
+// ─── A real plan ────────────────────────────────────────────────────────────
 // The owner's REAL linear-algebra plan (chat_mv19m6xe, plan_init's mermaid
 // parsed to nodes/edges — golden fixtures use real data, owner ruling
-// 2026-10-10): a cross-column edge's bezier control points reached x=776
-// while dagre's node-extent width was 754 — 14px of arrow clipped at the
-// viewBox edge (the Hume plan cut 20px the same way).
-const LINEAR_ALGEBRA_NODES: LayoutNode[] = [
-{ id: "vector-space-axioms", title: "What a vector space is" },
+// 2026-10-10). Pinned dimensions catch a pele layout change: the plan must
+// stay readable at this size.
+const LINEAR_ALGEBRA_NODES = [
+	{ id: "vector-space-axioms", title: "What a vector space is" },
 	{ id: "span-basis-dimension", title: "Span, basis, dimension" },
 	{ id: "matrix-as-map", title: "Matrices as maps" },
 	{ id: "elimination-rank", title: "Elimination exposes rank" },
@@ -108,10 +104,10 @@ const LINEAR_ALGEBRA_NODES: LayoutNode[] = [
 	{ id: "normal-equations", title: "Least squares, normal equations" },
 	{ id: "eigen-diagonalization", title: "Eigenvectors as coordinates" },
 	{ id: "spectral-theorem", title: "The spectral theorem" },
-	{ id: "pca-synthesis", title: "Goal: PCA and least-squares derivations" }
+	{ id: "pca-synthesis", title: "Goal: PCA and least-squares derivations" },
 ];
-const LINEAR_ALGEBRA_EDGES: ReadonlyArray<{ from: string; to: string }> = [
-{ from: "span-basis-dimension", to: "matrix-as-map" },
+const LINEAR_ALGEBRA_EDGES = [
+	{ from: "span-basis-dimension", to: "matrix-as-map" },
 	{ from: "matrix-as-map", to: "elimination-rank" },
 	{ from: "matrix-as-map", to: "determinant-volume" },
 	{ from: "matrix-as-map", to: "orthogonality-complements" },
@@ -129,42 +125,16 @@ const LINEAR_ALGEBRA_EDGES: ReadonlyArray<{ from: string; to: string }> = [
 	{ from: "transpose-adjoint", to: "spectral-theorem" },
 	{ from: "orthogonality-complements", to: "spectral-theorem" },
 	{ from: "spectral-theorem", to: "pca-synthesis" },
-	{ from: "normal-equations", to: "pca-synthesis" }
+	{ from: "normal-equations", to: "pca-synthesis" },
 ];
 
-describe("blockLayout ink extent", () => {
-	it("covers every edge path's control points — arrows never clip (owner, 2026-10-10)", () => {
-		const L = blockLayout(LINEAR_ALGEBRA_NODES, LINEAR_ALGEBRA_EDGES, chartMeasure);
-		// The viewBox extent must reach the furthest control point of
-		// every drawn edge (a bezier never leaves its control-point hull).
-		let ctrlMaxX = -Infinity;
-		for (const e of LINEAR_ALGEBRA_EDGES) {
-			const pts = L.edgePts.get(`${e.from}->${e.to}`);
-			if (!pts) continue;
-			const target = {
-				x: L.x.get(e.to)!,
-				y: L.y.get(e.to)!,
-				w: L.nodeW.get(e.to)!,
-				h: L.nodeH.get(e.to)!,
-			};
-			const nums = edgePathD(pts, target).match(/-?\d+(?:\.\d+)?/g) ?? [];
-			for (let i = 0; i + 1 < nums.length; i += 2)
-				ctrlMaxX = Math.max(ctrlMaxX, parseFloat(nums[i]!));
-		}
-		assert.ok(ctrlMaxX > -Infinity, "the fixture has edges");
-		assert.ok(
-			ctrlMaxX <= (L.originX ?? 0) + L.width + 0.5,
-			`control point ${ctrlMaxX} exceeds the canvas right edge ${(L.originX ?? 0) + L.width}`,
-		);
-	});
+describe("a real plan", () => {
+	const tree: PlanTree = { nodes: LINEAR_ALGEBRA_NODES, edges: LINEAR_ALGEBRA_EDGES, version: 1 };
 
-	it("the real plan's overhang actually EXTENDS the canvas past the node extent", () => {
-		const L = blockLayout(LINEAR_ALGEBRA_NODES, LINEAR_ALGEBRA_EDGES, chartMeasure);
-		let nodeMaxX = -Infinity;
-		for (const n of LINEAR_ALGEBRA_NODES)
-			nodeMaxX = Math.max(nodeMaxX, (L.x.get(n.id) ?? 0) + (L.nodeW.get(n.id) ?? 0));
-		// Pre-fix dagre width was 754 with ink at 776 — width must stay ≥
-		// ink, which here strictly exceeds the node extent.
-		assert.ok(L.width > nodeMaxX + 1, `layout width ${L.width} should exceed node extent ${nodeMaxX}`);
+	it("lays out every box and every arrow at pinned dimensions", () => {
+		const html = renderToStaticMarkup(<PlanMarginalia messages={transcript(tree)} />);
+		assert.equal((html.match(/<g class="pele-node /g) ?? []).length, LINEAR_ALGEBRA_NODES.length);
+		assert.equal((html.match(/<path class="pele-marker"/g) ?? []).length, LINEAR_ALGEBRA_EDGES.length);
+		assert.match(html, /<svg[^>]*viewBox="0 0 829 619"/); // 781×571 graph + 2×24 pad
 	});
 });

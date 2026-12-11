@@ -635,10 +635,69 @@ body {
 }
 
 /* Keep glyph advances (including fallback emoji) consistent between the
-   scaled plan and its unscaled label probe. Leave the HTML line breaker
-   and other SVGs alone. */
-:is(svg[aria-label="Plan diagram"], svg[data-plan-probe]) text {
+   scaled plan diagram and the measurements taken for it. */
+svg[aria-label="Plan diagram"] text {
 	text-rendering: geometricPrecision;
+}
+
+/* ─── Plan diagram skin (pele) ──────────────────────────────────────────────
+   The plan tree renders through pele as a Mermaid flowchart
+   (components/plan-layout.ts); these rules restore the plan view's own
+   skin: rectangular boxes, strong-line outlines, status inks, the current
+   node's glow. Scoped to .plan-diagram so the chat diagrams keep theirs. */
+.plan-diagram {
+	/* The plan's boxes are rectangular (owner) where pele rounds them. */
+	--pele-radius: 0;
+}
+.plan-diagram svg {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+/* Marginalia mode: meet-fit into the dock band's fixed box. */
+.plan-fill svg {
+	height: 100%;
+}
+/* Status ink (the retired panel's color language, unchanged): visited and
+   current in the strong line ink over a half-opacity background, upcoming
+   grayed out, and the in-chat block monochrome in the dock language. The
+   custom properties pele's own rect reads are overridden per node. */
+.plan-diagram .pele-node.visited,
+.plan-diagram .pele-node.current {
+	--_s: color-mix(in srgb, var(--background) 50%, transparent);
+	--_b: var(--lh-line-strong);
+}
+.plan-diagram .pele-node.upcoming {
+	--_s: var(--card);
+	--_b: var(--border);
+}
+.plan-diagram .pele-node.mono {
+	--_s: var(--card);
+	--_b: var(--lh-line-strong);
+}
+.plan-diagram .pele-node.visited text {
+	fill: var(--lh-line-strong);
+}
+.plan-diagram .pele-node.current text {
+	fill: var(--lh-line-strong);
+}
+.plan-diagram .pele-node.upcoming text {
+	fill: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+}
+.plan-diagram .pele-node.mono text {
+	fill: var(--foreground);
+}
+/* The current node's yellow halo: a drop shadow stands in for the old
+   blurred fill rect (same 5px blur, no extra SVG). */
+.plan-diagram .pele-node.current rect {
+	filter: drop-shadow(0 0 5px color-mix(in srgb, #facc15 45%, transparent));
+}
+/* Arrows into (or out of) not-yet-visited nodes gray out with the boxes. */
+.plan-diagram .plan-edge-dim {
+	stroke: var(--border);
+}
+.plan-diagram .plan-edge-dim .pele-marker {
+	fill: var(--border);
 }
 
 /* ============================================================

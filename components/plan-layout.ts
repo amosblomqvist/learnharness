@@ -1,86 +1,79 @@
 /**
- * PLAN LAYOUT — where every plan box goes and how big it is. Pure: no DOM,
- * no React. Shared by the in-chat block, the popup and the dock marginalia
+ * PLAN DIAGRAM ADAPTER — the plan tree as a Mermaid flowchart, laid out and
+ * drawn by pele (the chat diagrams' renderer). Pure: no DOM, no React.
+ * Shared by the in-chat block, the popup and the dock marginalia
  * (components/plan-block.tsx, components/plan-window.tsx).
  *
- * Usage: `blockLayout(nodes, edges, measure)`. `measure` answers "where do
- * this title's lines break, how wide is each line, and at what font size?"
- * — the caller owns those answers:
- *   - the browser passes the real label laid out in the real font
- *     (usePlanLayout in plan-block.tsx: the browser's own line breaker and
- *     one hidden SVG <text>, both inside the diagram's own cascade);
- *   - the server and the first client render pass `chartMeasure`, a
- *     per-character-class estimate of Source Sans 3 at 11px that wraps at
- *     spaces, so SSR and hydration render the same markup before anything
- *     can be measured;
- *   - tests pass `chartMeasure` or their own fake.
- * Box widths and line breaks therefore come from the same place the text
- * does (#671: the chart alone sized boxes for one font while the text drew
- * in whatever font Appearance picked — JetBrains Mono, CJK and long words
- * spilled past the borders).
+ * Usage: `planToMermaid(plan, statuses)` turns the tree into flowchart
+ * source with synthetic node ids and per-status classes;
+ * `renderPlanSvg(source, options)` renders it. The caller owns the font:
+ * before mount it passes `chartTextMeasurer` (a per-character-class estimate
+ * of Source Sans 3 at 11px) so SSR and hydration agree, after mount the real
+ * prose font family so pele measures with canvas (#671: labels wrap with the
+ * font the text actually draws in).
  *
- * Words never split: a word wider than the line cap gets a line of its own
- * and widens its box. Deterministic + synchronous for a given measure: same
- * nodes, same measure → same layout.
+ * Words never split: pele wraps at the line cap but leaves a word wider than
+ * it on one line, widening its box.
  *
- * Does NOT promise: anything about line breaks before the browser has
- * measured. The chart stand-in breaks only at spaces (CJK titles stay one
- * line on the server's first paint).
+ * Does NOT promise: the old dagre coordinates or the custom bezier skins.
+ * Pele has its own layered layout and basis curves; the plan view keeps its
+ * own colors, rectangular boxes and arrowhead through the post-pass here and
+ * the plan-scoped CSS in app/globals.css.
+ *
+ * KNOWN LOOK DELTAS (intentional; documented here so they are not silently
+ * reverted to dagre):
+ *   - Box sizing: pele hugs the label with its own padding and has no 96px
+ *     minimum (NODE_W_MIN), so short titles get narrower boxes: a 2-node
+ *     block 96×136 → 86×130, a 3-node chain 96×228 → 72×219.
+ *   - Height: pele's line metrics and rank spacing grow tall plans: the real
+ *     12-node linear-algebra plan 776×504 → 781×571 (+13% height).
+ *   - Edges: pele routes its own way (orthogonal stubs at the ports,
+ *     basis-curved middles) instead of dagre waypoints through curveBasis;
+ *     the old ±40° entry clamp is gone, the head follows pele's last
+ *     segment.
+ *   - Glow: a CSS drop shadow (outer halo) replaces the blurred yellow fill
+ *     that also tinted the box interior.
+ *   - Label weight: the current node keeps its ink but not font-weight 500
+ *     (pele measures every label at normal weight; a heavier drawn label
+ *     could overflow).
+ *   - Base size: labels lay out at 11px (the chart estimate's size); the old
+ *     post-mount probe read the CSS label size (text-xs, 12px at a 16px
+ *     root). The on-screen cap math keeps capped text the same size.
  */
 
-// The placement engine — literally mermaid's: dagre-d3-es, the fork
-// mermaid 11 ships with (owner, plan-graph round 8: same engine as the
-// mermaid graphs, our SVG skin stays). The deep subpath is how mermaid
-// itself imports it.
-import { graphlib } from "dagre-d3-es";
-import { layout as dagreLayout } from "dagre-d3-es/src/dagre/index.js";
-// Mermaid's default flowchart edge curve: dagre's waypoints drawn through
-// d3's curveBasis (the exact recipe dagre-d3's own renderer uses).
-import { curveBasis, line } from "d3-shape";
+import { render as renderMermaid, type RenderOptions, type TextMeasurer } from "pele";
+import type { PlanNodeStatus } from "@/src/core";
 
-/** A node for layout purposes — the payload's shape and the tree's shape agree. */
+/** A node for diagram purposes — the payload's shape and the tree's shape agree. */
 export interface LayoutNode {
 	id: string;
 	title: string;
 }
 
-/** The label font's answers, all in px. `lines` breaks a title into lines
- *  no wider than `maxWidth` wherever possible (never inside a word);
- *  `width` measures one line; line height and the line cap derive from
- *  `fontSize`. */
-export interface LabelMeasure {
-	lines: (title: string, maxWidth: number) => string[];
-	width: (line: string) => number;
-	fontSize: number;
+/** The geometry the diagram depends on: nodes and their dependency edges. */
+export interface PlanGeometry {
+	nodes: readonly LayoutNode[];
+	edges: ReadonlyArray<{ from: string; to: string }>;
 }
 
-// ─── Box geometry ─────────────────────────────────────────────────────────────
+/** Per-node status, already derived by the caller (snapshot or live). */
+export type PlanStatuses = ReadonlyMap<string, PlanNodeStatus>;
 
-/** Symmetric horizontal padding — EQUALS the vertical padding a single
- *  line gets in the minimum-height box (owner: "the horizontal padding
- *  should be the same as the vertical one"): (44 − 11) / 2 ≈ 16. */
-export const PAD_X = 16;
-/** Top/bottom padding around the text block: a 2-line box at 11px is
- *  2 × 13 + 2 × 9 = 44, the minimum height since the first plan round. */
-const PAD_Y = 9;
-export const NODE_W_MIN = 96;
-/** Baseline-to-baseline distance as a multiple of the label font size
- *  (13px at 11px — the original LINE_H). */
-const LINE_HEIGHT = 13 / 11;
+// ─── The label measure ───────────────────────────────────────────────────────
+
 /** Longest line before wrapping, as a multiple of the label font size
  *  (owner, #671 design: ≈140px at 11px — default-font boxes keep their
- *  look, wider fonts wrap onto more lines instead of widening the box).
- *  Exported: the browser's line breaker gets the same cap in CSS. */
+ *  look, wider fonts wrap onto more lines instead of widening the box). */
 export const MAX_LINE_EM = 12.75;
-export const GAP_X = 24;
-export const GAP_Y = 48;
+/** Sibling gap and rank gap handed to pele (the old dagre separations). */
+const GAP_X = 24;
+const GAP_Y = 48;
 
 /** The server's and first render's stand-in measure: per-character-CLASS
  *  rates least-squares-fitted against getComputedTextLength() of the live
  *  plan titles in Source Sans 3 at 11px (2026-10-07 smoke; residuals within
- *  ±4px per line), wrapping greedily at spaces. Only right for that font
- *  and spaced scripts — the browser replaces it with real line breaks and
- *  widths right after hydration. */
+ *  ±4px per line). Only right for that font and spaced scripts — the
+ *  browser replaces it with the real prose font right after hydration. */
 const NARROW_CHARS = new Set(" ijltfr.,:;'!|()[]-\\");
 const WIDE_CHARS = new Set("mwMW@");
 const CAP_DIGIT = /[A-Z0-9]/;
@@ -94,316 +87,197 @@ function chartWidth(text: string): number {
 	}
 	return w;
 }
-export const chartMeasure: LabelMeasure = {
+export const chartMeasure = {
 	fontSize: 11,
 	width: chartWidth,
-	lines(title, maxWidth) {
-		const lines: string[] = [];
-		for (const word of title.trim().split(/\s+/)) {
-			const last = lines[lines.length - 1];
-			if (last !== undefined && chartWidth(`${last} ${word}`) <= maxWidth) lines[lines.length - 1] = `${last} ${word}`;
-			else lines.push(word);
-		}
-		return lines;
-	},
 };
 
-// ─── Placement ────────────────────────────────────────────────────────────────
+/** The pure measurer pele gets before the browser font is known: the chart
+ *  estimate scaled from its tuned 11px to whatever size pele lays out at.
+ *  Deterministic, so server HTML and the first client render agree. */
+export const chartTextMeasurer: TextMeasurer = {
+	width: (text, size) => chartMeasure.width(text) * (size / chartMeasure.fontSize),
+};
 
-/** Topological order + longest-path depth (Kahn, authoring tie-break) —
- *  order + depth semantics kept for tests; placement itself runs on dagre
- *  now (owner, round 8). */
-export function topoFor(nodes: readonly LayoutNode[], edges: ReadonlyArray<{ from: string; to: string }>) {
-	const index = new Map(nodes.map((n, i) => [n.id, i] as const));
-	const indegree = new Map<string, number>(nodes.map((n) => [n.id, 0] as const));
-	const dependents = new Map<string, string[]>();
-	for (const e of edges) {
-		if (!index.has(e.from) || !index.has(e.to)) continue; // defensive: dangling ids
-		indegree.set(e.to, (indegree.get(e.to) ?? 0) + 1);
-		const list = dependents.get(e.from);
-		if (list) list.push(e.to);
-		else dependents.set(e.from, [e.to]);
-	}
-	const ready = nodes.filter((n) => (indegree.get(n.id) ?? 0) === 0).map((n) => n.id);
-	const order: LayoutNode[] = [];
-	const depth = new Map<string, number>();
-	const byId = new Map(nodes.map((n) => [n.id, n] as const));
-	while (ready.length > 0) {
-		ready.sort((a, b) => (index.get(a) ?? 0) - (index.get(b) ?? 0));
-		const id = ready.shift()!;
-		const node = byId.get(id);
-		if (node) order.push(node);
-		const d = depth.get(id) ?? 0;
-		depth.set(id, d);
-		for (const t of dependents.get(id) ?? []) {
-			if ((depth.get(t) ?? -1) < d + 1) depth.set(t, d + 1);
-			const left = (indegree.get(t) ?? 0) - 1;
-			indegree.set(t, left);
-			if (left === 0) ready.push(t);
-		}
-	}
-	for (const n of nodes) {
-		if (!depth.has(n.id)) {
-			order.push(n);
-			depth.set(n.id, 0);
-		}
-	}
-	return { order, depth };
+// ─── Mermaid source ──────────────────────────────────────────────────────────
+
+/** Characters Mermaid's flowchart grammar would otherwise interpret
+ *  (quotes, markup, escapes, shape delimiters) or decode as an entity,
+ *  written as the numeric entities pele decodes back to the same text. */
+const ENTITY: Record<string, string> = {
+	"\\": "#92;",
+	'"': "#quot;",
+	"`": "#96;",
+	"&": "#amp;",
+	"<": "#lt;",
+	">": "#gt;",
+	"#": "#35;",
+	"[": "#91;",
+	"]": "#93;",
+	"{": "#123;",
+	"}": "#125;",
+	"|": "#124;",
+};
+
+/** One title as a quoted flowchart label. Whitespace collapses the way the
+ *  old browser line breaker collapsed it (a title is one logical line); an
+ *  empty title gets a no-break space so the box still has a label. */
+function labelText(title: string): string {
+	const text = title.replace(/\s+/g, " ").trim();
+	if (text === "") return "#160;";
+	let out = "";
+	for (const ch of text) out += ENTITY[ch] ?? ch;
+	return out;
 }
 
-/** The whole plan's geometry: wrapped label lines, box sizes, top-left
- *  positions, dagre's edge routes and the ink extent. */
-export type PlanLayout = ReturnType<typeof blockLayout>;
-
-/** Placement — dagre (mermaid's engine, owner round 8): Sugiyama-style
- *  layered layout, TB, with our geometry (text-first sized boxes,
- *  GAP_X/GAP_Y separations, zero margin — the caller adds its own pad).
- *  Each box hugs its measured, width-wrapped lines; dagre returns node
- *  CENTERS, we hand back top-lefts. Dangling edges are ignored defensively
- *  — a ghost endpoint would spawn an unmeasured node. */
-export function blockLayout(
-	nodes: readonly LayoutNode[],
-	edges: ReadonlyArray<{ from: string; to: string }>,
-	measure: LabelMeasure,
-) {
-	const x = new Map<string, number>();
-	const y = new Map<string, number>();
-	const nodeH = new Map<string, number>();
-	const nodeW = new Map<string, number>();
-	const lines = new Map<string, string[]>();
-	const lineH = measure.fontSize * LINE_HEIGHT;
-	/** Dagre's per-edge waypoint routes — each starts/ends at the node
-	 *  border intersection on whatever SIDE the edge leaves/enters
-	 *  (round 11: the mermaid line drawing). Keyed `${from}->${to}`. */
-	const edgePts = new Map<string, Array<{ x: number; y: number }>>();
-	if (nodes.length === 0) return { x, y, nodeH, nodeW, lines, lineH, fontSize: measure.fontSize, edgePts, originX: 0, originY: 0, width: 0, height: 0 };
-	const ids = new Set(nodes.map((n) => n.id));
-	const routed: Array<{ from: string; to: string }> = [];
-	const g = new graphlib.Graph({ compound: false, multigraph: true });
-	// dagre keys plain objects by node id in several places. graphlib's own
-	// node table guards its writes, but dagre's crossing minimisation keeps
-	// `subgraphs = {}` keyed by id (order/sort-subgraph.js), so a plan id
-	// such as "constructor" resolves to Object.prototype.constructor —
-	// truthy, with no `.vs` — and the resulting `undefined` node crashes
-	// layout while it assigns `order`. "__proto__" is worse: assigning it
-	// replaces the prototype instead of adding a key, so the node silently
-	// disappears. Namespace the ids dagre sees; every map and edge key
-	// above/below still uses the record's own ids.
-	const graphId = (id: string) => `node:${id}`;
-	g.setGraph({ rankdir: "TB", nodesep: GAP_X, ranksep: GAP_Y, marginx: 0, marginy: 0 });
-	const minH = 2 * lineH + 2 * PAD_Y;
-	for (const n of nodes) {
-		const wrapped = measure.lines(n.title, MAX_LINE_EM * measure.fontSize);
-		const widest = Math.max(1, ...wrapped.map(measure.width));
-		const w = Math.max(NODE_W_MIN, Math.ceil(widest) + 2 * PAD_X);
-		const h = Math.max(minH, wrapped.length * lineH + 2 * PAD_Y);
-		lines.set(n.id, wrapped);
-		nodeW.set(n.id, w);
-		nodeH.set(n.id, h);
-		g.setNode(graphId(n.id), { width: w, height: h });
-	}
-	for (const e of edges) {
-		if (ids.has(e.from) && ids.has(e.to)) {
-			g.setEdge(graphId(e.from), graphId(e.to), { label: "", width: 0, height: 0 });
-			routed.push(e);
-		}
-	}
-	// (the d.ts marks opts required; the runtime ignores it)
-	dagreLayout(g, undefined);
-	for (const n of nodes) {
-		const pos = g.node(graphId(n.id));
-		if (pos) {
-			x.set(n.id, pos.x - nodeW.get(n.id)! / 2);
-			y.set(n.id, pos.y - nodeH.get(n.id)! / 2);
-		}
-	}
-	for (const e of routed) {
-		const pts: Array<{ x: number; y: number }> | undefined = g.edge(graphId(e.from), graphId(e.to))?.points;
-		if (pts) edgePts.set(`${e.from}->${e.to}`, pts.map((pt) => ({ x: pt.x, y: pt.y })));
-	}
-	// THE CANVAS MUST COVER THE ARROWS (owner, 2026-10-10): dagre's
-	// graph extent is the NODE bounding box — the edge curves drawn on
-	// top can bow past it (cross-column edges' bezier control points;
-	// measured 14–20px cut on the right in the owner's plans) and the
-	// viewBox clipped them. The ink extent unions the node boxes with
-	// every edge path's control-point hull: a bezier never leaves the
-	// hull of its control points, and parsing the d-string edgePathD
-	// builds (the SAME call the renderer makes, same inputs) bounds every
-	// segment — M, L and C pairs alternate strictly, so even/odd matches
-	// are x/y. Dagre's extent stays the FLOOR: plans whose arrows stay
-	// inside keep byte-identical viewBoxes, and the origin only moves when
-	// ink bulges past zero.
-	let inkMinX = Infinity;
-	let inkMinY = Infinity;
-	let inkMaxX = -Infinity;
-	let inkMaxY = -Infinity;
-	const stretch = (px: number, py: number) => {
-		if (px < inkMinX) inkMinX = px;
-		if (py < inkMinY) inkMinY = py;
-		if (px > inkMaxX) inkMaxX = px;
-		if (py > inkMaxY) inkMaxY = py;
-	};
-	for (const n of nodes) {
-		const nx = x.get(n.id);
-		const ny = y.get(n.id);
-		if (nx === undefined || ny === undefined) continue;
-		stretch(nx, ny);
-		stretch(nx + nodeW.get(n.id)!, ny + nodeH.get(n.id)!);
-	}
-	for (const e of routed) {
-		const pts = edgePts.get(`${e.from}->${e.to}`);
-		const tx = x.get(e.to);
-		const ty = y.get(e.to);
-		if (!pts) continue;
-		const target = tx !== undefined && ty !== undefined ? { x: tx, y: ty, w: nodeW.get(e.to)!, h: nodeH.get(e.to)! } : undefined;
-		const nums = edgePathD(pts, target).match(/-?\d+(?:\.\d+)?/g);
-		if (!nums) continue;
-		for (let i = 0; i + 1 < nums.length; i += 2) {
-			stretch(parseFloat(nums[i]!), parseFloat(nums[i + 1]!));
-		}
-	}
-	// Dagre coordinates start at 0; only ink past zero on the negative
-	// side moves the origin (viewBox x/y shift with it).
-	const originX = Math.min(0, inkMinX === Infinity ? 0 : inkMinX);
-	const originY = Math.min(0, inkMinY === Infinity ? 0 : inkMinY);
-	return {
-		x,
-		y,
-		nodeH,
-		nodeW,
-		lines,
-		lineH,
-		fontSize: measure.fontSize,
-		edgePts,
-		originX,
-		originY,
-		width: Math.max((g.graph().width ?? 0) - originX, inkMaxX === -Infinity ? 0 : inkMaxX - originX, 1),
-		height: Math.max((g.graph().height ?? 0) - originY, inkMaxY === -Infinity ? 0 : inkMaxY - originY, 1),
-	};
+export interface PlanSource {
+	/** Flowchart source handed to pele. */
+	text: string;
+	/** Synthetic pele id for each plan node id, in plan order. */
+	ids: ReadonlyMap<string, string>;
+	/** Synthetic pairs ("n0->n1") whose arrows render dimmed: either end
+	 *  not yet visited. Empty in monochrome mode. */
+	dimEdges: ReadonlySet<string>;
 }
 
-// ─── Edge paths (the owner's arrowhead geometry) ──────────────────────────────
-
-/** Lines + outlines run at the app's standard border weight (owner,
- *  2026-09-26 — same 1px the UI borders use; was 1.5). */
-export const STROKE_W = 1;
-/** The heads scale by the SAME factor the lines thinned by (owner,
- *  2026-09-26): 16 was the height tuned for 1.5-wide lines, so both sides
- *  of the head:shaft proportion shrink together — the LaTeX ratio (tail
- *  opening tucking the line flush) is preserved exactly, just smaller. */
-export const HEAD_H = 16 * (STROKE_W / 1.5);
-const HEAD_SCALE = HEAD_H / 104;
-export const HEAD_W = 50.2 * HEAD_SCALE;
-/** The drawn line terminates at the notch mouth (refX 27.2) — it never
- *  reaches the narrow tip, where it would show through (owner). The tip
- *  overhangs the line's end by this much, so edges shorten by it to land
- *  the tip exactly on the target node's border. */
-const HEAD_TIP_OVERHANG = (50.2 - 27.2) * HEAD_SCALE;
-/** The head floats this far off the target face — the tip kisses nothing
- *  (owner, round 12). ~half a head length: clearly docked-off, still
- *  visually attached. Scaled with the head (2026-09-26) so "half a head"
- *  stays true at the thinner lines. */
-const DOCK_GAP = 4 * (STROKE_W / 1.5);
-/** The shaft stub — the straight run before the head (owner, round 12):
- *  control points from Q on sit exactly on the approach line, so the
- *  basis spline renders that stretch perfectly straight and the head
- *  lands on a straight shaft; the corner where the route squares up onto
- *  the line is rounded by the curve. ~1.5 head lengths of shaft. */
-const STRAIGHT_RUN = 12;
-/** The tilt limit at the termination point, measured off the entry
- *  face's perpendicular: past ±40° one of the head's barbs crosses the
- *  tip's level and the silhouette breaks (owner measured it in
- *  Photoshop, round 14). The final run swings to the cone edge instead. */
-const ENTRY_ANGLE_LIMIT = (40 * Math.PI) / 180;
-const edgeLine = line<{ x: number; y: number }>()
-	.x((p) => p.x)
-	.y((p) => p.y)
-	.curve(curveBasis);
-
-/** The entry face's outward unit normal — whichever face of the target
- *  box dagre's border point sits on. Pure. */
-function faceNormal(
-	border: { x: number; y: number },
-	box: { x: number; y: number; w: number; h: number },
-): { x: number; y: number } {
-	const d = { top: border.y - box.y, bottom: box.y + box.h - border.y, left: border.x - box.x, right: box.x + box.w - border.x };
-	const face = (Object.keys(d) as Array<keyof typeof d>).reduce((a, b) => (d[a] <= d[b] ? a : b));
-	switch (face) {
-		case "top":
-			return { x: 0, y: -1 };
-		case "bottom":
-			return { x: 0, y: 1 };
-		case "left":
-			return { x: -1, y: 0 };
-		default:
-			return { x: 1, y: 0 };
+/** PlanTree (+ statuses) → Mermaid flowchart source.
+ *
+ *  Synthetic ids (`n0`, `n1`, …) keep agent-chosen plan ids out of the
+ *  flowchart grammar entirely: an id like `__proto__` or `constructor` is
+ *  just data in the maps here, never a key in pele's parser. Statuses become
+ *  plain classes (`visited`, `current`, `upcoming`; `mono` for the
+ *  in-chat block, which never shows status); app/globals.css owns their ink.
+ *  Dangling edges are dropped defensively, matching the old layout. */
+export function planToMermaid(
+	plan: PlanGeometry,
+	statuses?: PlanStatuses,
+	monochrome = false,
+): PlanSource {
+	const ids = new Map(plan.nodes.map((node, index) => [node.id, `n${index}`] as const));
+	const lines = ["flowchart TB"];
+	for (const node of plan.nodes) lines.push(`  ${ids.get(node.id)}["${labelText(node.title)}"]`);
+	for (const edge of plan.edges) {
+		const from = ids.get(edge.from);
+		const to = ids.get(edge.to);
+		if (from !== undefined && to !== undefined) lines.push(`  ${from} --> ${to}`);
 	}
-}
-
-/** The edge path — mermaid's own line drawing: dagre's border-intersected
- *  waypoints through d3's curveBasis (mermaid's default flowchart curve —
- *  the same recipe dagre-d3's renderer uses). The head docks off the
- *  target: its TIP floats DOCK_GAP past the border along the FACE NORMAL
- *  (constant gap at any tilt), its mouth sits at the path's end on a
- *  straight run (the shaft stub), and — when the target box is given —
- *  the entry direction is clamped to ±ENTRY_ANGLE_LIMIT of the face's
- *  perpendicular (owner, round 14): a steeper natural approach swings to
- *  the 40° cone edge instead of breaking the head's silhouette. Without
- *  a target box the unclamped geometry applies. Straight collinear
- *  routes render identically. Pure. */
-export function edgePathD(
-	points: Array<{ x: number; y: number }>,
-	target?: { x: number; y: number; w: number; h: number },
-): string {
-	const pts = points.map((p) => ({ ...p }));
-	if (pts.length >= 2) {
-		const last = pts[pts.length - 1]!;
-		const prev = pts[pts.length - 2]!;
-		const dx = last.x - prev.x;
-		const dy = last.y - prev.y;
-		const len = Math.hypot(dx, dy) || 1;
-		let ux = dx / len;
-		let uy = dy / len;
-		// The tip: DOCK_GAP outside the face along its normal (or along the
-		// approach when no box is known).
-		let tipx: number;
-		let tipy: number;
-		if (target) {
-			const n = faceNormal(last, target);
-			tipx = last.x + n.x * DOCK_GAP;
-			tipy = last.y + n.y * DOCK_GAP;
-			// Clamp the approach to the ±LIMIT cone around the normal: if
-			// the outgoing direction -u tilts past ENTRY_ANGLE_LIMIT, swing
-			// it to the cone edge (same rotation side as the route).
-			const v = { x: -ux, y: -uy };
-			const vn = v.x * n.x + v.y * n.y;
-			if (vn < Math.cos(ENTRY_ANGLE_LIMIT)) {
-				const t = { x: v.x - vn * n.x, y: v.y - vn * n.y };
-				const tl = Math.hypot(t.x, t.y);
-				const that = tl > 0 ? { x: t.x / tl, y: t.y / tl } : { x: -n.y, y: n.x };
-				const c = Math.cos(ENTRY_ANGLE_LIMIT);
-				const s = Math.sin(ENTRY_ANGLE_LIMIT);
-				v.x = c * n.x + s * that.x;
-				v.y = c * n.y + s * that.y;
-				ux = -v.x;
-				uy = -v.y;
+	const grouped = new Map<string, string[]>();
+	for (const node of plan.nodes) {
+		const id = ids.get(node.id)!;
+		const cls = monochrome ? "mono" : (statuses?.get(node.id) ?? "upcoming");
+		const list = grouped.get(cls);
+		if (list) list.push(id);
+		else grouped.set(cls, [id]);
+	}
+	// Fixed order so equal trees always serialize to equal source.
+	for (const cls of ["visited", "current", "upcoming", "mono"]) {
+		const list = grouped.get(cls);
+		if (list?.length) lines.push(`  class ${list.join(",")} ${cls}`);
+	}
+	const dimEdges = new Set<string>();
+	if (!monochrome) {
+		for (const edge of plan.edges) {
+			const from = ids.get(edge.from);
+			const to = ids.get(edge.to);
+			if (from === undefined || to === undefined) continue;
+			// White needs BOTH ends white: a gray box's outgoing arrows stay gray.
+			if (statuses?.get(edge.from) === "upcoming" || statuses?.get(edge.to) === "upcoming") {
+				dimEdges.add(`${from}->${to}`);
 			}
-		} else {
-			tipx = last.x - ux * DOCK_GAP;
-			tipy = last.y - uy * DOCK_GAP;
 		}
-		// The mouth: overhang back from the tip along the (clamped) approach.
-		const M = { x: tipx - ux * HEAD_TIP_OVERHANG, y: tipy - uy * HEAD_TIP_OVERHANG };
-		// From Q the control points lie on the approach line — the basis
-		// spline renders Q→M perfectly straight (a B-spline span with
-		// collinear control points IS the line), and curveBasis's internal
-		// endpoint repetition makes the end tangent exactly the approach
-		// direction. NOTE: do NOT repeat M manually — a duplicated final
-		// control point renders a zero-length last segment, and
-		// orient="auto" on a zero-length segment falls back to 0° (every
-		// head pointing right — the round-12 regression, fixed round 13).
-		const Q = { x: M.x - ux * STRAIGHT_RUN, y: M.y - uy * STRAIGHT_RUN };
-		pts.splice(pts.length - 1, 1, Q, M);
 	}
-	return edgeLine(pts) ?? "";
+	return { text: lines.join("\n"), ids, dimEdges };
+}
+
+// ─── Rendering ──────────────────────────────────────────────────────────────
+
+/** The owner's arrowhead (plan-graph round 5), baked from arrowhead_1.svg
+ *  (the CM/MJX long-arrow head), transform chain collapsed: viewBox
+ *  0 0 50.2 104, tip at (50.2, 52), notch mouth at x 27.2 with a 9.6-tall
+ *  opening. Replaces pele's small triangle so the plan keeps its own head. */
+export const ARROW_HEAD = "M48,55.2C49.4,54.6 50.2,53.4 50.2,52C50.2,50.6 49.4,49.4 48,48.8C38.2,45.6 29.2,38.8 21,28.4C15.2,21.4 11.4,13.2 9.6,3.8C9,1.2 7.4,0 4.8,0C1.6,0 0,1.6 0,5L0.2,5.6C3.6,23 12.6,36.8 27.2,47.2L27.2,56.8C12.6,67.2 3.6,81 0.2,98.4L0,99C0,102.4 1.6,104 4.8,104C7.4,104 9,102.8 9.6,100.2C11.4,90.8 15.2,82.6 21,75.6C29.2,65.2 38.2,58.4 48,55.2Z";
+/** The old 1px-line geometry: head height (its 104-unit span) and the
+ *  docking gap between tip and node face. */
+const HEAD_H = 16 / 1.5;
+const HEAD_SCALE = HEAD_H / 104;
+const DOCK_GAP = 4 / 1.5;
+
+export interface PlanRenderOptions {
+	/** The diagram's font family; omit before mount so `measurer` applies. */
+	fontFamily?: string;
+	/** Pure stand-in measurer (SSR / first client render). */
+	measurer?: TextMeasurer;
+	fontSize?: number;
+	/** SVG-unit padding around the graph (the old GRAPH_PAD / glow reach). */
+	padding?: number;
+}
+
+export interface PlanDiagram {
+	svg: string;
+	width: number;
+	height: number;
+	/** Label size in SVG units (the viewBox's scale reference). */
+	fontSize: number;
+}
+
+const round = (n: number, digits = 3): number => Math.round(n * 10 ** digits) / 10 ** digits;
+
+/** Pele's marker triangle → the owner's arrowhead, rotated onto the edge's
+ *  final direction, docked off the node face, keeping the marker's ink
+ *  (the dim pass repaints it through CSS). */
+const MARKER = /<path class="pele-marker" d="M([-\d.]+),([-\d.]+)L([-\d.]+),([-\d.]+)L([-\d.]+),([-\d.]+)Z" fill="([^"]*)" stroke="none"\/>/g;
+function replaceMarkers(svg: string): string {
+	return svg.replace(MARKER, (_whole, tx, ty, ax, ay, bx, by, fill) => {
+		const tip = { x: Number(tx), y: Number(ty) };
+		const base = { x: (Number(ax) + Number(bx)) / 2, y: (Number(ay) + Number(by)) / 2 };
+		const dx = tip.x - base.x;
+		const dy = tip.y - base.y;
+		const len = Math.hypot(dx, dy) || 1;
+		const docked = { x: tip.x - (dx / len) * DOCK_GAP, y: tip.y - (dy / len) * DOCK_GAP };
+		const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+		return `<path class="pele-marker" d="${ARROW_HEAD}" transform="translate(${round(docked.x)},${round(docked.y)}) rotate(${round(deg)}) scale(${round(HEAD_SCALE, 5)}) translate(-50.2,-52)" fill="${fill}"/>`;
+	});
+}
+
+/** Add the dim class to every edge group whose synthetic endpoints are in
+ *  `dim`. Pele's edge ids are `L_<from>_<to>_<n>` (parallel edges share the
+ *  prefix), so the pair decides all copies. */
+function dimEdgeGroups(svg: string, dim: ReadonlySet<string>): string {
+	if (dim.size === 0) return svg;
+	return svg.replace(/<g class="pele-edge" data-id="L_([^"]+)">/g, (whole, rest: string) => {
+		const match = /^(n\d+)_(n\d+)_/.exec(rest);
+		if (!match || !dim.has(`${match[1]}->${match[2]}`)) return whole;
+		return `<g class="pele-edge plan-edge-dim" data-id="L_${rest}">`;
+	});
+}
+
+/** Render the adapted plan through pele and re-skin the result: the host
+ *  owns sizing (pele's inline width cap is dropped), every diagram names
+ *  itself, arrowheads are the owner's, and dim edges carry their class. */
+export function renderPlanSvg(source: PlanSource, options: PlanRenderOptions = {}): PlanDiagram {
+	const fontSize = options.fontSize ?? chartMeasure.fontSize;
+	const renderOptions: RenderOptions = {
+		fontSize,
+		padding: options.padding ?? 0,
+		images: false,
+		links: false,
+		config: {
+			flowchart: {
+				wrappingWidth: MAX_LINE_EM * fontSize,
+				nodeSpacing: GAP_X,
+				rankSpacing: GAP_Y,
+			},
+		},
+		...(options.fontFamily === undefined ? {} : { fontFamily: options.fontFamily }),
+		...(options.measurer === undefined ? {} : { measurer: options.measurer }),
+	};
+	const result = renderMermaid(source.text, renderOptions);
+	let svg = result.svg;
+	// The wrapper decides width/height (w-full, natural px, or meet-fit);
+	// pele's inline cap would pin every mode to its intrinsic size.
+	svg = svg.replace('style="max-width:100%;height:auto;', 'style="');
+	svg = svg.replace("<svg ", '<svg aria-label="Plan diagram" ');
+	svg = replaceMarkers(svg);
+	svg = dimEdgeGroups(svg, source.dimEdges);
+	return { svg, width: result.width, height: result.height, fontSize };
 }

@@ -1,44 +1,43 @@
 /**
  * Plan ids are authoring data: a title like "func NewUser() *User" may
- * reasonably be keyed "constructor". dagre keys plain objects by node id
- * (order/sort-subgraph.js's `subgraphs` map among them), so an id naming an
- * Object.prototype member used to resolve to the prototype value instead of
- * the node. The layout then crashed assigning `order`, and "__proto__"
- * silently replaced the map's prototype instead of adding a node.
- * blockLayout must lay such ids out like any other.
+ * reasonably be keyed "constructor". The flowchart adapter maps every plan
+ * id to a synthetic pele id (n0, n1, …), so ids naming Object.prototype
+ * members are ordinary data in our own maps and never keys in a parser's
+ * plain objects. This used to crash dagre layout; keep it pinned.
  */
 import assert from "node:assert/strict";
-import test from "node:test";
-import { blockLayout, chartMeasure } from "../components/plan-layout.ts";
+import { test } from "node:test";
+import { chartTextMeasurer, planToMermaid, renderPlanSvg } from "../components/plan-layout.ts";
+import type { PlanNodeStatus } from "../src/core/contracts/plan.ts";
 
 const RESERVED_IDS = ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__"];
 
 const NODES = RESERVED_IDS.map((id) => ({ id, title: `Step ${id}` }));
 const EDGES = RESERVED_IDS.slice(0, -1).map((id, index) => ({ from: id, to: RESERVED_IDS[index + 1]! }));
 
-test("plan node ids that collide with Object.prototype keys lay out", () => {
-	const layout = blockLayout(NODES, EDGES, chartMeasure);
+test("plan node ids that collide with Object.prototype keys render", () => {
+	const statuses = new Map<string, PlanNodeStatus>(RESERVED_IDS.map((id, index) => [id, index === 0 ? "current" : "upcoming"]));
+	const source = planToMermaid({ nodes: NODES, edges: EDGES }, statuses);
+	assert.deepEqual([...source.ids.values()], RESERVED_IDS.map((_, index) => `n${index}`));
+	const diagram = renderPlanSvg(source, { measurer: chartTextMeasurer });
 
-	for (const node of NODES) {
-		const x = layout.x.get(node.id);
-		const y = layout.y.get(node.id);
-		assert.ok(Number.isFinite(x), `x for ${node.id}`);
-		assert.ok(Number.isFinite(y), `y for ${node.id}`);
-		assert.ok(layout.nodeW.get(node.id)! > 0, `width for ${node.id}`);
-		assert.ok(layout.nodeH.get(node.id)! > 0, `height for ${node.id}`);
+	for (const id of RESERVED_IDS) {
+		assert.match(diagram.svg, new RegExp(`<g class="pele-node[^"]*" data-id="${source.ids.get(id)}"`), `node for ${id}`);
 	}
-
-	for (const edge of EDGES) {
-		const points = layout.edgePts.get(`${edge.from}->${edge.to}`);
-		assert.ok(points && points.length >= 2, `route for ${edge.from}->${edge.to}`);
-	}
-
-	assert.ok(layout.width > 0);
-	assert.ok(layout.height > 0);
+	assert.ok(diagram.width > 0);
+	assert.ok(diagram.height > 0);
 });
 
-test("ordinary ids keep their geometry", () => {
-	const nodes = [{ id: "a", title: "A" }, { id: "b", title: "B" }];
-	const layout = blockLayout(nodes, [{ from: "a", to: "b" }], chartMeasure);
-	assert.ok(layout.y.get("b")! > layout.y.get("a")!);
+test("ordinary ids keep their dependency direction", () => {
+	const source = planToMermaid({
+		nodes: [{ id: "a", title: "A" }, { id: "b", title: "B" }],
+		edges: [{ from: "a", to: "b" }],
+	});
+	const diagram = renderPlanSvg(source, { measurer: chartTextMeasurer });
+	const y = (id: string) => {
+		const match = new RegExp(`data-id="${id}" transform="translate\\([-\\d.]+,(-?[\\d.]+)\\)"`).exec(diagram.svg);
+		assert.ok(match, `node ${id} positioned`);
+		return Number(match[1]);
+	};
+	assert.ok(y("n1") > y("n0"), "the dependent node sits below its prerequisite");
 });
