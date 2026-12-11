@@ -23,15 +23,13 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
 	}
 }
 
-/** React owns message markup; this controller adds no messages or content.
- * Arrival on a full load is the browser's own hash scroll; this watcher owns
- * SPA arrivals (graph links) and later hash changes. The mount path polls on
- * a short interval ON PURPOSE: the transcript scroller's ref is attached by a
- * LATER SIBLING (StickToBottom.Content), hydration orderings vary, and a
- * frame-chained rAF proved cancellable mid-flight in dev (the owner's
- * every-link-lands-at-bottom report, 2026-10-13) — a synchronous tick that
- * retries until both elements exist has no cancellation window. */
-export function SessionMessageNavigation() {
+/** A source link may target a message outside the mounted transcript.
+ * Request that range and retry as hydration or record adoption replaces
+ * the anchor. StickToBottom.Content attaches the scroller as a sibling. */
+export function SessionMessageNavigation({ onMissingTarget, onJumpScroll }: {
+	onMissingTarget: (messageId: string) => void;
+	onJumpScroll: (scrollTop: number) => void;
+}) {
 	const context = useStickToBottomContext();
 	// ABSORB IDENTITY CHURN (the 2026-10-13 heisenbug): use-stick-to-bottom
 	// re-creates stopScroll (and thus this context) while its initial scroll
@@ -42,6 +40,8 @@ export function SessionMessageNavigation() {
 	// logging shifting the timing).
 	const contextRef = useRef(context);
 	contextRef.current = context;
+	const onMissingTargetRef = useRef(onMissingTarget);
+	onMissingTargetRef.current = onMissingTarget;
 	const lastJump = useRef<{ hash: string; target: HTMLElement } | null>(null);
 	const flash = useRef<{ target: HTMLElement; timer: number } | null>(null);
 	const clearFlash = useCallback(() => {
@@ -57,51 +57,47 @@ export function SessionMessageNavigation() {
 		const { scrollRef, stopScroll } = contextRef.current;
 		const hash = window.location.hash;
 		const messageId = messageIdFromHash(hash);
+		if (!messageId) return false;
 		const main = scrollRef.current;
-		const target = messageId ? document.getElementById(messageAnchorId(messageId)) : null;
-		if (!main || !target || !main.contains(target)) return false;
+		if (!main) return false;
+		const target = document.getElementById(messageAnchorId(messageId));
+		if (!target || !main.contains(target)) {
+			onMissingTargetRef.current(messageId);
+			return false;
+		}
 		if (lastJump.current?.hash === hash && lastJump.current.target === target) return true;
 		stopScroll();
+		const previousTop = main.scrollTop;
 		scrollSessionTarget(target, main, { scrollRef, stopScroll });
+		if (main.scrollTop !== previousTop) onJumpScroll(main.scrollTop);
 		clearFlash();
 		target.classList.add("lh-source-highlight");
 		flash.current = { target, timer: window.setTimeout(clearFlash, 2_000) };
 		lastJump.current = { hash, target };
 		return true;
-	}, [clearFlash]);
-
-	// Arrival on mount (a graph link opened this session, or a full load
-	// carried the hash): retry on a short interval until the scroller and the
-	// anchor both exist, then stop. The ~4s watchdog covers a never-arriving
-	// anchor (a deleted message) — the session simply opens where it opens.
-	useEffect(() => {
-		if (!window.location.hash) return;
-		let ticks = 0;
-		const id = window.setInterval(() => {
-			// Keep watching PAST the first success: hydration / record adoption
-			// can REPLACE the node that was just jumped to (observed on cold
-			// dev loads, 2026-10-13) — jump() re-targets the fresh node and
-			// re-flashes it, while steady-state ticks are no-ops via the
-			// lastJump guard. ~20s watchdog covers a cold compile (observed
-			// 6.8s SSR flush) or slow first load; a deleted-message anchor
-			// gives up and the session opens as-is.
-			if (++ticks > 300) window.clearInterval(id);
-			else jump();
-		}, 64);
-		return () => window.clearInterval(id);
-	}, [jump]);
+	}, [clearFlash, onJumpScroll]);
 
 	useEffect(() => {
+		let retry: number | undefined;
 		const onHash = () => {
+			window.clearInterval(retry);
 			lastJump.current = null;
 			clearFlash();
+			if (!messageIdFromHash(window.location.hash)) return;
 			jump();
+			// Keep watching after a jump: hydration may replace its anchor.
+			// The lastJump guard makes steady-state ticks no-ops.
+			let ticks = 0;
+			retry = window.setInterval(() => {
+				if (++ticks > 300) window.clearInterval(retry);
+				else jump();
+			}, 64);
 		};
+		onHash();
 		window.addEventListener("hashchange", onHash);
 		window.addEventListener("popstate", onHash);
-		// Cleanup removes LISTENERS ONLY: never clearFlash/lastJump here — a
-	// dep-churned re-run must not strip a live flash (see the note above).
 		return () => {
+			window.clearInterval(retry);
 			window.removeEventListener("hashchange", onHash);
 			window.removeEventListener("popstate", onHash);
 		};
