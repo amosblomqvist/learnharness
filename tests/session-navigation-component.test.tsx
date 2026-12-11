@@ -19,12 +19,13 @@ Object.assign(globalThis, {
 });
 // Browser globals first: the navigation module is client code.
 const { StickToBottom } = await import("use-stick-to-bottom");
-const { SessionMessageNavigation, ToolCallAnchor } = await import("../components/session-navigation.tsx");
+const { SessionMessageNavigation, withToolCallAnchor } = await import("../components/session-navigation.tsx");
 
 type Instance = NonNullable<React.ComponentProps<typeof StickToBottom>["instance"]>;
 const sleep = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
 /** The mount watcher ticks every 64 ms; this covers a couple of ticks. */
 const settle = () => sleep(160);
+const flashed = (id: string) => document.getElementById(id)!.classList.contains("lh-source-highlight");
 
 /** A transcript scroller with one passage per anchor id. `top` places it below
  * the scroller's top edge; `hidden` gives it no box (a card that rendered nothing). */
@@ -53,8 +54,7 @@ function transcript(anchors: { id: string; top?: number; hidden?: boolean }[]) {
 }
 
 let root: Root | null = null;
-let host: HTMLElement | null = null;
-async function mount(main: HTMLElement, onArrive: () => void) {
+async function mount(main: HTMLElement) {
 	let stops = 0;
 	const instance = {
 		scrollRef: { current: main },
@@ -65,10 +65,10 @@ async function mount(main: HTMLElement, onArrive: () => void) {
 		escapedFromLock: false,
 		state: {},
 	} as unknown as Instance;
-	host = document.createElement("div");
+	const host = document.createElement("div");
 	document.body.append(host);
 	root = createRoot(host);
-	await act(async () => root!.render(<StickToBottom instance={instance}><SessionMessageNavigation onArrive={onArrive} /></StickToBottom>));
+	await act(async () => root!.render(<StickToBottom instance={instance}><SessionMessageNavigation /></StickToBottom>));
 	return { stops: () => stops };
 }
 const navigate = (hash: string) => act(async () => {
@@ -79,90 +79,83 @@ const navigate = (hash: string) => act(async () => {
 afterEach(async () => {
 	if (root) await act(async () => root!.unmount());
 	root = null;
-	host = null;
 	location.hash = "";
 	document.body.innerHTML = "";
 });
 
 describe("session links land on their target", () => {
-	it("a tool-call link scrolls its card near the top, flashes it and reports one arrival", async () => {
+	it("a tool-call link scrolls its card near the top and flashes it, once", async () => {
 		location.hash = "#tool-call_a";
 		const { main, scrolls } = transcript([{ id: "tool-call_a", top: 900 }]);
-		let arrivals = 0;
-		const nav = await mount(main, () => { arrivals++; });
+		const nav = await mount(main);
 		await settle();
 		assert.deepEqual(scrolls, [884], "the card sits 16px below the scroller's top");
-		assert.ok(document.getElementById("tool-call_a")!.classList.contains("lh-source-highlight"));
-		assert.equal(arrivals, 1);
+		assert.ok(flashed("tool-call_a"));
 		assert.ok(nav.stops() >= 1, "the bottom-follow lock is released before the jump");
 		await settle();
-		assert.equal(arrivals, 1, "steady-state ticks report nothing more");
-		assert.deepEqual(scrolls, [884]);
+		assert.deepEqual(scrolls, [884], "steady-state ticks do not scroll again");
 	});
 
-	it("a re-jump onto a replaced node flashes the new node without a second arrival", async () => {
+	it("re-targets a node that hydration replaced", async () => {
 		location.hash = "#tool-call_a";
-		const { main, passage } = transcript([{ id: "tool-call_a" }]);
-		let arrivals = 0;
-		await mount(main, () => { arrivals++; });
+		const { main, scrolls, passage } = transcript([{ id: "tool-call_a" }]);
+		await mount(main);
 		await settle();
 		const fresh = passage("tool-call_a");
 		main.firstElementChild!.replaceWith(fresh);
 		await settle();
-		assert.ok(fresh.classList.contains("lh-source-highlight"), "the replacement is re-targeted");
-		assert.equal(arrivals, 1, "a dock the learner reopened is not folded again");
+		assert.ok(fresh.classList.contains("lh-source-highlight"));
+		assert.deepEqual(scrolls, [884, 884]);
 	});
 
-	it("a new link arrives again, and message links still resolve", async () => {
+	it("follows a later link, and message links still resolve", async () => {
 		location.hash = "#tool-call_a";
 		const { main, scrolls } = transcript([{ id: "tool-call_a" }, { id: "message-msg_b", top: 300 }]);
-		let arrivals = 0;
-		await mount(main, () => { arrivals++; });
+		await mount(main);
 		await settle();
 		await navigate("#message-msg_b");
-		assert.equal(arrivals, 2);
 		assert.deepEqual(scrolls, [884, 284]);
-		assert.ok(document.getElementById("message-msg_b")!.classList.contains("lh-source-highlight"));
+		assert.ok(flashed("message-msg_b"));
 	});
 
-	it("a target with no box is skipped, so the session opens as it would without a link", async () => {
+	it("skips a target with no box, so the session opens as it would without a link", async () => {
 		location.hash = "#tool-hidden";
 		const { main, scrolls } = transcript([{ id: "tool-hidden", hidden: true }]);
-		let arrivals = 0;
-		await mount(main, () => { arrivals++; });
+		await mount(main);
 		await settle();
 		assert.deepEqual(scrolls, []);
-		assert.equal(arrivals, 0);
-		assert.ok(!document.getElementById("tool-hidden")!.classList.contains("lh-source-highlight"));
+		assert.ok(!flashed("tool-hidden"));
 	});
 
-	it("an unrelated or malformed hash does nothing", async () => {
+	it("ignores an unrelated or malformed hash", async () => {
 		location.hash = "#tool-%ZZ";
 		const { main, scrolls } = transcript([{ id: "tool-call_a" }]);
-		let arrivals = 0;
-		await mount(main, () => { arrivals++; });
+		await mount(main);
 		await settle();
 		await navigate("#elsewhere");
 		assert.deepEqual(scrolls, []);
-		assert.equal(arrivals, 0);
 	});
 });
 
-describe("tool-call anchors", () => {
-	const Nothing = () => null;
+describe("every tool part gets its call's anchor", () => {
+	const html = (part: { type: string; toolCallId?: string }, card: React.ReactNode) =>
+		renderToStaticMarkup(<>{withToolCallAnchor(part, 0, () => card)}</>);
 
-	it("wraps a tool card in its call's link target", () => {
-		assert.equal(renderToStaticMarkup(<ToolCallAnchor toolCallId="call /%#a"><p>Card</p></ToolCallAnchor>),
-			'<div id="tool-call /%#a" class="lh-source-passage empty:hidden"><p>Card</p></div>');
+	it("wraps each kind of tool card the transcript renders", () => {
+		for (const type of ["tool-propose_mistake", "tool-conclude", "tool-problem", "tool-quiz", "tool-plugin_question"]) {
+			assert.equal(html({ type, toolCallId: "call /%#a" }, <p>Card</p>),
+				'<div id="tool-call /%#a" class="lh-source-passage empty:hidden"><p>Card</p></div>', type);
+		}
 	});
 
-	it("stays empty, and so hidden, when the card renders nothing", () => {
-		assert.equal(renderToStaticMarkup(<ToolCallAnchor toolCallId="call_a"><Nothing /></ToolCallAnchor>),
+	it("leaves the wrapper empty, and so hidden, when a card renders nothing (an open question lives in the dock)", () => {
+		assert.equal(html({ type: "tool-quiz", toolCallId: "call_a" }, null),
 			'<div id="tool-call_a" class="lh-source-passage empty:hidden"></div>');
 	});
 
-	it("has no id without a call id", () => {
-		assert.equal(renderToStaticMarkup(<ToolCallAnchor><p>Card</p></ToolCallAnchor>),
-			'<div class="lh-source-passage empty:hidden"><p>Card</p></div>');
+	it("leaves other parts, and tool parts without a call id, unwrapped", () => {
+		assert.equal(html({ type: "text" }, <p>Prose</p>), "<p>Prose</p>");
+		assert.equal(html({ type: "reasoning", toolCallId: "call_a" }, <p>Thinking</p>), "<p>Thinking</p>");
+		assert.equal(html({ type: "tool-quiz" }, <p>Card</p>), "<p>Card</p>");
 	});
 });

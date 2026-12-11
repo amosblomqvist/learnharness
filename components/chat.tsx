@@ -89,7 +89,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { SessionMessageNavigation, ToolCallAnchor } from "@/components/session-navigation";
+import { SessionMessageNavigation, withToolCallAnchor } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
@@ -1465,8 +1465,6 @@ export function Chat({
 			cancelReclaim();
 		};
 	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement]);
-	/** Bumped when a session link lands; the dock folds so the target shows. */
-	const [dockFoldRequest, setDockFoldRequest] = useState(0);
 	const statsRequest = useRef<AbortController | null>(null);
 	const syncTurns = useCallback(async () => {
 		statsRequest.current?.abort();
@@ -1843,12 +1841,7 @@ export function Chat({
 					return rendered(null, "plain-tool");
 				}
 				default:
-					if (part.type.startsWith("tool-")) return rendered(
-						<ToolCallAnchor key={pi} toolCallId={part.toolCallId}>
-							<ToolPartRenderer part={part} />
-						</ToolCallAnchor>,
-						transcriptToolDisplay(part, pluginSnapshot.toolRenderers, jobs),
-					);
+					if (part.type.startsWith("tool-")) return rendered(<ToolPartRenderer key={pi} part={part} />, transcriptToolDisplay(part, pluginSnapshot.toolRenderers, jobs));
 					return rendered(null, "plain-tool");
 			}
 		});
@@ -1856,7 +1849,7 @@ export function Chat({
 		const dividers = transcriptStepDividers(parts.map(({ display }) => display), liveTail);
 		return parts.map(({ node }, pi) => {
 			const part = m.parts[pi]!;
-			if (part.type !== "step-start") return node;
+			if (part.type !== "step-start") return withToolCallAnchor(part, pi, () => node);
 			return <Fragment key={`step-${pi}`}>
 				{part.sourceMessageId && !sourceTextParts.has(part.sourceMessageId) && <span id={messageAnchorId(part.sourceMessageId)} />}
 				{renderSideEntry(entries?.get(pi))}
@@ -2025,7 +2018,7 @@ export function Chat({
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
-					<SessionMessageNavigation onArrive={() => setDockFoldRequest((n) => n + 1)} />
+					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`}>
@@ -2275,7 +2268,6 @@ export function Chat({
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
 					onReserve={reportDockReserve}
-					foldRequest={dockFoldRequest}
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
@@ -2598,7 +2590,6 @@ export function DockOverlay({
 	chatId,
 	onModelChange,
 	onReserve,
-	foldRequest,
 	plan,
 	onOpenPlan,
 	dictationSlot,
@@ -2668,8 +2659,6 @@ export function DockOverlay({
 	 *  shrinking exit from a docked question/problem, the current viewport's
 	 *  lower edge in transcript coordinates. */
 	onReserve: (height: number, exitFloor?: number) => void;
-	/** Changes when a session link lands on a transcript target: fold. */
-	foldRequest?: number;
 	/** The plan marginalia's content (the bare diagram) — rendered only
 	 *  while a question owns the band. Null until a plan exists. */
 	plan?: React.ReactNode;
@@ -3013,11 +3002,6 @@ export function DockOverlay({
 		setExpanded(true);
 		void suppressFoldDuringReveal();
 	};
-	// A session link landed (graph, citation or plugin link): fold so the open
-	// dock doesn't cover the target. The learner reopens it from the bar.
-	useEffect(() => {
-		if (foldRequest) setExpanded(false);
-	}, [foldRequest]);
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
