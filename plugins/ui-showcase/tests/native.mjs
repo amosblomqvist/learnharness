@@ -91,7 +91,7 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   assert.deepEqual(await page.$$eval(`${gallery} [data-family]`, nodes => nodes.map(node => node.dataset.family)), familyIds);
   for (const id of familyIds) { await page.waitForSelector(button(`reset-${id}`)); assert.ok(await state(id)); }
   assert.equal(await page.$$eval('[data-plugin-session-surface]', nodes => nodes.length), 0);
-  evidence.assertions.push("Built frontend mounts one scroll gallery with all fourteen families/twenty-seven public UI APIs; native target cannot be minted by gallery.");
+  evidence.assertions.push("Built frontend mounts one scroll gallery with all fourteen families/twenty-eight public UI APIs; native target cannot be minted by gallery.");
   const typography = await page.$eval(gallery, root => {
     const note = getComputedStyle(root.querySelector('.ui-showcase-note')), heading = getComputedStyle(root.querySelector('.ui-showcase-heading'));
     const model = getComputedStyle(root.querySelector('[data-example="model-picker"] button'));

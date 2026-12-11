@@ -29,9 +29,11 @@ describe("plugin view host shell", () => {
 		const region = document.querySelector("[data-session-surface-region]"); assert.ok(region);
 		assert.equal(region.parentElement, viewport.parentElement);
 		assert.equal(viewport.contains(region), false);
-		const shell = document.querySelector("header")?.parentElement; assert.ok(shell);
+		const main = document.querySelector("header")?.parentElement; assert.ok(main);
+		const shell = main.parentElement; assert.ok(shell); assert.ok(shell.hasAttribute("data-page-frame"));
 		assert.ok(shell.classList.contains("h-dvh"));
-		assert.ok(!shell.classList.contains("overflow-y-auto"), "the full page is not the scroll owner");
+		assert.equal(document.querySelector("[data-right-panel]")?.parentElement, shell);
+		assert.ok(!main.classList.contains("overflow-y-auto") && !shell.classList.contains("overflow-y-auto"), "the full page is not the scroll owner");
 	});
 
 	it("mounts view content, limits top-bar actions to own view and gear opens its settings page", async () => {

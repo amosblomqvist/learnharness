@@ -41,6 +41,10 @@ async function fixture(frontend?: PluginFrontendModule) {
 	};
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
+	// Linkedom's Window otherwise falls through to Node's process-wide
+	// experimental localStorage rather than a browser profile.
+	saved.set("localStorage", Object.getOwnPropertyDescriptor(dom.window, "localStorage"));
+	Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => {} } });
 	const restoreModal = installModalDom(dom);
 	const errors: string[] = [], originalError = console.error;
 	console.error = (...args) => { errors.push(args.map(String).join(" ")); };

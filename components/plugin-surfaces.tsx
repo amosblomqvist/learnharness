@@ -1,26 +1,54 @@
 "use client";
 
-import { useLayoutEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
-import type { PluginSurfaceTarget } from "@/src/core";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
+import type { PluginPageActionContext, PluginSurfaceTarget } from "@/src/core";
 import { useInteractionLayers } from "./interaction-layers";
 import { findSurfaceBoundary, registerSurfaceBoundary } from "./plugin-surface-targets";
+import { pageSurfaceRank } from "./page-surface-frame";
+import type { PanelViewKey } from "./right-panel-layout";
+import { restoreRegisteredSidePanels } from "./right-panel-restoration";
+import { usePlugins } from "./plugins";
 
 /** A re-entered (even hide-retained) view always receives a fresh target. */
-export function usePageSurfaceBoundary({ active, viewKey, bodyRef }: {
+export function usePageSurfaceBoundary({ active, viewKey, bodyRef, frameRef, panelRef, panelView, panelAvailable = true, readSessionPanel }: {
 	active: boolean;
 	viewKey: string;
 	bodyRef: RefObject<HTMLElement | null>;
+	frameRef?: RefObject<HTMLElement | null>;
+	panelRef?: RefObject<HTMLElement | null>;
+	panelView?: PanelViewKey;
+	/** Loading/unavailable plugin view shells are not yet restorable views. */
+	panelAvailable?: boolean;
+	readSessionPanel?: () => Extract<PluginPageActionContext, { surface: "session" }> | undefined;
 }): PluginSurfaceTarget | undefined {
 	const controller = useInteractionLayers();
+	const { manager } = usePlugins();
+	const latest = useRef({ panelView, panelAvailable, readSessionPanel }); latest.current = { panelView, panelAvailable, readSessionPanel };
+	const layoutKey = panelView && JSON.stringify(panelView);
 	const [current, setCurrent] = useState<{ viewKey: string; target: PluginSurfaceTarget }>();
 	useLayoutEffect(() => {
 		if (!active || !bodyRef.current) return;
 		const lifetime = new AbortController();
-		const boundary = registerSurfaceBoundary(bodyRef.current, lifetime.signal, controller);
+		const key = latest.current.panelView;
+		const boundary = registerSurfaceBoundary(bodyRef.current, lifetime.signal, controller, frameRef?.current ?? bodyRef.current, panelRef?.current, key);
+		if (key) boundary.readPanelContext = signal => {
+			if (!latest.current.panelAvailable || signal.aborted || boundary.signal.aborted || !findSurfaceBoundary(boundary.target)) return;
+			const base = { surfaceTarget: boundary.target, signal };
+			if (key[0] === "home") return { ...base, surface: "home" };
+			if (key[0] === "draft") return { ...base, surface: "draft", kind: key[1] };
+			if (key[0] === "plugin-view") return { ...base, surface: "plugin-view", pluginId: key[1], viewId: key[2] };
+			const session = latest.current.readSessionPanel?.();
+			if (session?.surfaceTarget === boundary.target && session.sessionId === key[1]) return { ...base, surface: "session", sessionId: session.sessionId, kind: session.kind, view: session.view };
+		};
 		setCurrent({ viewKey, target: boundary.target });
 		return () => lifetime.abort();
-	}, [active, viewKey, bodyRef, controller]);
-	return active && current?.viewKey === viewKey && findSurfaceBoundary(current.target) ? current.target : undefined;
+	}, [active, viewKey, layoutKey, bodyRef, frameRef, panelRef, controller]);
+	const target = active && current?.viewKey === viewKey && findSurfaceBoundary(current.target) ? current.target : undefined;
+	useLayoutEffect(() => {
+		const boundary = findSurfaceBoundary(target);
+		if (boundary && manager && panelAvailable) return restoreRegisteredSidePanels(boundary, manager);
+	}, [target, manager, panelAvailable]);
+	return target;
 }
 
 /** Floating page chrome shares only its own plugin surfaces' integer rank.
@@ -34,7 +62,7 @@ export function useSurfaceChromeStyle(target: PluginSurfaceTarget | undefined): 
 		const root = layer.rootRef.current;
 		if (root?.hasAttribute("data-plugin-session-surface") && boundary?.stack?.contains(root)) order = Math.max(order, layer.order);
 	}
-	return order ? { zIndex: 100 + order } : undefined;
+	return order ? { zIndex: pageSurfaceRank(order) } : undefined;
 }
 
 /** Geometry and coverage for page views, without a separate stacking context.
