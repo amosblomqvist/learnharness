@@ -250,6 +250,9 @@ export interface CustomModel {
 	context?: number;
 	/** Max output tokens, from the endpoint. Absent → the default. */
 	maxTokens?: number;
+	/** The thinking levels the endpoint advertises (`thinking_levels`): known
+	 *  names only, never "off" (always offered). Absent → pi's default set. */
+	thinkingLevels?: ThinkingLevel[];
 }
 
 /** A user pin for one custom model: it beats what the endpoint publishes
@@ -282,6 +285,13 @@ export interface CustomProviderSettings {
 	 *  usable /models list. Kept apart from the snapshot so a reconnect can
 	 *  re-merge them after discovery refreshes. */
 	manualModels?: string[];
+}
+
+/** Known thinking levels from an advertised or stored list, in pi's order:
+ *  unknown names (e.g. "none", "auto"), "off" and duplicates dropped. */
+export function parseThinkingLevels(raw: unknown): ThinkingLevel[] {
+	if (!Array.isArray(raw)) return [];
+	return THINKING_LEVELS.filter((level) => level !== "off" && raw.includes(level));
 }
 
 export function parseModelIds(raw: unknown): string[] {
@@ -748,7 +758,8 @@ export function sanitizeCustomModelOverrides(
 
 /** The customProvider section: normalized base URL (invalid → dropped) and
  *  discovered models (ids trimmed, dupes/empties dropped; image kept only when
- *  true; token counts only as positive ints). Clamp-never-reject. */
+ *  true; token counts only as positive ints; thinking levels only known names).
+ *  Clamp-never-reject. */
 function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSettings {
 	const out: CustomProviderSettings = {};
 	if (typeof raw.credentialBindingId === "string" && /^[a-f0-9]{32}$/.test(raw.credentialBindingId)) out.credentialBindingId = raw.credentialBindingId;
@@ -772,6 +783,8 @@ function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSet
 			if (context) model.context = context;
 			const maxTokens = positiveInt(rec.maxTokens);
 			if (maxTokens) model.maxTokens = maxTokens;
+			const thinkingLevels = parseThinkingLevels(rec.thinkingLevels);
+			if (thinkingLevels.length) model.thinkingLevels = thinkingLevels;
 			byId.set(id, model);
 		}
 		out.models = [...byId.values()];
