@@ -215,4 +215,66 @@ describe("native pdf_render (pdfjs paints, @napi-rs/canvas hosts)", () => {
 		const pages = await realHeadless.renderPdfPages(FIXTURE, [1], { dpi: 72 });
 		assert.equal(pages.length, 1);
 	});
+
+	async function pdfjsPrototypes(): Promise<{
+		taskProto: { destroy: () => Promise<void> };
+		pageProto: { pageNumber: number; cleanup: (resetStats?: boolean) => boolean };
+	}> {
+		const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+		const probe = pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(FIXTURE)), verbosity: 0 });
+		try {
+			const doc = await probe.promise;
+			const page = await doc.getPage(1);
+			return {
+				taskProto: Object.getPrototypeOf(probe) as { destroy: () => Promise<void> },
+				pageProto: Object.getPrototypeOf(page) as { pageNumber: number; cleanup: (resetStats?: boolean) => boolean },
+			};
+		} finally {
+			await probe.destroy();
+		}
+	}
+
+	it("destroys the pdfjs loading task when opening corrupt PDF bytes fails", async () => {
+		const { taskProto } = await pdfjsPrototypes();
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-pdf-corrupt-test-"));
+		const corruptFile = path.join(dir, "corrupt.pdf");
+		fs.writeFileSync(corruptFile, "%PDF-1.7\ngarbage");
+
+		let destroyCalls = 0;
+		const origDestroy = taskProto.destroy;
+		taskProto.destroy = function (this: unknown) {
+			destroyCalls++;
+			return origDestroy.call(this);
+		};
+		try {
+			await assert.rejects(() => realHeadless.renderPdfPages(corruptFile, [1], { dpi: 72 }));
+			assert.equal(destroyCalls, 1, "loadingTask.destroy() must run even when loadingTask.promise rejects");
+		} finally {
+			taskProto.destroy = origDestroy;
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("cleans up each rendered PDF page before destroying the loading task", async () => {
+		const { taskProto, pageProto } = await pdfjsPrototypes();
+		const events: string[] = [];
+		const origDestroy = taskProto.destroy;
+		const origCleanup = pageProto.cleanup;
+		taskProto.destroy = function (this: unknown) {
+			events.push("destroy");
+			return origDestroy.call(this);
+		};
+		pageProto.cleanup = function (this: { pageNumber: number }, resetStats?: boolean) {
+			events.push(`cleanup:${this.pageNumber}`);
+			return origCleanup.call(this, resetStats);
+		};
+		try {
+			const pages = await realHeadless.renderPdfPages(FIXTURE, [1, 2, 3], { dpi: 72 });
+			assert.deepEqual(pages.map((p) => p.page), [1, 2, 3]);
+			assert.deepEqual(events, ["cleanup:1", "cleanup:2", "cleanup:3", "destroy"]);
+		} finally {
+			taskProto.destroy = origDestroy;
+			pageProto.cleanup = origCleanup;
+		}
+	});
 });
