@@ -435,7 +435,7 @@ test("browser: composer model and effort save to the draft default or the open s
 	// Expose bundled models in this keyless tab. All record reads, validation,
 	// clamping and writes still use the real isolated server.
 	const models = ["anthropic", "openai"].flatMap(provider => getBuiltinModels(provider)
-		.filter(m => ["claude-sonnet-4-6", "gpt-5.4", "gpt-5.4-mini"].includes(m.id))
+		.filter(m => ["claude-sonnet-4-6", "gpt-5.4", "gpt-5.4-mini", "gpt-6.3-astra"].includes(m.id))
 		.map(m => ({ ...m, supportedLevels: getSupportedThinkingLevels(m) })));
 	// Two providers may advertise the same model ID. Favoriting one must
 	// never pin or select the other.
@@ -506,6 +506,11 @@ test("browser: composer model and effort save to the draft default or the open s
 		assert.deepEqual(session.model, { provider: "anthropic", id: "claude-sonnet-4-6" });
 		assert.equal(await page.$eval('[role="radio"][aria-checked="true"]', el => el.dataset.effortLevel), session.thinkingLevel);
 		assert.deepEqual((await read("/api/settings")).models, saved);
+		await page.type(field, "astra");
+		await page.waitForSelector('[data-testid="model-option-gpt-6_3-astra"]');
+		await press("Enter");
+		await page.waitForSelector('[data-testid="model-option-gpt-6_3-astra"][aria-selected="true"]');
+		assert.deepEqual((await read("/api/chats/" + id)).model, { provider: "openai", id: "gpt-6.3-astra" });
 		await page.mouse.click(10, 10);
 		await page.waitForSelector(field, { hidden: true });
 	}
