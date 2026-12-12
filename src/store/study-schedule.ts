@@ -21,7 +21,7 @@ export function readStudySchedule(filePath = STUDY_SCHEDULE_FILE): StudySchedule
 	const fileName = path.basename(filePath);
 	let raw: string;
 	try {
-		raw = fs.readFileSync(filePath, "utf-8");
+		raw = fs.readFileSync(/* turbopackIgnore: true */ filePath, "utf-8");
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return sanitizeStudySchedule(null);
 		recordStorageIncident({
@@ -60,7 +60,7 @@ export function writeStudySchedule(
 	if (stat && !stat.isSymbolicLink() && stat.isFile()) {
 		let raw: string;
 		try {
-			raw = fs.readFileSync(filePath, "utf-8");
+			raw = fs.readFileSync(/* turbopackIgnore: true */ filePath, "utf-8");
 		} catch {
 			throw new CorruptStoreError("study-schedule", fileName, `${fileName} is unreadable; refusing to overwrite.`);
 		}

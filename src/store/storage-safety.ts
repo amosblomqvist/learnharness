@@ -173,9 +173,9 @@ export function writeRollingBackupSync(
 
 	const bak = backupPathFor(file);
 	const bakStat = fs.lstatSync(/* turbopackIgnore: true */ bak, { throwIfNoEntry: false });
-	if (bakStat?.isSymbolicLink()) fs.unlinkSync(bak);
+	if (bakStat?.isSymbolicLink()) fs.unlinkSync(/* turbopackIgnore: true */ bak);
 
-	const fd = fs.openSync(bak, "w", options?.mode ?? 0o666);
+	const fd = fs.openSync(/* turbopackIgnore: true */ bak, "w", options?.mode ?? 0o666);
 	try {
 		if (options?.mode !== undefined) fs.fchmodSync(fd, options.mode);
 		fs.writeFileSync(fd, raw, "utf-8");
@@ -187,7 +187,7 @@ export function writeRollingBackupSync(
 
 export function removeBackupSync(file: string): void {
 	try {
-		fs.unlinkSync(backupPathFor(file));
+		fs.unlinkSync(/* turbopackIgnore: true */ backupPathFor(file));
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
@@ -198,7 +198,7 @@ function quarantineTimestamp(): string {
 }
 
 function writePrivateExclusiveSync(dest: string, rawBytes: string, mode?: number): void {
-	const fd = fs.openSync(dest, "wx", mode ?? 0o666);
+	const fd = fs.openSync(/* turbopackIgnore: true */ dest, "wx", mode ?? 0o666);
 	try {
 		if (mode !== undefined) fs.fchmodSync(fd, mode);
 		fs.writeFileSync(fd, rawBytes, "utf-8");
@@ -227,9 +227,9 @@ export function quarantineCorruptFileSync(
 		try {
 			for (const entry of fs.readdirSync(/* turbopackIgnore: true */ dir)) {
 				if (!entry.startsWith(prefix)) continue;
-				const candidate = path.join(dir, entry);
+				const candidate = path.join(/* turbopackIgnore: true */ dir, entry);
 				try {
-					if (fs.readFileSync(candidate, "utf-8") === rawBytes) return candidate;
+					if (fs.readFileSync(/* turbopackIgnore: true */ candidate, "utf-8") === rawBytes) return candidate;
 				} catch {
 					// Ignore unreadable quarantine candidate and proceed.
 				}
@@ -243,12 +243,12 @@ export function quarantineCorruptFileSync(
 	const stamp = quarantineTimestamp();
 	for (let attempt = 0; attempt < 5; attempt++) {
 		const suffix = attempt === 0 ? `${stamp}-${hash}` : `${stamp}-${hash}-${attempt}`;
-		const dest = path.join(dir, `${prefix}${suffix}`);
+		const dest = path.join(/* turbopackIgnore: true */ dir, `${prefix}${suffix}`);
 		if (options?.move) {
 			try {
-				fs.renameSync(file, dest);
+				fs.renameSync(/* turbopackIgnore: true */ file, /* turbopackIgnore: true */ dest);
 				if (options.mode !== undefined && process.platform !== "win32") {
-					fs.chmodSync(dest, options.mode);
+					fs.chmodSync(/* turbopackIgnore: true */ dest, options.mode);
 				}
 				return dest;
 			} catch {
@@ -259,7 +259,7 @@ export function quarantineCorruptFileSync(
 			writePrivateExclusiveSync(dest, rawBytes, options?.mode);
 			if (options?.move) {
 				try {
-					fs.unlinkSync(file);
+					fs.unlinkSync(/* turbopackIgnore: true */ file);
 				} catch {
 					// Next atomic write will replace `file`.
 				}
@@ -372,7 +372,7 @@ function isPidAlive(pid: number): boolean {
 
 function readLockPid(lockFile: string): number | null {
 	try {
-		const raw = fs.readFileSync(lockFile, "utf-8");
+		const raw = fs.readFileSync(/* turbopackIgnore: true */ lockFile, "utf-8");
 		const parsed = JSON.parse(raw) as { pid?: unknown };
 		return typeof parsed.pid === "number" && Number.isInteger(parsed.pid) && parsed.pid > 0
 			? parsed.pid
@@ -394,11 +394,11 @@ export function acquireDataDirectoryLock(
 		return null;
 	}
 	fs.mkdirSync(dataDir, { recursive: true });
-	const lockFile = path.join(dataDir, ".lock");
+	const lockFile = path.join(/* turbopackIgnore: true */ dataDir, ".lock");
 
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
-			const fd = fs.openSync(lockFile, "wx");
+			const fd = fs.openSync(/* turbopackIgnore: true */ lockFile, "wx");
 			try {
 				fs.writeFileSync(
 					fd,
@@ -415,7 +415,7 @@ export function acquireDataDirectoryLock(
 				released = true;
 				if (readLockPid(lockFile) === process.pid) {
 					try {
-						fs.unlinkSync(lockFile);
+						fs.unlinkSync(/* turbopackIgnore: true */ lockFile);
 					} catch {
 						// Ignore if already removed.
 					}
@@ -447,7 +447,7 @@ export function acquireDataDirectoryLock(
 				throw new DataDirectoryLockError(lockFile, ownerPid);
 			}
 			try {
-				fs.unlinkSync(lockFile);
+				fs.unlinkSync(/* turbopackIgnore: true */ lockFile);
 			} catch {
 				// Ignore race on stale lock removal before retry.
 			}

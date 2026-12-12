@@ -140,7 +140,7 @@ function writeJob(record: JobRecord): void {
 		...(strict ? { mode: 0o600 } : {}),
 	});
 	if (strict && process.platform !== "win32") {
-		const directory = fs.openSync(JOBS_DIR, "r");
+		const directory = fs.openSync(/* turbopackIgnore: true */ JOBS_DIR, "r");
 		try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
 	}
 	try {
