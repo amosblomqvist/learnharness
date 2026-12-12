@@ -66,6 +66,20 @@ describe("one durable side companion", () => {
 		assert.equal(state.answering, false);
 		assert.equal(Object.hasOwn(state, "contextFrozen"), false);
 	});
+	it("restores exact identity as a fresh dock without a pending selection or previous error", () => {
+		let selected = reduce(open(), { type: "open", segmentId: "lesson", anchor, passage: { text: "Unsent", sourceMessageId: "lesson" } });
+		selected = reduce(selected, { type: "error", threadId: thread.id, error: "Old error", question: "Old draft" });
+		const restored = reduce(selected, { type: "restore", identity: { threadId: thread.id, segmentId: "lesson" }, thread, streamText: "" })!;
+		assert.deepEqual(restored, {
+			threadId: thread.id, segmentId: "lesson", mode: "panel", anchor, restored: true,
+			messages: thread.messages, answering: true, streamText: "",
+		});
+		assert.equal(reduce(restored, { type: "open", segmentId: "lesson", anchor, thread })?.restored, undefined);
+		assert.equal(reduce(restored, { type: "mode", mode: "popover" })?.restored, undefined);
+		assert.equal(reduce(restored, { type: "snapshot", thread })?.restored, true, "answer updates do not turn passive restoration into a focus request");
+		const mismatched = { ...thread, anchor: { ...thread.anchor, messageId: "next" } };
+		assert.equal(reduce(restored, { type: "snapshot", thread: mismatched }), restored);
+	});
 	it("keeps a failed manually submitted question available rather than silently losing it", () => {
 		const failed = reduce(open(), { type: "error", threadId: thread.id, error: "No model", question: "Why?" });
 		assert.equal(failed?.failedQuestion, "Why?");

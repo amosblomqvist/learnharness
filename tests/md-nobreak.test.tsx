@@ -1,12 +1,13 @@
 /**
  * Punctuation glue (components/md-nobreak.ts): inline code/math and the
  * punctuation touching them render inside one span.lh-nobreak, which the
- * session page keeps on one line. Static render through MessageResponse.
+ * session page moves as one unit. Static render through MessageResponse.
  */
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
@@ -67,6 +68,27 @@ describe("punctuation glue", () => {
 		const mixed = groups("see [the `foo()` call](https://example.com/x), then").root;
 		assert.equal(mixed.querySelector('[data-streamdown="link"]')!.textContent, "the foo() call");
 		assert.equal(mixed.querySelector('.lh-nobreak [data-streamdown="link"]'), null);
+	});
+
+	it("only a single KaTeX base, or its sole-formula punctuation group, is eligible for the session fallback", () => {
+		const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+		const selector = css.match(/\/\* Amos, 2026-12-11: a single KaTeX base[^]*?\*\/\s*([^{}]+)\{\s*overflow-x: auto;/)?.[1]?.trim();
+		assert.ok(selector);
+		const matched = (md: string, preview = false) => {
+			const { root } = groups(md);
+			root.setAttribute("data-session-surface", "");
+			if (preview) root.firstElementChild!.setAttribute("data-question-preview", "");
+			return [...root.querySelectorAll(selector)].map((el) => el.className);
+		};
+		assert.deepEqual(matched("Use $x$ here"), ["katex"]);
+		assert.deepEqual(matched("Use ($x$), here"), ["lh-nobreak"]);
+		assert.deepEqual(matched("Use (**$x$**), here"), ["lh-nobreak"]);
+		assert.deepEqual(matched("Use $x + y = z$ here"), []);
+		assert.deepEqual(matched("Use ($x + y = z$), here"), []);
+		assert.deepEqual(matched("Use $x$,$y$ here"), []);
+		assert.deepEqual(matched("Use $x$,`y` here"), []);
+		assert.deepEqual(matched("$$\nx\n$$"), []);
+		assert.deepEqual(matched("Use $x$ here", true), []);
 	});
 
 	it("CJK punctuation glues like Latin", () => {
