@@ -746,6 +746,7 @@ describe("the compaction service", () => {
 		let calls = 0;
 		const deps: CompactionDeps = {
 			...depsOf(chat.id, 150_000),
+			engine: { model: { ...depsOf(chat.id, 150_000).engine.model, api: "faux" } } as CompactionDeps["engine"],
 			summarize: async (prompt) => {
 				assert.equal(prompt.split(COMPACTED_HISTORY_HEADER).length - 1, calls === 0 ? 0 : 1);
 				if (calls > 0) assert.ok(prompt.includes(`SUMMARY-${calls}.`), "only the immediately prior summary rides forward");
