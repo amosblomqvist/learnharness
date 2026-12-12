@@ -2,7 +2,7 @@
 
 import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { PluginBadgeProps, PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import type { PluginButtonProps, PluginDialogProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
 	PluginOptionList, PluginAnsweredOptions, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
 	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateDisclosure,
@@ -14,6 +14,7 @@ import { PluginKnowledgePicker } from "@/components/plugin-knowledge-picker";
 import { PluginSettingsRows } from "@/components/plugin-settings-rows";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { validateBadge } from "./plugin-badge";
 import { PluginWorkerResultSurface } from "@/components/plugin-worker-result";
 import { HostMarkdown } from "@/components/host-markdown";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
@@ -77,15 +78,6 @@ function validateButton({ icon, iconOnly, label, colors }: PluginButtonProps) {
 		throw new TypeError("Icon-only buttons require a nonblank label and icon.");
 	}
 	validateButtonColors(colors);
-}
-
-function validateBadge({ text, color }: PluginBadgeProps) {
-	if (typeof text !== "string") throw new TypeError("Badge text must be a string.");
-	if (color !== undefined && (typeof color !== "string" || !color.trim() ||
-		!globalThis.CSS?.supports("color", color) ||
-		!globalThis.CSS.supports("background-color", `color-mix(in oklab, ${color} 15%, transparent)`))) {
-		throw new TypeError("Badge color must be a valid CSS color supporting a background tint.");
-	}
 }
 
 function validateSurfaceBackground({ background }: PluginSurfaceProps) {

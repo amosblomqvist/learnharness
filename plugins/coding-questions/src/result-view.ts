@@ -1,18 +1,26 @@
-import type { PluginFrontendContext } from "learnharness-plugin-api";
+import type { PluginBadgeProps, PluginFrontendContext } from "learnharness-plugin-api";
 import { mountDisclosure } from "./disclosure.ts";
 import type { CodingTestResult } from "./test-result.ts";
 
-/** The badge uses the host heading; output stays in the provided footer/body slot. */
-export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendContext["ui"], "mountBadge">, result: CodingTestResult, signal: AbortSignal, headerContainer?: HTMLElement): () => void {
+export function testResultBadge({ status }: CodingTestResult): PluginBadgeProps {
+  if (status === "passed") return { text: "Tests passed", color: "var(--lh-success)" };
+  if (status === "failed") return { text: "Tests failed", color: "var(--lh-error)" };
+  return { text: "Could not run tests" };
+}
+
+/** Output stays in the provided footer/body. Only legacy hosts need us to mount the badge. */
+export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendContext["ui"], "mountBadge">, result: CodingTestResult, signal: AbortSignal, legacyBadge?: { headerContainer?: HTMLElement }): () => void {
   if (signal.aborted) return () => {};
   const document = container.ownerDocument;
   const root = document.createElement("div");
   root.className = "lh-coding-test-result";
   root.dataset.testStatus = result.status;
-  const badgeRoot = document.createElement("span");
-  badgeRoot.className = "lh-coding-test-result__badge";
-  badgeRoot.dataset.testStatus = result.status;
-  (headerContainer ?? root).append(badgeRoot);
+  const badgeRoot = legacyBadge ? document.createElement("span") : undefined;
+  if (badgeRoot) {
+    badgeRoot.className = "lh-coding-test-result__badge";
+    badgeRoot.dataset.testStatus = result.status;
+    (legacyBadge?.headerContainer ?? root).append(badgeRoot);
+  }
   container.append(root);
   let badge: ReturnType<PluginFrontendContext["ui"]["mountBadge"]> | undefined;
   let outputCleanup: (() => void) | undefined;
@@ -24,16 +32,15 @@ export function mountTestResult(container: HTMLElement, ui: Pick<PluginFrontendC
     try { outputCleanup?.(); }
     finally {
       try { badge?.dispose(); }
-      finally { badgeRoot.remove(); root.remove(); }
+      finally { badgeRoot?.remove(); root.remove(); }
     }
   };
   signal.addEventListener("abort", dispose, { once: true });
   try {
-    badge = ui.mountBadge(badgeRoot, {
-      text: result.status === "passed" ? "Tests passed" : result.status === "failed" ? "Tests failed" : "Could not run tests",
-      ...(result.status === "passed" ? { color: "var(--color-green-500, #22c55e)" } : result.status === "failed" ? { color: "var(--color-red-500, #ef4444)" } : {}),
-    }, { signal });
-    if (disposed) { badge.dispose(); return dispose; }
+    if (badgeRoot) {
+      badge = ui.mountBadge(badgeRoot, testResultBadge(result), { signal });
+      if (disposed) { badge.dispose(); return dispose; }
+    }
     if (result.stdout !== "" || result.stderr !== "" || result.message || result.stdoutTruncated || result.stderrTruncated) {
       outputCleanup = mountDisclosure(root, "test-output", "Test output", signal, body => {
         if (result.message) {

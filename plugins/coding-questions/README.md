@@ -71,7 +71,11 @@ without it keep their original data and have no Model solution toggle.
 
 A missing/empty starter starts blank; the learner submits their full code, not a diff. Unchanged starter code is allowed.
 Readiness requires non-whitespace code, not passing syntax checks or passing tests.
-Editor line endings become LF; other whitespace is preserved.
+Editor line endings become LF; other whitespace is preserved. With **Adapt question
+layout** on, the posed starter code can widen the open question or practice dock, up
+to the host's transcript and main-column limits. This uses the longest rendered
+starter line, its tabs, and the line-number gutter. Editing or restoring an answer
+never changes the preferred width; long lines scroll inside the editor.
 
 On a valid submission, before saving and continuing the teacher, the plugin:
 
@@ -135,10 +139,11 @@ the host as `grading.error` and also gets the neutral presentation. All these co
 outcomes accept the answer and continue the teacher; they are not validation rejections.
 They describe the supplied tests, **not correct/incorrect**, and there is no score.
 
-The badge sits immediately after **Coding question** in the host's heading, like a
-native question result. The optional public `mountAnswered` `headerContainer` slot is
-owned by that mount's host generation; older hosts without it retain body-position
-fallback. No surrounding host DOM is queried or modified.
+The plugin formats saved grading or practice observations for a standard host badge
+immediately after **Coding question** or **Coding problem** in the heading. Test output
+and teaching model solutions remain plugin content in the footer. Older hosts that ignore
+the formatter still get one badge in their `headerContainer`, or in the body if neither
+slot is available. The plugin does not search or modify surrounding host DOM.
 
 Inside an answered card the order is **original question → submitted code → Your thinking →
 Test output → Model solution**. The original saved `input.question` is always rendered

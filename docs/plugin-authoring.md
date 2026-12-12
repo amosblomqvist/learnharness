@@ -646,6 +646,13 @@ The same pattern works in a practice problem's `mountSubmissionEditor`, using it
 plugin assessment. `mountAnsweredOptions` can be used in `mountAnswered`/`mountSubmitted`
 with caller-supplied historical flags, without affecting the host's saved result.
 
+**Saved outcome badges.** Use `formatGradingBadge` for [answered questions](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime)
+or `formatProcessingBadge` for [submitted practice attempts](plugin-problem-contract.md#frontend-registration-and-native-dock)
+to put your own label and CSS tone in the standard heading. Return `PluginBadgeProps`,
+just like `ctx.ui.mountBadge`, from the frozen saved outcome. The host paints it and leaves
+the rich body and footer intact. No formatter, `undefined` or a failed formatter keeps the
+legacy header slot. No grading or processing data changes.
+
 **Markdown.** `mountMarkdown` uses the actual shared host pipeline for math, highlighted
 code, tables, callouts, Mermaid, images and typography, with built-ins only: registered
 plugin fence renderers do not run. It omits auxiliary copy/download/retry/expand/zoom/
@@ -879,6 +886,12 @@ These extension points share native host lifecycles; they are not generic form A
   `refreshSubmissions()` updates readiness. Clear captured plugin material only through
   acknowledged `onAccepted`, not model retries, dismissals or lost acknowledgments.
   Ready custom editor values remain mandatory. [Session-extension contract](plugin-session-extension-contract.md).
+
+Teaching and practice editor handles can optionally return `getPreferredContentWidth()`
+from the posed content. With **Adapt question layout** on, the host may widen the open
+dock within its existing bounds; plugins do not own the outer card. See the [editor
+contract](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime) for timing,
+units, and fallback.
 
 Do not infer authority from raw model tool names or private DOM, reconstruct shuffled
 options from saved history, fabricate native answer envelopes, or re-run processing on

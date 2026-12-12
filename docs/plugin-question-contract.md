@@ -138,7 +138,7 @@ Compatibility is explicit:
 
 Optional `gradeAnswer(context)` runs **after validation, before save**, receiving immutable
 historical input/answer and a host signal. Return any finite JSON, not a host envelope.
-There is no host result schema, correctness/status enum, scoring or automatic badge UI.
+There is no host result schema, correctness/status enum, scoring, or inferred badge result.
 
 The host answer envelope contains `kind: "plugin-question"`, `questionId`, `pluginId`,
 `typeId`, `contractVersion`, exact `answer`, applicable `thinking`/`readingThinking`,
@@ -182,7 +182,7 @@ and do not automatically run the teacher. Next deliberate input follows normal w
 ## 7. Frontend slots, drafts and lifetime
 
 `registerQuestionRenderer({id,supportedContractVersions,mountQuestion?,mountAnswerEditor,
-mountAnswered?})` returns an unregister function scoped to the owning plugin/type.
+formatGradingBadge?,mountAnswered?})` returns an unregister function scoped to the owning plugin/type.
 Default question presentation is host Markdown; default answered presentation is readable
 saved learner data. These slots are not ordinary tool renderers or cross-plugin claims.
 
@@ -190,9 +190,27 @@ Mounts receive immutable normalized input, chat/question ID, historical contract
 variant and signal. `mountAnswered` adds accepted answer, optional grading and optional
 readonly `headerContainer` (inline after host label) / `footerContainer` (after host answer
 thinking). These live DOM slots share the body's generation/signal/cleanup, confer no
-ownership of host heading/thinking, and disappear on failure/replacement/unmount. If absent,
-use body fallback; never query/move surrounding host DOM or retain slots across generations.
-Question/editor mounts receive neither slot. Host thinking/images stay outside plugin bodies.
+ownership of host heading/thinking, and disappear on failure/replacement/unmount. Use the
+body fallback for rich content whose slot is unavailable; never query/move surrounding host
+DOM or retain slots across generations. Question/editor mounts receive neither slot. Host
+thinking/images stay outside plugin bodies.
+
+To show saved grading in the standard heading position, opt into `formatGradingBadge(grading)`.
+The host calls it synchronously with a detached, deeply frozen copy of the exact readable
+saved outcome for the renderer's plugin/type/version. It runs before `mountAnswered` if that
+hook exists; otherwise the badge can accompany the host's default saved body. Return the same
+[`PluginBadgeProps`](plugin-api/plugin-ui.md#pluginbadgeprops) as `ctx.ui.mountBadge`:
+`{ text: string, color?: string }`. You choose the text and optional CSS color; there is no
+fixed verdict list. Prefer `var(--lh-success)`, `var(--lh-warning)`, and `var(--lh-error)` for
+theme-aware tones, or omit `color` for a neutral badge.
+
+An accepted descriptor replaces only `headerContainer`; the host draws one native-style badge,
+and the renderer still receives the saved grading and can render rich body/footer content.
+Don't paint a duplicate badge in the rich mount when the host already supplies it. Omitting
+the formatter or returning `undefined` leaves the legacy header slot unchanged. A throw or
+invalid descriptor is reported as a plugin error and also leaves the legacy slot available.
+Older hosts ignore the formatter. This is presentation only: saved grading, model context,
+exports, and native question behavior are unchanged.
 
 The editor receives `active`, controlled `answer` and synchronous `onChange(state)`:
 `{status:"empty"}` or `{status:"unready"|"ready",value:JsonValue}`. Ready requires a current
@@ -204,6 +222,21 @@ Required handle: `update({answer,active})`, `focus()`, `dispose()`; optional
 Apply controlled updates without echoing publication or resetting identical selection/
 composition. Async mounts/late callbacks are exact-occurrence/generation scoped: obsolete
 handles cannot publish, focus, consume keys or receive speech.
+
+An editor handle can also opt into **Settings → Appearance → Adapt question layout**
+with `getPreferredContentWidth?(): number | undefined | Promise<number | undefined>`.
+Return a positive finite number of CSS pixels for the posed content, including the
+plugin's own padding/borders, not the host's. The host can call it once per adopted
+editor mount, when the question is open and revealed and the setting is on. A plugin
+may measure its own styled content at that point. Base the hint on immutable posed
+content, never the current or restored answer; it is not a resize subscription.
+
+Without a usable hint (including a throw, rejection, or stale result), or with Adapt
+question layout off, the dock uses its standard fluid width. The host can widen beyond
+that width only as far as the transcript cap and available main column allow. Folded
+bars, reveal invitations and history don't use the hint. The host still owns the frame,
+heading, thinking, submission, focus, keyboard, dictation and width animation. Keep
+any overflow within plugin content, without inspecting the surrounding host DOM.
 
 Keep mounts alive across folding, updating active state. Same-question canonical adoption
 must not remount. In-memory occurrence-keyed drafts survive remounts while the session model

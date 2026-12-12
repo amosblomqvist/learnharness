@@ -156,6 +156,10 @@ and `onChange`. State is `{status:"empty"}` or `{status:"unready"|"ready",value:
 A ready editor value is mandatory even when an interceptor has pending external input.
 The required handle has `update`, `focus`, `dispose`; optional `handleKeyDown` and
 `appendTranscript` use the same editor-handle vocabulary as teaching questions.
+The optional `getPreferredContentWidth()` follows the [same width contract](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime):
+base a positive finite CSS-pixel preference on posed content, not the submission draft.
+Only an expanded, adopted editor with **Adapt question layout** enabled may widen
+beyond the standard dock, under the host's transcript and main-column limits.
 
 The native practice dock retains its statement, then inserts the plugin editor above
 **Your thinking**, with one **Submit** button. After acceptance the editor value stays
@@ -182,10 +186,22 @@ generation-owned block at the bottom of the submission card, after host submissi
 and thinking. It shares that same signal/cleanup lifetime. Use it for output that belongs
 below thinking; it is not available to `mountSubmissionEditor`. Never replace the host
 heading or thinking, move surrounding DOM, or retain either slot across mount generations.
-If either optional slot is absent, mount its content in the body. Sync/async mount failure,
-replacement, StrictMode replay and unmount remove all three generation-owned slots.
+If a rich content slot is absent, use the body for that content. Sync/async mount failure,
+replacement, StrictMode replay and unmount remove all generation-owned slots.
 Failure/missing renderers use readable saved-value/observation fallback; they do
 not erase history or invent success/correctness badges.
+
+`formatProcessingBadge(processing)` is the optional synchronous counterpart to
+[`formatGradingBadge`](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime).
+The host passes a detached, deeply frozen copy of the exact readable saved observations
+for the renderer's plugin/type/version, before `mountSubmitted` if supplied. A badge can
+also accompany the default saved body. Return `PluginBadgeProps`
+(`{ text, color? }`, with `var(--lh-success)`, `var(--lh-warning)`, or `var(--lh-error)` as
+recommended tones) to put one host-rendered badge after the heading. The host then omits only
+`headerContainer`; processing and rich body/footer presentation are unchanged. Don't paint
+a duplicate badge. No formatter, `undefined`, or a reported formatter error keeps the
+legacy slot. Older hosts ignore the formatter. This only formats recorded observations: it
+never changes storage, exports, the model's final assessment, or the native practice path.
 
 ## Images and submission interceptors
 

@@ -10,7 +10,7 @@ import { createProblemEditorLease, type ProblemEditorLease } from "./plugin-ques
 import { ownPluginQuestionKeys } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { usePlugins } from "./plugins";
+import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { finishDictation } from "./dictation";
 import type { PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 
@@ -27,13 +27,8 @@ export interface PluginProblemDockProps {
   prepareSubmission?: PreparePluginProblemSubmission;
   send(input: ChatInput): Promise<boolean>;
 }
-export function PluginProblemDock(props: PluginProblemDockProps) {
-  const { snapshot } = usePlugins();
-  const registration = snapshot.problemRenderers?.find(entry => entry.pluginId === props.snapshot.pluginId && entry.renderer.id === props.snapshot.typeId && entry.renderer.supportedContractVersions.includes(props.snapshot.contractVersion));
-  return <PluginProblemDockContent {...props} registration={registration} />;
-}
 /** Native practice chrome with one alternative editor; no second problem lifecycle. */
-export function PluginProblemDockContent(props: PluginProblemDockProps & { registration?: ProblemRendererRegistration }) {
+export function PluginProblemDockContent(props: PluginProblemDockProps & { registration?: ProblemRendererRegistration; widthPreference?: EditorWidthPreference }) {
   const { snapshot, occurrence, chatId, draft, expanded, ready, available, reconciliation, registration } = props;
   const controller = useOptionalInteractionLayers();
   const root = useRef<HTMLDivElement>(null), editor = useRef<HTMLDivElement>(null);
@@ -71,6 +66,8 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
     if (lease.current && (owner.current !== registration || ownerKey.current !== key || !mountRegistration)) { lease.current.dispose(); lease.current = null; }
     lease.current?.update(draft.submission, expanded && ready && reconciliation === "ready" && available && !failed);
   });
+  const widthLease = sameLease && mountRegistration && available && !failed && lease.current?.props.chatId === chatId ? lease.current : null;
+  useEditorWidthPreference(widthLease, expanded && ready && reconciliation === "ready", props.widthPreference);
   const submit = useCallback(async (readThinking?: () => string, clearThinking?: (captured: string) => void) => {
     const before = current.current, handle = lease.current;
     const valid = () => {
