@@ -149,7 +149,17 @@ const preparedPayloadProviders = new Set(["chatgpt", ...NATIVE_SUBSCRIPTIONS.map
  * local restrictions. Async-local association keeps concurrent workers isolated
  * without changing provider options or exposing auth/transport metadata. */
 export function capturePreparedBackgroundPayload(payload: unknown, model: CaptureModel): void {
-	activeCapture.getStore()?.payload(payload, model);
+	const capture = activeCapture.getStore();
+	if (!capture) return;
+	// Pi 1.10 passes betas to the Anthropic SDK, which moves them to the
+	// anthropic-beta header. Keep the original SDK parameters intact.
+	if (model.api === "anthropic-messages" && payload && typeof payload === "object" && "betas" in payload) {
+		const body: Record<string, unknown> = { ...payload };
+		delete body.betas;
+		capture.payload(body, model);
+		return;
+	}
+	capture.payload(payload, model);
 }
 
 /** Shared by the native Agent runner and the hand-written PDF/visual loops.

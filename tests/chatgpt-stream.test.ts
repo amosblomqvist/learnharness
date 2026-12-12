@@ -209,8 +209,12 @@ test("OAuth failure and background denial NEVER use ambient OPENAI_API_KEY", asy
 	assert.equal(requests.length, 0);
 });
 
-test("account-offered GPT-6.2 models use the ChatGPT lease, not the configured API key", async () => {
-	const models = [{ id: "gpt-6.2-sol", name: "Sol" }, { id: "gpt-6.2-astra", name: "Astra" }];
+test("account-offered GPT-6.2 models and GPT-6.3 Astra use the ChatGPT lease, not the configured API key", async () => {
+	const models = [
+		{ id: "gpt-6.2-sol", name: "Sol" },
+		{ id: "gpt-6.2-astra", name: "Astra" },
+		{ id: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
+	];
 	offers = [...originalOffers, ...models];
 	try {
 		await refreshConnectionCatalog("chatgpt");
