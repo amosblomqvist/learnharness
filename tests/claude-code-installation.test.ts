@@ -62,7 +62,7 @@ for (const output of ["2.1.310 (Claude Code)", "claude 2.1.330.1781"]) test(`lau
 			calls++;
 			assert.equal(path, binary);
 			assert.deepEqual(args, ["-p", "--tools", ""]);
-			assert.deepEqual(opts, { ...options, stdio: "pipe" });
+			assert.deepEqual(opts, { ...options, stdio: "pipe", windowsHide: true });
 			return child;
 		}) as typeof spawn,
 	});
