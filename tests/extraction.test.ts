@@ -2439,6 +2439,15 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		assert.deepEqual(kept.map((c) => c.id).sort(), ["arg_1", "arg_2"]);
 	});
 
+	it("preserves an independent route when an ancestor needs a missing co-premise", () => {
+		const kept = simplifyChains([
+			chain("arg_abx", ["n_a", "n_b"], "n_x", "2026-09-30T01:00:00.000Z"),
+			chain("arg_xy", ["n_x"], "n_y", "2026-09-30T02:00:00.000Z"),
+			chain("arg_ay", ["n_a"], "n_y", "2026-09-30T03:00:00.000Z"),
+		]);
+		assert.deepEqual(kept.map((c) => c.id).sort(), ["arg_abx", "arg_ay", "arg_xy"]);
+	});
+
 	it("prefer-fewest-premises: a strict premise-superset of a kept chain drops", () => {
 		const kept = simplifyChains([
 			chain("arg_1", ["n_a"], "n_z", "2026-09-30T01:00:00.000Z"),
