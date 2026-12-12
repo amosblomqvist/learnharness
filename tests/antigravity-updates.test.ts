@@ -16,6 +16,7 @@ import {
 	isAntigravityMaintenanceInProgress,
 	isAntigravityUpdateInProgress,
 	tryAcquireAntigravityMaintenanceLease,
+	tryAcquireAntigravityProfileLease,
 } from "../src/agent/antigravity/process-gate.ts";
 import { officialAntigravityCliPath } from "../src/agent/antigravity/release.ts";
 import { createAntigravityUpdateManager } from "../src/agent/antigravity/updates.ts";
@@ -195,6 +196,53 @@ test("waits for other worker processes, permits shared use, and excludes new pro
 	} finally {
 		updateLease.release();
 	}
+});
+
+test("independent hosts lock the same real native profile through different MCP profile paths", { timeout: 12_000 }, async (t) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-shared-native-profile-"));
+	t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+	const shared = path.join(root, "shared");
+	const nativeDir = path.join(shared, "antigravity-acp");
+	const mcpAlias = path.join(root, "different-mcp-profile");
+	fs.mkdirSync(nativeDir, { recursive: true });
+	fs.mkdirSync(mcpAlias);
+	try {
+		fs.symlinkSync(nativeDir, path.join(mcpAlias, "antigravity-acp"), process.platform === "win32" ? "junction" : "dir");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EPERM") { t.skip("Directory links unavailable."); return; }
+		throw error;
+	}
+	const moduleUrl = new URL("../src/agent/antigravity/process-gate.ts", import.meta.url).href;
+	const host = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+		import { spawn } from 'node:child_process';
+		import { acquireAntigravityProfileLease } from ${JSON.stringify(moduleUrl)};
+		const lease = acquireAntigravityProfileLease(process.argv[1]);
+		const fakeNative = spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "inherit"] });
+		lease.track(fakeNative, false);
+		console.log('ready');
+		process.stdin.resume();
+		process.stdin.once('end', () => { fakeNative.stdin.end(); lease.release(); });
+	`, mcpAlias], { stdio: ["pipe", "pipe", "inherit"] });
+	const closed = once(host, "close");
+	const previousStaleMs = antigravityLeaseStaleMs.current;
+	try {
+		const [line] = await once(host.stdout, "data", { signal: AbortSignal.timeout(8_000) });
+		assert.equal(String(line).trim(), "ready");
+		assert.equal(tryAcquireAntigravityProfileLease(shared), null, "a different GEMINI_HOME symlink does not isolate native state");
+		antigravityLeaseStaleMs.current = 1;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.equal(tryAcquireAntigravityProfileLease(shared), null, "a stale host heartbeat does not supersede a live native child");
+		const independent = tryAcquireAntigravityProfileLease(path.join(root, "separate-profile"));
+		assert.ok(independent, "genuinely separate profiles do not block one another");
+		independent.release();
+	} finally {
+		antigravityLeaseStaleMs.current = previousStaleMs;
+		host.stdin.end();
+		await closed;
+	}
+	const next = tryAcquireAntigravityProfileLease(shared);
+	assert.ok(next, "the next host can start after the previous native child exits");
+	next.release();
 });
 
 test("corrupt updates.json self-heals instead of bricking automatic and manual updates", async (t) => {
