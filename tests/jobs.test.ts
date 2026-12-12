@@ -1566,6 +1566,29 @@ describe("prompt composition", () => {
 		);
 	});
 
+	it("scopes freehand visual SVGs to simple exact math/geometry and keeps table, mermaid, and 3D video search complementary", () => {
+		const demos = fs.readFileSync("src/agent/prompts/teacher/50-demos.md", "utf-8");
+		const teacher = composeInstructions("teacher");
+		for (const text of [demos, teacher]) {
+			assert.match(
+				text,
+				/Reserve freehand `visual` SVGs for simple, exact math or geometry — coordinate geometry, number lines, vectors, function plots, clean schematics — when no authentic source image applies/,
+			);
+			assert.match(
+				text,
+				/for real biological, anatomical, or photographic specimens, prefer an authentic source image or structured comparison instead of drawing freehand/,
+			);
+			assert.match(
+				text,
+				/for spatial or anatomical comparisons, a compact comparison table, a relational mermaid diagram, and a 3D video search complement rather than duplicate one another\./,
+			);
+			assert.doesNotMatch(text, /physical layouts/);
+		}
+		for (const kind of ["prober", "practice"] as const) {
+			assert.doesNotMatch(composeInstructions(kind), /Reserve freehand `visual` SVGs/);
+		}
+	});
+
 	it("guards prompt size — no fragment can silently balloon (the README-leak class)", () => {
 		// The wave-1 leak: README.md (815 bytes / ~200 tokens) rode into every
 		// teacher turn until the numeric-prefix filter stopped it. This guard

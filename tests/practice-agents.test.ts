@@ -418,6 +418,36 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 		assert.ok(prompt.indexOf("# The practice session") < prompt.indexOf("## Formatting"), "formatting rides as the appendix");
 	});
 
+	it("teacher plans recurring foundations as reactivation checkpoints, repairs rust on return, and allows 1–2 node fast-start after plan_init without leaking", () => {
+		const teacher = composeInstructions("teacher");
+		assert.match(teacher, /stay strictly faithful to the target material and goal — cover every required link without dropping essentials or drifting off-path/);
+		assert.match(teacher, /include it as a brief reactivation checkpoint rather than a full derivation/);
+		assert.match(teacher, /When a recurring foundation from an earlier topic returns, reactivate it briefly in the new context — or anchor it in 1–2 sentences under tight pacing — and repair any rust before building on it\./);
+		assert.match(teacher, /\*\*Presenting ends your turn — with one fast-start exception\.\*\*/);
+		assert.match(teacher, /For multi-step or multi-topic plans, ask him to confirm before teaching; revise with `plan_init` if asked, and never teach in the presenting turn\./);
+		assert.match(teacher, /Only for a narrow, unambiguous 1–2 node question or procedure may you call `plan_init` first, give a brief prose approach, and either open the first step with its tagged prediction or deliver the first teaching step directly with its tagged check in the same turn\./);
+
+		for (const other of ["practice", "prober"] as const) {
+			const instructions = composeInstructions(other);
+			assert.doesNotMatch(instructions, /brief reactivation checkpoint rather than a full derivation/);
+			assert.doesNotMatch(instructions, /repair any rust before building on it/);
+			assert.doesNotMatch(instructions, /with one fast-start exception/);
+		}
+	});
+
+	it("teacher keeps natural families together and contrasts confusable pairs only on the second concept without leaking", () => {
+		const teacher = composeInstructions("teacher");
+		assert.match(teacher, /Keep independent concepts in separate steps, while keeping one natural family or coupled set together when splitting would hide the shared pattern\./);
+		assert.match(teacher, /### Confusable pairs/);
+		assert.match(teacher, /When introducing a new concept that has a lookalike sibling already taught earlier, add one sharp contrast sentence naming the distinguishing feature — never preview an untaught sibling in advance\./);
+
+		for (const other of ["practice", "prober"] as const) {
+			const instructions = composeInstructions(other);
+			assert.doesNotMatch(instructions, /keeping one natural family or coupled set together/);
+			assert.doesNotMatch(instructions, /never preview an untaught sibling in advance/);
+		}
+	});
+
 	it("base precedes doctrine (00- sorts before 10-)", () => {
 		const prompt = composeInstructions("practice");
 		assert.ok(prompt.indexOf("The agent") < prompt.indexOf("# The practice session"));
