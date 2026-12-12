@@ -58,7 +58,36 @@
 :root,
 .dark {
 	color-scheme: dark;
-	--radius: 8px;
+	/* Style tokens (src/core/theme-styles.ts): the active style lands them
+	   inline on <html>; these are the Default style's, pinned equal by
+	   tests/themes.test.ts. Tailwind's radius, shadow, blur, transition and
+	   border-width utilities read them (the @theme inline below). */
+	--lh-radius-xs: 0.125rem;
+	--lh-radius-sm: 4px;
+	--lh-radius-md: 8px;
+	--lh-radius-lg: 12px;
+	--lh-radius-xl: 16px;
+	--lh-radius-2xl: 1rem;
+	--lh-radius-3xl: 1.5rem;
+	--lh-radius-4xl: 2rem;
+	--lh-radius-pill: 9999px;
+	--lh-border-width: 1px;
+	--lh-shadow-2xs: 0 1px rgb(0 0 0 / 0.05);
+	--lh-shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+	--lh-shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+	--lh-shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+	--lh-shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+	--lh-shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+	--lh-shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+	--lh-blur-xs: 4px;
+	--lh-blur-sm: 8px;
+	--lh-blur-md: 12px;
+	--lh-blur-lg: 16px;
+	--lh-blur-xl: 24px;
+	--lh-blur-2xl: 40px;
+	--lh-blur-3xl: 64px;
+	--lh-duration: 150ms;
+	--lh-ease: cubic-bezier(0.4, 0, 0.2, 1);
 	--background: #141414;
 	--foreground: #e6e6e6;
 	--card: #1c1c1c;
@@ -113,7 +142,7 @@
 	--pele-accent: var(--lh-accent);
 	--pele-font: var(--font-prose);
 	--pele-font-mono: var(--font-mono);
-	--pele-radius: var(--radius);
+	--pele-radius: var(--lh-radius-md);
 }
 
 /* The light variant: the colors come from the active light theme (inline
@@ -134,11 +163,11 @@
 }
 
 @theme inline {
-	/* Chrome/code = JetBrains Mono; sans surfaces follow the reading font
-	   (Source Sans 3 by default). The loading-face variables attach in
-	   app/layout.tsx. Keep the sans alias pointed at the RUNTIME prose token,
-	   not the loading face, so font-sans also honors Appearance changes. */
-	--font-ui: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+	/* Code = JetBrains Mono, whatever the style's UI font; sans surfaces
+	   follow the reading font (Source Sans 3 by default). The loading-face
+	   variables attach in app/layout.tsx. Keep the sans alias pointed at the
+	   RUNTIME prose token, not the loading face, so font-sans also honors
+	   Appearance changes. --font-ui lives in the NON-inline @theme below. */
 	--font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
 	--font-sans: var(--font-prose);
 	/* The modular type ladder — each size carries its own line-height.
@@ -165,12 +194,38 @@
 	--text-2xl--line-height: 1.3;
 	--text-3xl: 32px;
 	--text-3xl--line-height: 1.25;
-	/* Radii ladder — 4/8/12/16 multiples of the 4px base. */
-	--radius-sm: 4px;
-	--radius-md: 8px;
-	--radius-lg: 12px;
-	--radius-xl: 16px;
-	--radius: 8px;
+	/* Shape, depth and motion read the style tokens (:root above), so the
+	   utilities follow the active style, also inside a scoped override.
+	   Bare `rounded`, `shadow` and `backdrop-blur` are the md/sm rungs;
+	   rounded-full stays a circle (Tailwind hard-codes it). */
+	--radius-xs: var(--lh-radius-xs);
+	--radius-sm: var(--lh-radius-sm);
+	--radius-md: var(--lh-radius-md);
+	--radius-lg: var(--lh-radius-lg);
+	--radius-xl: var(--lh-radius-xl);
+	--radius-2xl: var(--lh-radius-2xl);
+	--radius-3xl: var(--lh-radius-3xl);
+	--radius-4xl: var(--lh-radius-4xl);
+	--radius: var(--lh-radius-md);
+	--shadow-2xs: var(--lh-shadow-2xs);
+	--shadow-xs: var(--lh-shadow-xs);
+	--shadow-sm: var(--lh-shadow-sm);
+	--shadow-md: var(--lh-shadow-md);
+	--shadow-lg: var(--lh-shadow-lg);
+	--shadow-xl: var(--lh-shadow-xl);
+	--shadow-2xl: var(--lh-shadow-2xl);
+	--shadow: var(--lh-shadow-sm);
+	--blur-xs: var(--lh-blur-xs);
+	--blur-sm: var(--lh-blur-sm);
+	--blur-md: var(--lh-blur-md);
+	--blur-lg: var(--lh-blur-lg);
+	--blur-xl: var(--lh-blur-xl);
+	--blur-2xl: var(--lh-blur-2xl);
+	--blur-3xl: var(--lh-blur-3xl);
+	--blur: var(--lh-blur-sm);
+	--default-transition-duration: var(--lh-duration);
+	--default-transition-timing-function: var(--lh-ease);
+	--default-border-width: var(--lh-border-width);
 	--color-background: var(--background);
 	--color-foreground: var(--foreground);
 	--color-card: var(--card);
@@ -845,10 +900,12 @@ body {
 	display: none;
 }
 
-/* Runtime font contracts: Appearance overrides the reading family and,
-   independently, whether titles use serif or the reading family. Non-inline
-   utilities read these vars; Source Sans 3 remains the default/loading face. */
+/* Runtime font contracts: the style may set the UI family; Appearance
+   overrides the reading family and, independently, whether titles use serif
+   or the reading family. Non-inline utilities read these vars; JetBrains
+   Mono and Source Sans 3 remain the default/loading faces. */
 @theme {
+	--font-ui: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
 	--font-prose: var(--font-sans3), ui-sans-serif, system-ui, sans-serif;
 	--font-title: "lh-cmu", serif;
 }
@@ -1029,17 +1086,18 @@ body {
    --edge, the room the round cap takes away; an icon side (data-icon) is
    concentric with the cap. --edge is r*(1-pi/4)*r/pill with r = pill/2,
    reduced so it never multiplies two lengths (invalid CSS in most engines).
-   Per element: set --pill (height); borderless pills set --bw to 0. */
+   Per element: set --pill (height); borderless pills set --bw to 0. The
+   corner is the style's --lh-radius-pill (Default: fully round, r = pill/2)
+   and --bw follows its --lh-border-width. */
 @layer components {
 	.lh-pill {
 		--pill: 1.75rem;
-		--r: calc(var(--pill) / 2);
 		--py: 0px;
 		--px: calc(var(--pill) / 3);
 		--edge: calc(var(--pill) * (1 - pi / 4) / 4);
-		--bw: 1px;
+		--bw: var(--lh-border-width);
 		height: var(--pill);
-		border-radius: var(--r);
+		border-radius: var(--lh-radius-pill);
 		padding: var(--py) calc(var(--px) + var(--edge) - var(--bw));
 	}
 	.lh-pill > svg { width: 1lh; height: 1lh; flex-shrink: 0; }

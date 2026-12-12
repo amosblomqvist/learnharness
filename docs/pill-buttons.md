@@ -27,7 +27,7 @@ A trailing round button (a chip's remove button) is also concentric: end padding
 
 ## In the app
 
-Use the `.lh-pill` class from `app/globals.css`. Do not re-implement the formula in components.
+Use the `.lh-pill` class from `app/globals.css`. Do not re-implement the formula in components. Its corner is the style token `--lh-radius-pill` (fully round, `--r`, in the Default style) and `--bw` is `--lh-border-width`, so a theme style can square pills without touching components.
 
 ## Usage
 

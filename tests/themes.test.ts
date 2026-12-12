@@ -2,12 +2,16 @@
  * The theme wave's pure core (src/core/themes.ts): the import validator,
  * the presets, the theme → CSS-token adapter (Default pinned against the
  * app/globals.css literals), override precedence across the two override
- * homes, and the export.
+ * homes, the export, and the style tokens behind Tailwind's utilities.
  */
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { compile } from "tailwindcss";
 import {
 	BUILTIN_THEMES,
 	DEFAULT_THEME,
@@ -188,5 +192,77 @@ describe("theme styles", () => {
 		assert.equal(plain["--font-prose"], "Lora");
 		assert.equal(plain["--border"], "#000000");
 		assert.ok(!("--font-prose" in styledThemeVars(mocha, { fontFamily: "Georgia" }, style)));
+	});
+});
+
+const GLOBALS_CSS = fileURLToPath(new URL("../app/globals.css", import.meta.url));
+
+/** The app stylesheet compiled by the installed Tailwind, for the given
+ *  utility candidates only (no source scan). */
+async function buildUtilities(candidates: string[]): Promise<string> {
+	const loadStylesheet = async (id: string, base: string) => {
+		const path = id === "tailwindcss" ? fileURLToPath(import.meta.resolve("tailwindcss/index.css")) : resolve(base, id);
+		return { path, base: dirname(path), content: await readFile(path, "utf8") };
+	};
+	const compiler = await compile(readFileSync(GLOBALS_CSS, "utf8"), { base: dirname(GLOBALS_CSS), loadStylesheet });
+	return compiler.build(candidates);
+}
+
+/** The declarations of `.selector { … }` in compiled CSS. */
+function rule(css: string, selector: string): Record<string, string> {
+	const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const body = new RegExp(`(?:^|\\n)\\s*${escaped} \\{([^}]*)\\}`).exec(css)?.[1];
+	assert.ok(body !== undefined, `no rule for ${selector}`);
+	return Object.fromEntries(
+		body
+			.split(";")
+			.map((decl) => decl.trim())
+			.filter(Boolean)
+			.map((decl) => [decl.slice(0, decl.indexOf(":")).trim(), decl.slice(decl.indexOf(":") + 1).trim()]),
+	);
+}
+
+describe("theme styles — the stylesheet", () => {
+	it("globals.css first-paint fallbacks are the Default style's tokens", () => {
+		const css = readFileSync(GLOBALS_CSS, "utf8");
+		const root = /\n:root,\n\.dark \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		const declared = [...root.matchAll(/^\t--lh-([a-z0-9-]+): ([^;]+);$/gm)]
+			.map(([, key = "", value = ""]) => [key, value])
+			.filter(([key]) => STYLE_TOKEN_KEYS.some((token) => token === key));
+		assert.deepEqual(Object.fromEntries(declared), THEME_STYLES.default.tokens);
+		assert.equal(declared.length, STYLE_TOKEN_KEYS.length, "each token once");
+	});
+
+	it("Tailwind's shape, depth, motion and border utilities read the style tokens, so a style's value reaches them", async () => {
+		const bound: [candidate: string, property: string, value: string][] = [
+			["rounded", "border-radius", "var(--lh-radius-md)"],
+			["border", "border-width", "var(--lh-border-width)"],
+			["shadow", "--tw-shadow", "var(--lh-shadow-sm)"],
+			["backdrop-blur", "--tw-backdrop-blur", "blur(var(--lh-blur-sm))"],
+			["transition", "transition-duration", "var(--tw-duration, var(--lh-duration))"],
+			["transition", "transition-timing-function", "var(--tw-ease, var(--lh-ease))"],
+		];
+		for (const key of STYLE_TOKEN_KEYS) {
+			const [family, rung] = [key.slice(0, key.indexOf("-")), key.slice(key.indexOf("-") + 1)];
+			if (family === "radius" && rung !== "pill") bound.push([`rounded-${rung}`, "border-radius", `var(--lh-${key})`]);
+			if (family === "shadow") bound.push([`shadow-${rung}`, "--tw-shadow", `var(--lh-${key})`]);
+			if (family === "blur") {
+				bound.push([`backdrop-blur-${rung}`, "--tw-backdrop-blur", `blur(var(--lh-${key}))`]);
+				bound.push([`blur-${rung}`, "--tw-blur", `blur(var(--lh-${key}))`]);
+			}
+		}
+		const css = await buildUtilities([...new Set(bound.map(([candidate]) => candidate)), "rounded-full", "font-ui", "font-mono"]);
+		for (const [candidate, property, value] of bound) assert.equal(rule(css, `.${candidate}`)[property], value, candidate);
+		assert.equal(rule(css, ".lh-pill")["border-radius"], "var(--lh-radius-pill)");
+		assert.equal(rule(css, ".rounded-full")["border-radius"], "calc(infinity * 1px)", "a circle in every style");
+		assert.equal(rule(css, ".font-ui")["font-family"], "var(--font-ui)");
+		assert.equal(
+			rule(css, ".font-mono")["font-family"],
+			"var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace",
+			"code stays mono, whatever the UI font",
+		);
+
+		const square = { ...THEME_STYLES.default, tokens: { ...THEME_STYLES.default.tokens, "radius-md": "0px" } };
+		assert.equal(styledThemeVars(mocha, undefined, square)["--lh-radius-md"], "0px");
 	});
 });

@@ -16,22 +16,30 @@ export function isThemeStyle(value: unknown): value is ThemeStyle {
 
 /** Each key is set on <html> as `--lh-<key>`. */
 export const STYLE_TOKEN_KEYS = [
+	"radius-xs",
 	"radius-sm",
 	"radius-md",
 	"radius-lg",
 	"radius-xl",
+	"radius-2xl",
+	"radius-3xl",
+	"radius-4xl",
 	"radius-pill",
 	"border-width",
+	"shadow-2xs",
 	"shadow-xs",
 	"shadow-sm",
 	"shadow-md",
 	"shadow-lg",
 	"shadow-xl",
+	"shadow-2xl",
 	"blur-xs",
 	"blur-sm",
 	"blur-md",
 	"blur-lg",
 	"blur-xl",
+	"blur-2xl",
+	"blur-3xl",
 	"duration",
 	"ease",
 ] as const;
@@ -51,28 +59,37 @@ export interface StyleDef {
 export const DEFAULT_THEME_STYLE_ID: ThemeStyle = "default";
 
 export const THEME_STYLES: Record<ThemeStyle, StyleDef> = {
-	// Radii: app/globals.css `@theme inline` (the pill is fully round, as
-	// `.lh-pill`). Shadows, blur and motion: Tailwind v4's theme defaults.
+	// The app's 4/8/12/16px radii, Tailwind v4's defaults for the other
+	// rungs and for shadows, blur and motion, and a fully round pill. The
+	// app/globals.css :root fallbacks repeat them (tests/themes.test.ts).
 	default: {
 		id: "default",
 		name: "Default",
 		tokens: {
+			"radius-xs": "0.125rem",
 			"radius-sm": "4px",
 			"radius-md": "8px",
 			"radius-lg": "12px",
 			"radius-xl": "16px",
+			"radius-2xl": "1rem",
+			"radius-3xl": "1.5rem",
+			"radius-4xl": "2rem",
 			"radius-pill": "9999px",
 			"border-width": "1px",
+			"shadow-2xs": "0 1px rgb(0 0 0 / 0.05)",
 			"shadow-xs": "0 1px 2px 0 rgb(0 0 0 / 0.05)",
 			"shadow-sm": "0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1)",
 			"shadow-md": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
 			"shadow-lg": "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
 			"shadow-xl": "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
+			"shadow-2xl": "0 25px 50px -12px rgb(0 0 0 / 0.25)",
 			"blur-xs": "4px",
 			"blur-sm": "8px",
 			"blur-md": "12px",
 			"blur-lg": "16px",
 			"blur-xl": "24px",
+			"blur-2xl": "40px",
+			"blur-3xl": "64px",
 			duration: "150ms",
 			ease: "cubic-bezier(0.4, 0, 0.2, 1)",
 		},
