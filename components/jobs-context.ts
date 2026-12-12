@@ -1,7 +1,17 @@
 "use client";
 
 import { createContext } from "react";
-import { isSubagentFailure, type DispatchJobStatus, type JobKind, type JobResult, type LhMessage, type SteerDetails } from "@/src/core";
+import {
+	isSubagentFailure,
+	type DispatchJobStatus,
+	type JobKind,
+	type JobRecord,
+	type JobResult,
+	type LhMessage,
+	type LhViewMessage,
+	type SteerDetails,
+	type SubagentResultMeta,
+} from "@/src/core";
 
 /**
  * Background-job observability channel (contracts.ts "THE ASYNC PROTOCOL" §4).
@@ -11,7 +21,9 @@ import { isSubagentFailure, type DispatchJobStatus, type JobKind, type JobResult
  * snapshot on mount, jobs-changed announcements and channel resync. The
  * transcript cards render this data rather than polling per tool call.
  */
-export const JobsContext = createContext<DispatchJobStatus[]>([]);
+export type ChatJobSnapshot = DispatchJobStatus & Partial<Pick<JobRecord, "delivery" | "result">>;
+
+export const JobsContext = createContext<ChatJobSnapshot[]>([]);
 
 export type DispatchOutcome = Exclude<DispatchJobStatus["status"], "running">;
 type SavedDispatchReturn = { kind: JobKind; outcome: DispatchOutcome };
@@ -108,4 +120,22 @@ export function pluginJobCallIds(jobs: readonly DispatchJobStatus[]): ReadonlySe
 	for (const job of jobs) if (job.kind === "plugin") callIds.add(job.toolCallId);
 	pluginCallsBySnapshot.set(jobs, callIds);
 	return callIds;
+}
+
+/**
+ * Job IDs whose steer artifact message is already present in the rendered
+ * chat transcript. Used by VisualCard / DemoCard to show a finished job's
+ * artifact immediately while its steer delivery is held behind an unanswered
+ * question — and disappear on the exact render frame the steer lands so the
+ * figure/demo is never duplicated.
+ */
+export const DeliveredJobIdsContext = createContext<ReadonlySet<string>>(new Set());
+
+export function collectDeliveredJobIds(messages: readonly LhViewMessage[]): Set<string> {
+	const ids = new Set<string>();
+	for (const message of messages) {
+		const meta = (message.metadata as { subagentResult?: SubagentResultMeta } | undefined)?.subagentResult;
+		if (meta?.jobId) ids.add(meta.jobId);
+	}
+	return ids;
 }
