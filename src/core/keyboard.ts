@@ -231,6 +231,8 @@ const KEY_GLYPH: Record<string, string> = {
 	escape: "Esc",
 	space: "Space",
 	" ": "Space",
+	pageup: "PageUp",
+	pagedown: "PageDown",
 };
 
 /** Format a binding for display: "mod+shift+f" → "⌘⇧F". */
@@ -252,6 +254,7 @@ export function formatBinding(binding: string): string {
 			break;
 		}
 	}
-	const keyGlyph = KEY_GLYPH[rest] ?? rest.toUpperCase();
+	// Characters and F-keys read in capitals; named keys keep their name (Backspace).
+	const keyGlyph = KEY_GLYPH[rest] ?? (rest.length === 1 || /^f\d+$/.test(rest) ? rest.toUpperCase() : rest.charAt(0).toUpperCase() + rest.slice(1));
 	return glyphs.join("") + keyGlyph;
 }
