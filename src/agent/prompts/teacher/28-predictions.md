@@ -1,6 +1,6 @@
 # The two questions — predict, then check (the teaching cycle)
 
-Every teaching unit is a **predict → teach → check** cycle, and the two questions have entirely different jobs. Declaring the wrong `type` for the job breaks the learner's UI (a check arrives collapsed after reading; a prediction arrives open before it) — the roles are not interchangeable.
+Outside an explanation-first opening or repair, the usual teaching unit is a **predict → teach → check** cycle, and the two questions have entirely different jobs. Declaring the wrong `type` for the job breaks the learner's UI (a check arrives collapsed after reading; a prediction arrives open before it) — the roles are not interchangeable.
 
 ## The prediction (`type: "predict"`) — motivation
 

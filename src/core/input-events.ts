@@ -6,13 +6,14 @@
  * like. The 409 merge-retry died with the full-list body (an input event
  * retries idempotently: nothing was appended when a POST is refused).
  *
- * The four events (the complete client-originated input taxonomy):
+ * Principal client events:
  *   text    — a learner-authored user message (composer send, initial
  *             topic, the demo error-fix loop)
  *   answer  — the pending question's graded result (QuestionAnswerData,
  *             built client-side exactly as today; a dismissal is an answer
  *             carrying its flag). Server-side this becomes the call's
  *             native tool result — fork 1's normal agent history.
+ *   explain-first — switch from a saved probe to teaching without a grade
  *   continue — run the next turn on the current record (mount
  *             continuations, job-settle re-syncs: the record ends at an
  *             answered question with no teacher reaction yet).
@@ -60,6 +61,7 @@ export type DismissPluginQuestionInput = { type: "dismiss-plugin-question"; ques
 export type ChatInput =
 	| PluginQuestionAnswerInput
 	| PluginProblemSubmissionInput
+	| { type: "explain-first"; lastMessageId: string }
 	| { type: "text"; text: string; images?: ImageContent[] }
 	| { type: "answer"; toolCallId: string; answer: QuestionAnswerData; occurrence?: PluginSubmissionOccurrence }
 	| { type: "continue" }
@@ -185,7 +187,7 @@ export class ChatInputError extends Error {}
  * require canonical server validation; this guard is not answer validation. */
 export function assertPluginQuestionInputAllowed(messages: readonly LhMessage[], input: unknown): void {
 	const type = input && typeof input === "object" ? (input as { type?: unknown }).type : undefined;
-	if (type === "plugin-question-answer" || type === "dismiss-plugin-question") return;
+	if (type === "plugin-question-answer" || type === "dismiss-plugin-question" || type === "explain-first") return;
 	if (pluginQuestionCallsOf(messages).some(call => call.status === "answerable" || call.status === "unreadable")) {
 		throw new ChatInputError("Answer or dismiss the pending plugin question first");
 	}
@@ -259,6 +261,9 @@ export function parseChatInput(input: unknown): ChatInput {
 			const { images: _images, ...fields } = answer;
 			return { type: "answer", toolCallId: i.toolCallId, answer: { ...fields, ...(images ? { images } : {}) }, ...(occurrence ? { occurrence } : {}) };
 		}
+		case "explain-first":
+			if (typeof i.lastMessageId !== "string" || !i.lastMessageId) throw new ChatInputError("Missing probe message");
+			return { type: "explain-first", lastMessageId: i.lastMessageId };
 		case "continue":
 			return { type: "continue" };
 		case "retry":
@@ -303,6 +308,8 @@ export function inputAppends(
 	assertPluginQuestionInputAllowed(record.messages, input);
 	assertNativeSubmissionTarget(record.messages, input);
 	switch (input.type) {
+		case "explain-first":
+			throw new ChatInputError("Changing from a probe requires canonical server validation");
 		case "plugin-problem-submission":
 			throw new ChatInputError("Plugin problem submissions require canonical server validation");
 		case "plugin-question-answer":

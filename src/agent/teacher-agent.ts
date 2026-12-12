@@ -31,7 +31,7 @@ import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
-import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { toLlmMessages, nativeInputCause, SEND_TO_USER_TOOL, sendToUserText, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
@@ -40,7 +40,7 @@ import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./p
  * The two teaching-side agents (docs/archive/probe-teach-split.md): the PROBER and
  * the TEACHER. Same transcript, different prompts and tool sets; the
  * chat-handler constructs ONE per request off the transcript's seam
- * (probe_done = teacher) — the STATELESS per-turn engine (docs/
+ * (completed probe or explicit choice = teacher) — the STATELESS per-turn engine (docs/
  * docs/archive/pi-engine-swap.md §2): the persisted record is the source of truth, the
  * agent is rebuilt from it every POST and discarded at turn end.
  *
@@ -316,6 +316,34 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 	};
 }
 
+/** The record survives retry and context compaction. Only a learner's
+ * actual response to a teaching question can end the opening. */
+function explanationStep(messages: readonly AgentMessage[]): "opening" | "repair" | undefined {
+	const start = messages.findIndex(m => m.role === "custom" && m.customType === "explain-first");
+	if (start < 0) return;
+	let step: "opening" | "repair" = "opening";
+	for (let i = start + 1; i < messages.length; i++) {
+		const m = messages[i]!;
+		if (m.role !== "toolResult" || m.isError || !m.details) continue;
+		const answer = m.details as { kind?: string; dismissed?: boolean; dontKnow?: boolean; correct?: boolean };
+		if (answer.kind === "plugin-question") return;
+		if ((m.toolName === "quiz" || m.toolName === "explain") && !answer.dismissed) {
+			if (!answer.dontKnow && answer.correct !== false) return;
+			step = "repair";
+		}
+	}
+	return step;
+}
+
+const EXPLAIN_FIRST = [
+	"## Host instruction for this turn — explanation first",
+	"This takes precedence over plan presentation, confirmation and prediction. Use the learner's topic and any actual answers. An unanswered diagnostic tells you nothing about ability.",
+	"Start the first substantive reply by explaining why one idea works in plain language. Work through a concrete example before asking any question. No placement quiz, prediction, outline or approval request.",
+	"If there is no map, call plan_init to create it. Continue teaching in this same turn without waiting for approval.",
+	"Then use the selected teaching question tool with type \"check\" and a valid nodeId for one small application on a different example or a teach-back.",
+	"If the learner is unsure, explain the sticking point another way and let them try a fresh check on the same idea. Advance only on demonstrated understanding.",
+].join("\n");
+
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
 	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
@@ -348,9 +376,13 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
-		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
-		: builtinPrompt;
+	const step = kind === "teacher" ? explanationStep(opts.messages ?? []) : undefined;
+	const systemPrompt = [
+		builtinPrompt, ...(contributions?.instructions ?? []),
+		...(step ? [EXPLAIN_FIRST] : []),
+		...(step === "repair" ? ["The learner needs another explanation now. Stay on this idea and use a different example."] : []),
+	].join("\n\n---\n\n");
+	let delivered = false;
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
@@ -370,11 +402,25 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
-		...(questionLedger || narrationHooks ? {
-			...narrationHooks,
+		...(questionLedger || narrationHooks || step ? {
+			afterToolCall: async (context: import("@earendil-works/pi-agent-core").AfterToolCallContext) => {
+				if (step && context.toolCall.name === SEND_TO_USER_TOOL && !context.isError &&
+					!context.result.isError && sendToUserText(context.toolCall)) delivered = true;
+				return narrationHooks?.afterToolCall?.(context);
+			},
 			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
 				const guarded = await narrationHooks?.beforeToolCall?.(context);
 				if (guarded?.block) return guarded;
+				const { toolCall, assistantMessage, args } = context;
+				if (step && ((QUESTION_TOOLS as readonly string[]).includes(toolCall.name) || questionLedger?.tools.some(t => t.name === toolCall.name))) {
+					// Only prose preceding this call counts. A later text block or
+					// a prober's earlier explanation cannot unlock a question.
+					const index = assistantMessage.content.findIndex(b => b.type === "toolCall" && b.id === toolCall.id);
+					const prose = index > 0 && assistantMessage.content.slice(0, index).some(b => b.type === "text" && b.text.trim());
+					if ((!delivered && !prose) || (args as { type?: string }).type !== "check") {
+						return { block: true, reason: "Explain why with a concrete example first. Then pose one check on a new example using a valid plan node. Skip predictions and plan confirmation." };
+					}
+				}
 				questionLedger?.validatedCall(context);
 				return undefined;
 			},
@@ -384,7 +430,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : undefined),
+		finishTurn: (turn) => {
+			if (step && turn.message.content.some(b => b.type === "text" && b.text.trim())) delivered = true;
+			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn)) return { action: "end" };
+		},
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -455,8 +504,8 @@ export function createProberAgent(ctx: ProberToolContext, opts: AgentBuildOption
 }
 
 /**
- * The TEACHER (agent B): enters at planning (the probe is already
- * concluded — its assessment is in the transcript), owns plan_init and the
+ * The TEACHER (agent B): plans after assessment or teaches immediately
+ * on request. Owns plan_init and the
  * full toolset (teach questions with validated nodeId, the map, research,
  * demos).
  */
