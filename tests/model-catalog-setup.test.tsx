@@ -9,7 +9,7 @@ import { SetupDialog } from "../components/setup-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { AgentSection } from "../components/settings/agent-section.tsx";
 import { providerKeyLabel, classifyKeys } from "../components/settings/keys-section.tsx";
-import { checkAntigravityStatus, useModelCatalog } from "../components/model-catalog.ts";
+import { checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } from "../components/model-catalog.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, strongKeyless, openModelPicker } from "../components/setup-cta.tsx";
 import { StatsBar } from "../components/stats-bar.tsx";
@@ -106,6 +106,28 @@ test("cold Antigravity discovery hydrates independently, coalesces status reader
 	assert.ok(snapshot.catalog?.models.some(model => model.provider === "antigravity"));
 	assert.equal(snapshot.catalog?.antigravityDiscoveryNeeded, undefined);
 	assert.equal(antigravityRequests.length, 1, "the hydration follow-up cannot initiate another probe even if the server still needs discovery");
+});
+
+test("explicit remote refresh publishes a cold catalog and hydrates Antigravity without waiting", async () => {
+	installFetch(); await warm();
+	const cold = { ...catalog(), antigravityDiscoveryNeeded: true as const };
+	const priorFetch = globalThis.fetch;
+	globalThis.fetch = async (input, init) => String(input) === "/api/models" && init?.method === "POST"
+		? Response.json({ outcome: "no-providers", catalog: cold }) : priorFetch(input, init);
+	await act(async () => { assert.equal(await refreshRemoteModelCatalog(), "no-providers"); });
+	assert.equal(snapshot.catalog?.antigravityDiscoveryNeeded, true);
+	assert.deepEqual(snapshot.catalog?.models, cold.models, "other providers remain available");
+	assert.equal(requests.length, 1, "the shared picker does not re-read until native status settles");
+	assert.equal(antigravityRequests.length, 1, "the accepted POST starts native hydration");
+	const status = checkAntigravityStatus();
+	assert.equal(antigravityRequests.length, 1, "a concurrent status reader joins the POST's hydration");
+	await act(async () => antigravityRequests[0]!.resolve(Response.json({ state: "meets-minimum", version: "1.5.28", minimumVersion: "1.5.28", modelCount: 1 })));
+	assert.equal((await status).modelCount, 1);
+	assert.equal(requests.length, 2);
+	await answer(1, { ...cold, models: [...cold.models, { ...a, id: "native-fixture", provider: "antigravity", cost: null }] });
+	assert.ok(snapshot.catalog?.models.some(model => model.provider === "antigravity"));
+	assert.equal(snapshot.catalog?.antigravityDiscoveryNeeded, undefined);
+	assert.equal(antigravityRequests.length, 1, "the follow-up cannot start a second probe");
 });
 
 test("a connected ChatGPT account can report a discovery error and recover on Retry", async () => {

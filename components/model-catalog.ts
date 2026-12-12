@@ -40,6 +40,16 @@ export function checkAntigravityStatus(force = true): Promise<AntigravityStatus>
 	});
 }
 
+function acceptCatalog(catalog: ModelCatalogHttpResponse, discoverAntigravity = true): void {
+	// A completed check which could not hydrate (e.g. a changed installation)
+	// is no longer pending in this window. Do not repeat the probe from its GET.
+	catalogCache = !discoverAntigravity && catalog.antigravityDiscoveryNeeded
+		? { ...catalog, antigravityDiscoveryNeeded: undefined } : catalog;
+	catalogError = false;
+	publishCatalog();
+	if (discoverAntigravity && catalog.antigravityDiscoveryNeeded) void checkAntigravityStatus(false).catch(() => {});
+}
+
 function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 	if (revalidate) { catalogGeneration++; catalogInflight = undefined; }
 	if (catalogInflight) return;
@@ -49,14 +59,7 @@ function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 	catalogInflight = fetch("/api/models")
 		.then((r) => { if (!r.ok) throw new Error(`catalog request failed: ${r.status}`); return r.json() as Promise<ModelCatalogHttpResponse>; })
 		.then((c) => {
-			if (generation === catalogGeneration) {
-				// A completed check which could not hydrate (e.g. a changed
-				// installation) is no longer pending in this window.
-				catalogCache = !discoverAntigravity && c.antigravityDiscoveryNeeded ? { ...c, antigravityDiscoveryNeeded: undefined } : c;
-				catalogError = false; publishCatalog();
-				// Do not automatically repeat after the hydration's own follow-up GET.
-				if (discoverAntigravity && c.antigravityDiscoveryNeeded) void checkAntigravityStatus(false).catch(() => {});
-			}
+			if (generation === catalogGeneration) acceptCatalog(c, discoverAntigravity);
 		})
 		.catch(() => {
 			if (generation === catalogGeneration) { catalogError = true; publishCatalog(); }
@@ -84,9 +87,7 @@ export async function refreshRemoteModelCatalog() {
 	if (generation === catalogGeneration) {
 		catalogGeneration++;
 		catalogInflight = undefined;
-		catalogCache = catalog;
-		catalogError = false;
-		publishCatalog();
+		acceptCatalog(catalog);
 	} else {
 		// A settings/connection change superseded this response. Re-read the
 		// local catalog instead of reviving a stale selection or connection.
