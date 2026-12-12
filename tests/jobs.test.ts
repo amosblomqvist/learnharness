@@ -1176,6 +1176,14 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 		assert.equal(jobStore.getJob(jobId)!.status, "done", "the job still flips — recovery completes");
 	});
 
+	it("rejects a steer whose job is not in the store instead of queueing it", async () => {
+		const steer = buildSubagentSteer(
+			{ id: "job_not_in_store", kind: "research", toolCallId: "call-missing" },
+			{ brief: "x", sources: [] },
+		);
+		await assert.rejects(deliverJobResult(steer), /no chat id/);
+	});
+
 // ─── continuation coalescing (the delivery-starvation fix) ───────────────────
 
 describe("Wave C: live steering handoff + settlement reconciliation", () => {
@@ -1737,6 +1745,16 @@ describe("abort (src/server/jobs.ts abortJob)", () => {
 		assert.equal(jobStore.getJob(job.id)!.status, "done");
 	});
 
+	it("a running result that is not an object does not throw out of abort", () => {
+		const chat = chatStore.createChat("Test: abort non-object result");
+		trackChat(chat.id);
+		const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "call-abort-bad" });
+		trackJob(job.id);
+		jobStore.updateJob(job.id, { result: "not-an-object" });
+		assert.deepEqual(abortJob(job.id), { ok: false, reason: "not_running" });
+		assert.equal(jobStore.getJob(job.id)!.status, "error");
+	});
+
 	it("outcome reasons: not_found for unknown, not_running for settled jobs", () => {
 		assert.deepEqual(abortJob("job_does_not_exist"), { ok: false, reason: "not_found" });
 		const chat = chatStore.createChat("Test: abort settled job");
@@ -1830,6 +1848,38 @@ describe("stale-job recovery sweep (liveness-gated)", () => {
 		await waitFor(() => fired > 0, 8000, "recovery wake fired");
 		await waitFor(() => jobStore.getJob(jobId)!.status !== "running", 8000, "orphan settled after re-delivery");
 		assert.equal(jobStore.getJob(jobId)!.status, "done");
+	});
+
+	it("a non-object running result fails alone and the sweep still respawns another orphan", () => {
+		const bad = orphanJob();
+		jobStore.updateJob(bad.jobId, { result: "not-an-object" });
+		const good = orphanJob();
+		const respawnedIds: string[] = [];
+		setJobRespawn((id) => {
+			respawnedIds.push(id);
+		});
+		resetSweepThrottle();
+		assert.doesNotThrow(() => recoverStaleJobs());
+		assert.equal(jobStore.getJob(bad.jobId)!.status, "error");
+		assert.notEqual(jobStore.getJob(bad.jobId)!.status, "done");
+		assert.ok(respawnedIds.includes(good.jobId), "the other orphan is still respawned");
+		assert.ok(!respawnedIds.includes(bad.jobId));
+		jobStore.updateJob(good.jobId, { status: "done", activity: "settled (test)" });
+	});
+
+	it("a running PDF result with no brief is not saved as done", () => {
+		const chat = chatStore.createChat("Test: pdf result without brief");
+		trackChat(chat.id);
+		chatStore.saveMessages(chat.id, [{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never]);
+		const job = jobStore.createJob({ kind: "pdf", chatId: chat.id, toolCallId: `call-pdf-nobrief-${createdJobs.length}` });
+		trackJob(job.id);
+		jobStore.updateJob(job.id, { result: { path: "/tmp/notes.pdf", question: "What does page 1 say?" } });
+		setJobRespawn(() => {});
+		resetSweepThrottle();
+		recoverStaleJobs();
+		const saved = jobStore.getJob(job.id)!;
+		assert.notEqual(saved.status, "done");
+		assert.equal(saved.status, "error");
 	});
 });
 
@@ -1967,5 +2017,27 @@ describe("composer steering: steerLiveChat + the deliver-or-requeue lifecycle", 
 		assert.deepEqual((next.handed[0] as { id: string }).id, "steer_s1");
 		unregisterLiveAgent(chatId);
 		reconcileUserSteers(chatId, [stranded, delivered] as never); // cleanup
+	});
+
+	it("the same message id is steered once; a different id still delivers", () => {
+		const idle = chatStore.createChat("steer: dedupe idle").id;
+		trackChat(idle);
+		const msg = { id: "steer_same", role: "user", content: "once", timestamp: 1 };
+		assert.equal(steerLiveChat(idle, msg as never), false);
+		const chatId = chatStore.createChat("steer: dedupe").id;
+		trackChat(chatId);
+		const other = { id: "steer_other", role: "user", content: "also", timestamp: 2 };
+		const { handed, agent } = fakeAgent();
+		registerLiveAgent(chatId, agent as never);
+		assert.equal(steerLiveChat(chatId, msg as never), true);
+		assert.equal(steerLiveChat(chatId, msg as never), true);
+		assert.equal(steerLiveChat(chatId, other as never), true);
+		assert.deepEqual(handed.map((m) => (m as { id: string }).id), ["steer_same", "steer_other"]);
+		unregisterLiveAgent(chatId);
+		const next = fakeAgent();
+		registerLiveAgent(chatId, next.agent as never);
+		assert.deepEqual(next.handed.map((m) => (m as { id: string }).id), ["steer_same", "steer_other"]);
+		unregisterLiveAgent(chatId);
+		reconcileUserSteers(chatId, [msg, other] as never);
 	});
 });

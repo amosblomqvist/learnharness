@@ -535,6 +535,34 @@ describe("learner record exports", () => {
 		assert.match(md, /Next explanation/);
 	});
 
+	it("closes a dangling fence in question text and teacher prose so the next heading is a heading", () => {
+		const md = exportSession([
+			result("r1", "q1", "quiz", {
+				questionText: "Read this:\n\n```js\nconst x = 1;",
+				options: [{ index: 1, label: "One" }, { index: 2, label: "Two" }],
+				optionOrder: { A: 1, B: 2 },
+				answers: [{ index: 1, label: "One", value: "one" }],
+				correct: false,
+			}),
+			teacher("a1", "Next stays visible.\n\n```python\nprint(1)"),
+			user("u2", "after the fence"),
+		]);
+		const headings = fromMarkdown(md).children.filter(node => node.type === "heading");
+		assert.equal(headings.length, 3, "quiz, teacher, and learner headings stay headings");
+		assert.match(md, /const x = 1;/);
+		assert.match(md, /One/);
+		assert.match(md, /The learner answered incorrectly/);
+		assert.match(md, /Next stays visible/);
+		assert.match(md, /print\(1\)/);
+		assert.match(md, /after the fence/);
+		const plain = sessionMarkdown([
+			teacher("t1", "Look:\n\n```js\nconst y = 2;"),
+			teacher("t2", "Still teaching."),
+		], { anchors: false });
+		assert.equal(fromMarkdown(plain).children.filter(node => node.type === "heading").length, 2);
+		assert.match(plain, /Still teaching/);
+	});
+
 	it("preserves the non-export output and side-chat model document byte-for-byte", () => {
 		const messages = [
 			callMsg("a1", "p1", "problem", { statement: "Find x.", modelSolution: "x = 2." }),

@@ -238,6 +238,8 @@ export function pluginProblemById(messages: readonly LhMessage[], problemId: str
 
 /** Associate only the actual result batch belonging to this physical call occurrence.
  * Pose ACKs persist in practice, so no second annotation/stream-ledger protocol is needed.
+ * Repeated ids in ONE assistant message pair by order: the nth call with that id
+ * and name gets the nth matching result before the next assistant message.
  */
 export function pluginProblemForCall(messages: readonly LhMessage[], occurrence: PluginQuestionOccurrence): PluginProblemSnapshot | null {
   const mi = messages.findIndex(message => message.id === occurrence.messageId && message.role === "assistant");
@@ -245,11 +247,17 @@ export function pluginProblemForCall(messages: readonly LhMessage[], occurrence:
   const owner = messages[mi] as { content: { type: string; id?: string; name?: string }[] };
   const call = owner.content[occurrence.contentIndex];
   if (call?.type !== "toolCall" || call.id !== occurrence.toolCallId || call.name !== occurrence.toolName) return null;
+  let ordinal = 0;
+  for (let i = 0; i < occurrence.contentIndex; i++) {
+    const earlier = owner.content[i];
+    if (earlier?.type === "toolCall" && earlier.id === call.id && earlier.name === call.name) ordinal++;
+  }
+  let seen = 0;
   for (let index = mi + 1; index < messages.length; index++) {
     const result = messages[index] as LhMessage & { toolCallId?: string; toolName?: string; isError?: boolean; details?: { pluginProblem?: unknown } };
     if (result.role === "assistant") break;
     if (result.role === "toolResult" && result.toolCallId === call.id && result.toolName === call.name) {
-      return result.isError ? null : readPluginProblemSnapshot(result.details?.pluginProblem);
+      if (seen++ === ordinal) return result.isError ? null : readPluginProblemSnapshot(result.details?.pluginProblem);
     }
   }
   return null;

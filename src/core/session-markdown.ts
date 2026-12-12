@@ -280,6 +280,27 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	return { heading: "Tool", body: [`*${result.toolName} result delivered*`] };
 }
 
+/** Close a top-level fence left open by raw section text (question text,
+ * teacher prose). The closer sits at the end of that section, so the next
+ * `###` heading is a heading. Quoted learner lines (`> ``` `) are not
+ * top-level fences and stay quoted. */
+function sealDanglingFence(section: string): string {
+	let open: { mark: string; length: number } | undefined;
+	for (const line of section.split(/\r?\n/)) {
+		if (!open) {
+			const match = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+			if (!match || (match[1]![0] === "`" && match[2]!.includes("`"))) continue;
+			open = { mark: match[1]![0]!, length: match[1]!.length };
+			continue;
+		}
+		const close = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+		if (close && close[0] === open.mark && close.length >= open.length) open = undefined;
+	}
+	if (!open) return section;
+	const closer = open.mark.repeat(open.length);
+	return section.endsWith("\n") ? `${section}${closer}` : `${section}\n${closer}`;
+}
+
 /**
  * ONE message as a markdown block — `null` when the message renders
  * nothing (a failed tool call, a bare marker, an empty text part set).
@@ -328,7 +349,7 @@ export function messageMarkdown(
 	}
 
 	// All other custom markers are invisible.
-	return parts.length > 0 ? parts.join("\n\n") : null;
+	return parts.length > 0 ? parts.map(sealDanglingFence).join("\n\n") : null;
 }
 
 /**

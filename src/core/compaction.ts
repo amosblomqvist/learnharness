@@ -361,9 +361,15 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 			if (blocks.length > 0) lines.push(`[TUTOR] ${blocks.join("\n")}`);
 		} else if (role === "toolResult") {
 			const result = m as ToolResultMessage;
-			const text = result.content
-				.map((c) => (c.type === "text" ? c.text : JSON.stringify(c)))
-				.join("\n");
+			// A legacy or corrupt result may store content as a string (or
+			// another non-array). Mapping that throws, and the compaction
+			// catch then writes no marker — including on retry.
+			const raw = result.content as unknown;
+			const text = typeof raw === "string"
+				? raw
+				: Array.isArray(raw)
+					? (raw as ToolResultMessage["content"]).map((c) => (c.type === "text" ? c.text : JSON.stringify(c))).join("\n")
+					: (JSON.stringify(raw) ?? "");
 			lines.push(
 				`[RESULT for ${result.toolName}${result.isError ? " (error)" : ""}] ${
 					text.length > SUMMARY_TOOL_RESULT_TRUNCATE ? `${text.slice(0, SUMMARY_TOOL_RESULT_TRUNCATE)}…[truncated]` : text

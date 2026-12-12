@@ -20,7 +20,9 @@
 /** Strip the copy-syntax debris a model glues onto a membership value:
  * any run of surrounding whitespace, colons, double/single quotes, and
  * backticks, in any interleaving (`":value"`, `: value`, `` `value` ``).
- * The interior is untouched. */
+ * A trailing period is debris too (`5.` heals onto the key `5`). A leading
+ * period is a decimal point (`.5` is not `5`) and stays. The interior is
+ * untouched. */
 export function stripModelValueDebris(value: string): string {
-	return value.replace(/^[\s:."'`]+/, "").replace(/[\s:."'`]+$/, "");
+	return value.replace(/^[\s:"'`]+/, "").replace(/[\s:."'`]+$/, "");
 }
