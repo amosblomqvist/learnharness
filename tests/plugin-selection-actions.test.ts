@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { parseHTML } from "linkedom";
+import { PluginFrontendManager } from "../components/plugin-manager.ts";
+import { selectionActionsFor } from "../components/selection-action-registry.ts";
+import { createInteractionLayers } from "../components/interaction-layers.tsx";
+import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts";
+import { createCiteAction } from "../components/citation-actions.ts";
+import { createSideQuestionActions } from "../components/side-thread.tsx";
+import type { CapturedSelection } from "../components/selection-text.ts";
+import type { PluginFrontendContext, PluginInfo, PluginSelection, PluginSelectionAction } from "../src/core/plugins.ts";
+
+const tick = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
+const info = (id: string): PluginInfo => ({ id, enabled: true, status: "active", origin: "community", revision: "1", manifest: {
+	apiVersion: 1, id, name: id, version: "1.0.0", minAppVersion: "0.8.0", main: "main.js",
+} });
+const action = (id: string, extra: Partial<PluginSelectionAction> = {}): PluginSelectionAction => ({ id, name: id, run() {}, ...extra });
+
+async function fixture(activate: (ctx: PluginFrontendContext) => void, ids = ["fixture"]) {
+	let pathname = "/chat/lesson";
+	const manager = new PluginFrontendManager({ fetch: async () => { throw new Error("No requests expected"); },
+		importModule: async () => ({ activate }), pathname: () => pathname, navigate() {} });
+	const records = ids.map(info);
+	manager.reconcile(records); await tick();
+	const { document } = parseHTML('<html><body><section><p data-source-message-id="m1">Say 你好 now.</p></section></body></html>');
+	const pageLife = new AbortController();
+	const controller = createInteractionLayers();
+	const body = document.querySelector<HTMLElement>("section")!;
+	const boundary = registerSurfaceBoundary(body, pageLife.signal, controller);
+	const node = body.querySelector("p")!.firstChild!;
+	const capture = { messageId: "m1", range: { startContainer: node, endContainer: node, cloneRange() { return this; } } as unknown as Range,
+		selector: { text: "你好", start: 4, end: 6, prefix: "Say ", suffix: " now." } } satisfies CapturedSelection;
+	const page = { sessionId: "lesson", kind: "teaching" as const, surfaceTarget: boundary.target };
+	const cite = createCiteAction({ chatId: "lesson", composer: () => body, openEditor() {} });
+	const core = [cite, ...createSideQuestionActions({ open() {} })];
+	const plugins = () => manager.getSnapshot().plugins;
+	const list = () => selectionActionsFor(core, plugins(), manager, page);
+	return { manager, records, plugins, list, core, capture, page, pageLife, body, controller, setPathname: (path: string) => { pathname = path; },
+		async close() { pageLife.abort(); manager.dispose(); await tick(); } };
+}
+
+describe("shared selection action registration", () => {
+	it("keeps native Cite and Ask first, then explicit registrations in host and registration order; legacy placements are unchanged", async () => {
+		const f = await fixture(ctx => {
+			ctx.registerView({ id: "view", name: "View", mount() {} });
+			ctx.registerAction({ id: "cite", name: "Legacy action", run() {} });
+			ctx.placeAction({ id: "legacy", actionId: "cite", location: "sidebar" });
+			if (ctx.manifest.id !== "legacy") {
+				ctx.registerSelectionAction(action("cite"));
+				ctx.registerSelectionAction(action("read"));
+			}
+		}, ["b", "a", "legacy"]);
+		try {
+			const entries = f.list();
+			assert.deepEqual(entries.map(entry => entry.name), ["Cite", "Ask", "cite", "read", "cite", "read"]);
+			assert.equal(new Set(entries.map(entry => entry.key)).size, entries.length);
+			assert.ok(f.plugins().every(plugin => plugin.actions.length === 1 && plugin.placements.length === 1));
+			assert.deepEqual(f.plugins().at(-1)!.selectionActions, []);
+			const legacy = f.plugins().at(-1)!;
+			assert.deepEqual(selectionActionsFor(f.core, [legacy], f.manager, f.page), f.core);
+			f.manager.reconcile(f.records.map(record => record.id === "b" ? { ...record, enabled: false, status: "disabled" } : record));
+			assert.deepEqual(f.list().map(entry => entry.name), ["Cite", "Ask", "cite", "read"]);
+			assert.equal(entries[2]!.invoke(f.capture), false, "stale disabled plugin cannot execute");
+		} finally { await f.close(); }
+	});
+
+	it("validates definitions and snapshots callback identities; unregister only removes the exact registration", async () => {
+		let ctx!: PluginFrontendContext;
+		const f = await fixture(value => { ctx = value; });
+		try {
+			for (const definition of [null, action("bad/id"), action("blank", { name: " " }), action("bad", { icon: 2 as unknown as string }),
+				action("bad", { visible: true as unknown as PluginSelectionAction["visible"] }), action("bad", { ariaLabel: " " }),
+				action("bad", { disabledLabel: "no" as unknown as PluginSelectionAction["disabledLabel"] }), action("bad", { run: undefined as unknown as PluginSelectionAction["run"] })]) {
+				assert.throws(() => ctx.registerSelectionAction(definition as PluginSelectionAction), /Plugin selection action/);
+			}
+			let calls = 0;
+			const definition = action("read", { run() { assert.equal(this, definition); calls++; } });
+			const off = ctx.registerSelectionAction(definition);
+			assert.throws(() => ctx.registerSelectionAction(action("read")), /Duplicate/);
+			const old = f.list()[2]!;
+			definition.name = "Mutated"; definition.id = "other"; definition.run = () => assert.fail("mutated callback");
+			assert.equal(old.name, "read"); assert.equal(old.invoke(f.capture), true); assert.equal(calls, 1);
+			off(); ctx.registerSelectionAction(action("read")); off();
+			const replacement = f.list()[2]!;
+			assert.notEqual(replacement.key, old.key);
+			assert.equal(old.invoke(f.capture), false); assert.equal(replacement.invoke(f.capture), true);
+		} finally { await f.close(); }
+	});
+
+	it("supplies only frozen selected text, source, selector and live ownership metadata; rechecks predicates when clicked", async () => {
+		let ctx!: PluginFrontendContext, visible = true, disabled = false, runs = 0;
+		const seen: PluginSelection[] = [];
+		const f = await fixture(value => {
+			ctx = value;
+			ctx.registerSelectionAction(action("read", {
+				visible(selection) { seen.push(selection); return visible; }, disabledLabel(selection) { seen.push(selection); return disabled ? "Shorten selection" : null; },
+				run(selection) { seen.push(selection); runs++; },
+			}));
+		});
+		try {
+			const entry = f.list()[2]!;
+			assert.deepEqual(entry.availability(f.capture), { disabledLabel: null, busy: false });
+			assert.equal(seen.length, 2); assert.equal(seen[0], seen[1]);
+			const { signal, ...selection } = seen[0]!;
+			assert.deepEqual(selection, { text: "你好", source: { kind: "message", messageId: "m1" }, selector: { start: 4, end: 6, prefix: "Say ", suffix: " now." }, ...f.page });
+			assert.ok(Object.isFrozen(seen[0]) && Object.isFrozen(seen[0]!.source) && Object.isFrozen(seen[0]!.selector));
+			assert.equal(signal.aborted, false);
+			visible = false;
+			assert.equal(entry.invoke(f.capture), false, "hidden after paint");
+			visible = true; disabled = true;
+			assert.equal(entry.invoke(f.capture), false, "disabled after paint");
+			const previousSnapshot = f.manager.getSnapshot(); ctx.refreshActions(); assert.notEqual(f.manager.getSnapshot(), previousSnapshot);
+			assert.equal(entry.availability(f.capture)?.disabledLabel, "Shorten selection");
+			disabled = false; assert.equal(entry.invoke(f.capture), true); assert.equal(runs, 1);
+			assert.equal(seen.at(-3), seen.at(-1), "admission predicates and run share the fresh detached context");
+			assert.equal(seen.at(-1)!.signal.aborted, false, "not tied to toolbar or promise settlement");
+			f.capture.selector.text = "new selection";
+			assert.equal(seen.at(-1)!.text, "你好", "no live capture mutation");
+			f.setPathname("/chat/other"); assert.equal(entry.invoke(f.capture), false);
+			f.pageLife.abort(); assert.ok(seen.every(value => value.signal.aborted));
+			f.setPathname("/chat/lesson"); assert.equal(entry.invoke(f.capture), false, "old page does not revive on return");
+		} finally { await f.close(); }
+	});
+
+	it("is single-flight per registration, reports accepted run errors and fences replacement/disable", async () => {
+		let ctx!: PluginFrontendContext, off!: () => void, reject!: (error: Error) => void, release!: () => void;
+		const seen: PluginSelection[] = [];
+		let other = 0;
+		const f = await fixture(value => {
+			ctx = value;
+			off = ctx.registerSelectionAction(action("read", { run(selection) { seen.push(selection); return new Promise<void>((_, fail) => { reject = fail; }); } }));
+			ctx.registerSelectionAction(action("other", { run() { other++; } }));
+		});
+		try {
+			const [first, second] = f.list().slice(2);
+			assert.equal(first!.invoke(f.capture), true);
+			assert.equal(first!.invoke(f.capture), false);
+			assert.equal(first!.availability(f.capture)?.busy, true);
+			assert.equal(second!.invoke(f.capture), true); assert.equal(other, 1);
+			const lateRejection = reject;
+			off(); assert.equal(seen[0]!.signal.aborted, true);
+			ctx.registerSelectionAction(action("read", { run(selection) { seen.push(selection); return new Promise<void>(resolve => { release = resolve; }); } }));
+			const replacement = f.list().at(-1)!;
+			assert.equal(replacement.invoke(f.capture), true);
+			lateRejection(Error("old failed")); await tick();
+			assert.equal(f.plugins()[0]!.error, undefined); assert.equal(replacement.availability(f.capture)?.busy, true);
+			release(); await tick(); assert.equal(replacement.availability(f.capture)?.busy, false);
+			ctx.registerSelectionAction(action("broken", { async run() { throw Error("read failed"); } }));
+			const broken = f.list().at(-1)!;
+			assert.equal(broken.invoke(f.capture), true); await tick();
+			assert.equal(f.plugins()[0]!.error, "read failed"); assert.equal(broken.availability(f.capture)?.busy, false);
+			f.manager.reconcile(f.records.map(record => ({ ...record, enabled: false, status: "disabled" })));
+			assert.equal(seen.at(-1)!.signal.aborted, true); assert.equal(replacement.invoke(f.capture), false);
+		} finally { await f.close(); }
+	});
+
+	it("fails closed for bad predicates, reports once outside render and leaves neighboring/native actions available", async () => {
+		const f = await fixture(ctx => {
+			ctx.registerSelectionAction(action("throws", { visible() { throw Error("broken predicate"); }, run() { assert.fail(); } }));
+			ctx.registerSelectionAction(action("malformed", { disabledLabel: () => false as unknown as string, run() { assert.fail(); } }));
+			ctx.registerSelectionAction(action("async", { visible: (async () => { throw Error("async predicate"); }) as unknown as PluginSelectionAction["visible"], run() { assert.fail(); } }));
+			ctx.registerSelectionAction(action("okay"));
+		});
+		try {
+			const entries = f.list();
+			let publishes = 0;
+			const off = f.manager.subscribe(() => { publishes++; });
+			for (let i = 0; i < 4; i++) {
+				assert.equal(entries[2]!.availability(f.capture), null); assert.equal(entries[2]!.invoke(f.capture), false);
+				assert.equal(entries[3]!.availability(f.capture), null); assert.equal(entries[3]!.invoke(f.capture), false);
+				assert.equal(entries[4]!.availability(f.capture), null); assert.equal(entries[4]!.invoke(f.capture), false);
+			}
+			assert.equal(publishes, 0, "no publication during predicate rendering");
+			await tick(); assert.equal(publishes, 3);
+			assert.match(f.plugins()[0]!.error!, /async: visible must return a boolean/);
+			assert.deepEqual(entries.filter(entry => entry.availability(f.capture)).map(entry => entry.name), ["Cite", "Ask", "okay"]);
+			await tick(); assert.equal(publishes, 3); off();
+		} finally { await f.close(); }
+	});
+});

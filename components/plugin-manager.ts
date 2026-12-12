@@ -2,10 +2,13 @@ import type {
 	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
 	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
 	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
+	PluginSelection, PluginSelectionAction,
+	PluginRegisteredSidePanel, PluginSidePanelContext, PluginSidePanelRegistration, PluginSurfaceTarget, PluginTopBarItem, PluginTopBarMountContext,
 } from "@/src/core";
 
 import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
 import { orderSubmissionInterceptors, type SubmissionInterceptorRegistration } from "./plugin-submission-runner.ts";
+import { bindPluginContentScope } from "./plugin-content-scope";
 
 export type PluginMount = (container: HTMLElement, signal: AbortSignal) => ReturnType<PluginView["mount"]>;
 export interface PluginRendererRegistration<T> {
@@ -16,6 +19,33 @@ export type CodeBlockRegistration = PluginRendererRegistration<PluginCodeBlockRe
 export type ToolRendererRegistration = PluginRendererRegistration<PluginToolRenderer>;
 export type QuestionRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginQuestionRenderer>;
 export type ProblemRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginProblemRenderer>;
+export interface SelectionActionRegistration {
+	readonly key: string;
+	readonly action: Readonly<PluginSelectionAction>;
+	readonly signal: AbortSignal;
+}
+export interface SelectionActionAvailability {
+	readonly disabledLabel: string | null;
+	readonly busy: boolean;
+}
+/** Exact activation/registration generation, never serialized in layout memory. */
+export interface RegisteredSidePanelSource {
+	readonly pluginId: string;
+	readonly id: string;
+	readonly title: string;
+	readonly signal: AbortSignal;
+	mount(container: HTMLElement, readContext: (signal: AbortSignal) => PluginSidePanelContext | undefined, onError: (error: string) => void): () => void;
+}
+type TopBarPage = { target: PluginSurfaceTarget; signal: AbortSignal };
+export interface RegisteredTopBarItem {
+	readonly key: string;
+	readonly pluginId: string;
+	readonly label: string;
+	readonly width: number;
+	readonly sessions: Readonly<NonNullable<PluginTopBarItem["sessions"]>>;
+	readonly views: readonly string[];
+	mount(container: HTMLElement, page: TopBarPage, readContext: PluginTopBarMountContext["readContext"], onError: (error: string) => void): () => void;
+}
 export interface FrontendPlugin {
 	info: PluginInfo;
 	phase: "disabled" | "loading" | "active" | "error";
@@ -24,7 +54,9 @@ export interface FrontendPlugin {
 	actions: PluginAction[];
 	shortcuts?: readonly { actionId: string; shortcut: PluginActionShortcut }[];
 	placements: PluginActionPlacement[];
+	topBarItems?: readonly RegisteredTopBarItem[];
 	actionBusy: string[];
+	selectionActions: readonly SelectionActionRegistration[];
 	settings?: PluginSettingsRegistration;
 	busy: boolean;
 }
@@ -56,10 +88,14 @@ interface Lifecycle {
 	tasks: Set<Promise<void>>;
 	teardown?: Promise<void>;
 	views: Map<string, PluginView>;
+	sidePanels: Map<string, RegisteredSidePanelSource>;
 	actions: Map<string, PluginAction>;
 	shortcuts: Map<string, PluginActionShortcut>;
 	placements: Map<string, PluginActionPlacement>;
+	topBarItems: Map<string, RegisteredTopBarItem>;
 	actionBusy: Set<string>;
+	selectionActions: Map<string, SelectionActionRegistration>;
+	selectionBusy: Set<SelectionActionRegistration>;
 	codeBlocks: Map<string, CodeBlockRegistration>;
 	toolRenderers: Map<string, ToolRendererRegistration>;
 	questionRenderers: Map<string, QuestionRendererRegistration>;
@@ -82,6 +118,8 @@ export interface PluginHost {
 	navigate(path: string): void;
 	openSettings?(pluginId: string): void;
 	createUi?(options: { signal: AbortSignal; pluginId?: string; onError: (error: unknown) => void }): import("@/src/core/plugin-ui").PluginUi;
+	openRegisteredSidePanel?(source: RegisteredSidePanelSource, target?: PluginSurfaceTarget): ReturnType<PluginSidePanelRegistration["open"]>;
+	pruneSidePanelIntents?(keep: (pluginId: string, panelId: string) => boolean): void;
 	style?(url: string, onError: () => void): PluginCleanup;
 }
 
@@ -132,6 +170,8 @@ export class PluginFrontendManager {
 	private cleanupErrors = new Map<string, string>();
 	private rendererMounts = new WeakMap<object, Set<() => void>>();
 	private submissionPredicateErrors = new WeakMap<object, string>();
+	private selectionPredicateErrors = new WeakSet<SelectionActionRegistration>();
+	private selectionSerial = 0;
 	private requestGeneration = 0;
 	private communityOffEpoch = 0;
 	private mutations = 0;
@@ -158,7 +198,9 @@ export class PluginFrontendManager {
 				info, phase: life?.phase ?? (info.enabled ? (info.status === "error" ? "error" : "active") : "disabled"),
 				error: life?.error ?? this.cleanupErrors.get(info.id) ?? info.error, views: [...(life?.views.values() ?? [])],
 				actions: [...(life?.actions.values() ?? [])], shortcuts: [...(life?.shortcuts ?? [])].map(([actionId, shortcut]) => ({ actionId, shortcut })), placements: [...(life?.placements.values() ?? [])],
-				actionBusy: [...(life?.actionBusy ?? [])], settings: life?.settings, busy: this.pending.has(info.id),
+				topBarItems: [...(life?.topBarItems.values() ?? [])],
+				actionBusy: [...(life?.actionBusy ?? [])], selectionActions: Object.freeze([...(life?.selectionActions.values() ?? [])]),
+				settings: life?.settings, busy: this.pending.has(info.id),
 			};
 		}) };
 		for (const listener of [...this.listeners]) listener();
@@ -208,7 +250,8 @@ export class PluginFrontendManager {
 		if (this.lives.get(life.id) === life) this.lives.delete(life.id);
 		if (life.teardown) return life.teardown;
 		life.controller.abort();
-		life.views.clear(); life.actions.clear(); life.placements.clear(); life.actionBusy.clear(); life.settings = undefined;
+		life.views.clear(); life.sidePanels.clear(); life.actions.clear(); life.placements.clear(); life.topBarItems.clear(); life.actionBusy.clear(); life.settings = undefined;
+		life.selectionActions.clear(); life.selectionBusy.clear();
 		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
 		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
 		const cleanups = [...life.cleanups].reverse();
@@ -234,10 +277,14 @@ export class PluginFrontendManager {
 		if (!response.ok) throw new Error((body as { error?: string }).error ?? `Request failed (${response.status})`);
 		return body;
 	}
-	private fenceCommunity() {
+	private fenceCommunity(confirmed = false) {
 		this.communityOffEpoch++;
 		this.requestGeneration++;
-		this.reconcile(this.infos.map(info => info.origin === "community" ? { ...info, enabled: false, status: "disabled" } : info));
+		if (confirmed) {
+			const community = new Set(this.infos.filter(info => info.origin === "community").map(info => info.id));
+			this.host.pruneSidePanelIntents?.(pluginId => !community.has(pluginId));
+		}
+		this.reconcile(this.infos.map(info => info.origin === "community" ? { ...info, enabled: false, status: "disabled" } : info), false);
 		this.publish({ communityEnabled: false });
 	}
 	async reload(clearError = true) {
@@ -248,7 +295,7 @@ export class PluginFrontendManager {
 			if (this.disposed || generation !== this.requestGeneration) return;
 			// Off is not ordinary reconciliation: it wins even while a local
 			// mutation owns an optimistic row. Never adopt stale enabled rows.
-			if (body.communityEnabled === false) this.fenceCommunity();
+			if (body.communityEnabled === false) this.fenceCommunity(true);
 			if (this.mutations) {
 				if (body.communityEnabled === false) this.publish({ communityModeError: body.communityModeError });
 				return;
@@ -260,9 +307,13 @@ export class PluginFrontendManager {
 		}
 	}
 	/** Also the test seam for server-truth lifecycle transitions. */
-	reconcile(infos: PluginInfo[]) {
+	reconcile(infos: PluginInfo[], confirmed = true) {
 		if (this.disposed) return;
 		this.infos = infos;
+		if (confirmed) {
+			const enabled = new Set(infos.filter(info => info.enabled && !(info.status === "active" && info.manifest && !info.manifest.main)).map(info => info.id));
+			this.host.pruneSidePanelIntents?.(pluginId => enabled.has(pluginId));
+		}
 		for (const life of [...this.lives.values()]) {
 			const info = infos.find(item => item.id === life.id);
 			if (!info?.enabled || info.status !== "active" || !info.manifest?.main || info.revision !== life.revision) this.stop(life);
@@ -272,7 +323,8 @@ export class PluginFrontendManager {
 			const life: Lifecycle = {
 				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 				activation: Promise.resolve(), tasks: new Set(),
-				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
+				views: new Map(), sidePanels: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), topBarItems: new Map(), actionBusy: new Set(),
+				selectionActions: new Map(), selectionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
 				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 			};
 			this.cleanupErrors.delete(info.id);
@@ -380,6 +432,46 @@ export class PluginFrontendManager {
 			manifest, signal: life.controller.signal,
 			cleanup: cleanup => { this.addCleanup(life, cleanup); },
 			registerView: view => register(life.views, view, "mount"),
+			registerSidePanel: (panel: PluginRegisteredSidePanel) => {
+				const inert = { dispose() {} };
+				if (!this.current(life)) return { open: () => inert, dispose() {} };
+				if (!panel || typeof panel.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(panel.id) ||
+					typeof panel.title !== "string" || !panel.title.trim() || typeof panel.mount !== "function") throw new Error("Invalid side panel registration: requires a route-safe ID, nonblank title and mount function");
+				const { id, title } = panel;
+				if (life.sidePanels.has(id)) throw new Error(`Duplicate side panel registration: ${id}`);
+				const mount = panel.mount.bind(panel);
+				const controller = new AbortController();
+				const abort = () => controller.abort();
+				life.controller.signal.addEventListener("abort", abort, { once: true });
+				const current = () => this.current(life) && !controller.signal.aborted && life.sidePanels.get(id) === source;
+				const source: RegisteredSidePanelSource = Object.freeze({ pluginId: life.id, id, title, signal: controller.signal,
+					mount: (container: HTMLElement, readContext: (signal: AbortSignal) => PluginSidePanelContext | undefined, onError: (error: string) => void) => {
+						if (!current()) return () => {};
+						const off = this.mount(life.id, (child, signal) => {
+							if (!current() || signal.aborted) return;
+							const context = readContext(signal);
+							if (!context) throw new Error("Side panel view is no longer available");
+							return mount(child, context);
+						}, container, onError);
+						return off;
+					},
+				});
+				life.sidePanels.set(id, source); this.publish();
+				return {
+					open: target => {
+						if (!current()) return inert;
+						if (!this.host.openRegisteredSidePanel) throw new Error("Registered side panel host is unavailable");
+						return this.host.openRegisteredSidePanel(source, target);
+					},
+					dispose: () => {
+						if (!current()) return;
+						life.sidePanels.delete(id); controller.abort();
+						life.controller.signal.removeEventListener("abort", abort);
+						this.host.pruneSidePanelIntents?.((pluginId, panelId) => pluginId !== life.id || panelId !== id);
+						this.publish();
+					},
+				};
+			},
 			registerAction: action => register(life.actions, action, "run"),
 			placeAction: placement => {
 				if (!this.current(life)) return () => {};
@@ -398,7 +490,48 @@ export class PluginFrontendManager {
 				life.placements.set(owned.id, owned); this.publish();
 				return () => { if (life.placements.get(owned.id) === owned) { life.placements.delete(owned.id); this.publish(); } };
 			},
+			registerTopBarItem: item => {
+				if (!this.current(life)) return () => {};
+				if (!item || typeof item.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(item.id) ||
+					typeof item.label !== "string" || !item.label.trim() || typeof item.mount !== "function" ||
+					!Number.isFinite(item.width) || item.width <= 0 || item.width > 192) {
+					throw new Error("Invalid top-bar item: requires a route-safe ID, nonblank label, mount function and width in (0, 192]");
+				}
+				if (item.sessions !== undefined && (!Array.isArray(item.sessions) || item.sessions.some(kind => kind !== "teaching" && kind !== "practice")) ||
+					item.views !== undefined && (!Array.isArray(item.views) || item.views.some(id => typeof id !== "string" || !id)) ||
+					!item.sessions?.length && !item.views?.length) throw new Error("Top-bar item requires explicit session or own view targets");
+				const { id, label, width } = item;
+				if (life.topBarItems.has(id)) throw new Error(`Duplicate top-bar item: ${id}`);
+				const mount = item.mount.bind(item);
+				const mounts = new Set<() => void>();
+				const current = () => this.current(life) && life.topBarItems.get(id) === source;
+				const source: RegisteredTopBarItem = Object.freeze({ pluginId: life.id, key: `${life.id}/${id}`, label, width,
+					sessions: Object.freeze([...(item.sessions ?? [])]), views: Object.freeze([...(item.views ?? [])]),
+					mount: (container: HTMLElement, page: TopBarPage, readContext: PluginTopBarMountContext["readContext"], onError: (error: string) => void) => {
+						if (!current() || page.signal.aborted) return () => {};
+						const off = this.mount(life.id, (child, signal) => {
+							if (!current() || signal.aborted || page.signal.aborted) return;
+							const unbind = bindPluginContentScope(child, signal);
+							signal.addEventListener("abort", unbind, { once: true });
+							return mount(child, Object.freeze({ signal, surfaceTarget: page.target,
+								readContext: () => !signal.aborted && !page.signal.aborted && current() ? readContext() : undefined }));
+						}, container, onError);
+						const release = () => { mounts.delete(release); page.signal.removeEventListener("abort", release); off(); };
+						mounts.add(release);
+						page.signal.addEventListener("abort", release, { once: true });
+						return release;
+					},
+				});
+				life.topBarItems.set(id, source); this.publish();
+				return () => {
+					if (life.topBarItems.get(id) !== source) return;
+					life.topBarItems.delete(id);
+					for (const off of [...mounts]) off();
+					this.publish();
+				};
+			},
 			refreshActions: () => { if (this.current(life)) this.publish(); },
+			registerSelectionAction: action => this.registerSelectionAction(life, action),
 			refreshSubmissions: () => { if (this.current(life)) this.publish(); },
 			registerSubmissionInterceptor: (definition: PluginSubmissionInterceptor) => {
 				if (!this.current(life)) return () => {};
@@ -500,7 +633,10 @@ export class PluginFrontendManager {
 			const cleanup = await frontend.activate(context);
 			if (typeof cleanup === "function") this.addCleanup(life, cleanup);
 			if (!this.current(life)) return;
-			life.phase = "active"; this.publish();
+			life.phase = "active";
+			const registered = new Set(life.sidePanels.keys());
+			this.host.pruneSidePanelIntents?.((pluginId, panelId) => pluginId !== life.id || registered.has(panelId));
+			this.publish();
 		} catch (error) {
 			if (!this.current(life)) return;
 			// A failed activation is not retried on every SSE/refetch. Keep an
@@ -513,12 +649,13 @@ export class PluginFrontendManager {
 	async setEnabled(id: string, enabled: boolean) {
 		if (this.disposed || this.pending.has(id)) return;
 		this.pending.add(id); this.mutations++; this.requestGeneration++;
-		if (!enabled) this.reconcile(this.infos.map(info => info.id === id ? { ...info, enabled: false, status: "disabled" } : info));
+		if (!enabled) this.reconcile(this.infos.map(info => info.id === id ? { ...info, enabled: false, status: "disabled" } : info), false);
 		this.publish({ error: undefined });
 		try {
 			await this.json(`/api/plugins/${encodeURIComponent(id)}`, {
 				method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
 			});
+			if (!enabled) this.host.pruneSidePanelIntents?.(pluginId => pluginId !== id);
 		} catch (error) { this.publish({ error: message(error) }); }
 		finally {
 			this.requestGeneration++; this.pending.delete(id); this.mutations--;
@@ -535,7 +672,7 @@ export class PluginFrontendManager {
 			const body = await this.json("/api/plugins", {
 				method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
 			}) as { communityEnabled: boolean };
-			if (body.communityEnabled === false) this.fenceCommunity();
+			if (body.communityEnabled === false) this.fenceCommunity(true);
 			else if (offEpoch === this.communityOffEpoch) this.publish({ communityEnabled: true });
 		} catch (error) { this.publish({ error: message(error) }); }
 		finally {
@@ -573,6 +710,7 @@ export class PluginFrontendManager {
 			await this.json(`/api/plugin-catalog/${encodeURIComponent(id)}`, {
 				method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ repository, revision }),
 			});
+			this.host.pruneSidePanelIntents?.(pluginId => pluginId !== id);
 			this.publish({ catalogOperation: { id, phase: "success", message: `${name} was uninstalled. Its saved data was kept.` } });
 			await this.reload(false);
 		} catch (error) {
@@ -605,7 +743,7 @@ export class PluginFrontendManager {
 		// through onAppEvent (nor a cross-plugin notification leak).
 		if (event.type === "plugin-message") return;
 		if (event.type === "plugins-changed") {
-			if (event.communityEnabled === false) this.fenceCommunity();
+			if (event.communityEnabled === false) this.fenceCommunity(true);
 			void this.reload(false);
 		}
 		for (const life of this.lives.values()) this.deliver(life, life.events, event);
@@ -655,6 +793,106 @@ export class PluginFrontendManager {
 			})();
 		} catch (error) { this.report(life, error); }
 	}
+	private registerSelectionAction(life: Lifecycle, action: PluginSelectionAction): () => void {
+		if (!this.current(life)) return () => {};
+		if (!action || typeof action.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(action.id)) throw new Error("Plugin selection action id must be a route-safe string");
+		if (typeof action.name !== "string" || !action.name.trim()) throw new Error("Plugin selection action name must be a nonempty string");
+		if (action.ariaLabel !== undefined && (typeof action.ariaLabel !== "string" || !action.ariaLabel.trim())) throw new Error("Plugin selection action ariaLabel must be a nonempty string");
+		if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin selection action icon must be SVG markup");
+		if (action.visible !== undefined && typeof action.visible !== "function") throw new Error("Plugin selection action visible must be a predicate");
+		if (action.disabledLabel !== undefined && typeof action.disabledLabel !== "function") throw new Error("Plugin selection action disabledLabel must be a predicate");
+		if (typeof action.run !== "function") throw new Error("Plugin selection action run must be a function");
+		if (life.selectionActions.has(action.id)) throw new Error(`Duplicate plugin selection action: ${action.id}`);
+		const controller = new AbortController();
+		const owned = Object.freeze({ id: action.id, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon,
+			visible: action.visible?.bind(action), disabledLabel: action.disabledLabel?.bind(action), run: action.run.bind(action) });
+		const registration: SelectionActionRegistration = Object.freeze({ key: `plugin/${life.id}/${owned.id}/${++this.selectionSerial}`, action: owned,
+			signal: AbortSignal.any([life.controller.signal, controller.signal]) });
+		life.selectionActions.set(owned.id, registration);
+		this.publish();
+		return () => {
+			if (life.selectionActions.get(owned.id) !== registration) return;
+			life.selectionActions.delete(owned.id);
+			life.selectionBusy.delete(registration);
+			controller.abort();
+			this.publish();
+		};
+	}
+	private selectionOwner(id: string, registration: SelectionActionRegistration): Lifecycle | undefined {
+		const life = this.lives.get(id);
+		return life && this.current(life) && life.phase === "active" && life.selectionActions.get(registration.action.id) === registration ? life : undefined;
+	}
+	private selectionPageCurrent(selection: PluginSelection) {
+		return !selection.signal.aborted && this.host.pathname() === `/chat/${encodeURIComponent(selection.sessionId)}`;
+	}
+	/** The host adapter supplies the current page lifetime and detached quote.
+	 * The registration contributes its own lifetime, not the toolbar's lifetime. */
+	private selectionContext(registration: SelectionActionRegistration, pageSelection: PluginSelection): PluginSelection {
+		return Object.freeze({ text: pageSelection.text,
+			source: Object.freeze({ kind: "message" as const, messageId: pageSelection.source.messageId }),
+			selector: Object.freeze({ start: pageSelection.selector.start, end: pageSelection.selector.end, prefix: pageSelection.selector.prefix, suffix: pageSelection.selector.suffix }),
+			sessionId: pageSelection.sessionId, kind: pageSelection.kind, surfaceTarget: pageSelection.surfaceTarget,
+			signal: AbortSignal.any([registration.signal, pageSelection.signal]),
+		});
+	}
+	private readSelectionAvailability(life: Lifecycle, registration: SelectionActionRegistration, selection: PluginSelection): SelectionActionAvailability | null {
+		const { action } = registration;
+		try {
+			if (action.visible) {
+				const visible = action.visible(selection);
+				if (typeof visible !== "boolean") {
+					// Invalid JS predicates can return rejected promises. Report the
+					// contract violation without leaking an unhandled rejection.
+					void Promise.resolve(visible).catch(() => {});
+					throw new Error("visible must return a boolean");
+				}
+				if (!visible) return null;
+			}
+			const reason = action.disabledLabel ? action.disabledLabel(selection) : null;
+			if (reason !== null && typeof reason !== "string") {
+				void Promise.resolve(reason).catch(() => {});
+				throw new Error("disabledLabel must return a string or null");
+			}
+			if (!this.selectionOwner(life.id, registration) || !this.selectionPageCurrent(selection)) return null;
+			return { disabledLabel: reason?.trim() ? reason : null, busy: life.selectionBusy.has(registration) };
+		} catch (error) {
+			// Predicates can run during React render. Deduplicate failures before
+			// publishing on a later microtask, and never report to a successor.
+			const failure = `Selection action ${action.id}: ${message(error)}`;
+			if (!this.selectionPredicateErrors.has(registration)) {
+				this.selectionPredicateErrors.add(registration);
+				queueMicrotask(() => { if (this.selectionOwner(life.id, registration)) this.report(life, failure); });
+			}
+			return null;
+		}
+	}
+	selectionActionAvailability(id: string, registration: SelectionActionRegistration, pageSelection: PluginSelection): SelectionActionAvailability | null {
+		const life = this.selectionOwner(id, registration);
+		if (!life || !this.selectionPageCurrent(pageSelection)) return null;
+		return this.readSelectionAvailability(life, registration, this.selectionContext(registration, pageSelection));
+	}
+	/** Synchronous admission; the toolbar closes on acceptance, not settlement.
+	 * A pending run cannot claim its registration again (even before React paints). */
+	tryRunSelectionAction(id: string, registration: SelectionActionRegistration, pageSelection: PluginSelection): boolean {
+		const life = this.selectionOwner(id, registration);
+		if (!life || life.selectionBusy.has(registration) || !this.selectionPageCurrent(pageSelection)) return false;
+		const selection = this.selectionContext(registration, pageSelection);
+		const available = this.readSelectionAvailability(life, registration, selection);
+		if (!available || available.disabledLabel || available.busy) return false;
+		life.selectionBusy.add(registration);
+		const finish = () => {
+			if (life.selectionBusy.delete(registration) && this.selectionOwner(id, registration)) this.publish();
+		};
+		const failed = (error: unknown) => { if (this.selectionOwner(id, registration)) this.report(life, error); };
+		try {
+			this.publish();
+			if (!this.selectionOwner(id, registration) || !this.selectionPageCurrent(selection)) { finish(); return false; }
+			const result = registration.action.run(selection);
+			if (result === undefined) finish();
+			else void Promise.resolve(result).then(finish, error => { failed(error); finish(); });
+		} catch (error) { failed(error); finish(); }
+		return true;
+	}
 	captureSubmissionInterceptors(): readonly SubmissionInterceptorRegistration[] {
 		return Object.freeze([...this.lives.values()].filter(life => this.current(life)).flatMap(life => [...life.submissionInterceptors.values()]).sort(orderSubmissionInterceptors));
 	}
@@ -673,6 +911,11 @@ export class PluginFrontendManager {
 			}
 		}
 		return pending;
+	}
+	/** Restoration waits for successful activation, never guesses from loading or failed registrations. */
+	getRegisteredSidePanel(pluginId: string, id: string): RegisteredSidePanelSource | undefined {
+		const life = this.lives.get(pluginId);
+		if (life?.phase === "active" && this.current(life)) return life.sidePanels.get(id);
 	}
 	getCodeBlock(language: string): CodeBlockRegistration | undefined {
 		for (const life of this.lives.values()) {
