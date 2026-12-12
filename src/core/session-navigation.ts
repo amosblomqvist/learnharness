@@ -7,6 +7,29 @@ export function messageAnchorId(messageId: string): string {
 	return `message-${messageId}`;
 }
 
+/** A tool call's place in the transcript. Every tool card has one, so a link can
+ * land on a call that sits in a message without prose (no message anchor). */
+export function toolCallAnchorId(toolCallId: string): string {
+	return `tool-${toolCallId}`;
+}
+
+/** The DOM anchor a session hash names: a message or a tool call. */
+export function anchorIdFromHash(hash: string): string | null {
+	const messageId = messageIdFromHash(hash);
+	if (messageId) return messageAnchorId(messageId);
+	try {
+		const anchor = decodeURIComponent(hash.replace(/^#/, ""));
+		return anchor.startsWith("tool-") && anchor.length > "tool-".length ? anchor : null;
+	} catch {
+		return null;
+	}
+}
+
+/** A session link, optionally to one tool call. */
+export function sessionHref(chatId: string, toolCallId?: string): string {
+	return `/chat/${encodeURIComponent(chatId)}${toolCallId ? `#${encodeURIComponent(toolCallAnchorId(toolCallId))}` : ""}`;
+}
+
 export function messageIdFromHash(hash: string): string | null {
 	try {
 		const anchor = decodeURIComponent(hash.replace(/^#/, ""));

@@ -704,7 +704,9 @@ export interface PluginFrontendContext {
     onResync(listener: () => void): () => void;
     app: {
         pathname(): string;
-        openSession(id: string): void;
+        openSession(id: string, options?: {
+            toolCallId?: string;
+        }): void;
         openHome(): void;
         openView(id: string): void;
         openSettings(): void;
@@ -1133,7 +1135,9 @@ Navigation methods are inert after activation expiry and do not await mounts.
 ```ts
 app: {
     pathname(): string;
-    openSession(id: string): void;
+    openSession(id: string, options?: {
+        toolCallId?: string;
+    }): void;
     openHome(): void;
     openView(id: string): void;
     openSettings(): void;
@@ -1153,14 +1157,19 @@ pathname(): string;
 ### PluginFrontendContext app.openSession
 
 Navigate to a native session by ID; does not create or run a session.
+With `toolCallId`, scroll to that tool call's card; a call that is no
+longer in the transcript leaves the session where it opens.
 
 ```ts
-openSession(id: string): void;
+openSession(id: string, options?: {
+    toolCallId?: string;
+}): void;
 ```
 
 | Parameter | Type |
 | --- | --- |
 | `id` | `string` |
+| `options?` | `{             toolCallId?: string;         }` |
 
 **Returns:** `void`.
 

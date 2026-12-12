@@ -270,9 +270,11 @@ the document, top bar or sidebar. Plugins may still provide their own bounded
 scrollers; content that fits does not create a second host scrollbar. Page-body
 surfaces are separate overlay siblings, not children of the background scroll viewport.
 
-`ctx.app` exposes `pathname()`, `openSession(id)`, `openHome()`, `openView(id)` and
-`openSettings()`; the latter two target this plugin. It exposes no private React context
-or graph-selection internals.
+`ctx.app` exposes `pathname()`, `openSession(id, options?)`, `openHome()`, `openView(id)`
+and `openSettings()`; the latter two target this plugin. Pass `{ toolCallId }` to
+`openSession` to scroll to that tool call's card, such as the call your tool's renderer
+drew; if the call is gone or renders nothing, the session opens as usual. `ctx.app`
+exposes no private React context or graph-selection internals.
 
 ### Actions
 

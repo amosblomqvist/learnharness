@@ -455,8 +455,10 @@ export interface PluginFrontendContext {
 	app: {
 		/** Read the current host pathname, not a captured invocation-page snapshot. */
 		pathname(): string;
-		/** Navigate to a native session by ID; does not create or run a session. */
-		openSession(id: string): void;
+		/** Navigate to a native session by ID; does not create or run a session.
+		 * With `toolCallId`, scroll to that tool call's card; a call that is no
+		 * longer in the transcript leaves the session where it opens. */
+		openSession(id: string, options?: { toolCallId?: string }): void;
 		/** Navigate to the host home page. */
 		openHome(): void;
 		/** Navigate to this plugin's registered view ID, not another plugin's view. */
