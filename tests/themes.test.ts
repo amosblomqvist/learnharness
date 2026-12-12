@@ -266,3 +266,38 @@ describe("theme styles — the stylesheet", () => {
 		assert.equal(styledThemeVars(mocha, undefined, square)["--lh-radius-md"], "0px");
 	});
 });
+
+/** Top-level rules of compiled CSS outside any `@layer` or at-rule. */
+function unlayeredRules(css: string): { selector: string; body: string }[] {
+	const out: { selector: string; body: string }[] = [];
+	let depth = 0;
+	let start = 0;
+	let selector = "";
+	for (let i = 0; i < css.length; i++) {
+		if (css[i] === "{") {
+			if (depth === 0) {
+				selector = css.slice(start, i).trim();
+				start = i + 1;
+			}
+			depth++;
+		} else if (css[i] === "}") {
+			depth--;
+			if (depth === 0) {
+				if (!selector.startsWith("@")) out.push({ selector, body: css.slice(start, i) });
+				start = i + 1;
+			}
+		} else if (depth === 0 && css[i] === ";") {
+			start = i + 1;
+		}
+	}
+	return out;
+}
+
+describe("globals.css cascade", () => {
+	it("no unlayered global rule sets border-color, so border-<color> utilities apply", async () => {
+		const css = await buildUtilities(["border-red-500"]);
+		const global = (selector: string) => selector.split(",").some((part) => /^(\*|::?[a-z-]+|html|body)$/.test(part.trim()));
+		const offenders = unlayeredRules(css).filter((r) => global(r.selector) && /(^|[;\s{])border(-[a-z]+)?-color\s*:/.test(r.body));
+		assert.deepEqual(offenders.map((r) => r.selector), []);
+	});
+});
