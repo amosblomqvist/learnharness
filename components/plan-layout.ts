@@ -161,10 +161,13 @@ export function planToMermaid(
 		const to = ids.get(edge.to);
 		if (from !== undefined && to !== undefined) lines.push(`  ${from} --> ${to}`);
 	}
+	// One resolution for both decisions below: a node the map omits renders
+	// upcoming, so its box class AND its arrows must agree on that.
+	const resolvedStatus = (id: string) => statuses?.get(id) ?? "upcoming";
 	const grouped = new Map<string, string[]>();
 	for (const node of plan.nodes) {
 		const id = ids.get(node.id)!;
-		const cls = monochrome ? "mono" : (statuses?.get(node.id) ?? "upcoming");
+		const cls = monochrome ? "mono" : resolvedStatus(node.id);
 		const list = grouped.get(cls);
 		if (list) list.push(id);
 		else grouped.set(cls, [id]);
@@ -181,7 +184,7 @@ export function planToMermaid(
 			const to = ids.get(edge.to);
 			if (from === undefined || to === undefined) continue;
 			// White needs BOTH ends white: a gray box's outgoing arrows stay gray.
-			if (statuses?.get(edge.from) === "upcoming" || statuses?.get(edge.to) === "upcoming") {
+			if (resolvedStatus(edge.from) === "upcoming" || resolvedStatus(edge.to) === "upcoming") {
 				dimEdges.add(`${from}->${to}`);
 			}
 		}
