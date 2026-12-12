@@ -44,9 +44,12 @@ export interface AntigravityPromptContextPlan {
 	overflowed: boolean;
 	hasContextStore: boolean;
 	inlineTools: AntigravityInlineMcpTool[];
-	/** Overflow only: the oldest non-system message kept inline (whole or as
-	 *  head + tail). Every message before it is offloaded to the store. */
+	/** Overflow only: the oldest non-system message of the newest turns kept
+	 *  inline (whole or as head + tail). Every message before it except a
+	 *  pinned first message is offloaded to the store. */
 	firstKeptMessageIndex?: number;
+	/** Overflow only: the first message (the compaction summary) stayed inline. */
+	pinnedFirstMessage?: boolean;
 }
 
 function isContinuationByte(byte: number): boolean {
@@ -432,11 +435,13 @@ function buildContextHeader(
 }
 
 /** Plans a prompt guaranteed to fit `<= maxPromptBytes`. When overflowing, keeps as many complete newest turns
- *  verbatim as fit (or head+tail of an oversized single text turn) and offloads older entries to inline MCP tools. */
+ *  verbatim as fit (or head+tail of an oversized single text turn) and offloads older entries to inline MCP tools.
+ *  A full replay can pin its first message (the compaction summary) and a bridge text (the summary of the
+ *  offloaded span) ahead of the newest turns. */
 export function planAntigravityPromptContext(
 	allMessages: readonly Message[],
 	deltaMessages: readonly Message[],
-	options: { mountStoreForResume?: boolean; maxPromptBytes?: number } = {},
+	options: { mountStoreForResume?: boolean; maxPromptBytes?: number; pinFirstMessage?: boolean; bridge?: string } = {},
 ): AntigravityPromptContextPlan {
 	const maxPromptBytes = options.maxPromptBytes ?? ANTIGRAVITY_MAX_PROMPT_BYTES;
 	const deltaBlocks = toAntigravityPromptBlocks([...deltaMessages]);
@@ -485,18 +490,54 @@ export function planAntigravityPromptContext(
 	const contentBudget = Math.max(0, maxPromptBytes - maxHeaderBudget);
 	const includeUserLabel = deltaNonSystem.length > 1;
 
-	const keptEntries: AntigravityContextEntry[] = [];
-	const keptPromptBlocks: AcpPromptBlock[] = [];
-	for (let i = deltaEntries.length - 1; i >= 0; i--) {
-		const entry = deltaEntries[i]!;
-		const candidateBlock = formatEntryForPrompt(entry, includeUserLabel);
-		const candidatePrompt = mergeAdjacentTextBlocks([candidateBlock, ...keptPromptBlocks]);
-		if (antigravityPromptBytes(candidatePrompt) > contentBudget) break;
-		keptEntries.unshift(entry);
-		keptPromptBlocks.unshift(candidateBlock);
+	const pinnedEntries = options.pinFirstMessage && deltaMatchesSuffix && suffixOffset === 0
+		? deltaEntries.filter((entry) => entry.messageIndex === 0)
+		: [];
+	const fixedCandidate: AcpPromptBlock[] = [
+		...pinnedEntries.map((entry) => formatEntryForPrompt(entry, includeUserLabel)),
+		...(options.bridge ? [{ type: "text" as const, text: options.bridge }] : []),
+	];
+	const selectKept = (fixed: readonly AcpPromptBlock[], pinned: readonly AntigravityContextEntry[]) => {
+		const entries: AntigravityContextEntry[] = [];
+		const blocks: AcpPromptBlock[] = [];
+		const lowest = pinned.length;
+		const fits = (candidate: AcpPromptBlock, limit: number, header?: string) =>
+			antigravityPromptBytes([
+				...(header === undefined ? [] : [{ type: "text" as const, text: header }]),
+				...mergeAdjacentTextBlocks([...fixed, candidate, ...blocks]),
+			]) <= limit;
+		let i = deltaEntries.length - 1;
+		for (; i >= lowest; i--) {
+			const entry = deltaEntries[i]!;
+			const candidateBlock = formatEntryForPrompt(entry, includeUserLabel);
+			if (!fits(candidateBlock, contentBudget)) break;
+			entries.unshift(entry);
+			blocks.unshift(candidateBlock);
+		}
+		// Use the header reserve the offloaded-entry index leaves free.
+		for (; i >= lowest && entries.length > 0; i--) {
+			const entry = deltaEntries[i]!;
+			const candidateBlock = formatEntryForPrompt(entry, includeUserLabel);
+			const keptIds = new Set([...pinned, entry, ...entries].map((kept) => kept.id));
+			const header = buildContextHeader(storeEntries.filter((stored) => !keptIds.has(stored.id)), new Set(), maxHeaderBudget);
+			if (!fits(candidateBlock, maxPromptBytes, header)) break;
+			entries.unshift(entry);
+			blocks.unshift(candidateBlock);
+		}
+		return { entries, blocks };
+	};
+	const fixedFits = fixedCandidate.length > 0 &&
+		antigravityPromptBytes(mergeAdjacentTextBlocks(fixedCandidate)) <= contentBudget / 2;
+	let fixedBlocks: AcpPromptBlock[] = fixedFits ? fixedCandidate : [];
+	let pinned: AntigravityContextEntry[] = fixedFits ? pinnedEntries : [];
+	let { entries: keptEntries, blocks: keptPromptBlocks } = selectKept(fixedBlocks, pinned);
+	if (keptEntries.length === 0 && fixedBlocks.length > 0) {
+		fixedBlocks = [];
+		pinned = [];
+		({ entries: keptEntries, blocks: keptPromptBlocks } = selectKept([], []));
 	}
 
-	const keptIds = new Set(keptEntries.map((entry) => entry.id));
+	const keptIds = new Set([...pinned, ...keptEntries].map((entry) => entry.id));
 	const partiallyOmittedIds = new Set<string>();
 	const offloadedEntries = storeEntries.filter((entry) => !keptIds.has(entry.id));
 
@@ -538,7 +579,7 @@ export function planAntigravityPromptContext(
 	}
 
 	const headerText = buildContextHeader(offloadedEntries, partiallyOmittedIds, maxHeaderBudget);
-	const mergedKept = mergeAdjacentTextBlocks(keptPromptBlocks);
+	const mergedKept = mergeAdjacentTextBlocks([...fixedBlocks, ...keptPromptBlocks]);
 	while (
 		mergedKept.length > 0 &&
 		antigravityPromptBytes([{ type: "text", text: headerText }, ...mergedKept]) > maxPromptBytes
@@ -556,5 +597,6 @@ export function planAntigravityPromptContext(
 		hasContextStore: true,
 		inlineTools: createAntigravityContextTools(storeEntries),
 		firstKeptMessageIndex: keptEntries[0]?.messageIndex ?? allNonSystem.length,
+		...(pinned.length > 0 ? { pinnedFirstMessage: true } : {}),
 	};
 }

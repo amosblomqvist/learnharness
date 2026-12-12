@@ -22,6 +22,7 @@ import {
 import type { ThinkingLevel as AgentThinkingLevel } from "@earendil-works/pi-agent-core";
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { LhMessage } from "../../core/native-messages.ts";
+import { COMPACTED_HISTORY_HEADER } from "../../core/contracts/chat.ts";
 import {
 	formatAntigravityError,
 	spawnAcpClient,
@@ -35,7 +36,6 @@ import {
 } from "./acp-client.ts";
 import {
 	ANTIGRAVITY_CANCEL_GRACE_MS,
-	ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES,
 	ANTIGRAVITY_DISABLED_TOOLS,
 	ANTIGRAVITY_PROMPT_IDLE_TIMEOUT_MS,
 	ANTIGRAVITY_SYSTEM_PROMPT_FRAMING,
@@ -607,10 +607,17 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		// Main-chat cold replays summarize what they offload (compaction model).
 		const replaySummary = !this.sideChat && conversationSession(input.options) && !input.ackContextPreloading &&
 			antigravityReplaySummaryAvailable();
+		// A compacted transcript opens with its summary: cold replays keep it inline.
+		const firstMessage = nonSystemMessages[0];
+		const firstText = firstMessage?.role !== "user" ? undefined
+			: typeof firstMessage.content === "string" ? firstMessage.content
+			: firstMessage.content[0]?.type === "text" ? firstMessage.content[0].text : undefined;
+		const compactedHead = firstText?.startsWith(COMPACTED_HISTORY_HEADER) === true;
 		const planForMessages = (
 			deltaMessages: Message[],
 			mountStoreForResume: boolean,
 			coldReplay = false,
+			bridge?: string,
 		): AntigravityPromptContextPlan => {
 			if (input.ackContextPreloading) {
 				const inlineTools = mountStoreForResume ? createAntigravityContextTools(buildContextEntries(allMessages)) : [];
@@ -622,15 +629,22 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				};
 			}
 			let maxPromptBytes = ANTIGRAVITY_MAX_PROMPT_BYTES;
-			if (coldReplay && nonSystemMessages.length > 1) {
+			// The first pass of a summarized cold replay leaves room for the summary;
+			// the second pass carries it at its real size.
+			if (coldReplay && replaySummary && bridge === undefined && nonSystemMessages.length > 1) {
 				const newestMessage = nonSystemMessages.at(-1);
 				const newestBytes = newestMessage ? antigravityPromptBytes(toAntigravityPromptBlocks([newestMessage])) : 0;
-				const ceiling = ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES - (replaySummary ? REPLAY_SUMMARY_RESERVE_BYTES : 0);
+				const ceiling = ANTIGRAVITY_MAX_PROMPT_BYTES - REPLAY_SUMMARY_RESERVE_BYTES;
 				if (newestBytes <= ceiling - 16 * 1024) {
 					maxPromptBytes = ceiling;
 				}
 			}
-			return planAntigravityPromptContext(allMessages, deltaMessages, { mountStoreForResume, maxPromptBytes });
+			return planAntigravityPromptContext(allMessages, deltaMessages, {
+				mountStoreForResume,
+				maxPromptBytes,
+				pinFirstMessage: coldReplay && compactedHead,
+				...(bridge === undefined ? {} : { bridge }),
+			});
 		};
 
 		const initialDelta =
@@ -923,20 +937,17 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			}
 
 			if (!sessionResult) {
-				const fullPlan = planForMessages(allMessages, false, true);
+				let fullPlan = planForMessages(allMessages, false, true);
+				const summaryStart = fullPlan.pinnedFirstMessage ? 1 : 0;
+				const firstKept = fullPlan.firstKeptMessageIndex ?? 0;
+				if (replaySummary && fullPlan.overflowed && firstKept > summaryStart) {
+					const summary = await summarizeAntigravityReplay(input.options!.sessionId!, nonSystemMessages.slice(summaryStart, firstKept));
+					if (this.stopping || !this.client) return;
+					if (summary) fullPlan = planForMessages(allMessages, false, true, `${REPLAY_SUMMARY_LABEL}\n${summary}`);
+				}
 				await ensureInlineToolsMounted(fullPlan.inlineTools);
 				if (this.stopping || !this.client) return;
 				activePlan = fullPlan;
-				const firstKept = fullPlan.firstKeptMessageIndex ?? 0;
-				if (replaySummary && fullPlan.overflowed && firstKept > 0) {
-					const summary = await summarizeAntigravityReplay(input.options!.sessionId!, nonSystemMessages.slice(0, firstKept));
-					if (this.stopping || !this.client) return;
-					const [header, ...rest] = fullPlan.prompt;
-					const withSummary: AcpPromptBlock[] = summary && header
-						? [header, { type: "text", text: `${REPLAY_SUMMARY_LABEL}\n${summary}` }, ...rest]
-						: fullPlan.prompt;
-					if (antigravityPromptBytes(withSummary) <= ANTIGRAVITY_MAX_PROMPT_BYTES) activePlan = { ...fullPlan, prompt: withSummary };
-				}
 				this.checkpointRunDir = runDir;
 				this.contextWindow = undefined;
 				this.turn.setContextWindow(undefined);

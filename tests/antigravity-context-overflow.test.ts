@@ -188,3 +188,43 @@ test("inline context tools validate inputs, clamp bounds, and summarize very lon
 	assert.equal(meta.returnedBytes, 0);
 	assert.equal(meta.hasMore, false);
 });
+
+test("an overflowing replay fills the header reserve the offloaded-entry index leaves free", () => {
+	const messages: Message[] = [];
+	for (let i = 0; i < 30; i++) {
+		messages.push(user(`question ${i} ${"q".repeat(1_500)}`, i * 2));
+		messages.push(assistant(`answer ${i} ${"a".repeat(4_000)}`, i * 2 + 1));
+	}
+	const plan = planAntigravityPromptContext(messages, messages, { maxPromptBytes: 48_000 });
+	assert.equal(plan.overflowed, true);
+	const bytes = antigravityPromptBytes(plan.prompt);
+	// The index needs about 7 KB of its 16 KB reserve; the kept turns use the rest.
+	assert.ok(bytes <= 48_000);
+	assert.ok(bytes > 48_000 - 5_600, `only ${bytes} of 48000 bytes used`);
+});
+
+test("a full replay pins the compaction summary and the bridge summary ahead of the newest turns", () => {
+	const summary = user(`[SESSION HISTORY COMPACTED] summary\n\n${"s".repeat(2_000)} COMPACTION_SUMMARY_SENTINEL`, 0);
+	const messages: Message[] = [summary];
+	for (let i = 0; i < 60; i++) {
+		messages.push(user(`question ${i} ${"q".repeat(1_500)}`, i * 2 + 1));
+		messages.push(assistant(`answer ${i} ${"a".repeat(4_000)}`, i * 2 + 2));
+	}
+	const text = (plan: ReturnType<typeof planAntigravityPromptContext>) =>
+		plan.prompt.filter((b): b is { type: "text"; text: string } => b.type === "text").map((b) => b.text).join("");
+
+	const unpinned = planAntigravityPromptContext(messages, messages, { maxPromptBytes: 48_000 });
+	assert.equal(text(unpinned).includes("COMPACTION_SUMMARY_SENTINEL"), false, "without pinning the oldest message is offloaded first");
+
+	const pinned = planAntigravityPromptContext(messages, messages, { maxPromptBytes: 48_000, pinFirstMessage: true, bridge: "BRIDGE_SENTINEL" });
+	assert.equal(pinned.overflowed, true);
+	assert.equal(pinned.pinnedFirstMessage, true);
+	assert.ok(antigravityPromptBytes(pinned.prompt) <= 48_000);
+	const pinnedText = text(pinned);
+	const at = (needle: string) => pinnedText.indexOf(needle);
+	assert.ok(at("COMPACTION_SUMMARY_SENTINEL") > 0);
+	assert.ok(at("COMPACTION_SUMMARY_SENTINEL") < at("BRIDGE_SENTINEL"), "the compaction summary precedes the bridge");
+	assert.ok(at("BRIDGE_SENTINEL") < at("answer 59"), "the bridge precedes the newest turns");
+	assert.ok(pinned.firstKeptMessageIndex! > 1);
+	assert.ok(!/entry-0 \(/.test(pinnedText), "the pinned summary is not listed as offloaded");
+});

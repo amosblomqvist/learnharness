@@ -20,9 +20,9 @@ const REMAINING_DEFAULT_FACTORS = [
 	{
 		factor: "Unavoidable cold-start replays",
 		behavior:
-			"Model ID switches, history edits, or pruned/expired checkpoints start a fresh session/new with serialized [user]/[assistant]/[tool call] history (capped at 64 KB inline + read-only MCP store).",
+			"Model ID switches, history edits, or pruned/expired checkpoints start a fresh session/new with serialized [user]/[assistant]/[tool call] history (up to the 190 KB request limit inline + read-only MCP store).",
 		reason:
-			"Frequent synthetic replays look less like native editor continuation and more like stateless host replay.",
+			"Frequent synthetic replays look less like native editor continuation and more like stateless host replay; replays near the request limit make each one larger.",
 		impact: "Low to moderate",
 	},
 	{
@@ -152,8 +152,8 @@ export function AntigravityRiskDetails() {
 						sending only new user deltas.
 					</li>
 					<li>
-						<strong className="font-medium text-foreground">Bounded cold-start replays:</strong> Unavoidable multi-turn cold replays
-						apply a 64 KB soft inline cap, offloading older turns to the local read-only Inline-MCP context store.
+						<strong className="font-medium text-foreground">Single-prompt cold-start replays:</strong> Unavoidable cold replays
+						are one prompt within the 190 KB request limit; older turns go to the local read-only Inline-MCP context store.
 					</li>
 					<li>
 						<strong className="font-medium text-foreground">Isolated side-question threads:</strong> Follow-ups and retries within

@@ -21,7 +21,6 @@ import type { AcpPromptBlock } from "../src/agent/antigravity/acp-client.ts";
 import { createAntigravityAuthManager } from "../src/agent/antigravity/auth.ts";
 import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
 import { ensureAntigravityProfile } from "../src/agent/antigravity/profile.ts";
-import { ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES } from "../src/agent/antigravity/constants.ts";
 import { ANTIGRAVITY_CONTEXT_READ_TOOL_NAME, ANTIGRAVITY_CONTEXT_SEARCH_TOOL_NAME } from "../src/agent/antigravity/context-overflow.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityPromptBytes } from "../src/agent/antigravity/prompt-budget.ts";
 import { planAntigravityPromptTransfer } from "../src/agent/antigravity/prompt-transfer.ts";
@@ -43,6 +42,7 @@ import {
 import { streamSideAnswer } from "../src/agent/side-chat.ts";
 import { createAntigravityStream, formatAntigravitySystemPromptAppend, shutdownAntigravityProcesses } from "../src/agent/antigravity/stream.ts";
 import { setAntigravityReplaySummarizer } from "../src/agent/antigravity/replay-summary.ts";
+import { COMPACTED_HISTORY_HEADER } from "../src/core/contracts/chat.ts";
 import { toAntigravityPromptBlocks } from "../src/agent/antigravity/transcript.ts";
 
 const runtime: ResolvedAntigravityRuntime = {
@@ -1078,7 +1078,7 @@ test("multi-checkpoint fork fallback uses the older candidate's own runDir cwd",
 	assert.equal(forks[1]?.cwd, path.join(olderRunDir, "cwd"));
 });
 
-test("multi-turn cold-start replay over 64 KB offloads older turns while single turns up to 190 KB stay verbatim inline", async (t) => {
+test("cold-start replays up to the 190 KB request limit stay verbatim inline, single turns and multi-turn histories alike", async (t) => {
 	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
 	const agy = harness(t, cliRuntime);
 
@@ -1086,26 +1086,22 @@ test("multi-turn cold-start replay over 64 KB offloads older turns while single 
 	const singleLarge = { ...initialUser, content: `SINGLE_80K ${"x".repeat(80 * 1024)}` };
 	const singleReply = stopped(await collect(agy.stream()(model, context([singleLarge]), { ...conversationOptions, metadata: { lhConversation: false } })));
 	assert.equal(agy.prompts().length, 1);
-	assert.equal(antigravityPromptBytes(agy.prompts()[0]!.prompt) > ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES, true);
+	assert.equal(antigravityPromptBytes(agy.prompts()[0]!.prompt) > 64 * 1024, true);
 
-	// 2. Multi-turn cold start between 64 KB and 190 KB (with a small newest user message) offloads older turns to inline MCP.
+	// 2. A multi-turn cold start between 64 KB and 190 KB keeps every turn inline without the context store.
 	const sentinel = "OLD_SENTINEL_70KB";
 	const oldMsg: UserMessage = { role: "user", content: `${sentinel} ${"y".repeat(75 * 1024)}`, timestamp: 1 };
 	const midReply = fauxAssistantMessage([{ type: "text", text: "Middle reply." }]);
 	const smallLatest: UserMessage = { role: "user", content: `Find ${sentinel}`, timestamp: 3 };
 	const multiContext = context([oldMsg, midReply, smallLatest]);
 	const fullBytes = antigravityPromptBytes(toAntigravityPromptBlocks(multiContext.messages));
-	assert.ok(fullBytes > ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES && fullBytes < ANTIGRAVITY_MAX_PROMPT_BYTES);
+	assert.ok(fullBytes > 64 * 1024 && fullBytes < ANTIGRAVITY_MAX_PROMPT_BYTES);
 
-	const events = await collect(agy.stream({
-		FAKE_ACP_FORK: "1",
-		FAKE_ACP_STREAM_MODE: "inline-context-mcp",
-		FAKE_ACP_SEARCH_QUERY: sentinel,
-	})(model, multiContext, conversationOptions));
-	const reply = stopped(events);
-	assert.equal(antigravityPromptBytes(agy.prompts().at(-1)!.prompt) <= ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES, true);
-	assert.equal(reply.content.filter((b) => b.type === "text").map((b) => b.text).join("").includes(sentinel), true);
-	assert.equal(readAntigravityCheckpoint(agy.profileDir, conversationOptions.sessionId!)?.hasContextStore, true);
+	stopped(await collect(agy.stream({ FAKE_ACP_FORK: "1" })(model, multiContext, conversationOptions)));
+	const replayText = agy.prompts().at(-1)!.prompt.map((block) => block.type === "text" ? block.text : "").join("");
+	assert.ok(replayText.includes(oldMsg.content as string), "the oldest turn travels verbatim");
+	assert.equal(replayText.includes("[LearnHarness session context store]"), false);
+	assert.notEqual(readAntigravityCheckpoint(agy.profileDir, conversationOptions.sessionId!)?.hasContextStore, true);
 	void singleReply;
 });
 
@@ -1211,7 +1207,7 @@ test("side-chat threads continue via isolated session/fork deltas across thinkin
 	assert.ok(lastPromptText.includes(q4Text));
 });
 
-test("a main-chat cold replay over 64 KB carries one cached summary of the offloaded turns", async (t) => {
+test("a main-chat cold replay over the request limit carries one cached summary of the offloaded turns", async (t) => {
 	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
 	const calls: { chatId: string; messages: number }[] = [];
 	setAntigravityReplaySummarizer(async (chatId, messages) => {
@@ -1220,7 +1216,7 @@ test("a main-chat cold replay over 64 KB carries one cached summary of the offlo
 	});
 	t.after(() => setAntigravityReplaySummarizer(undefined));
 
-	const oldMsg: UserMessage = { role: "user", content: `OLD ${"y".repeat(75 * 1024)}`, timestamp: 1 };
+	const oldMsg: UserMessage = { role: "user", content: `OLD ${"y".repeat(200 * 1024)}`, timestamp: 1 };
 	const midReply = fauxAssistantMessage([{ type: "text", text: "Middle reply." }]);
 	const latest: UserMessage = { role: "user", content: "What did I ask first?", timestamp: 3 };
 	const replay = context([oldMsg, midReply, latest]);
@@ -1232,7 +1228,8 @@ test("a main-chat cold replay over 64 KB carries one cached summary of the offlo
 	assert.match(text, /Summary of the earlier conversation offloaded to the context store/);
 	assert.match(text, /REPLAY_SUMMARY_SENTINEL/);
 	assert.ok(text.includes("What did I ask first?"), "the newest turn stays verbatim");
-	assert.ok(antigravityPromptBytes(prompt) <= ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES);
+	assert.ok(antigravityPromptBytes(prompt) <= ANTIGRAVITY_MAX_PROMPT_BYTES);
+	assert.ok(text.includes("Middle reply."), "the second pass keeps the newest turns beside the summary");
 	assert.deepEqual(calls, [{ chatId: conversationOptions.sessionId!, messages: 1 }], "only the offloaded opening turn is summarized");
 
 	// A second cold start of the same history (fresh profile, no checkpoint) reuses the summary.
@@ -1246,6 +1243,31 @@ test("a main-chat cold replay over 64 KB carries one cached summary of the offlo
 	stopped(await collect(plain.stream({ FAKE_ACP_FORK: "1" })(model, replay, { ...conversationOptions, metadata: { lhConversation: false } })));
 	assert.doesNotMatch(plain.prompts().at(-1)!.prompt.map((block) => block.type === "text" ? block.text : "").join("\n"), /REPLAY_SUMMARY_SENTINEL/);
 	assert.equal(calls.length, 1);
+});
+
+test("a cold replay of a compacted chat keeps the compaction summary inline and summarizes only the span after it", async (t) => {
+	const cliRuntime: ResolvedAntigravityRuntime = { ...runtime, kind: "cli", args: [...runtime.args, "acp"] };
+	const summarized: string[][] = [];
+	setAntigravityReplaySummarizer(async (_chatId, messages) => {
+		summarized.push(messages.map((message) => JSON.stringify(message.content).slice(0, 40)));
+		return "BRIDGE_SENTINEL";
+	});
+	t.after(() => setAntigravityReplaySummarizer(undefined));
+
+	const head: UserMessage = { role: "user", content: `${COMPACTED_HISTORY_HEADER}\n\n${"s".repeat(2_000)} COMPACTION_SUMMARY_SENTINEL`, timestamp: 0 };
+	const oldMsg: UserMessage = { role: "user", content: `OLD ${"y".repeat(200 * 1024)}`, timestamp: 1 };
+	const midReply = fauxAssistantMessage([{ type: "text", text: "Middle reply." }]);
+	const latest: UserMessage = { role: "user", content: "What did we cover?", timestamp: 3 };
+
+	const agy = harness(t, cliRuntime);
+	stopped(await collect(agy.stream({ FAKE_ACP_FORK: "1" })(model, context([head, oldMsg, midReply, latest]), conversationOptions)));
+	const text = agy.prompts().at(-1)!.prompt.map((block) => block.type === "text" ? block.text : "").join("");
+	assert.ok(text.includes("COMPACTION_SUMMARY_SENTINEL"), "the compaction summary stays inline");
+	assert.ok(text.indexOf("COMPACTION_SUMMARY_SENTINEL") < text.indexOf("BRIDGE_SENTINEL"));
+	assert.ok(text.indexOf("BRIDGE_SENTINEL") < text.indexOf("What did we cover?"));
+	assert.equal(summarized.length, 1);
+	assert.equal(summarized[0]!.length, 1, "only the offloaded turn after the compaction summary is summarized");
+	assert.ok(summarized[0]![0]!.includes("OLD"));
 });
 
 test("a failed prompt explains a used-up quota of the selected model's group", async (t) => {

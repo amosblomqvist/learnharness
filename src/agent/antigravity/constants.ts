@@ -24,9 +24,6 @@ export const ANTIGRAVITY_SET_CONFIG_TIMEOUT_MS = 10_000;
 export const ANTIGRAVITY_CANCEL_GRACE_MS = 2_000;
 /** Maximum silence during model generation, excluding held LearnHarness tools. */
 export const ANTIGRAVITY_PROMPT_IDLE_TIMEOUT_MS = 3 * 60_000;
-/** Soft inline byte ceiling for multi-turn cold-start transcript replays when ACK
- *  preloading is off; older turns offload to the local read-only MCP context store. */
-export const ANTIGRAVITY_COLD_REPLAY_INLINE_BYTES = 64 * 1024;
 /** Local orphan-reap ceiling for ACP processes parked without conversation continuation. */
 export const ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS = 10 * 60_000;
 export const ANTIGRAVITY_MCP_TOOL_TIMEOUT_MS = 30 * 60_000;

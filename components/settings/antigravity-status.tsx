@@ -1211,7 +1211,7 @@ export function AntigravityInstallationStatus() {
 								<li>
 									<strong className="font-medium text-foreground">Low (default):</strong> Interactive chat and side questions
 									over agy acp with declared LearnHarness MCP tools only,
-									native session/fork checkpoints, 64 KB bounded cold-start
+									native session/fork checkpoints, single-prompt cold-start
 									replays with the local read-only MCP context store, a 15-minute quota cache, and no hidden retries or
 									background probes.
 								</li>
