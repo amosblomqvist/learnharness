@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, describe, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { setDictationActive } from "../components/dictation-state.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
@@ -431,4 +431,153 @@ for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} show
 	await click(byTest("dictation-language-multi"));
 	assert.equal(f.state.record.dictation?.language, "multi");
 	assert.match(trigger().textContent!, /Automatic/);
+});
+
+describe("Language switch settings", () => {
+	const secondTrigger = () => byTest("dictation-second-language");
+	const modeTrigger = () => byTest("dictation-switch-mode");
+	const secondRow = () => byTest("row-dictation-second-language");
+	const modeRow = () => byTest("row-dictation-switch-mode");
+	const hintOf = (row: HTMLElement) => row.querySelector(".font-prose")!.nextElementSibling?.textContent ?? null;
+	async function switchFixture(dictation: UserSettings["dictation"]) {
+		const f = await fixture();
+		f.state.record.dictation = dictation;
+		await act(async () => { notifySettingsSaved("dictation"); });
+		const { DictationSwitchSettings } = await import("../components/settings/dictation-settings.tsx");
+		await f.render(<DictationSwitchSettings />);
+		return f;
+	}
+
+	test("the rows use the approved labels and help line", async () => {
+		await switchFixture({ engine: "deepgram", language: "en" });
+		assert.equal(secondRow().querySelector(".font-prose")!.textContent, "Second language");
+		assert.equal(hintOf(secondRow()), "Switch to this language while dictating. Pause briefly when you switch.");
+		assert.match(secondTrigger().textContent!, /^None/);
+		assert.equal(modeRow().querySelector(".font-prose")!.textContent, "Switch key");
+		assert.equal(hintOf(modeRow()), null);
+		assert.match(modeTrigger().textContent!, /^Press to switch/);
+		assert.equal(secondTrigger().disabled, false);
+		assert.equal(modeTrigger().disabled, true, "no second language: the switch key cannot work");
+		assert.doesNotMatch(secondRow().className, /opacity-40/);
+	});
+
+	test("with no second language the switch key row is greyed and its menu cannot open", async () => {
+		await switchFixture({ engine: "deepgram", language: "en" });
+		assert.match(modeRow().className, /opacity-40/);
+		assert.equal(modeTrigger().disabled, true);
+		await click(modeTrigger());
+		assert.equal(byTest("dictation-switch-mode-menu"), null);
+		assert.doesNotMatch(secondRow().className, /opacity-40/);
+		assert.equal(hintOf(secondRow()), "Switch to this language while dictating. Pause briefly when you switch.");
+	});
+
+	test("choosing a second language makes the switch key row usable with the saved mode", async () => {
+		const f = await switchFixture({ engine: "deepgram", language: "en", switchMode: "hold" });
+		await click(secondTrigger());
+		await click(byTest("dictation-second-language-zh"));
+		assert.equal(f.state.record.dictation?.secondLanguage, "zh");
+		assert.doesNotMatch(modeRow().className, /opacity-40/);
+		assert.equal(modeTrigger().disabled, false);
+		assert.match(modeTrigger().textContent!, /^Hold to speak/);
+		await click(modeTrigger());
+		assert.ok(byTest("dictation-switch-mode-menu"));
+	});
+
+	test("a saved Hold to speak stays shown and saved while no second language is set", async () => {
+		const f = await switchFixture({ engine: "deepgram", language: "en", switchMode: "hold" });
+		assert.equal(modeTrigger().disabled, true);
+		assert.match(modeRow().className, /opacity-40/);
+		assert.match(modeTrigger().textContent!, /^Hold to speak/);
+		assert.deepEqual(f.state.writes, [], "greying never rewrites settings");
+		assert.equal(f.state.record.dictation?.switchMode, "hold");
+	});
+
+	test("None is first; the list has no Multilingual and not the dictation language", async () => {
+		const f = await switchFixture({ engine: "deepgram", language: "en" });
+		await click(secondTrigger());
+		const options = [...document.querySelectorAll('[data-testid="dictation-second-language-list"] button')];
+		assert.equal(options[0]!.textContent, "None");
+		assert.equal(options[0]!.getAttribute("data-testid"), "dictation-second-language-none");
+		assert.equal(byTest("dictation-second-language-multi"), null);
+		assert.equal(byTest("dictation-second-language-en"), null);
+		const english = DICTATION_LANGUAGES.filter(item => item.code === "en" || item.code.startsWith("en-")).length;
+		assert.equal(options.length, DICTATION_LANGUAGES.length - english, "None replaces Multilingual and the dictation language with its aliases");
+		await click(byTest("dictation-second-language-zh"));
+		assert.equal(f.state.record.dictation?.secondLanguage, "zh");
+		assert.equal(f.state.record.dictation?.language, "en");
+		assert.match(secondTrigger().textContent!, /Chinese/);
+		await click(secondTrigger());
+		await click(byTest("dictation-second-language-none"));
+		assert.equal(f.state.record.dictation?.secondLanguage, undefined, "None is saved as no second language");
+		assert.match(secondTrigger().textContent!, /^None/);
+	});
+
+	test("the list leaves out aliases of the dictation language but keeps other entries with the same base code", async () => {
+		await switchFixture({ engine: "deepgram", language: "zh-CN" });
+		await click(secondTrigger());
+		for (const code of ["zh", "zh-CN", "zh-Hans"]) assert.equal(byTest(`dictation-second-language-${code}`), null, code);
+		for (const code of ["zh-HK", "zh-TW", "zh-Hant"]) assert.ok(byTest(`dictation-second-language-${code}`), code);
+	});
+
+	test("the rows are greyed with a note for Multilingual and other engines, and the saved value survives", async () => {
+		const f = await switchFixture({ engine: "deepgram", language: "multi", secondLanguage: "zh" });
+		assert.match(secondRow().className, /opacity-40/);
+		assert.equal(hintOf(secondRow()), "Not available with Multilingual.");
+		assert.equal(secondTrigger().disabled, true);
+		assert.match(secondTrigger().textContent!, /Chinese/);
+		assert.match(modeRow().className, /opacity-40/);
+		assert.equal(modeTrigger().disabled, true);
+		for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
+			f.state.record.dictation = { engine, language: "en", secondLanguage: "zh" };
+			await act(async () => { notifySettingsSaved("dictation"); });
+			assert.equal(hintOf(secondRow()), "Works with Deepgram only.", engine);
+			assert.equal(secondTrigger().disabled, true);
+			assert.equal(modeTrigger().disabled, true);
+			assert.match(secondTrigger().textContent!, /Chinese/);
+		}
+		f.state.record.dictation = { engine: "deepgram", language: "en", secondLanguage: "zh" };
+		await act(async () => { notifySettingsSaved("dictation"); });
+		assert.equal(hintOf(secondRow()), "Switch to this language while dictating. Pause briefly when you switch.");
+		assert.equal(secondTrigger().disabled, false);
+		assert.match(secondTrigger().textContent!, /Chinese/);
+		assert.deepEqual(f.state.writes, [], "greying never rewrites the saved second language");
+	});
+
+	test("the switch key menu offers Press to switch and Hold to speak", async () => {
+		const f = await switchFixture({ engine: "deepgram", language: "en", secondLanguage: "zh" });
+		await click(modeTrigger());
+		const menuEl = byTest("dictation-switch-mode-menu");
+		assert.deepEqual([...menuEl.querySelectorAll("button")].map(item => item.firstElementChild!.textContent), ["Press to switch", "Hold to speak"]);
+		await click(byTest("dictation-switch-mode-hold"));
+		assert.equal(f.state.record.dictation?.switchMode, "hold");
+		assert.equal(f.state.record.dictation?.secondLanguage, "zh");
+		assert.match(modeTrigger().textContent!, /^Hold to speak/);
+	});
+
+	test("the rows are locked while recording", async () => {
+		await switchFixture({ engine: "deepgram", language: "en", secondLanguage: "zh" });
+		await click(secondTrigger());
+		assert.ok(byTest("dictation-second-language-menu"));
+		await act(async () => { setDictationActive(true); });
+		assert.equal(byTest("dictation-second-language-menu"), null);
+		assert.equal(secondTrigger().disabled, true);
+		assert.equal(modeTrigger().disabled, true);
+		assert.match(secondRow().className, /opacity-40/);
+		assert.match(modeRow().className, /opacity-40/);
+		await act(async () => { setDictationActive(false); });
+		assert.equal(secondTrigger().disabled, false);
+		assert.equal(modeTrigger().disabled, false);
+	});
+
+	for (const engine of ["deepgram", "parakeet"] as const) test(`the Dictation group shows the switch rows for ${engine}`, async () => {
+		const f = await fixture();
+		f.state.record.dictation = { engine, language: "en" };
+		await act(async () => { notifySettingsSaved("dictation"); });
+		const { KeysSection } = await import("../components/settings/keys-section.tsx");
+		await f.render(<KeysSection />);
+		const group = byTest("group-dictation");
+		assert.ok(group.querySelector('[data-testid="row-dictation-second-language"]'));
+		assert.ok(group.querySelector('[data-testid="row-dictation-switch-mode"]'));
+		assert.equal(secondTrigger().disabled, engine !== "deepgram");
+	});
 });
