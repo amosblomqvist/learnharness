@@ -26,6 +26,7 @@ const { POST } = await import("../app/api/graph/coverage/extract/route.ts");
 const { extraction, sessionCoverage, stores } = await import("../src/server/index.ts");
 const { piModels } = await import("../src/agent/models.ts");
 const { chatGPTModels } = await import("../src/agent/chatgpt-bridge.ts");
+const { triggerExtraction } = await import("../src/server/turn-service.ts");
 
 function assistant(id: string, text: string): LhMessage {
 	return {
@@ -163,6 +164,67 @@ it("real admitted run uses configured chunk size, observes single-flight, and ch
 		release();
 		await done;
 		extraction.startExtraction = originalStart;
+		piModels().deleteProvider(provider);
+	}
+});
+
+/** The automatic trigger is skipped under NODE_ENV=test (scripted chats are
+ *  fixtures). Lift the guard for one call, the compaction-service precedent;
+ *  the guard is read synchronously at entry, so it is restored at once. */
+function triggerOutsideTestMode(chatId: string, chunkTokens: number) {
+	const env: Record<string, string | undefined> = process.env;
+	const original = env.NODE_ENV;
+	env.NODE_ENV = "development";
+	try {
+		triggerExtraction(stores, extraction, chatId, chunkTokens);
+	} finally {
+		if (original === undefined) delete env.NODE_ENV;
+		else env.NODE_ENV = original;
+	}
+}
+
+async function settledLastError(chatId: string): Promise<string | null> {
+	for (let i = 0; i < 100 && sessionCoverage(chatId)?.running; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	return sessionCoverage(chatId)?.lastError ?? null;
+}
+
+it("the automatic trigger records a readiness refusal as the session's lastError (#1167)", async () => {
+	const big = [assistant("a1", "A concept worth extracting. ".repeat(80))];
+
+	stores.settingsStore.writeSettings({ version: 1 });
+	const unconfigured = chat(big);
+	triggerOutsideTestMode(unconfigured, 100);
+	assert.equal(await settledLastError(unconfigured), "No model configured — set up your models first", "an unconfigured background slot is not silent");
+
+	stores.settingsStore.writeSettings({ version: 1, models: { cheap: { model: { provider: "openai", id: "fixture-not-in-catalog" } } } });
+	const keyless = chat(big);
+	triggerOutsideTestMode(keyless, 100);
+	const lastError = await settledLastError(keyless);
+	assert.equal(lastError, "No OpenAI key is set — add one in Settings → Providers", "the refusal envelope's own text");
+	assert.equal(sessionCoverage(keyless)?.uncoveredCount, 1, "a refusal still extracts nothing");
+	assert.equal(stores.graphStore.readCoverage().filter((entry) => entry.chatId === keyless).length, 0);
+
+	// Below the chunk budget nothing runs, so nothing is refused or recorded.
+	const quiet = chat([assistant("a1", "Short.")]);
+	triggerOutsideTestMode(quiet, 4096);
+	assert.equal(await settledLastError(quiet), null);
+
+	// A later admitted run clears it, like any other recorded failure.
+	const faux = createFauxCore({});
+	const provider = "extraction-refusal-fixture";
+	const model = { ...faux.getModel(), provider, id: "fixture" };
+	faux.setResponses([
+		() => fauxAssistantMessage([fauxToolCall("submit_findings", { propositions: [], chains: [] })], { stopReason: "toolUse" }),
+		() => fauxAssistantMessage([fauxToolCall("submit_review", { links: [] })], { stopReason: "toolUse" }),
+	]);
+	piModels().setProvider(createProvider({ id: provider, models: [model], auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } }, api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
+	try {
+		stores.settingsStore.writeSettings({ version: 1, models: { cheap: { model: { provider, id: model.id } } } });
+		triggerOutsideTestMode(keyless, 100);
+		assert.equal(await settledLastError(keyless), null);
+		assert.equal(sessionCoverage(keyless)?.uncoveredCount, 0, "the run itself went through");
+	} finally {
 		piModels().deleteProvider(provider);
 	}
 });

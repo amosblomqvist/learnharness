@@ -688,7 +688,8 @@ function extractionErrors(): Map<string, string> {
 	return (g.__lhExtractionErrors ??= new Map());
 }
 
-function setExtractionError(chatId: string, message: string): void {
+/** Record a sanitized extraction failure for a chat (newest write wins). */
+export function setExtractionError(chatId: string, message: string): void {
 	const map = extractionErrors();
 	if (map.has(chatId)) map.delete(chatId);
 	map.set(chatId, message);
