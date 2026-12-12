@@ -28,8 +28,9 @@
  */
 
 import { Value } from "typebox/value";
-import type { TSchema } from "typebox";
+import type { Static, TSchema } from "typebox";
 import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
+import { practiceProblemInputSchema } from "./practice-problems.ts";
 import { healEncodedArguments } from "./argument-heal.ts";
 import { probeDoneInputSchema, type ProbeDoneInput } from "./contracts/probe.ts";
 import { readPluginQuestionSnapshot, type PluginQuestionSnapshot } from "./plugin-questions.ts";
@@ -134,5 +135,19 @@ export function parseQuestionInput(tool: string, input: unknown): QuizToolInput 
 
 /** probe_done parse — the core-owned schema the tool itself declares. */
 export function parseProbeDoneInput(input: unknown): ProbeDoneInput | undefined {
-	return boundaryParse<ProbeDoneInput>(probeDoneInputSchema, input);
+	// The display mirror of the boundary heal (the tool-parts law): the
+	// assessment is free-form model prose and the record keeps RAW
+	// arguments, so the CR padding wobble heals here like its quiz/ask/
+	// explain siblings (the 2026-12-02 GLM padding).
+	return boundaryParse<ProbeDoneInput>(probeDoneInputSchema, healEncodedArguments(input, probeDoneInputSchema));
+}
+
+/** Practice problem parse for DISPLAY: the pose statement is learner-facing
+ * model prose and the record keeps RAW arguments, so the CR padding wobble
+ * heals here like its question siblings (the tool-parts law, 2026-12-02).
+ * The boundary schema doubles as the display schema — anything that passed
+ * the practice boundary parses here. */
+type ProblemInput = Static<typeof practiceProblemInputSchema>;
+export function parseProblemInput(input: unknown): ProblemInput | undefined {
+	return boundaryParse<ProblemInput>(practiceProblemInputSchema, healEncodedArguments(input, practiceProblemInputSchema));
 }

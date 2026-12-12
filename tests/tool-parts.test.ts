@@ -475,4 +475,16 @@ describe("over-escaped command recovery after shape parsing", () => {
 		assert.ok(parsed, "parses");
 		assert.equal(parsed.question, matrix);
 	});
+
+	it("parseProbeDoneInput heals the CR padding mirror on read (the tool-parts law)", () => {
+		const parsed = parseProbeDoneInput({
+			assessment: {
+				strands: [{ strand: "梯度下降\r:更新方向", assessment: "已掌握\r,可继续" }],
+				summary: "从梯度下降\r开始教",
+			},
+		});
+		assert.ok(parsed, "the padded probe record must parse");
+		assert.equal(parsed?.assessment.strands[0]?.strand, "梯度下降:更新方向");
+		assert.equal(parsed?.assessment.summary, "从梯度下降开始教");
+	});
 });
