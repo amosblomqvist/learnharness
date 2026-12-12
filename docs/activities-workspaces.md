@@ -14,7 +14,7 @@ The Activities page (`/activities`) lists two kinds of cards.
 - it is active,
 - it has at least one `placeAction({ location: "sidebar" })` placement.
 
-Each eligible plugin gets an "Entry point" row in Settings → Community plugins with two options, Sidebar and Activities. The default is Activities. The setting is stored as `general.sidebarPlugins`, the list of plugin IDs the user keeps in the sidebar. An eligible plugin whose ID is absent from the list goes to Activities. The logic lives in `src/core/plugin-entry-points.ts`.
+Each eligible plugin gets an "Entry point" row on its detail page in Settings → Plugins, with two options, Sidebar and Activities. The default is Activities. The setting is stored as `general.sidebarPlugins`, the list of plugin IDs the user keeps in the sidebar. An eligible plugin whose ID is absent from the list goes to Activities. The logic lives in `src/core/plugin-entry-points.ts`.
 
 When a plugin is in Activities, the host hides its sidebar buttons and shows each of its sidebar placements as one card. The card shows the action's `name` and `icon`, the plugin's manifest `name` and `description`, and a "Plugin" badge. Readme opens the plugin's `README.md` in a dialog. Without one, the dialog shows the manifest name and description. Open, on the card or in that dialog, runs the same action the sidebar button would run, with the same context, `{ placement: "sidebar", surface: "sidebar" }`. The action's `disabled` predicate is evaluated with that context, and a busy action disables its card.
 

@@ -26,7 +26,7 @@ describe("plugin view host shell", () => {
 			await f.click(f.document.querySelector<HTMLButtonElement>('[aria-label="Plugin settings"]')!);
 			assert.equal(settingsMounts, 1);
 			assert.ok(f.document.body.textContent?.includes("Fixture settings content"));
-			assert.equal(f.document.querySelector('[data-testid="settings-nav-plugin:fixture"]')?.getAttribute("aria-current"), "true");
+			assert.equal(f.document.querySelector('[data-testid="settings-nav-plugins"]')?.getAttribute("aria-current"), "true");
 		} finally { await f.close(); }
 	});
 });

@@ -70,6 +70,13 @@ async function withDialog(
 }
 
 const pick = (id: string) => `[data-testid="plugin-entry-point-${id}"] [data-option-value="sidebar"]`;
+type Click = (selector: string) => Promise<void>;
+/** The entry point setting lives on the plugin's detail page. */
+async function choose(click: Click, id: string) {
+	await click(`[data-testid="plugin-${id}"] button`);
+	await click(pick(id));
+	await click('[data-testid="plugins-breadcrumb-root"]');
+}
 
 it("two quick entry point choices on different plugins both persist, even with the first write unacknowledged", async () => {
 	let acknowledge!: () => void;
@@ -77,8 +84,8 @@ it("two quick entry point choices on different plugins both persist, even with t
 		if (index === 0) await new Promise<void>(resolve => { acknowledge = resolve; });
 		return null;
 	}, async ({ writes, click }) => {
-		await click(pick("one"));
-		await click(pick("two"));
+		await choose(click, "one");
+		await choose(click, "two");
 		await act(async () => acknowledge());
 		assert.equal(writes.length, 2);
 		assert.deepEqual(writes[0]!.sidebarPlugins, ["one"]);
@@ -92,7 +99,7 @@ it("a General toggle clicked while an entry point write is in flight keeps the e
 		if (index === 0) await new Promise<void>(resolve => { acknowledge = resolve; });
 		return null;
 	}, async ({ writes, click }) => {
-		await click(pick("one"));
+		await choose(click, "one");
 		await click('[data-testid="settings-nav-general"]');
 		await click('[data-testid="row-activities"] [role="switch"]');
 		await click('[data-testid="row-notes"] [role="switch"]');
@@ -109,8 +116,8 @@ it("a General toggle clicked while an entry point write is in flight keeps the e
 
 it("a failed entry point write does not wedge the queue", async () => {
 	await withDialog(async (_body, index) => (index === 0 ? new Response("{}", { status: 500 }) : null), async ({ writes, click }) => {
-		await click(pick("one"));
-		await click(pick("two"));
+		await choose(click, "one");
+		await choose(click, "two");
 		assert.equal(writes.length, 2);
 		assert.ok(writes[1]!.sidebarPlugins?.includes("two"));
 	});

@@ -5,7 +5,7 @@ import type { Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { PluginsContext } from "../components/plugins.tsx";
 import type { FrontendPlugin, PluginSnapshot } from "../components/plugin-manager.ts";
-import { PluginsSection } from "../components/settings/plugins-section.tsx";
+import { PluginsPage } from "../components/settings/plugins/plugins-page.tsx";
 import { _resetGeneralSettingsForTest, _setGeneralSettingsForTest } from "../components/settings/general-settings.ts";
 import type { PluginInfo } from "../src/core/index.ts";
 
@@ -39,7 +39,7 @@ function plugin(id: string, origin: "core" | "community", location: "sidebar" | 
 	} as unknown as FrontendPlugin;
 }
 
-async function setup(general: GeneralFixture, plugins: FrontendPlugin[], origin: "core" | "community" = "community") {
+async function setup(general: GeneralFixture, plugins: FrontendPlugin[]) {
 	_resetGeneralSettingsForTest();
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const globals = {
@@ -86,7 +86,7 @@ async function setup(general: GeneralFixture, plugins: FrontendPlugin[], origin:
 	await act(async () => {
 		root!.render(
 			<PluginsContext.Provider value={{ manager: null, snapshot, uiStore: null }}>
-				<PluginsSection origin={origin} onEntryPointChange={(id, entryPoint) => {
+				<PluginsPage target={{ view: "detail", id: plugins[0]!.info.id }} onEntryPointChange={(id, entryPoint) => {
 					const others = general.sidebarPlugins.filter(entry => entry !== id);
 					const ids = entryPoint === "sidebar" ? [...others, id] : others;
 					writes.push(ids);
@@ -126,7 +126,7 @@ it("shows the entry point selector for an eligible community plugin with a sideb
 });
 
 it("hides the selector for a core plugin and for a community plugin without a sidebar placement", async () => {
-	const core = await setup(ON, [plugin("core-tool", "core", "sidebar")], "core");
+	const core = await setup(ON, [plugin("core-tool", "core", "sidebar")]);
 	assert.equal(core.doc.querySelector('[data-testid="plugin-entry-point-core-tool"]'), null);
 	await act(async () => root!.unmount());
 	root = undefined;

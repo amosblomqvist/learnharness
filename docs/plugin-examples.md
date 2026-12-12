@@ -29,7 +29,7 @@ The four IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`** and
 **`rich-code-blocks`** are reserved for app-shipped Core plugins, even when a Core
 package is disabled, broken or missing. Their sources are included for study and
 adaptation, not installation as Community duplicates. Enable the app-supplied features
-in **Settings → Core plugins**. App updates supply Core code; writable records live
+in **Settings → Plugins**. App updates supply Core code; writable records live
 under `<learning data>/core-plugin-data/<id>/`, separate from that code.
 
 A Community fork needs its **own manifest ID and matching folder name**. Also review

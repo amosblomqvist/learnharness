@@ -9,7 +9,7 @@ This is a canonical starter template for building high-quality, un-slopped works
 2. **Rename the ID** in `dist/manifest.json` to match your directory name (`my-study-mode`).
 3. **Customize your mode definition** in `dist/backend.cjs` (`registerMode`).
 4. **Build your interactive interface** in `dist/main.js` (`registerModeRenderer`).
-5. Open **Settings → Community plugins → Refresh**, then launch your mode from **Activities**!
+5. Open **Settings → Plugins** and choose **⋯ → Refresh plugins**, then launch your mode from **Activities**!
 
 ## Architecture at a Glance
 

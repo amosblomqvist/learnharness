@@ -13,7 +13,7 @@ limits are operational safeguards, not security isolation. Use only with code yo
 
 ## Core plugin and requirements
 
-Enable Coding questions in **Settings → Core plugins**. Its code ships and updates
+Enable Coding questions in **Settings → Plugins**. Its code ships and updates
 with the app; writable plugin files live under
 `<learning data>/core-plugin-data/coding-questions/`. This source project is reference
 material, not an installable Community copy. `coding-questions` is a reserved Core ID,

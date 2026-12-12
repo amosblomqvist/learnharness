@@ -29,8 +29,8 @@ In a checkout, public types are under `src/core/`: `plugins.ts`, `plugin-ui.ts`,
 `plugin-submissions.ts`, `plugin-view-context.ts`, `plugin-tree.ts`.
 These paths are repository-relative. Use **type-only** imports, never private runtime
 modules. Emit portable declarations with `node scripts/build-plugin-types.mjs`.
-Without a checkout, download the complete authoring skill from **Settings → Community
-plugins → Download authoring skill**. Keep its root `SKILL.md`, `docs/`, `examples/`
+Without a checkout, download the complete authoring skill from **Settings → Plugins → ⋯ →
+Advanced settings → Download**. Keep its root `SKILL.md`, `docs/`, `examples/`
 and `types/` together, including the portable `tools/`; use the included SDK rather than running repository build scripts.
 Read `bundle.json` for the producing app/API/SDK versions. API v1 can gain capabilities:
 check actual host compatibility rather than copying a stale `minAppVersion`. Exported
@@ -55,8 +55,8 @@ not the primary starting points. Model-using recipes may incur cost when explici
 
 Prefer developing directly in `<plugins-directory>/<plugin-id>/`: clone/create the
 project there, install its build dependencies, and run `npm run build`. Its output is
-already the installed `dist/`; no copy step is needed. Find the directory in
-**Settings → Community plugins**. The installed folder must match the manifest ID.
+already the installed `dist/`; no copy step is needed. Open the directory with
+**Settings → Plugins → ⋯ → Open plugins folder**. The installed folder must match the manifest ID.
 
 For an outside workspace, copy the skill's portable installer into the plugin project
 and wire `npm run install:local -- "<plugins-directory>"` as described in the
@@ -81,8 +81,8 @@ The included no-build examples can be copied directly; they do not need npm setu
   `<learning data>/core-plugin-data/<id>/`. Always use `ctx.directory`/`ctx.dataDirectory`,
   never infer sibling paths. Core updates with the app; both origins start disabled and
   retain explicit choices. Core IDs are reserved; community copies are skipped with a
-  diagnostic, not replacements. Use Settings → Community plugins for installations and
-  Settings → Core plugins for shipped features. `plugins:build-core` stages the four
+  diagnostic, not replacements. Settings → Plugins manages both; community
+  installation lives in its Available list. `plugins:build-core` stages the four
   catalog-selected packages; it never installs into learner data.
 - Refresh discovers packages/first builds; admitted code changes need server restart.
   No hot reload, separate development registration or root-manifest fallback exists.

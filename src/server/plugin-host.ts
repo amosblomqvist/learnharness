@@ -425,7 +425,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const trusted = readTrustedCommunityRevisions(trustFile);
 			if (!pkg.info.revision || trusted[pkg.info.id] !== pkg.info.revision) {
 				pkg.info.status = "error";
-				pkg.info.error = "Community plugin approval required: re-enable this plugin in Settings → Community plugins to trust and activate it.";
+				pkg.info.error = "Community plugin approval required: re-enable this plugin in Settings → Plugins to trust and activate it.";
 				return;
 			}
 		}
@@ -950,6 +950,9 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		return catalogTreeDigest(path.join(root, "dist")) !== undefined;
 	}
 
+	function removable(pkg: Package, state: State): boolean {
+		return pkg.info.repository ? catalogUninstallable(pkg.info.id, pkg.info.repository, state) : storeUninstallable(pkg.info.id, state);
+	}
 	function canUninstall(pkg: Package, state: State): boolean {
 		return !pkg.info.enabled && !pkg.activation && !pkg.retiring && state.enabled[pkg.info.id] !== true && pkg.info.status === "disabled";
 	}
@@ -1266,13 +1269,20 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		catalogUninstallableIds(): string[] {
 			try {
 				const state = readState(stateFile);
-				return [...packages.values()].filter(pkg => canUninstall(pkg, state) && (pkg.info.repository ? catalogUninstallable(pkg.info.id, pkg.info.repository, state) : storeUninstallable(pkg.info.id, state))).map(pkg => pkg.info.id);
+				return [...packages.values()].filter(pkg => canUninstall(pkg, state) && removable(pkg, state)).map(pkg => pkg.info.id);
 			} catch { return []; } // State failure must never hide the live Off fence.
+		},
+		/** Plugins that pass every permanent uninstall check; they may still need to be turned off and finish stopping. */
+		catalogRemovableIds(): string[] {
+			try {
+				const state = readState(stateFile);
+				return [...packages.values()].filter(pkg => removable(pkg, state)).map(pkg => pkg.info.id);
+			} catch { return []; }
 		},
 		installFromCatalog(listing: CommunityListing, release: CommunityRelease, action: "Install" | "Update", files: ReadonlyMap<string, Buffer>, signal: AbortSignal): Promise<boolean> {
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal();
-				if (signal.aborted || catalogAction(listing, release) !== action) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
+				if (signal.aborted || catalogAction(listing, release) !== action) throw new PluginHostError(409, "Plugin availability changed. Refresh the plugin list.");
 				const state = readState(stateFile), root = path.join(directory, listing.id), update = action === "Update";
 				const mode = update ? "update" : exists(root) ? "reinstall" : "new";
 				if (!state.communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
@@ -1299,7 +1309,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				assertOpen(); await initializeInternal();
 				const state = readState(stateFile);
 				const pkg = packages.get(id);
-				if (signal.aborted || !pkg || pkg.info.revision !== revision || !catalogUninstallable(id, repository, state)) throw new PluginHostError(409, "This catalog build cannot be uninstalled in its current state. Refresh Browse.");
+				if (signal.aborted || !pkg || pkg.info.revision !== revision || !catalogUninstallable(id, repository, state)) throw new PluginHostError(409, "This catalog build cannot be uninstalled in its current state. Refresh the plugin list.");
 				if (!canUninstall(pkg, state)) throw new PluginHostError(409, "Disable the plugin and let it finish stopping before uninstalling.");
 				// Keep the existing disabled choice/provenance for its retained data.
 				// No persisted file other than the build needs to be changed.
@@ -1315,7 +1325,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				assertOpen(); await initializeInternal();
 				const state = readState(stateFile);
 				const pkg = packages.get(id);
-				if (signal.aborted || !pkg || pkg.info.revision !== revision || !storeUninstallable(id, state)) throw new PluginHostError(409, "This catalog build cannot be uninstalled in its current state. Refresh Browse.");
+				if (signal.aborted || !pkg || pkg.info.revision !== revision || !storeUninstallable(id, state)) throw new PluginHostError(409, "This catalog build cannot be uninstalled in its current state. Refresh the plugin list.");
 				if (!canUninstall(pkg, state)) throw new PluginHostError(409, "Disable the plugin and let it finish stopping before uninstalling.");
 				const root = path.join(directory, id);
 				try {

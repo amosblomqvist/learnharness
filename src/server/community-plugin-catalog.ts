@@ -56,7 +56,7 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 		if (!host.communityEnabled()) throw new PluginHostError(409, "Community plugins are off.");
 		const listing = (await feed(request.signal)).plugins.find(plugin => plugin.id === id);
 		const release = listing ? releaseFor(listing) : null;
-		if (!listing || !release || release.sha256 !== sha256) throw new PluginHostError(409, "This release is no longer available. Refresh Browse.");
+		if (!listing || !release || release.sha256 !== sha256) throw new PluginHostError(409, "This release is no longer available. Refresh the plugin list.");
 		return { listing, release };
 	}
 	// A small immutable-commit cache avoids parsing/fetching the README again
@@ -129,7 +129,7 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 			if (!isCommunityReadmeImagePath(path)) throw new PluginHostError(400, "Invalid README image path");
 			const { listing, release } = await selectedDocumentation(id, request);
 			if (!release.readme) throw new PluginHostError(404, "No pinned README images available.");
-			if (params.get("repository") !== listing.repository || params.get("commit") !== release.readme.commit || params.get("readmePath") !== release.readme.path) throw new PluginHostError(409, "This README has changed. Refresh Browse.");
+			if (params.get("repository") !== listing.repository || params.get("commit") !== release.readme.commit || params.get("readmePath") !== release.readme.path) throw new PluginHostError(409, "This README has changed. Refresh the plugin list.");
 			try {
 				const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
 				const images = imageSets.get(documentationKey(listing, release)) ?? (await pinnedDocumentation(listing, release, signal)).images;
@@ -150,8 +150,8 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 			if (!host.communityEnabled()) throw new PluginHostError(409, "Community plugins are off.");
 			const listing = (await feed(request.signal)).plugins.find(plugin => plugin.id === id);
 			const release = listing ? releaseFor(listing) : null;
-			if (!listing || !release || release.sha256 !== sha256) throw new PluginHostError(409, "This release is no longer available. Refresh Browse and choose again.");
-			if (host.catalogAction(listing, release) !== action) throw new PluginHostError(409, "This plugin cannot be installed or updated in its current state. Refresh Browse.");
+			if (!listing || !release || release.sha256 !== sha256) throw new PluginHostError(409, "This release is no longer available. Refresh the plugin list and choose again.");
+			if (host.catalogAction(listing, release) !== action) throw new PluginHostError(409, "This plugin cannot be installed or updated in its current state. Refresh the plugin list.");
 			const files = await build(listing, release, request.signal);
 			if (request.signal.aborted) throw new PluginHostError(409, "Installation was cancelled.");
 			const restartRequired = await host.installFromCatalog(listing, release, action, files, request.signal);

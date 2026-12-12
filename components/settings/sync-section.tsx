@@ -421,7 +421,7 @@ export function SyncSection({
 				>
 					<p className="font-medium">Restored community plugins require approval</p>
 					<p className="mt-1 text-muted-foreground">
-						These synced community plugins remain disabled until you review and enable them in Community plugins:
+						These synced community plugins remain disabled until you review and enable them in Plugins:
 					</p>
 					<ul className="mt-1 list-disc pl-4 text-muted-foreground">
 						{status.pendingPluginApprovals.map((plugin) => (

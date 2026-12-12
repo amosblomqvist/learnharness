@@ -52,9 +52,10 @@ not supported runtime imports for plugin code.
 Manifest API version is 1; app/package versions are numeric `x.y.z`. Validate identity,
 paths, compatibility and built entries before executing code. Disabled packages are
 inspected without evaluation. New Core and community plugins default to disabled.
-Community execution also requires a persisted global opt-in; existing community
+Community execution also requires a persisted global opt-in (`communityEnabled`, the
+Community plugins switch in Advanced settings); existing community
 choices are suspended until it is on. Per-plugin choices share `plugins-state.json`
-and survive app updates. Turning Restricted mode on fences live community execution
+and survive app updates. Turning the Community plugins switch off fences live community execution
 before saving the choice and immediately notifies every connected window, even during
 other management requests. If saving fails, the process remains fenced and Settings
 reports that restart may resume the previously saved mode, with a retry to persist Off.
@@ -105,7 +106,7 @@ installation, root-manifest fallback or automatic community updater. Build clean
 never reach sibling data or follow symlinked/misplaced data inside build output.
 
 The website repository owns the public community catalog and its pinned release metadata.
-Browse reads `https://learnharness.ai/community-plugins.json` (schema version 1);
+The Available list in Settings → Plugins reads `https://learnharness.ai/community-plugins.json` (schema version 1);
 there is no app-side listing seed. The app's parser and Core ID list define the
 consumer contract: `tsx scripts/sync-community-catalog.ts [--check] <website-checkout>`
 validates the feed in place and generates the website's `plugins/catalog-contract.js`
@@ -117,12 +118,13 @@ is newer than the installed app. Compatibility selection is separate. Sync never
 copies or changes listing data. The website maintainer README documents curation
 and publication.
 
-Browse chooses the highest compatible listed release and refetches the catalog before
+Install chooses the highest compatible listed release and refetches the catalog before
 installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
 identity, manifest compatibility and built layout; see the package convention in
 [plugin-authoring.md](plugin-authoring.md). Install leaves the plugin off; updating
 requires a disabled, unchanged catalog build from the same repository, and requires
-restart before explicit Enable. Delisting affects later catalog installs, not existing
+restart before explicit Enable. An installed plugin's detail page shows "Update to vX"
+when the catalog offers a newer compatible release. Delisting affects later catalog installs, not existing
 local builds. There is no offline install fallback.
 
 A release may declare `readme: { commit, path }`, where the commit is the 40-character
@@ -145,14 +147,18 @@ Releases without `readme` retain the transitional website snapshot at
 these snapshots do not enable image fetching. Documentation failure never blocks install.
 
 Catalog Uninstall removes only the verified, unchanged build of a disabled community
-plugin. The host retains its catalog provenance and disabled choice; a directory left
+plugin. Uninstall on an installed plugin's detail page asks for confirmation, turns the
+plugin off, then uninstalls it. The host retains its catalog provenance and disabled choice; a directory left
 with saved data but no build is not an installed plugin. Installing the same catalog
 source again publishes a new `dist/` alongside retained data, never overwriting sibling
 files. If code from the removed build was admitted in the current process, restart
 before enabling a reinstallation. Manual or locally modified builds are not removed
-by the catalog. With Restricted mode off, Installed exposes local uninstall eligibility
-without fetching the remote catalog, including if a listing is removed or the feed is
-unavailable. Restricted mode hides Installed and Browse for this release.
+by the catalog. An installed plugin's detail page offers Uninstall without fetching the
+remote catalog, including if a listing is removed or the feed is unavailable. While
+community plugins are off (`communityEnabled` false) the list shows "Community plugins
+are off." with a Turn on link, the Installed list still shows community plugins, dimmed
+with their toggles disabled, and Available shows nothing from the catalog and does not
+fetch it.
 Uninstall does not remotely revoke any code and cannot undo prior
 plugin effects; these are local, single-host lifecycle operations, not filesystem
 transactions. Publication is serialized within one host, not across processes or
@@ -195,10 +201,16 @@ resolves, `onOpenView` asks `/api/plugin-pages` for the plugin's one sidebar lis
 (organization key `plugin-page:<id>`). The entry is host metadata only and calls no
 plugin code, and deleting it leaves the plugin and its data alone.
 Async action
-busy/repeat/error handling is host-owned. Each enabled plugin has its own Settings page;
-package management is split between Settings → Core plugins and Community plugins.
-Core management omits installation/trust preambles, directory, refresh and routine
-versions; community management retains them and shows reserved-ID conflicts.
+busy/repeat/error handling is host-owned. Settings → Plugins lists Core and community
+plugins together; each plugin's detail page holds its toggle, entry point and, while it
+is enabled, its own settings. Core rows carry a "Built-in" badge; community rows have
+none. The list toolbar holds search, the Installed/Available filter and a ⋯ menu with
+Refresh plugins, Open plugins folder (desktop app) and Advanced settings; the list also
+shows reserved-ID conflicts. Available is a grid of catalog cards, each opening a detail
+page with the readme and Install. Advanced settings holds the Community plugins switch
+(turning it on asks for confirmation with the trust warning, turning it off is
+immediate), plugin repositories (adding one asks only for a URL; the label is derived
+from it), the authoring skill download and collapsed manual installation steps.
 
 `ctx.ui` exposes controlled helpers rather than React/private component access.
 Handles shallow-update props, dispose idempotently and follow their mount signals.

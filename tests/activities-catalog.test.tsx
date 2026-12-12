@@ -943,6 +943,7 @@ describe("Activities Phase 5: Catalog and Mode Launcher", () => {
 
 			const pluginsSection = dom.document.querySelector('[data-testid="section-plugins"]');
 			assert.ok(pluginsSection, "Community plugins section is visible in dialog content");
+			assert.equal(dom.document.querySelector('[data-testid="plugins-filter"] [data-option-value="available"]')?.getAttribute("aria-checked"), "true", "Browse lands on the Available filter");
 
 			// 6. Verification that click did NOT navigate towards /settings or /chat/new or create chat
 			assert.equal(pushedUrls.length, 0, "No router navigation was triggered");

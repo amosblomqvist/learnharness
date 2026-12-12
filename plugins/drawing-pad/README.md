@@ -8,7 +8,7 @@ capabilities; use host documentation/types matching the target app.
 
 ## Core plugin and source reference
 
-Enable Drawing Pad in **Settings → Core plugins**. The app supplies and updates its
+Enable Drawing Pad in **Settings → Plugins**. The app supplies and updates its
 code; writable preferences live under `<learning data>/core-plugin-data/drawing-pad/`.
 This source project is reference material, not an installable Community copy.
 `drawing-pad` is a reserved Core ID even when disabled or missing. A Community fork
@@ -113,7 +113,7 @@ ignores held-key repeats/IME input. There is no separate hard-coded Undo listene
 
 ## Settings
 
-Settings → Drawing Pad:
+Settings → Plugins → Drawing Pad:
 
 - **Dark mode ink color**: default **white** (`#ffffff`).
 - **Light mode ink color**: default **black** (`#000000`).

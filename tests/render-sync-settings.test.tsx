@@ -313,7 +313,7 @@ describe("SyncSection", () => {
 		assert.ok(host.querySelector('[data-testid="sync-restart-notice"]'));
 		const approvals = host.querySelector('[data-testid="sync-plugin-approvals-notice"]');
 		assert.ok(approvals?.textContent?.includes("community-cards"));
-		assert.ok(approvals?.textContent?.includes("Community plugins"));
+		assert.ok(approvals?.textContent?.includes("review and enable them in Plugins"));
 		assert.ok(host.querySelector('[data-testid="sync-last-error"]')?.textContent?.includes("Sync conflict requires choice"));
 
 		await click(host.querySelector('[data-testid="sync-resolve-remote"]'));

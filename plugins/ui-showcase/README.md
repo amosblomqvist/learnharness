@@ -45,9 +45,9 @@ enter the JavaScript bundle. It includes no backend, SDK, source, tests, develop
 dependencies or data. The complete source project in the authoring kit is distinct
 from this runtime output.
 
-For in-place development, put the source project at `<plugins-directory>/ui-showcase/`
-using the path shown in **Settings → Community plugins**, prepare dependencies and
-build there. Alternatively copy the contents of the local built `dist/` into
+For in-place development, put the source project at `<plugins-directory>/ui-showcase/`,
+prepare dependencies and build there. **Settings → Plugins → ⋯ → Open plugins folder**
+opens the plugins directory. Alternatively copy the contents of the local built `dist/` into
 `<plugins-directory>/ui-showcase/dist/`. The host needs `ui-showcase/dist/manifest.json`,
 not a root-only manifest or nested `dist/ui-showcase/`. Refresh the list and enable
 **UI Showcase**; restart LearnHarness after changing already-loaded code. No separate

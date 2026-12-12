@@ -47,6 +47,7 @@ export interface PluginSnapshot {
 	communityChanging?: boolean;
 	communityModeError?: string;
 	catalogUninstallableIds?: readonly string[];
+	catalogRemovableIds?: readonly string[];
 	catalogOperation?: CatalogOperation;
 	error?: string;
 }
@@ -94,6 +95,8 @@ export interface PluginHost {
 	openSettings?(pluginId: string): void;
 	createUi?(options: { signal: AbortSignal; pluginId?: string; onError: (error: unknown) => void }): import("@/src/core").PluginUi;
 	style?(url: string, onError: () => void): PluginCleanup;
+	/** Test seam for the bounded wait after a disable; defaults to setTimeout. */
+	sleep?(ms: number): Promise<void>;
 }
 
 export function pluginViewPath(pluginId: string, viewId: string): string {
@@ -141,6 +144,7 @@ export class PluginFrontendManager {
 	private teardowns = new Map<string, Promise<void>>();
 	private listeners = new Set<() => void>();
 	private pending = new Set<string>();
+	private uninstalling = new Set<string>();
 	private cleanupErrors = new Map<string, string>();
 	private rendererMounts = new WeakMap<object, Set<() => void>>();
 	private submissionPredicateErrors = new WeakMap<object, string>();
@@ -258,7 +262,7 @@ export class PluginFrontendManager {
 		if (this.disposed) return;
 		const generation = ++this.requestGeneration;
 		try {
-			const body = await this.json("/api/plugins") as { plugins: PluginInfo[]; directory: string; conflicts?: { id: string; error: string }[]; communityEnabled?: boolean; communityModeError?: string; catalogUninstallableIds?: string[] };
+			const body = await this.json("/api/plugins") as { plugins: PluginInfo[]; directory: string; conflicts?: { id: string; error: string }[]; communityEnabled?: boolean; communityModeError?: string; catalogUninstallableIds?: string[]; catalogRemovableIds?: string[] };
 			if (this.disposed || generation !== this.requestGeneration) return;
 			let modesError: string | undefined;
 			try {
@@ -293,7 +297,7 @@ export class PluginFrontendManager {
 			}
 			this.reconcile(body.communityEnabled === false ? body.plugins.map(info => info.origin === "community" ? { ...info, enabled: false } : info) : body.plugins);
 			const managementError = clearError ? undefined : this.snapshot.error;
-			this.publish({ directory: body.directory, conflicts: body.conflicts ?? [], modes: Object.freeze([...this.backendModes]), communityEnabled: body.communityEnabled === true, communityModeError: body.communityModeError, catalogUninstallableIds: body.catalogUninstallableIds ?? [], loading: false, error: managementError ?? modesError });
+			this.publish({ directory: body.directory, conflicts: body.conflicts ?? [], modes: Object.freeze([...this.backendModes]), communityEnabled: body.communityEnabled === true, communityModeError: body.communityModeError, catalogUninstallableIds: body.catalogUninstallableIds ?? [], catalogRemovableIds: body.catalogRemovableIds ?? [], loading: false, error: managementError ?? modesError });
 		} catch (error) {
 			if (generation === this.requestGeneration) this.publish({ loading: false, error: message(error) });
 		}
@@ -652,9 +656,8 @@ export class PluginFrontendManager {
 			this.publish({ catalogOperation: { id, phase: "error", message: `Could not ${action.toLowerCase()} ${name}: ${message(error)}` } });
 		}
 	}
-	async uninstallFromCatalog(info: PluginInfo) {
+	private async removeFromCatalog(info: PluginInfo) {
 		const { id, repository, storeSource, revision } = info;
-		if (this.disposed || !this.snapshot.communityEnabled || this.snapshot.communityChanging || !(repository || storeSource) || !this.snapshot.catalogUninstallableIds?.includes(id) || this.snapshot.catalogOperation?.phase === "pending" || this.pending.has(id)) return;
 		const name = info.manifest?.name ?? id;
 		this.publish({ catalogOperation: { id, phase: "pending", message: `Uninstalling ${name}…` } });
 		try {
@@ -666,6 +669,54 @@ export class PluginFrontendManager {
 		} catch (error) {
 			this.publish({ catalogOperation: { id, phase: "error", message: `Could not uninstall ${name}: ${message(error)}` } });
 		}
+	}
+	private operationInProgress() { return !!this.snapshot.communityChanging || this.snapshot.catalogOperation?.phase === "pending"; }
+	async disableAndUninstall(info: PluginInfo): Promise<void> {
+		const { id } = info;
+		if (this.disposed || !(info.repository || info.storeSource) || this.uninstalling.has(id)) return;
+		const name = info.manifest?.name ?? id;
+		const fail = (reason: string) => {
+			const text = `Could not uninstall ${name}: ${reason}.`;
+			const operation = this.snapshot.catalogOperation;
+			if (operation?.phase === "pending" && operation.id !== id) this.publish({ error: text });
+			else this.publish({ catalogOperation: { id, phase: "error", message: text } });
+		};
+		if (!this.snapshot.communityEnabled) return fail("community plugins are off");
+		if (!this.snapshot.catalogRemovableIds?.includes(id)) return fail("this build cannot be uninstalled");
+		if (this.operationInProgress()) return fail("another plugin operation is in progress");
+		this.uninstalling.add(id);
+		try {
+			this.publish({ catalogOperation: { id, phase: "pending", message: `Uninstalling ${name}…` } });
+			const abandon = () => { if (this.snapshot.catalogOperation?.id === id && this.snapshot.catalogOperation.phase === "pending") this.publish({ catalogOperation: undefined }); };
+			if (info.enabled) {
+				await this.setEnabled(id, false);
+				if (this.disposed) return;
+			}
+			let fresh = this.snapshot.plugins.find(entry => entry.info.id === id)?.info;
+			if (!fresh || fresh.enabled) return abandon();
+			if (!this.snapshot.communityEnabled) return fail("community plugins are off");
+			// The server can report the plugin disabled while it is still retiring,
+			// and reload() skips reconciliation while a mutation is in flight. Poll.
+			const sleep = this.host.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+			let waited = 0;
+			for (let delay = 100; !this.snapshot.catalogUninstallableIds?.includes(id); delay = Math.min(delay * 2, 2000)) {
+				if (waited >= 10_000) return fail("it is still stopping. Try again in a moment");
+				await sleep(delay); waited += delay;
+				if (this.disposed) return;
+				await this.reload(false);
+				if (this.disposed) return;
+				const current = this.snapshot.plugins.find(entry => entry.info.id === id)?.info;
+				if (!current || current.enabled) return abandon();
+				if (this.snapshot.communityEnabled !== true) return fail("community plugins are off");
+			}
+			fresh = this.snapshot.plugins.find(entry => entry.info.id === id)?.info;
+			if (!fresh || fresh.enabled) return abandon();
+			if (!this.snapshot.communityEnabled) return fail("community plugins are off");
+			if (this.snapshot.communityChanging) return fail("another plugin operation is in progress");
+			if (this.pending.has(id)) return fail("the plugin is busy");
+			await this.removeFromCatalog(fresh);
+		} catch (error) { fail(message(error)); }
+		finally { this.uninstalling.delete(id); }
 	}
 	async refresh() {
 		if (this.disposed || this.snapshot.refreshing || this.mutations) return;

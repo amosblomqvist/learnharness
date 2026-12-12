@@ -1360,7 +1360,7 @@ export function ActivitiesCatalog({
 							<Button
 								variant="outline"
 								size="sm"
-								onClick={() => openSettings("plugins")}
+								onClick={() => openSettings("plugins:available")}
 								data-testid="activities-browse-plugins"
 								className="cursor-pointer rounded-lg border-border/50 text-xs font-medium hover:bg-muted/60"
 							>

@@ -17,6 +17,7 @@ export interface PluginTransportHost {
 	communityEnabled?(): boolean;
 	communityModeError?(): string | undefined;
 	catalogUninstallableIds?(): string[];
+	catalogRemovableIds?(): string[];
 	setCommunityEnabled?(enabled: boolean, options: { background: boolean }): Promise<void>;
 	conflicts(): { id: string; error: string }[];
 	refresh(): Promise<void>;
@@ -46,7 +47,7 @@ export function createPluginTransport(deps: { getHost(): Promise<PluginTransport
 			return json({ error: error instanceof Error || isPluginHostError(error) ? error.message : "Plugin request failed" }, status);
 		}
 	};
-	const catalog = (host: PluginTransportHost) => ({ plugins: host.list(), directory: deps.directory, conflicts: host.conflicts(), ...(host.communityEnabled ? { communityEnabled: host.communityEnabled(), communityModeError: host.communityModeError?.(), catalogUninstallableIds: host.catalogUninstallableIds?.() ?? [] } : {}) });
+	const catalog = (host: PluginTransportHost) => ({ plugins: host.list(), directory: deps.directory, conflicts: host.conflicts(), ...(host.communityEnabled ? { communityEnabled: host.communityEnabled(), communityModeError: host.communityModeError?.(), catalogUninstallableIds: host.catalogUninstallableIds?.() ?? [], catalogRemovableIds: host.catalogRemovableIds?.() ?? [] } : {}) });
 	return {
 		list: () => guarded(async () => json(catalog(await deps.getHost()))),
 		modes: () => guarded(async () => json({ modes: (await deps.getHost()).modes() })),
