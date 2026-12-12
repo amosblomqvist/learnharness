@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
-import { bindingForAction, dictationSwitchPair, DICTATION_SAMPLE_RATE, isBindingRelease, type DictationLanguage, type DictationSwitchMode } from "@/src/core";
+import { bindingForAction, dictationLanguageName, dictationLanguageTag, dictationSwitchPair, DICTATION_SAMPLE_RATE, isBindingRelease, type DictationLanguage, type DictationSwitchMode } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
@@ -404,9 +404,31 @@ export function useDictation({ append, destination = "primary", disabled = false
 	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); }, languageSwitch, switchLanguage };
 }
 
+/** The active language of a dictation with a language pair. A click flips it;
+ * changes, not the start, are announced to screen readers. */
+export function DictationLanguagePill({ languageSwitch, switchLanguage }: { languageSwitch: DictationLanguageSwitch; switchLanguage: () => void }) {
+	const name = dictationLanguageName(languageSwitch.active);
+	const label = `Dictating in ${name}. Switch language`;
+	const [seen, setSeen] = useState(languageSwitch.active);
+	const [announcement, setAnnouncement] = useState("");
+	if (seen !== languageSwitch.active) {
+		setSeen(languageSwitch.active);
+		setAnnouncement(`Dictating in ${name}`);
+	}
+	return <>
+		<Hint label={label} action="switch-dictation-language" side="top">
+			<button type="button" onMouseDown={event => event.preventDefault()} onClick={switchLanguage} aria-label={label} data-testid="dictation-language"
+				className="flex h-5 shrink-0 items-center rounded-md border border-border/50 bg-card/50 px-1.5 text-[11px] font-medium tracking-wide text-muted-foreground transition-colors hover:border-border hover:text-foreground">
+				{dictationLanguageTag(languageSwitch.active)}
+			</button>
+		</Hint>
+		<span role="status" className="sr-only">{announcement}</span>
+	</>;
+}
+
 /** The meter is the only live recording feedback. */
 export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
-	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow } = dictation;
+	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow, languageSwitch, switchLanguage } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	const row = setupRow ?? (error === DICTATION_KEYLESS ? "dictation" : null);
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
@@ -446,6 +468,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 			</button>
 		</Hint>
 		<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
+		{languageSwitch && <DictationLanguagePill languageSwitch={languageSwitch} switchLanguage={switchLanguage} />}
 		<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 			{levels.slice(-cellCount).map((v, i) => <span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />)}
 		</div>
