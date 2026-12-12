@@ -52,17 +52,18 @@ describe("stats bar", () => {
 		// catalog join lands with the UI chunk), so the meter renders
 		// USAGE-ONLY (owner amendment: never a fallback window).
 		assert.match(html, /data-testid="stats-context">11k</);
-		// pi catalog price 0.15/0.5 per 1M (drifted in pi-ai 0.87.1):
-		// each turn 10k×0.15 + 1k×0.5 = $0.002 → two = $0.0040
-		assert.match(html, /data-testid="stats-cost">\$0\.0040</);
 		// The billed model does not imply a current selection.
 		assert.match(html, /data-testid="stats-model"[^>]*aria-label="Choose model"/);
+		// pi catalog price 0.105/0.34 per 1M (pi-ai 1.10.0):
+		// each turn 10k×0.105 + 1k×0.34 = $0.00139 → two = $0.00278 → $0.0028
+		assert.match(html, /data-testid="stats-cost">\$0\.0028</);
 	});
 
-	it("shows — for cost when every turn is unpriceable, never a fake $0", () => {
-		const html = renderToStaticMarkup(
-			<StatsBar turns={[turn({ model: "nope/unknown" })]} contextTokens={11_000} pricing={sessionCost({ turns: [turn({ model: "nope/unknown" })] })} />,
-		);
+	it("shows — for legacy usage on a retired model, not the former $0 free rate", () => {
+		const turns = [turn({ model: "openrouter:recursive/flint-v1.0:free" })];
+		const pricing = sessionCost({ turns });
+		assert.equal(pricing.unpriced, 1);
+		const html = renderToStaticMarkup(<StatsBar turns={turns} contextTokens={11_000} pricing={pricing} />);
 		assert.match(html, /data-testid="stats-cost">—</);
 		// unknown model: no catalog limit exists, but the footprint is
 		// still an honest reading — usage-only (never "—" theater over
