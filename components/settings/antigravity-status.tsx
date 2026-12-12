@@ -20,6 +20,11 @@ import { MenuShell } from "@/components/menu-shell";
 import { useModelCatalog } from "@/components/model-catalog";
 import { prettyModel } from "@/components/usage-format";
 
+// Display hints only: a loaded snapshot still supplies its own groups and windows.
+const ANTIGRAVITY_UNLOADED_USAGE_LINE = ["Gemini Models", "Claude and GPT models"]
+	.map((group) => `${group}: ${ANTIGRAVITY_USAGE_PLACEHOLDER}`)
+	.join(" | ");
+
 function AntigravityTermsNotice({ className, testId }: { className: string; testId: string }) {
 	return (
 		<p data-testid={testId} className={className}>
@@ -717,7 +722,7 @@ export function AntigravityInstallationStatus() {
 											))}
 										</span>
 									))
-									: ANTIGRAVITY_USAGE_PLACEHOLDER}
+									: ANTIGRAVITY_UNLOADED_USAGE_LINE}
 							</span>
 							{checkUsageButton}
 						</div>

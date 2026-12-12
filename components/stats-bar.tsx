@@ -109,7 +109,7 @@ export function StatsBar({
 	// group the CLI lists for the selected model's display name.
 	const antigravityModel = selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? selectedModel : undefined;
 	const [usageRequest, setUsageRequest] = useState(0);
-	const [usageResult, setUsageResult] = useState<{ request: number; usage: AntigravityStatus["usage"] }>();
+	const [usageResult, setUsageResult] = useState<{ request: number; model: string; usage: AntigravityStatus["usage"] }>();
 	useEffect(() => {
 		if (!usageRequest || !antigravityModel) return;
 		const controller = new AbortController();
@@ -120,14 +120,14 @@ export function StatsBar({
 		})
 			.then(async (response) => response.ok ? ((await response.json()) as AntigravityStatus).usage ?? null : null)
 			.catch(() => null)
-			.then((usage) => { if (!controller.signal.aborted) setUsageResult({ request: usageRequest, usage }); });
+			.then((usage) => { if (!controller.signal.aborted) setUsageResult({ request: usageRequest, model: antigravityModel, usage }); });
 		return () => controller.abort();
 	}, [usageRequest, antigravityModel]);
 	const antigravityModelName = antigravityModel && catalog?.models.find((m) => `${m.provider}:${m.id}` === antigravityModel)?.name;
-	const antigravityUsage = usageResult?.request !== usageRequest
-		? ""
-		: antigravityUsageParts(usageResult.usage?.find((group) => antigravityModelName && group.models.includes(antigravityModelName))?.buckets ?? [])
-			.map((part) => `${part.label} ${part.percent}`).join(" · ");
+	const currentUsage = usageResult?.request === usageRequest && usageResult.model === antigravityModel ? usageResult : undefined;
+	const checkingUsage = usageRequest > 0 && !currentUsage;
+	const antigravityUsage = antigravityUsageParts(currentUsage?.usage?.find((group) => antigravityModelName && group.models.includes(antigravityModelName))?.buckets ?? [])
+		.map((part) => `${part.label} ${part.percent}`).join(" · ");
 
 	return (
 		<div
@@ -199,7 +199,7 @@ export function StatsBar({
 							{antigravityModel && (
 								<div data-testid="stats-antigravity-usage" className="flex justify-between gap-2">
 									<span>Remaining usage</span>
-									<span className={`tabular-nums ${antigravityUsage ? "text-card-foreground" : "text-muted-foreground"}`}>{antigravityUsage || ANTIGRAVITY_USAGE_PLACEHOLDER}</span>
+									<span className={`tabular-nums ${antigravityUsage ? "text-card-foreground" : "text-muted-foreground"}`}>{checkingUsage ? "Checking" : antigravityUsage || ANTIGRAVITY_USAGE_PLACEHOLDER}</span>
 								</div>
 							)}
 							{cacheHitRate !== null && (

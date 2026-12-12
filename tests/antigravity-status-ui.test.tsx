@@ -79,6 +79,8 @@ function openAdvanced() {
 }
 const checkAgainBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-check-again"]');
 const checkUsageBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-check-usage"]');
+const quotaUsageLine = () => document.querySelector('[data-testid="antigravity-usage"]')?.textContent;
+const unknownQuotaUsage = "Gemini Models: 5h ?? · week ?? | Claude and GPT models: 5h ?? · week ??";
 const installBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-install"]');
 const removeBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-remove"]');
 const pathInput = () => document.querySelector<HTMLInputElement>('[data-testid="antigravity-binary-path"]');
@@ -1065,13 +1067,17 @@ test("account usage shows every window in one line beside Refresh usage, and ?? 
 	assert.equal(checkUsageBtn()!.textContent, "Refresh usage");
 	assert.equal(usage()!.className.includes("text-muted-foreground"), true, "usage numbers stay grey");
 	assert.equal(usage()!.querySelector(".text-foreground"), null);
+	const lastAccountUsage = current.usage;
+	current = { ...current, usage: [] };
+	await act(async () => checkAgainBtn()!.click());
+	assert.equal(quotaUsageLine(), unknownQuotaUsage);
 	current = { ...current, usage: null };
 	await act(async () => checkAgainBtn()!.click());
-	assert.equal(usage()!.textContent, "5h ?? · week ??");
-	current = { ...current, auth: { ...current.auth, accountEmail: null } };
+	assert.equal(quotaUsageLine(), unknownQuotaUsage);
+	current = { ...current, usage: lastAccountUsage, auth: { ...current.auth, accountEmail: null } };
 	await act(async () => checkAgainBtn()!.click());
 	assert.equal(authStatusText(), "Signed in with Google account");
-	assert.equal(usage()!.textContent, "5h ?? · week ??");
+	assert.equal(quotaUsageLine(), unknownQuotaUsage, "unconfirmed account usage never leaks");
 });
 
 
@@ -1152,7 +1158,16 @@ test("Refresh usage button sits in the main row when signed in and ready, and in
 					models: { count: 2, updatedAt: null, discovering: false, error: null },
 					usage:
 						signedIn && fetched
-							? [{ name: "Gemini", models: [], buckets: [{ id: "g-5h", name: "5 hours", window: "5h", remainingFraction: 0.85, resetAt: null }] }]
+							? [
+								{ name: "Gemini Models", models: [], buckets: [
+									{ id: "g-5h", name: "5 hours", window: "5h", remainingFraction: 1, resetAt: null },
+									{ id: "g-week", name: "Weekly", window: "weekly", remainingFraction: 0.05, resetAt: null },
+								] },
+								{ name: "Claude and GPT models", models: [], buckets: [
+									{ id: "cg-5h", name: "5 hours", window: "5h", remainingFraction: 1, resetAt: null },
+									{ id: "cg-week", name: "Weekly", window: "weekly", remainingFraction: 0.79, resetAt: null },
+								] },
+							]
 							: null,
 				}),
 			);
@@ -1161,6 +1176,7 @@ test("Refresh usage button sits in the main row when signed in and ready, and in
 	await mount();
 	assert.equal(refreshHeaders[0], null);
 	assert.equal(checkUsageBtn(), null, "Refresh usage must not appear before sign-in");
+	assert.equal(quotaUsageLine(), undefined);
 
 	await act(async () => root?.unmount());
 	host?.remove();
@@ -1168,13 +1184,15 @@ test("Refresh usage button sits in the main row when signed in and ready, and in
 	signedIn = true;
 	await mount();
 	assert.equal(refreshHeaders.at(-1), null, "mount while signed in must not force refresh");
-	assert.equal(document.querySelector('[data-testid="antigravity-usage"]')?.textContent, "5h ?? · week ??");
+	assert.equal(quotaUsageLine(), unknownQuotaUsage);
+	assert.equal(refreshHeaders.filter((header) => header === "1").length, 0, "placeholders do not trigger account probes");
 	assert(checkUsageBtn(), "Refresh usage must render when signed in and ready");
 	assert.equal(checkUsageBtn()!.closest("details"), null, "Refresh usage must sit outside Advanced");
 	await act(async () => checkUsageBtn()!.click());
 	assert.equal(refreshHeaders.at(-1), "1");
 	assert.equal(authStatusText(), "Signed in with Google account learner@example.com");
-	assert.match(document.querySelector('[data-testid="antigravity-usage"]')?.textContent ?? "", /Gemini: 5h 85%/);
+	assert.equal(quotaUsageLine(), "Gemini Models: 5h 100% · week 5% | Claude and GPT models: 5h 100% · week 79%");
+	assert.equal(refreshHeaders.filter((header) => header === "1").length, 1, "only the explicit click refreshes usage");
 });
 
 test("Antigravity ToS risk documentation exists and is linked from docs/antigravity.md", () => {

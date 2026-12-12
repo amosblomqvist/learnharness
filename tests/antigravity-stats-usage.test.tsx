@@ -29,7 +29,7 @@ test("session stats read the shared Antigravity usage cache on open (stale refre
 		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
 	};
 	let gemini5h = 0.05;
-	let unavailable = false;
+	let respondToUsage: ((response: Response) => void) | undefined;
 	const usage = (): AntigravityUsageGroup[] => [
 		{ name: "Gemini Models", models: ["Gemini 4 Neon", "Gemini 4 Carbon"], buckets: [
 			{ id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remainingFraction: 0.12, resetAt: null },
@@ -46,7 +46,7 @@ test("session stats read the shared Antigravity usage cache on open (stale refre
 		if (url === "/api/chats/agy-session") return Response.json({ settings: { model: { provider: "antigravity", id: "gemini-4-neon" } } });
 		if (url === "/api/antigravity") {
 			refreshes.push(new Headers(init?.headers).get("x-learnharness-antigravity-refresh"));
-			return Response.json({ usage: unavailable ? null : usage() });
+			return new Promise<Response>((resolve) => { respondToUsage = resolve; });
 		}
 		throw new Error(`unexpected request ${url}`);
 	}) as typeof fetch;
@@ -57,19 +57,41 @@ test("session stats read the shared Antigravity usage cache on open (stale refre
 
 	const summary = document.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!;
 	const usageRow = () => document.querySelector('[data-testid="stats-antigravity-usage"]')?.textContent;
+	const finishUsage = (response: Response) => act(async () => {
+		const respond = respondToUsage;
+		assert.ok(respond, "expected the existing quota request to be pending");
+		respondToUsage = undefined;
+		respond(response);
+	});
+	const expectChecking = () => {
+		assert.equal(usageRow(), "Remaining usageChecking");
+		assert.match(document.querySelector('[data-testid="stats-antigravity-usage"] span:last-child')!.className, /text-muted-foreground/);
+	};
 	await act(async () => summary.click());
 	assert.deepEqual(refreshes, ["stale"]);
+	expectChecking();
+	await finishUsage(Response.json({ usage: usage() }));
 	assert.equal(usageRow(), "Remaining usage5h 5% · week 12%");
 
 	await act(async () => summary.click());
 	gemini5h = 0.5;
 	await act(async () => summary.click());
 	assert.deepEqual(refreshes, ["stale", "stale"], "each open asks the server cache, which re-reads only after 5 minutes");
+	expectChecking();
+	await finishUsage(Response.json({ usage: usage() }));
 	assert.equal(usageRow(), "Remaining usage5h 50% · week 12%");
 
 	await act(async () => summary.click());
-	unavailable = true;
 	await act(async () => summary.click());
-	assert.equal(usageRow(), "Remaining usage5h ?? · week ??", "unread usage shows grey placeholders");
+	expectChecking();
+	await finishUsage(Response.json({ usage: null }));
+	assert.equal(usageRow(), "Remaining usage5h ?? · week ??", "a settled missing snapshot is not still checking");
+
+	await act(async () => summary.click());
+	await act(async () => summary.click());
+	expectChecking();
+	await finishUsage(new Response(null, { status: 503 }));
+	assert.equal(usageRow(), "Remaining usage5h ?? · week ??", "a failed response is not still checking");
+	assert.deepEqual(refreshes, ["stale", "stale", "stale", "stale"], "loading text does not issue extra requests");
 	assert.match(document.querySelector('[data-testid="stats-antigravity-usage"] span:last-child')!.className, /text-muted-foreground/);
 });
