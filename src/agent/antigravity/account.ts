@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AntigravityUsageGroup } from "../../core/contracts/antigravity.ts";
+import { ANTIGRAVITY_MINIMUM_ACCOUNT_STATUS_CLI_VERSION, type AntigravityUsageGroup } from "../../core/contracts/antigravity.ts";
 import { type ResolvedAntigravityRuntime, compareSemver, parseAntigravityCliVersion } from "./installation.ts";
 import { ANTIGRAVITY_DISABLE_NATIVE_AUTO_UPDATE, AntigravityProfileBusyError, acquireAntigravityProcessLease, acquireAntigravityProfileLease, setEnvKey } from "./process-gate.ts";
 import {
@@ -49,12 +49,18 @@ export function parseAntigravityLoginStatus(stdout: string): string | null {
 	return email && email.length <= 254 ? email : null;
 }
 
+/** Only a known older CLI is reported as unsupported; this is not the ACP minimum. */
+export function antigravityAccountStatusTooOld(runtime: Pick<ResolvedAntigravityRuntime, "kind" | "version">): boolean {
+	const version = runtime.kind === "cli" && runtime.version ? parseAntigravityCliVersion(runtime.version) : null;
+	return version !== null && compareSemver(version, ANTIGRAVITY_MINIMUM_ACCOUNT_STATUS_CLI_VERSION) < 0;
+}
+
 /** Read the signed-in account of the profile with the documented `agy login --status`. */
 export async function readAntigravityAccountEmail(
 	runtime: ResolvedAntigravityRuntime,
 	options: { profileDir: string; baseEnv?: NodeJS.ProcessEnv },
 ): Promise<string | null> {
-	if (runtime.kind !== "cli") return null;
+	if (runtime.kind !== "cli" || antigravityAccountStatusTooOld(runtime)) return null;
 
 	let runDir: string | undefined;
 	try {
@@ -116,19 +122,22 @@ export function parseAntigravityUsage(stdout: string): AntigravityUsageGroup[] |
 
 	const groups: AntigravityUsageGroup[] = [];
 	for (const group of data.groups) {
-		if (!isObject(group) || typeof group.name !== "string" || !group.name ||
-			!Array.isArray(group.buckets) || group.buckets.length === 0) return null;
+		if (!isObject(group) || typeof group.name !== "string" || !group.name.trim()) continue;
+		// Shared plans can report informational groups without metered buckets.
+		if (group.buckets != null && !Array.isArray(group.buckets)) continue;
 		const buckets: AntigravityUsageGroup["buckets"] = [];
-		for (const bucket of group.buckets) {
-			if (!isObject(bucket)) return null;
+		for (const bucket of Array.isArray(group.buckets) ? group.buckets : []) {
+			if (!isObject(bucket)) continue;
 			const { id, name, window, remaining_fraction: fraction, reset_time: reset } = bucket;
-			if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof window !== "string" || !window ||
-				typeof fraction !== "number" || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return null;
-			buckets.push({ id, name, window, remainingFraction: fraction, resetAt: parseQuotaReset(reset) });
+			if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim() ||
+				typeof window !== "string" || !window.trim()) continue;
+			const remainingFraction = typeof fraction === "number" && Number.isFinite(fraction) && fraction >= 0 && fraction <= 1
+				? fraction : null;
+			buckets.push({ id, name, window, remainingFraction, resetAt: parseQuotaReset(reset) });
 		}
 		groups.push({ name: group.name, models: parseGroupModels(group.description), buckets });
 	}
-	return groups;
+	return groups.length > 0 ? groups : null;
 }
 
 /** Query the documented `agy usage --json` quota command. Callers run it only after

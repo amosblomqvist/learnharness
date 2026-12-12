@@ -1068,6 +1068,15 @@ test("account usage shows every window in one line beside Refresh usage, and ?? 
 	assert.equal(usage()!.className.includes("text-muted-foreground"), true, "usage numbers stay grey");
 	assert.equal(usage()!.querySelector(".text-foreground"), null);
 	const lastAccountUsage = current.usage;
+	current = { ...current, usage: [
+		{ name: "Gemini", models: [], buckets: [
+			{ id: "g5", name: "5h", window: "5h", remainingFraction: null, resetAt: null },
+			{ id: "gw", name: "Week", window: "weekly", remainingFraction: 0, resetAt: null },
+		] },
+		{ name: "Shared Workspace", models: [], buckets: [] },
+	] };
+	await act(async () => checkAgainBtn()!.click());
+	assert.equal(quotaUsageLine(), "Gemini: 5h ?? · week 0% | Shared Workspace: Usage unavailable");
 	current = { ...current, usage: [] };
 	await act(async () => checkAgainBtn()!.click());
 	assert.equal(quotaUsageLine(), unknownQuotaUsage);
@@ -1193,6 +1202,20 @@ test("Refresh usage button sits in the main row when signed in and ready, and in
 	assert.equal(authStatusText(), "Signed in with Google account learner@example.com");
 	assert.equal(quotaUsageLine(), "Gemini Models: 5h 100% · week 5% | Claude and GPT models: 5h 100% · week 79%");
 	assert.equal(refreshHeaders.filter((header) => header === "1").length, 1, "only the explicit click refreshes usage");
+});
+
+test("an older chat-ready CLI shows the account requirement and no misleading Refresh usage button", async () => {
+	const calls = fixture({
+		getStatus: async () => Response.json(makeStatus({
+			state: "ready", source: "cli", version: "1.5.27", usageUnavailableReason: "cli-version",
+			auth: { signedIn: true, phase: "idle", attemptId: null, authUrl: null, error: null },
+			models: { count: 2, updatedAt: null, discovering: false, error: null },
+		})),
+	});
+	await mount();
+	assert.equal(checkUsageBtn(), null);
+	assert.match(quotaUsageLine() ?? "", /require Antigravity CLI 1\.5\.28 or newer\. Chat is still available\./);
+	assert.equal(calls.filter((call) => call === "GET /api/antigravity").length, 1, "only the ordinary status read");
 });
 
 test("Antigravity ToS risk documentation exists and is linked from docs/antigravity.md", () => {

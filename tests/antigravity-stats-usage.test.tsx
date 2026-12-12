@@ -92,6 +92,11 @@ test("session stats read the shared Antigravity usage cache on open (stale refre
 	expectChecking();
 	await finishUsage(new Response(null, { status: 503 }));
 	assert.equal(usageRow(), "Remaining usage5h ?? · week ??", "a failed response is not still checking");
-	assert.deepEqual(refreshes, ["stale", "stale", "stale", "stale"], "loading text does not issue extra requests");
+	await act(async () => summary.click());
+	await act(async () => summary.click());
+	expectChecking();
+	await finishUsage(Response.json({ usage: null, usageUnavailableReason: "cli-version" }));
+	assert.equal(usageRow(), "Remaining usageRequires CLI 1.5.28+");
+	assert.deepEqual(refreshes, ["stale", "stale", "stale", "stale", "stale"], "loading text does not issue extra requests");
 	assert.match(document.querySelector('[data-testid="stats-antigravity-usage"] span:last-child')!.className, /text-muted-foreground/);
 });

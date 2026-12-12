@@ -279,12 +279,12 @@ test("antigravityStatus avoids cold CLI probes, caches manual refreshes for 15 m
 		let nowMs = 1_000_000;
 		let emailCalls = 0;
 		let usageCalls = 0;
-		const runtime = {
+		let runtime = {
 			source: "cli" as const,
 			kind: "cli" as const,
 			executablePath: "/usr/local/bin/agy",
 			args: ["acp"],
-			version: "1.5.27",
+			version: "1.5.28",
 		};
 		const installer = createAntigravityInstallerManager({
 			resolveRuntime: async () => ({
@@ -331,7 +331,22 @@ test("antigravityStatus avoids cold CLI probes, caches manual refreshes for 15 m
 			now: () => nowMs,
 		};
 
+		// Chat-ready ACP and account metadata have deliberately different minimums.
+		for (const version of ["1.5.0", "1.5.22", "1.5.27"]) {
+			runtime = { ...runtime, version };
+			for (const forceRefresh of [false, true, "stale"] as const) {
+				const older = await antigravityStatus(installer, auth, models, { ...sharedOpts, forceRefresh });
+				assert.equal(older.state, "ready");
+				assert.equal(older.usageUnavailableReason, "cli-version");
+				assert.equal(older.auth.accountEmail, null);
+				assert.equal(older.usage, null);
+			}
+		}
+		assert.equal(emailCalls, 0, "older CLI must never call the unsupported login status command");
+		assert.equal(usageCalls, 0, "account usage cannot run without verified account status");
+		runtime = { ...runtime, version: "1.5.28" };
 		const cold = await antigravityStatus(installer, auth, models, { ...sharedOpts, forceRefresh: false });
+		assert.equal(cold.usageUnavailableReason, undefined);
 		assert.equal(emailCalls, 0);
 		assert.equal(usageCalls, 0);
 		assert.equal(cold.auth.accountEmail, null);
@@ -503,7 +518,7 @@ test("DELETE /api/antigravity/install preserves account cache when active CLI ru
 			kind: "cli" as const,
 			executablePath: "/usr/local/bin/agy",
 			args: ["acp"],
-			version: "1.5.27",
+			version: "1.5.28",
 		};
 		const managedRuntime = {
 			source: "managed" as const,

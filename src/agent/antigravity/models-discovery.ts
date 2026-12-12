@@ -237,6 +237,39 @@ function configOptionId(option: AcpConfigOption): string {
 	return "";
 }
 
+function modelConfigValue(option: AcpConfigOption): string | null {
+	for (const value of [option.currentValue, option.value]) {
+		if (typeof value === "string" && value.trim()) return value.trim();
+	}
+	return null;
+}
+
+export class AntigravityModelMismatchError extends Error {
+	constructor(requested: string, active: string) {
+		super(`Antigravity selected "${active}" instead of the requested model "${requested}". Refresh the model list and try again.`);
+		this.name = "AntigravityModelMismatchError";
+	}
+}
+
+/** An omitted active model is legal on older runtimes. Only an explicit,
+ * identified model option can confirm or contradict the requested ID. */
+export function assertAntigravityModelAcknowledged(
+	requested: string,
+	configId: string,
+	...reports: Array<readonly AcpConfigOption[] | undefined>
+): void {
+	for (const report of reports) {
+		if (!Array.isArray(report)) continue;
+		for (const option of report) {
+			if (!isPlainObject(option)) continue;
+			const id = configOptionId(option);
+			if (option.category !== "model" && id !== "model" && id !== configId) continue;
+			const active = modelConfigValue(option);
+			if (active !== null && active !== requested) throw new AntigravityModelMismatchError(requested, active);
+		}
+	}
+}
+
 export function findModelConfigOption(
 	configOptions: readonly AcpConfigOption[],
 ): { configId: string; choices: AcpConfigOptionChoice[]; currentValue: string | null } | null {
@@ -245,13 +278,7 @@ export function findModelConfigOption(
 		if (option.category === "model" || id === "model") {
 			const choices = flattenChoices(option);
 			if (choices.length > 0) {
-				const rawCurrent =
-					typeof option.currentValue === "string" && option.currentValue.trim()
-						? option.currentValue.trim()
-						: typeof option.value === "string" && option.value.trim()
-							? option.value.trim()
-							: null;
-				return { configId: id || "model", choices, currentValue: rawCurrent };
+				return { configId: id || "model", choices, currentValue: modelConfigValue(option) };
 			}
 		}
 	}
@@ -708,8 +735,12 @@ async function readAntigravityModelsFromAcp(
 		inModelProbe = true;
 		usageUpdatesInCurrentProbe = 0;
 		usageWindowInCurrentProbe = null;
+		const generation = configUpdateGeneration;
 		try {
-			return await client.setConfigOption(sessionId, configId, value, modelProbeTimeoutMs);
+			const result = await client.setConfigOption(sessionId, configId, value, modelProbeTimeoutMs);
+			assertAntigravityModelAcknowledged(value, configId, result.configOptions,
+				configUpdateGeneration > generation ? latestConfigOptions : undefined);
+			return result;
 		} finally {
 			inModelProbe = false;
 			completedAtLeastOneProbe = true;
@@ -852,7 +883,9 @@ async function readAntigravityModelsFromAcp(
 				if (client.isClosed()) {
 					throw new Error("Antigravity ACP server exited unexpectedly during model discovery.");
 				}
-				discovered.push(buildDiscoveredModel(choice, fallbackThoughtValues));
+				if (!(err instanceof AntigravityModelMismatchError)) {
+					discovered.push(buildDiscoveredModel(choice, fallbackThoughtValues));
+				}
 			}
 		}
 
@@ -904,6 +937,7 @@ async function readAntigravityModelsFromAcp(
 			if (limit !== undefined) model.nativeContextWindow = limit;
 		}
 		signal?.throwIfAborted();
+		if (discovered.length === 0) throw new Error("Antigravity did not confirm any advertised models. Refresh the model list and try again.");
 		return writeAntigravityModelsCache(discovered, { ...cacheOptions, runtime });
 	} finally {
 		signal?.removeEventListener("abort", abort);

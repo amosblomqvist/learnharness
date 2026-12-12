@@ -7,13 +7,19 @@
 /** Shown while Antigravity usage is not loaded (or could not be read). */
 export const ANTIGRAVITY_USAGE_PLACEHOLDER = "5h ?? · week ??";
 
-export function antigravityUsageParts(buckets: readonly { id: string; name: string; window: string; remainingFraction: number }[]) {
+function formatAntigravityBalance(fraction: number | null): string {
+	if (typeof fraction !== "number" || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return "??";
+	if (fraction > 0 && fraction < 0.01) return "<1%";
+	return `${Math.round(fraction * 100)}%`;
+}
+
+export function antigravityUsageParts(buckets: readonly { id: string; name: string; window: string; remainingFraction: number | null }[]) {
 	return [...buckets]
 		.sort((a, b) => Number(b.window === "5h") - Number(a.window === "5h"))
 		.map((bucket) => ({
 			id: bucket.id,
 			label: bucket.window === "5h" ? "5h" : bucket.window === "weekly" ? "week" : bucket.window || bucket.name,
-			percent: `${Math.round(bucket.remainingFraction * 100)}%`,
+			percent: formatAntigravityBalance(bucket.remainingFraction),
 		}));
 }
 

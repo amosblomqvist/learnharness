@@ -26,7 +26,7 @@ import { readAntigravityModelsCache, sameAntigravityRuntime } from "../agent/ant
 import { settingsStore } from "../store/settings.ts";
 import { AntigravityProfileBusyError, AntigravityUpdateInProgressError } from "../agent/antigravity/process-gate.ts";
 
-import { readAntigravityAccountEmail, readAntigravityUsage } from "../agent/antigravity/account.ts";
+import { antigravityAccountStatusTooOld, readAntigravityAccountEmail, readAntigravityUsage } from "../agent/antigravity/account.ts";
 import { resolveAntigravityProfileDir } from "../agent/antigravity/profile.ts";
 
 export { shutdownAntigravityProcesses };
@@ -85,7 +85,7 @@ function cachedAntigravityAccountFor(
 ): AntigravityAccountSnapshot | null {
 	if (!(options.enabled ?? antigravityEnabled)() || !authState.signedIn || auth?.isSigningOut()) return null;
 	const runtime = (options.resolveRuntimeSync ?? resolveAntigravityRuntimeSync)({ binaryPath });
-	if (!runtime) return null;
+	if (!runtime || antigravityAccountStatusTooOld(runtime)) return null;
 	const key = accountCacheKey(
 		runtime,
 		options.profileDir ?? resolveAntigravityProfileDir(),
@@ -110,6 +110,7 @@ async function probeAntigravityAccount(
 		now?: () => number;
 	},
 ): Promise<AntigravityAccountSnapshot> {
+	if (antigravityAccountStatusTooOld(runtime)) return { accountEmail: null, usage: null };
 	const profileDir = options.profileDir ?? resolveAntigravityProfileDir();
 	const disableTelemetry = options.disableTelemetry ?? antigravityDisableTelemetry();
 	const key = accountCacheKey(runtime, profileDir, options.attemptId, disableTelemetry);
@@ -418,11 +419,14 @@ export async function antigravityStatus(
 	const modelsStatus = modelsStatusWithPending(models, enabled, authState.signedIn);
 	let accountEmail: string | null = null;
 	let usage: AntigravityStatus["usage"] = null;
+	let usageUnavailableReason: AntigravityStatus["usageUnavailableReason"];
 	if (enabled && authState.signedIn && base.state === "ready" && !base.busy &&
 		!modelsStatus.discovering && !auth.isSigningOut() && !antigravityUpdates().getStatus().busy &&
 		(authState.phase === "idle" || authState.phase === "succeeded")) {
 		const runtime = resolveSync({ binaryPath });
-		if (runtime) {
+		if (runtime && antigravityAccountStatusTooOld(runtime)) {
+			usageUnavailableReason = "cli-version";
+		} else if (runtime) {
 			const profileDir = options.profileDir ?? resolveAntigravityProfileDir();
 			const disableTelemetry = getDisableTelemetry();
 			const key = accountCacheKey(runtime, profileDir, authState.attemptId, disableTelemetry);
@@ -453,11 +457,13 @@ export async function antigravityStatus(
 		!currentAuth.signedIn || auth.isSigningOut() || currentAuth.attemptId !== authState.attemptId) {
 		accountEmail = null;
 		usage = null;
+		usageUnavailableReason = undefined;
 	}
 	return {
 		...base,
 		auth: { ...currentAuth, accountEmail },
 		usage,
+		...(usageUnavailableReason ? { usageUnavailableReason } : {}),
 		models: modelsStatusWithPending(models, enabled, currentAuth.signedIn),
 		updates: antigravityUpdates().getStatus(),
 	};

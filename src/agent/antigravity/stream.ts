@@ -59,6 +59,7 @@ import {
 	type LiveAntigravityProcess,
 } from "./live-processes.ts";
 import {
+	assertAntigravityModelAcknowledged,
 	findModelConfigOption,
 	findThoughtLevelConfigOption,
 } from "./models-discovery.ts";
@@ -682,6 +683,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		}
 
 		let latestConfigOptions: AcpConfigOption[] | undefined;
+		let configUpdateGeneration = 0;
 		let activeMcpProfileDir = input.profileDir;
 		let mountedInlineToolNames = new Set<string>();
 		let invalidateActiveWorker: (() => void) | null = null;
@@ -775,6 +777,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 					if (this.acpSessionId && sid !== this.acpSessionId) return;
 					if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
 						latestConfigOptions = update.configOptions;
+						configUpdateGeneration++;
 					}
 					if (update.sessionUpdate === "usage_update") {
 						const size = update.size;
@@ -1018,8 +1021,18 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				? sessionResult.configOptions
 				: (latestConfigOptions ?? []);
 
-			const modelOpt = findModelConfigOption(configOptions);
-			const modelSetRes = await client.setConfigOption(sessionResult.sessionId, modelOpt?.configId ?? "model", input.model.id);
+			const activeSessionId = sessionResult.sessionId;
+			const modelConfigId = findModelConfigOption(configOptions)?.configId ?? "model";
+			const modelRequestGeneration = configUpdateGeneration;
+			const confirmLatestModel = () => assertAntigravityModelAcknowledged(input.model.id, modelConfigId,
+				configUpdateGeneration > modelRequestGeneration ? latestConfigOptions : undefined);
+			const setConfig = async (optionId: string, value: string) => {
+				const result = await client.setConfigOption(activeSessionId, optionId, value);
+				assertAntigravityModelAcknowledged(input.model.id, modelConfigId, result.configOptions);
+				confirmLatestModel();
+				return result;
+			};
+			const modelSetRes = await setConfig(modelConfigId, input.model.id);
 			if (Array.isArray(modelSetRes.configOptions)) {
 				configOptions = modelSetRes.configOptions;
 			} else if (latestConfigOptions) {
@@ -1032,7 +1045,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				const thoughtOpt = findThoughtLevelConfigOption(configOptions);
 				const thoughtConfigId = thoughtOpt?.configId ?? (configOptions.length === 0 ? "thought_level" : undefined);
 				if (thoughtConfigId) {
-					await client.setConfigOption(sessionResult.sessionId, thoughtConfigId, thoughtValue);
+					await setConfig(thoughtConfigId, thoughtValue);
 				}
 			}
 			if (this.stopping) return;
@@ -1041,6 +1054,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			if (input.ackContextPreloading) {
 				const transfer = planAntigravityPromptTransfer(activePlan.prompt);
 				for (const part of transfer.preload) {
+					confirmLatestModel();
 					assertAntigravityPromptFits(part);
 					this.preloadText = "";
 					this.resetPromptIdleTimer();
@@ -1055,6 +1069,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				finalPrompt = transfer.prompt;
 			}
 
+			confirmLatestModel();
 			assertAntigravityPromptFits(finalPrompt);
 			if (!usedCheckpoint && nonSystemMessages.length > 1 && process.env.NODE_ENV !== "test") {
 				console.info(

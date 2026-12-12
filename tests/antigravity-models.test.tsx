@@ -99,6 +99,29 @@ test("buildThinkingConfigFromRawValues maps ACP values to 7-level map and handle
 	assert.equal(nonReasoning.thinkingLevelMap.off, null);
 });
 
+for (const notify of [false, true]) {
+	test(`discovery skips explicit model mismatch reported via ${notify ? "notification" : "reply"}`, async () => {
+		const dataDir = path.join(testRoot, `model-ack-${notify}`);
+		const cache = await discoverAntigravityModels(fakeRuntime({
+			source: "cli", kind: "cli", version: "1.5.30", args: ["acp"],
+		}), {
+			authFile: testAuthFile, dataDir,
+			env: {
+				...process.env,
+				FAKE_ACP_MODELS_JSON: JSON.stringify([
+					{ value: "kept", name: "Kept", thoughtValues: ["low"] },
+					{ value: "mismatch", name: "Mismatch", thoughtValues: ["medium"] },
+					{ value: "another-good", name: "Another good", thoughtValues: ["high"] },
+				]),
+				FAKE_ACP_MISMATCH_MODEL_VALUE: "mismatch",
+				...(notify ? { FAKE_ACP_CONFIG_VIA_NOTIFICATION: "1", FAKE_ACP_SPARSE_MODEL_ACK: "1" } : {}),
+			},
+		});
+		assert.deepEqual(cache.models.map((model) => model.id), ["kept", "another-good"]);
+		assert.deepEqual(readAntigravityModelsCache({ dataDir })?.models.map((model) => model.id), ["kept", "another-good"]);
+	});
+}
+
 test("native context limits survive rediscovery only for the same runtime and model IDs", async () => {
 	const runtime = fakeRuntime();
 	const dataDir = path.join(testRoot, "native-context-limits");

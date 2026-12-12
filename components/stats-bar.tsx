@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ANTIGRAVITY_PROVIDER, type AntigravityStatus, contextWindowForModel, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { ANTIGRAVITY_MINIMUM_ACCOUNT_STATUS_CLI_VERSION, ANTIGRAVITY_PROVIDER, type AntigravityStatus, contextWindowForModel, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { ANTIGRAVITY_USAGE_PLACEHOLDER, antigravityUsageParts, formatTokens, formatUsd, planCostLabel, prettyModel, cliUsageLabel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -109,7 +109,7 @@ export function StatsBar({
 	// group the CLI lists for the selected model's display name.
 	const antigravityModel = selectedModel?.startsWith(`${ANTIGRAVITY_PROVIDER}:`) ? selectedModel : undefined;
 	const [usageRequest, setUsageRequest] = useState(0);
-	const [usageResult, setUsageResult] = useState<{ request: number; model: string; usage: AntigravityStatus["usage"] }>();
+	const [usageResult, setUsageResult] = useState<{ request: number; model: string; status: Pick<AntigravityStatus, "usage" | "usageUnavailableReason"> | null }>();
 	useEffect(() => {
 		if (!usageRequest || !antigravityModel) return;
 		const controller = new AbortController();
@@ -118,16 +118,24 @@ export function StatsBar({
 			signal: controller.signal,
 			headers: { "x-learnharness-antigravity": "1", "x-learnharness-antigravity-refresh": "stale" },
 		})
-			.then(async (response) => response.ok ? ((await response.json()) as AntigravityStatus).usage ?? null : null)
+			.then(async (response) => {
+				if (!response.ok) return null;
+				const { usage, usageUnavailableReason } = (await response.json()) as AntigravityStatus;
+				return { usage, usageUnavailableReason };
+			})
 			.catch(() => null)
-			.then((usage) => { if (!controller.signal.aborted) setUsageResult({ request: usageRequest, model: antigravityModel, usage }); });
+			.then((status) => { if (!controller.signal.aborted) setUsageResult({ request: usageRequest, model: antigravityModel, status }); });
 		return () => controller.abort();
 	}, [usageRequest, antigravityModel]);
 	const antigravityModelName = antigravityModel && catalog?.models.find((m) => `${m.provider}:${m.id}` === antigravityModel)?.name;
 	const currentUsage = usageResult?.request === usageRequest && usageResult.model === antigravityModel ? usageResult : undefined;
 	const checkingUsage = usageRequest > 0 && !currentUsage;
-	const antigravityUsage = antigravityUsageParts(currentUsage?.usage?.find((group) => antigravityModelName && group.models.includes(antigravityModelName))?.buckets ?? [])
+	const quotaGroup = currentUsage?.status?.usage?.find((group) => antigravityModelName && group.models.includes(antigravityModelName));
+	const antigravityUsage = antigravityUsageParts(quotaGroup?.buckets ?? [])
 		.map((part) => `${part.label} ${part.percent}`).join(" · ");
+	const usageLabel = checkingUsage ? "Checking"
+		: currentUsage?.status?.usageUnavailableReason === "cli-version" ? `Requires CLI ${ANTIGRAVITY_MINIMUM_ACCOUNT_STATUS_CLI_VERSION}+`
+			: antigravityUsage || (quotaGroup ? "Unavailable" : ANTIGRAVITY_USAGE_PLACEHOLDER);
 
 	return (
 		<div
@@ -199,7 +207,7 @@ export function StatsBar({
 							{antigravityModel && (
 								<div data-testid="stats-antigravity-usage" className="flex justify-between gap-2">
 									<span>Remaining usage</span>
-									<span className={`tabular-nums ${antigravityUsage ? "text-card-foreground" : "text-muted-foreground"}`}>{checkingUsage ? "Checking" : antigravityUsage || ANTIGRAVITY_USAGE_PLACEHOLDER}</span>
+									<span className={`tabular-nums ${antigravityUsage ? "text-card-foreground" : "text-muted-foreground"}`}>{usageLabel}</span>
 								</div>
 							)}
 							{cacheHitRate !== null && (

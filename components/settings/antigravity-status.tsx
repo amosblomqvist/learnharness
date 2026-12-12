@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+	ANTIGRAVITY_MINIMUM_ACCOUNT_STATUS_CLI_VERSION,
 	ANTIGRAVITY_PROVIDER,
 	CUSTOM_PROVIDER,
 	type AntigravityInstallProgress,
@@ -586,7 +587,8 @@ export function AntigravityInstallationStatus() {
 	}, [enabled, showSignIn, authInFlight]);
 	const showStatusRetry = !status || status.state === "error" || (needsInstall && !canInstall);
 	const usageGroups = status?.auth.signedIn && status.auth.accountEmail && status.usage?.length ? status.usage : null;
-	const showCheckUsage = Boolean(status?.auth.signedIn && status.state === "ready" && !showStatusRetry);
+	const usageNeedsNewerCli = status?.auth.signedIn === true && status.usageUnavailableReason === "cli-version";
+	const showCheckUsage = Boolean(status?.auth.signedIn && status.state === "ready" && !showStatusRetry && !usageNeedsNewerCli);
 	const showUpdateAction = status?.state === "update-required" || Boolean(status?.updates?.error);
 	const showMissingModelsRetry =
 		status?.auth.signedIn && status.state === "ready" && ((status.models?.count ?? 0) === 0 || Boolean(status.models?.error));
@@ -706,15 +708,17 @@ export function AntigravityInstallationStatus() {
 							</Button>
 						)}
 					</div>
-					{(checkUsageButton || usageGroups) && (
+					{(checkUsageButton || usageGroups || usageNeedsNewerCli) && (
 						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
 							<span data-testid="antigravity-usage" className="min-w-0 text-xs text-muted-foreground tabular-nums">
-								{usageGroups
+								{usageNeedsNewerCli
+									? `Account email and remaining usage require Antigravity CLI ${ANTIGRAVITY_MINIMUM_ACCOUNT_STATUS_CLI_VERSION} or newer. Chat is still available.`
+									: usageGroups
 									? usageGroups.map((group, index) => (
 										<span key={group.name}>
 											{index > 0 && " | "}
 											{group.name}:{" "}
-											{antigravityUsageParts(group.buckets).map((part, partIndex) => (
+											{group.buckets.length === 0 ? "Usage unavailable" : antigravityUsageParts(group.buckets).map((part, partIndex) => (
 												<span key={part.id}>
 													{partIndex > 0 && " · "}
 													{part.label} {part.percent}

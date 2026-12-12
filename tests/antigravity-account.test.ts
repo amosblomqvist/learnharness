@@ -3,6 +3,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { antigravityUsageParts } from "../components/usage-format.ts";
 import {
 	parseAntigravityLoginStatus,
 	parseAntigravityUsage,
@@ -119,15 +120,43 @@ test("account quota keeps exact fractions", () => {
 	}]);
 });
 
-test("account quota rejects unexpected command, turn count, and out-of-range fractions", () => {
+test("account quota requires the expected command envelope", () => {
 	for (const result of [
 		{ ...quotaResponse(), num_turns: 1 },
 		{ ...quotaResponse(), command: { ...quotaResponse().command, name: "model" } },
-		quotaResponse(-0.02),
-		quotaResponse(1.02),
-	]) {
-		assert.equal(parseAntigravityUsage(JSON.stringify(result)), null);
-	}
+		{ ...quotaResponse(), status: "ERROR" },
+	]) assert.equal(parseAntigravityUsage(JSON.stringify(result)), null);
+});
+
+test("unknown and informational quota entries preserve independent measured values without fake exhaustion", () => {
+	const fixture = quotaResponse();
+	const group = fixture.command.data.groups[0]!;
+	const zero = group.buckets[0]!;
+	const groups = parseAntigravityUsage(JSON.stringify({
+		...fixture,
+		command: { name: "usage", data: { groups: [
+			{ name: "Provided pool", description: "Models within this group: Pool model", buckets: [] },
+			{ name: "Informational without buckets" },
+			{ name: "Unrelated malformed group", buckets: {} },
+			{ ...group, buckets: [
+				{ id: "g-short", name: "5h", window: "5h", remaining_count: 7 },
+				{ ...zero, remaining_fraction: 0 },
+				{ id: "g-hour", name: "hour", window: "hour", remaining_fraction: 0.0001 },
+				{ id: "g-day", name: "day", window: "day", remaining_fraction: 1.02 },
+				{ id: "g-month", name: "month", window: "month", remaining_fraction: -0.02 },
+				{ id: "missing-window", name: "bad bucket", remaining_fraction: 0 },
+			] },
+		] } },
+	}));
+	assert.deepEqual(groups?.map((entry) => [entry.name, entry.buckets.map((bucket) => bucket.remainingFraction)]), [
+		["Provided pool", []], ["Informational without buckets", []],
+		["Gemini Models", [null, 0, 0.0001, null, null]],
+	]);
+	assert.deepEqual(antigravityUsageParts(groups?.[2]?.buckets ?? []).map((part) => part.percent), ["??", "0%", "<1%", "??", "??"]);
+	assert.equal(antigravityQuotaExhaustedMessage(groups, "Pool model"), null);
+	assert.match(antigravityQuotaExhaustedMessage(groups, "Gemini 4 Neon") ?? "", /is used up/);
+	const onlyUnknown = [{ ...groups![2]!, buckets: [groups![2]!.buckets[0]!] }];
+	assert.equal(antigravityQuotaExhaustedMessage(onlyUnknown, "Gemini 4 Neon"), null);
 });
 
 test("account quota with an invalid or unset reset retains the fraction without a timestamp", () => {

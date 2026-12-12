@@ -694,9 +694,10 @@ rl.on("line", (line) => {
 		const envPreReplyDelayMs = Number(process.env.FAKE_ACP_PRE_REPLY_DELAY_MS ?? "0");
 		if (configId === "model") {
 			const prevModel = session.currentModel;
-			const modelChanged = value !== prevModel;
-			session.currentModel = value;
-			const selected = session.models.find((m) => m.value === value);
+			const selectedModel = process.env.FAKE_ACP_MISMATCH_MODEL_VALUE === value ? prevModel : value;
+			const modelChanged = selectedModel !== prevModel;
+			session.currentModel = selectedModel;
+			const selected = session.models.find((m) => m.value === selectedModel);
 			if (typeof selected?.preReplyDelayMs === "number" && selected.preReplyDelayMs > 0) {
 				preReplyDelayMs = selected.preReplyDelayMs;
 			} else if (Number.isFinite(envPreReplyDelayMs) && envPreReplyDelayMs > 0) {
@@ -743,7 +744,12 @@ rl.on("line", (line) => {
 			currentThought: session.currentThought,
 		});
 
-		const configOptions = buildConfigOptions(session.models, session.currentModel, session.currentThought);
+		let configOptions = buildConfigOptions(session.models, session.currentModel, session.currentThought);
+		if (process.env.FAKE_ACP_OMIT_MODEL_ACK === "1") {
+			configOptions = configOptions.map(({ currentValue, ...option }) => option.id === "model" ? option : { ...option, currentValue });
+		} else if (configId === "model" && process.env.FAKE_ACP_SPARSE_MODEL_ACK === "1") {
+			configOptions = [{ configId: "model", value: session.currentModel }];
+		}
 		const sendReply = () => {
 			if (preReplyUsageWindow !== null) {
 				emitSessionUpdate(sessionId, {

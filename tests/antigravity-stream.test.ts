@@ -135,6 +135,43 @@ test("model rejection without advertised ACP config stops before sending the pro
 	}
 });
 
+for (const mode of ["rpc response", "notification", "omitted confirmation"] as const) {
+	test(`model acknowledgement: ${mode} prevents wrong-model dispatch without requiring new-server metadata`, async () => {
+		const root = makeTempRoot();
+		const authFile = path.join(root, "auth.json");
+		const model = testModel();
+		const actual = "fixture-other-model";
+		const env = {
+			...process.env,
+			LH_AUTH_FILE: authFile,
+			FAKE_ACP_RECORD_EVENTS: "1",
+			FAKE_ACP_MODELS_JSON: JSON.stringify([{ value: actual }, { value: model.id }]),
+			...(mode === "omitted confirmation" ? { FAKE_ACP_OMIT_MODEL_ACK: "1" } : { FAKE_ACP_MISMATCH_MODEL_VALUE: model.id }),
+			...(mode === "notification" ? { FAKE_ACP_CONFIG_VIA_NOTIFICATION: "1", FAKE_ACP_SPARSE_MODEL_ACK: "1" } : {}),
+		};
+		try {
+			const profileDir = ensureAntigravityProfile({ authFile, env, homeDir: root });
+			const stream = createAntigravityStream({
+				isEnabled: () => true, isSignedIn: () => true, resolveRuntime: () => fakeRuntime(),
+				ensureProfile: () => profileDir, env,
+			});
+			const events = await collectEvents(stream(model, normalizeContext({ messages: [{ role: "user", content: "Offline", timestamp: 1 }] })));
+			const last = events.at(-1);
+			if (mode === "omitted confirmation") {
+				assert.equal(last?.type, "done");
+				assert.equal(last.message.model, model.id);
+			} else {
+				assert.equal(last?.type, "error");
+				assert.match(last.error.errorMessage ?? "", /selected "fixture-other-model" instead of the requested model/);
+				assert.equal(fs.existsSync(path.join(profileDir, "antigravity-acp", "last-prompt.json")), false);
+			}
+		} finally {
+			await shutdownAntigravityProcesses();
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+}
+
 test("warm MCP continuation accepts a large tool result without replaying the oversized transcript", async () => {
 	const root = makeTempRoot();
 	const authFile = path.join(root, "auth.json");

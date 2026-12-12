@@ -5,6 +5,8 @@ export const ANTIGRAVITY_PROVIDER = "antigravity";
 export const ANTIGRAVITY_PROFILE_DIRNAME = "antigravity-profile";
 
 export const ANTIGRAVITY_MINIMUM_CLI_VERSION = "1.5.0";
+/** The CLI gained the account-safe login status command in 1.5.28. */
+export const ANTIGRAVITY_MINIMUM_ACCOUNT_STATUS_CLI_VERSION = "1.5.28";
 
 export const ANTIGRAVITY_MANAGED_VERSION = "1.4.5";
 
@@ -76,7 +78,8 @@ export interface AntigravityUsageBucket {
 	id: string;
 	name: string;
 	window: string;
-	remainingFraction: number;
+	/** null means the CLI did not report a usable fractional balance; not 0%. */
+	remainingFraction: number | null;
 	resetAt: string | null;
 }
 
@@ -102,5 +105,6 @@ export interface AntigravityStatus {
 	models?: AntigravityModelsStatus;
 	updates?: AntigravityUpdateStatus;
 	usage?: AntigravityUsageGroup[] | null;
+	usageUnavailableReason?: "cli-version";
 	error: string | null;
 }
