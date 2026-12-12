@@ -7,10 +7,18 @@ are private host infrastructure, not plugin imports.
 ## Plugin presentation
 
 Public plugin dialogs and page-body surfaces have no visible host title/header row.
-Their required title supplies the accessible name. A muted corner X floats above
+Their required title supplies the accessible name. A compact corner X floats above
 edge-aligned scrolling content; plugins own visible headings and bottom actions.
 Surfaces fill their page-body bounds. `background?: "dimmed" | "opaque"` controls the
-surface background; the default `"dimmed"` uses the Chains-like translucent/blurred paint.
+surface background; the default `"dimmed"` uses the native translucent/blurred paint.
+Native Plan and expanded diagram/figure/image covers use the same host frame and corner
+close control. Plan uses a headerless, unboxed canvas with space for its corner close and
+zoom controls. Its thin outer backdrop still dismisses it; clicking the canvas does not.
+Expanded diagram/figure/image covers retain their native headings and viewports. The corner
+control clears the floating companion reveal and native window controls on chrome-less
+pages. Chains retains its existing native TopBar and bounds, with the same compact close
+button in its rightmost toolbar slot. The floating Side Question also uses the compact close.
+The right panel's persistent header retains its own tab-specific X, pin and Hide controls.
 
 ## Interaction ownership
 
@@ -27,6 +35,19 @@ a focused editor that owns Escape, a menu above a dialog, or a child dialog abov
 - Explicit editor cancellation, including source/folder/session renaming, retains its
   own semantics. There is no generic search-clear-first rule: model/provider/font/language
   menus close, while sidebar search retains its query and leaves the field.
+
+### Selection toolbar
+
+The transient tutor-text toolbar shares one native/plugin action list. It is local
+selection chrome, not a blocking modal or popup layer (Cite must keep its destination
+field eligible). It dismisses when its exact page or source interaction becomes
+ineligible; it cannot admit a click into a covered or retained background page. Local
+Escape consumes the event from an eligible selected transcript or its toolbar, but
+never supplants a foreground owner or another focused field/right-panel control.
+The toolbar provides explicit Tab entry and arrow/Home/End navigation, not native Tab
+traversal. Accepted actions dismiss only that selection, never a selection made later
+while a plugin operation settles. Plugin result surfaces and panel entries use the
+existing opaque page target and page/registration signal, not a toolbar DOM anchor.
 
 ### Passive tooltips
 
@@ -45,6 +66,16 @@ Explicit application bindings still apply within their eligible scope:
 
 Modal focus scopes do not add boundary looping. Covered fields and thinking controls
 cannot receive these actions. Native-default prevention does not suppress target handlers.
+
+A focused nonmodal right panel is the explicit local exception: its host controls and
+active entry's eligible same-document controls form a wrapping Tab/Shift+Tab cycle,
+with a focused host input's thinking-level claim taking precedence. It does not enter
+or exit the split by Tab; inactive entries, the main page, and covered controls are
+excluded. Nested browsing contexts (such as iframes) have their own document key events.
+Ctrl+Tab/Ctrl+Shift+Tab cycle the panel entries only while focus is in that panel and the
+chords reach the renderer. Browser chrome may reserve them for browser-tab navigation;
+clicking or Left/Right/Home/End on focused panel tabs remains available. Native browser
+traversal remains disabled in the host document.
 
 ### Settings fields: Escape retains and commits
 
@@ -130,7 +161,9 @@ does not destroy Settings.
 | --- | --- | --- |
 | Modal dialogs | Settings, setup, confirmations, provider connections, plugin dialogs, keyboard cheat sheet | Modal focus/accessibility/scroll isolation and domain-specific close guards. |
 | Anchored menus/popups | Model/thinking/provider/font/language menus, context menus, plugin menus, graph/statistics panels | Owner-scoped interaction with each popup's geometry, search/arrows, outside-pointer, scroll-close and focus-return rules. |
+| Anchored content | Plugin `openPopover`, mixed top-bar More, extraction coverage, citation comment | Shared anchored geometry and scoped dismissal without menu styling or a new Tab exception. Native clients retain their private focus and commit rules. |
 | Content-area views | Chains browser, expanded diagrams/figures, expanded full plan | Main-content bounds with sidebar interaction, not viewport-modal isolation. |
+| Nonmodal right panel | Docked Side Questions, plugin companion tabs | Full-height sibling split of main column and chrome; main-body views cover only main, not companion; global modal/picker precedence unchanged. Inactive tabs or hidden panel stay mounted but hidden/inert; focused panel commands do not fall through to main submit/field cycling; local Tab traversal wraps only within the active panel. |
 | Inline/noninteractive UI | Activity disclosures, notifications/update banners, drag previews | No modal interaction layer. |
 
 ### Plugin menu repeated-anchor toggle
@@ -145,6 +178,12 @@ Outside clicks (including another button), action dismissal, Escape-only anchor 
 return and error/async behavior retain their normal semantics. Caller/plugin/surface
 expiry or explicit disposal clears the anchor registration without synthesizing `onClose`;
 stale handles cannot affect a later menu.
+
+A plugin content popover has a separate same-owner/same-element toggle registry. It
+captures its actual origin and portal owner; it never rehomes to the body when the
+owner retires. Aborts and detachment expire it without firing `onClose`. It does not
+lock the parent's scrolling, trap focus or inherit menu arrow keys. Escape returns
+to the original eligible invoker, unless focus or layer authority has moved elsewhere.
 
 ### Plugin knowledge picker
 
@@ -170,9 +209,12 @@ plugin, not the picker.
 ## Host implementation
 
 Private implementation modules are `components/interaction-layers.tsx`,
-`components/host-dialog.tsx`, `components/menu-shell.tsx` and
-`components/popover-dismiss.ts`. They coordinate ownership and paint without owning domain
+`components/host-dialog.tsx`, `components/menu-shell.tsx`, `components/anchored-popover.tsx`,
+`components/popover-dismiss.ts`, `components/page-surface-frame.tsx` and
+`components/host-close-button.tsx`. They coordinate ownership and paint without owning domain
 validation, authentication cancellation, source mutations or plugin business logic.
+The page-cover frame does not add another interaction stack or impose modal focus, scroll,
+popup-portal or dismissal policies: native and plugin adapters retain their own policies.
 
 Modal composition uses non-looping Radix FocusScope containment, outside-content
 accessibility isolation, nested scroll isolation and host-owned portals/backdrops.
