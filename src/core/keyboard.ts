@@ -40,7 +40,8 @@ export type KeyAction =
 	| "toggle-user-thinking"
 	| "toggle-why"
 	| "toggle-agent-thinking"
-	| "toggle-question-thread";
+	| "toggle-question-thread"
+	| "switch-dictation-language";
 
 /** Where the cheat sheet groups an action (display only — dispatch is
  *  global; a seam that isn't mounted simply no-ops). */
@@ -61,6 +62,7 @@ export interface KeyActionDef {
 
 export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-dictation", label: "Toggle dictation", scope: "global", binding: "mod+d" },
+	{ id: "switch-dictation-language", label: "Switch dictation language", scope: "global", binding: "alt+d" },
 	{ id: "open-settings", label: "Open settings", scope: "global", binding: "mod+," },
 	{ id: "open-model-picker", label: "Model selector", scope: "global", binding: "mod+k" },
 	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "global", binding: "shift+tab" },
@@ -188,6 +190,20 @@ function modifiedKey(e: KeyboardEvent): string {
 	if (e.code === "Comma") return ",";
 	const letter = /^Key([A-Z])$/.exec(e.code);
 	return letter?.[1] ? letter[1].toLowerCase() : key;
+}
+
+const MODIFIER_KEYS: Record<string, readonly string[]> = { mod: ["Meta", "Control"], alt: ["Alt"], shift: ["Shift"] };
+
+/** True when a key-up ends a held binding: its own key, or any of its
+ *  modifiers, comes up. Matches the key by the same rule as a key-down
+ *  ("∂" on Option+D is still D; on Dvorak the physical D key is not). */
+export function isBindingRelease(binding: string, e: KeyboardEvent): boolean {
+	if (!binding) return false;
+	const parts = binding.split("+");
+	const key = parts.pop()!;
+	if (parts.some(part => MODIFIER_KEYS[part]?.includes(e.key))) return true;
+	if (Object.values(MODIFIER_KEYS).some(keys => keys.includes(e.key))) return false;
+	return modifiedKey(e) === key;
 }
 
 /** The window event name a registry action dispatches/answers on —

@@ -164,6 +164,14 @@ export function KeyboardShortcuts() {
 					e.preventDefault();
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 					break;
+				case "switch-dictation-language":
+					// Free when no dictation runs, so Option+D still types its character.
+					if (!isDictationActive()) break;
+					// From the right panel it reaches only a recording that lives there.
+					if (panel && !panel.querySelector("[data-dictation-recording]")) break;
+					e.preventDefault();
+					if (!e.repeat) window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
+					break;
 				case "find":
 					// The mounted surface owns Find (session text / graph nodes).
 					// Claim Mod+F so Chromium's whole-window finder cannot open too.
