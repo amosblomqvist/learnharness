@@ -430,6 +430,17 @@ function withoutMechanics(enabled?: EnabledTools): EnabledTools | undefined {
 	return rest;
 }
 
+const teacherToolsMeta = new WeakMap<
+	Record<string, AgentTool<any>>,
+	Pick<TeacherToolContext, "chatId" | "jobStore">
+>();
+
+export function teacherToolsContextFor(
+	tools: Record<string, AgentTool<any>> | undefined,
+): Pick<TeacherToolContext, "chatId" | "jobStore"> | undefined {
+	return tools ? teacherToolsMeta.get(tools) : undefined;
+}
+
 export function createTeacherTools(
 	ctx: TeacherToolContext,
 	enabled?: EnabledTools,
@@ -443,7 +454,7 @@ export function createTeacherTools(
 	const quizzing: Record<string, AgentTool<any>> =
 		mechanics === "free" ? { explain: teachExplainToolFor(ctx) } : { quiz: teachQuizToolFor(ctx) };
 	// healToolRecord — same standard as the prober's registry (above).
-	return healToolRecord(
+	const record = healToolRecord(
 		filterEnabledTools(
 			{
 			...quizzing,
@@ -465,4 +476,6 @@ export function createTeacherTools(
 		withoutMechanics(enabled),
 		),
 	);
+	teacherToolsMeta.set(record, { chatId: ctx.chatId, jobStore: ctx.jobStore });
+	return record;
 }
