@@ -15,6 +15,8 @@ import {
 	BACKGROUND_MODEL_ROLES,
 	isHexColor,
 	sanitizeUserSettings,
+	PROSE_FONT_MAX,
+	PROSE_FONT_MIN,
 } from "../src/core/settings.ts";
 
 describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
@@ -141,14 +143,14 @@ describe("sanitizeUserSettings", () => {
 
 	it("out-of-range numbers CLAMP (proseFontSize, headingWeight)", () => {
 		const out = sanitizeUserSettings({
-			appearance: { proseFontSize: 99, mdRendering: { headingWeight: 999 } },
+			appearance: { proseFontSize: PROSE_FONT_MAX + 1, mdRendering: { headingWeight: 999 } },
 		});
 		assert.ok(out);
-		assert.equal(out.appearance?.proseFontSize, 24);
+		assert.equal(out.appearance?.proseFontSize, PROSE_FONT_MAX);
 		assert.equal(out.appearance?.mdRendering?.headingWeight, 900);
-		const low = sanitizeUserSettings({ appearance: { proseFontSize: 4, mdRendering: { headingWeight: 5 } } });
+		const low = sanitizeUserSettings({ appearance: { proseFontSize: PROSE_FONT_MIN - 1, mdRendering: { headingWeight: 5 } } });
 		assert.ok(low);
-		assert.equal(low.appearance?.proseFontSize, 12);
+		assert.equal(low.appearance?.proseFontSize, PROSE_FONT_MIN);
 		assert.equal(low.appearance?.mdRendering?.headingWeight, 100);
 	});
 
