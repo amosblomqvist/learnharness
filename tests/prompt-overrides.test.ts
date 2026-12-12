@@ -500,3 +500,21 @@ describe("test isolation (the suite must never touch real user data)", () => {
 		promptOverrides.deleteOverride("system-prompt.md");
 	});
 });
+
+describe("prompt routes reject malformed URI escapes without touching overrides", () => {
+	for (const fragment of ["20-bad%.md", "20-bad%E0%A4%A.md"]) {
+		it(fragment, async () => {
+			const before = snapshotDir(PROMPTS_OVERRIDE_DIR);
+			const context = { params: Promise.resolve({ segment: ["teacher", fragment] }) };
+			const saved = await putPromptText(new Request("http://test/api/settings/prompts/teacher/invalid", {
+				method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "replacement" }),
+			}), context);
+			assert.equal(saved.status, 400);
+			assert.deepEqual(await saved.json(), { error: "invalid segment path" });
+			const removed = await deleteSegment(["teacher", fragment]);
+			assert.equal(removed.status, 400);
+			assert.deepEqual(await removed.json(), { error: "invalid segment path" });
+			assert.deepEqual(snapshotDir(PROMPTS_OVERRIDE_DIR), before);
+		});
+	}
+});
